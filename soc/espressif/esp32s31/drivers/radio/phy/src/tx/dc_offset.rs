@@ -12,13 +12,11 @@
 //! issued binding under an outer finite async deadline.
 
 use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::analog::pbus::{PbusPath, PbusPoint, RX_ON, Selector, TransmitPath, tx_on};
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_TX_DC_GAIN_COUNT: u8 = 5;
 pub const PHY_TX_DC_ITERATION_COUNT: u8 = 12;
-const ENTER_PBUS_COUNT: u8 = 11;
-const EXIT_PBUS_COUNT: u8 = 7;
 const TONE_SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::TxDc;
 const TONE_ATTENUATION: crate::tx::calibration::ToneAttenuation =
     crate::tx::calibration::ToneAttenuation::MOST;
@@ -341,37 +339,6 @@ pub enum DcoMove {
     Up,
 }
 
-const fn enter_pbus_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x080),
-        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x07c),
-        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
-        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
-        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
-        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
-        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x00b),
-        _ => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1cf),
-    }
-}
-
-const fn exit_pbus_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x040),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
-
 /// The 2 µs before each comparator measurement.
 const COMPARATOR_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     crate::wait::SETTLE_TWO_MICROS;
@@ -402,11 +369,11 @@ impl<
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
-        for index in 0..ENTER_PBUS_COUNT {
+        for command in tx_on(TransmitPath::DcCalibration) {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                enter_pbus_transaction(index),
+                command,
                 self.record,
                 self.site,
             )?;
@@ -467,11 +434,11 @@ impl<
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
-        for index in 0..EXIT_PBUS_COUNT {
+        for command in RX_ON {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                exit_pbus_transaction(index),
+                command,
                 self.record,
                 self.site,
             ) {

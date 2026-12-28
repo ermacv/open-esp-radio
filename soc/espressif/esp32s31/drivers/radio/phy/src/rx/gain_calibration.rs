@@ -348,28 +348,6 @@ impl PhyRxGainTables {
     };
 }
 
-/// The PBUS paths the receive calibrations force on, in the vendor's
-/// order: `phy_rx_gain_dc_init`'s and `phy_rxiq_cal_init`'s seven.
-pub(crate) const RX_ON: [ForceTest; 7] = [
-    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-    ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-    ForceTest::new(
-        PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-        crate::analog::pbus::RX_PATH as u16,
-    ),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-];
-
-/// The three the gain calibration's take-down forces off, in order.
-pub(crate) const RX_OFF: [ForceTest; 3] = [
-    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-];
-
 /// Radio control codes `phy_rxdc_fine_cal` forces before each of its searches.
 const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
 /// Searches of `phy_rxdc_fine_cal`.

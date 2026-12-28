@@ -18,8 +18,7 @@ use oer_soc_espressif_esp32s31_hal::{
 use super::{
     LoopbackGain, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
     PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqMismatchSnapshot,
-    PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, ROOT_TX_OFF,
-    loopback_gain_transaction, rxiq_mismatch, tone_pbus_transaction,
+    PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, loopback_gain_forces, rxiq_mismatch,
 };
 use crate::{
     calibration::iq::{IqCorrection, IqStep},
@@ -432,14 +431,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     let mut dc = SearchedReceiveDcPair::UNSET;
     // The set-up, once: the loopback's gains, channel six's D-codes when
     // both are known, the loopback TX-IQ word, the RX DC offset.
-    for index in 0..7 {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            loopback_gain_transaction(index, baseband_gain),
-            record,
-            site,
-        )?;
+    for command in loopback_gain_forces(baseband_gain) {
+        crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
     if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
         crate::tx::iq::write_external_dcodes(
@@ -463,14 +456,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     // `phy_set_loopback_gain` and `phy_pbus_rx_dco_cal`, then the pass
     // count `s9`).
     for _ in 0..GAIN_PASSES {
-        for index in 0..2 {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                tone_pbus_transaction(index),
-                record,
-                site,
-            )?;
+        for command in super::TONE_FORCES {
+            crate::analog::pbus::force(counter, registers, command, record, site)?;
         }
         let power = within(
             SearchTone {
@@ -495,14 +482,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
         } else {
             attenuation = attenuation.lowered(ATTENUATION_STEP);
         }
-        for index in 0..7 {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                loopback_gain_transaction(index, baseband_gain),
-                record,
-                site,
-            )?;
+        for command in loopback_gain_forces(baseband_gain) {
+            crate::analog::pbus::force(counter, registers, command, record, site)?;
         }
         dc = crate::rx::dc_offset::rx_dco::<K>(
             counter,
@@ -564,7 +545,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
-        for command in crate::rx::gain_calibration::RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
@@ -590,7 +571,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
             self.record,
             WaitSite::RxIqLoopback,
         );
-        for command in ROOT_TX_OFF {
+        for command in crate::analog::pbus::TX_OFF {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
             // ran out; every force runs, the first fault is the answer.
             let forced = crate::analog::pbus::force(

@@ -2,31 +2,7 @@
 //! eleven PBUS force tests, the vendor's 5 µs, then 100 samples of the
 //! estimator's activity indication, PBUS in its debug mode throughout.
 
-use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-
 pub const PHY_RX_SATURATION_SAMPLE_COUNT: u8 = 100;
-
-const PHY_RX_SATURATION_PBUS_COUNT: u8 = 11;
-
-const fn pbus_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        7 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
-        8 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
-        9 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
-        _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
-    }
-}
 
 /// What the saturation check measured: how many of its
 /// [`PHY_RX_SATURATION_SAMPLE_COUNT`] samples found the activity
@@ -123,14 +99,11 @@ pub(crate) fn rx_saturation<
 ) -> Result<PhyRxSaturation, crate::fault::PhyFault> {
     let level = DebugMode::<K, _> { counter, registers };
     crate::scope::within(level, |level| {
-        for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
-            crate::analog::pbus::force(
-                counter,
-                level.registers,
-                pbus_transaction(index),
-                record,
-                site,
-            )?;
+        let forces = crate::analog::pbus::RX_ON
+            .into_iter()
+            .chain(crate::tx::dc_offset::TransmitDcPoints::MIDDLE.forces());
+        for command in forces {
+            crate::analog::pbus::force(counter, level.registers, command, record, site)?;
         }
         crate::wait::short_settle(counter, SATURATION_SETTLE);
         let mut saturated_samples = 0_u8;

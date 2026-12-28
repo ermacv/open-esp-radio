@@ -22,7 +22,6 @@ use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
     PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters,
     PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
-    loopback_gain_transaction,
 };
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
@@ -51,9 +50,6 @@ const LINEAR_POWER_PASSES: u8 = 2;
 /// `phy_txiq_get_mis_pwr`, `ets_delay_us(2)` after each.
 const POLARITY_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     crate::wait::SETTLE_TWO_MICROS;
-
-/// The loopback's seven gain forces (`phy_set_loopback_gain`).
-const LOOPBACK_GAIN_FORCES: u8 = 7;
 
 /// The power a calibration's attenuation search aims at. SOURCE: libphy
 /// `phy_rfcal_txiq`'s call of `phy_get_power_atten`.
@@ -459,11 +455,11 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
             self.record,
             WaitSite::TxIqField,
         )?;
-        for index in 0..LOOPBACK_GAIN_FORCES {
+        for command in super::LOOPBACK_GAIN_FORCES {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                loopback_gain_transaction(index),
+                command,
                 self.record,
                 WaitSite::TxIq,
             )?;

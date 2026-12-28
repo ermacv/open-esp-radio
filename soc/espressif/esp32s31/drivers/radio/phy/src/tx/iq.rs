@@ -94,20 +94,19 @@ pub struct PhyTxIqCalibrationOutcome {
     pub attenuation: ToneAttenuation,
 }
 
-const fn loopback_gain_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1df),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
+/// The loopback's seven gain forces. SOURCE: libphy `phy_set_loopback_gain`.
+const LOOPBACK_GAIN_FORCES: [ForceTest; 7] = [
+    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
+    ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1df),
+    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+    ForceTest::new(
+        PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+        crate::analog::pbus::RX_PATH as u16,
+    ),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitParameters {

@@ -21,8 +21,8 @@ use crate::{
         gain_calibration::{
             Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
-            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, RX_OFF,
-            RX_ON, ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
+            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables,
+            ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
             calibration_path, calibration_threshold, fine_code, set_rx_gain,
             shared_mixer_dgain_transaction,
         },
@@ -503,7 +503,7 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     let level = Debug::<K, R> { counter, registers };
     within(level, |level| {
         let registers = level.registers();
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
@@ -522,7 +522,7 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         Ok(())
@@ -610,7 +610,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
             self.registers,
         ));
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)?;
         }
         pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
@@ -623,7 +623,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = Ok(());
-        for command in RX_OFF {
+        for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) =
                 crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)
             {

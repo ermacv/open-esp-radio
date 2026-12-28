@@ -5,11 +5,10 @@
 //! delay and a synchronous SAR callback. Rust exposes both as one externally
 //! completed operation per transition step.
 
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::analog::pbus::{TransmitPath, tx_on};
 use crate::{
     analog::{
         i2c::analog_i2c,
-        pbus::ForceTest,
         rfpll::{TableFrequency, table_frequency},
     },
     calibration::estimator::{QuarterDb, SixteenthDb, phy_linear_to_db},
@@ -96,49 +95,6 @@ pub(crate) const POWER_OFFSET: SixteenthDb = SixteenthDb::new(360);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCalibrationParameters {
     pub dco: TransmitDcPoints,
-}
-
-/// The forced value of the second transmit DCO point: the transmit path
-/// above 0x1c0.
-const TX_PATH_FORCE: u16 = crate::analog::pbus::TX_PATH as u16 + 0x1c0;
-
-const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
-    let [dc_first_a, dc_first_b, dc_second_a, dc_second_b] = parameters.dco.forces();
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
-        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x7c),
-        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
-        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
-        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
-        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
-        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
-        10 => ForceTest::new(
-            PbusPoint::new(Selector::RftxB, PbusPath::First),
-            TX_PATH_FORCE,
-        ),
-        11 => dc_first_a,
-        12 => dc_first_b,
-        13 => dc_second_a,
-        _ => dc_second_b,
-    }
-}
-
-const fn tx_work_pbus(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
 }
 
 /// The power of a SAR sample over the reference's, by the ROM's `phy_get_power_db`: sixteenths of
@@ -269,13 +225,8 @@ pub struct PhyTxCapOutcome {
     pub attenuation: ToneAttenuation,
 }
 
-/// The force tests of the environment's entry ([`tx_debug_pbus`]).
-const TX_DEBUG_PBUS_COUNT: u8 = 15;
-/// The force tests of its exit ([`tx_work_pbus`]).
-const TX_WORK_PBUS_COUNT: u8 = 7;
-
 /// PBUS in its debug mode and the fifteen force tests of the TX
-/// calibration's entry ([`tx_debug_pbus`]).
+/// calibration's entry: the transmit path on ([`tx_on`]), then its DC points at the parameters'.
 ///
 /// # Errors
 ///
@@ -293,21 +244,17 @@ pub(crate) fn enter_debug<
     oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
         &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(registers),
     );
-    for index in 0..TX_DEBUG_PBUS_COUNT {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            tx_debug_pbus(index, parameters),
-            record,
-            site,
-        )?;
+    let forces = tx_on(TransmitPath::Wifi)
+        .into_iter()
+        .chain(parameters.dco.forces());
+    for command in forces {
+        crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
     Ok(())
 }
 
 /// `phy_pbus_set_dco`: the four DCO points forced again with the
-/// parameters' codes, the last four of the entry's force tests
-/// ([`tx_debug_pbus`]).
+/// parameters' codes, the last four of the entry's force tests.
 ///
 /// # Errors
 ///
@@ -322,20 +269,11 @@ pub(crate) fn force_dco<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), PhyFault> {
-    for index in TX_DEBUG_PBUS_COUNT - DCO_POINTS..TX_DEBUG_PBUS_COUNT {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            tx_debug_pbus(index, parameters),
-            record,
-            site,
-        )?;
+    for command in parameters.dco.forces() {
+        crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
     Ok(())
 }
-
-/// The DCO points [`force_dco`] forces.
-const DCO_POINTS: u8 = 4;
 
 /// The calibration path on: the TX clock, the power detector and its
 /// calibration mode.
@@ -349,7 +287,7 @@ pub(crate) fn calibration_path_on(
 }
 
 /// The calibration path off: the tone stopped, the TX clock off, then the
-/// seven force tests of the exit ([`tx_work_pbus`]). Every write runs; the
+/// seven force tests of the exit, the receive path on. Every write runs; the
 /// answer is the first force test that ran out, `Ok` when every one ended,
 /// each one that ran out in the record at `site`.
 pub(crate) fn calibration_path_off<
@@ -366,9 +304,8 @@ pub(crate) fn calibration_path_off<
         PhyClockPair::Disabled,
     );
     let mut first = Ok(());
-    for index in 0..TX_WORK_PBUS_COUNT {
-        let forced =
-            crate::analog::pbus::force(counter, registers, tx_work_pbus(index), record, site);
+    for command in crate::analog::pbus::RX_ON {
+        let forced = crate::analog::pbus::force(counter, registers, command, record, site);
         first = first.and(forced);
     }
     first
