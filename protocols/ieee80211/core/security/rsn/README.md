@@ -81,10 +81,11 @@ node kept 15 s, a token's key 60 s. Five departures are signed in the code
 its place to a station with a token, our stored Confirm answers any later one,
 a Confirm without keys is dropped, and the token is our own.
 
-`PmkDerivation::new` validates and owns the password/SSID; `step` evaluates
-one HMAC-SHA1 and yields the PMK exactly once after 8192 steps (two blocks,
+`PmkDerivation::new` validates the password and keeps SHA-1's states behind its
+two HMAC pads in its place, with the SSID; `step` evaluates
+one HMAC-SHA1, two compressions, and yields the PMK exactly once after 8192 steps (two blocks,
 4096 iterations each). The composition schedules between steps. Completion,
-explicit zeroization and drop erase the pending password and partial key state;
+explicit zeroization and drop erase those states and partial key state;
 there is no synchronous passphrase-derivation API. The synchronous `pbkdf2`
 dependency is used only by tests as an independent comparison. `SNonceSource`
 consumes one 256-bit entropy fill and advances a separate ChaCha20 stream;
