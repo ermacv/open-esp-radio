@@ -50,6 +50,7 @@ use state::{Runs, Said, State, Streamed};
 use zeroize::Zeroizing;
 
 mod beside;
+mod chain;
 mod console;
 mod error;
 mod functions;
@@ -61,6 +62,7 @@ mod transport;
 mod worker;
 
 pub use beside::REOPENED;
+pub use chain::{Chain, End as ChainEnd, Instructions, Kept, Step, Trapped};
 pub use console::{Came, Console, Noted};
 pub use error::{CallError, LinkError, NotSent};
 pub use functions::{Function, Functions, Holder, holder};

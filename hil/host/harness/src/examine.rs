@@ -3,12 +3,16 @@
 //! examination of the board by its JTAG (`Operation::Examine`), each
 //! hart's `pc` and `mepc` named by the function of the run's image that
 //! holds it. The same functions name the addresses that a boot tells of the
-//! one before it ([`told_by`]), and the texts of the image the step that refused in its
+//! one before it ([`told_by`]), its
+//! instructions the calls that an exception ended ([`chain`]), and the texts of the image the step that refused in its
 //! bootstrap ([`refused_by`]).
 
-use oer_board_host_link::{Functions, holder};
+use oer_board_host_link::{ChainEnd, Functions, Kept, Trapped, holder};
 use oer_build_image_bundle::texts::Texts;
-use oer_protocols_hil_protocol::{BootEvidence, End, Stood};
+use oer_portable_values_address_space::{Address, Offset};
+use oer_protocols_hil_protocol::{
+    BootEvidence, CRASH_ADDRESSES, CrashStack, End, FoundAddress, Stood,
+};
 use oer_protocols_host_link_line::{Code, Entry};
 
 /// The registers of a hart named after the function that holds them.
@@ -103,6 +107,51 @@ pub(crate) fn told_by(evidence: &BootEvidence, images: &[Functions]) -> Vec<Stri
     lines.collect()
 }
 
+/// The calls that an exception ended inside an interrupt, as the start behind it tells them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrashChain {
+    /// The chain is told to the entry of the interrupt that began the stack.
+    pub whole: bool,
+    /// A line each call, from the function that trapped outwards, and one of how the chain ends.
+    pub lines: Vec<String>,
+}
+
+/// The chain of calls of the exception in `evidence`, by the addresses that its start kept of its
+/// `stack` and by the first of `images` whose interrupt stack that was. None of another end, or of
+/// an exception that left no address: one in a task.
+pub(crate) fn chain(
+    evidence: &BootEvidence,
+    stack: &CrashStack,
+    images: &[Functions],
+) -> Option<CrashChain> {
+    let End::Exception(fault) = &evidence.end else {
+        return None;
+    };
+    if stack.found.is_empty() {
+        return None;
+    }
+    let trapped = Trapped {
+        mepc: Address::new(fault.trap.mepc),
+        ra: Address::new(fault.trap.ra),
+        sp: Address::new(fault.trap.sp),
+    };
+    let kept: Vec<_> = stack
+        .found
+        .iter()
+        .map(|FoundAddress { words, address }| Kept {
+            above: Offset::new(u32::from(*words).saturating_mul(4)),
+            address: Address::new(*address),
+        })
+        .collect();
+    images.iter().find_map(|image| {
+        let chain = image.chain(trapped, &kept, CRASH_ADDRESSES)?;
+        Some(CrashChain {
+            whole: chain.end == ChainEnd::Whole,
+            lines: image.told(&chain),
+        })
+    })
+}
+
 /// The step that refused the start before `evidence`'s and why, in the words of `texts`; the
 /// numbers where another image said them. None where no step did.
 pub(crate) fn refused_by(evidence: &BootEvidence, texts: Option<&Texts>) -> Option<String> {
@@ -146,6 +195,7 @@ mod tests {
     fn image() -> Functions {
         Functions {
             label: "runtime",
+            instructions: None,
             functions: vec![
                 Function {
                     start: Address::new(0x4200_0000),
@@ -252,6 +302,34 @@ mod tests {
             ]
         );
         assert_eq!(told_by(&evidence(End::Restart), &[image()]), [""; 0]);
+    }
+
+    /// Only an exception that left addresses has a chain, and only an image that is read tells it.
+    #[test]
+    fn a_chain_is_of_an_exception_in_an_interrupt() {
+        let trap = TrapState {
+            hart: 0,
+            mcause: 2,
+            mepc: 0x4200_0044,
+            mtval: 0,
+            ra: 0x4200_0040,
+            sp: 0x2f00_0000,
+            mscratch: 0,
+            failed_access: None,
+        };
+        let crash = evidence(End::Exception(ExceptionFault {
+            trap,
+            observed: None,
+        }));
+        let mut stack = CrashStack::default();
+        assert_eq!(chain(&crash, &stack, &[image()]), None);
+        let found = FoundAddress {
+            words: 1,
+            address: 0x4200_0040,
+        };
+        stack.found.push(found).expect("a place");
+        assert_eq!(chain(&crash, &stack, &[image()]), None, "no instructions");
+        assert_eq!(chain(&evidence(End::Restart), &stack, &[image()]), None);
     }
 
     #[test]

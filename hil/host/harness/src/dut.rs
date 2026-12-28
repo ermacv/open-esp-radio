@@ -360,6 +360,8 @@ pub(crate) trait Device {
     fn heard(&mut self) -> &[LineShown];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
+    /// The functions and the instructions of its image's ELF files.
+    fn functions(&self) -> &[oer_board_host_link::Functions];
     /// Ask how deep the stacks went on `boot`, and which interrupts nobody serves, before it is left.
     fn ask_stacks(&mut self, boot: &Boot);
     /// The case raises `line` of `hart` on `boot`, which nobody serves.
@@ -375,6 +377,10 @@ impl Device for Dut<'_> {
 
     fn built(&self) -> &oer_build_image_bundle::BuildChoice {
         &self.built
+    }
+
+    fn functions(&self) -> &[oer_board_host_link::Functions] {
+        self.images
     }
 
     fn ask_stacks(&mut self, boot: &Boot) {

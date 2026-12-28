@@ -73,6 +73,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
 "soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/family/platform/bootstrap", stays = "mechanism" }
 
+# soc/espressif/family/platform/runtime/src/crash_stack.rs
+"soc/espressif/family/platform/runtime/src/crash_stack.rs:crate::crash_stack:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", stays = "mechanism" }
+
 # soc/espressif/family/platform/runtime/src/fatal.rs
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-entry:reset_recording:1" = { owner = "soc/espressif/family/platform/runtime", stays = "mechanism" }
 "soc/espressif/family/platform/runtime/src/fatal.rs:crate::fatal::reset_recording:terminal-reference:reset_recording_with:1" = { owner = "soc/espressif/family/platform/runtime", stays = "mechanism" }

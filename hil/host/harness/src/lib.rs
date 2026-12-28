@@ -55,6 +55,7 @@ mod stand;
 mod unserved;
 
 pub use build::{Build, Group, Need};
+pub use examine::CrashChain;
 pub use finish::Cleanup;
 pub use oer_analysis_profile::{Permille, Table};
 pub use oer_build_image_bundle::BuildChoice;
@@ -395,6 +396,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.leaves_its_boot(limit)
     }
 
+    /// [`DeviceCx::crash_chain`] on the device.
+    pub fn crash_chain(&mut self, timeout: Duration) -> Result<Option<CrashChain>, Failure> {
+        self.only_mut()?.crash_chain(timeout)
+    }
+
     /// [`DeviceCx::follow_restart`] on the device.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.follow_restart()
@@ -604,6 +610,14 @@ impl<'a> DeviceCx<'a> {
         if self.unconfirmed.is_none() {
             self.dut.ask_stacks(&self.boot);
         }
+    }
+
+    /// The calls that the exception which ended the start before this one left on the stack of
+    /// its interrupt; none where that start ended otherwise, or in a task.
+    pub fn crash_chain(&mut self, timeout: Duration) -> Result<Option<CrashChain>, Failure> {
+        let evidence = self.call(oer_protocols_hil_protocol::GetBootStatus, timeout)?;
+        let stack = self.call(oer_protocols_hil_protocol::GetCrashStack, timeout)?;
+        Ok(examine::chain(&evidence, &stack, self.dut.functions()))
     }
 
     /// Reset the device through its board and continue on the new boot of

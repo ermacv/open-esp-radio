@@ -7,7 +7,7 @@ use std::{
 
 use oer_board_host_link::{Boot, BootStats, Counters, Health, Link, LinkError};
 use oer_build_image_build::images::WhenBroken;
-use oer_protocols_hil_protocol::GetBootStatus;
+use oer_protocols_hil_protocol::{End, GetBootStatus, GetCrashStack};
 use oer_protocols_host_link_wire::base::GetLinkHealth;
 
 use crate::dut::{Device, Dut};
@@ -696,6 +696,16 @@ fn print_previous_boot(
                 .chain(refused)
             {
                 let _ = writeln!(out, "  {line}");
+            }
+            if matches!(evidence.end, End::Exception(_)) {
+                let lines = match link.call(next, GetCrashStack, HELLO_TIMEOUT) {
+                    Ok(stack) => crate::examine::chain(&evidence, &stack, images)
+                        .map_or_else(Vec::new, |chain| chain.lines),
+                    Err(error) => vec![format!("it does not say its stack: {error}")],
+                };
+                for line in lines {
+                    let _ = writeln!(out, "  {line}");
+                }
             }
         }
         Err(error) => {

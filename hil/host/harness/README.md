@@ -131,6 +131,9 @@ beside it, and each image's two ELF files (`<role>-runtime.elf`,
 write over them while the run waits for its board; the profile and the
 examination read these copies. A run that is cited is copied out of `target/`
 whole: `cp -r target/hil/runs/<run> ~/.local/share/open-esp-radio/evidence/<task>/`.
+Behind an exception inside an interrupt come the calls that it ended, a line each, up to the code
+that the interrupt found running (`GetCrashStack`, `DeviceCx::crash_chain`), or the reason why the
+chain is cut.
 
 `main` first lowers the program's heap to `TOOL_DATA_BYTES`
 (`oer_os_process::heap`): the images are built and checked in its

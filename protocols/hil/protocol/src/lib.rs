@@ -23,6 +23,8 @@ oer_protocols_host_link_wire::messages! {
     topic StackDepths = "base/stacks";
     endpoint GetUnservedLines = "base/unserved/get" => UnservedLines;
     topic UnservedLines = "base/unserved";
+    endpoint GetCrashStack = "base/crash-stack/get" => CrashStack;
+    topic CrashStack = "base/crash-stack";
 }
 
 /// Query the current boot without changing any radio state.
@@ -57,6 +59,29 @@ pub struct GetUnservedLines;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct UnservedLines {
     pub harts: [u64; 2],
+}
+
+/// Ask which addresses of code lay on the stack of the exception that ended the last start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct GetCrashStack;
+
+/// How many addresses a chip keeps of a stack.
+pub const CRASH_ADDRESSES: usize = 40;
+
+/// The addresses of the image's code that lay above `sp`, from there up, in an interrupt that an
+/// exception ended: those of live frames among older ones, which the host tells apart by the
+/// image's ELF. Empty where the last start ended otherwise, or on the stack of a task.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CrashStack {
+    pub found: heapless::Vec<FoundAddress, CRASH_ADDRESSES>,
+}
+
+/// An address of code on a stack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct FoundAddress {
+    /// The words of four octets between `sp` and it.
+    pub words: u16,
+    pub address: u32,
 }
 
 #[cfg(test)]
