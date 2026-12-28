@@ -1,0 +1,408 @@
+//! The host's commands on the application's level: the console's task asks the radio's level and the network
+//! for what each has of an answer, and puts the answer together.
+
+use oer_hil_agent::{
+    lent,
+    serve::{Ran, Run, Unanswered},
+};
+use oer_hil_services_wifi_port::{
+    self as service, Agreed, BroughtUp, BssStarted, Category, Command, Ending, GroupHeard,
+    GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved, MovedUnder, Pace,
+    Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renewed, Sent, Settled,
+    Stopped, Taken,
+};
+use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
+
+use crate::ask::{Ask, Reply, Settling, To};
+use crate::image::{Answer, RadioNotify};
+use crate::network::{Came, Offer, Order, Said};
+
+/// The console's end of the port and of the network, one command at a time, and its word to the future that
+/// ends the program.
+pub(crate) struct Owner {
+    pub(crate) radio: lent::Line<'static, 'static, Ask, Reply, RadioNotify>,
+    pub(crate) network: lent::Line<'static, 'static, Order, Said>,
+    /// Where the host's answer lies until the next one's.
+    pub(crate) answer: &'static mut Answer,
+    pub(crate) ends: WakingSpscSender<'static, service::Way, 1, AtomicWaker, AtomicWaker>,
+}
+
+/// What a step came to: the refusal goes to the host.
+type Step<T> = Result<Result<T, Refusal>, Unanswered>;
+
+/// The value of a step, or its refusal as the command's answer.
+macro_rules! step {
+    ($step:expr, $refused:expr) => {
+        match $step {
+            Ok(value) => value,
+            Err(refusal) => return Ok($refused(refusal)),
+        }
+    };
+}
+
+impl Reply {
+    /// Why an answer that is none was given.
+    const fn refusal(&self) -> Refusal {
+        match self {
+            Self::Refused(refusal) => *refusal,
+            _ => Refusal::StepFailed,
+        }
+    }
+}
+
+impl Owner {
+    async fn radio(&mut self, ask: Ask) -> Result<&Reply, Unanswered> {
+        self.radio.call(ask).await.map_err(|LetGo(())| Unanswered)
+    }
+
+    async fn network(&mut self, order: Order) -> Result<Said, Unanswered> {
+        let said = self.network.call(order).await;
+        said.copied().map_err(|LetGo(())| Unanswered)
+    }
+
+    /// Frames for `to` wait in the network: the radio counts what settles from here on.
+    async fn offers(
+        &mut self,
+        to: To,
+        (first, frames, pace, category): (u16, u16, Pace, Category),
+    ) -> Step<()> {
+        if !(1..=service::MOST_FRAMES).contains(&frames) {
+            return Ok(Err(Refusal::Frames));
+        }
+        let address = match self.radio(Ask::Begins(to)).await? {
+            Reply::Began(address) => *address,
+            other => return Ok(Err(other.refusal())),
+        };
+        let offer = Offer {
+            to,
+            address,
+            first,
+            frames,
+            pace,
+            category,
+        };
+        let _done = self.network(Order::Offer(offer)).await?;
+        Ok(Ok(()))
+    }
+
+    /// The same at once and of best effort.
+    async fn offers_at_once(&mut self, to: u8, first: u16, frames: u16) -> Step<()> {
+        let frames = (first, frames, Pace::AtOnce, Category::BestEffort);
+        self.offers(To::Peer(to), frames).await
+    }
+
+    /// Wait until `chains` settled. Of what does not, nothing waits any more.
+    async fn settles(&mut self, chains: u16) -> Step<Settling> {
+        let settling = match self.radio(Ask::Settles(chains)).await? {
+            Reply::Settled(settling) => *settling,
+            other => return Ok(Err(other.refusal())),
+        };
+        if !matches!(settling, Settling::Settled(_)) {
+            let _done = self.network(Order::Withdraw).await?;
+        }
+        Ok(Ok(settling))
+    }
+
+    async fn send(&mut self, asked: &service::Send) -> Result<Sent, Unanswered> {
+        let frames = (asked.first, asked.frames, asked.pace, asked.category);
+        step!(
+            self.offers(To::Peer(asked.to), frames).await?,
+            Sent::Refused
+        );
+        Ok(
+            match step!(self.settles(asked.frames).await?, Sent::Refused) {
+                Settling::Settled(settled) => Sent::Sent(settled),
+                Settling::Hung(settled) => Sent::Hung(settled),
+                Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
+            },
+        )
+    }
+
+    /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
+    async fn send_group(&mut self, asked: &service::SendGroup) -> Result<GroupSent, Unanswered> {
+        let frames = (
+            asked.first,
+            asked.frames,
+            Pace::AtOnce,
+            Category::BestEffort,
+        );
+        step!(self.offers(To::Group, frames).await?, GroupSent::Refused);
+        if !matches!(self.network(Order::Written).await?, Said::Done) {
+            return Ok(GroupSent::Hung);
+        }
+        Ok(match self.radio(Ask::GroupWent).await? {
+            Reply::GroupWent { ends } => GroupSent::Sent {
+                ends: u16::try_from(*ends).unwrap_or(u16::MAX),
+            },
+            Reply::Hung => GroupSent::Hung,
+            other => GroupSent::Refused(other.refusal()),
+        })
+    }
+
+    /// The link ends while a chain of the frames asked for is on the air: behind the pass in which a
+    /// chain settled the next one is out.
+    async fn leave(&mut self, asked: &Leave) -> Result<Left, Unanswered> {
+        let offered = self.offers_at_once(asked.at, asked.first, asked.frames);
+        step!(offered.await?, Left::Refused);
+        let ask = Ask::Leave {
+            at: asked.at,
+            behind: asked.frames / 2,
+        };
+        let left = match self.radio(ask).await? {
+            Reply::Left {
+                settled,
+                on_the_air,
+            } => Left::Left {
+                settled: *settled,
+                on_the_air: *on_the_air,
+            },
+            Reply::Settled(Settling::NeedsStop(settled)) => Left::NeedsStop(*settled),
+            Reply::Settled(Settling::Hung(settled) | Settling::Settled(settled)) => {
+                Left::Hung(*settled)
+            }
+            other => Left::Refused(other.refusal()),
+        };
+        let _done = self.network(Order::Withdraw).await?;
+        if matches!(left, Left::Left { .. }) {
+            let gone = Order::Peer {
+                at: asked.at,
+                is: None,
+            };
+            let _done = self.network(gone).await?;
+        }
+        Ok(left)
+    }
+
+    /// One interface ends while frames go to a peer of the other.
+    async fn end_interface(
+        &mut self,
+        asked: &service::EndInterface,
+    ) -> Result<InterfaceEnded, Unanswered> {
+        let offered = self.offers_at_once(asked.beside, asked.first, asked.frames);
+        step!(offered.await?, InterfaceEnded::Refused);
+        let ask = Ask::EndInterface {
+            of: asked.of,
+            behind: asked.frames / 2,
+        };
+        let micros = match self.radio(ask).await? {
+            Reply::Ended { micros } => *micros,
+            Reply::Hung | Reply::Settled(_) => {
+                let _done = self.network(Order::Withdraw).await?;
+                return Ok(InterfaceEnded::Hung);
+            }
+            other => return Ok(InterfaceEnded::Refused(other.refusal())),
+        };
+        for at in crate::role::peers_of(asked.of) {
+            let _done = self.network(Order::Peer { at, is: None }).await?;
+        }
+        let settled = step!(self.settles(asked.frames).await?, InterfaceEnded::Refused);
+        Ok(match settled {
+            Settling::Settled(settled) => InterfaceEnded::Ended { settled, micros },
+            Settling::Hung(_) | Settling::NeedsStop(_) => InterfaceEnded::Hung,
+        })
+    }
+
+    /// The radio away and back in each round while half of its frames are to go.
+    async fn move_under(&mut self, asked: &service::MoveUnder) -> Result<MovedUnder, Unanswered> {
+        let mut all = Settled::default();
+        let mut longest = 0;
+        for round in 0..u16::from(asked.rounds) {
+            let first = asked.first.wrapping_add(round.wrapping_mul(asked.frames));
+            let offered = self.offers_at_once(asked.to, first, asked.frames);
+            step!(offered.await?, MovedUnder::Refused);
+            let ask = Ask::MoveUnder {
+                away: asked.away,
+                home: asked.home,
+                behind: asked.frames / 2,
+            };
+            match self.radio(ask).await? {
+                Reply::CameBack { shut_micros } => longest = longest.max(*shut_micros),
+                Reply::Refused(refusal) => return Ok(MovedUnder::Refused(*refusal)),
+                _ => {
+                    let _done = self.network(Order::Withdraw).await?;
+                    return Ok(MovedUnder::Hung);
+                }
+            }
+            match step!(self.settles(asked.frames).await?, MovedUnder::Refused) {
+                Settling::Settled(settled) => all = sum(&all, &settled),
+                Settling::Hung(_) | Settling::NeedsStop(_) => return Ok(MovedUnder::Hung),
+            }
+        }
+        Ok(MovedUnder::Moved {
+            settled: all,
+            shut_micros: longest,
+            taken_back: match self.radio(Ask::Took).await? {
+                Reply::Took(took) => took.taken_back,
+                other => return Ok(MovedUnder::Refused(other.refusal())),
+            },
+        })
+    }
+
+    async fn relay(&mut self, asked: &service::Relay) -> Result<Relays, Unanswered> {
+        let over = asked.over;
+        let between = match self.radio(Ask::Relays(over)).await? {
+            Reply::Relays(between) => *between,
+            other => return Ok(Relays::Refused(other.refusal())),
+        };
+        let _done = self.network(Order::Relay { over, between }).await?;
+        Ok(Relays::Relays)
+    }
+
+    /// Wait until what came was forwarded and settled.
+    async fn end_relay(&mut self) -> Result<Relayed, Unanswered> {
+        let (over, of) = match self.network(Order::EndRelay).await? {
+            Said::Relayed { over, of } => (over, of),
+            Said::Hung => return Ok(Relayed::Hung),
+            Said::Done | Said::Took(_) | Said::NoRelay => {
+                return Ok(Relayed::Refused(Refusal::NotLinked));
+            }
+        };
+        Ok(match self.radio(Ask::RelayWent(over)).await? {
+            Reply::RelayWent(settled) => Relayed::Ended {
+                of,
+                settled: *settled,
+            },
+            Reply::Hung => Relayed::Hung,
+            other => Relayed::Refused(other.refusal()),
+        })
+    }
+
+    /// What was received since this was asked last.
+    async fn take(&mut self) -> Result<Taken, Unanswered> {
+        // The network first: what the engine refused behind it is the next answer's.
+        let Said::Took(Came {
+            from,
+            group,
+            lent,
+            copied,
+        }) = self.network(Order::Take).await?
+        else {
+            return Ok(Taken::Refused(Refusal::StepFailed));
+        };
+        Ok(match self.radio(Ask::Took).await? {
+            Reply::Took(took) => Taken::Taken(Received {
+                from,
+                group,
+                lent,
+                copied,
+                ..*took
+            }),
+            other => Taken::Refused(other.refusal()),
+        })
+    }
+
+    /// The answer of what the radio's level does alone, and the network is told of a link.
+    async fn whole(&mut self, command: &Command, ask: Ask) -> Result<Answer, Unanswered> {
+        let answer = match self.radio(ask).await? {
+            Reply::Host(answer) => answer.clone(),
+            other => refused(command, other.refusal()),
+        };
+        let told = match (command, &answer) {
+            (Command::Join(join), Answer::Joined(Joined::Joined)) => Order::Peer {
+                at: join.at,
+                is: Some(join.peer),
+            },
+            (Command::Stop(_), Answer::Stopped(Stopped::Stopped { .. })) => Order::Rest,
+            _ => return Ok(answer),
+        };
+        let _done = self.network(told).await?;
+        Ok(answer)
+    }
+
+    async fn answers(&mut self, command: &Command) -> Result<Answer, Unanswered> {
+        Ok(match command {
+            Command::BringUp(_) => self.whole(command, Ask::BringUp).await?,
+            Command::Stop(_) => self.whole(command, Ask::Stop).await?,
+            Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
+            Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
+            Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
+            Command::Agree(asked) => self.whole(command, Ask::Agree(asked.at)).await?,
+            Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
+            Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
+            Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
+            Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
+            Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
+            Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
+            Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
+            Command::Send(asked) => Answer::Sent(self.send(asked).await?),
+            Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
+            Command::Leave(asked) => Answer::Left(self.leave(asked).await?),
+            Command::EndInterface(asked) => {
+                Answer::InterfaceEnded(self.end_interface(asked).await?)
+            }
+            Command::MoveUnder(asked) => Answer::MovedUnder(self.move_under(asked).await?),
+            Command::Relay(asked) => Answer::Relays(self.relay(asked).await?),
+            Command::EndRelay(_) => Answer::Relayed(self.end_relay().await?),
+            Command::Take(_) => Answer::Taken(self.take().await?),
+            Command::End(asked) => {
+                // The counts of a radio that is up.
+                if let Taken::Refused(refusal) = self.take().await? {
+                    return Ok(refused(command, refusal));
+                }
+                let _came = self.network(Order::Receives(asked.behind)).await?;
+                Answer::Ending(Ending::Ends)
+            }
+        })
+    }
+}
+
+impl Run<Owner> for Command {
+    type Answer<'c>
+        = &'c Answer
+    where
+        Owner: 'c;
+    async fn run(self, owner: &mut Owner) -> Ran<&Answer> {
+        *owner.answer = owner.answers(&self).await?;
+        if let (Self::End(asked), Answer::Ending(Ending::Ends)) = (&self, &*owner.answer) {
+            owner.ends.ready().await.send(asked.way);
+        }
+        Ok(owner.answer)
+    }
+}
+
+/// Two counts as one.
+const fn sum(one: &Settled, other: &Settled) -> Settled {
+    Settled {
+        by_interrupt: one.by_interrupt.saturating_add(other.by_interrupt),
+        otherwise: one.otherwise.saturating_add(other.otherwise),
+        acknowledged: one.acknowledged.saturating_add(other.acknowledged),
+        unanswered: one.unanswered.saturating_add(other.unanswered),
+        collided: one.collided.saturating_add(other.collided),
+        withdrawn: one.withdrawn.saturating_add(other.withdrawn),
+        lost: one.lost.saturating_add(other.lost),
+        aggregates: one.aggregates.saturating_add(other.aggregates),
+        longest: if one.longest > other.longest {
+            one.longest
+        } else {
+            other.longest
+        },
+    }
+}
+
+/// `command`'s answer that nothing was done for `refusal`.
+const fn refused(command: &Command, refusal: Refusal) -> Answer {
+    match command {
+        Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
+        Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
+        Command::Listen(_) => Answer::Listening(Listening::Refused(refusal)),
+        Command::Agree(_) => Answer::Agreed(Agreed::Refused(refusal)),
+        Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
+        Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
+        Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
+        Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
+        Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
+        Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
+        Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
+        Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
+        Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
+        Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
+        Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
+        Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
+        Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
+        Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
+        Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
+        Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
+    }
+}

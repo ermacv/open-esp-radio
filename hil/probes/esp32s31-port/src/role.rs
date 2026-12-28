@@ -27,7 +27,7 @@ pub(crate) use both::*;
 #[cfg(not(any(feature = "access-point", feature = "both")))]
 pub(crate) use station::*;
 
-use oer_hil_services_wifi_port::{Key, Refusal, Traffic};
+use oer_hil_services_wifi_port::{Interface, Key, Refusal, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -66,17 +66,43 @@ use core::num::NonZeroU8;
 
 use crate::ends::{Ends, PRIORITY, Steady};
 use crate::memory::{Caps, MPDU, ProbePort};
+use crate::radio::Identity;
 
 /// The clients that an access point has places for: the most that a network of ours serves, so that the
 /// image's check of copies speaks of its tables. The scenario names the first few of them.
 #[cfg(any(feature = "access-point", feature = "both"))]
-const CLIENTS: usize = 15;
+pub(crate) const CLIENTS: usize = 15;
 #[cfg(any(feature = "access-point", feature = "both"))]
 const _: () = {
     if CLIENTS < oer_hil_services_wifi_port::CLIENTS {
         panic!("each client that the host may name has a place");
     }
 };
+/// The board's address in each interface's network.
+pub(crate) fn owns(identity: &Identity) -> [[u8; 6]; crate::memory::SIDES] {
+    let of_station = cfg!(not(feature = "access-point"));
+    let first = if of_station {
+        identity.station
+    } else {
+        identity.ap
+    };
+    let mut owns = [identity.ap.get().octets(); crate::memory::SIDES];
+    if let Some(own) = owns.first_mut() {
+        *own = first.get().octets();
+    }
+    owns
+}
+
+/// The host's numbers of the peers of the interface `of`: of a radio that is both, zero is the station's.
+pub(crate) fn peers_of(of: Interface) -> core::ops::Range<u8> {
+    let every = u8::try_from(oer_hil_services_wifi_port::PEERS).unwrap_or(u8::MAX);
+    match of {
+        Interface::Station => 0..1,
+        Interface::AccessPoint if cfg!(feature = "both") => 1..every,
+        Interface::AccessPoint => 0..every,
+    }
+}
+
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 4;
 /// The receive window of an agreement: it leaves staging places free.

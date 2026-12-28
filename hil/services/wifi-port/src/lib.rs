@@ -519,8 +519,8 @@ pub enum RateSet {
     Refused(Refusal),
 }
 
-/// Forward the frames of peer zero to peer one and those of peer one to peer zero, each out of the
-/// buffer it came in, with a new Ethernet header: this board's access point as its source. Until
+/// Forward the frames of peer zero to peer one and those of peer one to peer zero, each copied behind a
+/// new Ethernet header: this board's access point as its source. Until
 /// [`EndRelay`] they are the counts' of [`Relayed`] alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Relay {
@@ -560,9 +560,7 @@ pub struct EndRelay {}
 pub struct Forwarded {
     /// The frames that came.
     pub came: u16,
-    /// Of them, those that went on out of the buffer they came in.
-    pub exchanged: u16,
-    /// Those whose payload lay elsewhere, copied into a buffer of the transmit side.
+    /// Of them, those that went on, each copied into a buffer that the engine lent for it.
     pub copied: u16,
     /// Those that found no place to wait in.
     pub dropped: u16,
@@ -632,10 +630,23 @@ pub struct FromPeer {
     pub whole: u16,
     /// Its frames with another header or payload.
     pub mismatched: u16,
-    /// The number of the last whole frame.
+    /// The number of the first whole frame, and that of the last.
+    pub first: Option<u16>,
     pub last: Option<u16>,
     /// The whole frames whose number is not above the last one's.
     pub behind: u16,
+}
+
+impl FromPeer {
+    /// A whole frame of the number `number` came.
+    pub fn came(&mut self, number: u16) {
+        self.whole = self.whole.saturating_add(1);
+        if self.last.is_some_and(|last| number <= last) {
+            self.behind = self.behind.saturating_add(1);
+        }
+        self.first.get_or_insert(number);
+        self.last = Some(number);
+    }
 }
 
 /// The least and the most of `seen` and `value`.

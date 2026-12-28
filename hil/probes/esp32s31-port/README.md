@@ -15,7 +15,7 @@ zero is its own access point and its clients come behind it. There is no control
 
 | Level | What runs |
 |---|---|
-| the application's | three roots: the radio's session, whole, the console with its commands, and the one that ends the program |
+| the application's | four roots: the radio's session, whole; the console with its commands; the one that ends the program; and the network of the board's interfaces |
 | the radio's | one task: the port's parts, built once in their place, the ring's server among them; and over them one installation behind the other, a port and an engine each |
 | above it | the MAC's handler, which latches and pends; the timer's handler |
 
@@ -25,8 +25,18 @@ the task between two waits comes near it.
 
 ## Beside the engine
 
-`src/ends.rs`: a network on the engine's own task, which writes a frame into each buffer it is granted
-and reads each received one where it is lent; one rate and one transmission a frame; no backoff.
+`src/ends.rs`: the radio's end of the bridge to the network
+(`oer-protocols-bridges-ieee80211-ethernet`; for `both`, the two interfaces' as one), who is linked, and
+one rate and one transmission a frame; no backoff.
+
+`src/network.rs` stands in a network's place at the bridge's other end, a port an interface. It writes
+the frames that the host asked for, each into a buffer that it is lent, and reads those that came where
+they lie, or in a place of its own where the engine copied one. It answers every buffer, with a frame or
+unused: a buffer without an answer holds its category for every peer of the radio. A relay's frames it
+keeps, two of a peer at the most, and copies on.
+
+A command of the host's is asked in parts (`src/owner.rs`): what of it is the radio's and what the
+network's (`src/ask.rs`, `network::Order`). The answers are put together on the console's root.
 
 ## What is counted
 
@@ -41,7 +51,7 @@ port, and what a cold start asks of the platform (`../esp32s31-case-c-sender/src
 
 ## How it ends
 
-The host may ask the program to end behind so many frames more: the radio's level counts them, and
+The host may ask the program to end behind so many frames more: the network counts them, and
 a third root of the application's level restarts the chip or traps, 50 ms behind the answer. The
 radio is told nothing. A start answers how it found the modem's clocks, read before anything of its
 own touches the radio.

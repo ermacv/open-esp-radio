@@ -346,6 +346,12 @@ const fn by_their_interrupts(settled: &Settled) -> bool {
     settled.by_interrupt == FRAMES && settled.otherwise == 0
 }
 
+/// The first frame that came is the first that was sent, `first`, where each of `frames` was acknowledged:
+/// with one lost, `settled` does not tell which.
+fn begins(settled: &Settled, frames: u16, of: &FromPeer, first: u16) -> bool {
+    settled.acknowledged < frames || of.first == Some(first)
+}
+
 /// A way: the sender and its number for the receiver, the receiver and its number for the sender.
 type Way<'a> = ((&'a str, u8), (&'a str, u8));
 
@@ -386,6 +392,7 @@ fn one_way(
                 .contains(&of.whole)
             // The air loses some, a deaf board all.
             && settled.acknowledged >= const { FRAMES / 2 }
+            && begins(&settled, FRAMES, &of, first)
             && of.mismatched == 0
             && !elsewhere
             && received.earlier_key == 0
@@ -395,7 +402,7 @@ fn one_way(
 }
 
 /// The two stations send to each other at once through the access point, each under its own key, at
-/// either rate. The access point sends a frame on out of the buffer it came in, and copies none.
+/// either rate. The access point's network copies each into a buffer that the engine lent for it.
 fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Plain)?;
     for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
@@ -507,16 +514,16 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
     let Relayed::Ended { of, settled } = relayed else {
         return Err(Failure::Fail(format!("relay: {name}: {AP}: {relayed:?}")));
     };
-    let exchanged = of
+    let copied = of
         .iter()
-        .fold(0_u16, |sum, way| sum.saturating_add(way.exchanged));
+        .fold(0_u16, |sum, way| sum.saturating_add(way.copied));
     let chains = settled.by_interrupt.saturating_add(settled.otherwise);
     let ended = match beside {
         // Each went once, and its chain ended.
-        Beside::Nothing | Beside::Moves => chains == exchanged && settled.collided == 0,
+        Beside::Nothing | Beside::Moves => chains == copied && settled.collided == 0,
         // Each has a last chain, and each other of its chains was unanswered or lost its slot.
         Beside::TwoQueues => {
-            settled.collided > 0 && settled.acknowledged.saturating_add(settled.lost) == exchanged
+            settled.collided > 0 && settled.acknowledged.saturating_add(settled.lost) == copied
         }
     };
     check(
@@ -538,12 +545,11 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         check(
             (acknowledged..=const { RELAYS * FRAMES }).contains(&way.came)
                 && acknowledged >= const { RELAYS * FRAMES / 2 }
-                // None was copied, and what found no place is the odd one.
-                && way.came == way.exchanged.saturating_add(way.dropped)
-                && way.copied == 0
+                // What found no place is the odd one.
+                && way.came == way.copied.saturating_add(way.dropped)
                 && way.dropped <= way.came / 10
                 // Each octet as the other station wrote it, in the order of its numbers.
-                && of_peer.whole <= way.exchanged
+                && of_peer.whole <= way.copied
                 && of_peer.mismatched == 0
                 && of_peer.behind == 0
                 && of_peer.last.is_some_and(|last| {
@@ -557,7 +563,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
     }
     // A frame whose acknowledgement was lost was received too.
     check(
-        settled.acknowledged <= whole && settled.acknowledged >= exchanged / 2,
+        settled.acknowledged <= whole && settled.acknowledged >= copied / 2,
         format!("relay: {name}: {whole} frames came of {settled:?}"),
     )
 }
@@ -663,7 +669,8 @@ fn first_chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
         link_up(cx, Traffic::Qos)?;
         start_bss(cx, AP, Protection::Sealed(Key::Third))?;
         std::thread::sleep(FIRST_BEACONS);
-        for from in [AP, station] {
+        for (from, to) in [(AP, station), (station, AP)] {
+            take(cx, to)?;
             // Before a frame of data: of the access point the beacons alone.
             let before = take(cx, from)?;
             let mut settled_each = Vec::new();
@@ -679,7 +686,9 @@ fn first_chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 settled_each.push(settled(from, sent)?);
             }
             let behind = take(cx, from)?;
+            let received = take(cx, to)?;
             let name = format!("first-chains/{run}-run");
+            keep(cx, to, &format!("{name}/received"), &received);
             keep(cx, from, &format!("{name}/before"), &before);
             keep(cx, from, &format!("{name}/settled"), &settled_each);
             keep(cx, from, &format!("{name}/behind"), &behind);
@@ -689,15 +698,28 @@ fn first_chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     && settled_each
                         .iter()
                         .all(|settled| settled.by_interrupt == 1 && settled.withdrawn == 0)
+                    && came_of_each(&settled_each, &received)
                     && !behind.needs_stop,
                 format!(
-                    "first-chains: the {run} run: {from}: {before:?}, then {settled_each:?} and {behind:?}"
+                    "first-chains: the {run} run: {from}: {before:?}, then {settled_each:?} and {behind:?}, {to} received {received:?}"
                 ),
             )?;
         }
         all_stop(cx)?;
     }
     Ok(())
+}
+
+/// Of the frames sent one by one, numbered from zero, as many came whole to the first peer as were
+/// acknowledged, and the first of them where each was.
+fn came_of_each(settled: &[Settled], received: &Received) -> bool {
+    let [of, ..] = received.from;
+    let acknowledged = settled.iter().fold(0_u16, |sum, settled| {
+        sum.saturating_add(settled.acknowledged)
+    });
+    of.mismatched == 0
+        && of.whole >= acknowledged
+        && (usize::from(acknowledged) < settled.len() || of.first == Some(0))
 }
 
 /// The access point sends to one station by voice's queue and to the other by video's, at once: a
@@ -955,6 +977,7 @@ fn aggregated(
             && (settled.acknowledged..=FRAMES).contains(&of.whole)
             && settled.acknowledged >= const { FRAMES / 2 }
             && settled.acknowledged.saturating_add(settled.lost) >= FRAMES
+            && begins(&settled, FRAMES, &of, first)
             && (of.mismatched, of.behind) == (0, 0)
             && others.iter().all(|of| *of == FromPeer::default())
             && (received.earlier_key, received.refused) == (0, 0)
@@ -1128,6 +1151,7 @@ fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<
             by_their_interrupts(settled)
                 && settled.acknowledged >= const { FRAMES / 2 }
                 && (settled.acknowledged..=FRAMES).contains(&of.whole)
+                && begins(settled, FRAMES, &of, 0)
                 && of.mismatched == 0
         }) && received
             .from

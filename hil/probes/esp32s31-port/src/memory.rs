@@ -6,14 +6,15 @@ use core::{marker::PhantomData, mem::MaybeUninit};
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_memory_dma::{
-    arena::{Arena, Brand, Handle, HandleSet, Home},
+    arena::{Arena, Brand, Handle, HandleSet, Home, Loan},
     placed::Placed,
 };
-use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Lending};
 use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
 };
 use oer_portable_values_bounded::Index;
+use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
     MpduOctets, PhyFormat, RateSupport, Width,
@@ -34,6 +35,7 @@ use oer_protocols_ieee80211_wire::{
     beacon::{AP_BEACON_CAPACITY, AP_PROBE_RESPONSE_CAPACITY},
     data::DataHeaderTemplate,
 };
+use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, OwnRing, PortEnds, Receive, RingRest,
     capabilities::CAPS,
@@ -52,11 +54,11 @@ use oer_soc_espressif_esp32s31_hal::{
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 
 use crate::ends::{Net, Steady};
 use crate::image::OfPort;
-use crate::role::{Engine, Layout, PEERS};
+use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
 /// MPDU a buffer.
@@ -231,7 +233,110 @@ static FRAGMENTS: Place<OfFragments, Fragments> =
 pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
 /// The network that the engine serves, and what its links' rates go by.
 static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
-type OfBeside = Next<OfFragments>;
+/// The board's interfaces, each with a network behind it.
+pub(crate) const SIDES: usize = if cfg!(feature = "both") { 2 } else { 1 };
+/// The received units that a network has at once, and the places that it gives to copy into.
+const UNITS: usize = 4;
+pub(crate) const COPIES: usize = 2;
+const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
+/// The octets of a place to copy into: the longest payload of an Ethernet frame.
+const BLOCK: usize = 1_500;
+/// Every such place of the board.
+type Blocks = [[u8; BLOCK]; SIDES * COPIES];
+
+/// A place of the network's to copy into.
+pub(crate) struct Block(pub(crate) &'static mut [u8; BLOCK]);
+impl CopyPlace for Block {
+    const OCTETS: usize = BLOCK;
+    fn octets(&mut self) -> &mut [u8] {
+        self.0
+    }
+}
+
+/// A buffer as the port lends it, and a received unit.
+type Lendable = Room<TxBuffer, BUFFERS>;
+type Unit = Loan<Lent, PLACE>;
+/// How the network's task is told, and the radio's.
+type Told = AtomicWaker;
+type Radio = crate::image::RadioNotify;
+/// What lies between the engine and one interface's network, and the two ends of it.
+type NetLanes = Lanes<Lendable, Unit, Block, PEERS, MSDU, LENT, UNITS, COPIES, LANE, Radio, Told>;
+type NetRadio = bridge::Radio<
+    'static,
+    Lendable,
+    Unit,
+    Block,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    Radio,
+    Told,
+>;
+pub(crate) type NetPort = bridge::Port<
+    'static,
+    Lendable,
+    Unit,
+    Block,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    Radio,
+    Told,
+>;
+/// A received unit that the network keeps.
+pub(crate) type Held = bridge::Kept<Unit, PEERS>;
+/// The radio's ends, until its task joins them ([`net_end`]).
+pub(crate) type NetRadios = [&'static mut NetRadio; SIDES];
+/// They, as one network.
+#[cfg(not(feature = "both"))]
+pub(crate) type NetEnd = &'static mut NetRadio;
+#[cfg(feature = "both")]
+pub(crate) type NetEnd = bridge::Both<'static, NetRadio, NetRadio, { crate::role::CLIENTS }>;
+
+#[cfg(not(feature = "both"))]
+pub(crate) const fn net_end([radio]: NetRadios) -> NetEnd {
+    radio
+}
+#[cfg(feature = "both")]
+pub(crate) const fn net_end([station, access_point]: NetRadios) -> NetEnd {
+    bridge::Both::new(station, access_point)
+}
+
+type OfLanes = Next<OfFragments>;
+static LANES: Place<OfLanes, [MaybeUninit<NetLanes>; SIDES]> =
+    Place::new([const { MaybeUninit::uninit() }; SIDES]);
+type OfMarks = Next<OfLanes>;
+static MARKS: Place<OfMarks, [Marks; SIDES]> = Place::new([const { Marks::new() }; SIDES]);
+type OfNetEnds = Next<OfMarks>;
+/// The places of the two ends of an interface's lanes.
+type NetEnds = (MaybeUninit<NetRadio>, MaybeUninit<NetPort>);
+static NET_ENDS: Place<OfNetEnds, [NetEnds; SIDES]> =
+    Place::new([const { (MaybeUninit::uninit(), MaybeUninit::uninit()) }; SIDES]);
+type OfBlocks = Next<OfNetEnds>;
+static BLOCKS: Place<OfBlocks, Blocks> = Place::new([[0; BLOCK]; SIDES * COPIES]);
+
+/// What the network's task is made over.
+pub(crate) struct Behind {
+    pub(crate) ports: [&'static mut NetPort; SIDES],
+    pub(crate) blocks: &'static mut Blocks,
+}
+
+/// Which way a frame goes in each interface's network.
+const WAYS: [Interface; SIDES] = {
+    let mut ways = [Interface::AccessPoint; SIDES];
+    if cfg!(not(feature = "access-point")) {
+        ways[0] = Interface::Station;
+    }
+    ways
+};
+
+type OfBeside = Next<OfBlocks>;
 /// Where everybody beside the port and the engine lies: made on the port's task, whose alone they are.
 static ENDS: Place<OfBeside, Ground<ENDS_OCTETS>> = Place::new(zeroed());
 pub(crate) const ENDS_OCTETS: usize = size_of::<crate::ends::Ends>();
@@ -283,6 +388,7 @@ pub(crate) struct Memory {
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
     pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
+    pub(crate) radios: NetRadios,
     pub(crate) ends: &'static mut Ground<ENDS_OCTETS>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
@@ -300,7 +406,8 @@ impl Memory {
         seen: MacSeen,
         link: PortLink<crate::image::RadioNotify>,
         cycles: CycleCounter,
-    ) -> Result<Self, Name<32>> {
+        notify: impl Fn() -> Radio,
+    ) -> Result<(Self, Behind), Name<32>> {
         let (ring, rights) = rights.next();
         let (stages, rights) = rights.next();
         let (down, rights) = rights.next();
@@ -320,7 +427,28 @@ impl Memory {
         let (port, rights) = rights.next();
         let (air, rights) = rights.next();
         let (fragments, rights) = rights.next();
+        let (lanes, rights) = rights.next();
+        let (marks, rights) = rights.next();
+        let (net_ends, rights) = rights.next();
+        let (blocks, rights) = rights.next();
         let (ends, _left) = rights.next();
+        let mut radios = heapless::Vec::<_, SIDES>::new();
+        let mut ports = heapless::Vec::<_, SIDES>::new();
+        let sides = LANES.take(lanes).iter_mut().zip(MARKS.take(marks));
+        for (((lanes, marks), (radio, port)), way) in sides.zip(NET_ENDS.take(net_ends)).zip(WAYS) {
+            let (network, home) = (Told::new(), Told::new());
+            let (answers, room) = (notify(), notify());
+            let lanes = lanes.write(Lanes::new(network, home, answers, room, notify(), notify()));
+            let (radio, port) = lanes.split(marks, (radio, port), way);
+            // One of each a side.
+            let _full = (radios.push(radio).is_err(), ports.push(port).is_err());
+        }
+        let radios = radios.into_array().map_err(|_| name!("net-sides"; 32))?;
+        let ports = ports.into_array().map_err(|_| name!("net-sides"; 32))?;
+        let behind = Behind {
+            ports,
+            blocks: BLOCKS.take(blocks),
+        };
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -341,7 +469,7 @@ impl Memory {
         }
         let (down_tx, down_rx) = DOWN_QUEUE.take(down).split();
         let places = LONG_LENT.take(long).of(LONG_PLACES.take(places).each_mut());
-        Ok(Self {
+        let memory = Self {
             seen,
             link,
             ring: RingRest {
@@ -381,10 +509,12 @@ impl Memory {
             air: AIR.take(air),
             fragments: FRAGMENTS.take(fragments),
             net: NET.take(net),
+            radios,
             ends: ENDS.take(ends),
             key: KEY.take(key),
             words,
-        })
+        };
+        Ok((memory, behind))
     }
 }
 
