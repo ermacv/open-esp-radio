@@ -43,6 +43,12 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         HT_OPERATION = 61,
         /// Secondary Channel Offset.
         SECONDARY_CHANNEL_OFFSET = 62,
+        /// 20/40 BSS Coexistence.
+        BSS_COEXISTENCE = 72,
+        /// 20/40 BSS Intolerant Channel Report.
+        INTOLERANT_CHANNEL_REPORT = 73,
+        /// Overlapping BSS Scan Parameters.
+        OVERLAPPING_BSS_SCAN_PARAMETERS = 74,
         /// Management MIC.
         MANAGEMENT_MIC = 76,
         /// Extended Capabilities.

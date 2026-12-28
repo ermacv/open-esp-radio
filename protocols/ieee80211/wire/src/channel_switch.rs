@@ -49,6 +49,9 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_s
     /// SOURCE: IEEE Std 802.11-2024, Annex E, Table E-4 (Global operating
     /// classes).
     OperatingClass {
+        /// None that is known: a 20/40 BSS Intolerant Channel Report has it for a BSS that names none
+        /// (9.4.2.56).
+        UNKNOWN = 0,
         /// 2.4 GHz, 20 MHz, channels 1 to 13.
         GHZ2_4_MHZ20 = 81,
         /// 2.4 GHz, 20 MHz, channel 14.
@@ -351,6 +354,8 @@ oer_portable_values_wire::bitfield! {
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.25, Table 9-192 (Extended Capabilities field).
     pub(crate) struct ExtendedCapabilities[1] (little) {
+        /// 20/40 BSS Coexistence Management Support.
+        pub coexistence_management, with_coexistence_management: bool = 0..1;
         pub extended_channel_switching, with_extended_channel_switching: bool = 2..3;
     }
 }

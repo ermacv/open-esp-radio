@@ -42,6 +42,7 @@ pub mod ccmp;
 pub mod channel;
 pub mod channel_switch;
 mod closed_code;
+pub mod coexistence;
 pub mod country;
 pub mod data;
 pub mod eapol;
