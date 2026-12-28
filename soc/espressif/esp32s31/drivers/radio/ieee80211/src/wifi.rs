@@ -776,6 +776,14 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
         self.parts.rx.down()
     }
 
+    /// The raw bits 2, 3, 4 and 9, taken.
+    pub fn take_reception_ends(&mut self) -> u32 {
+        match self.parts.radio.runs() {
+            Some(runs) => runs.mac.open().mac_mut().take_reception_ends(),
+            None => 0,
+        }
+    }
+
     /// The causes 5 and 24.
     pub fn close_auxiliaries(&mut self, closed: bool) {
         if let Some(runs) = self.parts.radio.runs() {

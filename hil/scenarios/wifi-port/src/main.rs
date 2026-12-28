@@ -1070,10 +1070,15 @@ fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
         check(set == RateSet::Set, format!("sizes: {station}: {set:?}"))?;
         channel_is_clear(cx, &format!("sizes-{window}"))?;
         if window == 0 {
+            // Nobody of ours sends: what is on the channel is others'.
+            for _ in 0..4 {
+                watched(cx, "nobody", still(([1, 1], false)), Loads::Nothing)?;
+            }
             for sizes in each {
                 let pace = Pace::Every { micros: 10_000 };
                 watched(cx, "lone", still(sizes), Loads::Paced(3, pace))?;
                 watched(cx, "one-behind-another", still(sizes), Loads::Stream(10))?;
+                watched(cx, "three", still(sizes), Loads::Stream(3))?;
             }
             continue;
         }
@@ -1110,6 +1115,7 @@ fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// What the station sends under a watch.
 #[derive(Clone, Copy)]
 enum Loads {
+    Nothing,
     Paced(u16, Pace),
     Stream(u16),
 }
@@ -1134,6 +1140,7 @@ fn watched(
     let watch = cx.device(AP)?.post(asked)?;
     std::thread::sleep(Duration::from_millis(5));
     let settled = match load {
+        Loads::Nothing => Settled::default(),
         Loads::Paced(frames, pace) => {
             let category = Category::BestEffort;
             let send = Send {

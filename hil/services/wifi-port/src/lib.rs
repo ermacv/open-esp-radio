@@ -642,7 +642,8 @@ pub struct Sizes {
 ///
 /// 1 to 7: an entry of the handler, bit 0 for the cause 5, bit 1 for 14 and bit 2 for 24. 8: an entry
 /// of another cause. 16, 17: a unit was found in the ring, 17 of an aggregate; the value is the time
-/// from the last one's PPDU to its own, as the receive header has it. 32: the octets were stored; the
+/// from the last one's PPDU to its own, as the receive header has it. 65 to 79: raw bits were found and cleared, 64 and the
+/// bits 2, 3, 4 and 9 as its bits 0 to 3. 32: the octets were stored; the
 /// value is the cycles that it took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Watched {

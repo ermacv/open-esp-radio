@@ -80,6 +80,28 @@ impl<P: Placement> Mac<P> {
         self.words.order(Fence::All);
     }
 
+    /// A measure: which of the raw bits 2, 3, 4 and 9 stand, in bits 0 to 3; they alone are cleared.
+    /// Their causes stay closed.
+    pub fn take_reception_ends(&mut self) -> u32 {
+        let raw = self
+            .interrupt_events
+            .sample_mac_interrupt_raw()
+            .drop_bits_0_1_opaque()
+            .drop_bits_5_8_opaque()
+            .drop_bits_10_20_opaque()
+            .drop_fatal_assertion()
+            .drop_bits_22_31_opaque();
+        let of = |stands: bool, place: u32| u32::from(stands) << place;
+        let ends = of(raw.bit_2_opaque(), 0)
+            | of(raw.bit_3_opaque(), 1)
+            | of(raw.bit_4_opaque(), 2)
+            | of(raw.bit_9_opaque(), 3);
+        if ends != 0 {
+            self.interrupt_events.acknowledge_mac_interrupt_raw(raw);
+        }
+        ends
+    }
+
     /// A measure: the two auxiliaries of a receive alone, closed or open, the others as they are.
     pub fn close_auxiliary_causes(&mut self, closed: bool) {
         self.words.modify_enable(|w| {

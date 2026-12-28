@@ -886,6 +886,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             .now()
             .saturating_add(Duration::from_micros(asked.micros.into()));
         let mut looks = 0_u32;
+        // What stands from before is no end of these.
+        let _before = self.port.take_reception_ends();
         steps::WATCHED_AT.store(0, Relaxed);
         let mut last = cycle32().count();
         loop {
@@ -894,6 +896,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 break;
             }
             looks = looks.wrapping_add(1);
+            let ends = self.port.take_reception_ends();
+            if ends != 0 {
+                steps::event(64 + ends, 0);
+            }
             let down = self.port.watch(now);
             if let Some(sizes) = then.take_if(|_| down >= usize::from(asked.behind)) {
                 let began = cycle32().count();
