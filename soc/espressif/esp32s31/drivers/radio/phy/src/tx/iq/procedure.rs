@@ -264,7 +264,7 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
             registers,
             mismatch(
                 TxIqMismatchPolarity::Inverted,
-                request.attenuation.below_as_a_byte(GAIN_ATTENUATION_STEP),
+                request.attenuation.lowered(GAIN_ATTENUATION_STEP),
             ),
             record,
             site,

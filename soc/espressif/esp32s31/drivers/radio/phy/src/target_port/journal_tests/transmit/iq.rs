@@ -436,9 +436,11 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
     }
 }
 
-/// The cover at 0x30 over `samples` against the vendor's writing
-/// `written`: its result and its record.
-fn covered(
+/// The cover at `attenuation` over `samples` against the vendor's at the two
+/// tones `cover`, writing `written`: its result and its record.
+fn covered_at(
+    attenuation: i8,
+    cover: [u8; 2],
     samples: Samples,
     written: [(i8, i8); 8],
 ) -> (
@@ -452,7 +454,9 @@ fn covered(
                 counter,
                 hardware,
                 PhyTxIqCoverRequest {
-                    attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x30),
+                    attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                        attenuation,
+                    ),
                     selector: crate::hardware::ToneSelector::Calibration,
                     reference_codes: REFERENCE_CODES,
                 },
@@ -464,12 +468,44 @@ fn covered(
             assert!(vendor_cover(
                 counter,
                 hardware,
-                [0x24, 0x30],
+                cover,
                 crate::tx::sar::ToneArm::Kept,
                 written
             ));
         },
     )
+}
+
+/// The cover at 0x30.
+fn covered(
+    samples: Samples,
+    written: [(i8, i8); 8],
+) -> (
+    Result<crate::tx::iq::PhyTxIqCoverOutcome, PhyFault>,
+    PhyRecord,
+) {
+    covered_at(0x30, [0x24, 0x30], samples, written)
+}
+
+/// The gain's tone lies 12 below the phase's and stops at zero, from below zero too: the vendor's
+/// byte is signed. No calibration gives one below zero
+/// ([`crate::tx::calibration::ToneAttenuation`]).
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_txiq_cover` run at 80, 5, 255 and 236: the tones 68 and 80, 0
+/// and 5, 0 and -1, 0 and -20.
+#[test]
+fn the_gain_s_tone_stops_at_zero() {
+    for (attenuation, tones) in [
+        (80, [68, 80]),
+        (5, [0, 5]),
+        (-1, [0, 0xff]),
+        (-20, [0, 0xec]),
+    ] {
+        let (result, record) =
+            covered_at(attenuation, tones, Samples::Constant(at_power(0x40)), STILL);
+        assert!(result.is_ok(), "{attenuation}");
+        assert_eq!(record, PhyRecord::CLEAN, "{attenuation}");
+    }
 }
 
 /// `phy_txiq_cover`: seven iterations; each writes the gain, then the

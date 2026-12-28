@@ -525,7 +525,7 @@ pub(crate) fn power_control_point<
     // conversions clear the arm after ready.
     let arm = crate::tx::sar::ToneArm::Cleared;
     let base = i16::from(request.base_attenuation.quarters());
-    let mut serial_error = i16::from(request.initial_attenuation.byte()).wrapping_sub(base);
+    let mut serial_error = i16::from(request.initial_attenuation.quarters()).wrapping_sub(base);
     let mut previous_error = 2_i16;
     let mut iteration = 0_u8;
     loop {

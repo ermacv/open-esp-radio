@@ -21,9 +21,11 @@ use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
-/// The attenuation of the calibrations' tone, in quarters of a decibel: -20 to 120. Below zero,
-/// where the search's back-off may end ([`power_attenuation`]), it amplifies: the byte is signed,
-/// and the tone's register takes it negated.
+/// The attenuation of the calibrations' tone, in quarters of a decibel: 0 to 120. The byte is
+/// signed, as the vendor's, and below zero it would amplify: the tone's register takes it negated.
+/// No calibration ends there. The search of [`power_attenuation`] goes below zero only in its
+/// back-off by 20, which follows a power that rose, so an error past 3: such an attenuation is
+/// neither accepted nor given to the tone, and the move from it is bounded.
 ///
 /// SOURCE(esp32s31): `phy_tx_cap_init` +0xa4..+0xac keeps the search's answer as a signed byte in
 /// `phy_param[24]`, and `phy_tx_pwctrl_init_cal_new` (+0xb0) and `phy_txiq_cal_init` (+0x98) load
@@ -49,7 +51,7 @@ impl ToneAttenuation {
         self.0.cast_unsigned()
     }
 
-    /// Of a search's halfword, which lies within -20 to 120: its low byte, as the vendor's.
+    /// Of a search's halfword: its low byte, as the vendor's.
     ///
     /// SOURCE: rev0 ROM `phy_get_power_atten` (0x2f82_b0c8): the back-off is a
     /// 16-bit subtraction (`addi s9, t1, -20` at +0x88, then a sign extension
@@ -68,11 +70,6 @@ impl ToneAttenuation {
         } else {
             self.0
         })
-    }
-
-    /// `by` less where the byte, read without its sign, holds it, and else zero.
-    pub(crate) const fn below_as_a_byte(self, by: Self) -> Self {
-        Self(self.byte().saturating_sub(by.byte()).cast_signed())
     }
 
     /// `by` more, held to 0 to [`Self::MOST`].

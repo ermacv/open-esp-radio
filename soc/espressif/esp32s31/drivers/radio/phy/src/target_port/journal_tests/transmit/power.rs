@@ -159,6 +159,31 @@ mod power_control_point {
         assert_eq!(point(90, 10, &[0], &[100, 100]), ended(90, 100, 2));
     }
 
+    /// A start below zero is held at 0 for the tone alone: the error moves it from where it stood.
+    /// No calibration gives one ([`crate::tx::calibration::ToneAttenuation`]); what the vendor makes
+    /// of it was read off a run.
+    ///
+    /// SOURCE(esp32s31): `phy_tx_pwctrl_init_cal_new` from `phy_param[24]` = 255 and 236 over a
+    /// silent detector, each error held at 24: 0, 17, 35, 53, 71, 89, 100 and 0, 0, 16, 34, 52, 70,
+    /// 88, 100.
+    #[test]
+    fn a_start_below_zero_is_read_with_its_sign() {
+        assert_eq!(
+            point(20, -21, &[-26], &[0]),
+            ended(20, 0, 1),
+            "no less than none"
+        );
+        let hot = &[24][..];
+        assert_eq!(
+            point(20, -21, hot, &[0, 17, 35, 53, 71, 89, 100]),
+            ended(20, 100, 7)
+        );
+        assert_eq!(
+            point(20, -40, hot, &[0, 0, 16, 34, 52, 70, 88, 100]),
+            ended(20, 100, 8)
+        );
+    }
+
     /// A point asks for 100 at the most, however much stands before it.
     #[test]
     fn an_attenuation_above_a_hundred_asks_for_a_hundred() {
