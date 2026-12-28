@@ -5,8 +5,10 @@
 
 use std::{fmt, io::Write as _, time::Duration};
 
+use oer_lab_capture::stderr::read_stderr;
+
 mod record;
-pub use record::{CommandLog, CommandObservation, CommandRecord, Stderr, read_stderr};
+pub use record::{CommandLog, CommandObservation, CommandRecord};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -220,6 +222,18 @@ pub fn host_key(boot_id: &str) -> Result<String> {
         "openwrt-host-boot:{}",
         identity.to_ascii_lowercase()
     ))
+}
+
+impl oer_lab_capture::Machine for Ssh {
+    fn run(&mut self, script: &str) -> Result<String> {
+        Remote::run(self, script)
+    }
+    fn start(&self, script: &str) -> Result<oer_os_process::owned::Child> {
+        Ssh::start(self, script)
+    }
+    fn another(&self) -> Self {
+        self.parallel()
+    }
 }
 
 impl Remote for Ssh {

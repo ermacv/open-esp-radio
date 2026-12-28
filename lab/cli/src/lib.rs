@@ -27,6 +27,7 @@ mod command;
 mod discover;
 mod init;
 mod install;
+mod laptop;
 mod local_fixtures;
 mod phone;
 mod router;
@@ -74,6 +75,8 @@ enum StandCommand {
     Owner(command::OwnerCli),
     Preempt(command::PreemptCli),
     Router(router::RouterCli),
+    /// The Wi-Fi radio of the lab's laptop, this host.
+    Laptop(laptop::LaptopCli),
     /// The lab's phone: a person's, on USB while it is used.
     Phone(phone::PhoneCli),
     #[command(flatten)]
@@ -151,6 +154,7 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
         Some(StandCommand::Owner(cli)) => command::owner(&ctx, cli),
         Some(StandCommand::Preempt(cli)) => command::preempt(&options.owner(parent, &ctx)?, cli),
         Some(StandCommand::Router(cli)) => router::router(options.owner(parent, &ctx)?, cli),
+        Some(StandCommand::Laptop(cli)) => laptop::laptop(options.owner(parent, &ctx)?, cli),
         Some(StandCommand::Phone(cli)) => phone::phone(options.owner(parent, &ctx)?, cli),
         Some(StandCommand::Discovery(cli)) => {
             discover::stand(parent, &ctx, || options.owner(parent, &ctx), cli)

@@ -12,6 +12,7 @@
       "owner",
       "preempt",
       "router",
+      "laptop",
       "phone",
       "discover",
       "doctor",
@@ -177,6 +178,32 @@
       "--ac",
       "--low-us",
       "--high-us"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "laptop"
+    ],
+    "subcommands": [
+      "listen"
+    ],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "laptop",
+      "listen"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--channel",
+      "--width",
+      "--seconds",
+      "--output"
     ],
     "forwards": false
   },

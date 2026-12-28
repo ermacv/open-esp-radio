@@ -454,7 +454,7 @@ and one station's own limits and pending airtime from its `aql` file; it
 writes one category's limits into `aql_txq_limit` and confirms them by
 reading back, and restores every category to mac80211's defaults. AQL holds
 frames in mac80211's queue and never drops one.
-`monitor::capture` creates the monitor interface `oercap0` on the AP
+`monitor::capture` ([`oer-lab-capture`](../capture/README.md)) creates the monitor interface `oercap0` on the AP
 radio's PHY, still down; turns IPv6 off on it alone through its own
 `/proc/sys/net/ipv6/conf/oercap0/disable_ipv6` and reads that back, so
 the kernel sends nothing of its own on it; brings it up on one channel at

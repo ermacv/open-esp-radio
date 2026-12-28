@@ -11,12 +11,12 @@ description = "The stand: its file, its OpenWrt lab router and the SSH that reac
 [dependencies]
 shlex = { workspace = true }
 hex = { workspace = true }
+oer-lab-capture = { path = "../capture" }
 oer-lab-records = { path = "../records" }
 oer-protocols-radio-regulatory = { path = "../../protocols/radio/regulatory" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 oer-lab-model = { path = "../model" }
 oer-os-process = { path = "../../os/process" }
-rustix = { workspace = true, features = ["event"] }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 zeroize = { workspace = true }

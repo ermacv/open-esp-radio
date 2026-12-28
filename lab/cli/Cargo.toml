@@ -23,6 +23,7 @@ oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
 oer-lab-fixture = { path = "../fixture" }
 oer-lab-client = { path = "../client" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 rustix = { workspace = true, features = ["fs", "process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

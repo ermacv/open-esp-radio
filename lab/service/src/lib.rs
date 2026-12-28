@@ -24,6 +24,7 @@
 )]
 #![forbid(unsafe_code)]
 
+mod laptop;
 mod phone;
 pub mod router;
 pub mod run;
