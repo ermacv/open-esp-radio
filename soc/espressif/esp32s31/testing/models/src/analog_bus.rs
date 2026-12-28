@@ -509,8 +509,6 @@ fn copy(word: u32, host: Host) -> [u32; WORDS] {
     words
 }
 
-/// The command a host's control word holds, read by the PAC's accessors
-/// over a copy of the master: its direction, its register and its data.
 /// Whether `written`, a host's control word, is that host's reset: its start-or-reset bit and no
 /// other. A command names a register's block beside it, and no block has the number zero.
 fn is_reset(written: u32, host: Host) -> bool {
@@ -521,6 +519,8 @@ fn is_reset(written: u32, host: Host) -> bool {
     written == bit
 }
 
+/// The command a host's control word holds, read by the PAC's accessors
+/// over a copy of the master: its direction, its register and its data.
 fn command(written: u32, host: Host) -> Option<(ReadWrite, Address, u8)> {
     let mut words = copy(written, host);
     let master = I2cAnaMst::host(&mut words).ok()?;
