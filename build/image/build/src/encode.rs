@@ -6,10 +6,9 @@
 //! The ROM reads the bootloader in its first image's mode (DIO); the second
 //! stage enables the application header's (QIO). The application is
 //! therefore encoded with the second stage's application header and the
-//! bootloader separately in the ROM's mode, from the same `espflash`
-//! bootloader resources; a single encoding in QIO would also change the ROM
-//! image's header, and the ROM would write the flash chip's quad enable by it
-//! (`[rom.boot]` of the chip's facts).
+//! bootloader separately in the ROM's mode. A single encoding in QIO would take another loader:
+//! `espflash` has a second one that switches the flash chip to four lines by itself, under a header that says DIO as
+//! well. SOURCE: espflash 4.7.0 `src/image_format/idf.rs:46-70,174-186`.
 
 #![forbid(unsafe_code)]
 

@@ -519,7 +519,16 @@ fn the_boot_file_has_the_header_that_the_rom_reads_the_loader_by() {
     assert_eq!(crate::boot::flash_mib(&profile.facts).unwrap(), 16);
     assert_eq!(stage.application_header.frequency_mhz, 80);
     assert_eq!(file[3], 0x4f);
-    encode::require_chip_image(&file, encode::chip("esp32s31").unwrap()).unwrap();
+    let chip = encode::chip("esp32s31").unwrap();
+    encode::require_chip_image(&file, chip).unwrap();
+    // The library has a second loader, which switches the flash to four lines by itself and has the same mode in its
+    // header. It comes where the application's mode is asked for, and is not the one that the ROM is given here.
+    let page = crate::boot::mmu_page_bytes(&profile.facts).unwrap();
+    let quad = encode::Encoding::application(&stage.application_header, 16, page).unwrap();
+    let quad = encode::encode(&elf(), chip, quad).unwrap().bootloader;
+    let quad = encode::rom_bootloader(&quad).unwrap();
+    assert_eq!(quad[2], file[2]);
+    assert_ne!(quad, file);
 }
 
 #[test]
