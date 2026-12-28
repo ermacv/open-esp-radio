@@ -16,10 +16,11 @@
 //! [`pbus_boundary_restore`] during retained wake. The ROM `memcpy` calls
 //! and `phy_param` ABI cell remain unnecessary.
 
-use oer_ip_espressif_fe_block::registers::group_boundary;
+use oer_ip_espressif_fe_block::{
+    pbus_memory::{PbusMemoryCommand, PbusMemoryGroupBoundary},
+    registers::group_boundary,
+};
 use oer_portable_values_bounded::Index;
-
-use oer_ip_espressif_fe_block::pbus_memory::{PbusMemoryCommand, PbusMemoryGroupBoundary};
 
 const TABLE_A: [u32; 5] = [
     0x0004_01ff,

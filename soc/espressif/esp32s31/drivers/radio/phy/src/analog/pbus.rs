@@ -6,7 +6,22 @@
 
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
-    registers::pbus_command::{Path as PbusPath, Selector},
+    registers::{
+        mode::WorkModeEnable,
+        pbus_command::{DebugModeEnable, Path as PbusPath, Selector},
+        status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase,
+    },
+};
+use oer_portable_time_contracts_settle::{SettleCounter, Wait};
+use oer_soc_espressif_esp32s31_hal::{
+    system::owner::{SharedPhyAccess, SharedPhyContext},
+    types::PhyWifiEnable,
+};
+
+use crate::{
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    wait::{Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
 };
 
 /// The baseband group's first path, which the Bluetooth parents read and
@@ -34,22 +49,6 @@ pub(crate) const BLUETOOTH_POWER_PATH: u8 = 0x16;
 /// `phy_bt_tx_pwctrl_init`, `phy_bt_txdc_cal_new` and
 /// `phy_txdc_cal_pwdet_init`.
 pub(crate) const BLUETOOTH_TX_PATH: u8 = 1;
-use oer_ip_espressif_fe_block::registers::{
-    mode::WorkModeEnable, pbus_command::DebugModeEnable,
-    status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase,
-};
-use oer_portable_time_contracts_settle::{SettleCounter, Wait};
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::PhyWifiEnable,
-};
-
-use crate::{
-    fault::PhyFault,
-    record::{PhyRecord, Transaction, WaitSite},
-    wait::{Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
-};
-
 /// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
 /// point the debug printer names, and selector 5 on path 2.
 ///
