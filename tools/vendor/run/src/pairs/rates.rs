@@ -41,7 +41,8 @@ impl Ieee80211Capabilities for Minted {
         },
         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
         ),
-        station_receive_filters: ReceiveRule::BSS_MEMBER,
+        station_receive_filters: ReceiveRule::BSS_MEMBER
+            .union(ReceiveRule::OtherBssManagement.set()),
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: Tid::constant::<7>(),
         rx_block_ack_max_window: Some(

@@ -9,11 +9,11 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
     Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup,
-    Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move, MoveUnder,
-    Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal,
-    Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
-    SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, TakenBack, Traffic,
-    Way as Ends,
+    Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Listen,
+    Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate,
+    RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed,
+    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take,
+    Taken, TakenBack, Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -107,7 +107,7 @@ const CASES: [Case; 18] = [
 
 /// The cases of `b` built as both, a station of `ap`'s network and the access point of `c`'s: the
 /// cases above run with that build of it too, its station alone in use.
-const BOTH: [Case; 4] = [
+const BOTH: [Case; 5] = [
     Case {
         name: "both-roles",
         run: both_roles,
@@ -115,6 +115,10 @@ const BOTH: [Case; 4] = [
     Case {
         name: "probe-requests",
         run: probe_requests,
+    },
+    Case {
+        name: "scans",
+        run: scans,
     },
     Case {
         name: "one-key-id",
@@ -1189,6 +1193,84 @@ fn probe_requests(cx: &mut Cx<'_>) -> Result<(), Failure> {
         )?;
     }
     Ok(())
+}
+
+/// `role` receives by the rule `to` from now on.
+fn listen(cx: &mut Cx<'_>, role: &str, to: Hears) -> Result<(), Failure> {
+    match cx.device(role)?.call(Listen { to }, STEP)? {
+        Listening::Listens => Ok(()),
+        other @ Listening::Refused(_) => Err(Failure::Fail(format!("{role}: {to:?}: {other:?}"))),
+    }
+}
+
+/// A station scans: without a network, then as one of `ap`'s, away from it and beside it, `ap`'s frames
+/// coming meanwhile. The network that answers is `b`'s. Behind each scan its own rule carries its frames.
+fn scans(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [both, station] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?;
+    start(cx, both)?;
+    let own = start(cx, station)?;
+    start_bss(cx, both, Protection::Open)?;
+    listen(cx, station, Hears::Others)?;
+    scan(cx, "alone", None)?;
+    link(
+        cx,
+        (AP, 0, ap.access_point),
+        (station, 0, own.station),
+        Protection::Open,
+    )?;
+    for (name, hears) in [("away", Hears::Others), ("beside", Hears::Both)] {
+        listen(cx, station, hears)?;
+        scan(cx, name, (hears == Hears::Both).then_some(AP))?;
+        listen(cx, station, Hears::Network)?;
+        for way in [((AP, 0), (station, 0)), ((station, 0), (AP, 0))] {
+            one_way(cx, way, 0, &format!("scans/behind-{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The scan `name` of the station, `beside` sending to it meanwhile.
+fn scan(cx: &mut Cx<'_>, name: &str, beside: Option<&str>) -> Result<(), Failure> {
+    let [_, station] = STATIONS;
+    take(cx, station)?;
+    let mut posted = None;
+    if let Some(role) = beside {
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames: FRAMES,
+            pace: BESIDE_PACE,
+            category: Category::BestEffort,
+        };
+        posted = Some((role, cx.device(role)?.post(send)?));
+    }
+    let probe = Probe {
+        frames: GROUP_FRAMES,
+    };
+    let probed = cx.device(station)?.call(probe, STEP)?;
+    let mut acknowledged = 0;
+    if let Some((role, posted)) = posted {
+        let sent = cx.device(role)?.wait(posted, STEP)?;
+        keep(cx, role, &format!("scans/{name}/sent"), &sent);
+        acknowledged = settled(role, sent)?.acknowledged;
+        check(
+            acknowledged >= const { FRAMES / 2 },
+            format!("scans: {name}: {role} was acknowledged {acknowledged} frames"),
+        )?;
+    }
+    let received = take(cx, station)?;
+    keep(cx, station, &format!("scans/{name}/received"), &received);
+    let [of, ..] = received.from;
+    check(
+        probed == Probed::Sent(GROUP_FRAMES)
+            && (const { GROUP_FRAMES / 10 * 9 }..=GROUP_FRAMES).contains(&received.probe_responses)
+            && (acknowledged..=FRAMES).contains(&of.whole)
+            && of.mismatched == 0
+            && !received.needs_stop,
+        format!("scans: {name}: {probed:?}, {station} received {received:?}"),
+    )
 }
 
 /// An access point's beacons as a station of no network hears them, in a run and in the run behind its
