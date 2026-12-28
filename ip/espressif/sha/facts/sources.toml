@@ -18,3 +18,8 @@ description = "SOURCE: s31-c rev0, the probe esp32s31-ecc-facts, its scenario's 
 id = "HW726_S31_SHA_ROUNDS_20261228"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c rev0, the probe esp32s31-ecc-facts, its scenario's case rounds-of-a-key, 2026-12-28, hart 0 at 320 MHz with its interrupts masked. 512 blocks by SHA-1 from each source, each by CONTINUE. M stays as it was written behind a calculation: its last eleven words were written once, before the first block. H's first five words are SHA-1's whole state: the other three held ones before the first block and were not written again. The last words were right. Two blocks with five words of H and five of M stored and five of H read for each take 1981 to 2042 cycles from the 240 MHz reference and 4180 to 4443 from the crystal. One board at one temperature."
+
+[[sources]]
+id = "HW726_S31_PASSWORD_KEY_20261228"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, the probe esp32s31-ecc-facts at fcc6d574d, its scenario's case a-password-s-key, one run, 2026-12-28, hart 0 at 320 MHz with its interrupts open. PBKDF2 with HMAC-SHA-1, two blocks of 4096 rounds, by the unit's driver from the 240 MHz reference: 44.9 ms at sixteen rounds a loan of the engine, the longest loan 82 us; 39.7 ms at a loan a block, the longest 19.8 ms. From the crystal 103.6 and 97.2 ms. Every key was the host's. One board at one temperature."

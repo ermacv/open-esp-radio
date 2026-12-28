@@ -3922,6 +3922,7 @@ dependencies = [
  "oer-ip-espressif-ecc-driver",
  "oer-ip-espressif-sha-driver",
  "oer-ip-espressif-systimer-access-order",
+ "oer-portable-crypto-contracts-engine",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",

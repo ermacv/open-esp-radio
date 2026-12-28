@@ -307,6 +307,17 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
         poll_found(self.asked, cx, || self.is_asked())
     }
 
+    /// Lends the question that lies in its place to `look`, if one does. It stays there, and nothing is
+    /// owed yet: for a task that works on a question over many turns, and takes the [`Reply`]
+    /// ([`Self::try_next`]) once it has the answer.
+    pub fn look<V>(&mut self, look: impl FnOnce(&Q) -> V) -> Option<V> {
+        let mut reply = self.try_next()?;
+        let seen = reply.look(look);
+        // It owes nothing for a look: the question is this end's as before.
+        reply.owes.answer = Owed::Given;
+        Some(seen)
+    }
+
     /// The [`Reply`] to the next question, if one lies in its place now: for a context
     /// that has no executor and looks by itself.
     pub fn try_next(&mut self) -> Option<Reply<'_, 'q, Q, A, N, M>> {
