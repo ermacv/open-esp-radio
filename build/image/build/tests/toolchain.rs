@@ -355,6 +355,90 @@ fn the_pinned_compiler_names_each_panic_as_the_checks_know_it() {
     assert!(asked.len() >= 10, "{asked:#?}");
 }
 
+/// The harts' extensions reach the code by an image's flags, and the compiler says nothing of
+/// them: a name that it does not know would be a warning today and an error one day.
+#[test]
+fn the_harts_extensions_reach_the_code_without_a_word_of_the_compilers() {
+    let build = Build::new("toolchain-extensions", OnFailure::Remove);
+    let object = build.case("out").join("extensions.o");
+    let source = r#"
+        #![no_std]
+        unsafe extern "C" { safe fn other(x: u32) -> u32; }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn keeps(x: u32, y: u32) -> u32 { other(x) ^ other(y) ^ x ^ y }
+    "#;
+    let mut flags = rustflags(
+        Vec::new(),
+        4096,
+        Path::new("/unused-linker"),
+        &Instrumentation::default(),
+        TargetFeatures::of(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            oer_build_chip_facts::MisalignedAccess::Fast,
+            "riscv32imafc-unknown-none-elf",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    flags.extend(
+        [
+            "--target",
+            "riscv32imafc-unknown-none-elf",
+            "-Copt-level=s",
+            "-o",
+        ]
+        .map(str::to_owned),
+    );
+    flags.push(object.display().to_string());
+    let output = rustc("extensions", source, &flags);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let bytes = std::fs::read(object).unwrap();
+    let object = oer_analysis_elf::Object::read(&bytes).unwrap();
+    let pushes = object
+        .contents()
+        .sections()
+        .filter(|section| section.executable)
+        .flat_map(|section| section.data.first_chunk::<2>())
+        .filter(|first| u16::from_le_bytes(**first) & 0xff03 == 0xb802)
+        .count();
+    assert_eq!(pushes, 1, "the function begins with `cm.push` of Zcmp");
+}
+
+/// Of the harts' names LLVM alone has those of `LLVM_ALONE`: rustc lists what it knows first and
+/// what is LLVM's behind it.
+#[test]
+fn a_name_goes_by_llvms_flag_only_while_rustc_does_not_know_it() {
+    let rustc = oer_build_repository_toolchain::program(Parent::test_owner(), Tool::Rustc).unwrap();
+    let output = Command::new(rustc)
+        .current_dir(root())
+        .args(["--print", "target-features"])
+        .args(["--target", "riscv32imafc-unknown-none-elf"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (rustcs, llvms) = text
+        .split_once("Code-generation features supported by LLVM")
+        .unwrap();
+    let names = |part: &str| -> Vec<String> {
+        part.lines()
+            .filter_map(|line| line.strip_prefix("    ")?.split_whitespace().next())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (rustcs, llvms) = (names(rustcs), names(llvms));
+    assert!(rustcs.contains(&"zcb".to_owned()), "{rustcs:?}");
+    for name in oer_build_image_build::target_features::LLVM_ALONE {
+        let name = name.text().to_owned();
+        assert!(llvms.contains(&name), "LLVM has no {name}");
+        assert!(
+            !rustcs.contains(&name),
+            "rustc knows {name}: it leaves `LLVM_ALONE`"
+        );
+    }
+}
+
 #[test]
 fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     let build = Build::new("toolchain-relaxation", OnFailure::Remove);

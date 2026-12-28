@@ -392,12 +392,8 @@ pub fn rustflags(
         "-C".to_owned(),
         "linker-flavor=ld.lld".to_owned(),
     ]);
-    flags.extend([
-        "-C".to_owned(),
-        target_features.option(),
-        "-C".to_owned(),
-        format!("link-arg={NO_RELAX_GP}"),
-    ]);
+    flags.extend(target_features.options());
+    flags.extend(["-C".to_owned(), format!("link-arg={NO_RELAX_GP}")]);
     flags.extend(instrumentation.rustflags().flat_map(|flag| {
         flag.split_whitespace()
             .map(str::to_owned)
@@ -489,10 +485,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            flags[flags.len() - 4..],
+            flags[flags.len() - 6..],
             [
                 "-C",
-                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+unaligned-scalar-mem,+relax",
+                "target-feature=+zifencei,+zcb,+zba,+zbb,+zbs,+unaligned-scalar-mem,+relax",
+                "-Zllvm-target-feature=+zcmp,+zcmt",
+                "-Cunsafe-allow-abi-mismatch=llvm-target-feature",
                 "-C",
                 "link-arg=--no-relax-gp",
             ]
