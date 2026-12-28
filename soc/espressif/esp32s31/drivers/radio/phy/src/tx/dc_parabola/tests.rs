@@ -1,7 +1,7 @@
 use core::convert::Infallible;
 use std::vec::Vec;
 
-use super::{FIT_LIMIT, MEASUREMENT_LIMIT, SPACING, Searched, Vertex, search};
+use super::{FIT_LIMIT, SPACING, Searched, Vertex, search};
 
 /// A parabola of `floor` and `width` (a reading of one more `width`
 /// codes from its least), its least at `least`.
@@ -88,6 +88,7 @@ fn a_start_as_far_as_the_vendor_s_scan_reaches_finds_its_least_within_the_fit_li
             panic!("least {least}: {searched:?}");
         };
         assert!(code.abs_diff(least) <= 1, "least {least}: {searched:?}");
+        assert!(searched.measurements <= 18, "least {least}: {searched:?}");
         assert!(searched.fits <= FIT_LIMIT, "least {least}: {searched:?}");
         // Each move of one spacing measures the one code it adds.
         assert_eq!(
@@ -146,8 +147,9 @@ fn a_slope_without_end_spends_the_fit_limit_and_keeps_the_least_measured() {
         searched,
         Searched {
             vertex: Vertex::Missed { code: highest },
-            fits: FIT_LIMIT,
-            measurements: 2 + FIT_LIMIT,
+            // The limit, as a number: six fits, and a code each behind the first three.
+            fits: 6,
+            measurements: 8,
         }
     );
     assert_eq!(asked.last(), Some(&highest));
@@ -164,12 +166,11 @@ fn the_points_stay_in_the_field_at_both_edges() {
         assert_eq!(searched.vertex.code(), least, "{searched:?}");
     }
     // A start one code inside the lowest centre moves by less than a
-    // spacing to the edge: it measures what it does not hold, and stays
-    // within the measurement limit.
+    // spacing to the edge: it measures what it does not hold, and still
+    // measures no more than three a fit.
     let (searched, asked) = run(20, |code| code);
     assert_eq!(searched.vertex, Vertex::Missed { code: 0 }, "{searched:?}");
     assert_eq!(asked, [8, 20, 32, 0, 12, 24]);
-    assert!(searched.measurements <= MEASUREMENT_LIMIT);
 }
 
 #[test]

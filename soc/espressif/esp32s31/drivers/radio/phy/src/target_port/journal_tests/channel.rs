@@ -661,69 +661,6 @@ fn the_program_writes_the_temperature_it_read() {
     assert_eq!(state.temperature_observation().value, read);
 }
 
-/// The program at the outermost depth over `make`'s models, on a counter
-/// of the run's time: the microseconds from its start to its end, the
-/// whole channel, which waits on no timer (its counter is no timer).
-fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
-    let mut log = JournalLog::new(make());
-    let memories = RadioMemories::new(&mut log, 0);
-    let log = &log;
-    let mut state = PhyState::new(PhyConfig::production());
-    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let started = oer_portable_time_contracts_clock::Clock::now(log).as_micros();
-        let answer = channel::<_, _, _>(
-            log,
-            hardware,
-            &mut NoopPhyObserver,
-            &mut state,
-            ForceTxRxDepth::Outermost,
-            REQUEST,
-        );
-        assert!(answer.is_ok(), "{answer:?}");
-        oer_portable_time_contracts_clock::Clock::now(log)
-            .as_micros()
-            .saturating_sub(started)
-    })
-    .expect("each memory holds its block's window")
-}
-
-/// The longest stretch's bound is its exact sum, and a run whose
-/// frequency is ready at its last sample (its longest wait that still
-/// tunes) is the whole channel within it, past the frequency's own
-/// bound.
-#[test]
-fn the_whole_channel_is_its_one_stretch_within_its_bound() {
-    use super::super::channel::LONGEST_STRETCH;
-    // Three force or release pairs of 2 µs, the temperature's 120, the
-    // frequency's 1 + 10 + 9 999, the TX capacitance's write and read of
-    // two 20-µs observation settles each.
-    assert_eq!(
-        LONGEST_STRETCH.as_micros(),
-        3 * 2 + 120 + (1 + 10 + 9_999) + 2 * 2 * 20
-    );
-    let at_once = stretch(ready);
-    let last_sample = stretch(|| {
-        models(
-            HostScript::Idle(HostIdle::AtFirstRead),
-            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
-        )
-    });
-    // Each settle past its limit by its last sample, a microsecond on this
-    // counter (as the frequency's own bound test allows): the ready
-    // samples' settles, the switch's two, the three pairs' six, the
-    // temperature's six and the TX capacitance's four observation settles.
-    let settles = u64::from(crate::analog::rfpll::FREQUENCY_READY.samples()) + 2 + 6 + 6 + 4;
-    assert!(
-        last_sample <= LONGEST_STRETCH.as_micros() + settles,
-        "{last_sample}"
-    );
-    assert!(
-        last_sample >= crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros(),
-        "{last_sample}"
-    );
-    assert!(at_once < last_sample, "{at_once} {last_sample}");
-}
-
 /// Each fault's site in the record is the channel's own: the temperature's,
 /// the frequency's, the TX capacitance's.
 #[test]

@@ -5,8 +5,6 @@
 //! generator's four field writes, and the two six-bit D-codes.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-#[cfg(test)]
-use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::PhyDcodeOutcome;
@@ -44,29 +42,6 @@ const CKGEN: [FieldValue; 4] = [
 const DCODE_LOW: RoutedField = routed_field!(analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0);
 const DCODE_HIGH: RoutedField =
     routed_field!(analog_i2c::rfpll::internal_dcode_1::INTERNAL_DCODE_1);
-
-/// The longest the clock generator's reset waits: its four field writes'
-/// waits, four each.
-#[cfg(test)]
-pub(crate) const RESET_CKGEN_BOUND: Duration = crate::wait::bound::total([(
-    CKGEN.len() as u64 * crate::analog::i2c::FIELD_WRITE_WAITS,
-    crate::wait::poll::OBSERVATION.limit(),
-)]);
-
-/// The longest a D-code calibration waits: a table frequency, the reset and
-/// the two reads' two waits each, for each of the four channels.
-#[cfg(test)]
-pub(crate) const DCODE_BOUND: Duration = crate::wait::bound::total([
-    (
-        CHANNELS.len() as u64,
-        crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND,
-    ),
-    (CHANNELS.len() as u64, RESET_CKGEN_BOUND),
-    (
-        CHANNELS.len() as u64 * 2 * crate::analog::i2c::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-]);
 
 /// `phy_reset_ckgen`, whole: the two D-code sources selected off and the
 /// clock generator's reset pulsed, each a field write whose waits

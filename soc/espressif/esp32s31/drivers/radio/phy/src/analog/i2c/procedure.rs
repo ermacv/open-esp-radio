@@ -52,18 +52,6 @@ const _: () = {
     }
 };
 
-/// The longest the SDM poll spins: every sample a byte read's two waits
-/// and its hold. It is the longest stretch of the prefix's opening and of
-/// the retained wake's, held off from the level's other work.
-#[cfg(test)]
-pub(crate) const OPEN_I2C_POWER_BOUND: Duration = crate::wait::bound::total([
-    (1, SDM_POLL.longest()),
-    (
-        SDM_POLL.samples() as u64 * super::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-]);
-
 /// The vendor's delay between the pre-delay registers and the power.
 const OPEN_I2C_DELAY: Duration = Duration::from_micros(100);
 
@@ -104,6 +92,14 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
 /// at most, each a byte read, an observation settle's hold after each that
 /// is not stable. A poll that never sees the value goes on, as the
 /// vendor's does; the record keeps `site`.
+///
+/// # Its stretch
+///
+/// The longest stretch of the wake that opens it: 10 ms of the poll's 500
+/// holds of 20 µs, each with its read, over what a wake takes with the value
+/// seen, 373 µs at most as measured (HW_S31_PHY_STRETCHES_20261222). The
+/// opening alone was not measured, nor the time of 500 reads. A read whose
+/// wait runs out ends it.
 ///
 /// # Errors
 ///
@@ -193,22 +189,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
         }
         Ok(())
     }
-}
-
-/// The longest a configuration operation waits: a byte's command two
-/// observation settles, a field's write four.
-#[cfg(test)]
-pub(crate) const fn configuration_bound(operation: PhyI2cConfigurationOperation) -> Duration {
-    let mut waits = 0_u64;
-    let mut index = 0_u8;
-    while let Some(command) = operation.command(index) {
-        waits += match command {
-            RoutedCommand::Read(_) | RoutedCommand::Write(..) => super::COMMAND_WAITS,
-            RoutedCommand::Modify(_) => super::FIELD_WRITE_WAITS,
-        };
-        index += 1;
-    }
-    crate::wait::bound::total([(waits, crate::wait::poll::OBSERVATION.limit())])
 }
 
 /// The SAR2's initial code, whose zero asks for the SAR2's initialization.
@@ -353,13 +333,6 @@ const RC_END: [FieldValue; 2] = [
 ];
 /// The vendor's delay between the pulse and the result.
 const RC_DELAY: Duration = Duration::from_micros(100);
-
-/// The longest the RC calibration spins: its six field writes and its read.
-#[cfg(test)]
-pub(crate) const RC_CALIBRATION_BOUND: Duration = crate::wait::bound::total([(
-    6 * super::FIELD_WRITE_WAITS + super::COMMAND_WAITS,
-    crate::wait::poll::OBSERVATION.limit(),
-)]);
 
 /// The RC calibration's result and the five filter-DCAP codes it gives:
 /// made only by [`rc_calibration`], so holding one is the proof that the
@@ -523,20 +496,6 @@ const CHARGE_PUMP_VALUE_BYTE: Byte =
 /// twenty microseconds.
 const CHARGE_PUMP_POLL: BoundedPoll =
     BoundedPoll::constant::<100>(SettleLimit::constant::<20>(), Holds::Before);
-
-/// The longest the charge pump calibration spins: every lock settle, and
-/// every wait of the bus: the start's three field writes, the lock reads,
-/// the result's read, the enable's and the value's field writes and the
-/// final byte read.
-#[cfg(test)]
-pub(crate) const CHARGE_PUMP_BOUND: Duration = crate::wait::bound::total([
-    (1, CHARGE_PUMP_POLL.longest()),
-    (
-        (3 + 2) * super::FIELD_WRITE_WAITS
-            + (CHARGE_PUMP_POLL.samples() as u64 + 2) * super::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-]);
 
 /// The charge pump's value from the calibration's result: `v · 7 / 6 + 9`,
 /// at most the field's `0x1f`.

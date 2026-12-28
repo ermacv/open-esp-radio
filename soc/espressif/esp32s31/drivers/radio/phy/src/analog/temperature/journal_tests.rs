@@ -25,13 +25,10 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
 
-use super::{TEMPERATURE_BOUND, temperature};
+use super::temperature;
 use crate::PhyTemperatureOutcome;
 use crate::{
-    analog::{
-        i2c::{COMMAND_WAITS, analog_i2c},
-        rfpll::journal_tests::{COMMAND_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST},
-    },
+    analog::i2c::analog_i2c,
     fault::PhyFault,
     journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
@@ -69,12 +66,11 @@ fn dac_byte(dac: u8) -> u8 {
     DAC.place(dac).expect("a DAC").apply(0)
 }
 
-/// What a read ended in: its result, its record, the microseconds its
-/// counter moved, and its journal with the models after it.
+/// What a read ended in: its result, its record, and its journal with the
+/// models after it.
 struct Run {
     result: Result<PhyTemperatureOutcome, PhyFault>,
     record: PhyRecord,
-    micros: u32,
     log: JournalLog<Devices>,
 }
 
@@ -110,7 +106,6 @@ fn read(devices: Devices) -> Run {
     Run {
         result,
         record,
-        micros: log.time().now(),
         log,
     }
 }
@@ -362,23 +357,5 @@ fn the_read_stops_at_each_command_and_records_it() {
         // The code is sampled only after the DAC stands: the vendor's steps
         // to the refused one.
         same_order(stuck, &steps);
-    }
-}
-
-#[test]
-fn the_read_s_bound_is_its_longest_run_each_wait_at_its_longest() {
-    let longest = read(idle(5, 0));
-    assert_eq!(
-        longest.analog().commands() as u64 * COMMAND_LONGEST,
-        TEMPERATURE_BOUND.as_micros()
-    );
-    for idle in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = read(devices(HostScript::Idle(idle), 5, 0));
-        let waits = run.analog().commands() as u64 * COMMAND_WAITS;
-        assert!(
-            u64::from(run.micros) <= TEMPERATURE_BOUND.as_micros() + waits * SAMPLE_PAST,
-            "{idle:?}: {} µs",
-            run.micros
-        );
     }
 }

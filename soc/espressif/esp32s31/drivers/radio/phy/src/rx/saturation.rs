@@ -64,20 +64,6 @@ pub enum RxSaturation {
 const SATURATION_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
 
-/// The longest [`rx_saturation`] spins: its eleven force tests, each at
-/// its longest, its settle and the work mode's two settles; the samples
-/// are reads.
-#[cfg(test)]
-pub(crate) const RX_SATURATION_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            PHY_RX_SATURATION_PBUS_COUNT as u64,
-            crate::analog::pbus::FORCE_TEST_BOUND,
-        ),
-        (1, SATURATION_SETTLE.limit()),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ]);
-
 /// PBUS in its debug mode, a level run by [`crate::scope::within`]: the
 /// debug mode its set-up, the work mode with its pulse its take-down;
 /// neither can fail.

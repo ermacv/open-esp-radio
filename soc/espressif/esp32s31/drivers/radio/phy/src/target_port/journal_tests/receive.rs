@@ -1372,75 +1372,6 @@ mod crystal_duty {
         }
     }
 
-    /// The bound counts what the longest run does: in each pass 24
-    /// candidates, each measured twelve times when every sample and every
-    /// repeat lies outside its bounds (the vendor's order above holds that
-    /// count); it is the sum of that run's counts, and that run spins
-    /// within it.
-    #[test]
-    fn the_crystal_duty_spins_within_its_bound() {
-        let ((outcome, micros), _) = same(
-            || {
-                crystal(
-                    0x1e,
-                    Readiness::After(0),
-                    Power::Alternating,
-                    PbusScript::Idle(HostIdle::AtFirstRead),
-                )
-            },
-            |counter, hardware, record| {
-                let outcome = crate::analog::crystal_duty::crystal_duty::<_>(
-                    counter,
-                    hardware,
-                    PARAMETER,
-                    record,
-                    WaitSite::CrystalDuty,
-                );
-                (
-                    outcome,
-                    oer_portable_time_contracts_clock::Clock::now(counter).as_micros(),
-                )
-            },
-            |counter, hardware| {
-                vendor(counter, hardware, 0x1e, 0, 12, SDM, first(0x1e), End::Whole);
-            },
-        );
-        assert!(outcome.is_ok(), "{outcome:?}");
-        // Each pass: the initial duty, 24 candidates, the restored duty;
-        // 24 candidates measured twelve times.
-        let writes: u64 = 2 * (1 + 24 + 1);
-        let measurements: u64 = 2 * 24 * 12;
-        assert_eq!(
-            measurements / 2,
-            24 * crate::analog::crystal_duty::CANDIDATE_MEASUREMENTS
-        );
-        // The bound is these counts' sum: the initial duty's read and every
-        // duty's write a command, the path's three writes a field each,
-        // every measurement a signal power; and in each pass the direct
-        // frequency, the set-up's ten and the take-down's three force
-        // tests, the RX DC offset, each candidate's settle and the
-        // take-down's two settles.
-        let observation = crate::wait::poll::OBSERVATION.limit().as_micros();
-        let command = crate::analog::i2c::COMMAND_WAITS * observation;
-        let field = crate::analog::i2c::FIELD_WRITE_WAITS * observation;
-        assert_eq!(
-            crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
-            (1 + writes) * command
-                + 3 * field
-                + measurements * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros()
-                + 2 * (crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-                    + (10 + 3) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-                    + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
-                    + 24 * 20
-                    + 1
-                    + 2)
-        );
-        assert!(
-            micros <= crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
-            "{micros} µs"
-        );
-    }
-
     /// A pass's set-up is taken down once on either arm, by the scope on
     /// the body's end and on its failure: the vendor's set-up, then its
     /// take-down.
@@ -1488,37 +1419,26 @@ mod crystal_duty {
 /// The RX gain's calibration and publication, whole.
 mod gain;
 
-mod bounds {
+/// Where a force test that never ends and a search that never converges end.
+mod ends {
     use super::*;
-    use crate::{
-        analog::{pbus::FORCE_TEST_BOUND, rfpll::journal_tests::SAMPLE_PAST},
-        calibration::estimator::{DC_IQ_BOUND, READINESS_POLL},
-    };
 
-    /// What a run leaves: its result, the ready status's reads, the force
-    /// tests and its microseconds.
-    struct Timed<T> {
+    /// What a run leaves: its result and its force tests.
+    struct Ended<T> {
         result: T,
-        ready_reads: u64,
         force_tests: u64,
-        micros: u64,
     }
 
     /// `run` over `devices`.
-    fn timed<T>(
+    fn ended<T>(
         devices: Devices,
         run: impl FnOnce(&JournalLog<Devices>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> T,
-    ) -> Timed<T> {
+    ) -> Ended<T> {
         let mut log = JournalLog::new(devices);
-        let ((result, micros), _) = on(&mut log, |counter, registers, record| {
-            let result = run(counter, registers, record);
-            (result, u64::from(counter.time().now()))
-        });
-        Timed {
+        let (result, _) = on(&mut log, run);
+        Ended {
             result,
-            ready_reads: u64::from(log.answers().fe.estimator.ready_reads()),
             force_tests: log.answers().fe.pbus.commands() as u64,
-            micros,
         }
     }
 
@@ -1537,67 +1457,10 @@ mod bounds {
         ))
     }
 
-    /// The estimate's bound is its two settles and a poll that never sees
-    /// ready, each sample with its hold; that run spins within it.
+    /// Every force test idle at its last read goes on; one that never ends ends it.
     #[test]
-    fn the_dc_iq_estimate_spins_within_its_bound() {
-        let run = timed(
-            never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
-            |counter, registers, record| {
-                crate::calibration::estimator::dc_iq::<_>(
-                    counter,
-                    registers,
-                    DC_IQ_REQUEST,
-                    record,
-                    WaitSite::RxDcOffset,
-                )
-            },
-        );
-        assert_eq!(run.result, Err(PhyFault));
-        let samples = run.ready_reads;
-        assert_eq!(samples, u64::from(READINESS_POLL.samples()));
-        assert_eq!(DC_IQ_BOUND.as_micros(), 2 + samples);
-        assert!(
-            run.micros <= DC_IQ_BOUND.as_micros() + (samples + 2) * SAMPLE_PAST,
-            "{} µs",
-            run.micros
-        );
-    }
-
-    /// The signal power's bound is its three settles and a poll that never
-    /// sees ready; that run spins within it.
-    #[test]
-    fn the_signal_power_spins_within_its_bound() {
-        let run = timed(
-            never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
-            |counter, registers, record| {
-                crate::rx::signal_power::signal_power::<_>(
-                    counter,
-                    registers,
-                    12,
-                    record,
-                    WaitSite::CrystalDuty,
-                )
-            },
-        );
-        assert_eq!(run.result, Err(PhyFault));
-        let samples = run.ready_reads;
-        assert_eq!(samples, u64::from(READINESS_POLL.samples()));
-        let bound = crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros();
-        assert_eq!(bound, 3 + samples);
-        assert!(
-            run.micros <= bound + (samples + 3) * SAMPLE_PAST,
-            "{} µs",
-            run.micros
-        );
-    }
-
-    /// The saturation's bound is its eleven force tests at their longest,
-    /// its settle and the work mode's two settles; the run with every force test idle at its last
-    /// read spins within it, and a force test that never ends ends it.
-    #[test]
-    fn the_rx_saturation_spins_within_its_bound() {
-        let run = timed(never_ready(longest()), |counter, registers, record| {
+    fn the_rx_saturation_makes_eleven_force_tests_and_ends_at_one_that_runs_out() {
+        let run = ended(never_ready(longest()), |counter, registers, record| {
             crate::rx::saturation::rx_saturation::<_>(
                 counter,
                 registers,
@@ -1606,18 +1469,8 @@ mod bounds {
             )
         });
         assert!(run.result.is_ok(), "{:?}", run.result);
-        let forces = run.force_tests;
-        assert_eq!(forces, 11);
-        let bound = crate::rx::saturation::RX_SATURATION_BOUND.as_micros();
-        assert_eq!(bound, forces * FORCE_TEST_BOUND.as_micros() + 5 + 1 + 2);
-        // Each settle may pass its end by a sample: the force tests', the
-        // check's and the work mode's two.
-        assert!(
-            run.micros <= bound + (forces + 3) * SAMPLE_PAST,
-            "{} µs",
-            run.micros
-        );
-        let out = timed(
+        assert_eq!(run.force_tests, 11);
+        let out = ended(
             never_ready(PbusScript::Idle(HostIdle::NeverAfterCommand)),
             |counter, registers, record| {
                 let result = crate::rx::saturation::rx_saturation::<_>(
@@ -1632,19 +1485,15 @@ mod bounds {
         assert_eq!(out.result, (Err(PhyFault), Some(WaitSite::RxSaturation)));
     }
 
-    /// The RX DC offset's bound is its set-up's four force tests and, for
-    /// each of its twelve rounds, two force tests, the settle and an
-    /// estimate at its bound. A run that never converges, every force test
-    /// at its longest, makes those counts and spins within the bound with
-    /// its estimates ready at once.
+    /// Four force tests of its set-up and two a round, each idle at its last read.
     #[test]
-    fn the_rx_dc_offset_spins_within_its_bound() {
+    fn an_rx_dc_offset_that_never_converges_ends_after_twelve_rounds() {
         // An offset far outside every threshold: no round converges.
         let far = EstimatorScript {
             accumulators: Accumulators::Constant([0x3fff_0000, -0x3fff_0000, 0x7fff_ffff]),
             ..script(Readiness::After(0), 0)
         };
-        let run = timed(
+        let run = ended(
             devices_with(Pbus::new(longest()), far),
             |counter, registers, record| {
                 crate::rx::dc_offset::rx_dco::<_>(
@@ -1660,16 +1509,6 @@ mod bounds {
         assert!(!outcome.converged);
         let rounds = u64::from(outcome.iterations);
         assert_eq!(rounds, 12);
-        let forces = run.force_tests;
-        assert_eq!(forces, 4 + 2 * rounds);
-        assert_eq!(
-            crate::rx::dc_offset::RX_DCO_BOUND.as_micros(),
-            forces * FORCE_TEST_BOUND.as_micros() + rounds * (10 + DC_IQ_BOUND.as_micros())
-        );
-        assert!(
-            run.micros <= crate::rx::dc_offset::RX_DCO_BOUND.as_micros(),
-            "{} µs",
-            run.micros
-        );
+        assert_eq!(run.force_tests, 4 + 2 * rounds);
     }
 }

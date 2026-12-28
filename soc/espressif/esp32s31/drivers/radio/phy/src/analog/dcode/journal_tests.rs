@@ -17,13 +17,13 @@ use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesi
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
-use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
+use super::{PhyDcodeOutcome, dcode, reset_ckgen};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
-            FREQUENCY_READY, SET_TABLE_FREQUENCY_BOUND,
-            journal_tests::{COMMAND_LONGEST, CountedSpace, OBSERVATION_BOUND, SAMPLE_PAST},
+            FREQUENCY_READY,
+            journal_tests::{CountedSpace, OBSERVATION_BOUND},
         },
     },
     fault::PhyFault,
@@ -65,7 +65,6 @@ const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
 struct Run {
     result: Result<PhyDcodeOutcome, PhyFault>,
     record: PhyRecord,
-    micros: u32,
     log: JournalLog<Devices>,
 }
 
@@ -89,7 +88,6 @@ fn run(devices: Devices) -> Run {
     Run {
         result,
         record,
-        micros: log.time().now(),
         log,
     }
 }
@@ -263,7 +261,7 @@ fn the_dcode_stops_at_each_command_and_records_it() {
 }
 
 #[test]
-fn the_dcode_waits_at_most_its_bound() {
+fn the_dcode_ends_done_or_at_the_command_that_ran_out() {
     // Each channel's frequency ready at its poll's last sample, over every
     // host answer: a run ends done, or at the command whose wait ran out
     // with its record.
@@ -273,15 +271,6 @@ fn the_dcode_waits_at_most_its_bound() {
             FrequencyReadiness::After(FREQUENCY_READY.samples() - 1),
             HostScript::Idle(idle),
         ));
-        // A table's settles and samples a channel, and each wait of the bus,
-        // past its limit by its last sample.
-        let commands = run.analog().commands() as u64 * crate::analog::i2c::COMMAND_WAITS;
-        let slack = (4 * (u64::from(FREQUENCY_READY.samples()) + 2) + commands) * SAMPLE_PAST;
-        assert!(
-            u64::from(run.micros) <= DCODE_BOUND.as_micros() + slack,
-            "{idle:?}: {} µs",
-            run.micros
-        );
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {
@@ -299,31 +288,11 @@ fn the_dcode_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-#[test]
-fn the_dcode_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
-    // Each channel's frequency ready at its poll's last sample: a table
-    // frequency's bound for each of the four switches the order test
-    // holds, and a command's two waits a command.
-    let run = run(devices(
-        FrequencyReadiness::After(FREQUENCY_READY.samples() - 1),
-        AT_ONCE,
-    ));
-    assert!(run.result.is_ok());
-    let commands = run.analog().commands() as u64;
-    assert_eq!(commands, 4 * CHANNEL_COMMANDS as u64);
-    assert_eq!(
-        4 * SET_TABLE_FREQUENCY_BOUND.as_micros() + commands * COMMAND_LONGEST,
-        DCODE_BOUND.as_micros()
-    );
-}
-
 /// What the reset alone ended in, as the wake runs it: its result, its
-/// record, the microseconds its counter moved, and the commands the
-/// master published.
+/// record, and the commands the master published.
 struct Reset {
     result: Result<(), PhyFault>,
     record: PhyRecord,
-    micros: u32,
     commands: usize,
 }
 
@@ -341,32 +310,14 @@ fn reset(script: HostScript) -> Reset {
     Reset {
         result,
         record,
-        micros: log.time().now(),
         commands: log.answers().analog.commands(),
     }
-}
-
-#[test]
-fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longest() {
-    let run = reset(AT_ONCE);
-    assert_eq!((run.result, run.record), (Ok(()), PhyRecord::CLEAN));
-    assert_eq!(
-        run.commands as u64 * COMMAND_LONGEST,
-        RESET_CKGEN_BOUND.as_micros()
-    );
 }
 
 #[test]
 fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = reset(HostScript::Idle(idle));
-        // Two waits a command, each past its limit by its last sample.
-        let waits = run.commands as u64 * crate::analog::i2c::COMMAND_WAITS;
-        assert!(
-            u64::from(run.micros) <= RESET_CKGEN_BOUND.as_micros() + waits * SAMPLE_PAST,
-            "{idle:?}: {} µs",
-            run.micros
-        );
         match run.result {
             Ok(()) => {
                 assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}");

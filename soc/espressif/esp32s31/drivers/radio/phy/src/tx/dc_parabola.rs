@@ -73,12 +73,6 @@ const fn centred(code: u16) -> u16 {
     }
 }
 
-/// The measurements one search may take, at most: three a fit. A move of
-/// one spacing measures one code; only a move the field's edge shortened
-/// measures up to three.
-#[cfg(test)]
-pub(crate) const MEASUREMENT_LIMIT: u8 = 3 * FIT_LIMIT;
-
 const TWO: NonZeroU32 = match NonZeroU32::new(2) {
     Some(two) => two,
     None => panic!("two is not zero"),
@@ -113,7 +107,7 @@ pub(crate) struct Searched {
     pub(crate) vertex: Vertex,
     /// The fits taken, 1 to [`FIT_LIMIT`].
     pub(crate) fits: u8,
-    /// The codes measured, 3 to [`MEASUREMENT_LIMIT`].
+    /// The codes measured, 3 to three a fit.
     pub(crate) measurements: u8,
 }
 

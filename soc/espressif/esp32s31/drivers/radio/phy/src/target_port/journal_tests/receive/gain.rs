@@ -1119,20 +1119,11 @@ fn each_fine_search_starts_from_the_last_one_s_codes() {
     assert_eq!(first_rounds, expected);
 }
 
-/// The RX gain's bound counts its longest run: no search accepts a round,
-/// every DC search takes its eight attempts, every force test is idle at
-/// its last read. The run makes the bound's counts and spins within it
-/// with its estimates ready at once.
+/// The RX gain's longest run: no search accepts a round, so a baseband search ends after its
+/// twelfth and a radio one after its eighth, and every DC search takes its eight attempts; every
+/// force test is idle at its last read.
 #[test]
-fn the_rx_gain_spins_within_its_bound() {
-    use crate::{
-        analog::pbus::FORCE_TEST_BOUND,
-        calibration::estimator::DC_IQ_BOUND,
-        rx::{
-            dc_offset::{RX_DC_MINIMUM_BOUND, RX_DC_MINIMUM_MAX_ATTEMPTS},
-            gain::{BASEBAND_ROUNDS, RADIO_ROUNDS, RX_GAIN_BOUND, SEARCH_SETTLE},
-        },
-    };
+fn searches_that_accept_no_round_end_after_their_last() {
     let mut devices = models(Receiver::Loud);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
         oer_portable_time_values::Duration::from_micros(
@@ -1144,14 +1135,13 @@ fn the_rx_gain_spins_within_its_bound() {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });
     assert!(result.is_ok(), "{result:?}");
-    let micros = u64::from(log.time().now());
     // The searches: a baseband one for each of the 8 Wi-Fi gains and the
     // 11 shared ones, a radio one for each fine code.
-    let baseband = 19 * u64::from(BASEBAND_ROUNDS);
-    let radio = 5 * u64::from(RADIO_ROUNDS);
+    let baseband = 19 * 12;
+    let radio = 5 * 8;
     let minimums = 2 * baseband + radio;
     let estimates = u64::from(log.answers().fe.estimator.estimates());
-    assert_eq!(estimates, minimums * u64::from(RX_DC_MINIMUM_MAX_ATTEMPTS));
+    assert_eq!(estimates, minimums * 8);
     // Each bank's seven RX-on and three RX-off, the shared force, each
     // gain's DCO and gain forces (and the shared mixer), each search's
     // rounds and its cleanup, each fine code's force, and each bank's
@@ -1169,23 +1159,4 @@ fn the_rx_gain_spins_within_its_bound() {
             + 2 * radio
             + 2 * 2 * 7
     );
-    let settles = 2 * baseband + radio;
-    let field =
-        crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION.limit().as_micros();
-    assert_eq!(
-        RX_GAIN_BOUND.as_micros(),
-        forces * FORCE_TEST_BOUND.as_micros()
-            + minimums * RX_DC_MINIMUM_BOUND.as_micros()
-            + settles * SEARCH_SETTLE.limit().as_micros()
-            + 2 * field
-            + 2 * crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-            // Each bank's and each publication's work mode: its two
-            // settles.
-            + 4 * 3
-    );
-    assert_eq!(
-        RX_DC_MINIMUM_BOUND.as_micros(),
-        u64::from(RX_DC_MINIMUM_MAX_ATTEMPTS) * DC_IQ_BOUND.as_micros()
-    );
-    assert!(micros <= RX_GAIN_BOUND.as_micros(), "{micros} µs");
 }

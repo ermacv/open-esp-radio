@@ -15,8 +15,6 @@ use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
-#[cfg(test)]
-const COMPONENT_COUNT: u8 = 2;
 const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
@@ -134,47 +132,6 @@ const fn default_dco(index: u8) -> ForceTest {
 /// The 10 µs before each measurement of the search.
 const SEARCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
-
-/// The measurements one component can take: its search's limit.
-#[cfg(test)]
-const COMPONENT_MEASUREMENTS: u64 = crate::tx::dc_parabola::MEASUREMENT_LIMIT as u64;
-
-/// The longest one measurement spins: four force tests, 10 µs and two
-/// tone conversions.
-#[cfg(test)]
-const MEASUREMENT_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (4, crate::analog::pbus::FORCE_TEST_BOUND),
-    (1, SEARCH_SETTLE.limit()),
-    (2, crate::tx::sar::TONE_CONVERSION_BOUND),
-]);
-
-/// The longest [`tx_dc_pwdet_search`] spins: both components' every
-/// measurement and the four force tests of the commit.
-#[cfg(test)]
-pub(crate) const TX_DC_PWDET_SEARCH_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            COMPONENT_COUNT as u64 * COMPONENT_MEASUREMENTS,
-            MEASUREMENT_BOUND,
-        ),
-        (4, crate::analog::pbus::FORCE_TEST_BOUND),
-    ]);
-
-/// The longest [`tx_dc_pwdet`] spins, its Bluetooth use the longer: the
-/// entry's nineteen force tests, the tone's 1 µs and Bluetooth's two; for
-/// each row its two force tests and its search; the cleanup's nine force
-/// tests and the work mode's two settles.
-#[cfg(test)]
-pub(crate) const TX_DC_PWDET_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            5 + 3 + 11 + 2 + 2 * TX_BB_GAIN.len() as u64 + 4 + 5,
-            crate::analog::pbus::FORCE_TEST_BOUND,
-        ),
-        (1, crate::wait::SETTLE_ONE_MICRO.limit()),
-        (TX_BB_GAIN.len() as u64, TX_DC_PWDET_SEARCH_BOUND),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ]);
 
 /// The two places of a DCO word the search moves: its last two entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

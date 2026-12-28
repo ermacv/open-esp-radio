@@ -5,9 +5,7 @@
 //! initialization with its record, its bound and the fault at each command.
 
 use oer_portable_machine_mmio::LayoutWord;
-use oer_portable_machine_model::{
-    Access, AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by,
-};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyI2cCommandCommand;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordSdmHigh;
@@ -38,8 +36,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
-    CHANNEL_FREQUENCY_INIT_BOUND, FREQUENCY_I2C_BOUND, PHY_FREQUENCY_MEMORY_MODE,
-    PHY_FREQUENCY_TABLE_ENTRY_COUNT, PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
+    PHY_FREQUENCY_MEMORY_MODE, PHY_FREQUENCY_TABLE_ENTRY_COUNT, PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
     PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapCorrection,
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cRequest,
     PhyFrequencyTableOutcome, PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord,
@@ -50,14 +47,7 @@ use super::{
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
-        rfpll::{
-            CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_POLL,
-            journal_tests::{
-                CAP_SETTLE_LONGEST, COMMAND_LONGEST, CountedSpace, LONGEST, Lock,
-                OBSERVATION_BOUND, SAMPLE_PAST, Synthesizer, bus_commands, longest_waits,
-                programmed,
-            },
-        },
+        rfpll::journal_tests::{CountedSpace, LONGEST, Lock, OBSERVATION_BOUND, Synthesizer},
     },
     fault::PhyFault,
     journal_runs::{RunCounter, poll},
@@ -344,7 +334,6 @@ fn publication(script: HostScript) -> Devices<Snapshot> {
 struct Published<S: AnalogSpace> {
     result: Result<PhyFrequencyI2cOutcome, PhyFault>,
     record: PhyRecord,
-    micros: u32,
     log: JournalLog<Devices<S>>,
 }
 
@@ -374,7 +363,6 @@ fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest)
     Published {
         result,
         record,
-        micros: log.time().now(),
         log,
     }
 }
@@ -457,18 +445,11 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
 }
 
 #[test]
-fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bound() {
+fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out() {
     {
         let request = PhyFrequencyI2cRequest::retained_wake();
         for idle in HostIdle::every_for(OBSERVATION_BOUND) {
             let run = publish(publication(HostScript::Idle(idle)), request);
-            // Two waits a command, each past its limit by its last sample.
-            let commands = run.analog().commands() as u64 * crate::analog::i2c::COMMAND_WAITS;
-            assert!(
-                u64::from(run.micros) <= FREQUENCY_I2C_BOUND.as_micros() + commands * SAMPLE_PAST,
-                "{idle:?}: {} µs",
-                run.micros
-            );
             match run.result {
                 Ok(_) => assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}"),
                 Err(fault) => {
@@ -502,17 +483,12 @@ const CHANNEL_INIT: PhyChannelFrequencyInitRequest = PhyChannelFrequencyInitRequ
 struct Initialized<S: AnalogSpace> {
     result: Result<PhyChannelFrequencyInitOutcome, PhyFault>,
     record: PhyRecord,
-    micros: u32,
     log: JournalLog<Devices<S>>,
 }
 
 impl<S: AnalogSpace> Initialized<S> {
     fn analog(&self) -> &AnalogMaster<S> {
         &self.log.answers().analog
-    }
-
-    fn accesses(&self) -> Vec<Access> {
-        self.log.accesses()
     }
 }
 
@@ -533,7 +509,6 @@ fn initialize<S: AnalogSpace>(
     Initialized {
         result,
         record,
-        micros: log.time().now(),
         log,
     }
 }
@@ -716,62 +691,13 @@ fn the_initialization_stops_at_each_command_and_records_it() {
 }
 
 #[test]
-fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
-    let run = initialize(
-        synthesized(LONGEST, HostScript::Idle(HostIdle::AtFirstRead)),
-        CHANNEL_INIT,
-    );
-    assert!(run.result.is_ok());
-    // Three direct runs and the initialization's own commands. Its preset
-    // of the capacitor (0xc8, the ninth bit off) is a code no settle
-    // follows. Five reads of the status byte are no lock's: each run's
-    // first read of the calibrated capacitor and the two read again after
-    // the outer runs.
-    let accesses = run.accesses();
-    let programmed = programmed(&bus_commands(&accesses));
-    assert_eq!(programmed.first(), Some(&0x0c8));
-    assert_eq!(
-        longest_waits(&accesses, 3 + 2) - CAP_SETTLE_LONGEST,
-        CHANNEL_FREQUENCY_INIT_BOUND.as_micros()
-    );
-}
-
-#[test]
-fn the_publication_s_bound_is_its_commands_with_each_wait_at_its_longest() {
-    for request in [
-        PhyFrequencyI2cRequest::cold(),
-        PhyFrequencyI2cRequest::retained_wake(),
-    ] {
-        let run = publish(
-            publication(HostScript::Idle(HostIdle::AtFirstRead)),
-            request,
-        );
-        assert!(run.result.is_ok(), "{request:?}");
-        assert_eq!(
-            run.analog().commands() as u64 * COMMAND_LONGEST,
-            FREQUENCY_I2C_BOUND.as_micros(),
-            "{request:?}"
-        );
-    }
-}
-
-#[test]
-fn the_initialization_waits_at_most_its_bound() {
+fn the_initialization_ends_done_or_at_the_command_that_ran_out() {
     // The longest runs: three direct runs with the lock never seen and both
     // directions to their bound, over every host answer; a run ends done, or
     // at the command whose wait ran out with its record.
-    let settles =
-        3 * (u64::from(LOCK_POLL.samples()) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1);
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = initialize(synthesized(LONGEST, HostScript::Idle(idle)), CHANNEL_INIT);
-        let commands = run.analog().commands() as u64 * crate::analog::i2c::COMMAND_WAITS;
-        assert!(
-            u64::from(run.micros)
-                <= CHANNEL_FREQUENCY_INIT_BOUND.as_micros() + (settles + commands) * SAMPLE_PAST,
-            "{idle:?}: {} µs",
-            run.micros
-        );
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {

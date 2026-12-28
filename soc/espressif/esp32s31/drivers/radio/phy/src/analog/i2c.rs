@@ -24,10 +24,6 @@ mod procedure;
 mod profile;
 pub(crate) use profile::StageTwoPair;
 
-#[cfg(test)]
-pub(crate) use procedure::{
-    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, configuration_bound,
-};
 pub use procedure::{RcCalibration, SdmStability, open_i2c_power, open_i2c_xpd};
 pub(crate) use procedure::{
     adc_rate, filter_dcap, i2c_configuration, i2c_init1, rc_calibration, read_parameter_18e,
@@ -112,17 +108,6 @@ pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
 pub(crate) type FieldValue = oer_portable_bus_byte_registers::FieldValue<
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
 >;
-
-/// The most waits one command on the bus makes, an observation settle each:
-/// a write's idle host before its start and its completion (a read waits
-/// for its completion alone).
-#[cfg(test)]
-pub(crate) const COMMAND_WAITS: u64 = 2;
-
-/// A bound on the waits of a field write (`write_field` below): its read's
-/// one and its write's two make three; two commands' most, four.
-#[cfg(test)]
-pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 
 /// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
 /// commands, every other lane of the byte kept; its three polls (the read's

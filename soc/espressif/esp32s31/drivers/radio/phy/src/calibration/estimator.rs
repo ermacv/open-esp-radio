@@ -13,8 +13,6 @@
 //! only from externally delivered readiness/timer completions.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-#[cfg(test)]
-use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyAccess,
     types::{PhyEstimatorMeasurement, PhyEstimatorStart},
@@ -134,12 +132,6 @@ pub(crate) const READINESS_POLL: BoundedPoll =
 /// `phy_iq_est_disable`, `ets_delay_us(1)` each.
 pub(crate) const ENABLE_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<1>();
-
-/// The longest [`dc_iq`] spins: its two enable settles and a poll that
-/// never sees ready, every sample with its hold.
-#[cfg(test)]
-pub(crate) const DC_IQ_BOUND: Duration =
-    crate::wait::bound::total([(2, ENABLE_SETTLE.limit()), (1, READINESS_POLL.longest())]);
 
 /// What the readiness poll saw: ready or not, and how many samples that
 /// were not ready showed the activity indication, counted with the

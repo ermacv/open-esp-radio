@@ -32,24 +32,6 @@ const _: () = {
     }
 };
 
-/// The longest one tone conversion spins: its two settles and every hold
-/// of a poll that never sees ready; the reads are reads.
-#[cfg(test)]
-pub(crate) const TONE_CONVERSION_BOUND: Duration = crate::wait::bound::total([
-    (1, crate::wait::SETTLE_ONE_MICRO.limit()),
-    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
-    (1, READY_POLL.longest()),
-]);
-
-/// The longest one reference conversion of the power detector spins: its
-/// two settles and its observation settle.
-#[cfg(test)]
-pub(crate) const REFERENCE_CONVERSION_BOUND: Duration = crate::wait::bound::total([
-    (1, crate::wait::SETTLE_ONE_MICRO.limit()),
-    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
-    (1, crate::wait::poll::OBSERVATION.limit()),
-]);
-
 /// Which poll reads a conversion's readiness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReadyPoll {

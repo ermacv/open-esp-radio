@@ -1,7 +1,7 @@
 //! The TX-IQ calibration as plain procedures over the lent registers:
 //! `phy_txtone_linear_pwr`, `phy_txiq_get_mis_pwr`, `phy_txiq_cover`,
 //! `phy_loopback_mode_en`, `phy_rfcal_txiq` and `phy_txiq_cal_init`, each
-//! whole, each with its declared longest run.
+//! whole.
 //!
 //! `phy_rfcal_txiq` runs in levels through [`within`], nested from the
 //! outside in: the correction mode, then in the Initial form the first
@@ -89,73 +89,6 @@ const INTERNAL_DCODE_0: RoutedField =
     routed_field!(analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0);
 const INTERNAL_DCODE_1: RoutedField =
     routed_field!(analog_i2c::rfpll::internal_dcode_1::INTERNAL_DCODE_1);
-
-/// The longest [`tx_iq_linear_power`] spins: its two passes, two tone
-/// conversions each.
-#[cfg(test)]
-pub(crate) const TX_IQ_LINEAR_POWER_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        LINEAR_POWER_PASSES as u64 * 2,
-        crate::tx::sar::TONE_CONVERSION_BOUND,
-    )]);
-
-/// The longest [`tx_iq_mis_power`] spins: each polarity's hold and linear
-/// power.
-#[cfg(test)]
-pub(crate) const TX_IQ_MIS_POWER_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(2, POLARITY_SETTLE.limit()), (2, TX_IQ_LINEAR_POWER_BOUND)]);
-
-/// The longest [`tx_iq_cover`] spins: its iterations, two mismatch powers
-/// each; the coefficients' writes are writes.
-#[cfg(test)]
-pub(crate) const TX_IQ_COVER_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(TXIQ_COVER_ITERATIONS as u64 * 2, TX_IQ_MIS_POWER_BOUND)]);
-
-/// The longest [`tx_iq_loopback`] waits: its field write's waits.
-#[cfg(test)]
-pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        crate::analog::i2c::FIELD_WRITE_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    )]);
-
-/// The longest [`tx_iq_calibration`] spins, its Loopback form's ends
-/// beside its Initial form's: the longer entry (the Initial's with its DCO
-/// points forced again), the exit, the loopback's two ends, the
-/// attenuation's search and the cover.
-#[cfg(test)]
-pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time_values::Duration = {
-    use crate::{tx::calibration, wait::bound::total};
-    let entry = total([
-        (1, calibration::ENTER_TX_CALIBRATION_BOUND),
-        (1, calibration::FORCE_DCO_BOUND),
-    ])
-    .greater(total([(
-        LOOPBACK_GAIN_FORCES as u64,
-        crate::analog::pbus::FORCE_TEST_BOUND,
-    )]));
-    total([
-        (1, entry),
-        (1, calibration::EXIT_TX_CALIBRATION_BOUND),
-        (2, TX_IQ_LOOPBACK_BOUND),
-        (1, calibration::POWER_ATTENUATION_BOUND),
-        (1, TX_IQ_COVER_BOUND),
-    ])
-};
-
-/// The longest [`tx_iq_init`] spins: the frequency, three byte writes and
-/// three field reads, both phases and the temperature between them.
-#[cfg(test)]
-pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, crate::analog::rfpll::SET_FREQUENCY_BOUND),
-        (
-            6 * crate::analog::i2c::COMMAND_WAITS,
-            crate::wait::poll::OBSERVATION.limit(),
-        ),
-        (2, TX_IQ_CALIBRATION_BOUND),
-        (1, crate::analog::temperature::TEMPERATURE_BOUND),
-    ]);
 
 /// `phy_txtone_linear_pwr`, whole: two passes of two tone conversions
 /// each, their signal against the reference as a ratio `<< 10`, summed

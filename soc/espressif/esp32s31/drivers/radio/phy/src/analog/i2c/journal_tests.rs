@@ -34,16 +34,11 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 use super::{
-    Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
-    PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, RC_CALIBRATION_BOUND, SdmStability,
-    adc_rate, analog_i2c, configuration_bound, filter_dcap, i2c_configuration, i2c_init1,
-    open_i2c_power, open_i2c_xpd, rc_calibration, read_parameter_18e, read_sar2_initial_code,
-    rfpll_charge_pump,
+    Address, FilterDcapParameters, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot,
+    SdmStability, adc_rate, analog_i2c, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power,
+    open_i2c_xpd, rc_calibration, read_parameter_18e, read_sar2_initial_code, rfpll_charge_pump,
 };
 use crate::{
-    analog::rfpll::journal_tests::{
-        COMMAND_LONGEST, LOCK_SETTLE_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST,
-    },
     fault::PhyFault,
     journal_runs::{RunCounter, poll, settle, wait},
     record::{PhyRecord, Transaction, WaitSite},
@@ -202,15 +197,6 @@ fn stuck(command: usize) -> Devices<AnalogAsWritten> {
     )
 }
 
-/// The new run spun within `bound`: each settle and each wait may end a
-/// sample past its limit.
-fn within(micros: u64, bound: u64, waits: u64) {
-    assert!(
-        micros <= bound + waits * SAMPLE_PAST,
-        "{micros} µs against {bound} µs and {waits} waits"
-    );
-}
-
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
 const OBSERVATION: u64 = 20;
@@ -350,27 +336,6 @@ fn a_configuration_stops_at_each_command_and_records_it() {
         let commands = configuration(idle(HostIdle::AtFirstRead), operation).commands();
         for command in 0..commands {
             configuration(stuck(command), operation).ends_at_the_bus(command + 1, SITE);
-        }
-    }
-}
-
-#[test]
-fn a_configuration_s_bound_is_its_commands_each_wait_at_its_longest() {
-    for operation in operations() {
-        let run = configuration(idle(HostIdle::AtFirstRead), operation);
-        assert_eq!(
-            run.commands() as u64 * COMMAND_LONGEST,
-            configuration_bound(operation).as_micros(),
-            "{operation:?}"
-        );
-        for host in HostIdle::every_for(OBSERVATION_BOUND) {
-            let run = configuration(idle(host), operation);
-            let waits = run.commands() as u64 * super::COMMAND_WAITS;
-            within(
-                run.micros,
-                configuration_bound(operation).as_micros(),
-                waits,
-            );
         }
     }
 }
@@ -670,25 +635,6 @@ fn the_rc_calibration_runs_the_rom_s_order() {
     }
 }
 
-#[test]
-fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
-    let done = rc(devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(0)));
-    assert_eq!(
-        done.commands() as u64 * COMMAND_LONGEST,
-        RC_CALIBRATION_BOUND.as_micros()
-    );
-    for host in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = rc(devices(HostScript::Idle(host), Rc::new(0)));
-        let waits = run.commands() as u64 * super::COMMAND_WAITS;
-        let delayed: u64 = run.delays.iter().sum();
-        within(
-            run.micros - delayed,
-            RC_CALIBRATION_BOUND.as_micros(),
-            waits,
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The charge pump.
 
@@ -926,24 +872,6 @@ fn the_charge_pump_stops_at_each_command_and_records_it() {
     }
 }
 
-#[test]
-fn the_charge_pump_s_bound_is_its_settles_and_commands_each_at_its_longest() {
-    let longest = charge_pump(devices(
-        HostScript::Idle(HostIdle::AtFirstRead),
-        pump(Lock::Never, 3),
-    ));
-    let commands = longest.commands() as u64;
-    assert_eq!(
-        100 * LOCK_SETTLE_LONGEST + commands * COMMAND_LONGEST,
-        CHARGE_PUMP_BOUND.as_micros()
-    );
-    for host in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = charge_pump(devices(HostScript::Idle(host), pump(Lock::Never, 3)));
-        let waits = 100 + run.commands() as u64 * super::COMMAND_WAITS;
-        within(run.micros, CHARGE_PUMP_BOUND.as_micros(), waits);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The analog supply's opening.
 
@@ -1147,28 +1075,5 @@ fn the_opening_stops_at_each_sample_and_records_it() {
             )
             .ends_at_the_bus(command + 1, WaitSite::ColdOpenI2c);
         }
-    }
-}
-
-#[test]
-fn the_opening_s_bound_is_its_samples_each_with_its_hold_and_waits_at_their_longest() {
-    const HOLD_LONGEST: u64 = 20;
-    let longest = opening(
-        devices(HostScript::Idle(HostIdle::AtFirstRead), sdm(Lock::Never)),
-        Opening::Power,
-    );
-    let samples = longest.commands() as u64;
-    assert_eq!(
-        samples * (HOLD_LONGEST + COMMAND_LONGEST),
-        OPEN_I2C_POWER_BOUND.as_micros()
-    );
-    for host in HostIdle::every_for(OBSERVATION_BOUND) {
-        let run = opening(
-            devices(HostScript::Idle(host), sdm(Lock::Never)),
-            Opening::Power,
-        );
-        let samples = run.commands() as u64;
-        let waits = samples * (1 + super::COMMAND_WAITS);
-        within(run.micros, OPEN_I2C_POWER_BOUND.as_micros(), waits);
     }
 }

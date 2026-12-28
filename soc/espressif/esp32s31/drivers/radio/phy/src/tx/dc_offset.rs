@@ -273,34 +273,6 @@ const COMPARATOR_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 const TONE_STOP_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
 
-/// The longest [`tx_dc`] spins, its Wi-Fi graph the longer: the entry's
-/// eleven force tests; each gain's three force tests, its twelve
-/// iterations of two force tests, the 2 µs and the ready poll's
-/// observation settle, its two final force tests and its tone's 5 µs; the
-/// exit's seven force tests and the work mode's two settles.
-#[cfg(test)]
-pub(crate) const TX_DC_BOUND: oer_portable_time_values::Duration = {
-    use crate::{analog::pbus::FORCE_TEST_BOUND, wait::bound::total};
-    let iteration = total([
-        (2, FORCE_TEST_BOUND),
-        (1, COMPARATOR_SETTLE.limit()),
-        (1, crate::wait::poll::OBSERVATION.limit()),
-    ]);
-    let gain = total([
-        (3 + 2, FORCE_TEST_BOUND),
-        (PHY_TX_DC_ITERATION_COUNT as u64, iteration),
-        (1, TONE_STOP_SETTLE.limit()),
-    ]);
-    total([
-        (
-            ENTER_PBUS_COUNT as u64 + EXIT_PBUS_COUNT as u64,
-            FORCE_TEST_BOUND,
-        ),
-        (PHY_TX_DC_GAIN_COUNT as u64, gain),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ])
-};
-
 /// PBUS in its debug mode with the entry's force tests, and in
 /// Bluetooth's graph its path's preparation, a level run by
 /// [`crate::scope::within`]: the work mode with its pulse its take-down.

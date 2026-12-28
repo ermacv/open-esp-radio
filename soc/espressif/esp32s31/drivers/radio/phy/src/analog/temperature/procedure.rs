@@ -49,15 +49,6 @@ pub const fn selected_from(found: Range, code: Code) -> Range {
     selected(found, temperature_from_code(code, found.offset()))
 }
 
-/// The longest the temperature read waits: the DAC's read and the range's
-/// write.
-#[cfg(test)]
-pub(crate) const TEMPERATURE_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    )]);
-
 /// Rev0 ROM `phy_tsens_temp_read`, whole. The vendor writes the range's
 /// DAC on every sample outside the range, even when it selects the same
 /// DAC again; so does this.

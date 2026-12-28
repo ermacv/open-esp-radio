@@ -43,16 +43,6 @@ fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> i64 {
         .wrapping_add(difference.wrapping_mul(difference))
 }
 
-/// The longest [`signal_power`] spins: the previous session's disable
-/// settle, the start's enable settle, and a poll that never sees ready
-/// followed by the disable's settle.
-#[cfg(test)]
-pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (3, crate::calibration::estimator::ENABLE_SETTLE.limit()),
-        (1, crate::calibration::estimator::READINESS_POLL.longest()),
-    ]);
-
 /// One received signal's power, whole: rev0 ROM `phy_get_rx_sig_pwr`.
 /// Both PHY clocks on, the previous session's disable, the estimator's
 /// start with `1 << shift`, the readiness poll, then the four signal words.

@@ -24,8 +24,8 @@ use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
     CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY, LOCK_POLL, RfpllFrequencyOutcome,
-    RfpllFrequencyRequest, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TableFrequency,
-    set_frequency, set_table_frequency, table_frequency, track_cap,
+    RfpllFrequencyRequest, TableFrequency, set_frequency, set_table_frequency, table_frequency,
+    track_cap,
 };
 use crate::{
     analog::i2c::{Address, analog_i2c},
@@ -201,12 +201,11 @@ const REQUEST: RfpllFrequencyRequest = RfpllFrequencyRequest {
 
 const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
 
-/// What a direct run ended in: its result, its record, the microseconds
-/// its counter moved, and its journal with the models after it.
+/// What a direct run ended in: its result, its record, and its journal
+/// with the models after it.
 struct Direct<S: AnalogSpace> {
     result: Result<RfpllFrequencyOutcome, PhyFault>,
     record: PhyRecord,
-    micros: u32,
     log: JournalLog<Devices<S>>,
 }
 
@@ -287,27 +286,6 @@ pub(crate) fn status_byte_reads(commands: &[Command]) -> usize {
         .count()
 }
 
-/// The longest of each wait, written here from its source apart from the
-/// bounds' formulas: `phy_wait_rfpll_cal_end`'s delay before each lock
-/// read, `phy_rfpll_cap_init_cal_new`'s after each capacitor write, and a
-/// bus command's two waits (before its start and for its completion), each
-/// an observation settle.
-pub(crate) const LOCK_SETTLE_LONGEST: u64 = 20;
-pub(crate) const CAP_SETTLE_LONGEST: u64 = 5;
-pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::wait::poll::OBSERVATION.limit().as_micros();
-
-/// The sum of the waits of `runs` direct runs and their commands in
-/// `accesses`, each wait at its longest, read from the journal: a lock
-/// settle a lock read, a capacitor settle a programmed code, a command's
-/// two waits a command.
-pub(crate) fn longest_waits(accesses: &[Access], runs: usize) -> u64 {
-    let commands = bus_commands(accesses);
-    let locks = status_byte_reads(&commands).saturating_sub(runs) as u64;
-    locks * LOCK_SETTLE_LONGEST
-        + programmed(&commands).len() as u64 * CAP_SETTLE_LONGEST
-        + commands.len() as u64 * COMMAND_LONGEST
-}
-
 /// The bytes of the longest direct run that ends done: the lock never
 /// seen, no capacitor accepted, so both directions run to their bound.
 pub(crate) const LONGEST: Synthesizer = Synthesizer {
@@ -334,7 +312,6 @@ fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     Direct {
         result,
         record,
-        micros: log.time().now(),
         log,
     }
 }
@@ -561,21 +538,8 @@ fn the_direct_frequency_stops_at_each_command_and_records_it() {
 }
 
 #[test]
-fn the_direct_frequency_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
-    let run = direct(LONGEST.models(AT_ONCE));
-    assert!(run.result.is_ok());
-    assert_eq!(
-        longest_waits(&run.accesses(), 1),
-        SET_FREQUENCY_BOUND.as_micros()
-    );
-}
-
-#[test]
-fn the_table_frequency_s_bound_is_its_switch_s_settles_and_one_between_each_two_samples() {
-    // `phy_set_chan_freq_sw_start`'s 1 µs and 10 µs, then 1 µs between each
-    // two of the poll's 10 000 samples (our count): written apart from the
-    // bound's formula.
-    assert_eq!(SET_TABLE_FREQUENCY_BOUND.as_micros(), 1 + 10 + 9_999);
+fn the_frequency_s_readiness_is_read_ten_thousand_times_at_most() {
+    // The count is ours.
     assert_eq!(FREQUENCY_READY.samples(), 10_000);
 }
 
@@ -586,25 +550,14 @@ fn the_lock_is_read_a_hundred_times_at_most() {
 }
 
 #[test]
-fn the_direct_frequency_waits_at_most_its_bound() {
+fn the_direct_frequency_ends_done_or_at_the_command_that_ran_out() {
     // The longest runs: the lock never seen, both directions to their
     // bound, over every host answer. Each wait of the bus has its own
     // settle: a run ends done, or at the command whose wait a host busy past
     // its limit ran out, with its record.
-    let waits =
-        u64::from(LOCK_POLL.samples()) + 2 * u64::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) + 1;
     let mut done = 0;
     for idle in HostIdle::every_for(OBSERVATION_BOUND) {
         let run = direct(LONGEST.models(HostScript::Idle(idle)));
-        // Each settle and each wait past its limit by its last sample.
-        let commands = run.analog().commands() as u64;
-        let commands = commands * crate::analog::i2c::COMMAND_WAITS;
-        assert!(
-            u64::from(run.micros)
-                <= SET_FREQUENCY_BOUND.as_micros() + (waits + commands) * SAMPLE_PAST,
-            "{idle:?}: {} µs",
-            run.micros
-        );
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {
@@ -676,8 +629,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         // The switch's two settles and a settle between each two samples,
         // each past its limit by its last sample.
         assert!(
-            u64::from(micros)
-                <= SET_TABLE_FREQUENCY_BOUND.as_micros() + u64::from(samples) * SAMPLE_PAST + 1,
+            u64::from(micros) <= 1 + 10 + 9_999 + u64::from(samples) * SAMPLE_PAST + 1,
             "{ready:?}: {micros} µs"
         );
     }

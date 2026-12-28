@@ -20,9 +20,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::PhyRfpllSdmCode;
 mod procedure;
 pub use procedure::TableFrequency;
 #[cfg(test)]
-pub(crate) use procedure::{
-    FREQUENCY_READY, LOCK_POLL, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TRACK_CAP_BOUND,
-};
+pub(crate) use procedure::{FREQUENCY_READY, LOCK_POLL};
 pub(crate) use procedure::{
     read_calibrated_cap, set_frequency, set_table_frequency, table_frequency, track_cap,
 };

@@ -119,57 +119,6 @@ const RADIO_LEVELS: [(DcLevel, Option<u16>); 1] = [(DcLevel::Low, None)];
 /// The DCO's code of the radio and baseband stages before a search.
 const DCO_UNSET: u16 = 0x100;
 
-/// The longest [`rx_gain`] spins: both banks' set-ups and take-downs, the
-/// shared field's two writes, every gain's force tests and search, the five
-/// fine searches, then both banks' publication.
-#[cfg(test)]
-pub(crate) const RX_GAIN_BOUND: oer_portable_time_values::Duration = {
-    use crate::{analog::pbus::FORCE_TEST_BOUND, wait::bound::total};
-    let minimum = crate::rx::dc_offset::RX_DC_MINIMUM_BOUND;
-    // A baseband search's round: two DCO forces, two levels, two settles and
-    // two minimums; a radio search's: two forces, a settle and a minimum.
-    let baseband = total([
-        (BASEBAND_ROUNDS as u64 * 4 + 2, FORCE_TEST_BOUND),
-        (BASEBAND_ROUNDS as u64 * 2, SEARCH_SETTLE.limit()),
-        (BASEBAND_ROUNDS as u64 * 2, minimum),
-    ]);
-    let radio = total([
-        (RADIO_ROUNDS as u64 * 2 + 2, FORCE_TEST_BOUND),
-        (RADIO_ROUNDS as u64, SEARCH_SETTLE.limit()),
-        (RADIO_ROUNDS as u64, minimum),
-    ]);
-    let wifi = WIFI_CALIBRATION_GAIN.len() as u64;
-    let shared = SHARED_CALIBRATION_GAIN.len() as u64;
-    let bank = total([
-        (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
-        ((RX_ON.len() + RX_OFF.len()) as u64, FORCE_TEST_BOUND),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ]);
-    let publication = total([
-        (2 * RX_ON.len() as u64, FORCE_TEST_BOUND),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ]);
-    total([
-        (2, bank),
-        (1, FORCE_TEST_BOUND),
-        (
-            2 * crate::analog::i2c::FIELD_WRITE_WAITS,
-            crate::wait::poll::OBSERVATION.limit(),
-        ),
-        // Each gain's four DCO forces and three gain forces, and the shared
-        // bank's mixer force.
-        (wifi * 7 + shared * 8, FORCE_TEST_BOUND),
-        (wifi + shared, baseband),
-        (FINE_CODES as u64, FORCE_TEST_BOUND),
-        (FINE_CODES as u64, radio),
-        (2, publication),
-    ])
-};
-#[cfg(test)]
-pub(crate) const BASEBAND_ROUNDS: u8 = 12;
-#[cfg(test)]
-pub(crate) const RADIO_ROUNDS: u8 = 8;
-
 /// The RX gain's calibration and publication, whole: pinned libphy
 /// `phy_set_rx_gain_table` with its DC calibration
 /// (`phy_pbus_rx_dco_cal_1step_new` over `phy_rxdc_est_min`, the fine
