@@ -47,8 +47,10 @@ pub fn restore_pbus_memory_group_boundaries(registers: &mut impl SharedPhyAccess
 /// `phy_set_tx_gain_mem_new`. Both read the generated
 /// `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` field exactly once before
 /// publishing any table entry.
-pub fn read_table_memory_base_index(registers: &impl SharedPhyAccess) -> u8 {
-    ops::read_table_memory_base_index(&phy_blocks(registers).phy_clock_oracle)
+pub fn read_table_memory_base_index(registers: &impl SharedPhyAccess) -> TableMemoryIndex {
+    TableMemoryIndex(ops::read_table_memory_base_index(
+        &phy_blocks(registers).phy_clock_oracle,
+    ))
 }
 
 /// Configure the shared CFR/gain-memory base index.
@@ -66,7 +68,12 @@ pub fn configure_table_memory_base_index(registers: &mut impl SharedPhyAccess, i
 pub struct TableMemoryIndex(u8);
 
 impl TableMemoryIndex {
-    /// The entry `offset` places after `base` (the table's base index):
+    /// The entry of the number `index`.
+    pub const fn new(index: u8) -> Self {
+        Self(index)
+    }
+
+    /// The entry `offset` places after this one (the table's base index):
     /// their sum in the field's eight bits, wrapping past 255 as the
     /// vendor's byte arithmetic does.
     ///
@@ -74,8 +81,8 @@ impl TableMemoryIndex {
     /// `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`: the base byte read
     /// from `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` plus the entry's number,
     /// placed in the eight-bit `MEMORY_INDEX` field).
-    pub const fn after(base: u8, offset: u8) -> Self {
-        Self(base.wrapping_add(offset))
+    pub const fn after(self, offset: u8) -> Self {
+        Self(self.0.wrapping_add(offset))
     }
 
     /// The field's byte.

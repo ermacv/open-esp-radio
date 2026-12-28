@@ -8,12 +8,13 @@
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::rx::gain_calibration::Convergence;
 use crate::{
     analog::pbus::ForceTest,
     calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb},
 };
 
-pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
+pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest, Window};
 
 const MAX_ITERATIONS: u8 = 12;
 pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
@@ -165,15 +166,15 @@ pub struct PhyRxDcoOutcome {
     pub dc: SearchedReceiveDcPair,
     /// Number of completed IQ measurements, in `1..=12`.
     pub iterations: u8,
-    /// False means ROM's bounded iteration limit was reached. It is still a
+    /// `Limited`: ROM's bounded iteration limit was reached. It is still a
     /// normal vendor-compatible outcome, not an implicit retry request.
-    pub converged: bool,
+    pub converged: Convergence,
     pub last_estimate: PhyDcIqEstimate,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumRequest {
-    pub control: u16,
+    pub window: Window,
     pub mode: crate::calibration::estimator::PhyDcIqEstimateMode,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
     pub rx_saturation: crate::rx::saturation::RxSaturation,
@@ -286,6 +287,31 @@ impl PhyRxDcMinimumPolicyState {
     }
 }
 
+/// How many of the six low bits of the baseband group's second result are set, which the receive
+/// path's control has. The searches of the offset grow their steps and what they let be with it.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_rx_dco_cal` and libphy `phy_pbus_rx_dco_cal_1step_new`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct ControlPopulation(u32);
+
+impl ControlPopulation {
+    /// Of the result as read.
+    pub(crate) const fn of(result: u16) -> Self {
+        Self((result & 0x3f).count_ones())
+    }
+
+    /// At most six.
+    pub(crate) const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// `population` bits set, for a test.
+    #[cfg(test)]
+    pub(crate) const fn number(population: u32) -> Self {
+        Self(population)
+    }
+}
+
 /// Exact fixed-input compensation helper recovered from
 /// `phy_get_dco_comp(1, 0, measurement, previous, population, upper)`.
 ///
@@ -295,12 +321,12 @@ impl PhyRxDcMinimumPolicyState {
 pub(crate) fn rx_dco_compensation_step(
     measurement: DcOffset,
     previous: DcOffset,
-    population: u8,
+    population: ControlPopulation,
     upper: u8,
 ) -> CodeStep {
     let (measurement, previous) = (measurement.get(), previous.get());
     let upper_group = u32::from(upper >= 4);
-    let shift = u32::from(population).wrapping_add(upper_group);
+    let shift = population.get().wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
     let delta = measurement.wrapping_sub(previous).wrapping_abs();
     // `phy_get_dco_comp`'s halving truncates toward zero, as `/` does; a
@@ -317,7 +343,8 @@ pub(crate) fn rx_dco_compensation_step(
 }
 
 /// How much of an offset the search lets be.
-const fn threshold(population: u8) -> DcOffset {
+const fn threshold(population: ControlPopulation) -> DcOffset {
+    let population = population.get();
     DcOffset::new(if population <= 1 {
         2
     } else if population <= 3 {
@@ -327,10 +354,10 @@ const fn threshold(population: u8) -> DcOffset {
     })
 }
 
-/// The DC/IQ estimate's control word of every RX DCO calibration.
+/// The DC/IQ estimate's window of every RX DCO calibration.
 /// SOURCE: pinned libphy `phy_xtal_duty_cal` and `phy_rx_iq_cal` call
 /// `phy_pbus_rx_dco_cal(4000, …, 10, 0, 0)`.
-const RX_DCO_CONTROL: u16 = 0x0fa0;
+const RX_DCO_WINDOW: Window = Window::constant::<0x0fa0>();
 /// The settle before each estimate, the same calls' third argument.
 const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
@@ -419,9 +446,7 @@ fn rx_dco_rounds<
         registers,
         crate::analog::pbus::BB_SECOND,
     );
-    let population =
-        oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>((value & 0x3f).count_ones())
-            .get();
+    let population = ControlPopulation::of(value);
     let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value).get();
     let threshold = threshold(population);
     let middle = ReceiveDcCode::MIDDLE.get();
@@ -449,7 +474,7 @@ fn rx_dco_rounds<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                control: RX_DCO_CONTROL,
+                window: RX_DCO_WINDOW,
                 mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
             },
             record,
@@ -463,7 +488,7 @@ fn rx_dco_rounds<
             return Ok(PhyRxDcoOutcome {
                 dc,
                 iterations: completed,
-                converged: true,
+                converged: Convergence::Converged,
                 last_estimate: estimate,
             });
         }
@@ -483,7 +508,7 @@ fn rx_dco_rounds<
             return Ok(PhyRxDcoOutcome {
                 dc,
                 iterations: completed,
-                converged: false,
+                converged: Convergence::Limited,
                 last_estimate: estimate,
             });
         }
@@ -516,7 +541,7 @@ pub(crate) fn rx_dc_minimum<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                control: request.control,
+                window: request.window,
                 mode: request.mode,
             },
             record,

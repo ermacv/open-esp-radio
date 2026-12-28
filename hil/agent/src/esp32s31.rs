@@ -9,9 +9,9 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, GetUnservedLines, HartStacks,
-    LockupException, PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation,
-    TrapState, UnservedLines,
+    BootEvidence, CrashStack, End, ExceptionFault, FoundAddress, GetBootStatus, GetCrashStack,
+    GetStackDepths, GetUnservedLines, HartStacks, LockupException, PlatformPanic, RefusedStep,
+    ResetReason, StackDepths, Stood, TrapObservation, TrapState, UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -24,7 +24,7 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{self, Last, PreviousException, Trapped},
     stood,
 };
-use oer_soc_espressif_family_platform_runtime::stacks;
+use oer_soc_espressif_family_platform_runtime::{crash_stack, stacks};
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type) until the chip
 /// resets, as [`host_link::serve`] does, and besides it how the `last` start ended.
@@ -95,7 +95,25 @@ impl Boot for Observed<'_> {
             harts: platform::unserved_lines(),
         }
     }
+
+    fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
+        let mut told = CrashStack::default();
+        crash_stack::last(|found| {
+            // The chip keeps no more than the protocol takes, which is checked as the program is built.
+            let _taken = told.found.push(FoundAddress {
+                words: found.words,
+                address: found.address,
+            });
+        });
+        told
+    }
 }
+
+const _: () = const {
+    if crash_stack::ADDRESSES > oer_protocols_hil_protocol::CRASH_ADDRESSES {
+        panic!("the protocol takes every address that the chip keeps of a stack");
+    }
+};
 
 /// Where a hart stood, as the evidence says it.
 fn told(stood: stood::Stood) -> Stood {

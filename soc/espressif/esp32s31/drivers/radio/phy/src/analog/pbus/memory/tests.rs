@@ -34,11 +34,11 @@ fn the_sixty_entries_lie_in_the_rom_s_twelve_groups() {
 #[test]
 fn the_parameter_words_carry_the_two_phy_param_bytes() {
     // The entries' words are the groups' words in order.
-    assert_eq!(SLOTS[0].word, data_word(0, 0));
-    assert_eq!(SLOTS[30].word, data_word(6, 0));
-    assert_eq!(SLOTS[45].word, data_word(8, 2));
+    assert_eq!(SLOTS[0].word, GROUPS[0][0]);
+    assert_eq!(SLOTS[30].word, GROUPS[6][0]);
+    assert_eq!(SLOTS[45].word, GROUPS[8][2]);
     // `phy_param[2]` = 0xbf shifted to bit 9, `phy_param[20]` = 1 to bit 12.
-    assert_eq!(data_word(0, 0), 0x0009_7fff);
-    assert_eq!(data_word(6, 0), 0x0009_7fff);
-    assert_eq!(data_word(8, 2), 0x0048_11ff);
+    assert_eq!(GROUPS[0][0], 0x0009_7fff);
+    assert_eq!(GROUPS[6][0], 0x0009_7fff);
+    assert_eq!(GROUPS[8][2], 0x0048_11ff);
 }

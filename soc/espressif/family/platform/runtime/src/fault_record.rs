@@ -311,11 +311,11 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
 }
 
 /// The first value of a sum (FNV-1a, 32 bits).
-const SUM: u32 = 0x811c_9dc5;
+pub(crate) const SUM: u32 = 0x811c_9dc5;
 
 /// `sum` over `octets` too.
 #[optimize(size)]
-fn fold(sum: u32, octets: &[u8]) -> u32 {
+pub(crate) fn fold(sum: u32, octets: &[u8]) -> u32 {
     octets.iter().fold(sum, |sum, octet| {
         (sum ^ u32::from(*octet)).wrapping_mul(0x0100_0193)
     })

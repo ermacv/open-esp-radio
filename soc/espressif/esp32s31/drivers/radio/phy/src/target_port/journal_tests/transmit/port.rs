@@ -384,7 +384,7 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
         seed: [crate::TransmitDcPoints::of([0x0101; 4]); 3],
         gains: crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
             crate::calibration::bluetooth::BluetoothTxGainRequest {
-                curve: crate::GainCurve::of([3, 4, 5]),
+                curve: crate::GainCurve::quarters([3, 4, 5]),
                 adjustment: crate::GainAdjustment::new(-7),
                 base: crate::tx::gain::GainBase::ZERO,
             },

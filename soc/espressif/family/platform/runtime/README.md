@@ -176,6 +176,16 @@ supplement lies in the payload's octets past the record's own, with a mark and a
 own: it is read whole or is absent, and the record is whole either way. There is no
 previous-layout decoder.
 
+**An exception inside an interrupt leaves the addresses of code on its stack** (`crash_stack`):
+behind the record and before the other hart's stop, the first forty words from `sp` up that are
+addresses of the image's code, each with its place. They lie in a retained cell of their own,
+248 octets, under the number of their start and a sum, and stay there when the record is said and
+cleared: a host asks later. The chip does not know which of them are of a live frame; the host
+tells the chain of calls by the image's ELF. No other word of the stack is kept, since a stack
+may hold a key; the record's registers may hold a part of one too, so a crash's report is no text
+to publish. The stack of a task is not read: it lies in the PSRAM, which this path may not touch.
+A panic leaves none.
+
 `panic::peek_previous` only reads: it returns a retained panic and writes or
 clears nothing. Every other retained fault is reported by `adoption::run`
 by the early writer it is lent, an exception with what the chip read beside it in

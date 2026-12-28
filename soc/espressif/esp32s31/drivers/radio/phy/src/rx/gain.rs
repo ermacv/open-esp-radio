@@ -21,9 +21,9 @@ use crate::{
         gain_calibration::{
             Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
-            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, RX_OFF,
-            RX_ON, ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
-            calibration_path, calibration_threshold, fine_code, set_rx_gain,
+            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables,
+            ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
+            calibration_path, calibration_threshold, fine_force, set_rx_gain,
             shared_mixer_dgain_transaction,
         },
     },
@@ -66,24 +66,14 @@ pub struct PhyRxGainInitParameters {
 /// count as the vendor's `phy_set_rx_gain_table` stores them
 /// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
 /// of the build, evaluated here at compile time.
-pub(crate) const WIFI_TABLE_LAST_INDEX: u8 = capped(
-    crate::calibration::baseband::WIFI_RX_GAIN_TABLE
-        .last
-        .to_u8(),
-);
-pub(crate) const SHARED_TABLE_LAST_INDEX: u8 = capped(
-    crate::calibration::baseband::SHARED_RX_GAIN_TABLE
-        .last
-        .to_u8(),
-);
-
-const fn capped(last: u8) -> u8 {
-    if last < crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
-        last
-    } else {
-        crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT
-    }
-}
+pub(crate) const WIFI_TABLE_LIMIT: crate::calibration::baseband::TableLimit =
+    crate::calibration::baseband::TableLimit::of(
+        crate::calibration::baseband::WIFI_RX_GAIN_TABLE.last,
+    );
+pub(crate) const SHARED_TABLE_LIMIT: crate::calibration::baseband::TableLimit =
+    crate::calibration::baseband::TableLimit::of(
+        crate::calibration::baseband::SHARED_RX_GAIN_TABLE.last,
+    );
 
 /// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
 /// recorded at this site.
@@ -103,9 +93,10 @@ pub(crate) const SHARED_CALIBRATION_ON: FieldValue = routed!(
     1
 );
 
-/// The estimate's control word of every search of the calibration.
+/// The estimate's window of every search of the calibration.
 /// SOURCE: `phy_pbus_rx_dco_cal_1step_new`'s callers in `phy_rx_cal.o`.
-const SEARCH_CONTROL: u16 = 0x800;
+const SEARCH_WINDOW: crate::calibration::estimator::Window =
+    crate::calibration::estimator::Window::constant::<0x800>();
 
 /// The settle before each search's estimate.
 pub(crate) const SEARCH_SETTLE: SettleLimit = SettleLimit::constant::<10>();
@@ -338,7 +329,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             let request = PhyRxDcCalibrationRequest {
                 bank,
                 stage: PhyRxDcCalibrationStage::Baseband,
-                control: SEARCH_CONTROL,
+                window: SEARCH_WINDOW,
                 initial: if first {
                     ReceiveDcPair::MIDDLE
                 } else {
@@ -369,17 +360,11 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         let mut current = ReceiveDcPair::MIDDLE;
         let mut position = Some(FinePosition::FIRST);
         while let Some(fine) = position {
-            crate::analog::pbus::force(
-                self.counter,
-                registers,
-                ForceTest::new(crate::analog::pbus::BB_SECOND, fine_code(fine)),
-                record,
-                SITE,
-            )?;
+            crate::analog::pbus::force(self.counter, registers, fine_force(fine), record, SITE)?;
             let request = PhyRxDcCalibrationRequest {
                 bank: PhyRxGainDcBank::Wifi,
                 stage: PhyRxDcCalibrationStage::Radio,
-                control: SEARCH_CONTROL,
+                window: SEARCH_WINDOW,
                 initial: current,
                 correction: Correction::Whole,
                 rx_saturation: self.dc.rx_saturation,
@@ -409,10 +394,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             let registers = cleared.registers();
             let value =
                 oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
-            let population = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                (value & 0x3f).count_ones(),
-            )
-            .get();
+            let population = crate::rx::dc_offset::ControlPopulation::of(value);
             let threshold = calibration_threshold(request, population);
             let path = calibration_path(request.stage);
             let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
@@ -452,7 +434,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                         }
                         crate::wait::short_settle(counter, SEARCH_SETTLE);
                         let minimum = PhyRxDcMinimumRequest {
-                            control: request.control,
+                            window: request.window,
                             mode: if baseband {
                                 crate::calibration::estimator::PhyDcIqEstimateMode::Baseband
                             } else {
@@ -503,7 +485,7 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     let level = Debug::<K, R> { counter, registers };
     within(level, |level| {
         let registers = level.registers();
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
@@ -522,7 +504,7 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         Ok(())
@@ -610,7 +592,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
             self.registers,
         ));
-        for command in RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)?;
         }
         pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
@@ -623,7 +605,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = Ok(());
-        for command in RX_OFF {
+        for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) =
                 crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)
             {

@@ -59,28 +59,57 @@ pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner
     use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
     let base = memory::read_table_memory_base_index(registers);
     for place in Index::<TX_CFR_ENTRIES>::every() {
-        memory::program_tx_cfr_entry(
-            registers,
-            tx_cfr_data(place),
-            memory::TableMemoryIndex::after(base, place.to_u8()),
-        );
+        memory::program_tx_cfr_entry(registers, tx_cfr_data(place), base.after(place.to_u8()));
     }
 }
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
 /// generated gain bank's final valid index.
 pub const PHY_RX_TABLE_ENTRY_COUNT: u8 = 0x4f;
 
+/// The last index of a receive gain table as the register init takes it: at most
+/// [`PHY_RX_TABLE_ENTRY_COUNT`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableLimit(u8);
+
+impl TableLimit {
+    /// The RX table's entry count, before the RX gain made the tables.
+    pub(crate) const ENTRIES: Self = Self(PHY_RX_TABLE_ENTRY_COUNT);
+
+    /// `last`, capped at the entry count.
+    ///
+    /// SOURCE(esp32s31): libphy `phy_set_rx_gain_table`.
+    pub(crate) const fn of(last: Index<PHY_WIFI_RX_GAIN_GENERATED_CAPACITY>) -> Self {
+        let last = last.to_u8();
+        Self(if last < PHY_RX_TABLE_ENTRY_COUNT {
+            last
+        } else {
+            PHY_RX_TABLE_ENTRY_COUNT
+        })
+    }
+
+    /// The limit.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    /// The limit `value`, for a test.
+    #[cfg(test)]
+    pub(crate) const fn number(value: u8) -> Self {
+        Self(value)
+    }
+}
+
 /// The RX table's init: its entry count, which the vendor also stores as
 /// both last indices before the RX gain replaces them.
 pub(crate) const RX_TABLE_INIT: PhyRxTableInitParameters = PhyRxTableInitParameters {
-    parameter_121: PHY_RX_TABLE_ENTRY_COUNT,
+    wifi: TableLimit::ENTRIES,
 };
 
 /// The register init after the RX gain: the generated tables' last
 /// indices, as the RX gain stores them; constants of the build.
 pub(crate) const REGISTER_INIT: PhyRegisterInitParameters = PhyRegisterInitParameters {
-    parameter_121: crate::rx::gain::WIFI_TABLE_LAST_INDEX,
-    parameter_120: crate::rx::gain::SHARED_TABLE_LAST_INDEX,
+    wifi: crate::rx::gain::WIFI_TABLE_LIMIT,
+    shared: crate::rx::gain::SHARED_TABLE_LIMIT,
 };
 pub const PHY_WIFI_RX_GAIN_GENERATED_CAPACITY: usize = 0x55;
 
@@ -199,7 +228,7 @@ pub fn phy_generated_rx_gain_memory_entry(
         PhyRxGainBank::Shared => index.to_u8().wrapping_add(0x50),
     };
     PhyGainMemoryEntry::generated_receive(
-        memory_index,
+        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(memory_index),
         dc.codes(),
         index_dc.codes(),
         auxiliary.word(),
@@ -338,14 +367,16 @@ pub(crate) const SHARED_RX_GAIN_TABLE: PhyGeneratedRxGainTable = GeneratedRxGain
 /// The two explicit `phy_param` bytes consumed by ROM `phy_reg_init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRegisterInitParameters {
-    pub parameter_121: u8,
-    pub parameter_120: u8,
+    /// `phy_param[0x121]`: the Wi-Fi table's.
+    pub wifi: TableLimit,
+    /// `phy_param[0x120]`: the shared table's.
+    pub shared: TableLimit,
 }
 
 /// Explicit inputs captured before the Rust owner publishes the RX table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxTableInitParameters {
-    pub parameter_121: u8,
+    pub wifi: TableLimit,
 }
 
 /// A position in the fixed-form RX table, its 79 entries.
@@ -353,7 +384,10 @@ pub(crate) type PhyRxTableEntry = Index<{ PHY_RX_TABLE_ENTRY_COUNT as usize }>;
 
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
 pub const fn phy_rx_table_gain_entry(index: PhyRxTableEntry) -> PhyGainMemoryEntry {
-    PhyGainMemoryEntry::receive_table(index.to_u8(), crate::analog::pbus::RX_PATH)
+    PhyGainMemoryEntry::receive_table(
+        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(index.to_u8()),
+        crate::analog::pbus::RX_PATH,
+    )
 }
 
 #[cfg(test)]

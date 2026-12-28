@@ -7,6 +7,9 @@ registers = "run --quiet --profile tools -p oer-build-registers-cli --"
 # Clippy over the three lists of lints: all code and all tests, all code
 # without its tests, an image's code alone (tools/lint).
 lint = "run --quiet --profile tools -p oer-tools-lint --"
+# What a pass of the data engine costs in instructions, by step and by function,
+# and beside another checkout (tools/test/passes/README.md).
+passes = "run --quiet --profile tools -p oer-tools-test-passes-count --"
 # The firmware tool: build, flash and run staged images on the stand's
 # boards (tools/fw/README.md).
 fw = "run --quiet --profile tools -p oer-tools-fw --"

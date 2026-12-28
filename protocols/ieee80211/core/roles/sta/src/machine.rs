@@ -72,9 +72,6 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId};
-/// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
-/// carries it.
-pub use oer_protocols_ieee80211_wire::eapol::EapolParseError;
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -82,7 +79,7 @@ use oer_protocols_ieee80211_wire::status::ReasonCode;
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
-use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Member, Set};
@@ -97,16 +94,18 @@ use oer_protocols_ieee80211_core_arbiter::{
 };
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_security_rsn::{
-    DEFAULT_EAPOL_FRAME_CAPACITY, OwnedEapolFrame, Pmk, RsnInterface,
+    EapolKeyFrame, Pmk,
     frames::{RsnFrameError, RsnSigned, RsnUnwritten},
     keys::{RsnKeyInstall, RsnKeyKind},
+    nonce::FreshNonce,
     sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
         RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
         RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
-        RsnPairwiseRenewal, RsnStaAnswer, RsnStaDeadlineEvent, RsnStaEapol, RsnStaEnd, RsnStaError,
-        RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
+        RsnPairwiseRenewal, RsnStaAnswer, RsnStaAssociation, RsnStaDeadlineEvent, RsnStaEapol,
+        RsnStaEnd, RsnStaError, RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline,
+        RsnStaResponseWait,
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
@@ -125,7 +124,6 @@ use oer_protocols_ieee80211_wire::channel_switch::{
 };
 use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence};
 use oer_protocols_ieee80211_wire::data::PeerQos;
-use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
@@ -411,27 +409,19 @@ pub enum StaNotice {
 /// Why the station is not connected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaDisconnectReason {
-    InvalidEapol(EapolParseError),
-    RetainedSecurityIes(oer_protocols_ieee80211_core_security_rsn::frames::RsnFrameError),
     /// A required frame was refused before admission.
     TransmitRefused(TxRefusal),
     /// The application asked it to leave.
     Requested,
     /// No access point of the network answered the scan, which covered
     /// every channel or ended early after cancelled absences.
-    NotFound {
-        scan: ScanCoverage,
-    },
+    NotFound { scan: ScanCoverage },
     /// Access points of the network answered, and none offers a format the
     /// profile's request admits; `scan` as for [`Self::NotFound`].
-    NoAdmittedFormat {
-        scan: ScanCoverage,
-    },
+    NoAdmittedFormat { scan: ScanCoverage },
     /// As [`Self::NoAdmittedFormat`], and one of them offers HE without HT
     /// Capabilities ([`NotNegotiated::HeWithoutHtCapabilities`]).
-    HeWithoutHtCapabilities {
-        scan: ScanCoverage,
-    },
+    HeWithoutHtCapabilities { scan: ScanCoverage },
     /// The arbiter did not let the station on a channel.
     Refused(Refusal),
     /// The arbiter told the station to leave its network.
@@ -497,9 +487,7 @@ impl StaDisconnectReason {
                     | ReasonCode::INVALID_MDE
                     | ReasonCode::INVALID_FTE
             ),
-            Self::InvalidEapol(_)
-            | Self::RetainedSecurityIes(_)
-            | Self::TransmitRefused(_)
+            Self::TransmitRefused(_)
             | Self::Requested
             | Self::NotFound { .. }
             | Self::NoAdmittedFormat { .. }
@@ -1806,22 +1794,19 @@ impl ConnectedRsn {
     #[inline(never)]
     fn receive_eapol<E: Aes128Engine, R: RandomSource>(
         &mut self,
-        eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
         (now, message3): (Instant, Duration),
         lent: &mut StaLent<'_, E, R>,
     ) -> Result<(), EapolRefused<E::Stop>> {
         use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
-        let message = eapol
-            .key_frame()
-            .map_err(RsnConnectedSupplicantError::from)?
-            .message();
+        let message = eapol.message();
         let request = match (message, protection) {
             // It carries no MIC: one that came open may be anybody's.
             (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
-                let nonce = nonce(lent.random)
+                let nonce = FreshNonce::draw(lent.random)
                     .map_err(|RandomRefused| EapolRefused::ends(StaDisconnectReason::NoRandom))?;
-                self.supplicant.on_message1(&eapol, &self.pmk, nonce)?;
+                self.supplicant.on_message1(eapol, &self.pmk, nonce)?;
                 // A Message 4 still to be sent again is of a handshake the
                 // access point has left.
                 self.pairwise = PairwiseResponse::Message2;
@@ -1833,7 +1818,7 @@ impl ConnectedRsn {
                         self.renewed(keys, (now, message3));
                         return Ok(());
                     }
-                    Ok(RsnConnectedMessage3::Again(request)) => Ok(request),
+                    Ok(RsnConnectedMessage3::Again(message)) => Ok(message),
                     Err(error) => Err(error),
                 }
             }
@@ -1842,7 +1827,8 @@ impl ConnectedRsn {
             }
             _ => Err(RsnConnectedSupplicantError::UnsupportedMessage),
         };
-        let result = match request {
+        let kept = request.and_then(|message| Ok(message.kept()?));
+        let result = match kept {
             Err(error) => Err(error),
             Ok(request) => {
                 let current = match &self.rekey {
@@ -1971,16 +1957,15 @@ impl ConnectedRsn {
     /// gives no keys.
     fn prepare_install(
         &mut self,
-        frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        frame: RsnGroupKeyFrame,
         protection: EapolProtection,
         engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<(), StaDisconnectReason> {
-        match self.unwrap(frame, engine, events)? {
+    ) {
+        match self.unwrap(frame, engine, events) {
             Some(install) => self.rekey = Rekey::Install(install, protection),
             None => self.advance_deferred(),
         }
-        Ok(())
     }
 
     /// The group keys of an authenticated frame, unwrapped over `engine`. Key
@@ -1988,23 +1973,18 @@ impl ConnectedRsn {
     /// protocol drop, and gives none.
     fn unwrap(
         &mut self,
-        frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        frame: RsnGroupKeyFrame,
         engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<Option<RsnGroupKeyInstallRequest>, StaDisconnectReason> {
+    ) -> Option<RsnGroupKeyInstallRequest> {
         let dropped = match self.supplicant.prepare_group_key_install(frame, engine) {
-            Ok(install) => return Ok(Some(install)),
-            Err(RsnConnectedProcessError::Supplicant(error)) => {
-                if let Some(reason) = connected_rsn_fault(error) {
-                    return Err(reason);
-                }
-                RsnDrop::EapolRefused
-            }
+            Ok(install) => return Some(install),
+            Err(RsnConnectedProcessError::Supplicant(_)) => RsnDrop::EapolRefused,
             Err(RsnConnectedProcessError::KeyUnwrap(_)) => RsnDrop::KeyUnwrapFailed,
             Err(RsnConnectedProcessError::KeyDataTooLong) => RsnDrop::KeyDataTooLong,
         };
         report(events, || StaEvent::RsnInputDropped(dropped));
-        Ok(None)
+        None
     }
 
     /// The renewal's Message 3 came again under a larger counter: its Message 4
@@ -2013,12 +1993,12 @@ impl ConnectedRsn {
         &mut self,
         engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<(), StaDisconnectReason> {
+    ) {
         if self.renewal_deadline().is_none() {
-            return Ok(());
+            return;
         }
         if let Some(PendingM3 { request, .. }) = self.deferred.take_message3()
-            && let Some(group) = self.unwrap(request, engine, events)?
+            && let Some(group) = self.unwrap(request, engine, events)
             && let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut self.rekey
         {
             match answer {
@@ -2030,21 +2010,7 @@ impl ConnectedRsn {
                 RenewalAnswer::OutAndOwed(newer) => *newer = group,
             }
         }
-        Ok(())
     }
-}
-
-/// A nonce of `random`.
-///
-/// # Errors
-///
-/// It gives none. Zeros are no draw.
-fn nonce<R: RandomSource>(random: &mut R) -> Result<Nonce, RandomRefused> {
-    let nonce = Nonce::new(draw(random)?);
-    if nonce.is_zero() {
-        return Err(RandomRefused);
-    }
-    Ok(nonce)
 }
 
 /// What the access point is told of a handshake that ended so. Elements that are not its beacon's have a
@@ -2084,20 +2050,7 @@ impl<S: Copy> From<RsnConnectedSupplicantError<S>> for EapolRefused<S> {
         if let RsnConnectedSupplicantError::RenewalEnded(end) = &error {
             return Self::Ends(StaDisconnectReason::HandshakeFailed, Some(end_code(end)));
         }
-        connected_rsn_fault(error).map_or(Self::Drops(error), Self::ends)
-    }
-}
-
-fn connected_rsn_fault<S>(error: RsnConnectedSupplicantError<S>) -> Option<StaDisconnectReason> {
-    match error {
-        RsnConnectedSupplicantError::InvalidFrame(error) => {
-            Some(StaDisconnectReason::InvalidEapol(error))
-        }
-        RsnConnectedSupplicantError::RetainedSecurityIes(error) => {
-            Some(StaDisconnectReason::RetainedSecurityIes(error))
-        }
-        RsnConnectedSupplicantError::RenewalEnded(_) => Some(StaDisconnectReason::HandshakeFailed),
-        _ => None,
+        Self::Drops(error)
     }
 }
 
@@ -2196,10 +2149,7 @@ enum Rekey {
     None,
     /// An authenticated M3 or GM1 whose key data the station unwraps in its
     /// next action turn.
-    Unwrap(
-        RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
-        EapolProtection,
-    ),
+    Unwrap(RsnGroupKeyFrame, EapolProtection),
     /// The new key to install, once what is in its way is removed.
     Install(RsnGroupKeyInstallRequest, EapolProtection),
     /// Group Message 2.
@@ -4278,13 +4228,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let mut told = Ok(());
         for eapol in eapol {
             let taken = match eapol {
-                Ok(Some((packet, protection))) => {
-                    let peer = bssid.get();
-                    match OwnedEapolFrame::try_copy(RsnInterface::Station, peer, packet) {
-                        Ok(packet) => self.receive_eapol(state, now, packet, protection, lent),
-                        Err(_) => Err(RxDropReason::Payload.into()),
-                    }
-                }
+                Ok(Some((packet, protection))) => match EapolKeyFrame::parse(packet) {
+                    Ok(packet) => self.receive_eapol(state, now, packet, protection, lent),
+                    Err(_) => Err(RxDropReason::Payload.into()),
+                },
                 Ok(None) => Ok(()),
                 Err(reason) => Err(reason.into()),
             };
@@ -4298,7 +4245,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
-        packet: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        packet: EapolKeyFrame<'_>,
         protection: EapolProtection,
         lent: &mut StaLent<'_, E, R>,
     ) -> Result<(), StaRxError<E::Stop>> {
@@ -4904,7 +4851,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         &mut self,
         handshake: &mut Handshake<T, C>,
         now: Instant,
-        eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
         aes: &mut E,
     ) -> Change<T, C> {
@@ -4932,12 +4879,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Ok(RsnStaEapol::End(end)) => leave_handshake(handshake, end_code(&end)),
             // A peer frame the handshake refuses changes nothing.
             Ok(RsnStaEapol::None) | Err(RsnStaError::Rejected(_)) => Change::Keep,
-            Err(RsnStaError::RetainedSecurityIes(error)) => {
-                leave_keyed(StaDisconnectReason::RetainedSecurityIes(error), None)
-            }
-            Err(RsnStaError::InvalidFrame(error)) => {
-                leave_keyed(StaDisconnectReason::InvalidEapol(error), None)
-            }
             Err(RsnStaError::Engine(_)) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
         }
     }
@@ -5527,9 +5468,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // The key data is unwrapped here, in the step; its install
                 // follows in the next turn of this loop.
                 Rekey::Unwrap(frame, protection) => {
-                    if let Err(reason) = rsn.prepare_install(frame, protection, aes, events) {
-                        return Some(Err(reason));
-                    }
+                    rsn.prepare_install(frame, protection, aes, events);
                 }
                 Rekey::Install(request, protection) => match self.group_word(request.group()) {
                     Ok(group) => rsn.complete_install(request, protection, group),
@@ -5589,9 +5528,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         events: &mut impl EventSink<StaEvent>,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let rsn = connected.rsn.as_mut()?;
-        if let Err(reason) = rsn.repeat_renewal(aes, events) {
-            return Some(Err(reason));
-        }
+        rsn.repeat_renewal(aes, events);
         let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut rsn.rekey else {
             return None;
         };
@@ -6266,24 +6203,25 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             self.config.policy.message1.get(),
             now,
         );
-        let Ok(nonce) = nonce(random) else {
+        let Ok(nonce) = FreshNonce::draw(random) else {
             return leaves(StaDisconnectReason::NoRandom);
+        };
+        let AssociationSecurity::Rsn(rsn) = join.rsn.security() else {
+            return leave_unkeyed(StaDisconnectReason::AssociationFailed);
+        };
+        let association = RsnStaAssociation {
+            local: self.config.address.get(),
+            authenticator: bssid.get(),
+            akm: rsn.akm.akm(),
+            group_management: rsn.management,
+            own_elements: join.rsn.as_bytes(),
+            rsn_ie: join.access_point.rsn_ie_bytes(),
+            rsnxe: join.access_point.rsnxe_bytes(),
         };
         // The checked handshake is built straight into the role's slot; the
         // language moves it there by value.
-        let supplicant = RsnStaHandshake::new(
-            self.config.address.get(),
-            bssid.get(),
-            nonce,
-            join.rsn.as_bytes(),
-            join.access_point.rsn_ie_bytes(),
-            join.access_point.rsnxe_bytes(),
-        );
-        match supplicant {
+        match RsnStaHandshake::new(association, nonce) {
             Ok(supplicant) => {
-                let AssociationSecurity::Rsn(rsn) = join.rsn.security() else {
-                    return leave_unkeyed(StaDisconnectReason::AssociationFailed);
-                };
                 let management = match supplicant.group_management() {
                     Some(_) => FrameProtection::Protected,
                     None => FrameProtection::Unprotected,

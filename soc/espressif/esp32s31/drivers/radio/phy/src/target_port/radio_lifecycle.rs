@@ -137,11 +137,10 @@ pub(crate) fn reset_wake_i2c_master<
             continue;
         }
         pulse_master_reset(registers, host);
-        let idle = crate::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-            Ok(!sample_master_reset_busy(registers, host))
-        })
-        .unwrap_or_else(|never| match never {});
-        if !idle {
+        let idle = crate::wait::poll::settled(clock, || {
+            (!sample_master_reset_busy(registers, host)).then_some(())
+        });
+        if idle.is_err() {
             record.exhausted(
                 crate::record::WaitSite::WakeMasterReset,
                 crate::record::Transaction::MasterReset(host),

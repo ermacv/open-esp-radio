@@ -67,14 +67,5 @@ pub use crypto::{
     PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN, Pmk, PmkDerivation, PskDerivationError, Ptk,
     PtkContext, RSN_KCK_LEN, RSN_KEK_LEN, RSN_PTK_LEN,
 };
-pub use eapol::{
-    DEFAULT_EAPOL_FRAME_CAPACITY, EapolCopyError, EapolKeyFrame, EapolKeyMessage, MicFailure,
-    OwnedEapolFrame,
-};
+pub use eapol::{EapolKeyFrame, EapolKeyMessage, MicFailure};
 pub(crate) use oer_protocols_ieee80211_wire::security::rsn::Akm;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RsnInterface {
-    Station,
-    AccessPoint,
-}

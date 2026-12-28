@@ -34,3 +34,22 @@ impl BlockEngine for NeverKeyed {
         Err(EngineStopped)
     }
 }
+
+/// A packet that a test keeps, changes and gives again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Packet(std::vec::Vec<u8>);
+
+impl Packet {
+    pub fn of(bytes: &[u8]) -> Self {
+        let packet = crate::EapolKeyFrame::parse(bytes).unwrap();
+        Self(packet.bytes().to_vec())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn key_frame(&self) -> crate::EapolKeyFrame<'_> {
+        crate::EapolKeyFrame::parse(&self.0).unwrap()
+    }
+}

@@ -27,7 +27,7 @@ fn run(start: u16, curve: impl Fn(u16) -> u16) -> (Searched, Vec<u16>) {
 #[test]
 fn a_least_within_the_points_is_found_by_one_fit_of_three() {
     let start = 256;
-    for least in start - SPACING..=start + SPACING {
+    for least in start - SPACING.get()..=start + SPACING.get() {
         let (searched, asked) = run(start, |code| {
             // An exact parabola: 1 000 and the distance squared.
             let distance = u32::from(code.abs_diff(least));
@@ -44,7 +44,7 @@ fn a_least_within_the_points_is_found_by_one_fit_of_three() {
             },
             "least {least}"
         );
-        assert_eq!(asked, [start - SPACING, start, start + SPACING]);
+        assert_eq!(asked, [start - SPACING.get(), start, start + SPACING.get()]);
     }
 }
 
@@ -144,7 +144,7 @@ fn a_concave_triple_moves_towards_its_lower_side() {
         u16::try_from(20_000 - i32::from(code.abs_diff(250)).pow(2)).unwrap()
     });
     assert_eq!(asked[..4], [244, 256, 268, 280]);
-    let highest = 256 + SPACING * u16::from(FIT_LIMIT);
+    let highest = 256 + SPACING.get() * u16::from(FIT_LIMIT);
     assert_eq!(
         searched.vertex,
         Vertex::Missed {
@@ -157,7 +157,7 @@ fn a_concave_triple_moves_towards_its_lower_side() {
 #[test]
 fn a_slope_without_end_spends_the_fit_limit_and_keeps_the_least_measured() {
     let (searched, asked) = run(256, |code| 3_000 - code);
-    let highest = 256 + SPACING * u16::from(FIT_LIMIT);
+    let highest = 256 + SPACING.get() * u16::from(FIT_LIMIT);
     assert_eq!(
         searched,
         Searched {
@@ -174,7 +174,11 @@ fn a_slope_without_end_spends_the_fit_limit_and_keeps_the_least_measured() {
 
 #[test]
 fn the_points_stay_in_the_field_at_both_edges() {
-    for (start, least, centre) in [(0, 0, SPACING), (3, 0, SPACING), (511, 511, 511 - SPACING)] {
+    for (start, least, centre) in [
+        (0, 0, SPACING.get()),
+        (3, 0, SPACING.get()),
+        (511, 511, 511 - SPACING.get()),
+    ] {
         let (searched, asked) = run(start, parabola(least, 100, 1));
         assert!(asked.iter().all(|code| *code <= 511), "{asked:?}");
         assert_eq!(asked[1], centre);

@@ -5,7 +5,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::{Akm, Kck, RSN_MIC_LEN};
 
-pub const RSN_IE_CAPACITY: usize = 64;
 pub const RSN_ASSOC_SECURITY_IES_CAPACITY: usize = 128;
 pub const RSN_GTK_LEN: usize = 16;
 /// BIP-CMAC-128 key length.
@@ -51,7 +50,7 @@ pub use key_data::{
     Igtk, RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data,
     parse_gtk_key_data,
 };
-pub use security_ies::{OwnedAssociationSecurityIes, OwnedRsnIe};
+pub use security_ies::OwnedAssociationSecurityIes;
 pub use transmit::{RsnSigned, RsnUnwritten, SecureBit};
 pub(crate) use transmit::{group_message2, message1, message2, message3, message4};
 #[cfg(any(test, feature = "test-support"))]

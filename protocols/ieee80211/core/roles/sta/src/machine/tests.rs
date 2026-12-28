@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Agreed, AgreementAsk, Idleness, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
 use oer_protocols_ieee80211_wire::channel::Band;
-use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
+use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
@@ -4901,9 +4901,9 @@ fn an_eapol_packet_behind_a_refused_one_of_its_amsdu_is_taken() {
             ANONCE,
         )
         .unwrap();
-        // Longer than any that the station keeps.
-        let long = [0; DEFAULT_EAPOL_FRAME_CAPACITY + 1];
-        let frame = downlink_amsdu(&[(LOCAL, 0x888e, &long), (LOCAL, 0x888e, m1.as_bytes())]);
+        // It is no EAPOL-Key packet.
+        let none = [0; 100];
+        let frame = downlink_amsdu(&[(LOCAL, 0x888e, &none), (LOCAL, 0x888e, m1.as_bytes())]);
         assert_eq!(
             world.deliver(at(32), &frame, meta()),
             Err(RxDropReason::Payload.into())

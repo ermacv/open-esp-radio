@@ -214,7 +214,7 @@ where
     // truncated channel.
     frequency::configure_nrx_frequency(
         registers,
-        u32::from(crate::channel::ChannelNumber::of(tuned).centre_mhz()),
+        u32::from(crate::channel::ChannelNumber::of(tuned).centre().mhz()),
     );
     publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
     let captured = crate::analog::i2c::read_byte(

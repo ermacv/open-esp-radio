@@ -56,17 +56,6 @@ fn rejects_ambiguous_lengths_and_non_rsn_descriptors() {
     );
 }
 
-#[test]
-fn a_damaged_owned_frame_returns_the_parser_error_instead_of_panicking() {
-    let packet = key_packet(KEY_INFO_PAIRWISE | KEY_INFO_ACK | 2, 9);
-    let mut owned =
-        OwnedEapolFrame::<128>::try_copy(RsnInterface::Station, Eui48::new([1; 6]), &packet)
-            .unwrap();
-    owned.bytes[1] = 0;
-    assert_eq!(owned.key_frame(), Err(EapolParseError::NotKeyPacket));
-    assert_eq!(owned.as_bytes().len(), packet.len());
-}
-
 /// The second message has an RSN element, whatever its Secure bit says, and the fourth has the bit
 /// and no such element.
 #[test]
@@ -110,18 +99,11 @@ fn an_error_a_request_and_an_smk_message_are_no_handshake_message() {
     }
 }
 
-/// The octets behind the packet are not kept, so they need no room and are
-/// nobody's to read.
+/// The octets behind the packet are nobody's to read.
 #[test]
-fn an_owned_frame_is_the_packet_without_what_follows_it() {
+fn a_frame_is_the_packet_without_what_follows_it() {
     let packet = key_packet(KEY_INFO_PAIRWISE | KEY_INFO_ACK | 2, 9);
     let mut padded = packet.to_vec();
     padded.extend([0xa5; 40]);
-    let owned = OwnedEapolFrame::<EAPOL_KEY_PACKET_LEN>::try_copy(
-        RsnInterface::Station,
-        Eui48::new([1; 6]),
-        &padded,
-    )
-    .unwrap();
-    assert_eq!(owned.as_bytes(), packet);
+    assert_eq!(EapolKeyFrame::parse(&padded).unwrap().bytes(), packet);
 }

@@ -123,7 +123,9 @@ pub(crate) fn admit_open(request: &ApAssociationSecurityObservation<'_>) -> Resu
 
 /// The RSN elements of a request to a protected BSS.
 struct RsnRequest<'a> {
-    rsn: ValidatedRsnElement,
+    rsn: ValidatedRsnElement<'a>,
+    /// Its octets, and those of the RSNXE.
+    rsn_ie: &'a [u8],
     /// Empty when the request has none.
     rsnxe: &'a [u8],
 }
@@ -143,12 +145,12 @@ impl<'a> RsnRequest<'a> {
             ElementOccurrence::Repeated => return Err(NotOffered),
         };
         let rsn = validate_rsn_element(rsn_ie).map_err(|_| NotOffered)?;
-        Ok(Self { rsn, rsnxe })
+        Ok(Self { rsn, rsn_ie, rsnxe })
     }
 
     /// The request's exact elements, which Message 2 repeats.
     fn elements(&self) -> Result<OwnedAssociationSecurityIes, NotOffered> {
-        OwnedAssociationSecurityIes::try_copy(self.rsn.owned(), self.rsnxe).map_err(|_| NotOffered)
+        OwnedAssociationSecurityIes::try_copy(self.rsn_ie, self.rsnxe).map_err(|_| NotOffered)
     }
 }
 
@@ -160,8 +162,8 @@ pub(crate) fn admit_psk(
 ) -> Result<OwnedAssociationSecurityIes, NotOffered> {
     let request = RsnRequest::of(request)?;
     if request.rsn.management_frame_protection().required()
-        || request.rsn.pmkid_count() != 0
-        || request.rsn.lists_akm(Akm::Psk) != Ok(true)
+        || request.rsn.pmkids().next().is_some()
+        || !request.rsn.lists_akm(Akm::Psk)
     {
         return Err(NotOffered);
     }
@@ -170,22 +172,20 @@ pub(crate) fn admit_psk(
 
 /// What a request to a WPA3-Personal BSS says beside its admission.
 #[derive(Debug)]
-pub(crate) struct SaeRequest {
+pub(crate) struct SaeRequest<'a> {
     pub ies: OwnedAssociationSecurityIes,
-    pub rsn: ValidatedRsnElement,
+    pub rsn: ValidatedRsnElement<'a>,
     /// The RSNXE announces hash to element.
     pub sae_h2e: bool,
 }
 
 /// Admit `request` to a WPA3-Personal BSS: SAE over CCMP, able to protect its
 /// management frames. Whether a PMKSA stands for it is the caller's.
-pub(crate) fn admit_sae(
-    request: &ApAssociationSecurityObservation<'_>,
-) -> Result<SaeRequest, NotOffered> {
+pub(crate) fn admit_sae<'a>(
+    request: &ApAssociationSecurityObservation<'a>,
+) -> Result<SaeRequest<'a>, NotOffered> {
     let request = RsnRequest::of(request)?;
-    if !request.rsn.management_frame_protection().capable()
-        || request.rsn.lists_akm(Akm::Sae) != Ok(true)
-    {
+    if !request.rsn.management_frame_protection().capable() || !request.rsn.lists_akm(Akm::Sae) {
         return Err(NotOffered);
     }
     Ok(SaeRequest {

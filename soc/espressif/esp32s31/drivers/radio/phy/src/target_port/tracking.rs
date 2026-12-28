@@ -293,13 +293,11 @@ where
                 state.record_mut(),
                 WaitSite::TrackingRfpll,
             )?;
-            if search.delta() != 0 {
+            if search.correction().delta() != 0 {
                 crate::analog::frequency::cap_memory(
                     frequency.registers,
                     crate::analog::frequency::PhyFrequencyCapMemoryRequest {
-                        correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
-                            search.delta(),
-                        ),
+                        correction: search.correction(),
                         current: request.current,
                     },
                 );
@@ -353,7 +351,7 @@ where
         state.tx_power_tracking_parameters(),
         recompute,
     );
-    if !decision.update_required {
+    if let crate::tracking::decision::Branch::Keep = decision.publish {
         return crate::tracking::parameters::Updated::Unchanged;
     }
     let Ok(()) = within(
@@ -394,7 +392,7 @@ fn publish_wifi_gain<R: SharedPhyContext>(
         let (seed, config) = state.tracking_gain_seed(gain.baseband);
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
             registers,
-            crate::hardware::tx_gain_memory_entry(base.wrapping_add(entry), gain, seed, config),
+            crate::hardware::tx_gain_memory_entry(base.after(entry), gain, seed, config),
         );
     }
 }

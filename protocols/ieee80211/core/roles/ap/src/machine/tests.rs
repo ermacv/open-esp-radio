@@ -19,8 +19,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     FrameTicket, LastHeard, NotStarted, Starts,
 };
 use oer_protocols_ieee80211_core_security_rsn::{
-    OwnedEapolFrame, Pmk, Ptk, PtkContext,
-    frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
+    EapolKeyFrame, Pmk, Ptk, PtkContext,
+    frames::OwnedAssociationSecurityIes,
     sa_query::SaQueryNumbers,
     sae::{
         SaeKeys, SaePassword,
@@ -836,7 +836,7 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         0xc0 => format!("deauthentication {}", word(24)),
         0x08 | 0x88 => {
             let key = message(bytes);
-            let key = key.key_frame().unwrap();
+            let key = EapolKeyFrame::parse(&key).unwrap();
             let name = if key.key_info().mic() { "m3" } else { "m1" };
             format!("{name} #{}", key.replay_counter().get())
         }
@@ -846,13 +846,12 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
 }
 
 /// The EAPOL packet of a data frame the access point sent.
-fn message(bytes: &[u8]) -> OwnedEapolFrame<512> {
+fn message(bytes: &[u8]) -> Vec<u8> {
     assert_eq!(bytes[1] & 0x43, 0x02, "an open From-DS frame");
     // A QoS Control field lies before the LLC/SNAP of QoS Data.
     let payload = if bytes[0] == 0x88 { 34 } else { 32 };
     assert_eq!(bytes[payload - 2..payload], EtherType::EAPOL.octets());
-    let packet = &bytes[payload..];
-    OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), packet).unwrap()
+    bytes[payload..].to_vec()
 }
 
 /// The other side: one station with its own numbers and keys.
@@ -1008,7 +1007,7 @@ impl Client {
     /// Learn the ANonce and the counter of the message `bytes`.
     fn learn(&mut self, bytes: &[u8]) {
         let message = message(bytes);
-        let key = message.key_frame().unwrap();
+        let key = EapolKeyFrame::parse(&message).unwrap();
         self.anonce = Some(key.nonce());
         self.replay = key.replay_counter().get();
     }
@@ -1099,11 +1098,7 @@ impl Client {
 
     /// Message 2 naming `rsn` as its association's element.
     fn message2_naming(&self, rsn: &[u8]) -> Vec<u8> {
-        let ies = OwnedAssociationSecurityIes::<128>::try_copy(
-            &OwnedRsnIe::<64>::try_copy(rsn).unwrap(),
-            &self.rsnxe,
-        )
-        .unwrap();
+        let ies = OwnedAssociationSecurityIes::<128>::try_copy(rsn, &self.rsnxe).unwrap();
         self.eapol(
             RsnTxFrame::message2_with_security_ies(
                 self.akm,

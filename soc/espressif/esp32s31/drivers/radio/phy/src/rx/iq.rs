@@ -11,6 +11,7 @@
 //! An estimate that never reads ready disables the estimator all the same
 //! and answers [`crate::fault::PhyFault`].
 
+use crate::calibration::estimator::BinaryWindow;
 use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     calibration::iq::{IqCorrection, IqStep},
@@ -34,12 +35,11 @@ pub struct PhyRxIqMismatchSnapshot {
 }
 
 /// Exact signed arithmetic from ROM `phy_rxiq_get_mis`.
-pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
-    let shift = u32::from(exponent.wrapping_sub(2) & 0x1f);
-    let sum_i = snapshot.sum_i >> shift;
-    let difference_i = snapshot.difference_i >> shift;
-    let difference_q = snapshot.difference_q >> shift;
-    let sum_q = snapshot.sum_q >> shift;
+pub fn rxiq_mismatch(window: BinaryWindow, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
+    let sum_i = window.scaled(snapshot.sum_i);
+    let difference_i = window.scaled(snapshot.difference_i);
+    let difference_q = window.scaled(snapshot.difference_q);
+    let sum_q = window.scaled(snapshot.sum_q);
 
     let real = sum_i.wrapping_add(sum_q);
     let imaginary = difference_i.wrapping_sub(difference_q);
@@ -76,15 +76,10 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> IqStep 
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqCoverRequest {
-    pub exponent: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationRequest {
     pub selector: crate::hardware::ToneSelector,
     pub attenuation: crate::tx::calibration::ToneAttenuation,
-    pub exponent: u8,
+    pub window: BinaryWindow,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,31 +137,30 @@ impl LoopbackGain {
     }
 }
 
-const fn loopback_gain_transaction(index: u8, baseband_gain: LoopbackGain) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
-        4 => ForceTest::new(
+/// The loopback's gains at `baseband_gain`. SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
+const fn loopback_gain_forces(baseband_gain: LoopbackGain) -> [ForceTest; 7] {
+    [
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
+        ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
             crate::analog::pbus::RX_PATH as u16,
         ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
-        _ => ForceTest::new(
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
+        ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
             baseband_gain.code(),
         ),
-    }
+    ]
 }
 
-const fn tone_pbus_transaction(index: u8) -> ForceTest {
-    if index == 0 {
-        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0)
-    } else {
-        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9)
-    }
-}
+/// The two before each tone of the search.
+const TONE_FORCES: [ForceTest; 2] = [
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqInitParameters {
@@ -176,15 +170,6 @@ pub struct PhyRxIqInitParameters {
     /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
     pub loopback_tx_iq: IqCorrection,
 }
-
-/// The five PBUS paths `phy_rxiq_cal_init`'s end forces off, in order.
-const ROOT_TX_OFF: [ForceTest; 5] = [
-    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-];
 
 #[cfg(test)]
 mod tests;
