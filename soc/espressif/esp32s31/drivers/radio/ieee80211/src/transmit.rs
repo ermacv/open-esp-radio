@@ -878,6 +878,14 @@ where
     ) -> Self::Linked<'c> {
         let Self { mac, powers, view } = self;
         let Laid { at, laid, memory } = frame;
+        // A measure: a spoilt one that goes again alone goes to whom it is for.
+        let right =
+            oer_portable_machine_riscv::steps::RIGHT.load(core::sync::atomic::Ordering::Relaxed);
+        if right != 0
+            && let Some(octet) = memory.laid(laid.psdu).get_mut(8)
+        {
+            *octet = right as u8;
+        }
         // The format's container, and no delimiters.
         memory.publish(TxPublication {
             container: program::container(*plan),
@@ -915,6 +923,33 @@ where
         };
         linking.goes(first, next);
         linking
+    }
+}
+
+/// A measure: the member `at` of an aggregate, the last or not, goes to nobody if it is the one that is
+/// asked for, by one octet of its receiver's address; every other goes to whom it is for, a retry of
+/// a spoilt one too.
+fn spoils(mpdu: &mut [u8], at: usize, last: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    use oer_portable_machine_riscv::steps::{RIGHT, SPOILS};
+    let Some(octet) = mpdu.get_mut(8) else {
+        return;
+    };
+    if RIGHT.load(Relaxed) == 0 {
+        RIGHT.store(u32::from(*octet) | 256, Relaxed);
+    }
+    let right = RIGHT.load(Relaxed) as u8;
+    let asked = SPOILS.load(Relaxed);
+    // Of the last two the first is known by the place of a full aggregate of ten.
+    let spoilt = match asked {
+        0 => false,
+        100 => last,
+        101 => last || at == 8,
+        place => at + 1 == place as usize,
+    };
+    *octet = if spoilt { right ^ 0x40 } else { right };
+    if last && at > 0 {
+        SPOILS.store(0, Relaxed);
     }
 }
 
@@ -971,6 +1006,11 @@ where
             Some(_) => self.length.empty_delimiters(self.minimum),
             None => EmptyDelimiters::NONE,
         };
+        spoils(
+            frame.memory.laid(frame.laid.psdu),
+            self.after_head.get(),
+            next.is_none(),
+        );
         frame.memory.publish(TxPublication {
             container: TxContainer::Mpdu,
             delimiters: extra_delimiters(self.gap),

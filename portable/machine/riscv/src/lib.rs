@@ -341,6 +341,12 @@ pub mod steps {
     #[cfg(not(target_arch = "riscv32"))]
     pub static WATCHED_AT: AtomicU32 = AtomicU32::new(u32::MAX);
 
+    /// Which member of the next aggregate is spoilt: zero none, 1 to 64 that place from the head on,
+    /// 100 the last, 101 the last two; spent by one aggregate.
+    pub static SPOILS: AtomicU32 = AtomicU32::new(0);
+    /// The octet of the receiver's address as it is right, and 256 with it.
+    pub static RIGHT: AtomicU32 = AtomicU32::new(0);
+
     /// Whether a watch goes on.
     #[inline(always)]
     pub fn watches() -> bool {

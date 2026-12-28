@@ -120,6 +120,8 @@ impl Owner {
     }
 
     async fn stream(&mut self, asked: &service::Stream) -> Result<service::Streamed, Unanswered> {
+        oer_portable_machine_riscv::steps::SPOILS
+            .store(asked.spoilt.into(), core::sync::atomic::Ordering::Relaxed);
         use service::Streamed;
         let to = To::Peer(asked.to);
         let address = match self.radio(Ask::Begins(to)).await? {
@@ -391,6 +393,13 @@ impl Owner {
             }
             Command::Sizes(asked) => self.whole(command, Ask::Sizes(*asked)).await?,
             Command::Stream(asked) => Answer::Streamed(self.stream(asked).await?),
+            Command::Weaken(asked) => {
+                crate::memory::WEAK.store(
+                    asked.index.map_or(i32::MAX, i32::from),
+                    core::sync::atomic::Ordering::Relaxed,
+                );
+                Answer::Weakened(service::Weakened::Weakened)
+            }
             Command::Ping(asked) => Answer::Pinged(self.ping(asked).await?),
             Command::WatchChannel(asked) => {
                 self.whole(command, Ask::WatchChannel(asked.micros)).await?
@@ -470,6 +479,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Gather(_) => Answer::Gathered(service::Gathered::Refused(refusal)),
         Command::Sizes(_) => Answer::Watched(service::Watched::Refused(refusal)),
         Command::Stream(_) => Answer::Streamed(service::Streamed::Refused(refusal)),
+        Command::Weaken(_) => Answer::Weakened(service::Weakened::Refused(refusal)),
         Command::Ping(_) => Answer::Pinged(service::Pinged::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),

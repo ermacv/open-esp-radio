@@ -295,8 +295,14 @@ impl<
                         crate::received::aggregation(&header),
                         RxEvidence::HardwareObserved(Aggregation::Ampdu)
                     );
+                    let number = self
+                        .arena
+                        .bytes(buffer)
+                        .get(22..24)
+                        .and_then(|octets| octets.first_chunk::<2>())
+                        .map_or(0, |octets| u32::from(u16::from_le_bytes(*octets) >> 4));
                     oer_portable_machine_riscv::steps::event(
-                        if streams { 17 } else { 16 },
+                        (if streams { 17 } else { 16 }) | number << 16,
                         oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::new(&header)
                             .timestamp()
                             .value(),

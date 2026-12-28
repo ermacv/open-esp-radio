@@ -158,7 +158,7 @@ impl<'e> PortTypes for Types<'e> {
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
     type Notify = crate::image::RadioNotify;
     type Platform = crate::radio::Sources;
-    type Targets = PhyTargets;
+    type Targets = Weaker;
 }
 
 /// What the probe takes of the port: HT at 20 MHz and no HE, aggregates of its own buffers.
@@ -524,4 +524,30 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
         first.push(item).ok()?;
     }
     first.into_array().ok()
+}
+
+/// A measure: the index that everything is sent at, or the calibrated ones.
+pub(crate) static WEAK: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(i32::MAX);
+
+/// The calibrated targets, or that index.
+pub(crate) struct Weaker(pub(crate) PhyTargets);
+
+impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::powers::PowerTargets for Weaker {
+    fn pair(
+        &self,
+        entry: oer_ip_espressif_wifi_mac_block::TxPowerEntry,
+        ceiling: oer_protocols_radio_regulatory::QuarterDbm,
+    ) -> oer_ip_espressif_wifi_mac_block::TxPowerPair {
+        match i8::try_from(WEAK.load(core::sync::atomic::Ordering::Relaxed)) {
+            Ok(index) => {
+                let index = oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(index);
+                oer_ip_espressif_wifi_mac_block::TxPowerPair {
+                    primary: index,
+                    alternate: index,
+                }
+            }
+            Err(_) => self.0.pair(entry, ceiling),
+        }
+    }
 }

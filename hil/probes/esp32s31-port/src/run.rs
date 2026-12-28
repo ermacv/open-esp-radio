@@ -123,7 +123,7 @@ pub(crate) async fn serve(
                 mac,
                 ready_within: radio::READY_WITHIN,
             },
-            PhyTargets(crate::transmit_targets()),
+            crate::memory::Weaker(PhyTargets(crate::transmit_targets())),
             radio::power_limits(),
         ),
         (seen, link),
@@ -910,12 +910,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let events = steps::WATCHED_AT.swap(u32::MAX, Relaxed);
         self.port.receive_sizes([1, 1]);
         self.port.close_auxiliaries(false);
-        let mut at = [[0_u16; 16]; 8];
-        let mut what = [[0_u8; 16]; 8];
-        let mut of = [[0_u16; 16]; 8];
+        let mut at = [[0_u16; 16]; 6];
+        let mut what = [[0_u8; 16]; 6];
+        let mut of = [[0_u16; 16]; 6];
         let mut began = None;
         let short = |value: u32| u16::try_from(value).unwrap_or(u16::MAX);
-        let kept = usize::try_from(events).unwrap_or(0).min(128);
+        let kept = usize::try_from(events).unwrap_or(0).min(96);
         let places = at
             .iter_mut()
             .flatten()
@@ -925,12 +925,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let (cycle, is, value) = (cycle.load(Relaxed), is.load(Relaxed), value.load(Relaxed));
             *at = short(cycle.wrapping_sub(last) / 320);
             last = cycle;
-            *what = u8::try_from(is).unwrap_or(u8::MAX);
-            *of = match is {
+            *what = u8::try_from(is & 0xffff).unwrap_or(u8::MAX);
+            *of = match is & 0xffff {
                 16 | 17 => {
-                    let since = began.map_or(0, |began: u32| value.wrapping_sub(began));
-                    began = Some(value);
-                    short(since)
+                    let new = began.replace(value) != Some(value);
+                    short(is >> 16) | u16::from(new) << 15
                 }
                 _ => short(value),
             };

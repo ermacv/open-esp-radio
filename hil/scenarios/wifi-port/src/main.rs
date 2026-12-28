@@ -14,7 +14,7 @@ use oer_hil_services_wifi_port::{
     Pinged, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal, Reinstall,
     Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
     Settled, Sizes, StartBss, Started, Stay, Stop, Stopped, Stream, Streamed, Take, Taken,
-    TakenBack, Traffic, WatchChannel, Watched, Way as Ends, Window,
+    TakenBack, Traffic, WatchChannel, Watched, Way as Ends, Weaken, Weakened, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -30,7 +30,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
+    Case {
+        name: "ends",
+        run: ends,
+    },
     Case {
         name: "sizes",
         run: sizes,
@@ -1112,6 +1116,82 @@ fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A measure: whether the end of a PPDU is told where members of its aggregate are lost.
+fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    // First those that are lost for certain, then those of a sender that is hardly heard.
+    ends_at(cx, None, &[0, 100, 101, 1, 4, 5, 9])?;
+    for index in [-44_i8, -50, -55, -60, -65] {
+        ends_at(cx, Some(index), &[0; 6])?;
+    }
+    Ok(())
+}
+
+fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let weakened = cx.device(station)?.call(Weaken { index }, STEP)?;
+    check(
+        weakened == Weakened::Weakened,
+        format!("ends: {weakened:?}"),
+    )?;
+    let peer = start(cx, station)?.station;
+    start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    for (role, peer) in [(AP, peer), (station, ap)] {
+        let protection = Protection::Sealed(Key::First);
+        let traffic = Traffic::Qos;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer,
+                protection,
+                traffic,
+            },
+        )?;
+    }
+    let agreed = cx
+        .device(station)?
+        .call(Agree { at: 0, window: 10 }, STEP)?;
+    if !matches!(agreed, Agreed::Agreed { .. }) {
+        keep(cx, station, &format!("ends/{index:?}/agreed"), &agreed);
+        return Ok(());
+    }
+    let set = cx
+        .device(station)?
+        .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+    check(set == RateSet::Set, format!("ends: {station}: {set:?}"))?;
+    for (at, &spoilt) in spoils.iter().enumerate() {
+        for (size, closed) in [(1, false), (4, false), (4, true), (8, true)] {
+            let row = format!("ends/{index:?}/{at}-spoilt-{spoilt}/{size}-{closed}");
+            take(cx, AP)?;
+            let asked = Sizes {
+                sizes: [1, size],
+                closed,
+                micros: 40_000,
+                behind: 0,
+                then: [1, 1],
+            };
+            let watch = cx.device(AP)?.post(asked)?;
+            std::thread::sleep(Duration::from_millis(5));
+            let stream = Stream {
+                to: 0,
+                frames: 21,
+                full: true,
+                spoilt,
+            };
+            let streamed = cx.device(station)?.call(stream, STEP)?;
+            let watched: Watched = cx.device(AP)?.wait(watch, STEP)?;
+            keep(cx, AP, &format!("{row}/watched"), &watched);
+            keep(cx, station, &format!("{row}/sent"), &streamed);
+            let received = take(cx, AP)?;
+            keep(cx, AP, &format!("{row}/received"), &received);
+        }
+    }
+    Ok(())
+}
+
 /// What the station sends under a watch.
 #[derive(Clone, Copy)]
 enum Loads {
@@ -1157,6 +1237,7 @@ fn watched(
                 to: 0,
                 frames,
                 full: true,
+                spoilt: 0,
             };
             match cx.device(station)?.call(stream, STEP)? {
                 Streamed::Sent(settled) => settled,
@@ -1268,6 +1349,7 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     to: 0,
                     frames,
                     full,
+                    spoilt: 0,
                 },
                 STEP,
             )?;

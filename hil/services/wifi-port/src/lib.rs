@@ -88,6 +88,8 @@ oer_protocols_host_link_wire::messages! {
     topic Watched = "port/watched";
     endpoint Stream = "port/stream" => Streamed;
     topic Streamed = "port/streamed";
+    endpoint Weaken = "port/weaken" => Weakened;
+    topic Weakened = "port/weakened";
     endpoint Ping = "port/ping" => Pinged;
     topic Pinged = "port/pinged";
     endpoint Relay = "port/relay" => Relays;
@@ -641,17 +643,17 @@ pub struct Sizes {
 /// What a [`Sizes`] saw: of each event the microseconds since the last, what it was, and a value.
 ///
 /// 1 to 7: an entry of the handler, bit 0 for the cause 5, bit 1 for 14 and bit 2 for 24. 8: an entry
-/// of another cause. 16, 17: a unit was found in the ring, 17 of an aggregate; the value is the time
-/// from the last one's PPDU to its own, as the receive header has it. 65 to 79: raw bits were found and cleared, 64 and the
+/// of another cause. 16, 17: a unit was found in the ring, 17 of an aggregate; the value is its
+/// sequence number, with bit 15 for the first of a PPDU. 65 to 79: raw bits were found and cleared, 64 and the
 /// bits 2, 3, 4 and 9 as its bits 0 to 3. 32: the octets were stored; the
 /// value is the cycles that it took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Watched {
     Watched {
         events: u16,
-        at: [[u16; 16]; 8],
-        what: [[u8; 16]; 8],
-        of: [[u16; 16]; 8],
+        at: [[u16; 16]; 6],
+        what: [[u8; 16]; 6],
+        of: [[u16; 16]; 6],
         full: u16,
         looks: u32,
     },
@@ -664,6 +666,22 @@ pub struct Stream {
     pub to: u8,
     pub frames: u16,
     pub full: bool,
+    /// Which member of the first aggregate goes to nobody: zero none, 1 the head, 100 the last, 101 the
+    /// last two of ten.
+    pub spoilt: u8,
+}
+
+/// The next start of the radio sends everything at this index of the power, or as it is calibrated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Weaken {
+    pub index: Option<i8>,
+}
+
+/// Done.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Weakened {
+    Weakened,
+    Refused(Refusal),
 }
 
 /// How a [`Stream`] went.
@@ -1160,6 +1178,7 @@ oer_protocols_host_link_device::service! {
         Gather(Gather) => command gather,
         Sizes(Sizes) => command sizes,
         Stream(Stream) => command stream,
+        Weaken(Weaken) => command weaken,
         Ping(Ping) => command ping,
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
