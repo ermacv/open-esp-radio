@@ -23,6 +23,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 pub struct BipPacketNumber(oer_portable_values_bounded::bits::U64<48>);
 
 impl BipPacketNumber {
+    pub const ZERO: Self = Self(oer_portable_values_bounded::bits::U64::ZERO);
+
+    /// As an IGTK KDE and a Management MIC element have it, little-endian.
     pub const fn from_bytes(bytes: [u8; RSN_IPN_LEN]) -> Self {
         Self(oer_protocols_ieee80211_wire::bip::ipn_from_bytes(bytes))
     }
@@ -59,7 +62,7 @@ impl BipReceiver {
         Self {
             key_id: igtk.key_id(),
             key: igtk.key().second_owner(),
-            replay: PacketNumberFrontier::new(BipPacketNumber::from_bytes(igtk.packet_number())),
+            replay: PacketNumberFrontier::new(igtk.packet_number()),
         }
     }
 
@@ -71,7 +74,7 @@ impl BipReceiver {
     /// this IGTK keeps the higher of its replay states, so a retransmitted
     /// key never reopens packet numbers already accepted.
     pub fn rekey(&mut self, igtk: &RsnIgtk) {
-        let delivered = BipPacketNumber::from_bytes(igtk.packet_number());
+        let delivered = igtk.packet_number();
         if igtk.key_id() == self.key_id && igtk.key().same_as(&self.key) {
             if let Ok(candidate) = self.replay.prepare(delivered) {
                 candidate.commit();

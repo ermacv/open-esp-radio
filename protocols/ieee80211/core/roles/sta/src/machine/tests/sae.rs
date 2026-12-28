@@ -1,7 +1,7 @@
 use super::*;
 use crate::join::sae::peer::{AccessPoint, Curve, Eager, credential};
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
-use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
+use oer_protocols_ieee80211_wire::sae::SaeOfferedCommit;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::security::rsn::{Akm, RsnElement};
 use oer_protocols_ieee80211_wire::status::StatusCode;
@@ -263,7 +263,7 @@ fn review_sae_selection_transmits_a_wire_commit() {
             );
             let (_, body) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
             assert!(
-                SaeCommitValues::parse(
+                SaeOfferedCommit::parse(
                     body,
                     oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking
                 )

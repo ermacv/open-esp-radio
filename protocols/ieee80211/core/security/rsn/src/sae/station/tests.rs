@@ -94,6 +94,37 @@ fn access_point(method: SaePwe) -> SaeCommit {
     SaeCommit::new(&element, &secret(0x40), &secret(0x41)).unwrap()
 }
 
+/// The Commit of `values` that names no group as rejected.
+const fn answer(values: SaeCommitValues) -> SaeOfferedCommit<'static> {
+    SaeOfferedCommit {
+        values,
+        rejected_groups: &[],
+    }
+}
+
+/// The groups that the access point names as rejected are the salt of the keyseed on both sides, in their order and
+/// whatever their length (IEEE Std 802.11-2024, 12.4.5.4), and under zeros it would be another key.
+#[test]
+fn the_groups_that_an_access_point_names_are_the_keyseeds_salt() {
+    let method = SaePwe::HashToElement;
+    for groups in [&[20_u8, 0][..], &[21, 0, 20, 0], &[7; 100]] {
+        let committed = committed(method, &mut Curve::new(None)).unwrap();
+        let peer = access_point(method);
+        let ours = *committed.values();
+        let named = SaeOfferedCommit {
+            values: peer.values(),
+            rejected_groups: groups,
+        };
+        let claim = committed.offered(named).unwrap();
+        let keys = keyed(committed.keying(claim), &mut Curve::new(None)).unwrap();
+        let theirs = peer.process_behind(ours, groups).unwrap();
+        assert_eq!(keys.pmk().as_bytes(), theirs.pmk().as_bytes());
+        assert_eq!(keys.verify_peer_confirm(&theirs.own_confirm(1)), Ok(1));
+        let zeros = peer.process(ours).unwrap();
+        assert_ne!(keys.pmk().as_bytes(), zeros.pmk().as_bytes());
+    }
+}
+
 /// The operations of the own Commit, and those of the keys.
 fn sequence(method: SaePwe) -> (Vec<&'static str>, [&'static str; 4]) {
     let mut own = Vec::new();
@@ -116,7 +147,7 @@ fn a_station_shares_its_keys_with_an_access_point_of_whole_points() {
         assert_eq!(curve.asked, own);
         let peer = access_point(method);
         let theirs = peer.process(*committed.values()).unwrap();
-        let claim = committed.offered(peer.values()).unwrap();
+        let claim = committed.offered(answer(peer.values())).unwrap();
         let mut curve = Curve::new(None);
         let ours = keyed(committed.keying(claim), &mut curve).unwrap();
         assert_eq!(curve.asked, keys);
@@ -141,7 +172,9 @@ fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
         }
         for stop in 0..keys.len() {
             let committed = committed(method, &mut Curve::new(None)).unwrap();
-            let claim = committed.offered(access_point(method).values()).unwrap();
+            let claim = committed
+                .offered(answer(access_point(method).values()))
+                .unwrap();
             let mut curve = Curve::new(Some(stop));
             assert_eq!(
                 keyed(committed.keying(claim), &mut curve).err(),
@@ -157,7 +190,7 @@ fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
 fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
     let committed = committed(SaePwe::HashToElement, &mut Curve::new(None)).unwrap();
     assert_eq!(
-        committed.offered(*committed.values()).err(),
+        committed.offered(answer(*committed.values())).err(),
         Some(SaeError::Reflection)
     );
     let good = access_point(SaePwe::HashToElement).values();
@@ -172,12 +205,14 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
             ..good
         },
     ] {
-        let refused = committed.offered(half).err();
+        let refused = committed.offered(answer(half)).err();
         assert_eq!(refused, Some(SaeError::HalfReflected));
     }
     for scalar in [[0; SAE_PRIME_LEN], [0xff; SAE_PRIME_LEN]] {
         assert_eq!(
-            committed.offered(SaeCommitValues { scalar, ..good }).err(),
+            committed
+                .offered(answer(SaeCommitValues { scalar, ..good }))
+                .err(),
             Some(SaeError::InvalidScalar)
         );
     }
@@ -185,26 +220,26 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
     one[SAE_PRIME_LEN - 1] = 1;
     assert_eq!(
         committed
-            .offered(SaeCommitValues {
+            .offered(answer(SaeCommitValues {
                 scalar: one,
                 ..good
-            })
+            }))
             .err(),
         Some(SaeError::InvalidScalar)
     );
     assert_eq!(
         committed
-            .offered(SaeCommitValues {
+            .offered(answer(SaeCommitValues {
                 element: [0xff; SAE_ELEMENT_LEN],
                 ..good
-            })
+            }))
             .err(),
         Some(SaeError::InvalidElement)
     );
     // A point off the curve costs one check.
     let mut off = good;
     off.element[SAE_ELEMENT_LEN - 1] ^= 1;
-    let claim = committed.offered(off).unwrap();
+    let claim = committed.offered(answer(off)).unwrap();
     let mut curve = Curve::new(None);
     assert_eq!(
         keyed(committed.keying(claim), &mut curve).err(),

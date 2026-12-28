@@ -207,6 +207,14 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 (`OwnedAssociationSecurityIes`), and a validated element is its parse (`ValidatedRsnElement`). Whose packet it is the role
 decides, which finds the handshake by its sender.
 
+**The groups that a peer names as rejected are the keyseed's salt** in both roles, in the order received (IEEE Std
+802.11-2024, 12.4.5.4). The station names none, since it offers one group.
+
+**A Confirm may come before our keys** from a station that begins anew within one exchange: our Commit serves its other
+Commit again, and it may answer a first copy that was still on its way. The responder keeps the last one that came and
+reads it as the keys are there (`SaeResponder::read_early`). One that does not verify says nothing to anybody. A Confirm
+of a station that has no Commit of ours is dropped.
+
 SAE has no arithmetic of the curve here: `sae/numbers.rs` hashes, and the
 points are operations of a curve engine, which takes the same steps for every
 value. A secret decides no branch: the point a round of hunting and pecking
@@ -245,15 +253,3 @@ the step completes: a later Message 4 neither authorizes nor installs a key
 again. Message 3 carries as its Key RSC the packet number the caller names,
 the last one the installed GTK has handed out. An SAE association's Message 1
 names its PMK by the PMKID KDE.
-
-## Known defects
-
-- **The station ignores the groups an access point names as rejected**
-  (`sae/station.rs::SaeCommitted::offered`): its keyseed's salt is zeros. The
-  station offers one group, so an access point has none to name.
-- **An access point loses the Confirm of a station that begins anew within one
-  exchange** (`sae/responder.rs::SaeResponder::receive_confirm`). Our Commit
-  serves the station's other Commit again, so a first copy of ours that is
-  still on its way lets the station answer while the keys of the new pair are
-  computed. That Confirm is dropped, the station repeats nothing, and its
-  attempt ends by its own timeout.

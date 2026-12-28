@@ -40,9 +40,7 @@ impl BipTransmitter {
         Self {
             key_id: igtk.key_id(),
             key: igtk.key().second_owner(),
-            packet_numbers: PacketNumberFrontier::new(BipPacketNumber::from_bytes(
-                igtk.packet_number(),
-            )),
+            packet_numbers: PacketNumberFrontier::new(igtk.packet_number()),
         }
     }
 

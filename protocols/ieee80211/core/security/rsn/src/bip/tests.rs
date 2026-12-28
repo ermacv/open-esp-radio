@@ -26,7 +26,7 @@ const MIC: [u8; 8] = [0xeb, 0x79, 0x2a, 0x77, 0x23, 0x5b, 0xf1, 0x7a];
 fn receiver(ipn: u8) -> BipReceiver {
     BipReceiver::new(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [ipn, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([ipn, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     ))
 }
@@ -122,7 +122,7 @@ fn a_repeated_igtk_keeps_its_replay_state_and_a_new_one_resets_it() {
     // The same IGTK redelivered with an older IPN.
     bip.rekey(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [2, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([2, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     ));
     assert_eq!(
@@ -132,7 +132,7 @@ fn a_repeated_igtk_keeps_its_replay_state_and_a_new_one_resets_it() {
     // Another IGTK starts from its own IPN.
     bip.rekey(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Five,
-        [2, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([2, 0, 0, 0, 0, 0]),
         &[0x11; 16],
     ));
     assert_eq!(
@@ -145,7 +145,7 @@ fn a_repeated_igtk_keeps_its_replay_state_and_a_new_one_resets_it() {
 fn a_transmitter_reproduces_the_independent_mic_and_advances_its_ipn() {
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [8, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([8, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     );
     let mut transmitter = BipTransmitter::new(&igtk);
@@ -173,7 +173,7 @@ fn a_transmitter_reproduces_the_independent_mic_and_advances_its_ipn() {
 fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
     let igtk = crate::frames::RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0xfe, 0xff, 0xff, 0xff, 0xff, 0xff],
+        BipPacketNumber::from_bytes([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff]),
         &[0x66; 16],
     );
     let mut sender = BipTransmitter::new(&igtk);
@@ -189,7 +189,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
         Err(BipTransmitError::InvalidFrame)
     );
     assert_eq!(packet, original);
-    assert_eq!(sender.packet_number(), igtk.packet_number());
+    assert_eq!(sender.packet_number(), igtk.packet_number().to_bytes());
     sender.protect(&mut SoftwareAes128, &mut packet).unwrap();
     assert_eq!(sender.packet_number(), [0xff; 6]);
     assert_eq!(&packet[30..36], &[0xff; 6]);
@@ -210,7 +210,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
     // A correctly authenticated, older IPN cannot roll back the maximum frontier.
     let older = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0xfd, 0xff, 0xff, 0xff, 0xff, 0xff],
+        BipPacketNumber::from_bytes([0xfd, 0xff, 0xff, 0xff, 0xff, 0xff]),
         &[0x66; 16],
     );
     BipTransmitter::new(&older)
@@ -223,7 +223,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
 
     let exhausted = crate::frames::RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0xff; 6],
+        BipPacketNumber::from_bytes([0xff; 6]),
         &[0x66; 16],
     );
     let mut sender = BipTransmitter::new(&exhausted);
@@ -233,7 +233,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
             sender.protect(&mut SoftwareAes128, &mut packet),
             Err(BipTransmitError::Exhausted)
         );
-        assert_eq!(sender.packet_number(), exhausted.packet_number());
+        assert_eq!(sender.packet_number(), exhausted.packet_number().to_bytes());
         assert_eq!(packet, saved);
     }
 }
@@ -242,7 +242,7 @@ fn transmit_ipns_never_wrap_and_failed_capacity_checks_consume_nothing() {
 fn invalid_lengths_do_not_mutate_the_frame_or_consume_an_ipn() {
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0; 6],
+        BipPacketNumber::from_bytes([0; 6]),
         &[0x77; 16],
     );
     let mut sender = BipTransmitter::new(&igtk);
@@ -283,17 +283,17 @@ fn forged_higher_ipns_and_repeated_key_delivery_cannot_roll_back_the_frontier() 
     );
     bip.rekey(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [10, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([10, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     ));
     bip.rekey(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0; 6],
+        BipPacketNumber::from_bytes([0; 6]),
         &[0x77; 16],
     ));
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [9, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([9, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     );
     let mut sender = BipTransmitter::new(&igtk);
@@ -308,7 +308,7 @@ fn forged_higher_ipns_and_repeated_key_delivery_cannot_roll_back_the_frontier() 
     // New material starts its own epoch, even when it reuses the Key ID.
     let replacement = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [0; 6],
+        BipPacketNumber::from_bytes([0; 6]),
         &[0x11; 16],
     );
     bip.rekey(&replacement);
@@ -325,7 +325,7 @@ fn bip_owners_erase_their_igtk() {
     use zeroize::Zeroize;
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [3, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([3, 0, 0, 0, 0, 0]),
         &[0x77; 16],
     );
     let mut receiver = BipReceiver::new(&igtk);

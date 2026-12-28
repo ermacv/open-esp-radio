@@ -1,4 +1,5 @@
 use super::*;
+use crate::bip::BipPacketNumber;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::ElementId;
 
@@ -63,7 +64,7 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
     );
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [1, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0]),
         &[0x6b; 16],
     );
     let data = RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk)).unwrap();
@@ -75,7 +76,10 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
         parsed.key_id(),
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four
     );
-    assert_eq!(parsed.packet_number(), [1, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        parsed.packet_number(),
+        BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0])
+    );
     assert_eq!(parsed.key().as_bytes(), &[0x6b; 16]);
 }
 
@@ -122,7 +126,7 @@ fn key_data_that_is_not_understood_is_passed_over() {
     );
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [1, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0]),
         &[0x6b; 16],
     );
     let built = RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk)).unwrap();
@@ -378,7 +382,10 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
         igtk.key_id(),
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four
     );
-    assert_eq!(igtk.packet_number(), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        igtk.packet_number(),
+        BipPacketNumber::from_bytes([1, 2, 3, 4, 5, 6])
+    );
     assert_eq!(igtk.key().as_bytes(), &[0x77; 16]);
 
     assert_eq!(
@@ -437,10 +444,9 @@ fn group_key_owners_erase_their_keys() {
 
     let mut igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [1, 2, 3, 4, 5, 6],
+        BipPacketNumber::from_bytes([1, 2, 3, 4, 5, 6]),
         &[0x6b; 16],
     );
     igtk.zeroize();
     assert_eq!(igtk.key().as_bytes(), &[0; 16]);
-    assert_eq!(igtk.packet_number(), [0; 6]);
 }

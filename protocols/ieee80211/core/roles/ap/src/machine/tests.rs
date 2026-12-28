@@ -37,7 +37,7 @@ use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::qos::Priorities;
-use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
+use oer_protocols_ieee80211_wire::sae::SaeOfferedCommit;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_regulatory::TEST_DOMAIN;
@@ -950,7 +950,7 @@ impl Client {
 
     /// The keys of `commit` and the access point's Commit `frame`.
     fn keys(&self, commit: SaeCommitted, frame: &[u8]) -> SaeKeys {
-        let theirs = SaeCommitValues::parse(&frame[30..], self.method).unwrap();
+        let theirs = SaeOfferedCommit::parse(&frame[30..], self.method).unwrap();
         let claim = commit.offered(theirs).unwrap();
         let mut keying = commit.keying(claim);
         loop {

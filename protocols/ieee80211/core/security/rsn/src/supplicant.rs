@@ -564,7 +564,7 @@ fn group_install(
 ) -> RsnGroupKeyInstallRequest {
     RsnGroupKeyInstallRequest {
         replay_counter: key.replay_counter(),
-        group: RsnKeyInstall::group(&gtk, *key.key_receive_sequence()),
+        group: RsnKeyInstall::group(&gtk, key.key_receive_sequence()),
         igtk,
         response,
     }
@@ -938,7 +938,7 @@ fn pairwise_keys(
 ) -> RsnPairwiseKeys {
     let response = RsnStaAnswer::Message4(key.replay_counter());
     RsnPairwiseKeys {
-        pairwise: RsnKeyInstall::pairwise(association.authenticator, [0; 8], ptk),
+        pairwise: RsnKeyInstall::pairwise(association.authenticator, ptk),
         group: group_install(key, group, response),
     }
 }
