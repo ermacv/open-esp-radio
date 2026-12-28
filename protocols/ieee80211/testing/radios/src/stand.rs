@@ -1144,12 +1144,14 @@ pub fn configuration<C: InstanceChannel>(
     silence: NonZeroDuration,
     talks: u8,
 ) -> StaConfig<C> {
-    let channels = channels.map(|channel| ScanChannel {
-        channel,
-        he_power: StaHePower {
-            power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
-            ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([10; 10]).unwrap(),
-        },
+    let channels = channels.map(|channel| {
+        ScanChannel::with_he(
+            channel,
+            StaHePower {
+                power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+                ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([10; 10]).unwrap(),
+            },
+        )
     });
     StaConfig {
         address: OwnAddress::new(IndividualAddress::new(Eui48::new(OWN)).unwrap()),

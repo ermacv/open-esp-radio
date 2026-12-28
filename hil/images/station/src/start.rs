@@ -61,7 +61,7 @@ static SETTINGS: Settings = Settings {
         None => panic!("there is one"),
     },
     wide_channels: &[],
-    first: CHANNELS[0].channel,
+    first: CHANNELS[0].channel(),
     power_cap: None,
     rf_idle: Duration::from_secs(1),
     failing: &settings::FAILING,

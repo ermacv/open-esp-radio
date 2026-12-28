@@ -188,7 +188,7 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 ///
 /// The format first: HE where the request admits it and the access point
 /// offers it, at 20 MHz on `scanned`, with the station's
-/// `he_power`; else HT where both
+/// `he_power`, which a set with HE has for each channel ([`crate::machine::ScanChannel`]); else HT where both
 /// admit it, at 40 MHz on the one of `wide` whose primary is `scanned`'s
 /// and whose secondary the access point's HT elements name, when the
 /// request's widest width and the widths HT is offered at allow it, else
@@ -207,7 +207,7 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// [`NotNegotiated`].
 pub fn negotiate<C: InstanceChannel>(
     request: &StaPhyRequest<C::Caps>,
-    he_power: StaHePower,
+    he_power: Option<StaHePower>,
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -224,7 +224,11 @@ pub fn negotiate<C: InstanceChannel>(
         })
     };
     let is_ht = has_basic(scanned.channel(), PpduBandwidth::Mhz20);
-    if formats.contains(PhyFormat::He) && is_ht && he_offered(access_point) {
+    if formats.contains(PhyFormat::He)
+        && is_ht
+        && he_offered(access_point)
+        && let Some(he_power) = he_power
+    {
         return Ok((
             scanned,
             NegotiatedPhy::He {

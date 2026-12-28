@@ -186,7 +186,8 @@ where
 {
     /// The arena's buffers beyond the ring's at rest.
     fn new() -> (Self, Vec<Handle<H::Brand>>) {
-        let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
+        let (arena, fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
+        let mut fresh = fresh.into_iter();
         let ring = fresh.by_ref().take(RING).collect();
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
         fresh.for_each(|handle| spares.put(handle));

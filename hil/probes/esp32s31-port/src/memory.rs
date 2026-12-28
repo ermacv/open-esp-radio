@@ -467,8 +467,8 @@ impl Memory {
             #[cfg(not(feature = "access-point"))]
             group: GROUP_KEY.take(_group),
         };
-        let (arena, mut fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
-        let handles = first_of(&mut fresh).ok_or(name!("rx-ring"; 32))?;
+        let (arena, fresh) = Arena::<PortBuffers, PLACE>::claim(buffers);
+        let (handles, mut fresh) = fresh.first();
         let book = Book::place(BOOK.take(book), CONTENDER_QUEUES);
         for (at, room) in Index::every().zip(fresh.by_ref()) {
             book.give(at, TxRoom::of(arena.whole(room)));
@@ -513,13 +513,4 @@ impl Memory {
         };
         Ok((memory, network))
     }
-}
-
-/// The first `N` of `items`, or none when there are fewer.
-fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
-    let mut first = heapless::Vec::<T, N>::new();
-    for item in items.take(N) {
-        first.push(item).ok()?;
-    }
-    first.into_array().ok()
 }

@@ -44,7 +44,7 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     fn crosses<T: Send + 'static>(_: &T) {}
 
     let (arena, fresh) = Arena::<Ln, 96>::claim(Own::right());
-    let mut handles: Vec<Handle<Ln>> = fresh.collect();
+    let mut handles: Vec<Handle<Ln>> = fresh.into_iter().collect();
     for (value, handle) in (1..).zip(&mut handles) {
         arena.bytes_mut(handle).fill(value);
     }

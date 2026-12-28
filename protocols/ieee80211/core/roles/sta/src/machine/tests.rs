@@ -5146,7 +5146,7 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     let offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
     let ht40 = request::<WideCaps>(PHY_NON_HT_AND_HT, Width::Mhz40);
     let decided = |request: &_, access_point: &_, wide: &[_]| {
-        negotiate(request, test_he_power(), access_point, wide, scanned)
+        negotiate(request, Some(test_he_power()), access_point, wide, scanned)
             .map(|(channel, phy)| (channel, phy.mode()))
     };
     assert_eq!(
@@ -5217,7 +5217,7 @@ fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
         offered.set_ht_operation_ie(Some(operation));
         negotiate(
             &request::<WideCaps>(formats, Width::Mhz40),
-            test_he_power(),
+            Some(test_he_power()),
             &offered,
             &[below],
             scanned,
@@ -5262,10 +5262,7 @@ fn scans<C: InstanceChannel, const N: usize>(channels: [ScanChannel<C>; N]) -> S
 
 /// `channel` of a scan, with the tests' power elements.
 fn scanned<C: InstanceChannel>(channel: C) -> ScanChannel<C> {
-    ScanChannel {
-        channel,
-        he_power: test_he_power(),
-    }
+    ScanChannel::with_he(channel, test_he_power())
 }
 
 /// The station's power elements in the tests.

@@ -53,7 +53,10 @@ where
     B: Brand<Window = Memory, Place = ArenaPlace<B, PLACE>, Right: OfOneTest>,
 {
     let (arena, fresh) = Arena::<B, PLACE>::claim(B::Right::right());
-    let rooms = fresh.map(|handle| Room::of(arena.whole(handle))).collect();
+    let rooms = fresh
+        .into_iter()
+        .map(|handle| Room::of(arena.whole(handle)))
+        .collect();
     let table: &'static ZeroedStatic<TxTable<Memory, COUNT>> =
         Box::leak(Box::new(ZeroedStatic::new()));
     let table = Placed::host(table.try_take().expect("the first take"));

@@ -158,7 +158,8 @@ mod associated_peer {
         let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
         let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
         let offers = |access_point: &ScanRecord| {
-            let (_, phy) = negotiate(&request, power, access_point, &[], channel_6()).unwrap();
+            let (_, phy) =
+                negotiate(&request, Some(power), access_point, &[], channel_6()).unwrap();
             matches!(phy, NegotiatedPhy::He { .. })
         };
         assert!(offers(&he_access_point()));

@@ -740,15 +740,6 @@ pub(crate) async fn wait_micros(timer: &impl Timer, micros: u64) {
     }
 }
 
-/// The first `N` items of `items`, or `None` when it has fewer.
-fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
-    let mut collected = heapless::Vec::<T, N>::new();
-    for item in items.take(N) {
-        collected.push(item).ok()?;
-    }
-    collected.into_array().ok()
-}
-
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
@@ -926,8 +917,8 @@ impl Claims {
         let (queues, dma) = dma.next();
         let (queues_table, _left) = dma.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
-        let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim(rx);
-        let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
+        let (arena, fresh) = Arena::<SenderRx, BYTES>::claim(rx);
+        let (ring, _) = fresh.first::<RING>();
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 5))?;
