@@ -80,7 +80,7 @@ pub(crate) fn hash(sha: &mut Sha, supply: &ShaClock<'_>, clock: Clock, request: 
     sha.hold();
     let ended = message(sha, clock, request);
     // Its reset is the way out of a block that did not end; what it erases is a question.
-    supply.reset();
+    supply.run_from_reset();
     let erased = [
         sha.read_state() == StateWords::default(),
         sha.read_block() == BlockWords::default(),

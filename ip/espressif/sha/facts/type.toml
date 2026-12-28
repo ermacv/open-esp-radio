@@ -235,6 +235,7 @@ name = "H%s"
 offset = 0x40
 dim = { count = 16, stride = 4 }
 description = "The hash's state, its first word first; a word holds the state's octets in the order of their addresses."
+store-without-read = { sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H"] }
 
 [[registers.fields]]
 name = "DATA"
@@ -246,6 +247,7 @@ name = "M%s"
 offset = 0x80
 dim = { count = 32, stride = 4 }
 description = "The message's block, in the same order."
+store-without-read = { sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H"] }
 
 [[registers.fields]]
 name = "DATA"

@@ -102,18 +102,16 @@ impl<P: Placement> Accelerator<P> {
     /// (`TRM_S31_V02_SHA`).
     pub fn write_block(&mut self, words: &BlockWords) {
         for (index, value) in Index::every().zip(words) {
-            self.words.modify_m(index, |word| {
-                word.set_data(*value);
-            });
+            self.words
+                .store_m(index, registers::m::Whole { data: *value });
         }
     }
 
     /// Write the state that [`Self::resume`] goes on from.
     pub fn write_state(&mut self, words: &StateWords) {
         for (index, value) in Index::every().zip(words) {
-            self.words.modify_h(index, |word| {
-                word.set_data(*value);
-            });
+            self.words
+                .store_h(index, registers::h::Whole { data: *value });
         }
     }
 

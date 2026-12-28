@@ -118,6 +118,15 @@ fn a_block_and_a_state_are_stored_from_their_first_word() {
         stores(0, |unit| unit.write_state(&STATE)),
         placed(registers::h::OFFSET, &STATE)
     );
+    // The vendor's stores: no word is read for its own.
+    let mut log = JournalLog::new(AsWritten);
+    let memory = log.block(REGION, 0);
+    let mut unit = Accelerator::new(Engine::new(
+        Block::hooked(&log, memory).expect("the memory holds the block"),
+    ));
+    unit.write_block(&BLOCK);
+    unit.write_state(&STATE);
+    assert_eq!(log.accesses().len(), 16 + 8);
 }
 
 /// `sha_ll_start_block` and `sha_ll_continue_block`: a store of 1, whatever the word reads.
