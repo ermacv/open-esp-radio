@@ -59,6 +59,18 @@ use crate::role::{self, LENT, MSDU, PEERS};
 type Buffer = Lendable<TxBuffer, BUFFERS>;
 /// The one priority of the frames.
 pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+/// A measure: of each kind of pass the cycles and the count: ends, units, both, answers alone, else; then
+/// what is beside the engine, and the polls.
+pub(crate) static KINDS: [[core::sync::atomic::AtomicU32; 2]; 7] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 7];
+pub(crate) fn clock() -> u32 {
+    oer_portable_machine_riscv::cycle32().count()
+}
+pub(crate) fn kind(at: usize, since: u32) {
+    use core::sync::atomic::Ordering::SeqCst;
+    KINDS[at][0].fetch_add(clock().wrapping_sub(since), SeqCst);
+    KINDS[at][1].fetch_add(1, SeqCst);
+}
 /// The priority of a frame of `category`.
 pub(crate) const fn priority_of(category: service::Category) -> WmmUserPriority {
     match category {

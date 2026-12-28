@@ -626,7 +626,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 if asked.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(None);
                 }
-                came.as_mut().poll(cx).map(Some)
+                let began = crate::ends::clock();
+                let came = came.as_mut().poll(cx).map(Some);
+                crate::ends::kind(6, began);
+                came
             })
             .await
         };
@@ -644,8 +647,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.net.received.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
+        let at = match (came.port.tx.is_raised(), came.port.rx.is_raised()) {
+            (true, false) => 0,
+            (false, true) => 1,
+            (true, true) => 2,
+            (false, false) if came.network.sends.is_raised() => 3,
+            (false, false) => 4,
+        };
+        let began = crate::ends::clock();
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        crate::ends::kind(at, began);
+        let began = crate::ends::clock();
         self.lines.pass(ends());
+        crate::ends::kind(5, began);
     }
 
     /// The engine with what a section of the host's is lent.
@@ -1142,6 +1156,20 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let received = core::mem::take(&mut self.ends.net.received);
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let mut beacons = beacons;
+        for (to, of) in beacons
+            .late_by
+            .iter_mut()
+            .zip(crate::ends::KINDS.iter().flatten().take(12).enumerate())
+        {
+            let (at, of) = of;
+            let of = of.swap(0, core::sync::atomic::Ordering::SeqCst);
+            // Hundredths of a millisecond would not fit: tenths.
+            let of = if at % 2 == 0 { of / 32_000 } else { of };
+            *to = u16::try_from(of).unwrap_or(u16::MAX);
+        }
+        beacons.late_sum =
+            crate::ends::KINDS[6][0].swap(0, core::sync::atomic::Ordering::SeqCst) / 320;
         Received {
             probe_responses,
             beacons,
