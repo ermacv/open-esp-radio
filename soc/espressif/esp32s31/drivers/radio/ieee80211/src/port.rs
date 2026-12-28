@@ -50,6 +50,16 @@ where
         self.server.start(at, ring, walker, hart)
     }
 
+    /// The MAC said that it received ([`RingServer::came`]).
+    pub fn came(&self, serving: &mut V::Serving) {
+        self.server.came(serving);
+    }
+
+    /// Before the port asks whether a unit is down ([`RingServer::look`]).
+    pub fn look(&self, serving: &mut V::Serving) {
+        self.server.look(serving);
+    }
+
     /// Before the port takes units down ([`RingServer::serve`]).
     pub fn serve(&self, serving: &mut V::Serving) {
         self.server.serve(serving);
