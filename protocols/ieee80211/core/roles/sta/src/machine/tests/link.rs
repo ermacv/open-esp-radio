@@ -230,7 +230,11 @@ fn a_repeated_message_3_is_answered_beside_the_wait() {
             world.run(at(62));
             assert!(world.station.is_connected());
             assert!(world.awaits_opening.is_none());
-            let State::Connected(connected) = &world.station.state else {
+            let State::Associated(Associated {
+                link: Link::Connected(connected),
+                ..
+            }) = &world.station.state
+            else {
                 panic!("it is connected");
             };
             assert_eq!(connected.transmission, Transmission::Free);

@@ -3,6 +3,7 @@
 
 use super::*;
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 
 /// What the arbiter owes, but for the radio: its notices go to the station, and a move that it orders
 /// is over at once where `moves`.
@@ -130,6 +131,14 @@ fn a_link_that_does_not_stand_yet_goes_along_with_the_port() {
                 world.switches.on(Switch::HoldTransmissions);
                 world.receive(at(40), &retry_message3(&ptk, 3, 0x99));
             }
+            if !confirming && let State::Associated(associated) = &mut world.station.state {
+                // As the channel that it leaves could have had it.
+                let member = &mut associated.member;
+                member.bss.widest = match member.bss.widest {
+                    Widest::Channel => Widest::Mhz20,
+                    Widest::Mhz20 => Widest::Channel,
+                };
+            }
             world.arbiter.upstream(
                 at(50),
                 UpstreamFact::SwitchAnnounced {
@@ -140,10 +149,18 @@ fn a_link_that_does_not_stand_yet_goes_along_with_the_port() {
             );
             notices(&mut world, at(50), true);
             let on = match &world.station.state {
-                State::Handshake(handshake) if !confirming => handshake.channel,
-                State::Connected(connected) if confirming && !connected.stands() => {
-                    connected.channel
+                State::Associated(Associated {
+                    member,
+                    link: Link::Handshake(_),
+                }) if !confirming => {
+                    let widest = member.peer.associated.widest(member.channel.channel());
+                    assert_eq!(member.bss.widest, widest);
+                    member.channel
                 }
+                State::Associated(Associated {
+                    member,
+                    link: Link::Connected(connected),
+                }) if confirming && !connected.stands() => member.channel,
                 _ => panic!("the link does not stand yet"),
             };
             assert_eq!(on, channel(11));

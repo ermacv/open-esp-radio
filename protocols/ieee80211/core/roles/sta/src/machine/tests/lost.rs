@@ -91,7 +91,11 @@ fn a_probe_waits_for_the_frame_before_it() {
     installed(|mint| {
         let mut world = watching(mint);
         world.receive(at(1_000), &beacon());
-        let State::Connected(connected) = &mut world.station.state else {
+        let State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) = &mut world.station.state
+        else {
             panic!("it is connected");
         };
         connected.transmission = Transmission::Busy;
@@ -100,7 +104,11 @@ fn a_probe_waits_for_the_frame_before_it() {
         world.run(at(7_000));
         assert_eq!(world.frames.len(), before);
         assert_eq!(world.station.poll_deadline(), None);
-        let State::Connected(connected) = &mut world.station.state else {
+        let State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) = &mut world.station.state
+        else {
             panic!("it is connected");
         };
         connected.transmission = Transmission::Free;

@@ -5,9 +5,12 @@ use super::*;
 use crate::machine::{agreements_room, frame_room};
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 
-fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Types<'id>, Ours> {
+fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Ours> {
     match &mut world.station.state {
-        State::Connected(connected) => connected,
+        State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) => connected,
         _ => panic!("it is connected"),
     }
 }
@@ -103,10 +106,72 @@ fn a_start_that_nobody_waits_for_changes_nothing() {
                 assert!(matches!(scan.step, ScanStep::Listen { .. }), "{state}");
             }
             State::Join(join) => assert!(matches!(join.step, JoinStep::Authenticate(..))),
-            State::Handshake(_) | State::Connected(_) => {}
+            State::Associated(_) => {}
             _ => panic!("{state}"),
         }
     });
+}
+
+/// How a handshake ends.
+#[derive(Clone, Copy, Debug)]
+enum Ends {
+    Late,
+    /// The access point sends the station away.
+    Refused,
+    /// By Message 3.
+    Connected,
+}
+
+/// Of a handshake that comes to nothing no association is left. One that makes the connection leaves the
+/// association as it was and where it was: its link alone is another.
+#[test]
+fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
+    fn lies<'w, 'id>(world: &'w World<'id>) -> Option<&'w Membership<Types<'id>, Ours>> {
+        match &world.station.state {
+            State::Associated(associated) => Some(&associated.member),
+            _ => None,
+        }
+    }
+    for ends in [Ends::Late, Ends::Refused, Ends::Connected] {
+        installed(|mint| {
+            let (mut world, ptk) = wpa2_associated::<2>(mint);
+            let before = lies(&world).expect("the handshake runs");
+            let (place, was) = (core::ptr::from_ref(before).addr(), facts(before));
+            assert!(!world.station.is_connected());
+            match ends {
+                Ends::Late => {
+                    let over = world.station.poll_deadline().unwrap();
+                    world.input(over, StaInput::Tick);
+                }
+                Ends::Refused => {
+                    let mut away = std::vec![0xc0, 0, 0, 0];
+                    for address in [LOCAL, BSSID, BSSID] {
+                        away.extend(address);
+                    }
+                    away.extend([0, 0, 2, 0]);
+                    world.receive(at(33), &away);
+                }
+                Ends::Connected => {
+                    world.receive(at(50), &retry_message3(&ptk, 2, 0x99));
+                    let after = lies(&world).expect("the link stands");
+                    assert_eq!(core::ptr::from_ref(after).addr(), place);
+                    assert_eq!(facts(after), was);
+                    assert!(world.station.is_connected());
+                    return;
+                }
+            }
+            assert!(lies(&world).is_none(), "{ends:?}");
+            assert!(world.station.peer().is_none(), "{ends:?}");
+        });
+    }
+}
+
+/// What tells one association from another.
+fn facts(member: &Membership<Types<'_>, Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
+    (
+        (member.bssid, member.channel, member.rate),
+        (member.association_id, member.qos, member.bss),
+    )
 }
 
 /// A tick before its time ends no handshake, whether Message 3 is waited for or the end of Message 4.
@@ -125,7 +190,19 @@ fn a_handshake_has_all_of_its_time() {
             world.run(before);
             assert!(matches!(
                 (&world.station.state, confirms),
-                (State::Handshake(_), false) | (State::Connected(_), true)
+                (
+                    State::Associated(Associated {
+                        link: Link::Handshake(_),
+                        ..
+                    }),
+                    false
+                ) | (
+                    State::Associated(Associated {
+                        link: Link::Connected(_),
+                        ..
+                    }),
+                    true
+                )
             ));
             world.input(over, StaInput::Tick);
             assert!(matches!(world.station.state, State::Leave(_)));
@@ -401,7 +478,11 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         let mut world = connected_world(mint);
         let rooms = |world: &World<'_>| {
             let station = &*world.station;
-            let State::Connected(connected) = &station.state else {
+            let State::Associated(Associated {
+                link: Link::Connected(connected),
+                ..
+            }) = &station.state
+            else {
                 panic!("it is connected");
             };
             (
@@ -449,7 +530,11 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         let mut world = connected_world(mint);
         world.out(TxPurpose::Connected(Sending::SaQuery));
         let station = &*world.station;
-        let State::Connected(connected) = &station.state else {
+        let State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) = &station.state
+        else {
             panic!("it is connected");
         };
         assert_eq!(

@@ -2545,7 +2545,13 @@ fn a_station_of_an_open_network_refuses_eapol() {
             ))
         ));
         world.run(at(40));
-        assert!(matches!(world.station.state, State::Connected(_)));
+        assert!(matches!(
+            world.station.state,
+            State::Associated(Associated {
+                link: Link::Connected(_),
+                ..
+            })
+        ));
         assert!(world.take().is_empty());
     });
 }
@@ -3149,7 +3155,16 @@ fn a_message2_that_was_not_sent_is_heard_of_at_once() {
                 StaDisconnectReason::HandshakeFailed,
             )));
             assert_eq!(left, ends, "{why:?}");
-            assert_eq!(matches!(world.station.state, State::Handshake(_)), !ends);
+            assert_eq!(
+                matches!(
+                    world.station.state,
+                    State::Associated(Associated {
+                        link: Link::Handshake(_),
+                        ..
+                    })
+                ),
+                !ends
+            );
             if !ends {
                 world.receive(at(34), &message1(3));
                 assert_eq!(world.eapol.len(), sent + 2);
@@ -3531,19 +3546,13 @@ fn disconnects_to_other_receivers_never_end_handshake_or_connection() {
                     // protected body into unprotected management admission.
                     world.deliver(at(50), &frame, verified_meta()).unwrap();
                     world.run(at(50));
-                    assert!(matches!(
-                        world.station.state,
-                        State::Handshake(_) | State::Connected(_)
-                    ));
+                    assert!(matches!(world.station.state, State::Associated(_)));
                     assert_eq!(world.station.is_connected(), connected);
                     assert!(world.take().is_empty());
                 }
                 world.receive(at(50), &base[..25]);
                 assert!(world.take().is_empty());
-                assert!(matches!(
-                    world.station.state,
-                    State::Handshake(_) | State::Connected(_)
-                ));
+                assert!(matches!(world.station.state, State::Associated(_)));
             });
         }
     }
@@ -3852,7 +3861,13 @@ fn associated_is_the_first_action_after_the_association_response() {
                 assert!(world.link.is_none());
                 assert!(poll!(world, at(31)).is_none());
                 assert_eq!(world.link_actions, [LinkSeen::HandOver]);
-                assert!(matches!(world.station.state, State::Handshake(_)));
+                assert!(matches!(
+                    world.station.state,
+                    State::Associated(Associated {
+                        link: Link::Handshake(_),
+                        ..
+                    })
+                ));
                 assert!(
                     world.station.poll_deadline().is_some(),
                     "waiting for M1 has a deadline"
@@ -4336,7 +4351,11 @@ fn a_message3_that_comes_again_is_answered_once_it_counts_on() {
             event,
             Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
         )));
-        let State::Connected(connected) = &mut world.station.state else {
+        let State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) = &mut world.station.state
+        else {
             panic!()
         };
         let rsn = connected.rsn.as_mut().unwrap();
@@ -4737,7 +4756,10 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
         advertised_beacon[55..].copy_from_slice(&advertised_rsn);
         let (mut world, ptk) = wpa2_associated_by::<2>(mint, &advertised_beacon);
         match &world.station.state {
-            State::Handshake(handshake) => {
+            State::Associated(Associated {
+                link: Link::Handshake(handshake),
+                ..
+            }) => {
                 assert!(handshake.supplicant.group_management().is_some())
             }
             _ => panic!("expected handshake"),
@@ -5292,7 +5314,7 @@ fn block_ack_agreements_need_both_qos_and_an_ht_format() {
     use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
     installed(|mint| {
         let mut world = connected_world(mint);
-        let State::Connected(connected) = &mut world.station.state else {
+        let State::Associated(Associated { member, .. }) = &mut world.station.state else {
             panic!("connected")
         };
         let element = [&[45, 26, 0, 0, 0, 0xff][..], &[0; 22]].concat();
@@ -5310,8 +5332,8 @@ fn block_ack_agreements_need_both_qos_and_an_ht_format() {
                 BlockAckAdmission::Refused,
             ),
         ] {
-            connected.peer.associated.format = format;
-            assert_eq!(super::block_ack_admission(qos, &connected.peer), expected);
+            member.peer.associated.format = format;
+            assert_eq!(super::block_ack_admission(qos, &member.peer), expected);
         }
     });
 }
