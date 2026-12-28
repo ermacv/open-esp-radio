@@ -318,6 +318,86 @@ pub mod steps {
     #[unsafe(link_section = ".critical.bss.steps_of_ring")]
     pub static STEPS_OF_RING: [[AtomicU32; 2]; 16] =
         [const { [const { AtomicU32::new(0) }; 2] }; 16];
+    /// Of the MAC: the primary channel's busy microseconds, what it heard, the queue's words.
+    const WORDS: [u32; 14] = [
+        0x2010_4e2c,
+        0x2010_430c,
+        0x2010_4360,
+        0x2010_4364,
+        0x2010_4370,
+        0x2010_4380,
+        0x2010_4384,
+        0x2010_438c,
+        0x2010_435c,
+        0x2010_4cac,
+        0x2010_4d6c,
+        0x2010_4d5c,
+        0x2010_4d4c,
+        0x2010_4d3c,
+    ];
+    #[expect(
+        unsafe_code,
+        reason = "a measure: words that the facts call read-only or plain"
+    )]
+    fn word(at: usize) -> u32 {
+        // SAFETY: a read of a word of the MAC, whose clock runs while a chain is out.
+        WORDS.get(at).map_or(0, |at| unsafe {
+            core::ptr::read_volatile(*at as *const u32)
+        })
+    }
+    static BEGAN: [AtomicU32; 15] = [const { AtomicU32::new(0) }; 15];
+    /// The longest chains: each its time at the MAC in us, and by how much each word moved in it; of
+    /// the queue's words how they stood at its middle look.
+    pub static LONGEST: [[AtomicU32; 15]; 6] = [const { [const { AtomicU32::new(0) }; 15] }; 6];
+    /// All chains: their number, their time, the channel's busy time in them.
+    pub static ALL: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    pub fn chain_begins() {
+        for (at, of) in BEGAN.iter().enumerate() {
+            of.store(
+                if at == 14 {
+                    crate::cycle32().count() | 1
+                } else {
+                    word(at)
+                },
+                Relaxed,
+            );
+        }
+    }
+    pub fn chain_ends() {
+        let Some(began) = BEGAN
+            .get(14)
+            .map(|of| of.swap(0, Relaxed))
+            .filter(|at| *at != 0)
+        else {
+            return;
+        };
+        let us = crate::cycle32().count().wrapping_sub(began) / 320;
+        let moved = |at: usize| {
+            let (was, is) = (BEGAN.get(at).map_or(0, |of| of.load(Relaxed)), word(at));
+            if at < 9 {
+                is.wrapping_sub(was)
+            } else {
+                is ^ was
+            }
+        };
+        let busy = moved(0);
+        let long = usize::from(us > 2_000);
+        for (at, add) in [1, us, busy].into_iter().enumerate() {
+            if let Some(of) = ALL.get(long * 3 + at) {
+                of.fetch_add(add, Relaxed);
+            }
+        }
+        let of = |row: &[AtomicU32; 15]| row.first().map_or(0, |us| us.load(Relaxed));
+        if let Some(row) = LONGEST
+            .iter()
+            .min_by_key(|row| of(row))
+            .filter(|row| of(row) < us)
+        {
+            for (at, place) in row.iter().enumerate() {
+                place.store(if at == 0 { us } else { moved(at - 1) }, Relaxed);
+            }
+        }
+    }
     /// The last events of a relay: the time in us, shifted by four, and what it was: 0, 1 a frame of
     /// that way came to the network; 2, 3 the network wrote one; 4 it dropped one; 5 the engine
     /// published a chain; 8, 9 a turn ended with no chain out and nothing, something to publish;
@@ -334,6 +414,11 @@ pub mod steps {
         let at = AT.fetch_add(1, Relaxed) as usize % EVENTS;
         if let Some(of) = LAST.get(at) {
             of.store((crate::cycle32().count() / 320) << 4 | what, Relaxed);
+        }
+        match what {
+            5 => chain_begins(),
+            13 => chain_ends(),
+            _ => {}
         }
         if deep >= 4 && deep as u32 > DEEP.load(Relaxed) {
             DEEP.store(deep as u32, Relaxed);

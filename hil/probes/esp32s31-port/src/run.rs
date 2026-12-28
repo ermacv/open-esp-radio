@@ -1099,17 +1099,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             for (place, of) in why.iter_mut().zip(of_ring) {
                 *place = of.swap(0, Relaxed);
             }
-            let kept = &oer_portable_machine_riscv::steps::KEPT;
-            if kept.iter().any(|of| of.load(Relaxed) != 0) {
-                let places = steps.iter_mut().flatten().chain(&mut why);
-                // Each by the time since the one before it: a short number.
-                let mut last = kept.first().map_or(0, |of| of.load(Relaxed) >> 4);
-                for (place, of) in places.zip(kept) {
-                    let event = of.load(Relaxed);
-                    let at = event >> 4;
-                    *place = at.wrapping_sub(last).min(0xffff) << 4 | event & 15;
-                    last = at;
-                }
+            let longest = oer_portable_machine_riscv::steps::LONGEST.iter().flatten();
+            let all = oer_portable_machine_riscv::steps::ALL.iter();
+            for (place, of) in steps.iter_mut().flatten().zip(longest.chain(all)) {
+                *place = of.swap(0, Relaxed);
             }
             why
         };
