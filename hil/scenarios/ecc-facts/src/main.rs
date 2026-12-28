@@ -15,7 +15,7 @@ use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
     CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compress, Compute, Computed, Encrypt,
     Encrypted, End, Find, Found, Hash, HashKind, Hashed, Look, Looked, Number, Operands, Operate,
-    Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Work,
+    Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Step, Stepped, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -85,6 +85,10 @@ const CASES: [Case; 15] = [
     Case {
         name: "hashes-in-software",
         run: hashes_in_software,
+    },
+    Case {
+        name: "rounds-of-a-key",
+        run: rounds_of_a_key,
     },
 ];
 
@@ -1134,6 +1138,41 @@ fn hashes_in_software(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("hash/{name}/software"),
             json!({ "blocks": RUNS, "cycles": [told.cycles.least, told.cycles.most] }),
         );
+    }
+    Ok(())
+}
+
+/// Rounds of a password's key from both sources, of a block the first five words written alone
+/// and of a state five: the last words are the host's only where the rest of the block stays and
+/// the state's other three are not read.
+fn rounds_of_a_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (source, from) in SOURCES {
+        let [inner, outer, first] = core::array::from_fn(|_| draw.words());
+        let tail = draw.words();
+        let asked = Step {
+            source,
+            rounds: RUNS,
+            inner,
+            outer,
+            first,
+            tail,
+        };
+        match cx.call(asked, ANSWER)? {
+            Stepped::Ended {
+                cycles,
+                last,
+                message_stays,
+            } if last == reference::rounds([inner, outer], first, tail, RUNS) => cx.measure(
+                format!("key-round/{from}"),
+                json!({
+                    "rounds": RUNS,
+                    "cycles": [cycles.least, cycles.most],
+                    "message-stays": message_stays,
+                }),
+            ),
+            answer => return Err(Failure::Fail(format!("{from}: {answer:x?}"))),
+        }
     }
     Ok(())
 }
