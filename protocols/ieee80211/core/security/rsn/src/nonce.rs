@@ -1,9 +1,34 @@
-//! A separate, boot-seeded CSPRNG owner for handshake nonces and keys.
+//! A separate, boot-seeded CSPRNG owner for handshake nonces and keys, and a nonce that was drawn.
 
 use chacha20::{ChaCha20, KeyIvInit};
 use cipher::StreamCipher;
-use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
+use oer_protocols_ieee80211_wire::eapol::Nonce;
 use zeroize::Zeroizing;
+
+/// A nonce of ours, for a handshake that has none yet: it was drawn, and is not zeros.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FreshNonce(Nonce);
+
+impl FreshNonce {
+    /// A nonce of `random`.
+    ///
+    /// # Errors
+    ///
+    /// It gives none. Zeros are no draw.
+    pub fn draw<R: RandomSource>(random: &mut R) -> Result<Self, RandomRefused> {
+        Self::of(Nonce::new(draw(random)?)).ok_or(RandomRefused)
+    }
+
+    /// The nonce `drawn`; `None` of zeros.
+    pub fn of(drawn: Nonce) -> Option<Self> {
+        (!drawn.is_zero()).then_some(Self(drawn))
+    }
+
+    pub const fn get(self) -> Nonce {
+        self.0
+    }
+}
 
 /// A ChaCha20 stream seeded once with 256 bits from the composition's sole
 /// hardware entropy owner. The stream is never reset for a new association.
@@ -79,6 +104,20 @@ mod tests {
         let mut octets = [0xa5; 32];
         source().fill(&mut octets).unwrap();
         assert_eq!(&octets, nonce.octets());
+    }
+
+    #[test]
+    fn zeros_are_no_nonce() {
+        struct Fills(u8);
+        impl RandomSource for Fills {
+            fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+                octets.fill(self.0);
+                Ok(())
+            }
+        }
+        assert_eq!(FreshNonce::draw(&mut Fills(0)), Err(RandomRefused));
+        let drawn = FreshNonce::draw(&mut Fills(7)).map(FreshNonce::get);
+        assert_eq!(drawn, Ok(Nonce::new([7; 32])));
     }
 
     #[test]

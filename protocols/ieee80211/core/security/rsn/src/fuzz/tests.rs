@@ -18,11 +18,11 @@ use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 
 use super::*;
 use crate::{
-    Akm, EapolKeyFrame, OwnedEapolFrame, PtkContext, RsnInterface,
+    Akm, EapolKeyFrame, PtkContext,
     bip::{BipReceiver, transmit::BipTransmitter},
     element::validate_rsn_element,
     frames::{
-        OwnedAssociationSecurityIes, OwnedRsnIe, RsnIgtk,
+        OwnedAssociationSecurityIes, RsnIgtk,
         captured_m3::{MESSAGE3, RSN_IE, SNONCE},
         parse_group_gtk_key_data, parse_gtk_key_data,
     },
@@ -76,16 +76,6 @@ fn eapol(count: usize) {
             );
             let _ = frame.check_mic(&ptk, &mut SoftwareAes128);
         }
-        if let Ok(owned) = OwnedEapolFrame::<256>::try_copy(
-            RsnInterface::Station,
-            Eui48::new([2, 0, 0, 0, 0, 1]),
-            bytes,
-        ) {
-            let _ = (
-                owned.as_bytes(),
-                owned.key_frame().unwrap().replay_counter().get(),
-            );
-        }
     });
 }
 
@@ -132,16 +122,13 @@ fn security_elements(count: usize) {
     let mut association = Vec::from(RSN_IE);
     association.extend_from_slice(&rsnxe);
     inputs(&[&RSN_IE, &association], count, 120, |bytes| {
-        if let Ok(ie) = OwnedRsnIe::<64>::try_copy(bytes) {
-            let _ = ie.as_bytes();
-        }
         if let Ok(ies) = OwnedAssociationSecurityIes::<128>::try_copy_bytes(bytes) {
-            let _ = (ies.as_bytes(), ies.rsn_ie().unwrap(), ies.rsnxe().unwrap());
+            let _ = (ies.as_bytes(), ies.rsn_ie(), ies.rsnxe());
         }
         if let Ok(element) = validate_rsn_element(bytes) {
             let _ = (
-                element.lists_akm(Akm::PskSha256).unwrap(),
-                element.pmkids().unwrap().count(),
+                element.lists_akm(Akm::PskSha256),
+                element.pmkids().count(),
                 element.management_frame_protection(),
             );
         }
@@ -366,33 +353,12 @@ fn the_seeds_are_real_frames() {
 /// also call each view on every input a constructor accepted.
 #[test]
 fn constructors_refuse_what_the_views_rely_on() {
-    use crate::{EapolCopyError, frames::RsnFrameError};
+    use crate::frames::RsnFrameError;
     let station = [2, 0, 0, 0, 0, 1];
-    assert!(matches!(
-        OwnedEapolFrame::<256>::try_copy(
-            RsnInterface::Station,
-            Eui48::new(station),
-            &MESSAGE3[..120]
-        ),
-        Err(EapolCopyError::Invalid(_))
-    ));
-    assert_eq!(
-        OwnedEapolFrame::<100>::try_copy(RsnInterface::Station, Eui48::new(station), &MESSAGE3),
-        Err(EapolCopyError::CapacityExceeded)
-    );
-    let owned =
-        OwnedEapolFrame::<256>::try_copy(RsnInterface::Station, Eui48::new(station), &MESSAGE3)
-            .unwrap();
-    assert_eq!(owned.key_frame().unwrap().bytes(), MESSAGE3.as_slice());
-
     let mut long = Vec::from(RSN_IE);
     long[1] += 1;
     assert_eq!(
-        OwnedRsnIe::<64>::try_copy(&long),
-        Err(RsnFrameError::InvalidRsnIe)
-    );
-    assert_eq!(
-        OwnedRsnIe::<16>::try_copy(&RSN_IE),
+        OwnedAssociationSecurityIes::<16>::try_copy(&RSN_IE, &[]),
         Err(RsnFrameError::CapacityExceeded)
     );
     assert_eq!(

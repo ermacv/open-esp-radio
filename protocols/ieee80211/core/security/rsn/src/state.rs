@@ -31,9 +31,6 @@ pub struct PtkContext {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStateError {
-    InvalidFrame(oer_protocols_ieee80211_wire::eapol::EapolParseError),
-    WrongInterface,
-    WrongPeer,
     UnsupportedDescriptorVersion,
     UnsupportedMessage,
     UnexpectedMessage,
@@ -48,10 +45,4 @@ pub enum RsnStateError {
     MissingEncryptedKeyData,
     /// The frame's MIC is not the one its key computes: a forged frame.
     InvalidMic,
-}
-
-impl From<oer_protocols_ieee80211_wire::eapol::EapolParseError> for RsnStateError {
-    fn from(error: oer_protocols_ieee80211_wire::eapol::EapolParseError) -> Self {
-        Self::InvalidFrame(error)
-    }
 }
