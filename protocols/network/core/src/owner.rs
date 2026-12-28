@@ -483,8 +483,7 @@ impl<
                     length,
                     place,
                 } = frame;
-                let mut place = place.into_block();
-                pool.port_gave(&mut place);
+                let place = place.into_block(pool);
                 let frame = CopiedFrame {
                     destination,
                     source,
@@ -496,7 +495,8 @@ impl<
                 Intake::Read
             }
             (Taken::Returned(place), _) => {
-                pool.give(place.into_block());
+                let block = place.into_block(pool);
+                pool.give(block);
                 Intake::Read
             }
             (Taken::Empty, None) => Intake::Empty,
@@ -529,7 +529,7 @@ impl<
         port.take_places(|| {
             P::CopyPlace::of(|| {
                 if pool.free() > 1 {
-                    pool.take_for_port(group).ok()
+                    pool.away(group).ok()
                 } else {
                     None
                 }

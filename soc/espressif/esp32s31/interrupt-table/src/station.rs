@@ -7,6 +7,8 @@ use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::Timer;
+use oer_protocols_ieee802_wire::ethernet::LONGEST_PAYLOAD;
+use oer_protocols_network_core::{Away, ImageNetwork, NetworkClaim};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{
     EccEngine, EccFact, EccRight, EccWaits, ecc_interrupt,
@@ -78,6 +80,7 @@ pub struct Table;
 impl radio::Table for Table {
     type Notify = LevelNotify<Esp32s31, RadioTask, RadioAlarmToken, WakeToken, RadioLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
+    type Copied = Away<'static, NetworkBrand, BLOCK>;
 }
 
 const ENGINE: usize = radio::engine_octets::<Table>();
@@ -92,8 +95,14 @@ type OfPort = Next<OfBetween>;
 type OfSeen = Next<OfPort>;
 type OfFatal = Next<OfSeen>;
 type OfStart = Next<OfFatal>;
+type OfNetwork = Next<OfStart>;
 /// The program's rights behind the station's.
-pub type OfProgram = Next<OfStart>;
+pub type OfProgram = Next<OfNetwork>;
+
+/// The network behind the station: the radio's level has places of its blocks to copy into.
+pub type NetworkBrand = ImageNetwork<OfNetwork>;
+/// The octets of its blocks: a whole packet of an Ethernet's.
+pub const BLOCK: usize = LONGEST_PAYLOAD;
 
 static PLACES: Place<OfPlaces, Places> = Place::new(Places::new());
 oer_soc_espressif_family_contracts_layout::uncached_static! {
@@ -179,7 +188,9 @@ pub struct Station {
     pub secrets: radio::Asker<'static>,
     /// The application's end for what the engine refused of what it received.
     pub refused: radio::RefusedAsks<Table>,
-    /// The port of the network behind the station.
+    /// The right to make the network behind the station.
+    pub network: NetworkClaim<NetworkBrand>,
+    /// The port that it has.
     pub net: &'static mut radio::NetPort<Table>,
 }
 
@@ -249,6 +260,7 @@ pub fn start(
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (level_start, rights) = rights.next();
+    let (of_network, rights) = rights.next();
 
     let (raise, seen) = mac_hand_over(
         SEEN.take(seen).into_mut(),
@@ -334,6 +346,7 @@ pub fn start(
         asks,
         secrets,
         refused,
+        network: NetworkClaim::of(of_network),
         net,
     };
     Ok((station, rights))

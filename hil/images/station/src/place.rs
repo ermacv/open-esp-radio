@@ -6,9 +6,10 @@ use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
     BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms,
+    CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, PlaceOfBlocks, Secret,
+    TcpTerms,
 };
-use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
+use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
     Birth, Born, Datagrams, Listen, MemoryPolicy, Opening, Plan, SeatStorage, Seats, Server,
     Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
@@ -29,10 +30,12 @@ const BEST_EFFORT: Dscp = match Dscp::new(0) {
 };
 
 /// A block holds a frame's packet.
-pub const SIZE: usize = 1536;
+pub const SIZE: usize = 1500;
+/// The blocks that the port has to copy into.
+pub const COPIES: usize = 4;
 const DATAGRAMS: usize = 6;
-/// The seat's (4 + 4 + 2), one stranger who waits, and the datagrams'.
-const POOL: usize = 17;
+/// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', and those that the port copies into.
+const POOL: usize = 17 + COPIES;
 const NEIGHBORS: usize = 4;
 const CREDITS: usize = 4;
 const RECEIVED: usize = 4;
@@ -42,6 +45,10 @@ const WINDOW: usize = 4;
 const READ: usize = 2;
 const CONNECTIONS: usize = 2;
 
+const PLACES: CopyPlaces<SIZE> = match CopyPlaces::new(Mtu::ETHERNET) {
+    Some(right) => right,
+    None => panic!("a block holds a packet"),
+};
 const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
     Some(share) => share,
     None => panic!("a share has some of each"),
@@ -117,7 +124,10 @@ pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
 /// it, and nothing is moved in.
 #[derive(Zeroable)]
 #[zeroable(bound = "")]
-pub struct Places<B: Brand + 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static> {
+pub struct Places<
+    B: Brand + 'static,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>> + 'static,
+> {
     blocks: BlockStorage<'static, SIZE, POOL>,
     table: MaybeUninit<Storage<B>>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
@@ -133,7 +143,10 @@ pub struct Ends<B: 'static> {
 }
 
 /// The network, made.
-pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static> {
+pub struct Made<
+    B: 'static,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>> + 'static,
+> {
     /// For its task, once.
     pub service: &'static mut Net<B, P>,
     pub ends: Ends<B>,
@@ -144,7 +157,7 @@ pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 's
 /// address by DHCP; its transaction numbers and its first sequence numbers
 /// begin from `seed`.
 /// Every number of it is compared as this builds, so nothing of it is refused.
-pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>>(
+pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>>(
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P>,
     (own, seed): (Eui48, u64),
@@ -179,6 +192,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>>(
         Group::shared(),
         lanes,
     );
+    service.copy_into(Group::shared(), PLACES);
     let ends = Ends { udp, tcp: server };
     Made { service, ends }
 }

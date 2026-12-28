@@ -216,7 +216,6 @@ const TCP_FRAME_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + tcp::H
 #[repr(C)]
 struct Placed<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
-    with: With,
     /// The block's [`Span`], set when it is taken and read by it. Its last field lies apart, so
     /// that nothing is between it and the octets.
     length: Length<SIZE>,
@@ -225,24 +224,12 @@ struct Placed<'m, const SIZE: usize> {
     bytes: [u8; SIZE],
 }
 
-/// Whose a block that is out is for now.
-/// A word, as the octets behind it lie in theirs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-enum With {
-    /// The core's or an application's.
-    Us,
-    /// The port's, to copy a received packet into.
-    Port,
-}
-
 /// What a block holds of its octets.
 #[derive(Clone, Copy, Debug)]
 struct Span<const SIZE: usize> {
     length: Length<SIZE>,
     /// The group the block counts toward.
     group: Index<GROUPS>,
-    with: With,
     /// How far on the octets that the block holds begin: behind the headers of a packet that was
     /// copied in whole, at the first otherwise. Of two octets, it also puts the block's own where
     /// they lie in their word.
@@ -257,7 +244,6 @@ impl<const SIZE: usize> Span<SIZE> {
         Self {
             length: Length::ZERO,
             group,
-            with: With::Us,
             begins: 0,
         }
     }
@@ -268,7 +254,6 @@ impl<const SIZE: usize> Placed<'_, SIZE> {
         Span {
             length: self.length,
             group: self.group,
-            with: self.with,
             begins: self.begins,
         }
     }
@@ -277,7 +262,6 @@ impl<const SIZE: usize> Placed<'_, SIZE> {
         Span {
             length: self.length,
             group: self.group,
-            with: self.with,
             begins: self.begins,
         } = span;
     }
@@ -546,40 +530,79 @@ impl<B, const SIZE: usize> Drop for BlockLane<'_, B, SIZE> {
     }
 }
 
-/// A port may copy a received packet into a block of the network's.
-impl<B, const SIZE: usize> CopyPlace for Block<'_, B, SIZE> {
+/// A block that a port has, to copy a received packet into: its place, without its way home, so it goes to
+/// whatever level the port copies on.
+///
+/// ```
+/// fn carried(_: impl Send) {}
+/// fn away<B>(place: oer_protocols_network_core::Away<'static, B, 64>) {
+///     carried(place);
+/// }
+/// ```
+///
+/// **One that is let go is lost to its pool for good**: only [`PlaceOfBlocks::into_block`] makes a block of it
+/// again. So whoever has one gives it on, and those who may have one are a closed set, whose every member has
+/// room for all that are out:
+///
+/// - the lanes between the two ends of a port: the places on their way to the end that copies, the frames
+///   that were copied, and the places that come home empty;
+/// - the end that copies: the places that it holds for the next frames;
+/// - the end of the network: the copied frame that is next;
+/// - the turn of the network's owner that gives it or takes it.
+///
+/// An end lies in its place for the program's life. A network that ends leaves its port the places, for its
+/// next run; who takes the port down has each back ([`FrameSource::poll_home`]).
+///
+/// [`FrameSource::poll_home`]: oer_protocols_network_contracts_ethernet::FrameSource::poll_home
+#[derive(Debug)]
+#[must_use = "a place that is let go is lost to its pool"]
+pub struct Away<'m, B, const SIZE: usize> {
+    place: &'m mut Placed<'m, SIZE>,
+    brand: Tag<B>,
+}
+
+impl<B, const SIZE: usize> CopyPlace for Away<'_, B, SIZE> {
     const OCTETS: usize = SIZE;
 
     fn octets(&mut self) -> &mut [u8] {
-        self.space()
+        &mut self.place.bytes
     }
 }
 
-/// What a port copies into, of a network with blocks of `SIZE`: one of them, or nothing.
+/// What a port copies into, of a network with blocks of `SIZE`: the place of one of them, or nothing.
 pub trait PlaceOfBlocks<'m, B, const SIZE: usize>: CopyPlace + Sized {
-    /// The place that `next`'s block is; none is asked for where there is no such place.
-    fn of(next: impl FnOnce() -> Option<Block<'m, B, SIZE>>) -> Option<Self>;
+    /// The place that `next` gives; none is asked for where there is no such place.
+    fn of(next: impl FnOnce() -> Option<Away<'m, B, SIZE>>) -> Option<Self>;
 
-    /// The block that it is.
-    fn into_block(self) -> Block<'m, B, SIZE>;
+    /// The block that it is, of `pool`, whose brand it has: a brand has one pool.
+    fn into_block<const BLOCKS: usize>(
+        self,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Block<'m, B, SIZE>;
 }
 
-impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for Block<'m, B, SIZE> {
+impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for Away<'m, B, SIZE> {
     fn of(next: impl FnOnce() -> Option<Self>) -> Option<Self> {
         next()
     }
 
-    fn into_block(self) -> Self {
-        self
+    fn into_block<const BLOCKS: usize>(
+        self,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Block<'m, B, SIZE> {
+        pool.back(self)
     }
 }
 
 impl<'m, B, const SIZE: usize> PlaceOfBlocks<'m, B, SIZE> for NoPlace {
-    fn of(_: impl FnOnce() -> Option<Block<'m, B, SIZE>>) -> Option<Self> {
+    fn of(_: impl FnOnce() -> Option<Away<'m, B, SIZE>>) -> Option<Self> {
         None
     }
 
-    fn into_block(self) -> Block<'m, B, SIZE> {
+    fn into_block<const BLOCKS: usize>(
+        self,
+        _: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Block<'m, B, SIZE> {
         match self {}
     }
 }
@@ -709,7 +732,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: SHARED,
-                with: With::Us,
                 begins: 0,
                 bytes: [0; SIZE],
             }));
@@ -763,6 +785,16 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// # Errors
     /// [`BlockRefused`]: nothing changed.
     pub fn take_as(&mut self, group: Group<B>) -> Result<Block<'m, B, SIZE>, BlockRefused> {
+        let place = self.placed(group)?;
+        Ok(Block {
+            place: Some(place),
+            home: self.home,
+            brand: PhantomData,
+        })
+    }
+
+    /// The place of a free block, emptied, counted toward `group`.
+    fn placed(&mut self, group: Group<B>) -> Result<&'m mut Placed<'m, SIZE>, BlockRefused> {
         if self.free_for(group) == 0 {
             // What was let go since the last look may be one for it.
             self.take_home();
@@ -779,38 +811,30 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         place.holds(Span::of(group.index));
         let account = group.index.slot(&mut self.groups);
         account.held = account.held.saturating_add(1);
-        Ok(Block {
-            place: Some(place),
-            home: self.home,
+        Ok(place)
+    }
+
+    /// A free block's place, counted toward `group`, for the port to copy a received packet into: it is the
+    /// port's until [`Self::back`].
+    ///
+    /// # Errors
+    /// [`BlockRefused`]: nothing changed.
+    pub(crate) fn away(&mut self, group: Group<B>) -> Result<Away<'m, B, SIZE>, BlockRefused> {
+        let place = self.placed(group)?;
+        self.at_port = self.at_port.saturating_add(1);
+        Ok(Away {
+            place,
             brand: PhantomData,
         })
     }
 
-    /// [`Self::take_as`], for the port to copy a received packet into: it is the port's until
-    /// [`Self::port_gave`], or until it comes home.
-    pub(crate) fn take_for_port(
-        &mut self,
-        group: Group<B>,
-    ) -> Result<Block<'m, B, SIZE>, BlockRefused> {
-        let mut block = self.take_as(group)?;
-        let (span, _) = block.view();
-        block.holds(Span {
-            with: With::Port,
-            ..span
-        });
-        self.at_port = self.at_port.saturating_add(1);
-        Ok(block)
-    }
-
-    /// The port gave `block` back.
-    pub(crate) fn port_gave(&mut self, block: &mut Block<'m, B, SIZE>) {
-        let (span, _) = block.view();
-        if span.with == With::Port {
-            self.at_port = self.at_port.saturating_sub(1);
-            block.holds(Span {
-                with: With::Us,
-                ..span
-            });
+    /// The port gave it back: a block again.
+    fn back(&mut self, Away { place, brand }: Away<'m, B, SIZE>) -> Block<'m, B, SIZE> {
+        self.at_port = self.at_port.saturating_sub(1);
+        Block {
+            place: Some(place),
+            home: self.home,
+            brand,
         }
     }
 
@@ -857,9 +881,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         while let Some(place) = came.pop() {
             let account = place.group.slot(&mut self.groups);
             account.held = account.held.saturating_sub(1);
-            if place.with == With::Port {
-                self.at_port = self.at_port.saturating_sub(1);
-            }
             self.free.push(place);
             blocks = blocks.saturating_add(1);
         }

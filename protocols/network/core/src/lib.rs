@@ -114,11 +114,11 @@ mod places;
 mod serial;
 mod tcp;
 
+pub use block::{Away, CopyPlaces, PlaceOfBlocks};
 pub use block::{
     Block, BlockLane, BlockRefused, BlockStorage, BlockTooShort, Claimed, CoreBrand, GROUPS, Group,
     NewPool, Pool, claim,
 };
-pub use block::{CopyPlaces, PlaceOfBlocks};
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
     LeasePlace, LeaseTable, LeaseTime, Link, NoServer, Probe, Server, ServerEvent, Serves, Serving,

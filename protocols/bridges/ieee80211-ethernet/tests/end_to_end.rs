@@ -51,7 +51,7 @@ use oer_protocols_network_contracts_ethernet::{
     LinkState, More, PortWakes as _, Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
-    Age, Arrival, Block, BlockStorage, CopyPlaces, Interface as Address, Ipv4, Mtu, NetworkOwner,
+    Age, Arrival, Away, BlockStorage, CopyPlaces, Interface as Address, Ipv4, Mtu, NetworkOwner,
     Outcome, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{MemoryPolicy, Sent, Service, SocketLanes, StopLane};
@@ -140,7 +140,7 @@ impl CopyPlace for Place {
 const SIZE: usize = 1500;
 const BLOCKS: usize = 16;
 type Net<'n, 'p, B> =
-    Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, Port<'p, Block<'n, B, SIZE>>>;
+    Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, Port<'p, Away<'n, B, SIZE>>>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -1116,4 +1116,98 @@ fn a_place_that_comes_wakes_a_radio_whose_unit_found_none() {
         pass!(engine, radio, model, &mut cx);
         assert_eq!(copied(port).1, [4; 40]);
     });
+}
+
+/// What the radio copied, or refused, since it has its places, and how much of it the network read.
+#[derive(Clone, Copy, Debug)]
+enum Midway {
+    /// One frame is written and unread, and the other place lies empty at the radio.
+    Written,
+    /// Of an A-MSDU of two the second is longer than a place: the first is written, and its place stays.
+    HalfRefused,
+    /// An A-MSDU of three finds two places, and is refused whole.
+    Refused,
+    /// The network read a frame, and its block is home, or the port's again.
+    Read,
+}
+
+/// Whatever became of the frames that were copied, a pool whose port is taken down has every block: no place is
+/// let go on its way.
+#[test]
+fn a_pool_has_every_block_behind_a_recall() {
+    for midway in [
+        Midway::Written,
+        Midway::HalfRefused,
+        Midway::Refused,
+        Midway::Read,
+    ] {
+        with_local_network(|right| {
+            on_radio!(|engine, radio, port, model| {
+                let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+                clock.advance_to(NOW);
+                let mut cx = Context::from_waker(Waker::noop());
+                let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
+                let (pool, brand) = claim(right, memory);
+                let (pool, [copies]) = pool.groups([COPIES]);
+                let address = Ipv4::new(
+                    Ipv4Address::new(OUR_IP),
+                    PrefixLength::constant::<24>(),
+                    None,
+                );
+                let interface = Address::new(
+                    Eui48::new(OWN),
+                    address.unwrap(),
+                    Mtu::ETHERNET,
+                    Age::new(Duration::from_secs(60)).unwrap(),
+                );
+                let owner = NetworkOwner::new(brand, interface, pool.plain());
+                let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
+                let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+                service.copy_into(copies, PLACES);
+                macro_rules! network_turns {
+                    () => {{
+                        let mut events = ();
+                        let run = pin!(service.run(port, clock, &mut events));
+                        assert!(run.poll(&mut cx).is_pending());
+                    }};
+                }
+                links!(engine, radio, model);
+                network_turns!();
+                pass!(engine, radio, model, &mut cx);
+                assert_eq!(service.pool().at_port(), COPIES, "the port has its places");
+
+                let msdus = match midway {
+                    Midway::Written | Midway::Read => vec![vec![9; 50]],
+                    Midway::HalfRefused => vec![vec![9; 50], vec![9; SIZE + 1]],
+                    Midway::Refused => vec![vec![9; 50]; COPIES + 1],
+                };
+                let unit = from_the_air(1, 0x0806, &msdus);
+                model.land_joined(&unit, RxMeta::unavailable(channel()));
+                pass!(engine, radio, model, &mut cx);
+                let counted = radio.counted();
+                assert_eq!(
+                    (counted.copied, counted.too_long),
+                    match midway {
+                        Midway::Written | Midway::Read => (1, 0),
+                        Midway::HalfRefused => (1, 1),
+                        Midway::Refused => (0, 0),
+                    },
+                    "{midway:?}"
+                );
+                if let Midway::Read = midway {
+                    network_turns!();
+                }
+
+                {
+                    let mut recall = pin!(service.recall(port));
+                    assert!(recall.as_mut().poll(&mut cx).is_pending(), "{midway:?}");
+                    pass!(engine, radio, model, &mut cx);
+                    assert!(recall.as_mut().poll(&mut cx).is_ready(), "{midway:?}");
+                }
+                let pool = service.pool();
+                assert_eq!((pool.at_port(), pool.outstanding()), (0, 0), "{midway:?}");
+                assert_eq!(pool.free(), BLOCKS, "{midway:?}");
+            });
+        });
+    }
 }

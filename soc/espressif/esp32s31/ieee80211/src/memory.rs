@@ -35,7 +35,7 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
     ArbiterOf, Composed, ControllerOf, Desk, MachineOf,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
-use oer_protocols_network_contracts_ethernet::NoPlace;
+use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_soc_espressif_esp32s31_composition::start::{First, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Link;
@@ -65,6 +65,8 @@ pub trait Table: 'static {
     type Notify: QueueNotify + 'static;
     /// The line of the MAC's handler, closed.
     type Line<'h>: ClosedLine;
+    /// Where the radio's level copies a frame for the network that it cannot lend.
+    type Copied: CopyPlace + Send + 'static;
 }
 
 /// The ring's descriptors, the staging places and, with a reserve of three, the receive side's buffers,
@@ -122,11 +124,11 @@ const _: () = {
 };
 /// The receive window of an agreement: with every unit out and a frame that comes, staging places are free.
 pub const WINDOW: usize = 16;
-/// The buffers that the network fills at once, the received units that it has at once, and the cells for its
-/// places to copy into, of which it gives none.
+/// The buffers that the network fills at once, the received units that it has at once, and its places to copy
+/// into: two MSDUs of 1 500 octets for each long place, since an A-MSDU is copied whole or not at all.
 pub const LENT: usize = 4;
 pub const UNITS: usize = 4;
-const COPIES: usize = 1;
+pub const COPIES: usize = 2 * LONG;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 
 oer_portable_memory_dma::arena! {
@@ -265,14 +267,10 @@ pub(crate) type OwnFrame = Block<TxBuffer, BUFFERS>;
 pub(crate) type Unit = Loan<Lent, PLACE>;
 pub(crate) type Meta = UnitMeta;
 
-/// Nothing is copied for the network: a frame that cannot be lent is lost. A block of the network's stays with
-/// the tasks of its executor, so none crosses to the radio's level.
-type CopyInto = NoPlace;
-
 type NetLanes<T> = bridge::Lanes<
     Lendable,
     Unit,
-    CopyInto,
+    <T as Table>::Copied,
     PEERS,
     MSDU,
     LENT,
@@ -286,7 +284,7 @@ pub(crate) type NetRadio<T> = bridge::Radio<
     'static,
     Lendable,
     Unit,
-    CopyInto,
+    <T as Table>::Copied,
     PEERS,
     MSDU,
     LENT,
@@ -301,7 +299,7 @@ pub type NetPort<T> = bridge::Port<
     'static,
     Lendable,
     Unit,
-    CopyInto,
+    <T as Table>::Copied,
     PEERS,
     MSDU,
     LENT,

@@ -15,8 +15,8 @@ router.
 
 Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be
-lent is lost, since the network gives no place to copy into: an A-MSDU over several buffers, an MSDU of
-fragments.
+lent (an A-MSDU over several buffers, an MSDU of fragments) is copied into one of the network's four places, and
+is lost where fewer are free than it has MSDUs.
 
 The laptop's ear shows that a frame was sent, and never that none was: a handshake that it missed leaves the case
 incomplete.

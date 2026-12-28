@@ -11,14 +11,13 @@ use core::pin::Pin;
 use embassy_futures::select::select;
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::station::{
-    self, Addresses, Caps, NetPort, On, Random, Settings, TellsLevel as Level,
+    self, Addresses, Caps, NetPort, NetworkBrand, On, Random, Settings, TellsLevel as Level,
 };
 use oer::esp32s31::{
     Chip, Entropy, InterruptTable, Interrupts, Last, Root, Runner, StartFault, Time, Waits,
     console, name,
 };
 use oer::network::Eui48;
-use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{
     ArbiterPolicy, Decibels, Engines, Pair, PhyFormat, ScanChannel, ScanChannels, ScanEnds,
@@ -38,12 +37,9 @@ use oer_hil_images_station::{echo, services, settings};
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
 type OfWriter = station::OfProgram;
-/// The right of which the network is.
-type OfNetwork = Next<OfWriter>;
-type OfMemory = Next<OfNetwork>;
+type OfMemory = Next<OfWriter>;
 /// The network, in memory the boot zeroes.
-static NETWORK: Place<OfMemory, Places<Brand, NetPort>> = Place::new(zeroed());
-type Brand = ImageNetwork<OfNetwork>;
+static NETWORK: Place<OfMemory, Places<NetworkBrand, NetPort>> = Place::new(zeroed());
 type OfAddress = Next<OfMemory>;
 /// The network's address, as it says it.
 static ADDRESS: Place<OfAddress, ConfigurationWatch> = Place::new(ConfigurationWatch::new());
@@ -86,6 +82,12 @@ const PHY: StaPhyRequest<Caps> = match StaPhyRequest::new(
 ) {
     Ok(phy) => phy,
     Err(_) => panic!("the chip has them"),
+};
+
+const _: () = {
+    if place::COPIES != station::COPIES {
+        panic!("the pool has a block for each place that the radio's level copies into");
+    }
 };
 
 oer::esp32s31::entry!(main);
@@ -142,14 +144,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &SETTINGS,
     )?;
     let (writer, rights) = rights.next();
-    let (of_network, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (address, _rights) = rights.next();
-    let made = place::network(
-        NetworkClaim::of(of_network),
-        NETWORK.take(memory),
-        (addresses.station.get(), u64::from(seed)),
-    );
     let station::Station {
         session,
         controller,
@@ -157,8 +153,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         asks,
         secrets,
         refused,
+        network,
         net,
     } = station;
+    let made = place::network(
+        network,
+        NETWORK.take(memory),
+        (addresses.station.get(), u64::from(seed)),
+    );
 
     let (_clocks, shares) = chip.clocks.running();
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
@@ -210,7 +212,7 @@ struct Beside<'a, C> {
     boot: u64,
     last: &'a Last,
     writer: &'static mut Writer,
-    network: Made<Brand, NetPort>,
+    network: Made<NetworkBrand, NetPort>,
     address: &'static mut ConfigurationWatch,
     port: &'static mut NetPort,
     /// The host's commands, and where the station stands.
