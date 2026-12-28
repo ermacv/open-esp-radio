@@ -264,11 +264,7 @@ impl Kept<'_> {
             temperature: phy.state().temperature().celsius(),
             rfpll: child(outcome.rfpll_corrected),
             wifi_i2c: child(outcome.wifi_i2c_changed),
-            tx_power: if outcome.tx_power.wifi {
-                service::Child::Updated
-            } else {
-                service::Child::Unchanged
-            },
+            tx_power: child(outcome.tx_power.wifi),
             calibration_common: branch(outcome.calibration.common),
             calibration_transmit: branch(outcome.calibration.transmit),
         };

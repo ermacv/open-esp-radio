@@ -72,6 +72,8 @@ pub(crate) struct Dut<'a> {
     profile: Option<crate::profile::Profile<'a>>,
     /// The bounds of the image's stacks; none: they are not asked for.
     bounds: Option<crate::stacks::Bounds>,
+    /// The interrupts without a handler that are accounted for on its boot.
+    unserved: crate::unserved::Accounted,
     /// What the case's stacks came to so far.
     judged: crate::stacks::Judged,
 }
@@ -105,6 +107,7 @@ impl<'a> Dut<'a> {
             records: Vec::new(),
             profile: None,
             bounds: None,
+            unserved: crate::unserved::Accounted::default(),
             judged: crate::stacks::Judged::default(),
         }
     }
@@ -352,8 +355,10 @@ pub(crate) trait Device {
     fn heard(&mut self) -> &[LineShown];
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_build_image_bundle::BuildChoice;
-    /// Ask how deep the stacks went on `boot`, before it is left.
+    /// Ask how deep the stacks went on `boot`, and which interrupts nobody serves, before it is left.
     fn ask_stacks(&mut self, boot: &Boot);
+    /// The case raises `line` of `hart` on `boot`, which nobody serves.
+    fn expects_unserved(&mut self, boot: &Boot, hart: usize, line: u8);
     /// End the case's profile, for a case that judges it.
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
 }
@@ -369,8 +374,12 @@ impl Device for Dut<'_> {
 
     fn ask_stacks(&mut self, boot: &Boot) {
         if let (Some(bounds), Some(link)) = (&self.bounds, &self.link) {
-            self.judged.ask(bounds, link, boot);
+            self.judged.ask(bounds, &mut self.unserved, link, boot);
         }
+    }
+
+    fn expects_unserved(&mut self, boot: &Boot, hart: usize, line: u8) {
+        self.unserved.expect(boot.boot_id, hart, line);
     }
 
     fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {

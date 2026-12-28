@@ -416,3 +416,21 @@ fn no_octet_that_the_mac_writes_late_is_read() {
     }
     assert!(told > 0);
 }
+
+/// The port without HE.
+struct Ht;
+
+impl oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities for Ht {
+    const CAPS: oer_protocols_ieee80211_contracts_lower_mac::LowerMacCapabilities = {
+        let mut caps = crate::capabilities::CAPS;
+        caps.formats.he = oer_portable_values_bounded::Set::EMPTY;
+        caps.rates.he_max_mcs = None;
+        caps
+    };
+}
+
+/// A station of ours announces what this port sends and what its long place holds: it builds.
+const _: oer_protocols_ieee80211_wire::station::AssociationCapabilities = {
+    use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
+    association::<Ht, 56, { longest_in(LONG_PLACE) }>()
+};

@@ -18,6 +18,7 @@ depend on it, and portable code never does.
 | `retry_ladder` | The ordinary-MPDU retry ladder of legacy, HT and HE rates, which the plan of a frame sent alone walks | `libpp.a[trc.o]::{rcGetRate, rcUpdatePhyMode}` |
 | `lmac` | The RTS threshold (2346 octets) and the lifetime of an aggregate's MSDU | `libpp.a[lmac.o]::{lmacInit, lmacMSDUAged}` |
 | `access_point` | The HT capabilities and the WMM set that an access point announces | the constants of the module, with their sources |
+| `station` | What a station says of itself in its HT Capabilities and WMM elements, made of its port's capabilities and of what its receive side holds; one that would say more does not build | `libnet80211.a[ieee80211_ht.o]::{ieee80211_ht_attach, ieee80211_add_htcap_body, ieee80211_parse_htcap}` |
 | `block_ack` | How long a receive reorder window waits for a missing MPDU, 300 ms | `libnet80211.a[ieee80211_ht.o]::ieee80211_ampdu_reorder` |
 | `station_link` | How long a station waits for a silent access point: 6 s, then five probes 500 ms apart, the first three to it alone | `libnet80211.a[wl_cnx.o]::{cnx_beacon_timeout_process, send_ap_probe, mgd_probe_send_timeout_process}`, `libnet80211.a[ieee80211_sta.o]::sta_recv_mgmt` |
 

@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesi
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
-use super::{PhyDcodeOutcome, dcode, reset_ckgen};
+use super::{ChannelDcodes, dcode, reset_ckgen};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
@@ -63,7 +63,7 @@ fn devices(ready: FrequencyReadiness, script: HostScript) -> Devices {
 const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
 
 struct Run {
-    result: Result<PhyDcodeOutcome, PhyFault>,
+    result: Result<ChannelDcodes, PhyFault>,
     record: PhyRecord,
     log: JournalLog<Devices>,
 }
@@ -212,9 +212,9 @@ fn each_channel_s_two_codes_are_their_six_bit_fields() {
     let (low, high) = (0b10_1011, 0b01_0110);
     assert_eq!(
         run.result,
-        Ok(PhyDcodeOutcome {
-            codes: [low, high, low, high, low, high, low, high]
-        })
+        Ok(ChannelDcodes::of([
+            low, high, low, high, low, high, low, high
+        ]))
     );
     assert_eq!(run.record, PhyRecord::CLEAN);
     assert_eq!(run.analog().commands(), 4 * CHANNEL_COMMANDS);

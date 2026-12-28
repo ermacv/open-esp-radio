@@ -238,7 +238,8 @@ mod tx_power {
     use super::*;
     use crate::tx::power::{PhyTxPowerMode, PhyTxPowerOutcome, PhyTxPowerParameters};
 
-    const CAPACITANCE: [u8; 6] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15];
+    const CAPACITANCE: crate::tx::calibration::TxCapacitances =
+        crate::tx::calibration::TxCapacitances::of([0, 1, 2, 3, 4, 5]);
     const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth;
 
     fn parameters() -> PhyTxPowerParameters {
@@ -290,14 +291,14 @@ mod tx_power {
             let selector = match mode {
                 PhyTxPowerMode::Wifi => 0x80,
                 PhyTxPowerMode::Bluetooth => {
-                    if !vendor_byte(counter, hardware, 0xd2) {
+                    if !vendor_byte(counter, hardware, 0xc2) {
                         return;
                     }
                     // `phy_param[3]`.
                     0x20
                 }
             };
-            for ((code, byte), attenuation) in [(1, 0xd0), (6, 0xd2), (11, 0xd4)]
+            for ((code, byte), attenuation) in [(1, 0xc0), (6, 0xc2), (11, 0xc4)]
                 .into_iter()
                 .zip(attenuations)
             {
@@ -517,7 +518,7 @@ mod tx_power {
                     crate::tx::power::bluetooth_tx_cap(counter, hardware, CAPACITANCE, record)
                 },
                 |counter, hardware| {
-                    let _ended = vendor_byte(counter, hardware, 0xd2);
+                    let _ended = vendor_byte(counter, hardware, 0xc2);
                 },
             )
         };

@@ -3,6 +3,7 @@ use super::{
     TableEntry, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record,
     phy_frequency_xtal_duty, read_word, record_address,
 };
+use crate::analog::crystal_duty::CrystalDuty;
 use crate::analog::rfpll::SynthesizerFrequency;
 use oer_portable_machine_mmio::LayoutWord;
 
@@ -18,8 +19,8 @@ const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) 
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
-        middle_xtal_duty: 0x2a,
-        outer_xtal_duty: 0x35,
+        middle_xtal_duty: CrystalDuty::of(0x2a),
+        outer_xtal_duty: CrystalDuty::of(0x35),
         sdm_register_six_upper: 0xa8,
     },
     low_frequency_cap: 0x0c8,
@@ -79,28 +80,52 @@ fn cap_adjustment_preserves_the_rom_mask_and_reencodes_bit_eight() {
 #[test]
 fn crystal_duty_preserves_both_unsigned_vendor_boundaries() {
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x967), 0x2a, 0x35),
-        0x35
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x967),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x35)
     );
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x968), 0x2a, 0x35),
-        0x35
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x968),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x35)
     );
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x974), 0x2a, 0x35),
-        0x35
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x974),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x35)
     );
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x975), 0x2a, 0x35),
-        0x2a
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x975),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x2a)
     );
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x99b), 0x2a, 0x35),
-        0x2a
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x99b),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x2a)
     );
     assert_eq!(
-        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x99c), 0x2a, 0x35),
-        0x35
+        phy_frequency_xtal_duty(
+            SynthesizerFrequency::from_mhz(0x99c),
+            CrystalDuty::of(0x2a),
+            CrystalDuty::of(0x35)
+        ),
+        CrystalDuty::of(0x35)
     );
 }
 
@@ -152,11 +177,14 @@ fn modeled_frequency_records_match_the_old_packing() {
                         | (u32::from(cap_high) << 8)
                         | (u32::from(sdm_low) << 16),
                     u32::from(sdm[1]) | (u32::from(sdm[2]) << 8) | (u32::from(sdm[3]) << 16),
-                    u32::from(phy_frequency_xtal_duty(
-                        SynthesizerFrequency::from_mhz(frequency),
-                        request.parameters.middle_xtal_duty,
-                        request.parameters.outer_xtal_duty,
-                    )),
+                    u32::from(
+                        phy_frequency_xtal_duty(
+                            SynthesizerFrequency::from_mhz(frequency),
+                            request.parameters.middle_xtal_duty,
+                            request.parameters.outer_xtal_duty,
+                        )
+                        .get(),
+                    ),
                 ];
                 assert_eq!(
                     phy_frequency_memory_record(

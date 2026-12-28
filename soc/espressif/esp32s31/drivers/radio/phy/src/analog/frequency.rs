@@ -11,6 +11,7 @@
 //! SRAM. Every hardware-memory publication is an identity-bound finite MMIO
 //! action completed by the caller.
 
+use crate::analog::crystal_duty::CrystalDuty;
 use crate::analog::{
     i2c::{Address, analog_i2c},
     rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
@@ -94,9 +95,9 @@ const fn record_address(entry: TableEntry, word: RecordWord) -> FrequencyMemoryA
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyTableParameters {
     /// Explicit replacement for `phy_param[0x19f]`.
-    pub middle_xtal_duty: u8,
+    pub middle_xtal_duty: CrystalDuty,
     /// Explicit replacement for `phy_param[0x1a0]`.
-    pub outer_xtal_duty: u8,
+    pub outer_xtal_duty: CrystalDuty,
     /// Upper five bits read once from PHY-I2C block `0x63`, register `6`.
     pub sdm_register_six_upper: u8,
 }
@@ -145,9 +146,9 @@ pub struct PhyFrequencyTableOutcome {
 /// Exact stateless body of pinned `libphy.a[phy_rx_cal.o]::phy_get_xtal_duty`.
 pub const fn phy_frequency_xtal_duty(
     frequency: crate::analog::rfpll::SynthesizerFrequency,
-    middle_xtal_duty: u8,
-    outer_xtal_duty: u8,
-) -> u8 {
+    middle_xtal_duty: CrystalDuty,
+    outer_xtal_duty: CrystalDuty,
+) -> CrystalDuty {
     if frequency.mhz().wrapping_sub(0x975) <= 38 {
         middle_xtal_duty
     } else {
@@ -215,7 +216,7 @@ pub(crate) const fn phy_frequency_memory_record(
             .with_lower_middle(sdm[1])
             .with_upper_middle(sdm[2])
             .with_most_significant(sdm[3]),
-        xtal_duty: PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(xtal_duty),
+        xtal_duty: PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(xtal_duty.get()),
     }
 }
 
@@ -541,9 +542,9 @@ pub(crate) const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses = {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitRequest {
     /// Explicit replacement for `phy_param[0x19f]`.
-    pub middle_xtal_duty: u8,
+    pub middle_xtal_duty: CrystalDuty,
     /// Explicit replacement for `phy_param[0x1a0]`.
-    pub outer_xtal_duty: u8,
+    pub outer_xtal_duty: CrystalDuty,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -185,7 +185,7 @@ fn vendor_bluetooth_step<A: Answers>(
     let written = state
         .rf_init_parameter_snapshot()
         .filter_dcap()
-        .bluetooth_tx_power_control();
+        .auxiliary_32;
     let (tx, record) = state.tx_results_and_record();
     let capacitance = tx.capacitance().capacitance;
     crate::analog::rfpll::set_table_frequency::<_>(

@@ -91,33 +91,33 @@ impl PhyRfInitParameterSnapshot {
         ];
 
         let high_filter = saturate_phy_i2c_value(
-            i32::from(self.filter_dcap().parameter_ed).saturating_add(6),
+            i32::from(self.filter_dcap().auxiliary_36.get()).saturating_add(6),
             0x3c,
             2,
         );
         let low_filter = saturate_phy_i2c_value(
-            i32::from(self.filter_dcap().parameter_ed).saturating_sub(2),
+            i32::from(self.filter_dcap().auxiliary_36.get()).saturating_sub(2),
             0x3c,
             2,
         );
-        let auxiliary = self.filter_dcap().parameter_ee.wrapping_add(2);
+        let auxiliary = self.filter_dcap().auxiliary_40.get().wrapping_add(2);
         let filter = self.filter_dcap();
         let f0_bit_6 = placed!(
             analog_i2c::bbtop::bluetooth_tx_power_high_0::BIT_6_OPAQUE,
             1
         )
-        .apply(filter.parameter_f0);
+        .apply(filter.auxiliary_32.get());
         let (e9, ea, f0) = (
-            filter.parameter_e9,
-            filter.parameter_ea,
-            filter.parameter_f0,
+            filter.primary_20.get(),
+            filter.primary_40.get(),
+            filter.auxiliary_32.get(),
         );
         let second_values: [u8; PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT] = [
             0x27,
             high_filter,
             high_filter,
             low_filter,
-            filter.parameter_ed,
+            filter.auxiliary_36.get(),
             auxiliary,
             auxiliary,
             f0,
@@ -137,7 +137,7 @@ impl PhyRfInitParameterSnapshot {
             0,
         ];
         let mut first_values = FIRST_FIXED_VALUES;
-        *StageTwoPair::constant::<17>().slot(&mut first_values) = self.parameter_18e();
+        *StageTwoPair::constant::<17>().slot(&mut first_values) = self.charge_pump().get();
 
         ParallelPair {
             host_0: (index.read(&FIRST_ADDRESSES), index.read(&first_values)),
@@ -160,7 +160,7 @@ const fn saturate_phy_i2c_value(value: i32, upper: u8, lower: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analog::i2c::FilterDcapParameters;
+    use crate::analog::i2c::FilterCodes;
 
     /// The stage's 22 pairs, each byte written out: the first host's fixed but for the pair 17,
     /// which is `phy_param[0x18e]`; the second's from the five filter bytes, here 0x22 (e9), 0x33
@@ -198,10 +198,10 @@ mod tests {
             (bbpll::oc_ref_div::ADDRESS, 0x70, sdm::low::ADDRESS, 0x00),
         ];
         let profile = PhyRfInitParameterSnapshot::new(
-            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterCodes::of([
                 0x22, 0x33, 0x20, 0x55, 0x26,
-            )),
-            0x11,
+            ])),
+            crate::analog::i2c::ChargePumpByte::read(0x11),
         );
         let built: std::vec::Vec<_> = StageTwoPair::every()
             .map(|index| profile.initialization_stage_two_pair(index))
@@ -213,10 +213,10 @@ mod tests {
     #[test]
     fn current_vendor_profile_keeps_pair_count_dynamic_values_and_initial_rate_class() {
         let profile = PhyRfInitParameterSnapshot::new(
-            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterCodes::of([
                 0x22, 0x33, 0x3e, 0x55, 0x66,
-            )),
-            0x11,
+            ])),
+            crate::analog::i2c::ChargePumpByte::read(0x11),
         );
         assert_eq!(
             profile.initialization_stage_two_pair(StageTwoPair::constant::<0>()),
@@ -247,10 +247,10 @@ mod tests {
         );
         // Pair 9 carries F0 with bit 6 set; pairs 7, 8 and 10 F0 as it is.
         let clear_bit_6 = PhyRfInitParameterSnapshot::new(
-            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterCodes::of([
                 0x22, 0x33, 0x3e, 0x55, 0x26,
-            )),
-            0x11,
+            ])),
+            crate::analog::i2c::ChargePumpByte::read(0x11),
         );
         let second = |pair| clear_bit_6.initialization_stage_two_pair(pair).host_1.1;
         assert_eq!(second(StageTwoPair::constant::<9>()), 0x66);

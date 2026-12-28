@@ -137,8 +137,8 @@ fn table_words(request: PhyFrequencyTableRequest) -> Vec<(u16, u32, u8)> {
 
 const TABLE: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
-        middle_xtal_duty: 0x1b,
-        outer_xtal_duty: 0x24,
+        middle_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x1b),
+        outer_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x24),
         sdm_register_six_upper: 0b1010_1000,
     },
     low_frequency_cap: 0x0a0,
@@ -476,8 +476,8 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out() {
 }
 
 const CHANNEL_INIT: PhyChannelFrequencyInitRequest = PhyChannelFrequencyInitRequest {
-    middle_xtal_duty: 0x1b,
-    outer_xtal_duty: 0x24,
+    middle_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x1b),
+    outer_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x24),
 };
 
 struct Initialized<S: AnalogSpace> {
@@ -984,8 +984,8 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     // reads as written, zero.
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
-            middle_xtal_duty: 0x1b,
-            outer_xtal_duty: 0x24,
+            middle_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x1b),
+            outer_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x24),
             sdm_register_six_upper: 0,
         },
         low_frequency_cap,

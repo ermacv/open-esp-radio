@@ -9,7 +9,7 @@
 //! takes the earlier ones' results by reference or, of two machine words
 //! or fewer, by value; the order is the proofs'.
 
-use crate::analog::dcode::PhyDcodeOutcome;
+use crate::analog::dcode::{DcodePair, Dcodes};
 use crate::tx::calibration::PhyTxCapOutcome;
 use crate::tx::dc_offset::TxDc;
 use crate::tx::iq::{PhyTxIqInitOutcome, TxIqWritten};
@@ -23,7 +23,7 @@ pub struct TxResults {
     pub(crate) dc: TxDc,
     pub(crate) capacitance: PhyTxCapOutcome,
     pub(crate) power: PhyTxPowerOutcome,
-    pub(crate) dcode: PhyDcodeOutcome,
+    pub(crate) dcode: Dcodes,
     pub(crate) iq: PhyTxIqInitOutcome,
 }
 
@@ -32,11 +32,11 @@ impl TxResults {
     pub const UNMEASURED: Self = Self {
         dc: TxDc::UNMEASURED,
         capacitance: PhyTxCapOutcome {
-            capacitance: [0; 6],
+            capacitance: crate::tx::calibration::TxCapacitances::ZERO,
             attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
         },
         power: PhyTxPowerOutcome::UNMEASURED,
-        dcode: PhyDcodeOutcome { codes: [0; 8] },
+        dcode: Dcodes::Unread,
         iq: PhyTxIqInitOutcome::UNMEASURED,
     };
 
@@ -56,14 +56,16 @@ impl TxResults {
     }
 
     /// The D-codes' place.
-    pub const fn dcode(&self) -> &PhyDcodeOutcome {
-        &self.dcode
+    pub const fn dcode(&self) -> Dcodes {
+        self.dcode
     }
 
-    /// Channel six's two D-codes, which the IQ calibrations write.
-    pub const fn channel_6_dcode(&self) -> [u8; 2] {
-        let [_, _, low, high, ..] = self.dcode.codes;
-        [low, high]
+    /// The D-codes the IQ calibrations write at channel six, none until they were read.
+    pub const fn channel_6_dcode(&self) -> Option<DcodePair> {
+        match self.dcode {
+            Dcodes::Read(codes) => Some(codes.channel_5),
+            Dcodes::Unread => None,
+        }
     }
 
     /// The TX IQ's place.

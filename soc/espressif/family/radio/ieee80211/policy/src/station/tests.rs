@@ -1,0 +1,46 @@
+use super::*;
+
+use oer_portable_values_bounded::Set;
+use oer_protocols_ieee80211_contracts_lower_mac::{LowerMacCapabilities, Support};
+use oer_protocols_ieee80211_testing_model::ModelCaps;
+use oer_protocols_ieee80211_wire::{
+    channel::{Channel, ChannelWidth},
+    ht::{ht_capability_ie, ht_capability_ie_for_peer, ht_peer_capabilities},
+};
+
+/// A port without DSSS and CCK, and without HE.
+struct OfdmAlone;
+
+impl Ieee80211Capabilities for OfdmAlone {
+    const CAPS: LowerMacCapabilities = {
+        let mut caps = ModelCaps::CAPS;
+        caps.formats.he = Set::EMPTY;
+        caps.rates.he_max_mcs = None;
+        caps.rates.dsss_cck = Support::Unsupported;
+        caps
+    };
+}
+
+/// It says its own zero to who asks nothing, and the access point's 4 us to one that asks for them.
+#[test]
+fn a_station_says_the_spacing_that_its_access_point_asks_for() {
+    const HT: HtLocalCapabilities = ht_capabilities::<ModelCaps, 56, 4_928>();
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    let alone = ht_capability_ie(HT, channel);
+    assert_eq!(alone[2..6], [0x2c, 0x10, 0x03, 0xff]);
+    let mut access_point = alone;
+    access_point[4] = 0x17;
+    let access_point = ht_peer_capabilities(&access_point);
+    assert!(access_point.is_some());
+    assert_eq!(
+        ht_capability_ie_for_peer(HT, channel, access_point)[4],
+        0x17
+    );
+}
+
+#[test]
+fn what_the_port_does_not_send_is_not_said() {
+    const CAPABILITIES: AssociationCapabilities = association::<OfdmAlone, 56, 4_928>();
+    let wide = Channel::ghz2_4(6, ChannelWidth::Mhz40Above).unwrap();
+    assert_eq!(ht_capability_ie(CAPABILITIES.ht, wide)[2..4], [0x6e, 0x00]);
+}

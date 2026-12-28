@@ -64,7 +64,7 @@ impl Bounds {
                     Bound::Absent | Bound::Unproven => None,
                 };
                 match proven {
-                    Some(proven) if u64::from(depth) > proven => judged.deeper.push(format!(
+                    Some(proven) if u64::from(depth) > proven => judged.broken.push(format!(
                         "hart {hart}'s {name} stack went {depth} octets deep, past the {proven} \
                          that its image's build proved: the stack analysis has a defect"
                     )),
@@ -89,9 +89,9 @@ impl Bounds {
 /// What a case's depths came to, of every boot that was asked.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Judged {
-    /// The stacks past their bound: each fails the case.
-    pub(crate) deeper: Vec<String>,
-    /// What was not compared though the device runs on: the case does not pass.
+    /// The stacks past their bound, and the interrupts that nobody serves: each fails the case.
+    pub(crate) broken: Vec<String>,
+    /// What was not told or compared though the device runs on: the case does not pass.
     pub(crate) uncompared: Vec<String>,
     /// Each answer, for the run's results; a reason where there was none.
     pub(crate) told: Vec<serde_json::Value>,
@@ -99,13 +99,24 @@ pub(crate) struct Judged {
 
 impl Judged {
     /// Ask the device of `link`, on `boot`, and put its stacks beside `bounds`.
-    pub(crate) fn ask(&mut self, bounds: &Bounds, link: &Link, boot: &Boot) {
+    /// Ask it too which interrupts nobody serves, those of `accounted` known.
+    pub(crate) fn ask(
+        &mut self,
+        bounds: &Bounds,
+        accounted: &mut crate::unserved::Accounted,
+        link: &Link,
+        boot: &Boot,
+    ) {
         match link.call(boot, GetStackDepths, ANSWER) {
             Ok(depths) => {
                 let mut judged = bounds.judge(&depths);
-                self.deeper.append(&mut judged.deeper);
+                self.broken.append(&mut judged.broken);
                 self.uncompared.append(&mut judged.uncompared);
                 self.told.append(&mut judged.told);
+                match accounted.ask(link, boot) {
+                    Ok(mut raised) => self.broken.append(&mut raised),
+                    Err(reason) => self.uncompared.push(reason),
+                }
             }
             Err(error) => {
                 // A device that left the boot took its paint along: nothing is left to compare.

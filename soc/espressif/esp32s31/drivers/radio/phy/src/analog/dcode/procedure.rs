@@ -7,23 +7,15 @@
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
-use super::PhyDcodeOutcome;
+use super::{ChannelDcodes, DcodePair};
 use crate::{
     analog::{
         i2c::{FieldValue, RoutedField, analog_i2c, read_field, write_field},
-        rfpll::{TableFrequency, set_table_frequency, table_frequency},
+        rfpll::{set_table_frequency, table_frequency},
     },
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
 };
-
-/// The channels `phy_dcode_cal_init` visits, from its four-byte table.
-const CHANNELS: [TableFrequency; 4] = [
-    table_frequency!(1),
-    table_frequency!(5),
-    table_frequency!(10),
-    table_frequency!(14),
-];
 
 /// `phy_reset_ckgen`'s four masked writes, in order.
 const CKGEN: [FieldValue; 4] = [
@@ -63,7 +55,8 @@ pub(crate) fn reset_ckgen<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     Ok(())
 }
 
-/// `phy_dcode_cal_init`, whole: the eight D-codes, two a channel.
+/// `phy_dcode_cal_init`, whole: the eight D-codes, two a channel, over the channels of its
+/// four-byte table.
 ///
 /// # Errors
 ///
@@ -75,17 +68,19 @@ pub fn dcode<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<PhyDcodeOutcome, PhyFault> {
-    let mut codes = [[0; 2]; CHANNELS.len()];
-    for (frequency, pair) in CHANNELS.into_iter().zip(codes.iter_mut()) {
+) -> Result<ChannelDcodes, PhyFault> {
+    let mut read = |frequency| {
         set_table_frequency::<_>(counter, registers, frequency, record, site)?;
         reset_ckgen(counter, registers, record, site)?;
-        for (code, field) in pair.iter_mut().zip([DCODE_LOW, DCODE_HIGH]) {
-            *code = read_field(counter, registers, field, record, site)?;
-        }
-    }
-    let [[a, b], [c, d], [e, f], [g, h]] = codes;
-    Ok(PhyDcodeOutcome {
-        codes: [a, b, c, d, e, f, g, h],
+        Ok::<_, PhyFault>(DcodePair::read(
+            read_field(counter, registers, DCODE_LOW, record, site)?,
+            read_field(counter, registers, DCODE_HIGH, record, site)?,
+        ))
+    };
+    Ok(ChannelDcodes {
+        channel_1: read(table_frequency!(1))?,
+        channel_5: read(table_frequency!(5))?,
+        channel_10: read(table_frequency!(10))?,
+        channel_14: read(table_frequency!(14))?,
     })
 }

@@ -81,6 +81,12 @@ no whole proof, or the device runs on and does not say, the case that would pass
 stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
 depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
 
+**The interrupts that nobody serves.** With the stacks each device is asked which lines raised an interrupt
+that its image has no handler for (`base/unserved`). The chip closed each at its first entry, so the program
+ran on, and what raised it is not what the image thinks it is. Such a line fails the case at whose end it
+was told first; its mark stays until a reset and fails no later one. A case that raises one says so
+(`raises_unserved`).
+
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
 hart was in, by a tick every 250 us or as given. The image serves
 `profile/sampler` ([the service](../../services/profile/README.md)). The ticks

@@ -158,16 +158,22 @@ pub use target_port::{
     execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
     register_state,
 };
-pub use tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation};
-pub use tx::dc_offset::{PhyTxDcMode, TransmitDcCode, TransmitDcPoints, TxDc, tx_dc};
-pub use tx::dc_power_detector::{PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
+pub use tx::calibration::{
+    PhyTxCalibrationParameters, ToneAttenuation, TxCapacitance, TxCapacitances,
+};
+pub use tx::dc_offset::{
+    PhyTxDcMode, PowerDetectorRow, TransmitDcCode, TransmitDcPoints, TxDc, tx_dc,
+};
+pub use tx::dc_power_detector::{Component, PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
 pub use tx::gain::GainAdjustment;
 pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
 pub use tx::power_detector::ReferenceCodes;
 pub use tx::sar::Unwatched;
 pub use {
     analog::{
-        dcode::PhyDcodeOutcome,
+        crystal_duty::{CrystalDuties, CrystalDuty},
+        dcode::{ChannelDcodes, DcodePair, Dcodes},
+        i2c::{ChargePumpByte, FilterCode, FilterCodes, RcResult},
         rfpll::TableFrequency,
         temperature::{PhyTemperatureOutcome, selected_from},
     },
