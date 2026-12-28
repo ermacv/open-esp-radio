@@ -10,7 +10,7 @@
 //! A boot has one terminal, so the number of its start ([`crate::starts`]) names it:
 //! every record it commits carries that number, and one left by an earlier start, whose
 //! registers may be the same, an earlier one.
-use crate::fault_record::{Head, Record, Whole};
+use crate::fault_record::{HartId, Head, Record, Whole};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use oer_portable_memory_placement::retained::{RetainedCell, RetainedGuard};
 
@@ -30,8 +30,8 @@ const FREE: u32 = 0;
 
 /// The election's word of `hart`'s claim: one more than its number, so that hart 0's is not
 /// [`FREE`].
-const fn claimed(hart: u32) -> u32 {
-    hart.wrapping_add(1)
+const fn claimed(hart: HartId) -> u32 {
+    hart.get().wrapping_add(1)
 }
 
 pub(crate) struct Election {
@@ -57,7 +57,7 @@ impl Election {
             .is_ok()
     }
     /// Claim this boot's terminal, which is start `start`'s, for a path of `hart`.
-    pub fn claim(&self, hart: u32, start: Option<Start>) -> Result<Claim<'_>, Taken> {
+    pub fn claim(&self, hart: HartId, start: Option<Start>) -> Result<Claim<'_>, Taken> {
         self.holder
             .compare_exchange(FREE, claimed(hart), Ordering::SeqCst, Ordering::SeqCst)
             .map_err(|holder| {
@@ -175,10 +175,7 @@ crate::placed_static! {
 }
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn claim() -> Result<Claim<'static>, Taken> {
-    ELECTION.claim(
-        oer_portable_machine_riscv::hart_id() as u32,
-        crate::starts::this(),
-    )
+    ELECTION.claim(HartId::running(), crate::starts::this())
 }
 
 #[cfg(target_arch = "riscv32")]
@@ -199,8 +196,7 @@ mod tests {
     }
     #[test]
     fn only_the_other_hart_s_claim_is_waited_for() {
-        for hart in [0, 1] {
-            let other = 1 - hart;
+        for [hart, other] in [[0, 1], [1, 0]].map(|harts| harts.map(HartId::new)) {
             let boot = Election::new();
             {
                 let _first = boot.claim(hart, None).unwrap();
@@ -224,12 +220,12 @@ mod tests {
             class: Class::RustPanic,
             domain: Domain::Panic,
             reason: 1,
-            hart: 0,
+            hart: HartId::new(0),
             context: 0,
             start: 0,
         };
         let boot = Election::new();
-        let claim = boot.claim(0, Start::new(41)).unwrap();
+        let claim = boot.claim(HartId::new(0), Start::new(41)).unwrap();
         for cell in [&FIRST, &SECOND] {
             let mut recorded = claim.record(cell, head, &[1]);
             assert!(

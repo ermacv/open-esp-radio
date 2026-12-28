@@ -2,6 +2,7 @@
 //! transfers of control.
 
 use crate::memory::Fault;
+use crate::runs::Misaligned;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
 use oer_analysis_riscv_decode::{FReg, Reg, Register};
 use oer_portable_values_address_space::{Address, Image};
@@ -88,6 +89,20 @@ impl Default for Registers {
 }
 
 impl Machine {
+    /// Whether this machine reaches a value of `width` at `address`: a misaligned one only in its
+    /// own memory, and only as a hart that does so.
+    fn reachable(
+        &self,
+        address: Address<Image>,
+        width: Width,
+        attempt: Attempt,
+    ) -> Result<(), Stop> {
+        match self.runs.misaligned() {
+            Misaligned::Runs if self.memory.holds(address) => Ok(()),
+            Misaligned::Runs | Misaligned::Stops => aligned(address, width, attempt),
+        }
+    }
+
     pub(crate) fn load(
         &mut self,
         address: Address<Image>,
@@ -95,7 +110,7 @@ impl Machine {
         dest: Register,
         bus: &mut impl Bus,
     ) -> Result<u32, Stop> {
-        aligned(address, width, Attempt::Load)?;
+        self.reachable(address, width, Attempt::Load)?;
         match self.memory.load(address, width) {
             Some(Ok(value)) => Ok(value),
             Some(Err(Fault::Unwritten(address))) => Err(Stop::UnwrittenStack { address }),
@@ -125,7 +140,7 @@ impl Machine {
         value: u32,
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
-        aligned(address, width, Attempt::Store)?;
+        self.reachable(address, width, Attempt::Store)?;
         self.arrivals.clear();
         let value = value & crate::mask(width);
         match self.memory.store(address, width, value) {

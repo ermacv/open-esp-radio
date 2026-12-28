@@ -12,13 +12,14 @@ use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{Progress, SaeCredential};
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::{
-    SaeAccepted, SaeLent, SaePolicy, SaeReceived, SaeReply, SaeResponder, SaeRoom,
+    SaeAccepted, SaeFrame, SaeLent, SaePolicy, SaeReceived, SaeReply, SaeResponder, SaeRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::SaeCommitting;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::{SaeTokenDerivation, SaeTokenProgress};
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
-use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeCommitValues};
+use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeOfferedCommit};
 use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 /// A curve engine in software that counts what it was asked, and stops at the
@@ -105,7 +106,7 @@ impl Eager {
             .unwrap()
             .len();
         let claim = committed
-            .offered(SaeCommitValues::parse(body, pwe).unwrap())
+            .offered(SaeOfferedCommit::parse(body, pwe).unwrap())
             .unwrap();
         let mut keying = committed.keying(claim);
         let keys = loop {
@@ -154,10 +155,13 @@ impl AccessPoint {
         assert!(matches!(
             self.responder.receive(
                 Instant::EPOCH,
-                self.station,
-                AuthenticationTransaction::SAE_COMMIT,
-                status,
-                body,
+                SaeFrame {
+                    peer: self.station,
+                    heard: SequenceControl::from_bytes([0; 2]),
+                    transaction: AuthenticationTransaction::SAE_COMMIT,
+                    status,
+                    body,
+                },
                 &self.tokens,
             ),
             SaeReceived::Taken
@@ -184,10 +188,13 @@ impl AccessPoint {
     pub fn confirm(&mut self, body: &[u8]) -> (SaeAccepted, Vec<u8>) {
         let SaeReceived::Proven(proven) = self.responder.receive(
             Instant::EPOCH,
-            self.station,
-            AuthenticationTransaction::SAE_CONFIRM,
-            StatusCode::SUCCESS,
-            body,
+            SaeFrame {
+                peer: self.station,
+                heard: SequenceControl::from_bytes([0; 2]),
+                transaction: AuthenticationTransaction::SAE_CONFIRM,
+                status: StatusCode::SUCCESS,
+                body,
+            },
             &self.tokens,
         ) else {
             panic!("the station's Confirm verifies");

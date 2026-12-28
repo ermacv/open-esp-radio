@@ -3,6 +3,7 @@
 
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -10,15 +11,16 @@ use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::{RsnApHandshake, RsnApSuite},
     frames::OwnedAssociationSecurityIes,
     nonce::FreshNonce,
-    pmksa::PmksaCache,
+    pmksa::{Pmksa, PmksaCache},
     sae::anti_clogging::SaeTokenKey,
-    sae::responder::SaeResponder,
+    sae::responder::{SaeProven, SaeResponder},
 };
 use oer_protocols_ieee80211_wire::ap::{ApAssociationRefusal, ApAssociationSecurityObservation};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-use crate::client::{Authenticated, Client, Place, Proof, Ready, Start};
+use super::client_of;
+use crate::client::{Answer, Authenticated, Client, Peer, Place, Proof, Ready, Start};
 use crate::profile::ApClientLimit;
 use crate::security_policy::{NotOffered, admit_open, admit_psk, admit_sae};
 
@@ -72,6 +74,44 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
         })
         .min_by_key(|(order, _)| *order)
         .map(|(_, index)| index)
+}
+
+/// The station of `proven` knows the password: it has a client's place and may associate until `until`, and its
+/// PMK is kept. Without a place its exchange ends.
+pub(super) fn admit_proven<const CLIENTS: usize>(
+    proven: SaeProven<'_>,
+    until: Instant,
+    places: &mut [Occupied<'_, Place>; CLIENTS],
+    pmksa: &mut PmksaCache<IndividualAddress, SaePwe>,
+    limit: ApClientLimit<CLIENTS>,
+    ready: impl Fn(Index<CLIENTS>) -> Ready,
+) {
+    let peer = Peer {
+        address: proven.peer(),
+        heard: proven.heard(),
+    };
+    match client_of(places, peer.address.get()) {
+        Some(client) => client.slot(places).proven(until),
+        None => {
+            let Some(client) = place_for_newcomer(places, limit, Proof::Sae, ready) else {
+                proven.no_place();
+                return;
+            };
+            client.slot(places).client = Client::Authenticated(Authenticated {
+                peer,
+                proof: Proof::Sae,
+                response: Answer::Given,
+                until,
+            });
+        }
+    }
+    let accepted = proven.admitted();
+    pmksa.insert(Pmksa::new(
+        accepted.peer,
+        accepted.method,
+        accepted.pmk,
+        accepted.pmkid,
+    ));
 }
 
 /// What an admitted association starts with.

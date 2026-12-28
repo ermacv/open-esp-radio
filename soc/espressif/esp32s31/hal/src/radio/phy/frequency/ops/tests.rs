@@ -117,7 +117,7 @@ fn the_nrx_frequency_keeps_the_high_fields_it_read_and_stores_the_quotient() {
         );
         assert_eq!(written.bits_29_31_opaque(), read.bits_29_31_opaque());
         assert_eq!(
-            written.bits_0_23_opaque().get(),
+            written.frequency_reciprocal().get(),
             nrx_frequency_quotient(shift, 2412) & 0x00ff_ffff
         );
     }
@@ -141,7 +141,7 @@ fn the_nrx_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second
     configure_nrx_frequency_between_samples(&mut registers, 2412, |registers| {
         between_samples += 1;
         registers.wifi_bb.modify_nrx_frequency_control(|w| {
-            w.set_bits_0_23_opaque(oer_portable_values_bounded::bits::U32::constant::<0>())
+            w.set_frequency_reciprocal(oer_portable_values_bounded::bits::U32::constant::<0>())
                 .set_frequency_numerator_shift(second_low)
                 .set_bits_29_31_opaque(second_high);
         });
@@ -151,7 +151,7 @@ fn the_nrx_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second
     assert_eq!(written.frequency_numerator_shift(), second_low);
     assert_eq!(written.bits_29_31_opaque(), second_high);
     assert_eq!(
-        written.bits_0_23_opaque().get(),
+        written.frequency_reciprocal().get(),
         nrx_frequency_quotient(first_shift, 2412) & 0x00ff_ffff
     );
 }
@@ -276,13 +276,13 @@ mod operations {
                         w.set_primary_20_channel_offset(offset);
                     });
                     frequency.wifi_bb.modify_channel_cbw_control_0(|w| {
-                        w.set_bits_0_1_opaque(control_0);
+                        w.set_primary_position(control_0);
                     });
                     frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
-                        w.set_bits_2_4_opaque(high);
+                        w.set_width_mode(high);
                     });
                     frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
-                        w.set_bits_0_1_opaque(low);
+                        w.set_channel_width(low);
                     });
                 },
             );

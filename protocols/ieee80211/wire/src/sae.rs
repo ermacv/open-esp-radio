@@ -129,13 +129,22 @@ pub struct SaeCommitValues {
     pub element: [u8; SAE_ELEMENT_LEN],
 }
 
-impl SaeCommitValues {
+/// An access point's Commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SaeOfferedCommit<'a> {
+    pub values: SaeCommitValues,
+    /// The groups that it names as rejected, the octets of its Rejected Groups element in their order; empty
+    /// without one.
+    pub rejected_groups: &'a [u8],
+}
+
+impl<'a> SaeOfferedCommit<'a> {
     /// Parse an access point's group-19 commit body. Hunting and pecking
-    /// admits nothing after the element. H2E admits a Rejected Groups
-    /// element that does not reject group 19, as the vendor's
+    /// admits nothing after the element. H2E admits one Rejected Groups
+    /// element that does not reject group 19 (IEEE Std 802.11-2024, 12.4.5.4), as the vendor's
     /// `wpa3_check_sae_rejected_groups` does; a Password Identifier, which
     /// this station never sends, is refused.
-    pub fn parse(body: &[u8], pwe: SaePwe) -> Result<Self, SaeBodyError> {
+    pub fn parse(body: &'a [u8], pwe: SaePwe) -> Result<Self, SaeBodyError> {
         let h2e = pwe == SaePwe::HashToElement;
         let mut reader = Reader::new(body);
         let group = reader.read().map_err(|_| SaeBodyError::Malformed)?;
@@ -143,24 +152,29 @@ impl SaeCommitValues {
         if group != SaeGroup::P256 {
             return Err(SaeBodyError::UnsupportedGroup(group));
         }
-        let values = Self::read(&mut reader).ok_or(SaeBodyError::Malformed)?;
-        let mut rest = reader.remaining();
-        while !rest.is_empty() {
-            if !h2e {
-                return Err(SaeBodyError::Malformed);
-            }
-            let (extension, value, tail) =
-                extension_element_at(rest).ok_or(SaeBodyError::Malformed)?;
-            match extension {
-                ElementIdExtension::REJECTED_GROUPS
-                    if value.len().is_multiple_of(2) && !contains_offered_group(value) => {}
-                _ => return Err(SaeBodyError::Malformed),
-            }
-            rest = tail;
+        let values = SaeCommitValues::read(&mut reader).ok_or(SaeBodyError::Malformed)?;
+        let rest = reader.remaining();
+        if rest.is_empty() {
+            return Ok(Self {
+                values,
+                rejected_groups: &[],
+            });
         }
-        Ok(values)
+        match extension_element_at(rest) {
+            Some((ElementIdExtension::REJECTED_GROUPS, groups, []))
+                if h2e && groups.len().is_multiple_of(2) && !contains_offered_group(groups) =>
+            {
+                Ok(Self {
+                    values,
+                    rejected_groups: groups,
+                })
+            }
+            _ => Err(SaeBodyError::Malformed),
+        }
     }
+}
 
+impl SaeCommitValues {
     /// The Scalar and Element fields at `reader`.
     fn read(reader: &mut Reader<'_>) -> Option<Self> {
         let scalar = reader.read::<SAE_PRIME_LEN>().ok()?;
@@ -340,17 +354,20 @@ mod tests {
         assert_eq!(&body[2..34], &VALUES.scalar);
         assert_eq!(&body[34..], &VALUES.element);
         assert_eq!(
-            SaeCommitValues::parse(&body, SaePwe::HuntingAndPecking),
-            Ok(VALUES)
+            SaeOfferedCommit::parse(&body, SaePwe::HuntingAndPecking),
+            Ok(SaeOfferedCommit {
+                values: VALUES,
+                rejected_groups: &[],
+            })
         );
         body[0] = 20;
         assert_eq!(
-            SaeCommitValues::parse(&body, SaePwe::HuntingAndPecking),
+            SaeOfferedCommit::parse(&body, SaePwe::HuntingAndPecking),
             Err(SaeBodyError::UnsupportedGroup(SaeGroup::new(20)))
         );
         body[0] = 19;
         assert_eq!(
-            SaeCommitValues::parse(&body[..10], SaePwe::HuntingAndPecking),
+            SaeOfferedCommit::parse(&body[..10], SaePwe::HuntingAndPecking),
             Err(SaeBodyError::Malformed)
         );
         assert_eq!(
@@ -406,16 +423,25 @@ mod tests {
             .unwrap();
         body[SAE_COMMIT_LEN..].copy_from_slice(&[255, 3, 92, 20, 0]);
         assert_eq!(
-            SaeCommitValues::parse(&body, SaePwe::HashToElement),
-            Ok(VALUES)
+            SaeOfferedCommit::parse(&body, SaePwe::HashToElement),
+            Ok(SaeOfferedCommit {
+                values: VALUES,
+                rejected_groups: &[20, 0],
+            })
         );
         assert_eq!(
-            SaeCommitValues::parse(&body, SaePwe::HuntingAndPecking),
+            SaeOfferedCommit::parse(&body, SaePwe::HuntingAndPecking),
+            Err(SaeBodyError::Malformed)
+        );
+        // One such element, and nothing behind it.
+        let twice = [&body[..], &[255, 3, 92, 21, 0]].concat();
+        assert_eq!(
+            SaeOfferedCommit::parse(&twice, SaePwe::HashToElement),
             Err(SaeBodyError::Malformed)
         );
         body[SAE_COMMIT_LEN + 3] = 19;
         assert_eq!(
-            SaeCommitValues::parse(&body, SaePwe::HashToElement),
+            SaeOfferedCommit::parse(&body, SaePwe::HashToElement),
             Err(SaeBodyError::Malformed)
         );
     }
@@ -454,7 +480,7 @@ mod tests {
         for length in 0..=bytes.len() {
             for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
                 let body = &bytes[..length];
-                let _ = SaeCommitValues::parse(body, pwe);
+                let _ = SaeOfferedCommit::parse(body, pwe);
                 let _ = anti_clogging_token(body, pwe);
                 let _ = SaeConfirm::parse(body);
             }

@@ -81,7 +81,7 @@ fn the_watchdog_writes_its_period_then_its_reset_enable() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.wifi_bb.modify_baseband_watchdog_control(|w| {
-                w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque();
+                w.set_search_limit(0xaa).set_search_check_enable();
             });
             bb.wifi_bb.modify_baseband_watchdog_enable(|w| {
                 w.set_watchdog_reset_enable(WatchdogResetEnable::Enabled);
@@ -99,10 +99,10 @@ fn the_automatic_noise_floor_sets_its_four_bits_in_order() {
         |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.wifi_bb.modify_noise_floor_control(|w| {
-                w.set_bit_23_opaque();
+                w.set_measure_enable();
             });
             bb.wifi_bb.modify_noise_floor_control(|w| {
-                w.set_bit_28_opaque();
+                w.set_measure_repeat();
             });
             bb.wifi_bb.modify_noise_floor_enable_0(|w| {
                 w.set_bit_0_opaque();
@@ -220,7 +220,7 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
             ops::initialize_baseband_prefix(&mut blocks.phy_baseband_config_oracle);
             let frequency = &mut blocks.phy_frequency_channel_oracle;
             frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-                w.set_bits_0_23_opaque(U32::constant::<0x433af>());
+                w.set_frequency_reciprocal(U32::constant::<0x433af>());
             });
             frequency.wifi_bb.modify_nrx_frequency_control(|w| {
                 w.set_frequency_numerator_shift(U32::constant::<0x17>());

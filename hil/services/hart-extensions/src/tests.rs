@@ -51,6 +51,30 @@ fn a_record_comes_back_as_it_was_sent() {
 }
 
 #[test]
-fn the_service_has_two_endpoints_and_one_answer_each() {
-    assert_eq!(Request::KEYS.len(), 4);
+fn the_service_has_four_endpoints_and_one_answer_each() {
+    assert_eq!(Request::KEYS.len(), 8);
+}
+
+#[test]
+fn a_buffer_has_its_sides_and_its_octets_differ() {
+    for (start, boundary, expected) in [
+        (0x2f00_0104, LINE, 0x2f00_01c0),
+        (0x5002_0000, PAGE, 0x5003_0000),
+        (0x5001_ff80, PAGE, 0x5002_0000),
+        (0x5001_ff84, PAGE, 0x5003_0000),
+    ] {
+        assert_eq!(middle(start, boundary), expected, "{start:#x}");
+    }
+    let at = 0x5003_0000;
+    for (address, ours) in [
+        (at - SIDE + 3, false),
+        (at - SIDE + 4, true),
+        (at, true),
+        (at + SIDE - 8, true),
+        (at + SIDE - 7, false),
+    ] {
+        assert_eq!(is_around(at, address), ours, "{address:#x}");
+    }
+    let octets: std::collections::BTreeSet<_> = (at..at + 256).map(pattern).collect();
+    assert_eq!(octets.len(), 256);
 }

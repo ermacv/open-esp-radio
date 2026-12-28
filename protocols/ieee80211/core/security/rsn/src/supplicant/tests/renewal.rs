@@ -78,7 +78,7 @@ fn begin(
 fn renew(
     connected: &mut RsnConnectedSupplicant,
     frame: Packet,
-) -> Result<Option<RsnPairwiseRenewal>, RsnConnectedSupplicantError<Infallible>> {
+) -> Result<Option<RsnPairwiseKeys>, RsnConnectedSupplicantError<Infallible>> {
     connected
         .on_message3(frame.key_frame(), &mut SoftwareAes128)
         .map(|message3| match message3 {
@@ -155,9 +155,7 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
     };
     assert!(matches!(
         group_message1(&mut connected, group(&old, 5)),
-        Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::InvalidMic
-        ))
+        Err(RsnConnectedSupplicantError::InvalidMic)
     ));
     assert!(group_message1(&mut connected, group(&new, 5)).is_ok());
 }
@@ -172,14 +170,11 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
     let again = resign_eapol_key_variant(&completed, &old, Mic::Resigned, |bytes| {
         bytes[9..17].copy_from_slice(&4_u64.to_be_bytes());
     });
-    let Ok(RsnConnectedMessage3::Again(frame)) =
+    let Ok(RsnConnectedMessage3::Again(request)) =
         connected.on_message3(again.key_frame(), &mut SoftwareAes128)
     else {
         panic!("the completed Message 3 is still the one completed");
     };
-    let request = connected
-        .prepare_group_key_install(frame.kept().unwrap(), &mut SoftwareAes128)
-        .unwrap();
     let message4 = written(&connected.answer(request.response()));
     let key = message4.key_frame().unwrap();
     assert!(key.check_mic(&old, &mut SoftwareAes128).is_ok());

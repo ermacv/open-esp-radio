@@ -8,6 +8,7 @@ publish = false
 description = "Stage-two entry, relocation, traps, per-hart interrupt stacks, panic record and fatal paths of the Espressif staged boot"
 
 [dependencies]
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }

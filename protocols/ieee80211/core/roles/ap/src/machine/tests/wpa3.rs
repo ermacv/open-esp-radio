@@ -4,6 +4,7 @@
 use super::table::check_on;
 use super::*;
 use FrameEnd::{Delivered, NotAcknowledged};
+use oer_protocols_ieee80211_core_security_rsn::bip::BipPacketNumber;
 use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
@@ -326,7 +327,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         )
         .unwrap();
         let igtk = group.igtk.unwrap();
-        assert_eq!(igtk.packet_number(), [0; 6]);
+        assert_eq!(igtk.packet_number(), BipPacketNumber::ZERO);
         keys.push(*group.gtk.key().as_bytes());
         keys.push(*igtk.key().as_bytes());
         bench.ap.finish();
@@ -939,6 +940,56 @@ fn our_commit_goes_after_the_last_operation() {
     bench.sae_ended();
     assert_eq!(bench.steps(), "sae: confirm 0");
     assert_eq!(bench.state(0), "authenticated");
+}
+
+/// A station begins anew behind our Commit and answers its first copy while the keys with its new one are computed. Its
+/// Confirm accepts it as they are there: our Confirm goes, it has its place and may associate. A Confirm of anybody's
+/// in the place of its own leaves the exchange as if none had come.
+#[test]
+fn a_confirm_before_the_keys_accepts_a_station_that_began_anew() {
+    for forged in [false, true] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let mut client = Client::wpa3(1);
+        let (_, first) = client.commit();
+        assert_eq!(bench.hear(&first), "sae: commit 126");
+        let ours = bench.frame.clone();
+        bench.sae_ended();
+        bench.curve = CurveEngine::Holds(Vec::new());
+        let (commit, second) = client.commit();
+        assert_eq!(bench.hear(&second), "compute");
+        let keys = client.keys(commit, &ours);
+        let confirm = client.sae(2, 0, &keys.own_confirm(1));
+        let word = if forged {
+            client.sae(2, 0, &[0; 34])
+        } else {
+            confirm.clone()
+        };
+        assert_eq!(bench.hear(&confirm), "");
+        assert_eq!(bench.hear(&word), "");
+        let mut did = "compute".to_string();
+        while did == "compute" {
+            let CurveEngine::Holds(held) = &mut bench.curve else {
+                panic!("the engine holds");
+            };
+            let completion = held.pop().unwrap();
+            bench.ap.computed(completion, at(1), &mut bench.random);
+            did = bench.steps();
+        }
+        if forged {
+            assert_eq!(did, "sae: commit 126", "as if none had come");
+            assert_eq!(bench.state(0), "free");
+            assert_eq!(bench.ap.sae_counts().wrong_confirms, 1);
+            bench.sae_ended();
+            assert_eq!(bench.hear(&confirm), "sae: confirm 0", "its own comes last");
+        } else {
+            assert_eq!(did, "sae: confirm 0");
+        }
+        assert_eq!(keys.verify_peer_confirm(&bench.frame[30..]), Ok(1));
+        assert_eq!(bench.state(0), "authenticated");
+        let shared = bench.ap.pmksa.of(client.individual()).unwrap();
+        assert_eq!(shared.pmkid(), keys.pmkid());
+    }
 }
 
 /// No secret of a client outlives the run, by either end of it.

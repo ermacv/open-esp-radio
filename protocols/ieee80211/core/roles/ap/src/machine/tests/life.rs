@@ -256,7 +256,10 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
     for (message, number) in [(first, 5), (again, 9)] {
         let key = EapolKeyFrame::parse(&message).unwrap();
         assert!(key.check_mic(&client.ptk(), &mut SoftwareAes128).is_ok());
-        assert_eq!(key.key_receive_sequence(), &[number, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            key.key_receive_sequence(),
+            Ok(CcmpPacketNumber::new(number).unwrap())
+        );
         let mut wrapped = key.key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(
             &mut SoftwareAes128,
@@ -700,7 +703,10 @@ fn a_message3_whose_block_was_taken_asks_for_the_number_again() {
     assert_eq!(bench.words_end(), "0: m3 #2 behind its key");
     let frame = message(&bench.frame);
     let key = EapolKeyFrame::parse(&frame).unwrap();
-    assert_eq!(key.key_receive_sequence()[0], 3);
+    assert_eq!(
+        key.key_receive_sequence(),
+        Ok(CcmpPacketNumber::new(3).unwrap())
+    );
 }
 
 /// A block too short for a frame makes none, and each ends as one that did not go: nothing waits

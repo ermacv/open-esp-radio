@@ -20,7 +20,7 @@ execute its typed transmit and key-install requests.
 | `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), over the octets they lie in; an AES-CMAC MIC runs on the caller's engine |
 | `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and the security elements that are kept, checked as they are copied; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
 | `state` | The transition errors of both four-way handshakes |
-| `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
+| `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests, response deadlines |
 | `authenticator` | The access point's four-way handshake with one client: PTK derivation from the PMK lent to the step, Message 2 and 4 MIC verification, the binding of the station's security IEs, and Message 1 and 3 built over the caller's engine with the key data the access point supplies |
 | `pmksa` | The PMKSA cache of both roles: per peer and, for a station, per SSID |
 | `sa_query` | The SA Query procedure of both roles, its numbers its owner's: a station asks its access point after an open disconnect, an access point its client after an association request |
@@ -137,8 +137,15 @@ management frames (12.7.6.4), the access point in Message 2. What has to be ther
 before where it is missing, doubled or another.
 
 The station's four-way handshake is one machine, `RsnStaHandshake`, a sum by
-phase: no Message 1 yet; keyed by a Message 1's PTK, awaiting Message 3 or
-installing its keys. `RsnStaHandshake::on_eapol` derives the PTK
+phase:
+
+| Phase | Holds | Takes |
+|---|---|---|
+| no Message 1 yet | the association and the SNonce | a Message 1 |
+| Message 3 is awaited | and the PTK of the last Message 1, and whether its Message 2 is owed or said | another Message 1, a Message 3 |
+| over | no key | nothing |
+
+`RsnStaHandshake::on_eapol` derives the PTK
 in the step that takes Message 1, and verifies, unwraps and parses a
 Message 3 in the step that takes it, over the engine it is lent. Nobody signs a
 Message 1, so it sets no floor for a counter and keeps out no Message 3: each is
@@ -146,36 +153,32 @@ answered, and a Message 3 is verified under the key of its own ANonce, also when
 another Message 1 came last (a departure from IEEE Std 802.11-2024, 12.7.6.4, whose
 reason stands at `RsnStaHandshake::on_eapol`). A refusal
 changes nothing, and key data that does not fit, unwrap or parse ends the
-handshake (`RsnStaEapol::End`). The install request's group half,
-`RsnStaGroupInstall`, has no pairwise field; once installed it leaves
-`RsnStaInstalled`, a proof without a key, which `RsnStaHandshake::complete`
-takes to become the `RsnConnectedSupplicant`, which owes Message 4. The KCK and the KEK never leave the
-machine.
+handshake (`RsnStaEapol::End`).
+
+**A Message 3 that verifies gives the connected station at once** (`RsnStaConnected`): the
+`RsnConnectedSupplicant`, the keys to install and the Message 4 that is owed. Whoever installs them has no completion to
+give back, so none can be wrong. The handshake is over by it and keeps no key: its SNonce would verify the recorded Message 3
+again, and the same pairwise key would be installed with its packet numbers at zero.
 
 **A message is made where it goes from.** What is owed is said by its kind and its counter
-(`RsnStaAnswer`, `RsnStaHandshake::message2`), and `RsnSigned::write` writes its octets into the front
+(`RsnStaAnswer`, `RsnStaHandshake::owed`), and `RsnSigned::write` writes its octets into the front
 of the place that it is lent and signs them there, under the key that lies in the machine. An
 authenticator's message is written so too (`Message1::write`, `Message3::write`). So no message lies
 in an array of its own; the tests' peers make theirs in `RsnTxFrame`, behind the `test-support`
 feature.
 
- While the keys are installed, a repeat of the verified Message 3
-changes nothing; repeats after completion are the connected supplicant's.
+What comes again behind it is the connected supplicant's.
 `RsnConnectedSupplicant::on_message3` authenticates one that comes again under a
-larger counter with the retained PTK and gives it back as verified, where it lies (`RsnGroupKeyMessage`); what of it
-waits for its turn is an `RsnGroupKeyFrame`. Its GTK/IGTK
-preparation cannot install PTK. A key message under a counter that was used is
+larger counter with the retained PTK and gives its group keys and no pairwise one (`RsnGroupKeyInstallRequest`), and
+`on_group_message1` those of a Group Message 1, each with the answer that is owed. Both unwrap the key data in the step that
+verifies the MIC, over the lent engine, so nobody keeps a frame. A key message under a counter that was used is
 dropped before its MIC is computed, an exact repeat too (IEEE Std 802.11-2024,
 12.7.2, field d)): an authenticator that did not hear the answer counts on, and a
-recorded frame draws none. A renewal of the pairwise key has one nonce of the
+recorded frame draws none. **A counter is used as the MIC under it verifies**, whatever the key data is: one that brings no
+key draws no answer, and does not come again under its counter. A renewal of the pairwise key has one nonce of the
 station's from its first Message 1 to its Message 3 (12.7.6.2), so the answer to
-a Message 1 that was repeated is good whichever the authenticator takes. An `RsnGroupKeyFrame` holds what of its authenticated
-message the keys are made of, their data wrapped still, and no key. It has no busy latch or wrapping ticket: validation of a
-successor can proceed while the station holds the current TX.
-`prepare_group_key_install` unwraps its key data over the lent engine and,
-like install completion, checks the committed replay frontier, so an overtaken
-frame cannot roll it back. The station owns the bounded deferred-frame policy
-and TX ordering.
+a Message 1 that was repeated is good whichever the authenticator takes. The station owns the policy of which keys
+wait and the order of the answers.
 
 
 `BipReceiver` retains the last accepted `BipPacketNumber`, a distinct 48-bit
@@ -204,6 +207,14 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 (`OwnedAssociationSecurityIes`), and a validated element is its parse (`ValidatedRsnElement`). Whose packet it is the role
 decides, which finds the handshake by its sender.
 
+**The groups that a peer names as rejected are the keyseed's salt** in both roles, in the order received (IEEE Std
+802.11-2024, 12.4.5.4). The station names none, since it offers one group.
+
+**A Confirm may come before our keys** from a station that begins anew within one exchange: our Commit serves its other
+Commit again, and it may answer a first copy that was still on its way. The responder keeps the last one that came and
+reads it as the keys are there (`SaeResponder::read_early`). One that does not verify says nothing to anybody. A Confirm
+of a station that has no Commit of ours is dropped.
+
 SAE has no arithmetic of the curve here: `sae/numbers.rs` hashes, and the
 points are operations of a curve engine, which takes the same steps for every
 value. A secret decides no branch: the point a round of hunting and pecking
@@ -217,7 +228,7 @@ regressions.
 An access point renews the pairwise key by a second handshake inside the
 association. `RsnConnectedSupplicant::on_message1` takes its Message 1 and
 owes Message 2, whose Secure bit is Message 1's; the keys in use stay. Its
-Message 3, verified under the new PTK, gives an `RsnPairwiseRenewal`: the new
+Message 3, verified under the new PTK, gives `RsnPairwiseKeys`: the new
 pairwise key, the group keys and Message 4, which the caller sends under the old
 key before it installs them (IEEE Std 802.11-2024, 12.7.6.4, e) to g)). From that
 Message 3 on the supplicant authenticates and unwraps under the new PTK alone.
@@ -242,15 +253,3 @@ the step completes: a later Message 4 neither authorizes nor installs a key
 again. Message 3 carries as its Key RSC the packet number the caller names,
 the last one the installed GTK has handed out. An SAE association's Message 1
 names its PMK by the PMKID KDE.
-
-## Known defects
-
-- **The station ignores the groups an access point names as rejected**
-  (`sae/station.rs::SaeCommitted::offered`): its keyseed's salt is zeros. The
-  station offers one group, so an access point has none to name.
-- **An access point loses the Confirm of a station that begins anew within one
-  exchange** (`sae/responder.rs::SaeResponder::receive_confirm`). Our Commit
-  serves the station's other Commit again, so a first copy of ours that is
-  still on its way lets the station answer while the keys of the new pair are
-  computed. That Confirm is dropped, the station repeats nothing, and its
-  attempt ends by its own timeout.

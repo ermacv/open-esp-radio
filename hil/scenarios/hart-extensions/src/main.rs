@@ -8,6 +8,8 @@
 //! order the vendor's flag warns of.
 #![forbid(unsafe_code)]
 
+mod misaligned;
+
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
@@ -47,6 +49,8 @@ macro_rules! cases {
             $(Case { name: $name, run: $function },)*
             Case { name: "registers-hart-0", run: |cx| registers(cx, Which::Hart0) },
             Case { name: "registers-hart-1", run: |cx| registers(cx, Which::Hart1) },
+            Case { name: "misaligned-hart-0", run: |cx| misaligned::run(cx, Which::Hart0) },
+            Case { name: "misaligned-hart-1", run: |cx| misaligned::run(cx, Which::Hart1) },
         ];
     };
 }

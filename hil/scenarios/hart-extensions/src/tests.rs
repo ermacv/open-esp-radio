@@ -186,8 +186,8 @@ fn every_case_has_its_own_name_and_every_instruction_its_case() {
             assert_ne!(case.name, other.name);
         }
     }
-    // The two beside them read the registers, one a hart.
-    assert_eq!(CASES.len(), ALL.len() + 2);
+    // Beside them each hart reads the registers and reaches misaligned words.
+    assert_eq!(CASES.len(), ALL.len() + 4);
 }
 
 #[test]

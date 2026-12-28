@@ -3,9 +3,10 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use super::{
-    KdeDataType, RSN_GTK_LEN, RSN_IGTK_LEN, RSN_IPN_LEN, RSN_PLAIN_KEY_DATA_CAPACITY,
-    RsnFrameError, Zeroize, ZeroizeOnDrop,
+    KdeDataType, RSN_GTK_LEN, RSN_IGTK_LEN, RSN_PLAIN_KEY_DATA_CAPACITY, RsnFrameError, Zeroize,
+    ZeroizeOnDrop,
 };
+use crate::bip::BipPacketNumber;
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -103,14 +104,15 @@ pub struct RsnIgtk {
     /// Public: only the key material needs erasure.
     #[zeroize(skip)]
     key_id: IgtkKeyId,
-    packet_number: [u8; RSN_IPN_LEN],
+    #[zeroize(skip)]
+    packet_number: BipPacketNumber,
     key: Igtk,
 }
 
 impl RsnIgtk {
     pub const fn new(
         key_id: IgtkKeyId,
-        packet_number: [u8; RSN_IPN_LEN],
+        packet_number: BipPacketNumber,
         key: &[u8; RSN_IGTK_LEN],
     ) -> Self {
         Self {
@@ -129,15 +131,14 @@ impl RsnIgtk {
     pub fn draw<R: RandomSource>(key_id: IgtkKeyId, random: &mut R) -> Result<Self, RandomRefused> {
         let mut octets = Zeroizing::new([0; RSN_IGTK_LEN]);
         random.fill(octets.as_mut_slice())?;
-        Ok(Self::new(key_id, [0; RSN_IPN_LEN], &octets))
+        Ok(Self::new(key_id, BipPacketNumber::ZERO, &octets))
     }
 
     pub const fn key_id(&self) -> IgtkKeyId {
         self.key_id
     }
 
-    /// The IPN, as its little-endian six bytes.
-    pub const fn packet_number(&self) -> [u8; RSN_IPN_LEN] {
+    pub const fn packet_number(&self) -> BipPacketNumber {
         self.packet_number
     }
 
@@ -186,7 +187,7 @@ impl<const N: usize> RsnPlainKeyData<N> {
             data.push(
                 &IgtkKde {
                     key_id: igtk.key_id().field(),
-                    packet_number: igtk.packet_number(),
+                    packet_number: igtk.packet_number().to_bytes(),
                     key: igtk.key().as_bytes(),
                 }
                 .encode(),
@@ -327,7 +328,11 @@ fn parse_key_data(
                         }
                         let key_id =
                             IgtkKeyId::from_field(key_id).ok_or(RsnFrameError::InvalidKeyId)?;
-                        igtk = Some(RsnIgtk::new(key_id, packet_number, key));
+                        igtk = Some(RsnIgtk::new(
+                            key_id,
+                            BipPacketNumber::from_bytes(packet_number),
+                            key,
+                        ));
                     }
                     _ => {}
                 }

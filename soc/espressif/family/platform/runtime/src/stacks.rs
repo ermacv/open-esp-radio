@@ -54,6 +54,8 @@ mod guard;
 mod tcontrol;
 #[cfg(all(target_arch = "riscv32", stack_paint))]
 pub use depth::{Depth, HartDepths};
+mod stretch;
+pub use stretch::Stretch;
 
 #[cfg(target_arch = "riscv32")]
 use oer_portable_machine_riscv::{
@@ -103,44 +105,42 @@ const _: () = {
 #[cfg(target_arch = "riscv32")]
 use crate::layout::{_runtime_mtvt, _start_trap};
 
-/// A nonempty interrupt stack belongs to exactly one admitted hart.
+#[cfg(target_arch = "riscv32")]
+use oer_portable_values_address_space::{Address, Image, Offset};
+#[cfg(target_arch = "riscv32")]
+use oer_soc_espressif_family_contracts_platform::Hart;
+
+/// `hart`'s interrupt stack; none where the image gives it none.
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
-fn interrupt_stack(hart: usize) -> Option<core::ops::Range<usize>> {
-    crate::layout::stack_symbols()
-        .get(hart)
-        .map(|stack| stack.irq.clone())
-        .filter(|stack| !stack.is_empty())
+fn interrupt_stack(hart: Hart) -> Option<Stretch> {
+    Stretch::linked(hart.at(&crate::layout::isr_stacks()))
 }
 
-#[cfg(all(target_arch = "riscv32", isr_stack_guard))]
-#[inline(always)]
-fn interrupt_stack_guard_bytes(hart: usize) -> Option<usize> {
-    crate::layout::stack_symbols()
-        .get(hart)
-        .map(|stack| stack.guard)
-}
-
-/// Linked interrupt allocation for a checked hart, including explicit zero.
+/// The octets of `hart`'s interrupt stack; zero where the image gives it none.
 #[cfg(target_arch = "riscv32")]
-pub fn isr_stack_bytes(hart: oer_soc_espressif_family_contracts_platform::Hart) -> usize {
-    hart.at(&crate::layout::stack_symbols()).irq.len()
+pub fn isr_stack_bytes(hart: Hart) -> Offset {
+    interrupt_stack(hart).map_or(Offset::new(0), Stretch::length)
 }
 
-/// Linked PSRAM task allocation for a checked hart, including explicit zero.
+/// The two registers that a hart dispatches its traps through, as they are written.
 #[cfg(target_arch = "riscv32")]
-pub fn stack_bytes(hart: oer_soc_espressif_family_contracts_platform::Hart) -> usize {
-    hart.at(&crate::layout::stack_symbols()).task.len()
+struct Vectors {
+    /// The exception entry, in CLIC mode.
+    mtvec: usize,
+    /// The hart's table.
+    mtvt: usize,
 }
 
-/// The vector registers `hart` dispatches through: `mtvec` (the exception
-/// entry in CLIC mode) and `mtvt` (the hart's table).
 #[cfg(target_arch = "riscv32")]
-fn vectors_of(hart: usize) -> (usize, usize) {
-    let mtvec = ptr::addr_of!(_start_trap) as usize | machine::MTVEC_CLIC_MODE;
-    let mtvt = ptr::addr_of!(_runtime_mtvt) as usize
-        + hart * VECTOR_TABLE_WORDS * crate::vectors::VECTOR_TABLE_WORD_BYTES;
-    (mtvec, mtvt)
+fn vectors_of(hart: Hart) -> Vectors {
+    const TABLE: usize = VECTOR_TABLE_WORDS * crate::vectors::VECTOR_TABLE_WORD_BYTES;
+    // The harts' tables lie behind each other in the one static.
+    let tables = ptr::addr_of!(_runtime_mtvt) as usize;
+    Vectors {
+        mtvec: ptr::addr_of!(_start_trap) as usize | machine::MTVEC_CLIC_MODE,
+        mtvt: tables.wrapping_add(hart.get().wrapping_mul(TABLE)),
+    }
 }
 
 /// Install this pre-admission hart's interrupt stack and vectors. The token is
@@ -153,31 +153,30 @@ fn vectors_of(hart: usize) -> (usize, usize) {
 pub fn install_interrupt_stack<const H: u8>(
     admission: &mut crate::PreAdmission<H>,
 ) -> Result<(), crate::BootError> {
-    let hart = usize::from(admission.hart().id());
     // Safe architectural APIs can change MIE even while a token is held.
     // Mask here as well; the local token excludes an interrupt-context caller.
     oer_portable_machine_riscv::disable_interrupts();
-    let stack = interrupt_stack(hart).ok_or(crate::BootError::NoInterruptStack { hart })?;
+    let hart = Hart::new(u32::from(admission.hart().id()))
+        .map_err(|_| crate::BootError::NoInterruptStack)?;
+    let stack = interrupt_stack(hart).ok_or(crate::BootError::NoInterruptStack)?;
     // An image that declines the guard has no arming code: its stack has no
     // guard bytes and no trigger watches it.
     #[cfg(isr_stack_guard)]
-    {
-        let guard =
-            interrupt_stack_guard_bytes(hart).ok_or(crate::BootError::NoInterruptStack { hart })?;
-        guard_interrupt_stack(stack.start, guard)?;
-    }
-    let (mtvec, mtvt) = vectors_of(hart);
+    guard_interrupt_stack(hart, stack)?;
+    let Vectors { mtvec, mtvt } = vectors_of(hart);
     // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to
     // `MTVEC_ALIGNMENT_BYTES`, and `mtvt` this hart's table in SRAM, aligned
     // to `[interrupts] vector-table-alignment-bytes`; the stack's end is
     // this hart's interrupt stack top, which every entry expects in
     // `mscratch`. Interrupts stay disabled, so no trap sees the registers
     // change.
-    unsafe { oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, stack.end) };
+    unsafe {
+        oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, stack.end().get() as usize)
+    };
     Ok(())
 }
 
-/// Arm trigger 0 as a store watchpoint on `guard`, the guard below the
+/// Arm trigger 0 as a store watchpoint on the guard below `hart`'s
 /// task stack; a trigger a connected debugger owns stays its own. Compiled
 /// only in an image that places its task stacks' guards
 /// (`stack_guard`); there the linked guard is the stack policy's.
@@ -185,9 +184,10 @@ pub fn install_interrupt_stack<const H: u8>(
 /// Call with local interrupts disabled; the runtime reserves trigger 0 for
 /// this guard.
 #[cfg(all(target_arch = "riscv32", stack_guard))]
-pub(crate) fn guard_stack(guard: core::ops::Range<usize>) -> Result<(), crate::BootError> {
-    let data2 = guard::napot_guard(guard.start, guard.len())?;
-    oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2);
+pub(crate) fn guard_stack(hart: Hart) -> Result<(), crate::BootError> {
+    let guard = Stretch::linked(&hart.at(&crate::layout::stack_symbols()).task_guard);
+    let data2 = guard::napot_guard(guard)?;
+    oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2 as usize);
     Ok(())
 }
 
@@ -200,18 +200,22 @@ pub(crate) fn guard_stack(guard: core::ops::Range<usize>) -> Result<(), crate::B
 /// Called with local interrupts disabled; the runtime reserves trigger 2
 /// for this hart's interrupt-stack guard.
 #[cfg(all(target_arch = "riscv32", isr_stack_guard))]
-fn guard_interrupt_stack(bottom: usize, bytes: usize) -> Result<(), crate::BootError> {
-    guard::arm_interrupt_guard(bottom, bytes, |data2| {
-        oer_portable_machine_riscv::arm_store_trigger(ISR_STACK_GUARD_TRIGGER, data2);
-    })
+fn guard_interrupt_stack(hart: Hart, stack: Stretch) -> Result<(), crate::BootError> {
+    // The guard is the stack's lowest octets.
+    let end = Offset::of_usize(hart.at(&crate::layout::stack_symbols()).guard)
+        .and_then(|octets| stack.start().checked_add(octets));
+    let guard = end.and_then(|end| Stretch::new(stack.start(), end));
+    let data2 = guard::napot_guard(guard)?;
+    oer_portable_machine_riscv::arm_store_trigger(ISR_STACK_GUARD_TRIGGER, data2 as usize);
+    Ok(())
 }
 
 /// Whether `sp` lies in `hart`'s dedicated interrupt stack. Reads no memory,
 /// so a panic in any context can ask.
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
-pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
-    interrupt_stack(hart).is_some_and(|stack| (stack.start..=stack.end).contains(&sp))
+pub(crate) fn on_interrupt_stack(hart: Hart, sp: Address<Image>) -> bool {
+    interrupt_stack(hart).is_some_and(|stack| stack.holds_sp(sp))
 }
 
 /// How deep each hart's two stacks were written since the start, which painted every word of them.
@@ -220,16 +224,20 @@ pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
 /// unwritten. An entry that goes deeper meanwhile is seen by the next call.
 #[cfg(all(target_arch = "riscv32", stack_paint))]
 pub fn depths() -> [HartDepths; HARTS] {
-    crate::layout::stack_symbols().map(|stack| HartDepths {
-        task: written(stack.task),
-        interrupt: written(stack.irq),
+    let interrupt = crate::layout::isr_stacks();
+    let task = crate::layout::stack_symbols();
+    Hart::ALL.map(|hart| HartDepths {
+        task: written(hart.at(&task).task.clone()),
+        interrupt: written(hart.at(&interrupt).clone()),
     })
 }
 
-/// How deep `stack` was written, one of the ranges that the linker's symbols bound.
+/// How deep the stack between `bounds` was written; one that the image does not have was not.
 #[cfg(all(target_arch = "riscv32", stack_paint))]
-fn written(stack: core::ops::Range<usize>) -> Depth {
-    Depth::of(stack.len(), words(stack))
+fn written(bounds: core::ops::Range<usize>) -> Depth {
+    Stretch::linked(&bounds).map_or(Depth::of(Offset::new(0), core::iter::empty()), |stack| {
+        Depth::of(stack.length(), words(stack))
+    })
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
@@ -239,30 +247,27 @@ crate::placed_static! {
     static CODE: [[&[u8; 0]; 2]; 3] = crate::layout::CODE, in critical_data "code_bounds";
 }
 
-/// The first octet of each span of the image's code, and its end.
+/// Each span of the image's code.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub(crate) fn code() -> [[u32; 2]; 3] {
+pub(crate) fn code() -> [Option<Stretch>; 3] {
     CODE.each_ref()
-        .map(|ends| ends.map(|end| end.as_ptr().addr() as u32))
+        .map(|[start, end]| Stretch::linked(&(start.as_ptr().addr()..end.as_ptr().addr())))
 }
 
 /// The words of `hart`'s interrupt stack from `sp` up to its top; none where `sp` is not the
 /// address of one of them.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub(crate) fn above(hart: usize, sp: usize) -> Option<impl Iterator<Item = u32>> {
-    let stack = interrupt_stack(hart)?;
-    (stack.contains(&sp) && sp.is_multiple_of(size_of::<u32>())).then(|| words(sp..stack.end))
+pub(crate) fn above(hart: Hart, sp: Address<Image>) -> Option<impl Iterator<Item = u32>> {
+    interrupt_stack(hart)?.part_above(sp).map(words)
 }
 
 /// The words of `part`, from its start up: of a stack that the linker's symbols bound, or of its
 /// upper end from a word's address on.
 #[cfg(all(target_arch = "riscv32", any(stack_paint, chip_vectors)))]
-fn words(part: core::ops::Range<usize>) -> impl Iterator<Item = u32> {
-    (0..part.len() / size_of::<u32>()).map(move |index| {
-        let at = part
-            .start
-            .wrapping_add(index.wrapping_mul(size_of::<u32>()));
-        let word: *const u32 = ptr::with_exposed_provenance(at);
+fn words(part: Stretch) -> impl Iterator<Item = u32> {
+    (0..part.length().get() / 4).map(move |index| {
+        let at = part.start().get().wrapping_add(index.wrapping_mul(4));
+        let word: *const u32 = ptr::with_exposed_provenance(at as usize);
         #[expect(unsafe_code, reason = "a word of a stack, by the linker's bounds")]
         // SAFETY: `at` is the address of one of the whole words of a range that the linker script
         // reserved for one stack of this image, aligned to sixteen octets at both ends: mapped

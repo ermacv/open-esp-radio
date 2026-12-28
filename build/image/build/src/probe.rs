@@ -146,6 +146,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             rust_target: target,
             target_features: crate::target_features::TargetFeatures::of(
                 &profile.facts.isa,
+                profile.facts.misaligned_access,
                 target,
             )?,
             max_move_bytes: policy.max_move_bytes,

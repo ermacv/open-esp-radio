@@ -531,7 +531,7 @@ pub fn initialize_nrx_baseband<P: PhyPlacement>(frequency: &mut FrequencyRegiste
     // with this bounded initialization image.
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.wifi_bb.modify_nrx_frequency_control(|w| {
-        w.set_bits_0_23_opaque(U32::constant::<0x433af>());
+        w.set_frequency_reciprocal(U32::constant::<0x433af>());
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.wifi_bb.modify_nrx_frequency_control(|w| {
@@ -582,13 +582,13 @@ pub fn configure_channel_cbw<P: PhyPlacement>(
     } = fields;
     write_channel_tx_offset(&mut frequency.wifi_mac, width);
     frequency.wifi_bb.modify_channel_cbw_control_0(|w| {
-        w.set_bits_0_1_opaque(control_0);
+        w.set_primary_position(control_0);
     });
     frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
-        w.set_bits_2_4_opaque(control_1_high);
+        w.set_width_mode(control_1_high);
     });
     frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
-        w.set_bits_0_1_opaque(control_1_low);
+        w.set_channel_width(control_1_low);
     });
 }
 

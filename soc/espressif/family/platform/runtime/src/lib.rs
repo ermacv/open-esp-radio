@@ -10,10 +10,6 @@
         reason = "the host builds the chip-independent parts for their tests"
     )
 )]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the CPU exception path as one module"
-)]
 //! Stage-two entry, relocation, traps and interrupt-stack ownership of the
 //! Espressif staged boot.
 //!
@@ -120,16 +116,19 @@ pub use oer_portable_memory_placement as __placement;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootError {
     /// The current hart has no runtime interrupt stack.
-    NoInterruptStack { hart: usize },
+    NoInterruptStack,
     /// The linker-provided stack guard cannot be encoded as an aligned NAPOT region.
-    InvalidStackGuard { bottom: usize, bytes: usize },
+    InvalidStackGuard {
+        /// None where it has no octets.
+        guard: Option<stacks::Stretch>,
+    },
 }
 
 impl BootError {
     /// The boot-failure reason carried by the image's diagnostic record.
     pub const fn name(self) -> crate::Name<32> {
         match self {
-            Self::NoInterruptStack { .. } => {
+            Self::NoInterruptStack => {
                 crate::name!("interrupt-stack"; 32)
             }
             Self::InvalidStackGuard { .. } => {
@@ -232,12 +231,7 @@ impl<P> Entered<P> {
         // Interrupts are disabled and trigger 0 is the runtime's; the
         // generated table names this checked hart's stack guard.
         #[cfg(stack_guard)]
-        stacks::guard_stack(
-            oer_soc_espressif_family_contracts_platform::BOOT_HART
-                .at(&layout::stack_symbols())
-                .task_guard
-                .clone(),
-        )?;
+        stacks::guard_stack(oer_soc_espressif_family_contracts_platform::BOOT_HART)?;
         Ok(Adopted {
             router,
             admission: self.admission,

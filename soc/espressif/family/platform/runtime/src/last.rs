@@ -8,7 +8,7 @@ use crate::fault_record::{Domain, View};
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::{
     Name,
-    fault_record::{Class, Head},
+    fault_record::{Class, HartId, Head},
     name,
 };
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
@@ -160,7 +160,7 @@ const SAID: u32 = 1;
 #[cfg(any(test, target_arch = "riscv32"))]
 impl Said {
     /// Its record: the head, of `hart`, and the text that says it.
-    pub(crate) const fn record(self, hart: u32) -> (Head, Name<REASON>) {
+    pub(crate) const fn record(self, hart: HartId) -> (Head, Name<REASON>) {
         let (class, domain, reason) = match self {
             Self::Refused(reason) => (Class::ConfigurationBoot, Domain::Boot, reason),
             Self::Program(reason) => (Class::SoftwareInvariant, Domain::Program, reason),
@@ -220,7 +220,9 @@ fn of_record(view: &View<'_>) -> Option<End> {
     } else if is(Domain::CpuException) {
         trap::previous_exception(view).map(End::Exception)
     } else if is(Domain::InvalidHart) {
-        Some(End::InvalidHart { raw: view.hart })
+        Some(End::InvalidHart {
+            raw: view.hart.get(),
+        })
     } else if is(Domain::Boot) {
         Reason::of(view.payload).map(End::Refused)
     } else if is(Domain::Program) {
@@ -255,7 +257,7 @@ mod tests {
             End::Panic(panicked),
             End::Fault(PreviousFault {
                 reason: panic::FaultReason::CounterLatchStuck,
-                hart: 1,
+                hart: HartId::new(1),
                 observations: [0; 4],
             }),
             End::Exception(()),
@@ -288,7 +290,7 @@ mod tests {
 
     /// What a start after `number` is told, whose memory holds `said` of `made`.
     fn ends(found: Option<BootStage>, number: u32, said: Said, made: u32) -> End {
-        let (head, text) = said.record(0);
+        let (head, text) = said.record(HartId::new(0));
         let mut record = Record::EMPTY;
         record.write_text(
             Head {
@@ -319,7 +321,7 @@ mod tests {
         assert_eq!(reason.as_str(), "network");
         assert_eq!(ends(ENTERED, 7, Said::Restart, 7), End::Restart);
         // An older image's reason longer than a name of an end: never half of it.
-        let (head, _) = Said::Program(name!("network"; REASON)).record(0);
+        let (head, _) = Said::Program(name!("network"; REASON)).record(HartId::new(0));
         let mut record = Record::EMPTY;
         record.write_in(
             Head { start: 7, ..head },
@@ -349,7 +351,7 @@ mod tests {
         };
         assert_eq!(
             (record.start, record.hart, record.line, record.file()),
-            (Start::new(7), 1, 17, "src/first.rs")
+            (Start::new(7), HartId::new(1), 17, "src/first.rs")
         );
         let End::Exception(trap) = tells(trapped) else {
             panic!("an exception");

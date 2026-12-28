@@ -94,7 +94,9 @@ Nothing is guessed. The run stops at:
 - a register read before the entry or an instruction set it (`UnsetRegister`);
 - a stack byte read before it was written (`UnwrittenStack`), unless the user
   said what such a byte holds (`Memory::with_unwritten`);
-- a fetch, load or store nobody owns, or misaligned to its width;
+- a fetch, load or store nobody owns, or misaligned to its width; a load or a store of its own
+  memory is made misaligned where the user says that the hart does so (`Runs::with_misaligned`),
+  one at an address of the bus never;
 - a parcel outside the machine's set (`Undecoded`): an extension it was not
   given or does not implement (F, Zcmt), RV64's shift past 31
   and `unimp`, and the first parcel of an instruction longer than 32 bits

@@ -226,6 +226,60 @@ bits = "30:10"
 writer = "hardware"
 description = "The HE-SIG-B common field."
 
+[[layout.bytes]]
+name = "ARRIVAL_TICK"
+offset = 0x0b
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "6:0"
+writer = "hardware"
+description = "Ticks of 80 MHz within TIMESTAMP's microsecond, by which the vendor makes the time of arrival t2 of its fine timing measurement."
+
+[[layout.bytes]]
+name = "CLOCK_OFFSET"
+offset = 0x10
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "29:15"
+writer = "hardware"
+description = "What the vendor puts, without a change, into ppm of ESP-IDF's wifi_ftm_report_entry_t, the offset between the sender's clock and ours. Its unit and sign are not checked."
+
+[[layout.bytes]]
+name = "ACK_DEPARTURE_MICROS"
+offset = 0x30
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "31:0"
+writer = "hardware"
+description = "The microsecond of the MAC at which our Ack to this unit left: t3. The MAC writes it after the unit is received; the vendor waits 50 us before it reads."
+
+[[layout.bytes]]
+name = "ACK_DEPARTURE_TICK_AND_ARRIVAL_FRACTION"
+offset = 0x34
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "ACK_DEPARTURE_TICK"
+bits = "6:0"
+writer = "hardware"
+description = "Ticks of 80 MHz within the microsecond of ACK_DEPARTURE_MICROS, written with it."
+
+[[layout.bytes.fields]]
+name = "ARRIVAL_FRACTION"
+bits = "24:7"
+writer = "hardware"
+description = "Added to the time of arrival: signed, in 1/256 of a tick of 80 MHz."
+
 [[review]]
 entity = "WIFI_RX_CONTROL_PREFIX"
 sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_DBG_DUMP_RX_SIGB"]
@@ -424,3 +478,75 @@ provenance = "derived"
 accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ARRIVAL_TICK"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ARRIVAL_TICK.VALUE"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.CLOCK_OFFSET"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.CLOCK_OFFSET.VALUE"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ACK_DEPARTURE_MICROS"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ACK_DEPARTURE_MICROS.VALUE"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ACK_DEPARTURE_TICK_AND_ARRIVAL_FRACTION"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ACK_DEPARTURE_TICK_AND_ARRIVAL_FRACTION.ACK_DEPARTURE_TICK"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.ACK_DEPARTURE_TICK_AND_ARRIVAL_FRACTION.ARRIVAL_FRACTION"
+sources = ["BLOB_LIBPP_RX_TIMES_20261228"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"

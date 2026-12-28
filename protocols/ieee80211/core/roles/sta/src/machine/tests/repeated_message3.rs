@@ -25,7 +25,7 @@ pub(super) fn response_counters(world: &World<'_>, from: usize) -> Vec<u64> {
 }
 
 #[test]
-fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal() {
+fn a_waiting_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal() {
     for connected in [false, true] {
         for counters in [&[4][..], &[4, 5][..]] {
             for outcome in exchange_terminals() {
@@ -71,7 +71,7 @@ fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal
 }
 
 #[test]
-fn deferred_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_terminal() {
+fn a_waiting_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_terminal() {
     for counters in [&[4][..], &[4, 5][..]] {
         for outcome in exchange_terminals() {
             installed(|mint| {
@@ -99,7 +99,7 @@ fn deferred_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_termin
 }
 
 #[test]
-fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame() {
+fn waiting_kinds_follow_the_shared_replay_order_without_dropping_either_frame() {
     for group_first in [true, false] {
         for outcome in exchange_terminals() {
             installed(|mint| {
@@ -115,7 +115,6 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
                     world.receive_verified(at(51), &group_message1(&ptk, 5, 2));
                 }
                 assert_eq!(world.frames.len(), before);
-                assert_eq!(security_drops(&world), 0);
                 world.outcomes.push_back(outcome);
                 world.end_transmissions(at(52));
                 world.run(at(52));
@@ -124,7 +123,6 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
                 world.end_transmissions(at(53));
                 world.run(at(53));
                 assert_eq!(response_counters(&world, before), [4, 5]);
-                assert_eq!(security_drops(&world), 0);
                 world.switches.off(Switch::HoldTransmissions);
                 world.run(at(54));
                 assert!(world.station.is_connected());
@@ -151,39 +149,84 @@ fn response_kinds(world: &World<'_>, from: usize) -> Vec<bool> {
         .collect()
 }
 
-/// A deferred Message 3 and Group Message 1 under one counter: the pairwise
-/// one is answered, as an equal counter is no older, and the group one is
-/// then no newer than what was installed.
+/// The two kinds share one frontier: of a Message 3 and a Group Message 1 that wait, a later message under a counter
+/// that either has, or under a lower one, is none (IEEE Std 802.11-2024, 12.7.2, field d)).
 #[test]
-fn deferred_kinds_under_one_counter_answer_the_pairwise_first() {
+fn the_kinds_that_wait_share_one_frontier() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
         world.switches.on(Switch::HoldTransmissions);
         world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
         let before = world.frames.len();
-        world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
-        world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
+        world.receive_verified(at(51), &group_message1(&ptk, 5, 2));
+        for counter in [4, 5] {
+            let refused = world.deliver(at(51), &retry_message3(&ptk, counter, 0x99), meta());
+            assert_eq!(
+                refused,
+                Err(StaRxError::Security(
+                    RsnConnectedSupplicantError::StaleReplayCounter
+                ))
+            );
+        }
         for step in [52, 53] {
             world.outcomes.push_back(FrameEnd::Delivered);
             world.end_transmissions(at(step));
             world.run(at(step));
         }
-        assert_eq!(response_counters(&world, before), [4]);
-        assert_eq!(response_kinds(&world, before), [true]);
+        assert_eq!(response_counters(&world, before), [5]);
+        assert_eq!(response_kinds(&world, before), [false]);
     });
 }
 
-/// A Message 3 that is repeated before its keys are unwrapped, and while they
-/// are being installed, asks for nothing: its one Message 4 is still to go.
+/// Three messages in a row while an answer is on its way: the third takes the place of the one of its kind that waits,
+/// and the other kind's stays. The last of each kind is answered, in the order in which the two came, and the
+/// station has the keys of both.
+#[test]
+fn a_third_message_takes_the_place_of_its_own_kind_alone() {
+    const M3: bool = true;
+    const GM1: bool = false;
+    for (kinds, answered) in [
+        ([M3, GM1, M3], [(5, GM1), (6, M3)]),
+        ([GM1, M3, GM1], [(5, M3), (6, GM1)]),
+        ([M3, M3, GM1], [(5, M3), (6, GM1)]),
+        ([GM1, GM1, M3], [(5, GM1), (6, M3)]),
+    ] {
+        installed(|mint| {
+            let (mut world, ptk) = wpa2_connected::<2>(mint);
+            world.switches.on(Switch::HoldTransmissions);
+            world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
+            let before = world.frames.len();
+            for (counter, kind) in (4..).zip(kinds) {
+                if kind == M3 {
+                    world.receive(at(51), &retry_message3(&ptk, counter, 0x55));
+                } else {
+                    world.receive_verified(at(51), &group_message1(&ptk, counter, 2));
+                }
+            }
+            assert_eq!(world.frames.len(), before, "the first answer is out");
+            for step in [52, 53, 54] {
+                world.end_transmissions(at(step));
+                world.run(at(step));
+            }
+            let answers = response_counters(&world, before).into_iter();
+            let answers: Vec<_> = answers.zip(response_kinds(&world, before)).collect();
+            assert_eq!(answers, answered, "{kinds:?}");
+            assert!(world.groups().contains(&(1, 0x55)), "{kinds:?}");
+            assert!(world.station.is_connected());
+        });
+    }
+}
+
+/// A Message 3 that is repeated before its keys are installed asks for nothing: its one Message 4 is still to go.
 #[test]
 fn a_message3_repeated_before_its_keys_are_installed_is_answered_once() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
         let before = world.frames.len();
         let message3 = retry_message3(&ptk, 3, 0x77);
-        let stale = Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+        let stale = Err(StaRxError::Security(
             RsnConnectedSupplicantError::StaleReplayCounter,
-        )));
+        ));
         assert_eq!(world.deliver(at(50), &message3, meta()), Ok(()));
         assert_eq!(world.deliver(at(50), &message3, meta()), stale);
         let answer = given!(world, at(50), "Message 4 brings the key");
@@ -201,15 +244,8 @@ fn a_message3_repeated_before_its_keys_are_installed_is_answered_once() {
     });
 }
 
-fn security_drops(world: &World<'_>) -> u32 {
-    match &world.station.state {
-        State::Connected(_) => world.losses.rsn,
-        _ => panic!("the security exchange must stay alive after a protocol drop"),
-    }
-}
-
 #[test]
-fn invalid_mic_and_non_increasing_counters_never_replace_a_deferred_frame() {
+fn invalid_mic_and_non_increasing_counters_never_replace_waiting_keys() {
     for group in [false, true] {
         for initial in [false, true] {
             installed(|mint| {
@@ -256,19 +292,13 @@ fn invalid_mic_and_non_increasing_counters_never_replace_a_deferred_frame() {
                             &protected_received(frame, 101 + index as u64),
                             verified_meta()
                         ),
-                        Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
-                            reason
-                        )))
+                        Err(StaRxError::Security(reason))
                     );
-                    // The refusal is the call's result: the caller counts
-                    // it, and the station reports no second event.
-                    assert_eq!(security_drops(&world), 0);
                 }
                 assert_eq!(world.frames.len(), before);
                 world.end_transmissions(at(52));
                 world.run(at(52));
                 assert_eq!(response_counters(&world, before), [5]);
-                assert_eq!(security_drops(&world), 0);
             });
         }
     }

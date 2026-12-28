@@ -4,7 +4,8 @@
 
 use oer_protocols_ieee80211_core_datapath::engine::GroupWord;
 
-use super::{Ccmp128Key, CcmpPacketNumber, GroupKeyId, KeyRsc, NoGroupKey};
+use super::{Ccmp128Key, CcmpPacketNumber, GroupKeyId, NoGroupKey};
+use oer_protocols_ieee80211_core_security_rsn::keys::KeyRsc;
 
 /// The key that was told last under an ID.
 enum Slot {

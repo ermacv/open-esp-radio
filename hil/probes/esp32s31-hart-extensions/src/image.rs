@@ -7,7 +7,8 @@
 use core::convert::Infallible;
 
 use oer_hil_services_hart_extensions::{
-    self as service, Case, REGISTERS, Ran, ReadRegister, Record, Refusal, Request, Which,
+    self as service, AskBuffers, Buffers, Case, REGISTERS, Ran, Reach, ReadRegister, Record,
+    Refusal, Request, Which,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -68,6 +69,7 @@ fn main(chip: Chip) -> ! {
 enum Asks {
     Case(Case),
     Read(Register),
+    Reach(Reach),
 }
 
 /// A register of the service's table.
@@ -77,6 +79,7 @@ type Register = Index<{ REGISTERS.len() }>;
 enum Order {
     Case(Case),
     Read(Which, Register),
+    Reach(Reach),
 }
 
 /// The bound of hart 1's answer: 100 waits of 1 ms, far above a case's
@@ -185,11 +188,20 @@ fn answer(mut cases: Answering<'static, Asks, Record>, pend: &Pend) -> ! {
                 let record = match case {
                     Asks::Case(case) => crate::cases::run(case, pend),
                     Asks::Read(register) => crate::cases::read(register),
+                    Asks::Reach(reach) => reached(reach),
                 };
                 (record, ())
             });
         }
     }
+}
+
+fn reached(
+    Reach {
+        access, at, look, ..
+    }: Reach,
+) -> Record {
+    crate::cases::reach(access, at, look)
 }
 
 /// The handler of the line the masked cases raise: never entered (see the
@@ -231,10 +243,14 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
 static WRITER: Place<start::First, oer_hil_agent::Writer> =
     Place::new(oer_hil_agent::Writer::new());
 
-/// What the console answers at once: nothing; every request is a command.
+/// What the console answers at once.
 struct Observing;
 
-impl service::Observer for Observing {}
+impl service::Observer for Observing {
+    fn buffers(&mut self, _: AskBuffers) -> Buffers {
+        crate::cases::buffers()
+    }
+}
 
 /// The host's end of its cases.
 struct Ordering {
@@ -253,6 +269,14 @@ impl service::Commander for Ordering {
             return Ran::Refused(Refusal::NoRegister);
         };
         self.order.ready().await.send(Order::Read(hart, register));
+        self.ended().await
+    }
+
+    async fn reach(&mut self, reach: Reach) -> Ran {
+        if reach.access.stores() && !crate::cases::is_ours(reach.at) {
+            return Ran::Refused(Refusal::NotOurs);
+        }
+        self.order.ready().await.send(Order::Reach(reach));
         self.ended().await
     }
 }
@@ -288,6 +312,15 @@ impl Owner<'_> {
                     continue;
                 }
                 Some(Order::Read(Which::Hart1, register)) => Asks::Read(register),
+                Some(Order::Reach(
+                    reach @ Reach {
+                        hart: Which::Hart0, ..
+                    },
+                )) => {
+                    self.ran.ready().await.send(Ran::Done(reached(reach)));
+                    continue;
+                }
+                Some(Order::Reach(reach)) => Asks::Reach(reach),
                 Some(Order::Case(case)) => Asks::Case(case),
             };
             asking = match self.answered(asking.ask(asks)).await {

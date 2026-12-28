@@ -136,7 +136,7 @@ fn the_enable_clears_the_antenna_bit_and_pulses_the_force() {
         },
         |agc| {
             agc.wifi_bb.modify_agc_antenna_control(|w| {
-                w.clear_bit_29_opaque();
+                w.clear_agc_disable();
             });
             agc.wifi_bb.modify_agc_shared_control(|w| {
                 w.set_forced_gain_enable(ForcedGainEnable::Enabled);
@@ -157,7 +157,7 @@ fn the_disable_sets_the_antenna_bit() {
         },
         |agc| {
             agc.wifi_bb.modify_agc_antenna_control(|w| {
-                w.set_bit_29_opaque();
+                w.set_agc_disable();
             });
         },
     );
@@ -332,7 +332,9 @@ fn the_antenna_clears_its_selection_then_sets_0x34_then_both_thresholds_0x1e() {
         |hardware| {
             let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
             agc.wifi_bb.modify_antenna_control_0(|w| {
-                w.set_bits_0_10_opaque(U32::constant::<0x0>())
+                w.set_bits_2_10_opaque(U32::constant::<0x0>())
+                    .clear_rx_antenna_auto()
+                    .clear_bit_0_opaque()
                     .clear_bit_12_opaque();
             });
             agc.wifi_bb.modify_agc_antenna_control(|w| {
@@ -353,10 +355,10 @@ fn the_receive_compensation_writes_0xed_to_its_shared_then_its_high_field() {
         |hardware| {
             let agc = &mut phy_blocks_mut(hardware).phy_agc_oracle;
             agc.wifi_bb.modify_agc_shared_control(|w| {
-                w.set_bits_0_7_opaque(0xed);
+                w.set_rx_compensation(0xed);
             });
             agc.wifi_bb.modify_rx_compensation_high_control(|w| {
-                w.set_bits_24_31_opaque(0xed);
+                w.set_rx_compensation(0xed);
             });
         },
     );

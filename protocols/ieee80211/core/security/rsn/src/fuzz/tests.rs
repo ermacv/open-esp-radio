@@ -17,6 +17,7 @@ use std::vec::Vec;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 
 use super::*;
+use crate::bip::BipPacketNumber;
 use crate::{
     Akm, EapolKeyFrame, PtkContext,
     bip::{BipReceiver, transmit::BipTransmitter},
@@ -29,7 +30,7 @@ use crate::{
     sae::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, WholeError},
 };
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, anti_clogging_token};
+use oer_protocols_ieee80211_wire::sae::{SaeOfferedCommit, anti_clogging_token};
 
 /// The captured Message 3's PTK and its decrypted key data.
 fn message3() -> (crate::Ptk, Vec<u8>) {
@@ -168,7 +169,7 @@ fn key_unwrap_never_panics_full() {
 fn bip(count: usize) {
     let igtk = RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
-        [1, 0, 0, 0, 0, 0],
+        BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0]),
         &[0x5a; 16],
     );
     let mut transmitter = BipTransmitter::new(&igtk);
@@ -282,7 +283,7 @@ fn sae_parsers(count: usize) {
                 oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
                 oer_protocols_ieee80211_wire::security::SaePwe::HashToElement,
             ] {
-                let _ = SaeCommitValues::parse(bytes, pwe);
+                let _ = SaeOfferedCommit::parse(bytes, pwe);
                 let _ = anti_clogging_token(bytes, pwe);
             }
         },
@@ -317,11 +318,11 @@ fn sae_exchange(count: usize) {
         .len();
     inputs(&[&confirm, &commit[..length]], count, 120, |bytes| {
         let _ = keys.verify_peer_confirm(bytes);
-        if let Ok(values) = SaeCommitValues::parse(
+        if let Ok(commit) = SaeOfferedCommit::parse(
             bytes,
             oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
         ) {
-            drop(own.process(values));
+            drop(own.process(commit.values));
         }
     });
 }

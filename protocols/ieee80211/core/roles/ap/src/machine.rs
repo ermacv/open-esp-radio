@@ -60,9 +60,10 @@ use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame,
     authenticator::{Message3, Message3Material},
     frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnPlainKeyData},
-    pmksa::{Pmksa, PmksaCache},
+    pmksa::PmksaCache,
     sae::responder::{
-        ResponderAsker, SaeCounts, SaeDrop, SaeLent, SaeReceived, SaeReply, SaeResponder, SaeRoom,
+        ResponderAsker, SaeCounts, SaeDrop, SaeFrame, SaeLent, SaeReceived, SaeReply, SaeResponder,
+        SaeRoom,
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
@@ -89,9 +90,7 @@ use oer_protocols_ieee80211_wire::data::{
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::management::{
-    AssociationId, AuthenticationTransaction, ReasonCodeField,
-};
+use oer_protocols_ieee80211_wire::management::{AssociationId, ReasonCodeField};
 use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::protection::{
     ApBssProtection, ErpInformation, ErpProtection, HtOperationProtection, HtProtectionMode,
@@ -119,7 +118,7 @@ mod admission;
 mod courier;
 mod run;
 
-use admission::{Admission, admit, place_for_newcomer};
+use admission::{Admission, admit, admit_proven, place_for_newcomer};
 pub use courier::{
     AccessPointLeft, AccessPointPermits, AccessPointReturns, AccessPointTypes, BlockReturned,
     ClientPermits,
@@ -1116,6 +1115,9 @@ impl<
             Life::Given(_, Security::Wpa3 { credential, .. }) => {
                 self.exchanges
                     .completed(completion, now, SaeLent { credential, random });
+                if let Some(mut door) = self.door() {
+                    door.read_early_sae(now);
+                }
             }
             // It outlived its run, and another network took the place of its
             // own.
@@ -1249,13 +1251,13 @@ impl<
                 body,
             } => door.receive_sae(
                 now,
-                Peer {
-                    address: peer,
+                SaeFrame {
+                    peer,
                     heard,
+                    transaction,
+                    status,
+                    body,
                 },
-                transaction,
-                status,
-                body,
             ),
             ApManagementRequest::Deauthentication { peer, .. }
             | ApManagementRequest::Disassociation { peer, .. }
@@ -1861,14 +1863,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
 
     /// An SAE Authentication frame: its exchange's, and a client's place once
     /// the station proved that it knows the password.
-    fn receive_sae(
-        &mut self,
-        now: Instant,
-        peer: Peer,
-        transaction: AuthenticationTransaction,
-        status: StatusCode,
-        body: &[u8],
-    ) -> ApReceived {
+    fn receive_sae(&mut self, now: Instant, frame: SaeFrame<'_>) -> ApReceived {
         let Admission::Wpa3 {
             pmksa,
             exchanges,
@@ -1877,39 +1872,33 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
-        let proven = match exchanges.receive(now, peer.address, transaction, status, body, tokens) {
-            SaeReceived::Taken => return ApReceived::Taken,
+        match exchanges.receive(now, frame, tokens) {
+            SaeReceived::Taken => {}
             SaeReceived::Dropped(drop) => return ApReceived::Dropped(ApDrop::Sae(drop)),
-            SaeReceived::Proven(proven) => proven,
-        };
-        let until = now.saturating_add(self.config.policy.values().association.get());
-        match client_of(self.places, peer.address.get()) {
-            Some(client) => client.slot(self.places).proven(until),
-            None => {
-                let Some(client) =
-                    place_for_newcomer(self.places, self.network.limit, Proof::Sae, |client| {
-                        self.courier.ready(client)
-                    })
-                else {
-                    proven.no_place();
-                    return ApReceived::Taken;
-                };
-                client.slot(self.places).client = Client::Authenticated(Authenticated {
-                    peer,
-                    proof: Proof::Sae,
-                    response: Answer::Given,
-                    until,
-                });
+            SaeReceived::Proven(proven) => {
+                let until = now.saturating_add(self.config.policy.values().association.get());
+                let (limit, courier) = (self.network.limit, self.courier);
+                let ready = |client| courier.ready(client);
+                admit_proven(proven, until, self.places, pmksa, limit, ready);
             }
         }
-        let accepted = proven.admitted();
-        pmksa.insert(Pmksa::new(
-            accepted.peer,
-            accepted.method,
-            accepted.pmk,
-            accepted.pmkid,
-        ));
         ApReceived::Taken
+    }
+
+    /// The keys of an exchange are there: a Confirm that came before them is read.
+    fn read_early_sae(&mut self, now: Instant) {
+        let Admission::Wpa3 {
+            pmksa, exchanges, ..
+        } = &mut self.admission
+        else {
+            return;
+        };
+        if let Some(proven) = exchanges.read_early(now) {
+            let until = now.saturating_add(self.config.policy.values().association.get());
+            let (limit, courier) = (self.network.limit, self.courier);
+            let ready = |client| courier.ready(client);
+            admit_proven(proven, until, self.places, pmksa, limit, ready);
+        }
     }
 
     /// Whether the robust management frames of `address` are protected.
