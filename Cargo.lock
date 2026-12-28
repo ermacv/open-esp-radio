@@ -2858,9 +2858,6 @@ version = "0.1.0"
 dependencies = [
  "oer-os-files",
  "oer-os-process",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-model",
- "oer-portable-time-values",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde",
@@ -2875,7 +2872,6 @@ dependencies = [
  "oer-lab-fixture",
  "oer-os-process",
  "rustix",
- "serde",
  "serde_json",
 ]
 
@@ -2886,6 +2882,7 @@ dependencies = [
  "oer-lab-capture",
  "oer-lab-fixture",
  "oer-lab-records",
+ "oer-lab-station",
  "oer-os-process",
 ]
 
@@ -2936,6 +2933,7 @@ dependencies = [
  "oer-lab-capture",
  "oer-lab-model",
  "oer-lab-records",
+ "oer-lab-station",
  "oer-os-process",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-regulatory",
@@ -2964,6 +2962,7 @@ dependencies = [
  "oer-lab-phone",
  "oer-lab-records",
  "oer-lab-router",
+ "oer-lab-station",
  "oer-os-clock",
  "oer-os-files",
  "oer-os-process",
@@ -2980,6 +2979,16 @@ dependencies = [
  "oer-lab-cli",
  "oer-lab-service",
  "oer-os-process",
+]
+
+[[package]]
+name = "oer-lab-station"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-capture",
+ "oer-lab-records",
+ "oer-os-process",
+ "serde",
 ]
 
 [[package]]

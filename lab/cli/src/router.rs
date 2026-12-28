@@ -1,7 +1,7 @@
 //! `cargo stand router`: the lab router's airtime queue limits (mac80211's
 //! AQL) through the LAB service, under the caller's lease or a lease of
 //! their own. A set is journaled by the service, and the router's end state
-//! after the lease restores mac80211's defaults.
+//! after the lease restores mac80211's defaults. And its check as a client.
 
 use oer_lab_client::protocol::Operation;
 use oer_lab_records::{
@@ -10,7 +10,13 @@ use oer_lab_records::{
     router::{RouterAccessCategory, RouterOperation},
 };
 
-use crate::Result;
+use oer_os_process::Parent;
+use std::path::Path;
+
+use crate::{
+    Result,
+    membership::{Joins, MembershipArgs},
+};
 
 #[derive(clap::Parser)]
 #[command(name = "cargo stand router", no_binary_name = true)]
@@ -42,6 +48,9 @@ enum RouterCommand {
         #[arg(long, value_name = "MICROSECONDS")]
         high_us: u32,
     },
+    /// The router joins the laptop's network, twenty echoes go from it and a load of this host's goes through its radio
+    /// both ways, and it leaves.
+    Check(MembershipArgs),
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -52,8 +61,16 @@ enum Category {
     Bk,
 }
 
-pub(crate) fn router(owner: String, cli: RouterCli) -> Result<std::process::ExitCode> {
+pub(crate) fn router(
+    parent: Parent,
+    root: &Path,
+    owner: String,
+    cli: RouterCli,
+) -> Result<std::process::ExitCode> {
     let (request, router) = match cli.command {
+        RouterCommand::Check(args) => {
+            return crate::membership::check(parent, root, owner, &Joins::TheRouter, &args);
+        }
         RouterCommand::Airtime { station } => (
             RouterOperation::AirtimeLimits { mac: station },
             Claim::shared(ROUTER),

@@ -1,10 +1,8 @@
-//! The one-time root setup of the `linux-net` helper
-//! (`lab/linux-net/README.md`): the launcher's capabilities, the
-//! journal group and the operator's linger. Only scenarios where the host's
-//! own adapter is the station use it: a stand file that declares the host's
-//! station (`[local_station]`) needs it, and each missing part fails naming
-//! the command that sets it up; any other stand notes what is not
-//! available. The rights the helper's udev rules give (`/dev/rfkill`, the
+//! The one-time root setup of the laptop's radio (`lab/linux-net/README.md`):
+//! the launcher's capabilities and the operator's linger. A stand file that
+//! declares the host's station (`[local_station]`) needs it, and each missing
+//! part fails naming the command that sets it up; any other stand notes what is
+//! not available. The rights the setup's udev rules give (`/dev/rfkill`, the
 //! boards' USB nodes) are the doctor's own checks.
 
 use std::path::Path;
@@ -12,25 +10,15 @@ use std::path::Path;
 use oer_lab_fixture::linux_net::{CAPABILITIES, LAUNCHER};
 
 use super::{Check, Outcome, Result, check};
-/// The groups whose members read the kernel's log in the journal
-/// (journalctl(1), "--dmesg": the system journal is readable by
-/// `systemd-journal`, `adm` and `wheel`).
-const JOURNAL_READERS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
 /// Where logind records a user's linger (loginctl(1), `enable-linger`).
 const LINGER: &str = "/var/lib/systemd/linger";
 
-/// The checks of the helper's setup: failures when the stand declares the
+/// The checks of the setup: failures when the stand declares the
 /// host's station (`required`), notes otherwise.
 pub(super) fn checks(required: bool) -> Vec<Check> {
     let user = operator();
     [
-        check("linux-net launcher", launcher()),
-        check(
-            "journal group",
-            std::fs::read_to_string("/etc/group")
-                .map_err(Into::into)
-                .and_then(|groups| journal_reader(&groups, &own_groups()?)),
-        ),
+        check("laptop's launcher", launcher()),
         check(
             "linger",
             user.and_then(|user| lingers(&user, std::fs::exists(Path::new(LINGER).join(&user)))),
@@ -41,8 +29,7 @@ pub(super) fn checks(required: bool) -> Vec<Check> {
     .collect()
 }
 
-/// A failure of the helper's setup as a note when the stand does not need
-/// the helper.
+/// A failure of the setup as a note when the stand does not need it.
 fn unless_required(found: Check, required: bool) -> Check {
     match found.outcome {
         Outcome::Fail(failure) if !required => Check {
@@ -140,43 +127,6 @@ fn permitted(bytes: &[u8]) -> Option<u64> {
     Some(low | high << 32)
 }
 
-/// The process's groups: the thin line.
-#[cfg(target_os = "linux")]
-fn own_groups() -> Result<Vec<u32>> {
-    let mut groups = rustix::process::getgroups()?
-        .into_iter()
-        .map(rustix::process::Gid::as_raw)
-        .collect::<Vec<_>>();
-    groups.push(rustix::process::getegid().as_raw());
-    Ok(groups)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn own_groups() -> Result<Vec<u32>> {
-    Err("groups are read on Linux".into())
-}
-
-/// Whether one of `groups` is a journal reader by `group_file`
-/// (`/etc/group`'s lines `name:password:gid:members`).
-fn journal_reader(group_file: &str, groups: &[u32]) -> Result<()> {
-    let reads = group_file.lines().any(|line| {
-        let mut fields = line.split(':');
-        let name = fields.next();
-        let gid = fields.nth(1).and_then(|gid| gid.parse::<u32>().ok());
-        matches!((name, gid), (Some(name), Some(gid))
-            if JOURNAL_READERS.contains(&name) && groups.contains(&gid))
-    });
-    if reads {
-        Ok(())
-    } else {
-        Err(
-            "the operator reads no kernel log; sudo usermod -aG systemd-journal \"$USER\", \
-             then log in again"
-                .into(),
-        )
-    }
-}
-
 /// The operator's name, from `/etc/passwd` by the effective user: the thin
 /// line.
 #[cfg(target_os = "linux")]
@@ -220,9 +170,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_helper_s_setup_fails_only_where_the_stand_declares_the_host_s_station() {
+    fn the_setup_fails_only_where_the_stand_declares_the_host_s_station() {
         let missing = || Check {
-            name: "linux-net launcher",
+            name: "laptop's launcher",
             outcome: Outcome::Fail("~/x is not installed".to_owned()),
         };
         assert_eq!(unless_required(missing(), true).outcome, missing().outcome);
@@ -295,21 +245,6 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(permitted(&first), Some(CAPABILITIES));
         assert_eq!(permitted(&record(CAPABILITIES)[..16]), None, "cut short");
-    }
-
-    #[test]
-    fn a_member_of_a_journal_group_reads_the_kernel_log() {
-        let groups =
-            "root:x:0:\nwheel:x:998:operator\nsystemd-journal:x:190:\nuucp:x:987:operator\n";
-        journal_reader(groups, &[1000, 998]).unwrap();
-        journal_reader(groups, &[190]).unwrap();
-        let error = journal_reader(groups, &[1000, 987])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("sudo usermod -aG systemd-journal"),
-            "{error}"
-        );
     }
 
     #[test]

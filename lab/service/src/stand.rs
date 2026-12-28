@@ -796,9 +796,12 @@ fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
     let request = match operation {
         Operation::Router { request } => request,
         Operation::Laptop {
-            request: LaptopOperation::Serve { .. },
+            request:
+                LaptopOperation::Serve { .. }
+                | LaptopOperation::Join { .. }
+                | LaptopOperation::Ping { .. },
         } if !covers(claims, &[Claim::shared(AIR)]) => {
-            return Some("the laptop's network radiates: the lease must hold the air".to_owned());
+            return Some("the laptop's radio sends for us: the lease must hold the air".to_owned());
         }
         Operation::Phone {
             request: PhoneOperation::Join { .. } | PhoneOperation::Ping { .. },

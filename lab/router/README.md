@@ -16,7 +16,8 @@ attached to the host and the hub ports that power them are
 - **The lab router**, an OpenWrt router whose 2.4 GHz radio serves the
   stand's access point (the AP the boards hear and join).
 - **The host** on the router's LAN: it reaches the router over SSH with a
-  key (no password prompt is ever answered).
+  key (no password prompt is ever answered). Its route into `10.231.0.0/24`,
+  the router's station network, leads to the router.
 
 ## The stand file
 
@@ -243,6 +244,28 @@ serving DHCP, so it fails while the server is stopped.
 
 The DHCP instance uses OpenWrt's [per-instance DHCP
 configuration](https://openwrt.org/docs/guide-user/base-system/dhcp_configuration#multiple_dhcpdns_serverforwarder_instances).
+
+## The router as a client
+
+`RouterOperation::Join` makes the router's radio the client of an access point until the operation stops
+([`oer-lab-station`](../station/README.md)), on an interface of its own beside no other setting of the router's. Nothing of
+it is in the router's configuration, and the lease's end takes away what a cut run left.
+
+With `forward_host` it carries that host's traffic: what the host sends to `10.231.0.2`
+(`ACCESS_POINT_OVER_THE_ROUTER`) reaches the access point as from the router's client, and the answers come back.
+
+- **Nothing goes by the cable alone.** No machine has that address. The host's route into the station network leads to the
+  router, and from there the only way to the access point is the radio.
+- **Every port and protocol of IPv4 is carried**, and the host needs no setting for it: SSH to the router is another
+  address.
+- **It begins with the host.** An access point's own first packet to the host has no way.
+
+The rules are a table of their own (`oer_client`) and two rules in the forwarding chain of the router's firewall, known by
+their comment. `nft` takes all of them or none. A reload of the firewall drops the two; nothing reloads it meanwhile.
+
+```console
+cargo stand router check --security wpa3 --format ht40
+```
 
 ## The station profile
 

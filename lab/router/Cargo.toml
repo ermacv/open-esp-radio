@@ -13,6 +13,7 @@ shlex = { workspace = true }
 hex = { workspace = true }
 oer-lab-capture = { path = "../capture" }
 oer-lab-records = { path = "../records" }
+oer-lab-station = { path = "../station" }
 oer-protocols-radio-regulatory = { path = "../../protocols/radio/regulatory" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 oer-lab-model = { path = "../model" }

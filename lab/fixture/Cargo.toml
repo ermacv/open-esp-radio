@@ -6,21 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The Linux fixture contract of the HIL stand: where the network helper and its state are, its pinned builds, and the requests and reports of the finite helpers"
+description = "What the laptop's radio needs of its host: its launcher and the place of its files, and the pinned builds of its programs"
 
 [dependencies]
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
-oer-portable-time-values = { path = "../../portable/time/values" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
-oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
 oer-protocols-ieee802-wire = { path = "../../protocols/ieee802/wire" }
-oer-portable-time-model = { path = "../../portable/time/model" }
 
 [lints]
 workspace = true

@@ -29,6 +29,7 @@ mod init;
 mod install;
 mod laptop;
 mod local_fixtures;
+mod membership;
 mod phone;
 mod router;
 mod run_dir;
@@ -153,7 +154,9 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
         Some(StandCommand::Devices(cli)) => command::devices(parent, &ctx, &options, cli),
         Some(StandCommand::Owner(cli)) => command::owner(&ctx, cli),
         Some(StandCommand::Preempt(cli)) => command::preempt(&options.owner(parent, &ctx)?, cli),
-        Some(StandCommand::Router(cli)) => router::router(options.owner(parent, &ctx)?, cli),
+        Some(StandCommand::Router(cli)) => {
+            router::router(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
+        }
         Some(StandCommand::Laptop(cli)) => {
             laptop::laptop(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
         }

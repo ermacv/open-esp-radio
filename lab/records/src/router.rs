@@ -198,6 +198,19 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
     },
+    /// Join the access point of `profile`, on one of the router's channels, and leave it when the operation stops. The
+    /// output is a [`StationJoined`], and then the client hears `Ready`. With `forward_host` what that host sends to
+    /// [`ACCESS_POINT_OVER_THE_ROUTER`] reaches the access point by the router's radio, and the answers come back.
+    /// Result: a [`StationLeft`].
+    ///
+    /// [`StationJoined`]: crate::station::StationJoined
+    /// [`StationLeft`]: crate::station::StationLeft
+    /// [`ACCESS_POINT_OVER_THE_ROUTER`]: crate::station::ACCESS_POINT_OVER_THE_ROUTER
+    Join {
+        profile: crate::station::StationProfile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward_host: Option<Ipv4Addr>,
+    },
     /// Take the applied network off the air, as a router that is switched off by its owner: its
     /// stations are told. Its settings stay. Result: null, once the radio has no interface.
     StopAccessPoint,

@@ -4,7 +4,7 @@
 //! ([`journal`]), a board's health ([`health`]), the lease history
 //! ([`history`], [`preempt`]), boards out of service ([`maintenance`]),
 //! the stand's report ([`status`]), the operations of the lab's phone ([`phone`]), of its laptop's radio ([`laptop`]) and the lab router's
-//! ([`router`]) and what it reads of a station's link ([`station_link`]). A
+//! ([`router`]), a radio of the lab's that joins an access point ([`station`]) and what the router reads of a station's link ([`station_link`]). A
 //! record's span of time is a number of its field's unit ([`spans`]), and so is
 //! its moment of the wall clock ([`moments`]).
 //!
@@ -28,6 +28,7 @@ pub mod readiness;
 pub mod router;
 pub mod spans;
 pub mod standing;
+pub mod station;
 pub mod station_link;
 pub mod status;
 pub mod unknown;

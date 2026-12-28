@@ -150,7 +150,8 @@
     ],
     "subcommands": [
       "airtime",
-      "set-airtime"
+      "set-airtime",
+      "check"
     ],
     "flags": [],
     "forwards": false
@@ -185,11 +186,26 @@
   {
     "path": [
       "stand",
+      "router",
+      "check"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--security",
+      "--format",
+      "--fixed-address"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
       "laptop"
     ],
     "subcommands": [
       "listen",
-      "serve"
+      "serve",
+      "check"
     ],
     "flags": [],
     "forwards": false
@@ -222,6 +238,20 @@
       "--coexist",
       "--unscanned",
       "--seconds"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "laptop",
+      "check"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--security",
+      "--format",
+      "--fixed-address"
     ],
     "forwards": false
   },

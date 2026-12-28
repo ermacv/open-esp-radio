@@ -296,8 +296,8 @@ pub enum Greeting {
 }
 
 /// Make what a lease of `claims` needs of the caller's checkout, before the lease is asked for: the laptop's radio
-/// serves by our `hostapd`, which `cargo stand fixture build-hostapd` builds, or finds that nothing changed. Its
-/// programs start under `parent`.
+/// works by programs that `cargo stand fixture` builds, or finds that nothing changed. Its programs start under
+/// `parent`.
 ///
 /// # Errors
 /// It could not be made.
@@ -308,11 +308,15 @@ pub fn prepare(parent: oer_os_process::Parent, claims: &[Claim]) -> Result<()> {
     {
         return Ok(());
     }
-    oer_os_process::run(
-        parent,
-        oer_os_process::Program::new("cargo").args(["stand", "fixture", "build-hostapd"]),
-    )
-    .map_err(|error| format!("the laptop's hostapd was not built: {error}"))
+    ["build-hostapd", "build-udhcpc"]
+        .into_iter()
+        .try_for_each(|build| {
+            oer_os_process::run(
+                parent,
+                oer_os_process::Program::new("cargo").args(["stand", "fixture", build]),
+            )
+            .map_err(|error| format!("`cargo stand fixture {build}` failed: {error}"))
+        })
 }
 
 /// The outcome of the one `cargo stand follow` this process runs.
@@ -985,18 +989,18 @@ mod tests {
 
     #[test]
     fn this_client_is_refused_by_a_service_of_protocol_5_before_any_operation() {
-        assert_eq!(PROTOCOL, 16);
+        assert_eq!(PROTOCOL, 17);
         let (client_end, service_end) = UnixStream::pair().unwrap();
         let service = old_service(service_end);
         let error = Client::connect(client_end, "beacon-stamp").err().unwrap();
         assert!(
-            error.contains("protocol 16") && error.contains("cargo stand install"),
+            error.contains("protocol 17") && error.contains("cargo stand install"),
             "{error}"
         );
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 16, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 17, .. }));
     }
 
     #[test]

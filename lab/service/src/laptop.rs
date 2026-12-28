@@ -9,10 +9,11 @@ use oer_lab_capture::{
 use oer_lab_fixture::linux_net::state_dir;
 use oer_lab_laptop::{radio::Radio, serve::Served, shell::Shell};
 use oer_lab_model::Stand;
-use oer_lab_records::{laptop::LaptopOperation, router::CAPTURE_OCTETS};
+use oer_lab_records::{laptop::LaptopOperation, router::CAPTURE_OCTETS, station::StationJoined};
+use oer_lab_station::client::Client;
 use oer_os_process::Parent;
 
-use crate::router::{Capture, beside_a_run};
+use crate::router::{Capture, Membership, beside_a_run};
 use crate::service::OperationIo;
 
 type Result<T> = std::result::Result<T, String>;
@@ -78,6 +79,18 @@ pub(crate) fn run(
                 || io.output.ready(),
                 || io.stop.load(Ordering::SeqCst),
             )?)
+        }
+        LaptopOperation::Join { profile } => {
+            let client = Client::new(profile)?;
+            let udhcpc = oer_lab_fixture::udhcpc::installed().map_err(|error| error.to_string())?;
+            let mut member = Membership {
+                io,
+                stands: |_: &StationJoined| Ok(()),
+            };
+            serde_json::to_value(radio(parent, stand)?.join(&client, &udhcpc, &mut member)?)
+        }
+        LaptopOperation::Ping { address, count } => {
+            serde_json::to_value(radio(parent, stand)?.ping(*address, *count)?)
         }
     }
     .map_err(|error| error.to_string())
