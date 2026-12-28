@@ -97,6 +97,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             surroundings,
             // Its blocks are polled: no entry of the table binds the AES interrupt.
             aes: chip.aes.into_polled(),
+            // Its blocks too.
+            sha: chip.sha.into_polled(),
             clocks: chip.crypto_clocks.sharing(shares.crypto),
         },
         chip.cycles,
@@ -197,6 +199,14 @@ impl service::Commander for Owner<'_> {
 
     async fn encrypt(&mut self, request: service::Encrypt) -> service::Encrypted {
         self.0.encrypt(&request)
+    }
+
+    async fn hash(&mut self, request: service::Hash) -> service::Hashed {
+        self.0.hash(&request)
+    }
+
+    async fn compress(&mut self, request: service::Compress) -> service::Compressed {
+        crate::hashes::compress(&request, || self.0.sample())
     }
 }
 

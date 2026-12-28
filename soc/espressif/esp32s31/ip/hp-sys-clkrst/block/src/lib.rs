@@ -70,7 +70,7 @@ pub use cache::CacheClock;
 pub use calibration::{CalibrationClock, RcSlowSelected};
 pub use crypto::{
     AesClock, AesLine, CryptoClockWords, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews,
-    EccClock, EccLine, Reference240,
+    EccClock, EccLine, Reference240, ShaClock, ShaLine,
 };
 pub use flash::{FlashClock, FlashControllerClock, FlashControllerResets, ResetLine};
 /// A clock gate's two states, as [`FlashClock`] holds its three.

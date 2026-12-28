@@ -3,7 +3,7 @@
 use core::ops::{Add, Mul, Neg};
 
 use aes::cipher::{BlockEncrypt as _, KeyInit as _};
-use oer_hil_services_ecc_facts::{Number, Parity};
+use oer_hil_services_ecc_facts::{HashKind, Number, Parity};
 use p256::{
     AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
     elliptic_curve::{
@@ -215,6 +215,10 @@ impl Draw {
     pub fn block(&mut self) -> [u32; 4] {
         core::array::from_fn(|_| self.word())
     }
+
+    pub fn message(&mut self) -> [u32; 16] {
+        core::array::from_fn(|_| self.word())
+    }
 }
 
 /// `block` under `key`, `times` over; both as the accelerator's words, the
@@ -244,4 +248,46 @@ pub fn encrypted(key: [u32; 4], block: [u32; 4], times: u16) -> [u32; 4] {
             .fold(0, |word, byte| (word << 8) | u32::from(*byte));
     }
     words
+}
+
+/// The state behind `times` equal blocks, as the accelerator's words, the first octet the least
+/// significant of the first. SHA-1 has five of them.
+pub fn hashed(kind: HashKind, block: [u32; 16], times: u16) -> Vec<u32> {
+    let mut octets = [0; 64];
+    for (octet, given) in octets
+        .iter_mut()
+        .zip(block.into_iter().flat_map(u32::to_le_bytes))
+    {
+        *octet = given;
+    }
+    let blocks = vec![octets.into(); times.into()];
+    // SOURCE: FIPS 180-4, 5.3.1 and 5.3.3.
+    let state: Vec<u32> = match kind {
+        HashKind::Sha1 => {
+            let mut state = [
+                0x6745_2301,
+                0xefcd_ab89,
+                0x98ba_dcfe,
+                0x1032_5476,
+                0xc3d2_e1f0,
+            ];
+            sha1::compress(&mut state, &blocks);
+            state.to_vec()
+        }
+        HashKind::Sha256 => {
+            let mut state = [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ];
+            sha2::compress256(&mut state, &blocks);
+            state.to_vec()
+        }
+    };
+    state.into_iter().map(u32::swap_bytes).collect()
 }

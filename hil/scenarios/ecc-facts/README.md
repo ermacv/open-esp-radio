@@ -3,7 +3,7 @@
 The host program over the probe
 [`esp32s31-ecc-facts`](../../probes/esp32s31-ecc-facts/README.md). Every
 result of the accelerator is compared with the host's own `p256`, and AES's
-with the `aes` crate. The operands are random, the same each run.
+with the `aes` crate, the hashes with `sha1` and `sha2`. The operands are random, the same each run.
 
 | Case | What it runs | Passes when |
 |---|---|---|
@@ -20,6 +20,8 @@ with the `aes` crate. The operands are random, the same each run.
 | `driver-borders` | a point added to itself and to its opposite, coordinates off the curve, an x from p on | each the contract's answer |
 | `driver-let-go` | a product and a map let go at seven places, a known product after each | the known one right |
 | `aes` | 256 AES-128 blocks from both sources | the last block the host's |
+| `hashes` | 256 blocks of SHA-1 and of SHA-256 from both sources at the four protection levels, a block of the other hash between every two | both states the host's |
+| `hashes-in-software` | the same by the crates on the hart | the state the host's |
 
 Every answer is a measure of the results file. Times are the hart's cycles;
 `cycles-a-micro` converts them. A whole run takes some three minutes.

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The ECC accelerator's facts on the stand: its times and answers against the host's own curve, its borders, a calculation cut in the middle, and AES beside it"
+description = "The ECC accelerator's facts on the stand: its times and answers against the host's own curve, its borders, a calculation cut in the middle, and AES and the hashes beside it"
 
 [dependencies]
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
@@ -14,6 +14,8 @@ oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
+sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
+sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
 aes = { version = "0.8.4", default-features = false }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field", "hash2curve"] }
 serde_json = "1.0"

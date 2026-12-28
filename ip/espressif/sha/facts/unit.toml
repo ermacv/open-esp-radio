@@ -1,0 +1,28 @@
+# How the SHA accelerator divides between its driver and its interrupt's
+# handler, and what it asks of the SoC around it. A chip binds the roles and
+# the output for its instance. A chip may have further gates before the
+# block's own, or resets that hold it: those are the chip's to name.
+
+[inputs]
+clocks = ["block"]
+resets = ["block"]
+sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"]
+
+[[divisions]]
+name = "Engine"
+description = "The Typical mode: the hash, the state in and out, the block, the two starts and the state of the work, and what must be off or held for it: the interrupt, and the hold against the RSA_DS and HMAC blocks."
+registers = ["MODE", "H%s", "M%s", "BUSY", "INT_ENA", "FREE"]
+triggers = [{ register = "START", fields = ["START"] }, { register = "CONTINUE", fields = ["CONTINUE"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"]
+
+[[divisions]]
+name = "Interrupt"
+description = "The clear of the interrupt, the owner's and the handler's. The enable is the engine's."
+registers = ["INT_CLEAR"]
+interrupt = "DONE"
+shared = true
+sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"]
+
+[undivided]
+registers = ["T_STRING", "T_LENGTH", "DMA_BLOCK_NUM", "DMA_START", "DMA_CONTINUE", "DATE", "DMA_RX_RESET", "DMA_TX_RESET", "SHA3_SHAKE_LENGTH", "SHA3_H%s", "SHA3_M%s"]
+reason = "No owner: transfers by DMA, SHA-512/t, SHA-3 and the version are outside what the Typical mode's hashes read."

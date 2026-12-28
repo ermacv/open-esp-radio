@@ -2,8 +2,8 @@
 #![forbid(unsafe_code)]
 //! The HIL ECC facts service: one calculation of the S31's ECC
 //! accelerator at a time, with the operands the host sends, and beside it
-//! the software curve and one AES block, so that their times come from one
-//! session.
+//! the software curve, one AES block and one block of a hash, so that their
+//! times come from one session.
 //!
 //! The image (`esp32s31-ecc-facts`) starts a calculation with the hart's
 //! interrupts masked and polls the raw status; a time is the hart's cycles from
@@ -43,6 +43,10 @@ oer_protocols_host_link_wire::messages! {
     topic Computed = "ecc-facts/computed";
     endpoint Encrypt = "ecc-facts/encrypt" => Encrypted;
     topic Encrypted = "ecc-facts/encrypted";
+    endpoint Hash = "ecc-facts/hash" => Hashed;
+    topic Hashed = "ecc-facts/hashed";
+    endpoint Compress = "ecc-facts/compress" => Compressed;
+    topic Compressed = "ecc-facts/compressed";
 }
 
 /// The words around the accelerator as they lay before the image's first
@@ -319,6 +323,75 @@ pub enum Encrypted {
     Late,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HashKind {
+    Sha1,
+    Sha256,
+}
+
+/// One message of `blocks` equal blocks by the SHA accelerator, its first from
+/// the initial state that the accelerator has and each next from the state read
+/// out behind the last. Between two of them it hashes a block of `between`, a
+/// message of its own, by the other hash.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Hash {
+    pub source: Source,
+    /// `REG_SEC_DPA_LEVEL` meanwhile, 0 to 3; it is 0 again behind the command.
+    pub level: u8,
+    pub kind: HashKind,
+    pub blocks: u16,
+    /// The words as they lie in the accelerator: the first octet the least
+    /// significant of the first.
+    pub block: [u32; 16],
+    pub between: [u32; 16],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Hashed {
+    Ended(HashEnd),
+    Late,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HashEnd {
+    /// From the start's store to the read that saw the end, of the first block.
+    pub first: u32,
+    /// The same of each block that went on from a state.
+    pub next: Least,
+    /// Of the same blocks, with the state and the block written before and the
+    /// state read behind.
+    pub whole: Least,
+    /// The first read behind each start that saw it at work.
+    pub seen_busy: u16,
+    /// The state behind the last block, and behind the last of `between`.
+    pub state: [u32; 8],
+    pub between: [u32; 8],
+    /// Whether the state and the block were zero behind the accelerator's reset.
+    pub erased: [bool; 2],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Least {
+    pub least: u32,
+    pub most: u32,
+}
+
+/// The same message by the crates' compression on the hart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Compress {
+    pub kind: HashKind,
+    pub blocks: u16,
+    pub block: [u32; 16],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Compressed {
+    /// Of one block.
+    pub cycles: Least,
+    /// The words as [`HashEnd::state`]'s.
+    pub state: [u32; 8],
+}
+
 oer_protocols_host_link_device::service! {
     /// The ECC facts' requests: each is a command the image's owner of the
     /// accelerators runs.
@@ -330,6 +403,8 @@ oer_protocols_host_link_device::service! {
         Chain(Chain) => command chain,
         Compute(Compute) => command compute,
         Encrypt(Encrypt) => command encrypt,
+        Hash(Hash) => command hash,
+        Compress(Compress) => command compress,
     }
 }
 

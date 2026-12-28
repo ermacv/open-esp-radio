@@ -75,6 +75,7 @@ types = [
 units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
+    "ip/espressif/sha",
     "ip/espressif/systimer",
     "ip/espressif/timg",
     "ip/espressif/tsens",
@@ -775,7 +776,7 @@ resets = [
 [[shared-controls]]
 name = "CRYPTO_CTRL0_REG_CRYPTO_CLK_SRC_SEL"
 field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL"
-instances = ["AES", "ECC"]
+instances = ["AES", "ECC", "SHA"]
 sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
 
 [[shared-controls]]
@@ -1522,10 +1523,11 @@ instance = "AES"
 output = "DONE"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L74"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 56
 name = "SHA"
-reason = "No binding to an imported instance and output is established."
+instance = "SHA"
+output = "DONE"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L75"]
 
 [[interrupts]]
@@ -2374,6 +2376,16 @@ extent = { size = 0x1000 }
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"]
 clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
 resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"] }]
+muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+
+[[instances]]
+name = "SHA"
+type = "SHA"
+base = 0x20509000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D80C1B2_S31_SHA"]
+clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"] }]
+resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"] }]
 muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
 
 # Two observed bus views of the same fixed beacon memory, not independent allocations.

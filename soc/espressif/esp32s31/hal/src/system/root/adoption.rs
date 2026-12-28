@@ -69,6 +69,7 @@ pub struct RuntimeResources {
     pub(super) aes: crate::peripherals::aes::AesParts,
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
+    pub(super) sha: crate::peripherals::sha::ShaParts,
     pub(super) system_timer: SystemTimerParts,
     pub(super) timg0_alarm: AlarmParts<Group0>,
     pub(super) timg1_alarm: AlarmParts<Group1>,
@@ -159,6 +160,8 @@ pub struct Hardware {
     pub crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     /// The ECC accelerator (`ip/espressif/ecc`).
     pub ecc: crate::peripherals::ecc::EccParts,
+    /// The SHA accelerator (`ip/espressif/sha`).
+    pub sha: crate::peripherals::sha::ShaParts,
     pub watchdogs: Watchdogs,
     pub system_timer: SystemTimerParts,
     pub timg0_alarm: AlarmParts<Group0>,
@@ -230,6 +233,7 @@ impl Port for RuntimePort {
             aes,
             crypto_clocks,
             ecc,
+            sha,
             system_timer,
             timg0_alarm,
             timg1_alarm,
@@ -263,6 +267,7 @@ impl Port for RuntimePort {
                 aes,
                 crypto_clocks,
                 ecc,
+                sha,
                 watchdogs,
                 system_timer,
                 timg0_alarm,
