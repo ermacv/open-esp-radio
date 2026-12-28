@@ -433,9 +433,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let sample_hart = hart.on_hart();
     let (mut sampler, _signal) = sampler.on(&mut ticks, &sample_hart);
     if let oer_soc_espressif_esp32s31_composition::sampler::Stands::Idle(idle) = sampler.stands() {
-        if let Ok(period) =
-            oer_soc_espressif_esp32s31_composition::sampler::Period::new(Duration::from_micros(397))
-        {
+        if let Ok(period) = oer_soc_espressif_esp32s31_composition::sampler::Period::new(
+            Duration::from_micros(1997),
+        ) {
             idle.start(period);
         }
     }

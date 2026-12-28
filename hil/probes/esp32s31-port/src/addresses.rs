@@ -6,8 +6,8 @@ use oer_soc_espressif_family_platform_runtime::{stacks, trap::TrapFrame};
 
 const SAMPLES: usize = 128;
 const KEPT: usize = 48;
-/// The words that are looked at: 2 KB.
-const STRETCH: usize = 512;
+/// The words that are looked at, at most: a stack to its top.
+const STRETCH: usize = 4096;
 /// `mepc`, `ra`, the octets to the top with the count found, the level; the addresses; their places.
 const WORDS: usize = 4 + 2 * KEPT;
 
@@ -64,11 +64,12 @@ pub(crate) fn look() {
         // SAFETY: an aligned word of the interrupt stack, below its top.
         let word = unsafe { ((sp + place * 4) as *const u32).read_volatile() };
         if is_code(word) {
-            if found < KEPT {
-                put(4 + found, word);
-                put(4 + KEPT + found, place as u32);
-            }
+            put(4 + found, word);
+            put(4 + KEPT + found, place as u32);
             found += 1;
+            if found == KEPT {
+                break;
+            }
         }
     }
     put(0, frame.mepc);
