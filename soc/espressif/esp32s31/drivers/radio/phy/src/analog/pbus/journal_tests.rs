@@ -11,7 +11,6 @@ use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::D
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
-use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -230,9 +229,11 @@ fn the_rom_s_clear(
     if baseband == WifiBaseband::Enabled {
         log.label("phy_pbus_clear_reg: the work mode's pulse");
         settle(counter, 1);
-        agc::configure_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .configure_pbus_work_mode_pulse();
         settle(counter, 2);
-        agc::clear_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .clear_pbus_work_mode_pulse();
     }
 }
 

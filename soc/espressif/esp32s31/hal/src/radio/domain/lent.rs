@@ -31,23 +31,20 @@ use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 /// ([`CalibrationAccess`](crate::system::owner::CalibrationAccess)):
 ///
 /// ```
-/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::agc};
+/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::baseband_receiver_agc};
 /// fn updated(clocked: &mut Clocked<'_, '_>) {
-///     agc::update_baseband_registers(&mut clocked.calibrating().hardware());
+///     let mut calibrating = clocked.calibrating();
+///     let mut hardware = calibrating.hardware();
+///     let (mut receiver, agc) = baseband_receiver_agc(&mut hardware);
+///     receiver.update(agc);
 /// }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::agc};
+/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::baseband_receiver_agc};
 /// fn updated(clocked: &mut Clocked<'_, '_>) {
-///     agc::update_baseband_registers(&mut clocked.hardware());
-/// }
-/// ```
-///
-/// ```compile_fail,E0277
-/// use oer_soc_espressif_esp32s31_hal::radio::{domain::Clocked, phy::agc};
-/// fn optimized(clocked: &mut Clocked<'_, '_>) {
-///     agc::enable_rx_11b_optimization(&mut clocked.hardware());
+///     let (mut receiver, agc) = baseband_receiver_agc(&mut clocked.hardware());
+///     receiver.update(agc);
 /// }
 /// ```
 pub struct PhyHardware<
@@ -59,14 +56,22 @@ pub struct PhyHardware<
     pub(crate) restore: &'a mut PhyRouteState,
     pub(crate) bus:
         &'a mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
-    pub(crate) clocks: core::marker::PhantomData<C>,
+    pub(crate) clocks: C,
 }
 
 /// A loan that says nothing of the calibration module's clocks.
-pub enum WithoutCalibration {}
+pub struct WithoutCalibration(());
 
-/// A loan for whose length the calibration module's clocks are held.
-pub enum WithCalibration {}
+/// The calibration module's clocks are held: the loan of its guard keeps one for its length.
+pub struct WithCalibration(());
+
+impl WithCalibration {
+    /// The proof of a loan over a journal, whose clocks are taken as held.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn held() -> Self {
+        Self(())
+    }
+}
 
 impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
     /// The same loan, for a shorter borrow.
@@ -75,7 +80,7 @@ impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
             registers: self.registers,
             restore: self.restore,
             bus: self.bus,
-            clocks: core::marker::PhantomData,
+            clocks: WithoutCalibration(()),
         }
     }
 
@@ -91,7 +96,7 @@ impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
             registers,
             restore,
             bus,
-            clocks: core::marker::PhantomData,
+            clocks: WithCalibration(()),
         }
     }
 }
@@ -132,7 +137,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
             registers: state.registers.radio_phy_mut(),
             restore: &mut state.phy,
             bus,
-            clocks: core::marker::PhantomData,
+            clocks: WithoutCalibration(()),
         }
     }
 
@@ -148,7 +153,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
                 registers: &mut registers.radio_phy,
                 restore: phy,
                 bus,
-                clocks: core::marker::PhantomData,
+                clocks: WithoutCalibration(()),
             },
             grant_timer: registers.coexistence.grant_timer(),
         }

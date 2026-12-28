@@ -9,59 +9,11 @@ use crate::{
     phy_blocks_mut,
     radio::phy::on_journal::{Hardware, on_journal, quiet, same_accesses},
     system::owner::PhyInitializationAccess,
-    types::PhyTxPowerTracking,
 };
 
 fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardware<'_, '_>)) {
     for fill in [0, u32::MAX] {
         same_accesses(quiet, fill, &operation, &expected);
-    }
-}
-
-#[test]
-fn the_saturation_entries_are_their_agc_operations() {
-    use super::agc::{self, ops};
-    same(
-        |hardware| agc::enable_rf_rx_saturation(hardware),
-        |hardware| ops::enable_rf_rx_saturation(&mut phy_blocks_mut(hardware).phy_agc_oracle),
-    );
-    same(
-        |hardware| agc::disable_rf_rx_saturation(hardware),
-        |hardware| ops::disable_rf_rx_saturation(&mut phy_blocks_mut(hardware).phy_agc_oracle),
-    );
-}
-
-#[test]
-fn the_tracking_entry_writes_the_value_given() {
-    use super::baseband::{self, ops};
-    for tracking in [PhyTxPowerTracking::Enabled, PhyTxPowerTracking::Disabled] {
-        same(
-            |hardware| baseband::configure_tx_power_tracking(hardware, tracking),
-            |hardware| {
-                ops::configure_tx_power_tracking(
-                    &mut phy_blocks_mut(hardware).phy_baseband_config_oracle,
-                    tracking,
-                );
-            },
-        );
-    }
-}
-
-#[test]
-fn the_wifi_enable_entries_write_the_wifi_enable_each_way() {
-    for (enable, value) in [(true, WifiEnable::Enabled), (false, WifiEnable::Disabled)] {
-        same(
-            |hardware| {
-                if enable {
-                    super::frequency::enable_wifi(hardware);
-                } else {
-                    super::frequency::disable_wifi(hardware);
-                }
-            },
-            |hardware| {
-                phy_blocks_mut(hardware).modem_syscon_radio.set_wifi(value);
-            },
-        );
     }
 }
 

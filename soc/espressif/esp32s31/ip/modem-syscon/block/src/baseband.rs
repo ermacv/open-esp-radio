@@ -85,6 +85,14 @@ impl<P: Placement> BasebandConfig<P> {
         });
     }
 
+    /// Complete rev0 ROM `phy_mac_enable_bb` (`0x2f82_7836`, size `0x2a`): the MAC's side on, then the
+    /// enable off and on again, three fresh reads and their writes.
+    pub fn enable_mac_side(&mut self) {
+        self.set_mac_side(Bit28Opaque::Enabled);
+        self.set_wifi(WifiEnable::Disabled);
+        self.set_wifi(WifiEnable::Enabled);
+    }
+
     /// The settings as they stand. The PHY's PBUS force asks the enable, as the vendor does.
     pub fn read(&self) -> wifi_bb_cfg::R {
         self.0.read_wifi_bb_cfg()

@@ -248,12 +248,13 @@ pub(crate) fn work_mode<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     if leave_debug_mode(registers) == PhyWifiEnable::Enabled {
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-        agc::configure_pbus_work_mode_pulse(registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
+            .configure_pbus_work_mode_pulse();
         crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
-        agc::clear_pbus_work_mode_pulse(registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
+            .clear_pbus_work_mode_pulse();
     }
 }
 

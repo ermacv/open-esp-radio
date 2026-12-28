@@ -271,14 +271,15 @@ pub(crate) fn work_mode<A: Answers>(
     counter: &RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     if crate::analog::pbus::leave_debug_mode(hardware)
         == oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
     {
         settle(counter, 1);
-        agc::configure_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .configure_pbus_work_mode_pulse();
         settle(counter, 2);
-        agc::clear_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .clear_pbus_work_mode_pulse();
     }
 }
 

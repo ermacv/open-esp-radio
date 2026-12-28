@@ -9,6 +9,15 @@
 //! [`registers`] is rendered from the unit's facts (`../facts/`): each register's fields and each
 //! division's type with its accessors.
 
+pub mod agc;
+pub mod channel;
+mod clock;
+pub mod clocked;
+pub mod configuration;
+mod low_rate;
+pub mod noise_floor;
+mod receiver_agc;
+
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(
     clippy::fn_params_excessive_bools,

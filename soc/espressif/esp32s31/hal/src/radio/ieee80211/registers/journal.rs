@@ -5,6 +5,7 @@
 use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 
+use oer_ip_espressif_wifi_bb_block::clocked as baseband;
 use oer_ip_espressif_wifi_mac_block::{ClockedBy, clocks};
 
 use super::{MacPlacement, RadioAccess, sealed};
@@ -25,6 +26,12 @@ impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Mac, WifiPowered<'_, JournalPlac
 {
 }
 impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Bus, WifiPowered<'_, JournalPlacement<'a, A, M>>>
+    for Hooked<'a, JournalLog<A, M>>
+{
+}
+
+impl<'a, A: Answers, M: Copy>
+    baseband::ClockedBy<baseband::clocks::Bus, super::WifiBus<'_, Hooked<'a, JournalLog<A, M>>>>
     for Hooked<'a, JournalLog<A, M>>
 {
 }

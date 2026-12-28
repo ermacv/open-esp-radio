@@ -4,10 +4,7 @@ use std::{vec, vec::Vec};
 
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::{
-    AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, HostPlacement,
-    RadioPhyParts, RadioPhyRegisters,
-};
+use super::{HostPlacement, RadioPhyParts, RadioPhyRegisters};
 
 /// Lend the complete PHY owner without taking a device claim or leaking memory.
 pub(crate) fn with_registers<R>(
@@ -94,25 +91,17 @@ pub(crate) fn with_registers_memory<R>(
     }
     let mut registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
-            phy_agc_oracle: AgcRegisters {
-                fe: phy_agc_oracle_fe,
-                wifi_bb: phy_agc_oracle_wifi_bb,
-                wifi_bb_brx: phy_agc_oracle_wifi_bb_brx,
-            },
-            phy_baseband_config_oracle: BasebandRegisters {
-                fe: phy_baseband_config_oracle_fe,
-                wifi_bb: phy_baseband_config_oracle_wifi_bb,
-                wifi_mac: phy_baseband_config_oracle_wifi_mac,
-            },
-            phy_clock_oracle: ClockRegisters {
-                fe: phy_clock_oracle_fe,
-                wifi_bb: phy_clock_oracle_wifi_bb,
-            },
-            phy_frequency_channel_oracle: FrequencyRegisters {
-                fe: phy_frequency_channel_oracle_fe,
-                wifi_bb: phy_frequency_channel_oracle_wifi_bb,
-                wifi_mac: phy_frequency_channel_oracle_wifi_mac,
-            },
+            phy_agc_oracle_fe,
+            phy_agc_oracle_wifi_bb,
+            phy_agc_oracle_wifi_bb_brx,
+            phy_baseband_config_oracle_fe,
+            phy_baseband_config_oracle_wifi_bb,
+            phy_baseband_config_oracle_wifi_mac,
+            phy_clock_oracle_fe,
+            phy_clock_oracle_wifi_bb,
+            phy_frequency_channel_oracle_fe,
+            phy_frequency_channel_oracle_wifi_bb,
+            phy_frequency_channel_oracle_wifi_mac,
             hp_sys_clkrst_radio,
             pmu_radio,
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(

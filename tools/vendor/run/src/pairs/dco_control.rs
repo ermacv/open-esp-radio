@@ -11,8 +11,9 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{ControlCleared, fault::PhyFault, within};
-use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
+use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -30,7 +31,7 @@ const CASES: [Stack; 2] = [Stack(0), Stack(0x55)];
 /// The last index of the Wi-Fi bank's generated table, which the vendor's generator answers and
 /// ours holds as a constant. SOURCE: `baseband`'s register init over the generated tables' 71 and
 /// 75 (HW_S31_PHY_MARKS_20261223).
-const LAST_GAIN: u8 = 71;
+const LAST_GAIN: Index<128> = Index::constant::<71>();
 
 /// The pair of `phy_xtal_duty_cal`.
 pub const XTAL_DUTY: Pair<Stack> = frame(
@@ -67,7 +68,7 @@ pub const RX_GAIN_TABLE: Pair<Stack> = frame(
     |_| vec![(Reg::A0, 0x985), (Reg::A1, 0)],
     &[
         ("phy_set_rx_gain_cal_dc_new", Answered::By(0)),
-        ("phy_gen_rx_gain_table", Answered::By(LAST_GAIN as u32)),
+        ("phy_gen_rx_gain_table", Answered::By(LAST_GAIN.to_u32())),
         ("phy_wr_rx_gain_mem_new", Answered::By(0)),
         ("phy_iq_corr_enable", Answered::By(0)),
     ],
@@ -194,7 +195,7 @@ fn held(
         });
         match limits {
             Limits::Kept => {}
-            Limits::Written => agc::configure_rx_gain_limits(hardware, LAST_GAIN),
+            Limits::Written => baseband_agc(hardware).configure_rx_gain_limits(LAST_GAIN),
         }
         held.map_err(|fault| format!("{fault:?}"))
     })

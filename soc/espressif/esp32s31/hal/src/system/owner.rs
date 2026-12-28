@@ -44,7 +44,15 @@ pub(crate) mod sealed {
 
     pub trait PhyInitializationAccess {}
 
-    pub trait CalibrationAccess {}
+    pub trait CalibrationAccess: SharedPhyAccess {
+        /// The shared PHY registers with the proof of the calibration module's clocks.
+        fn clocked_mut(
+            &mut self,
+        ) -> (
+            &mut RadioPhyRegisters<Self::Placement>,
+            &crate::radio::domain::WithCalibration,
+        );
+    }
 }
 
 /// Sealed protocol-neutral port accepted by named PHY HAL operations.
@@ -113,9 +121,17 @@ pub trait PhyInitializationAccess: SharedPhyContext + sealed::PhyInitializationA
 /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), is asked of it alone.
 pub trait CalibrationAccess: PhyInitializationAccess + sealed::CalibrationAccess {}
 
-impl<P: RadioPlacement> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
+impl<P: RadioPlacement> sealed::CalibrationAccess for PhyHardware<'_, P, WithCalibration> {
+    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
+        (self.registers, &self.clocks)
+    }
+}
 impl<P: RadioPlacement> CalibrationAccess for PhyHardware<'_, P, WithCalibration> {}
-impl<P: RadioPlacement> sealed::CalibrationAccess for SensedHardware<'_, P, WithCalibration> {}
+impl<P: RadioPlacement> sealed::CalibrationAccess for SensedHardware<'_, P, WithCalibration> {
+    fn clocked_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &WithCalibration) {
+        sealed::CalibrationAccess::clocked_mut(&mut self.hardware)
+    }
+}
 impl<P: RadioPlacement> CalibrationAccess for SensedHardware<'_, P, WithCalibration> {}
 
 impl<P: RadioPlacement, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {

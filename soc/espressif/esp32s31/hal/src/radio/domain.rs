@@ -186,7 +186,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// on.
     pub(crate) fn reset_wifi_mac_block<T>(
         &mut self,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
+        width: crate::radio::phy::PhyChannelWidth,
         pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::ModemSyscon>) -> T,
     ) -> T {
         let registers = &mut self.state_mut().registers;

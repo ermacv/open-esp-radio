@@ -23,7 +23,6 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
@@ -314,7 +313,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
     let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
         let mut state = PhyState::new(PhyConfig::production());
         hardware.begin_registration();
-        frequency::prepare_common_phy_control(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware).clear_cold_start();
         force_txrx::<_>(log, hardware, ForceTxRx::Hold);
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)

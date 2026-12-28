@@ -9,9 +9,12 @@
 use oer_ip_espressif_modem_pwr_block::{
     MacLocalTime, MacPowerInterruptRegisters, MacTime, WifiPowerWords,
 };
-use oer_ip_espressif_wifi_bb_block::registers::{LowRateReceiver, NoiseFloor};
+use oer_ip_espressif_wifi_bb_block::{
+    clocked as wifi_bb,
+    registers::{LowRateReceiver, NoiseFloor},
+};
 use oer_ip_espressif_wifi_mac_block::{
-    ClockedBy, Mac, Off, Open, Unreset, clocks,
+    BusClocked, ClockedBy, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
     registers::resets,
 };
@@ -34,8 +37,6 @@ mod sealed {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod journal;
-#[cfg(test)]
-pub(crate) mod over;
 
 /// The chip's Wi-Fi MAC parts at their fixed addresses: the owners' default.
 pub enum Chip {}
@@ -57,8 +58,10 @@ pub trait MacPlacement: sealed::Sealed {
         + for<'c> ClockedBy<clocks::Bus, WifiPowered<'c, Self::Radio>>;
     /// The placement of the parts of `MODEM_PWR`.
     type Power: Placement;
-    /// The placement of the parts of `WIFI_BB`.
-    type Baseband: Placement;
+    /// The placement of the parts of `WIFI_BB`, whose receive block's clock is the one of the MAC's
+    /// register bus.
+    type Baseband: Placement
+        + for<'m> wifi_bb::ClockedBy<wifi_bb::clocks::Bus, WifiBus<'m, Self::Mac>>;
 }
 
 impl MacPlacement for Chip {
@@ -66,6 +69,25 @@ impl MacPlacement for Chip {
     type Mac = At<instances::WifiMac>;
     type Power = At<instances::ModemPwr>;
     type Baseband = At<instances::WifiBb>;
+}
+
+/// The register bus of Wi-Fi has its clock, as a clocked MAC shows: `CLK_WIFI_APB_EN` is the clock of
+/// the MAC's registers and of the baseband's receive block
+/// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226).
+pub struct WifiBus<'m, P: Placement> {
+    _mac: BusClocked<'m, P>,
+}
+
+impl<'m, P: Placement> WifiBus<'m, P> {
+    /// What `mac` shows of the MAC's bus, said of Wi-Fi's.
+    pub(crate) const fn of(mac: BusClocked<'m, P>) -> Self {
+        Self { _mac: mac }
+    }
+}
+
+impl wifi_bb::ClockedBy<wifi_bb::clocks::Bus, WifiBus<'_, <Chip as MacPlacement>::Mac>>
+    for At<instances::WifiBb>
+{
 }
 
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.
@@ -287,4 +309,9 @@ const fn power_interrupt_bank(
 pub type MacInterruptEventRegisters<M = Chip> =
     oer_ip_espressif_wifi_mac_block::events::MacInterruptEventRegisters<<M as MacPlacement>::Mac>;
 
-pub mod phy_rate;
+impl<M: MacPlacement, S> RadioAccess<M, S> {
+    /// The baseband's measurement of the noise, lent to be read.
+    pub const fn noise_floor(&self) -> &NoiseFloor<M::Baseband> {
+        &self.baseband
+    }
+}

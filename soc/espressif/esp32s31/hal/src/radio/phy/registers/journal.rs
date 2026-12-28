@@ -3,15 +3,13 @@
 //! every part of the block over it, as the parts stand over the device's
 //! words.
 
+use oer_ip_espressif_wifi_bb_block::clocked::{ClockedBy, clocks};
 use oer_portable_machine_mmio::{Block, HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
 use oer_soc_espressif_esp32s31_pac as pac;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::{
-    AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
-    RadioPhyParts, RadioPhyRegisters, RadioPlacement,
-};
+use super::{PhyPlacement, RadioPhyParts, RadioPhyRegisters, RadioPlacement};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
 use crate::radio::{
     domain::{PhyHardware, WithCalibration},
@@ -22,6 +20,8 @@ use crate::system::owner::SensedHardware;
 /// A register block's placement over one memory of a journal whose test
 /// marks it with `M`.
 type Journal<'a, A, M> = Hooked<'a, JournalLog<A, M>>;
+
+impl<A: Answers, M: Copy> ClockedBy<clocks::Bus, WithCalibration> for Journal<'_, A, M> {}
 
 /// The placement of every block over one journal.
 pub struct JournalPlacement<'a, A: Answers, M>(core::marker::PhantomData<&'a JournalLog<A, M>>);
@@ -149,7 +149,7 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
             registers: &mut registers,
             restore: &mut restore,
             bus: &mut bus,
-            clocks: core::marker::PhantomData,
+            clocks: WithCalibration::held(),
         },
         &mut sensor,
         &mut sensor_supply,
@@ -330,25 +330,17 @@ fn parts<A: Answers, M: Copy>(
     }
     let registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
-            phy_agc_oracle: AgcRegisters {
-                fe: phy_agc_oracle_fe,
-                wifi_bb: phy_agc_oracle_wifi_bb,
-                wifi_bb_brx: phy_agc_oracle_wifi_bb_brx,
-            },
-            phy_baseband_config_oracle: BasebandRegisters {
-                fe: phy_baseband_config_oracle_fe,
-                wifi_bb: phy_baseband_config_oracle_wifi_bb,
-                wifi_mac: phy_baseband_config_oracle_wifi_mac,
-            },
-            phy_clock_oracle: ClockRegisters {
-                fe: phy_clock_oracle_fe,
-                wifi_bb: phy_clock_oracle_wifi_bb,
-            },
-            phy_frequency_channel_oracle: FrequencyRegisters {
-                fe: phy_frequency_channel_oracle_fe,
-                wifi_bb: phy_frequency_channel_oracle_wifi_bb,
-                wifi_mac: phy_frequency_channel_oracle_wifi_mac,
-            },
+            phy_agc_oracle_fe,
+            phy_agc_oracle_wifi_bb,
+            phy_agc_oracle_wifi_bb_brx,
+            phy_baseband_config_oracle_fe,
+            phy_baseband_config_oracle_wifi_bb,
+            phy_baseband_config_oracle_wifi_mac,
+            phy_clock_oracle_fe,
+            phy_clock_oracle_wifi_bb,
+            phy_frequency_channel_oracle_fe,
+            phy_frequency_channel_oracle_wifi_bb,
+            phy_frequency_channel_oracle_wifi_mac,
             hp_sys_clkrst_radio,
             pmu_radio,
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(

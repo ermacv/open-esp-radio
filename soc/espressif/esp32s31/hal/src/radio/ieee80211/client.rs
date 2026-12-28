@@ -54,7 +54,7 @@ use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::registers::{Chip, MacPlacement, RadioAccess, WifiRxDmaRegisters};
-use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
+use crate::radio::phy::{PhyChannelWidth, registers::RadioPlacement};
 use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
@@ -231,7 +231,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, OpenMac, WifiOn};
-    /// use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+    /// use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     /// fn reset<R: LendsRadio>(on: &mut WifiOn<'_, R>, running: OpenMac) {
     ///     let _ = on.reset_halted(running, PhyChannelWidth::Mhz20);
     /// }

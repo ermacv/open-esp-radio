@@ -7,6 +7,7 @@ use oer_ip_espressif_fe_block::{
         Clocks, table_memory_index_source::ForceDigitalGainEnable, word_0800_opaque::Bits0_1Opaque,
     },
 };
+use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 
 use super::on_journal::{Devices, Placed, quiet, same_over_fills};
@@ -99,7 +100,11 @@ fn the_gain_parameters_are_121_then_120_with_its_offset() {
     // SOURCE(esp32s31): ROM_REV0_PHY_AGC (`phy_agc_reg_init`): parameter 120 0x12 gives 0x62.
     same_over_fills(
         quiet,
-        |hardware| hardware.agc.set_gain_parameters(0x40, 0x12),
+        |hardware| {
+            hardware
+                .agc
+                .set_gain_parameters(Index::constant::<0x40>(), Index::constant::<0x12>())
+        },
         |hardware| {
             hardware.agc.modify_agc_parameter_control(|w| {
                 w.set_bits_4_11_opaque(0x40);
