@@ -433,7 +433,7 @@ fn link(
     let code = run_linker(arguments);
     laps.lap("the first link");
     if code != 0 {
-        return failed(code, &spec.sections);
+        return failed(code, spec.sections);
     }
     let mut placement =
         strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
@@ -494,7 +494,7 @@ fn link(
         let code = run_linker(arguments);
         laps.lap("the second link");
         if code != 0 {
-            return failed(code, &spec.sections);
+            return failed(code, spec.sections);
         }
     }
     strict::verify(
@@ -516,7 +516,7 @@ fn link(
 /// into the SRAM, they are named beside it: the region's overflow names the last one alone.
 fn failed(
     code: i32,
-    sections: &oer_build_chip_profile::image_sections::ImageSections,
+    sections: oer_build_chip_profile::image_sections::ImageSections,
 ) -> crate::Result<i32> {
     use oer_build_chip_facts::{RuntimeRegion, StandardSection};
     let moved: Vec<String> = StandardSection::ALL

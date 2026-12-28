@@ -21,7 +21,7 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_build_chip_facts::StandardSection;
-use oer_build_image_report::hot::{ByImage, CachedData, HotReach, Reached, Unreached};
+use oer_build_image_report::hot::{ByImage, CachedData, Held, HotReach, Reached, Unreached};
 
 use crate::Result;
 use crate::interrupts::code::Location;
@@ -251,27 +251,26 @@ pub(crate) fn part(
     let by_image = moved
         .iter()
         .map(|(section, range)| {
-            let mut code: Vec<_> = strict_code
-                .iter()
-                .filter(|(at, _)| range.contains(at))
-                .map(|(&at, &size)| (image.function_at(at), size))
-                .collect();
-            code.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let data = if *section == StandardSection::Text {
-                CachedData::default()
+            let holds = if *section == StandardSection::Text {
+                let mut code: Vec<_> = strict_code
+                    .iter()
+                    .filter(|(at, _)| range.contains(at))
+                    .map(|(&at, &size)| (image.function_at(at), size))
+                    .collect();
+                code.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                Held::Code(code)
             } else {
-                data(
+                Held::Data(data(
                     image,
                     named
                         .iter()
                         .filter(|(_, _, target)| range.contains(target))
                         .map(|&(function, _, target)| (function, target)),
-                )
+                ))
             };
             ByImage {
                 section: section.name().to_owned(),
-                code,
-                data,
+                holds,
             }
         })
         .collect();

@@ -119,42 +119,48 @@ impl UncachedRoot {
 #[serde(deny_unknown_fields)]
 pub struct ByImage {
     pub section: String,
+    pub holds: Held,
+}
+
+/// What a section that the image moved holds of the code that must run without the cache.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Held {
     /// The strict functions in it with their octets, the largest first.
-    pub code: Vec<(String, u32)>,
+    Code(Vec<(String, u32)>),
     /// The addresses in it that the code names whose data must be in no cached memory.
-    pub data: CachedData,
+    Data(CachedData),
 }
 
 impl ByImage {
     fn render(&self, out: &mut String) {
-        let Self {
-            section,
-            code,
-            data,
-        } = self;
-        if section == "text" {
-            let bytes = code
-                .iter()
-                .fold(0_u64, |sum, (_, bytes)| sum.saturating_add((*bytes).into()));
-            push_line!(
-                out,
-                "  .{section}: {bytes} bytes of strict code in {} functions",
-                code.len()
-            );
-            for (function, bytes) in code {
-                push_line!(out, "    {bytes:>6} {function}");
-            }
-        } else {
-            push_line!(
-                out,
-                "  .{section}: {} addresses that strict code names, from {} functions",
-                data.functions
+        let section = &self.section;
+        match &self.holds {
+            Held::Code(code) => {
+                let bytes = code
                     .iter()
-                    .fold(0_usize, |sum, (_, count)| sum.saturating_add(*count)),
-                data.functions.len()
-            );
-            for (function, count) in &data.functions {
-                push_line!(out, "    {count:>6} {function}");
+                    .fold(0_u64, |sum, (_, bytes)| sum.saturating_add((*bytes).into()));
+                push_line!(
+                    out,
+                    "  .{section}: {bytes} bytes of strict code in {} functions",
+                    code.len()
+                );
+                for (function, bytes) in code {
+                    push_line!(out, "    {bytes:>6} {function}");
+                }
+            }
+            Held::Data(data) => {
+                push_line!(
+                    out,
+                    "  .{section}: {} addresses that strict code names, from {} functions",
+                    data.functions
+                        .iter()
+                        .fold(0_usize, |sum, (_, count)| sum.saturating_add(*count)),
+                    data.functions.len()
+                );
+                for (function, count) in &data.functions {
+                    push_line!(out, "    {count:>6} {function}");
+                }
             }
         }
     }
@@ -162,7 +168,7 @@ impl ByImage {
 
 /// The addresses in cached memory code reads, by relocation: each reading
 /// function and how many distinct addresses it reads, the most first.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CachedData {
     pub functions: Vec<(String, usize)>,

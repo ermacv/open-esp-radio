@@ -640,10 +640,10 @@ fn a_failed_link_names_the_sections_that_the_image_put_into_the_sram() {
         ..ImageSections::default()
     };
     // The linker has said its cause, and the image has no part in it.
-    assert_eq!(failed(3, &sections).unwrap(), 3);
+    assert_eq!(failed(3, sections).unwrap(), 3);
     sections.text = Some(RuntimeRegion::Sram);
     sections.bss = Some(RuntimeRegion::Sram);
-    let error = failed(3, &sections).unwrap_err().to_string();
+    let error = failed(3, sections).unwrap_err().to_string();
     assert!(
         error.contains("puts `.text`, `.bss` into the SRAM"),
         "{error}"

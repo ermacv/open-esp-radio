@@ -29,15 +29,13 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
         by_image: vec![
             ByImage {
                 section: "text".into(),
-                code: vec![("handler".into(), 90), ("leaf".into(), 10)],
-                data: CachedData::default(),
+                holds: Held::Code(vec![("handler".into(), 90), ("leaf".into(), 10)]),
             },
             ByImage {
                 section: "rodata".into(),
-                code: Vec::new(),
-                data: CachedData {
+                holds: Held::Data(CachedData {
                     functions: vec![("handler".into(), 2)],
-                },
+                }),
             },
         ],
         unreached_sram: vec![Unreached {
