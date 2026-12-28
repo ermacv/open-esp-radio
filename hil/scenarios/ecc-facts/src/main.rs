@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 12] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -37,6 +37,10 @@ const CASES: [Case; 11] = [
     Case {
         name: "operands",
         run: operands,
+    },
+    Case {
+        name: "scalars",
+        run: scalars,
     },
     Case {
         name: "borders",
@@ -414,6 +418,76 @@ fn operands(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 ends.iter().all(|other| at_once(*end, *other)),
                 format!("{source_name}/{name} ends at a moment of its own: {ends:?}"),
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// How often each of the chosen products is made.
+const TURNS: u16 = 16;
+
+/// The products whose times are compared: one point by the scalars' borders, by those of few ones and of
+/// many and by some at random, and other points by one of these.
+fn products(draw: &mut Draw) -> [(&'static str, Operands); 11] {
+    let points: [(Number, Number); 3] = core::array::from_fn(|_| draw.point().words());
+    let randoms: [Number; 3] = core::array::from_fn(|_| draw.scalar());
+    let ([first, second, third], [one, two, three]) = (points, randoms);
+    let dense = [
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        0,
+    ];
+    [
+        ("one", ONE, first),
+        ("two", [2, 0, 0, 0, 0, 0, 0, 0], first),
+        ("sparse", [1, 0, 0, 0, 1, 0, 0, 0], first),
+        ("one-high-bit", [0, 0, 0, 0, 0, 0, 0, 0x8000_0000], first),
+        ("dense", dense, first),
+        ("greatest", minus_one(&ORDER), first),
+        ("random-1", one, first),
+        ("random-2", two, first),
+        ("random-3", three, first),
+        ("random-1-second-point", one, second),
+        ("random-1-third-point", one, third),
+    ]
+    .map(|(name, k, (px, py))| {
+        let operands = Operands {
+            k,
+            px,
+            py,
+            ..Operands::default()
+        };
+        (name, operands)
+    })
+}
+
+/// What the time of a product tells of its scalar and its point, in the plain mode and in the one that is
+/// called constant-time.
+fn scalars(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let cells = products(&mut Draw::new());
+    for (source, source_name) in SOURCES {
+        for (work, name) in [
+            (Work::Multiply, "plain"),
+            (Work::MultiplyConstantTime, "constant-time"),
+        ] {
+            let mut spreads = cells.map(|_| Spread::EMPTY);
+            // In turn, so that what drifts is no product's own.
+            for _ in 0..TURNS {
+                for ((_, operands), spread) in cells.iter().zip(&mut spreads) {
+                    spread.add(Ticks::new(calculate(cx, source, work, *operands)?.cycles));
+                }
+            }
+            for ((cell, _), spread) in cells.iter().zip(spreads) {
+                cx.measure(
+                    format!("scalars/{source_name}/{name}/{cell}"),
+                    spread.value(),
+                );
+            }
         }
     }
     Ok(())

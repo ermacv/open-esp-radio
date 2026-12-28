@@ -55,17 +55,16 @@ A hart's bound is proven when it is complete, no handler may lower the
 interrupt level, and it reaches no function without a frame record and
 without its one coverage review (the stack check's coverage), as a task
 stack's; a proven bound takes `align16(ceil(bound * (100 + margin) / 100)) + guard`,
-with the image's margin (`[package.metadata.open-radio]
-stack-margin-percent`, zero included, one figure for both kinds of stack)
+with the margin the image names for this stack of this hart (`margin-percent`, zero included)
 or else the policy's `stack_margin_percent`; a hart whose bound is not proven takes the size
-its image declares (`isr-stack = { boot = <bytes>, 1 = <bytes> }`, harts
-named as `harts` names them) plus its guard, with no margin added. A size
+its image declares (`bytes`) plus its guard, with no margin added. What an image says of each
+stack of each hart is its one table
+([the harts and their stacks](../build/README.md#the-harts-and-their-stacks)). A size
 has one source: a hart with neither a proof nor a declaration fails the
 build naming the key and the hart, and a declaration for a hart whose bound
 is proven fails naming the proof. The diagnostic flag of a probe build
 changes neither. The guards are the stack policy's (`isr_stack_guard_bytes`),
-placed unless the image declines them (`isr-stack-guard = "declined"`:
-zero guard bytes for every hart). Hart 0's stack is rounded to hart 1's
+placed unless the image declines a hart's (`guard = "declined"`: zero guard bytes). Hart 0's stack is rounded to hart 1's
 placed guard so that the guard is aligned; what limits a stack is the SRAM, and stacks that do
 not fit fail with their figures. The SRAM left for strict code is counted
 from the selected sizes, so the placeholder does not change the result.
@@ -108,15 +107,14 @@ is complete and reaches no function
 without a frame record and without its one coverage review (the stack
 check's coverage); a proven bound takes
 `align16(ceil(bound * (100 + margin) / 100))` (at least 16 bytes); a hart
-whose bound is not proven takes the size its image declares (`stack =
-{ boot = <bytes>, 1 = <bytes> }`). A size has one source, as for the
+whose bound is not proven takes the size its image declares for it (`stack = { bytes = … }`). A size has one source, as for the
 interrupt stacks: neither a proof nor a declaration fails the link naming
 the unresolved sites and the key, and a declaration beside a proof fails
 naming the proof. The guard (`stack_guard_bytes` of the policy, placed
-unless the image declines it with `stack-guard = "declined"`) lies
-below the stack's bottom, its start aligned to its size within the task
-stacks' section (`.stack`, in the region of the chip's
-`[memory] stacks`); trigger 0 watches it. After the second link a proven
+unless the image declines the hart's) lies
+below the stack's bottom, its start aligned to its size within the section of the
+stack's region: `.stack` in PSRAM or `.sram.stack` in SRAM, each hart's where the image
+names it (`region`) or else where the chip's `[memory] stacks` does; trigger 0 watches it. After the second link a proven
 bound must equal the first link's and fit the allocation; otherwise the link
 fails with both bounds and attempts nothing further. The image's placement
 range for the stack is then exactly the linked size.

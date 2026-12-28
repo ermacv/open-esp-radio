@@ -166,6 +166,14 @@ selector back. Every neighboring field of `ROOT_CLK_CONF` is preserved. The
 runtime's PHY receives the same part, `LpAonRadioClock`, through the
 separate runtime root. RC_FAST has no startup profile.
 
+The modem's clocks are kept by two IP blocks, whose devices the radio domain holds and
+writes by the set of the modules that are held:
+`oer-soc-espressif-esp32s31-ip-modem-syscon-block` has the gates of the modem's blocks, their
+maps, their resets, each lent to its block, and the Wi-Fi baseband's settings, which are the
+PHY's; `oer-soc-espressif-esp32s31-ip-modem-lpcon-block` has the low-power side's gates, the
+source of Wi-Fi's low-power clock and the PHY's tick. The bootstrap opens
+the analog bus's gate and selects its source by the same two devices, for as long as it needs the bus.
+
 Timer group zero's frequency counter is the IP block
 `oer-ip-espressif-timg-block` (`FrequencyCounter`), and its target word is
 `CalibrationClock` of `oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block`: the split makes

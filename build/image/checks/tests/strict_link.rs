@@ -122,10 +122,8 @@ fn archive(bytes: &[u8]) -> Vec<u8> {
 /// `strict`, whose sections follow the anchors the family's insert rows
 /// name, in SRAM; the linked bytes.
 fn link(input: &str, strict: &oer_build_chip_render::parts::Strict, output: &Path) -> Vec<u8> {
-    let (facts, _) = oer_build_chip_facts::tracked::facts("esp32s31").unwrap();
     let rows = oer_build_chip_facts::sections::family().unwrap();
     let part = oer_build_chip_render::parts::link(
-        &facts,
         &rows,
         &oer_build_chip_render::parts::LinkData {
             stacks: Vec::new(),

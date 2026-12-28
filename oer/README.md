@@ -63,7 +63,7 @@ Five images begin so: [`formatted-text`](../examples/README.md), [`log`](../exam
 
 ## A second hart
 
-An image declares its harts (`[package.metadata.open-radio] harts = ["boot", 1]`) and takes
+An image declares its harts (`[package.metadata.open-radio] harts = { boot = {}, 1 = {} }`) and takes
 the feature `second-hart`. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
 gives it at rest; `secondary::second!` names what the program runs there and what it lends
 it, and `Hart1::run` begins a run, which ends when that function returns. Its executor's

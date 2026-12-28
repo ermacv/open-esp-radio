@@ -37,8 +37,11 @@ pub struct Vectors {
     /// The hart's pointer ([`crate::Widths::pointer_bytes`]): a table's
     /// word.
     pub pointer_bytes: u32,
-    /// The region the generated linker script places the task stacks in.
+    /// The region a hart's task stack lies in where the image names none for
+    /// it (`[memory] stacks`).
     pub stacks: crate::RuntimeRegion,
+    /// The region of each hart's task stack that the image names.
+    pub stack_regions: alloc::collections::BTreeMap<u32, crate::RuntimeRegion>,
     /// The harts the image runs, one bit a hart: what is generated for a
     /// hart (its line entries, its table's words, its secondary entry) is
     /// generated for these alone. [`Vectors::of`] takes every hart of the
@@ -105,10 +108,19 @@ impl Vectors {
                 .stack_alignment_bytes,
             pointer_bytes: facts.widths.pointer_bytes,
             stacks,
+            stack_regions: alloc::collections::BTreeMap::new(),
             used: 1_u32
                 .checked_shl(harts)
                 .map_or(u32::MAX, |bit| bit.wrapping_sub(1)),
         })
+    }
+
+    /// The region the linker script places hart `hart`'s task stack in.
+    pub fn stack_region(&self, hart: u32) -> crate::RuntimeRegion {
+        self.stack_regions
+            .get(&hart)
+            .copied()
+            .unwrap_or(self.stacks)
     }
 
     /// The symbol of the entry of `line` on `hart`.

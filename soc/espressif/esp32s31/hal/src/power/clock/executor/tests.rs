@@ -77,12 +77,12 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
         *log.borrow(),
         [
             Operation::PreparePowerState,
-            Operation::Device(ModemClockDevice::ModemAdcCommonFe, true),
-            Operation::Device(ModemClockDevice::ModemPrivateFe, true),
+            Operation::Device(ModemClockDevice::Gates(Gates::FrontEndCommon), true),
+            Operation::Device(ModemClockDevice::Gates(Gates::FrontEndPrivate), true),
             Operation::AcquirePll,
             Operation::Device(ModemClockDevice::PllSourceGate, true),
             Operation::AcquireAnalogI2c,
-            Operation::Device(ModemClockDevice::WifiBaseband80x1, true),
+            Operation::Device(ModemClockDevice::Gates(Gates::WifiBaseband80x1), true),
         ]
     );
 
@@ -92,12 +92,12 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
     assert_eq!(
         *log.borrow(),
         [
-            Operation::Device(ModemClockDevice::ModemAdcCommonFe, false),
-            Operation::Device(ModemClockDevice::ModemPrivateFe, false),
+            Operation::Device(ModemClockDevice::Gates(Gates::FrontEndCommon), false),
+            Operation::Device(ModemClockDevice::Gates(Gates::FrontEndPrivate), false),
             Operation::Device(ModemClockDevice::PllSourceGate, false),
             Operation::ReleasePll,
             Operation::ReleaseAnalogI2c,
-            Operation::Device(ModemClockDevice::WifiBaseband80x1, false),
+            Operation::Device(ModemClockDevice::Gates(Gates::WifiBaseband80x1), false),
             Operation::WithdrawPowerState,
         ]
     );
@@ -114,7 +114,10 @@ fn phy_and_calibration_publish_power_before_any_clock_edge() {
         execute_acquire(&mut clocks, module, &mut port, &mut platform);
         let operations = log.borrow();
         assert_eq!(operations.first(), Some(&Operation::PreparePowerState));
-        assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband80x1, true)));
+        assert!(operations.contains(&Operation::Device(
+            ModemClockDevice::Gates(Gates::WifiBaseband80x1),
+            true
+        )));
         if module == ModemClockModule::PhyCalibration {
             assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband, true)));
         }

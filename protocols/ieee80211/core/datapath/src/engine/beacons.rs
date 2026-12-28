@@ -407,6 +407,8 @@ where
     }
 
     /// Write the beacon of `tbtt`. Without a block none goes: the next one says what it would have said.
+    #[cold]
+    #[inline(never)]
     fn beacon<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
@@ -440,6 +442,8 @@ where
     }
 
     /// Answer `address`, which looked for the network, once: who hears nothing asks again.
+    #[cold]
+    #[inline(never)]
     fn answers<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,

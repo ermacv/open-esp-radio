@@ -22,9 +22,7 @@ fn the_rf_baseband_control_clears_the_wifi_enable() {
             |hardware| {
                 phy_blocks_mut(hardware)
                     .modem_syscon_radio
-                    .modify_wifi_bb_cfg(|w| {
-                        w.set_wifi_enable(WifiEnable::Disabled);
-                    });
+                    .set_wifi(WifiEnable::Disabled);
             },
         );
     }

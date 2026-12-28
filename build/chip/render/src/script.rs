@@ -68,11 +68,25 @@ pub(crate) fn refused(error: oer_build_link_script::Error) -> oer_build_chip_fac
 }
 
 /// The scripts of the tracked chip `id`, from its facts and the family's
-/// link rows, and the files they are read from.
+/// link rows, and the files they are read from: of an image that names no
+/// region for a task stack.
 pub fn tracked(id: &str) -> Result<(Scripts, Vec<String>)> {
+    tracked_with(id, |_| Ok(None))
+}
+
+/// The same for an image whose word of the region of a hart's task stack is `region`'s.
+pub fn tracked_with(
+    id: &str,
+    region: impl Fn(u32) -> Result<Option<RuntimeRegion>>,
+) -> Result<(Scripts, Vec<String>)> {
     let (facts, files) = oer_build_chip_facts::tracked::facts(id)?;
     let rows = oer_build_chip_facts::sections::family()?;
-    let vectors = Vectors::of(&facts)?;
+    let mut vectors = Vectors::of(&facts)?;
+    for hart in 0..vectors.harts {
+        if let Some(region) = region(hart)? {
+            vectors.stack_regions.insert(hart, region);
+        }
+    }
     let (module_file, _) = crate::link::module_layer(&files)?;
     let (layout, layout_files) = StagedLayout::tracked(id)?;
     let scripts = scripts(&Chip {
@@ -145,8 +159,8 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
         },
     };
     Ok((
-        crate::parts::image_script(chip.facts, chip.rows, 1)?,
-        crate::parts::link_script(chip.facts, chip.rows, &data)?,
+        crate::parts::image_script(chip.rows, 1)?,
+        crate::parts::link_script(chip.rows, &data)?,
     ))
 }
 
@@ -238,7 +252,7 @@ impl<'a> Chip<'a> {
     }
 
     /// The outputs of `image` on this chip: those in the ROM's words are left out where its
-    /// ROM keeps none.
+    /// ROM keeps none, and those of task stacks in a region where no hart's lies.
     fn outputs_of(&self, image: SectionImage) -> impl Iterator<Item = &'a Row> + use<'a> {
         let kept = self
             .facts
@@ -246,14 +260,20 @@ impl<'a> Chip<'a> {
             .as_ref()
             .is_some_and(|rom| rom.stood.is_some());
         let rows = self.rows;
+        let vectors = self.vectors;
         rows.link
             .outputs_of(image)
             .filter(move |row| kept || row.region != LinkRegion::RomStood)
+            .filter(move |row| {
+                row.body != Some(Body::TaskStacks)
+                    || (0..vectors.harts)
+                        .any(|hart| link_region(vectors.stack_region(hart)) == row.region)
+            })
     }
 
     /// The region `region` names in `image`'s script.
     fn region_name(&self, image: SectionImage, region: LinkRegion) -> Result<&'a str> {
-        region_name(self.facts, self.rows, image, region)
+        region_name(self.rows, image, region)
     }
 
     /// An owner's alignment, with the fact that states it.
@@ -302,22 +322,9 @@ impl<'a> Chip<'a> {
 
 /// The region `region` names in `image`'s script: a name of
 /// `[link.regions]`. The runtime sees stage two's PSRAM, the bootstrap the
-/// whole PSRAM and its flash window; `[memory] stacks` names one of the
-/// runtime's.
-pub(crate) fn region_name<'a>(
-    facts: &Facts,
-    rows: &'a Layout,
-    image: SectionImage,
-    region: LinkRegion,
-) -> Result<&'a str> {
+/// whole PSRAM and its flash window.
+pub(crate) fn region_name(rows: &Layout, image: SectionImage, region: LinkRegion) -> Result<&str> {
     let names = &rows.link.regions;
-    let stacks = || {
-        facts
-            .memory
-            .as_ref()
-            .map(|memory| memory.stacks)
-            .ok_or_else(|| format!("{}: no `[memory]`", facts.id))
-    };
     Ok(match (image, region) {
         (_, LinkRegion::Sram) => &names.sram,
         (_, LinkRegion::Retained) => &names.retained,
@@ -325,12 +332,7 @@ pub(crate) fn region_name<'a>(
         (SectionImage::Bootstrap, LinkRegion::Psram) => &names.psram,
         (SectionImage::Bootstrap, LinkRegion::FlashXip) => &names.flash_xip,
         (SectionImage::Bootstrap, LinkRegion::RomStood) => &names.rom_stood,
-        (SectionImage::Runtime, LinkRegion::Stacks) => match stacks()? {
-            RuntimeRegion::Sram => &names.sram,
-            RuntimeRegion::Psram => &names.runtime_psram,
-        },
-        (SectionImage::Runtime, LinkRegion::FlashXip | LinkRegion::RomStood)
-        | (SectionImage::Bootstrap, LinkRegion::Stacks) => {
+        (SectionImage::Runtime, LinkRegion::FlashXip | LinkRegion::RomStood) => {
             return Err(format!("the {image:?} image has no `{region:?}` region").into());
         }
     })
@@ -471,12 +473,22 @@ fn interrupt_stacks(chip: &Chip<'_>, body: &mut Vec<Statement>) {
     }
 }
 
-/// Each hart's task stack: its guard below its bottom, aligned to the
-/// guard's size and the stack's alignment, then the stack.
-fn task_stacks(chip: &Chip<'_>, body: &mut Vec<Statement>) {
+/// A region of the runtime's as the link rows name it.
+const fn link_region(region: RuntimeRegion) -> LinkRegion {
+    match region {
+        RuntimeRegion::Sram => LinkRegion::Sram,
+        RuntimeRegion::Psram => LinkRegion::Psram,
+    }
+}
+
+/// The task stack of each hart whose region is `region`: its guard below its
+/// bottom, aligned to the guard's size and the stack's alignment, then the stack.
+fn task_stacks(chip: &Chip<'_>, region: LinkRegion, body: &mut Vec<Statement>) {
     let (alignment, alignment_source) = stack_alignment(chip);
     let source = |fact: &str| chip.chip(format!("`[interrupts] harts`: {fact}"));
-    for hart in 0..chip.vectors.harts {
+    for hart in (0..chip.vectors.harts)
+        .filter(|hart| link_region(chip.vectors.stack_region(*hart)) == region)
+    {
         let names = Names::of(hart);
         let used = Expr::symbol(&names.task_bytes).gt(number(0));
         body.push(Statement::Dot(
@@ -639,7 +651,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
     match row.body {
         Some(Body::StageTwoHeader) => stage_two_header(chip, &mut body)?,
         Some(Body::InterruptStacks) => interrupt_stacks(chip, &mut body),
-        Some(Body::TaskStacks) => task_stacks(chip, &mut body),
+        Some(Body::TaskStacks) => task_stacks(chip, row.region, &mut body),
         Some(Body::RegionEnd) => body.push(Statement::Dot(
             Expr::region_end(region),
             family("the stack takes the rest of its region"),
@@ -940,12 +952,15 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
         family("`[placement] entry`"),
     ));
     let vectors = chip.vectors;
-    let stacks = chip.region_name(SectionImage::Runtime, LinkRegion::Stacks)?;
     let (alignment, _) = stack_alignment(chip);
     let source = |fact: &str| chip.chip(format!("`[interrupts] harts`: {fact}"));
     for hart in 0..vectors.harts {
         let names = Names::of(hart);
         let sram = chip.region_name(SectionImage::Runtime, LinkRegion::Sram)?;
+        let stacks = chip.region_name(
+            SectionImage::Runtime,
+            link_region(vectors.stack_region(hart)),
+        )?;
         for (stack, kind, region) in [(Stack::Isr, "irq", sram), (Stack::Main, "task", stacks)] {
             let bottom = Expr::symbol(symbol(hart, StackSymbol::Bottom(stack)));
             let top = Expr::symbol(symbol(hart, StackSymbol::Top(stack)));
@@ -1508,15 +1523,34 @@ mod tests {
     #[test]
     fn the_task_stacks_follow_the_region_the_facts_name() {
         let mut inputs = inputs();
-        inputs.facts.memory.as_mut().unwrap().stacks = RuntimeRegion::Sram;
+        inputs.vectors.stacks = RuntimeRegion::Sram;
         let runtime = scripts_of(&inputs).unwrap().runtime;
         assert!(runtime.contains(
-            ".stack ALIGN((ADDR(.dma.bss) + SIZEOF(.dma.bss)), MAX(0x10, ALIGNOF(.stack))) (NOLOAD) :"
+            ".sram.stack ALIGN((ADDR(.dma.bss) + SIZEOF(.dma.bss)), MAX(0x10, ALIGNOF(.sram.stack))) (NOLOAD) :"
         ));
         assert!(
             runtime
                 .contains(".bss ALIGN((ADDR(.runtime.payload_end) + SIZEOF(.runtime.payload_end))")
         );
+    }
+
+    #[test]
+    fn a_hart_s_task_stack_lies_in_the_region_named_for_it_alone() {
+        let mut inputs = inputs();
+        inputs.vectors.stack_regions.insert(0, RuntimeRegion::Sram);
+        let runtime = scripts_of(&inputs).unwrap().runtime;
+        let section = |name: &str| {
+            let begins = format!("{name} ALIGN(");
+            runtime
+                .lines()
+                .skip_while(|line| !line.trim_start().starts_with(&begins))
+                .take_while(|line| !line.trim_start().starts_with("} >"))
+                .collect::<String>()
+        };
+        let bottom = |hart: u32| symbol(hart, StackSymbol::Bottom(Stack::Main));
+        let [internal, external] = [section(".sram.stack"), section(".stack")];
+        assert!(internal.contains(&bottom(0)) && !internal.contains(&bottom(1)));
+        assert!(external.contains(&bottom(1)) && !external.contains(&bottom(0)));
     }
 
     /// The runtime's lines that hold a section off its region's origin.

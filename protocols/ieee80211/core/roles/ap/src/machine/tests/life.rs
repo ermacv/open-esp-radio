@@ -3,6 +3,7 @@
 
 use super::*;
 use FrameEnd::{Delivered, NotAcknowledged};
+use oer_protocols_ieee80211_core_security_rsn::announced::AnnouncedParameters;
 use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::RsnApHandshake, frames::parse_gtk_key_data,
 };
@@ -293,7 +294,15 @@ fn message3s(client: fn(u8) -> Client, protection: Option<GroupManagementCipher>
         let igtk = plain.windows(4).any(|kde| kde == [0, 0x0f, 0xac, 9]);
         assert_eq!(igtk, protection.is_some());
         let elements = ApSecurityPolicy::Wpa2.advertisement();
-        let group = parse_gtk_key_data(plain, elements.rsne(), &[], protection).unwrap();
+        let group = parse_gtk_key_data(
+            plain,
+            AnnouncedParameters::Plain {
+                rsn_ie: elements.rsne(),
+                rsnxe: &[],
+            },
+            protection,
+        )
+        .unwrap();
         assert_eq!(group.igtk.is_some(), protection.is_some());
         assert_eq!(group.gtk.key_id().get(), 1);
         keys.push(*group.gtk.key().as_bytes());

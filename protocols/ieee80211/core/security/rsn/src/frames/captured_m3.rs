@@ -11,6 +11,7 @@
 //! bytes are retained unchanged; SNonce is from Message 2.
 
 use super::*;
+use crate::announced::AnnouncedParameters;
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The negotiated group management cipher of an association that protects
@@ -75,7 +76,15 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
     );
     assert!(frame.check_mic(&ptk, &mut SoftwareAes128).is_ok());
     let plain = crate::test_unwrap_bytes(ptk.kek(), frame.key_data()).unwrap();
-    let keys = parse_gtk_key_data(plain.as_slice(), &RSN_IE, &[], BIP).unwrap();
+    let keys = parse_gtk_key_data(
+        plain.as_slice(),
+        AnnouncedParameters::Plain {
+            rsn_ie: &RSN_IE,
+            rsnxe: &[],
+        },
+        BIP,
+    )
+    .unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
     assert_eq!(keys.gtk.key().as_bytes(), &GTK);
     assert_eq!(
@@ -88,7 +97,15 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
     for raw_id in 0..=3 {
         let mut changed = std::vec::Vec::from(plain.as_slice());
         changed[28] = raw_id;
-        let keys = parse_gtk_key_data(&changed, &RSN_IE, &[], BIP).unwrap();
+        let keys = parse_gtk_key_data(
+            &changed,
+            AnnouncedParameters::Plain {
+                rsn_ie: &RSN_IE,
+                rsnxe: &[],
+            },
+            BIP,
+        )
+        .unwrap();
         let install = crate::keys::RsnKeyInstall::group(&keys.gtk, frame.key_receive_sequence());
         assert_eq!(
             install.kind(),

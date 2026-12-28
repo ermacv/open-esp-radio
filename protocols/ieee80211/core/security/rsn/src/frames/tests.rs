@@ -1,4 +1,5 @@
 use super::*;
+use crate::announced::AnnouncedParameters;
 use crate::bip::BipPacketNumber;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::ElementId;
@@ -47,9 +48,16 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
     );
     let data = RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None).unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
-    let parsed = parse_gtk_key_data(data.as_bytes(), &rsn, &[], None)
-        .map(|keys| keys.gtk)
-        .unwrap();
+    let parsed = parse_gtk_key_data(
+        data.as_bytes(),
+        AnnouncedParameters::Plain {
+            rsn_ie: &rsn,
+            rsnxe: &[],
+        },
+        None,
+    )
+    .map(|keys| keys.gtk)
+    .unwrap();
     assert_eq!(parsed.key_id().get(), 2);
     assert_eq!(parsed.key().as_bytes(), &[0x5a; 16]);
 }
@@ -69,7 +77,15 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
     );
     let data = RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk)).unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
-    let keys = parse_gtk_key_data(data.as_bytes(), &rsn, &rsnxe, BIP).unwrap();
+    let keys = parse_gtk_key_data(
+        data.as_bytes(),
+        AnnouncedParameters::Plain {
+            rsn_ie: &rsn,
+            rsnxe: &rsnxe,
+        },
+        BIP,
+    )
+    .unwrap();
     assert_eq!(keys.gtk.key().as_bytes(), &[0x5a; 16]);
     let parsed = keys.igtk.unwrap();
     assert_eq!(
@@ -131,7 +147,16 @@ fn key_data_that_is_not_understood_is_passed_over() {
     );
     let built = RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk)).unwrap();
     let known = elements(built.as_bytes());
-    let message3 = |body: &[u8]| parse_gtk_key_data(body, &rsn, &rsnxe, BIP);
+    let message3 = |body: &[u8]| {
+        parse_gtk_key_data(
+            body,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &rsnxe,
+            },
+            BIP,
+        )
+    };
     for foreign in not_understood() {
         for place in 0..=known.len() {
             let mut body = known.clone();
@@ -290,9 +315,16 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
     other[1] = 20;
     other[2] = 1;
     assert_eq!(
-        parse_gtk_key_data(data.as_bytes(), &other, &[], None)
-            .map(|keys| keys.gtk)
-            .err(),
+        parse_gtk_key_data(
+            data.as_bytes(),
+            AnnouncedParameters::Plain {
+                rsn_ie: &other,
+                rsnxe: &[]
+            },
+            None
+        )
+        .map(|keys| keys.gtk)
+        .err(),
         Some(RsnFrameError::RsnIeMismatch)
     );
 
@@ -301,9 +333,16 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
     duplicate[..46].copy_from_slice(&source[..46]);
     duplicate[46..70].copy_from_slice(&source[22..46]);
     assert_eq!(
-        parse_gtk_key_data(&duplicate, &rsn, &[], None)
-            .map(|keys| keys.gtk)
-            .err(),
+        parse_gtk_key_data(
+            &duplicate,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            None
+        )
+        .map(|keys| keys.gtk)
+        .err(),
         Some(RsnFrameError::DuplicateGtk)
     );
 }
@@ -324,30 +363,58 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
     with_rsnxe[26..50].copy_from_slice(&source[22..46]);
     with_rsnxe[50] = ElementId::VENDOR_SPECIFIC.value();
 
-    let parsed = parse_gtk_key_data(&with_rsnxe, &rsn, &rsnxe, None)
-        .map(|keys| keys.gtk)
-        .unwrap();
+    let parsed = parse_gtk_key_data(
+        &with_rsnxe,
+        AnnouncedParameters::Plain {
+            rsn_ie: &rsn,
+            rsnxe: &rsnxe,
+        },
+        None,
+    )
+    .map(|keys| keys.gtk)
+    .unwrap();
     assert_eq!(parsed.key_id().get(), 1);
     assert_eq!(parsed.key().as_bytes(), &[7; 16]);
 
     assert_eq!(
-        parse_gtk_key_data(&with_rsnxe, &rsn, &[], None)
-            .map(|keys| keys.gtk)
-            .err(),
+        parse_gtk_key_data(
+            &with_rsnxe,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            None
+        )
+        .map(|keys| keys.gtk)
+        .err(),
         Some(RsnFrameError::UnexpectedRsnxe)
     );
     assert_eq!(
-        parse_gtk_key_data(source, &rsn, &rsnxe, None)
-            .map(|keys| keys.gtk)
-            .err(),
+        parse_gtk_key_data(
+            source,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &rsnxe
+            },
+            None
+        )
+        .map(|keys| keys.gtk)
+        .err(),
         Some(RsnFrameError::MissingRsnxe)
     );
 
     let changed = [ElementId::RSNX.value(), 2, 0x21, 0x00];
     assert_eq!(
-        parse_gtk_key_data(&with_rsnxe, &rsn, &changed, None)
-            .map(|keys| keys.gtk)
-            .err(),
+        parse_gtk_key_data(
+            &with_rsnxe,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &changed
+            },
+            None
+        )
+        .map(|keys| keys.gtk)
+        .err(),
         Some(RsnFrameError::RsnxeMismatch)
     );
 }
@@ -375,7 +442,15 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
     let mut with_igtk = std::vec::Vec::from(&data.as_bytes()[..&rsn.len() + 24]);
     with_igtk.extend_from_slice(&igtk_kde(4));
 
-    let keys = parse_gtk_key_data(&with_igtk, &rsn, &[], BIP).unwrap();
+    let keys = parse_gtk_key_data(
+        &with_igtk,
+        AnnouncedParameters::Plain {
+            rsn_ie: &rsn,
+            rsnxe: &[],
+        },
+        BIP,
+    )
+    .unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
     let igtk = keys.igtk.expect("IGTK KDE");
     assert_eq!(
@@ -389,23 +464,55 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
     assert_eq!(igtk.key().as_bytes(), &[0x77; 16]);
 
     assert_eq!(
-        parse_gtk_key_data(&with_igtk, &rsn, &[], None).err(),
+        parse_gtk_key_data(
+            &with_igtk,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            None
+        )
+        .err(),
         Some(RsnFrameError::UnexpectedIgtk)
     );
     assert_eq!(
-        parse_gtk_key_data(data.as_bytes(), &rsn, &[], BIP).err(),
+        parse_gtk_key_data(
+            data.as_bytes(),
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            BIP
+        )
+        .err(),
         Some(RsnFrameError::MissingIgtk)
     );
     let mut duplicate = with_igtk.clone();
     duplicate.extend_from_slice(&igtk_kde(5));
     assert_eq!(
-        parse_gtk_key_data(&duplicate, &rsn, &[], BIP).err(),
+        parse_gtk_key_data(
+            &duplicate,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            BIP
+        )
+        .err(),
         Some(RsnFrameError::DuplicateIgtk)
     );
     let mut wrong_id = std::vec::Vec::from(&data.as_bytes()[..&rsn.len() + 24]);
     wrong_id.extend_from_slice(&igtk_kde(1));
     assert_eq!(
-        parse_gtk_key_data(&wrong_id, &rsn, &[], BIP).err(),
+        parse_gtk_key_data(
+            &wrong_id,
+            AnnouncedParameters::Plain {
+                rsn_ie: &rsn,
+                rsnxe: &[]
+            },
+            BIP
+        )
+        .err(),
         Some(RsnFrameError::InvalidKeyId)
     );
 }

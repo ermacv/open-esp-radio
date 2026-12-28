@@ -100,9 +100,10 @@ psram-window = { origin = 0x50000000, length = 0x04000000 }
 # SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/memory.ld.in`
 # (lp_reserved_seg at 0x2E008000 - RESERVE_RTC_MEM).
 retained = { origin = 0x2e000000, length = 0x8000 }
-# The region the runtime's stacks lie in: `psram` (after the runtime's
-# payload, before its `.bss`) or `sram` (after the DMA memory, above the
-# interrupt stacks). The generated linker script places them there.
+# The region a hart's task stack lies in where the image names none for it
+# (`[package.metadata.open-radio.harts.<hart>] stack = { region = … }`): `psram`
+# (after the runtime's payload, before its `.bss`) or `sram` (after the DMA
+# memory, above the interrupt stacks). The linker script places it there.
 stacks = "psram"
 # The region each of the runtime's standard sections lies in: no section is
 # bound to a memory by its name. The runtime's linker script places them so

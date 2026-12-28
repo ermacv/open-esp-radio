@@ -18,6 +18,7 @@ use crate::ht::{
     HtPeerCapabilities, ht_peer_capabilities,
 };
 use crate::management::AidField;
+use crate::security::overriding::{RSN_SELECTION_LEN, RsnVariant};
 use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
 use oer_portable_values_bounded::Length;
@@ -179,6 +180,8 @@ pub struct AssociationRequest<'a> {
     pub operates: SupportedOperatingClasses,
     /// The security elements this station selected for the access point.
     pub security: &'a SelectedRsn,
+    /// Which element of an access point with RSN overriding they are of.
+    pub selection: Option<RsnVariant>,
 }
 
 /// The longest Association Request that [`AssociationRequest::encode`] writes, without its FCS: each
@@ -210,6 +213,7 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
         + wmm.len()
         + EXTENDED_CAPABILITIES_LEN
+        + RSN_SELECTION_LEN
 };
 
 impl AssociationRequest<'_> {
@@ -244,6 +248,7 @@ impl AssociationRequest<'_> {
         }
         let first_rates_len = rates_len.min(SUPPORTED_RATES_ELEMENT_CAPACITY);
         let selected_rsn = self.security;
+        let selection = self.selection.map(RsnVariant::selection);
         let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match &self.phy {
             AssociationPhyElements::NonHt => (None, None, None, None),
             AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None, None),
@@ -353,6 +358,7 @@ impl AssociationRequest<'_> {
                 &[]
             },
             behind_wmm,
+            selection.as_ref().map_or(&[], |value| value.as_slice()),
         ])
         .write(output)
         .map_err(|required| {

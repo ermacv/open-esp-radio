@@ -1,5 +1,6 @@
 use super::*;
 use crate::radio::phy::registers::host::with_registers;
+use oer_soc_espressif_esp32s31_pac::dictionaries::IcgStateMap;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_soc_espressif_esp32s31_pac::pmu::hp_active_icg_modem::HpActiveDigIcgModemCode;
 
@@ -12,8 +13,8 @@ fn read<P: crate::radio::phy::registers::RadioPlacement>(
     [IcgStateMap; 10],
 ) {
     let parts = &registers.peripherals;
-    let syscon = parts.modem_syscon_clocks.read_clk_conf_power_st();
-    let lpcon = parts.modem_lpcon_power.read_clk_conf_power_st();
+    let syscon = parts.modem_syscon_clocks.maps();
+    let lpcon = parts.modem_lpcon_power.maps();
     (
         parts
             .hp_sys_clkrst_radio

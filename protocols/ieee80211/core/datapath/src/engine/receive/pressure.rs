@@ -687,6 +687,8 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The same of what holds no place, one frame to copy: it takes none by
     /// waiting.
+    #[cold]
+    #[inline(never)]
     pub(super) fn offer_aside<T, W>(
         &mut self,
         aside: A,

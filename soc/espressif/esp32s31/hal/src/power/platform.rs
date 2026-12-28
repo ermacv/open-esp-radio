@@ -30,9 +30,10 @@
 
 use crate::radio::phy::power_words::ModemBus;
 use oer_portable_machine_mmio::{At, Placement};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::HpSysClkrstPll160, instances, modem_lpcon::ModemLpconChipClocks,
-    modem_syscon::clk_conf::ClkI2cMstSel160m, ownership::ChipClockPeripherals,
+    hp_sys_clkrst::HpSysClkrstPll160, instances, modem_syscon::clk_conf::ClkI2cMstSel160m,
+    ownership::ChipClockPeripherals,
 };
 
 #[cfg(test)]
@@ -80,7 +81,7 @@ pub(crate) struct PlatformClocks<
     P: Placement = At<instances::ModemLpcon>,
     Q: Placement = At<instances::HpSysClkrst>,
 > {
-    lpcon: ModemLpconChipClocks<P>,
+    lpcon: LowPowerGates<P>,
     pll_f160m: HpSysClkrstPll160<Q>,
 }
 
@@ -92,7 +93,7 @@ impl PlatformClocks {
             hp_sys_clkrst_pll160,
         } = parts;
         Self {
-            lpcon: modem_lpcon_chip_clocks,
+            lpcon: LowPowerGates::new(modem_lpcon_chip_clocks),
             pll_f160m: hp_sys_clkrst_pll160,
         }
     }
@@ -102,10 +103,7 @@ impl PlatformClocks {
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// The words over `lpcon` and `pll_f160m` at a test's placement, with
     /// no holder. No MMIO.
-    pub(crate) const fn of_parts(
-        lpcon: ModemLpconChipClocks<P>,
-        pll_f160m: HpSysClkrstPll160<Q>,
-    ) -> Self {
+    pub(crate) const fn of_parts(lpcon: LowPowerGates<P>, pll_f160m: HpSysClkrstPll160<Q>) -> Self {
         Self { lpcon, pll_f160m }
     }
 }
@@ -120,7 +118,11 @@ impl<'a, 'b>
         hp_sys_clkrst: &'b mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
-            lpcon: ModemLpconChipClocks::host(modem_lpcon)?,
+            lpcon: LowPowerGates::new(
+                oer_soc_espressif_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::host(
+                    modem_lpcon,
+                )?,
+            ),
             pll_f160m: HpSysClkrstPll160::host(hp_sys_clkrst)?,
         })
     }
@@ -130,7 +132,7 @@ impl<'a, 'b>
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// Whether the Wi-Fi power gate reads open.
     pub(crate) fn wifi_power_open(&self) -> bool {
-        self.lpcon.read_clk_conf().clk_wifipwr_en()
+        self.lpcon.read().clk_wifipwr_en()
             == oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled
     }
 }
@@ -185,16 +187,14 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
     /// and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
     pub(crate) fn open_wifi_power(&mut self) {
-        self.lpcon.set_modem_pwr_wifi_power_clock(
-            oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled,
-        );
+        self.lpcon
+            .set_wifi_power(oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled);
     }
 
     /// Close the Wi-Fi power gate: the last write of Wi-Fi's power-down.
     pub(crate) fn close_wifi_power(&mut self) {
-        self.lpcon.set_modem_pwr_wifi_power_clock(
-            oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Disabled,
-        );
+        self.lpcon
+            .set_wifi_power(oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Disabled);
     }
 
     /// Whether `clock`'s gate reads open: a test's and a diagnostic's
@@ -204,11 +204,11 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         match clock {
             PlatformClock::Pll160m => self.pll_f160m.read_ref_160m_ctrl0().reg_ref_160m_clk_en(),
             PlatformClock::AnalogI2cMaster => {
-                self.lpcon.read_clk_conf().clk_i2c_mst_en()
+                self.lpcon.read().clk_i2c_mst_en()
                     == oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled
             }
             PlatformClock::ModemCoexistence => {
-                self.lpcon.read_clk_conf().clk_coex_en()
+                self.lpcon.read().clk_coex_en()
                     == oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled
             }
         }
@@ -229,8 +229,8 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
                     w.clear_reg_ref_160m_clk_en();
                 }
             }),
-            PlatformClock::AnalogI2cMaster => self.lpcon.set_i2c_ana_mst_master_clock(gate),
-            PlatformClock::ModemCoexistence => self.lpcon.set_coex_function_clock(gate),
+            PlatformClock::AnalogI2cMaster => self.lpcon.set_analog_master(gate),
+            PlatformClock::ModemCoexistence => self.lpcon.set_coexistence(gate),
         }
     }
 
@@ -240,7 +240,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         ChipClockWords {
             hp_sys_clkrst_ref_160m_ctrl0: self.pll_f160m.read_ref_160m_ctrl0().record_word(),
             modem_lpcon_clk_conf: match bus {
-                ModemBus::Open { .. } => Some(self.lpcon.read_clk_conf().record_word()),
+                ModemBus::Open { .. } => Some(self.lpcon.read().record_word()),
                 ModemBus::Closed => None,
             },
         }

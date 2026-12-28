@@ -540,6 +540,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// A unit that is for no interface: back, counted.
+    #[cold]
+    #[inline(never)]
     pub(super) fn foreign<P, N, C, const PEERS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1124,6 +1126,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
     /// Lend a frame to the controller, when it has a ticket: else it is dropped, and counted. One
     /// that the port cannot lend, since it put it together of several buffers, is no frame that a
     /// controller waits for.
+    #[cold]
+    #[inline(never)]
     fn up<P, N, C, const PEERS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -1324,6 +1328,8 @@ const fn receives(action: BlockAckAction) -> bool {
 
 /// Offer `action` of the linked peer `from` to its receive agreements, in
 /// `section`: a request is always answered.
+#[cold]
+#[inline(never)]
 fn offer<
     'id,
     P,
@@ -1358,6 +1364,8 @@ fn offer<
 
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
 /// the number it moves the window to.
+#[cold]
+#[inline(never)]
 fn window<M, K, I, Pace: RateControl, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     senders: &mut Senders<'_, '_, '_, K, I, Pace, COUNT, GROUPS>,
@@ -1462,16 +1470,7 @@ where
         return management(view, header, now, bss, sender);
     }
     let Some(mut sender) = sender.filter(|_| header.control.is_data()) else {
-        // The access point that the station joins may say its Message 1 before the station made the link.
-        // Anybody can have sent it: it has a stranger's share, and is the station's to judge.
-        let joins = I::ROLE == VifRole::Station
-            && bss.is_of(header.transmitter)
-            && header.receiver == own
-            && header.control.carries_msdu()
-            && !header.control.protected()
-            && !fragment(header)
-            && eapol(view);
-        return if joins {
+        return if I::ROLE == VifRole::Station && joins(view, header, bss, own) {
             Route::Controller(None, Class::Stranger)
         } else {
             Route::Back
@@ -1525,11 +1524,27 @@ where
     }
 }
 
+/// Whether a frame without a link is the first message of the access point that the station joins,
+/// which may say it before the station made the link. Anybody can have sent it: it has a stranger's
+/// share, and is the station's to judge.
+#[cold]
+#[inline(never)]
+fn joins<M>(view: &Received<'_, M>, header: &RxHeader, bss: NamedBss, own: Eui48) -> bool {
+    bss.is_of(header.transmitter)
+        && header.receiver == own
+        && header.control.carries_msdu()
+        && !header.control.protected()
+        && !fragment(header)
+        && eapol(view)
+}
+
 /// The route of a management frame of `sender`, when it is a linked peer's.
 ///
 /// A protected one is taken once: the port says that it was verified, and its number is above
 /// every one taken of the peer's. What is of a receive agreement is read here; an open Action on
 /// a link that protects its management frames proves nothing, and is the controller's to judge.
+#[cold]
+#[inline(never)]
 fn management<'s, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
@@ -1596,6 +1611,8 @@ const fn fragment(header: &RxHeader) -> bool {
 /// MSDU: the MSDU when this was its last. Only an individually addressed
 /// MSDU comes in fragments, and no A-MSDU does (IEEE Std 802.11-2024, 10.4
 /// and 10.11); a TID that an agreement orders (`ordered`) has none.
+#[cold]
+#[inline(never)]
 fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,

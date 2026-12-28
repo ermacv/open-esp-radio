@@ -4,20 +4,21 @@
 //!
 //! A hart whose bound is proven takes `align16(ceil(bound * (100 + margin) /
 //! 100))`, the margin the stack policy's or the image's; a hart whose bound
-//! is not proven takes the size its image declares
-//! (`[package.metadata.open-radio] stack`). A size has one source: a
+//! is not proven takes the size its image declares for it
+//! (`[package.metadata.open-radio.harts.<hart>] stack`). A size has one source: a
 //! declaration where the bound is proven, or neither a proof nor a
 //! declaration, fails the build. The guard below the stack is the policy's,
-//! placed unless the image declines it (`stack-guard`), and lies apart
+//! placed unless the image declines it (its `guard`), and lies apart
 //! from the stack's bytes; what limits the allocation is the region the
 //! stacks lie in.
 
 use crate::{Result, stack::StackAudit};
+use oer_build_chip_facts::stacks::Stack;
 use oer_build_chip_profile::policy::StackPolicy;
 use oer_portable_values_address_space::Offset;
 use serde::{Deserialize, Serialize};
 
-/// The key an image declares its unproven task stacks' sizes under.
+/// The key of a hart's task stack in an image's declaration of the hart.
 pub const DECLARATION: &str = "stack";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -30,15 +31,6 @@ pub struct Allocation {
     pub guard_bytes: u32,
     /// The first link's bound, where proven; the final link's must equal it.
     pub first_bound: Option<u64>,
-}
-
-/// The size an image declares for the task stack of a hart whose bound is
-/// not proven: the stack's bytes above its guard.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeclaredMainStack {
-    pub hart: u32,
-    pub bytes: u32,
 }
 
 /// How the image names `hart` in its declarations: `boot` or its number.
@@ -57,7 +49,6 @@ pub(super) fn report_and_select(
     directory: &std::path::Path,
     audit: &StackAudit,
     policy: &StackPolicy,
-    declared: &[DeclaredMainStack],
 ) -> Result<Vec<Allocation>> {
     crate::write_over(
         fs,
@@ -66,24 +57,11 @@ pub(super) fn report_and_select(
         )),
         audit.render().as_bytes(),
     )?;
-    select(audit, policy, declared)
+    select(audit, policy)
 }
 
-pub(super) fn select(
-    audit: &StackAudit,
-    policy: &StackPolicy,
-    declared: &[DeclaredMainStack],
-) -> Result<Vec<Allocation>> {
+pub(super) fn select(audit: &StackAudit, policy: &StackPolicy) -> Result<Vec<Allocation>> {
     let roots = policy.runtime_stacks();
-    for declaration in declared {
-        if !roots.iter().any(|root| root.hart == Some(declaration.hart)) {
-            return Err(format!(
-                "`{DECLARATION}` declares hart {}'s task stack, which the image does not use",
-                hart_name(audit, declaration.hart)
-            )
-            .into());
-        }
-    }
     roots
         .into_iter()
         .map(|root| {
@@ -91,15 +69,15 @@ pub(super) fn select(
             let stack = stack_of(audit, hart)?;
             let proven = proven(stack, &audit.coverage);
             let name = hart_name(audit, hart);
-            let declaration = declared.iter().find(|declaration| declaration.hart == hart);
+            let declaration = policy.image_stack(hart, Stack::Main).size.declared();
             let bytes = match (proven, declaration) {
                 (Some(bound), Some(declaration)) => {
                     return Err(format!(
                         "hart {name}'s task stack has a proven bound of {} bytes, which \
-                         sizes it; its declared size {} in `[package.metadata.open-radio] \
-                         {DECLARATION}` is a second source: remove `{name}` from it",
+                         sizes it; its declared size {declaration} in \
+                         `[package.metadata.open-radio.harts.{name}] {DECLARATION}` is a second \
+                         source: remove `bytes` from it",
                         bound.get(),
-                        declaration.bytes
                     )
                     .into());
                 }
@@ -110,11 +88,11 @@ pub(super) fn select(
                     // policy counts the margin in its own width.
                     oer_build_chip_profile::policy::with_margin(
                         u64::from(bound.get()),
-                        policy.stack_margin_percent()?,
+                        policy.margin_percent(hart, Stack::Main)?,
                     )?
                     .max(16)
                 }
-                (None, Some(declaration)) => u64::from(declaration.bytes),
+                (None, Some(declaration)) => u64::from(declaration),
                 (None, None) => {
                     let unknown: Vec<&str> = stack
                         .linked
@@ -128,7 +106,7 @@ pub(super) fn select(
                         "hart {name}'s task stack from `{}` has no proven bound ({} bytes{}, \
                          {} unresolved sites, {} reached functions without a frame record or \
                          its review: {}); declare its size as `{DECLARATION} = {{ \
-                         {name} = <bytes> }}` under `[package.metadata.open-radio]`, or close \
+                         bytes = <bytes> }}` under `[package.metadata.open-radio.harts.{name}]`, or close \
                          the sites and review the functions; no further link attempted:\n{}",
                         stack.root,
                         stack.linked.1.bytes.unwrap_or(stack.linked.1.partial).get(),
@@ -149,7 +127,7 @@ pub(super) fn select(
                 hart,
                 bytes: u32::try_from(bytes)
                     .map_err(|_| format!("hart {name}'s task stack of {bytes} bytes"))?,
-                guard_bytes: policy.stack_guard_bytes(hart)?,
+                guard_bytes: policy.guard_bytes(hart, Stack::Main)?,
                 first_bound: proven.map(|bound| u64::from(bound.get())),
             })
         })
@@ -332,6 +310,21 @@ mod tests {
 mod hart_tests {
     use super::*;
     use crate::stack::tests::{image, named, policy_with, program, stack};
+    use oer_build_chip_profile::image_harts::{ImageHart, ImageStack, StackGuard, StackSize};
+
+    /// `policy` of an image that declares its hart 0's task stack so.
+    fn with(policy: &StackPolicy, stack: ImageStack) -> StackPolicy {
+        let mut hart = ImageHart::plain(0);
+        hart.stack = stack;
+        policy.for_image(&[hart]).unwrap()
+    }
+
+    fn declared(bytes: u32) -> ImageStack {
+        ImageStack {
+            size: StackSize::Declared { bytes },
+            guard: StackGuard::Placed,
+        }
+    }
 
     const HEAD: &str = "max_move_bytes=4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\n\
         stack_margin_percent=0\nanalysis_stack_bytes=1024\n\
@@ -364,7 +357,7 @@ mod hart_tests {
             let out = oer_os_files::Memory::new();
             let directory = std::path::Path::new("/out");
             out.create_dir(directory).unwrap();
-            let error = report_and_select(&out, directory, &audit, &policy, &[])
+            let error = report_and_select(&out, directory, &audit, &policy)
                 .unwrap_err()
                 .to_string();
             for detail in [
@@ -372,7 +365,7 @@ mod hart_tests {
                 "1 unresolved sites",
                 "0x00001030",
                 "in indirect",
-                "stack = { boot = <bytes> }",
+                "stack = { bytes = <bytes> }",
                 "no further link attempted",
             ] {
                 assert!(error.contains(detail), "missing {detail}: {error}");
@@ -385,12 +378,8 @@ mod hart_tests {
             assert_eq!(String::from_utf8(report).unwrap(), audit.render());
         }
         // Declared, it takes the declared size and the policy's guard.
-        let declared = [DeclaredMainStack {
-            hart: 0,
-            bytes: 4096,
-        }];
         assert_eq!(
-            select(&audit, &policy, &declared).unwrap(),
+            select(&audit, &with(&policy, declared(4096))).unwrap(),
             [Allocation {
                 hart: 0,
                 bytes: 4096,
@@ -398,18 +387,6 @@ mod hart_tests {
                 first_bound: None
             }]
         );
-        // A declaration for a hart the image does not run is refused.
-        let error = select(
-            &audit,
-            &policy,
-            &[DeclaredMainStack {
-                hart: 1,
-                bytes: 4096,
-            }],
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("does not use"), "{error}");
     }
 
     #[test]
@@ -427,27 +404,28 @@ mod hart_tests {
         let image = image(&program(true), &named(&stack(0, 0, 1024)));
         let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks()).unwrap();
         let bound = u64::from(audit.stacks[0].linked.1.bytes.unwrap().get());
-        let planned = select(&audit, &policy, &[]).unwrap();
+        let planned = select(&audit, &policy).unwrap();
         assert_eq!(
             u64::from(planned[0].bytes),
             (bound * 150).div_ceil(100).next_multiple_of(16).max(16)
         );
         assert_eq!(planned[0].first_bound, Some(bound));
-        let declined = policy.clone().with_image_guards(
-            oer_build_chip_profile::policy::StackGuard::Placed,
-            oer_build_chip_profile::policy::StackGuard::Declined,
-        );
-        assert_eq!(select(&audit, &declined, &[]).unwrap()[0].guard_bytes, 0);
-        let error = select(
-            &audit,
+        // The image's own margin, zero included, stands in the policy's place.
+        let bare = with(
             &policy,
-            &[DeclaredMainStack {
-                hart: 0,
-                bytes: 4096,
-            }],
-        )
-        .unwrap_err()
-        .to_string();
+            ImageStack {
+                size: StackSize::Proven {
+                    margin_percent: Some(0),
+                },
+                guard: StackGuard::Declined,
+            },
+        );
+        let bare = select(&audit, &bare).unwrap();
+        assert_eq!(bare[0].guard_bytes, 0);
+        assert_eq!(u64::from(bare[0].bytes), bound.next_multiple_of(16).max(16));
+        let error = select(&audit, &with(&policy, declared(4096)))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("second source"), "{error}");
     }
 
@@ -473,7 +451,7 @@ mod hart_tests {
             audit.boot_hart = Some(0);
             // The walk itself is complete either way.
             assert!(audit.stacks[0].linked.1.bytes.is_some());
-            let selected = select(&audit, &policy, &[]);
+            let selected = select(&audit, &policy);
             if proven {
                 assert!(selected.unwrap()[0].first_bound.is_some());
             } else {
@@ -484,16 +462,8 @@ mod hart_tests {
                     ),
                     "{error}"
                 );
-                let declared = select(
-                    &audit,
-                    &policy,
-                    &[DeclaredMainStack {
-                        hart: 0,
-                        bytes: 256,
-                    }],
-                )
-                .unwrap();
-                assert_eq!((declared[0].bytes, declared[0].first_bound), (256, None));
+                let sized = select(&audit, &with(&policy, declared(256))).unwrap();
+                assert_eq!((sized[0].bytes, sized[0].first_bound), (256, None));
             }
         }
     }
@@ -523,7 +493,7 @@ mod hart_tests {
             );
             let audit =
                 StackAudit::of(&reviews, &first, &policy, &policy.runtime_stacks()).unwrap();
-            let planned = select(&audit, &policy, &[]).unwrap();
+            let planned = select(&audit, &policy).unwrap();
             assert_eq!(
                 planned
                     .iter()

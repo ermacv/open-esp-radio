@@ -95,9 +95,10 @@ use oer_protocols_ieee80211_core_arbiter::{
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame, Pmk,
+    announced::AnnouncedParameters,
     frames::{RsnFrameError, RsnSigned, RsnUnwritten},
     keys::{RsnKeyInstall, RsnKeyKind},
-    nonce::FreshNonce,
+    nonce::SupplicantNonce,
     sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
@@ -130,7 +131,7 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
 use {
     crate::{
-        scan::{BssObservation, ScanRoom, ScanTable},
+        scan::{BssObservation, Overriding, ScanRoom, ScanTable},
         security::{StaSecurityPolicy, select_association_rsn},
     },
     oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
@@ -1025,6 +1026,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             Change::Join(NewJoin {
                 access_point,
                 erp,
+                overriding,
                 rsn,
                 channel,
                 phy,
@@ -1032,6 +1034,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
                 *self = Self::Join(Join {
                     access_point,
                     erp,
+                    overriding,
                     rsn,
                     channel,
                     phy,
@@ -1287,6 +1290,7 @@ impl<C: InstanceChannel> Candidate<C> {
         Change::Join(NewJoin {
             access_point: self.observation.record,
             erp: self.observation.erp,
+            overriding: self.observation.overriding,
             rsn: self.rsn,
             channel: self.channel,
             phy: self.phy,
@@ -1299,6 +1303,7 @@ impl<C: InstanceChannel> Candidate<C> {
 struct NewJoin<C: InstanceChannel> {
     access_point: ScanRecord,
     erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
+    overriding: Overriding,
     rsn: SelectedRsn,
     channel: C,
     phy: NegotiatedPhy,
@@ -1308,6 +1313,7 @@ struct Join<T: StaTypes, C: InstanceChannel> {
     access_point: ScanRecord,
     /// The ERP protection the access point's ERP elements ask for.
     erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
+    overriding: Overriding,
     rsn: SelectedRsn,
     channel: C,
     /// The PHY the join associates with, on `channel`, decided once from the
@@ -1781,7 +1787,7 @@ impl ConnectedRsn {
         match (message, protection) {
             // It carries no MIC: one that came open may be anybody's.
             (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
-                let nonce = FreshNonce::draw(lent.random)
+                let nonce = SupplicantNonce::draw(lent.random)
                     .map_err(|RandomRefused| EapolRefused::ends(StaDisconnectReason::NoRandom))?;
                 self.supplicant.on_message1(eapol, &self.pmk, nonce)?;
                 // A Message 4 still to be sent again is of a handshake the
@@ -1914,7 +1920,9 @@ const fn end_code<S>(end: &RsnStaEnd<S>) -> ReasonCode {
             | RsnFrameError::RsnxeMismatch
             | RsnFrameError::MissingRsnIe
             | RsnFrameError::MissingRsnxe
-            | RsnFrameError::UnexpectedRsnxe,
+            | RsnFrameError::UnexpectedRsnxe
+            | RsnFrameError::UnexpectedOverride
+            | RsnFrameError::OverriddenMismatch,
         ) => ReasonCode::HANDSHAKE_ELEMENT_MISMATCH,
         RsnStaEnd::KeyDataTooLong | RsnStaEnd::KeyUnwrap(_) | RsnStaEnd::KeyData(_) => {
             ReasonCode::UNSPECIFIED
@@ -4192,7 +4200,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 } else {
                     crate::events::Addressing::Overheard
                 };
-                let observation = observe_scan(&mut (*self.scan), management, &meta, Some(ssid));
+                let policy = self.policy();
+                let observation =
+                    observe_scan(&mut (*self.scan), management, &meta, Some(ssid), policy);
                 report_scan(events, observation);
                 report(events, || StaEvent::ScanHeard {
                     at: now,
@@ -4369,7 +4379,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return Change::Keep;
         }
         if away || home {
-            let observation = observe_scan(&mut (*self.scan), management, meta, None);
+            let policy = self.policy();
+            let observation = observe_scan(&mut (*self.scan), management, meta, None, policy);
             report_scan(events, observation);
             if away {
                 return Change::Keep;
@@ -5904,6 +5915,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
                         let rsn = &join.rsn;
+                        let selection = match join.overriding {
+                            Overriding::Nothing => None,
+                            Overriding::By { taken, .. } => Some(taken),
+                        };
                         let Some(rate) = before_link(join.channel.channel()) else {
                             let reason = StaDisconnectReason::TransmitRefused(TxRefusal::NoRate);
                             return (leave_unkeyed(reason), ActionProgress::Transition);
@@ -5921,6 +5936,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                 phy,
                                 operates,
                                 security: rsn,
+                                selection,
                             }
                             .encode(frame, capabilities)
                             .ok()
@@ -6059,7 +6075,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             self.config.policy.message1.get(),
             now,
         );
-        let Ok(nonce) = FreshNonce::draw(random) else {
+        let Ok(nonce) = SupplicantNonce::draw(random) else {
             return leaves(StaDisconnectReason::NoRandom);
         };
         let AssociationSecurity::Rsn(rsn) = join.rsn.security() else {
@@ -6071,8 +6087,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             akm: rsn.akm.akm(),
             group_management: rsn.management,
             own_elements: join.rsn.as_bytes(),
-            rsn_ie: join.access_point.rsn_ie_bytes(),
-            rsnxe: join.access_point.rsnxe_bytes(),
+            announced: match join.overriding {
+                Overriding::Nothing => AnnouncedParameters::Plain {
+                    rsn_ie: join.access_point.rsn_ie_bytes(),
+                    rsnxe: join.access_point.rsnxe_bytes(),
+                },
+                Overriding::By { taken, digest } => {
+                    AnnouncedParameters::Overridden { digest, taken }
+                }
+            },
         };
         // The checked handshake is built straight into the role's slot; the
         // language moves it there by value.

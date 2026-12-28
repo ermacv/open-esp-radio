@@ -1,4 +1,5 @@
 use super::*;
+use crate::announced::AnnouncedParameters;
 use crate::frames::{OwnedAssociationSecurityIes, RsnTxFrame};
 use crate::test_engine::Packet;
 use crate::{
@@ -220,7 +221,17 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
         assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
         plain.push(crate::test_unwrap_bytes(ptk.kek(), key.key_data()).unwrap());
     }
-    assert!(parse_gtk_key_data(plain[0].as_slice(), &AP_RSN, &[], None).is_ok());
+    assert!(
+        parse_gtk_key_data(
+            plain[0].as_slice(),
+            AnnouncedParameters::Plain {
+                rsn_ie: &AP_RSN,
+                rsnxe: &[]
+            },
+            None
+        )
+        .is_ok()
+    );
     assert_eq!(plain[0], plain[1]);
     // Message 4 of the first Message 3 is still awaited after the repeat.
     assert_eq!(

@@ -183,12 +183,12 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         P::Pmu,
     >,
     pub(crate) modem_syscon_radio:
-        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio<P::ModemSyscon>,
+        oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig<P::ModemSyscon>,
     pub(crate) modem_syscon_clocks:
-        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P::ModemSyscon>,
+        oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates<P::ModemSyscon>,
     /// The resets of the modem's blocks, which it lends.
     pub(crate) modem_syscon_resets:
-        oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P::ModemSyscon>,
+        oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets<P::ModemSyscon>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -258,9 +258,9 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) coex_lp_clock:
         oer_soc_espressif_esp32s31_pac::modem_lpcon::CoexLpClock<P::ModemLpcon>,
     pub(crate) modem_lpcon_power:
-        oer_soc_espressif_esp32s31_pac::modem_lpcon::ModemLpconPower<P::ModemLpcon>,
+        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources<P::ModemLpcon>,
     pub(crate) modem_lpcon_phy_tick:
-        oer_soc_espressif_esp32s31_pac::modem_lpcon::ModemLpconPhyTick<P::ModemLpcon>,
+        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick<P::ModemLpcon>,
     pub(crate) lp_aon_radio_clock:
         oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonRadioClock<P::LpAon>,
     pub(crate) lp_aon_clkrst: oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::LpAon>,
@@ -311,9 +311,18 @@ impl RadioPhyRegisters {
                 active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                     parts.pmu_active_ck_power,
                 ),
-                modem_syscon_radio: parts.modem_syscon_radio,
-                modem_syscon_clocks: parts.modem_syscon_clocks,
-                modem_syscon_resets: parts.modem_syscon_resets,
+                modem_syscon_radio:
+                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig::new(
+                        parts.modem_syscon_radio,
+                    ),
+                modem_syscon_clocks:
+                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
+                        parts.modem_syscon_clocks,
+                    ),
+                modem_syscon_resets:
+                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets::new(
+                        parts.modem_syscon_resets,
+                    ),
                 phy_agc_recovered_gaps: parts.phy_agc_recovered_gaps,
                 phy_bb_recovered_gaps: parts.phy_bb_recovered_gaps,
                 phy_brx_recovered_gaps: parts.phy_brx_recovered_gaps,
@@ -328,8 +337,13 @@ impl RadioPhyRegisters {
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
                 bluetooth_lp_timer_clock: parts.bluetooth_lp_timer_clock,
                 coex_lp_clock: parts.coex_lp_clock,
-                modem_lpcon_power: parts.modem_lpcon_power,
-                modem_lpcon_phy_tick: parts.modem_lpcon_phy_tick,
+                modem_lpcon_power:
+                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources::new(
+                        parts.modem_lpcon_power,
+                    ),
+                modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
+                    parts.modem_lpcon_phy_tick,
+                ),
                 lp_aon_radio_clock: parts.lp_aon_radio_clock,
                 lp_aon_clkrst: parts.lp_aon_clkrst,
                 phy_memory: parts.phy_memory,

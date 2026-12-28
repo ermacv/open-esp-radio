@@ -207,7 +207,10 @@ const RSN: [u8; 22] = [
 pub const PMK: [u8; 32] = [7; 32];
 const ANONCE: Nonce = Nonce::new([4; 32]);
 /// What [`Same`] draws.
-const SNONCE: Nonce = Nonce::new([3; 32]);
+const SNONCE: Nonce = Nonce::new([
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0x50, 0x6f, 0x9a,
+    0, 0, 0x29,
+]);
 
 /// The LLC/SNAP header of EAPOL.
 const EAPOL: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0x8e];

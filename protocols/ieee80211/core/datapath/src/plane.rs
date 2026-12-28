@@ -788,31 +788,19 @@ impl<X> Linked<X> {
         };
         let published = port.publish(queue.list(), &mut publication);
         let head = publication.head;
-        let tell = |next| {
-            if let Some(came) = came {
-                *came = next;
-            }
-        };
         match published {
             Published::Sent => {
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
                 }
-                if let Head::Given(id, ..) = head {
-                    tell(Came::Went(id));
+                if let (Head::Given(id, ..), Some(came)) = (head, came) {
+                    *came = Came::Went(id);
                 }
                 return Attempt::Went;
             }
             Published::Busy => return Attempt::Busy,
             Published::Lost(record) => {
-                match record.what {
-                    What::Msdu(_) => {
-                        report(events, || DataEvent::DataLost(DataLoss::BufferLost));
-                    }
-                    What::Own(..) => tell(own::left(&record)),
-                }
-                self.passed(queue.tid(), record.sequence.wrapping_add(1));
-                return Attempt::Dropped(GivenUp::Unheard);
+                return self.head_lost(queue, &record, came, events);
             }
             Published::Nothing => {}
         }
@@ -824,6 +812,46 @@ impl<X> Linked<X> {
                 return Attempt::Waits;
             }
         };
+        self.head_over(port, queue, (loss, sequence), came, events)
+    }
+
+    /// The head of `queue`, whose record this is, lost its buffer.
+    #[cold]
+    #[inline(never)]
+    fn head_lost<E: EventSink<DataEvent>, const PEERS: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        record: &Frame,
+        came: Option<&mut Came>,
+        events: &mut E,
+    ) -> Attempt {
+        match record.what {
+            What::Msdu(_) => report(events, || DataEvent::DataLost(DataLoss::BufferLost)),
+            What::Own(..) => {
+                if let Some(came) = came {
+                    *came = own::left(record);
+                }
+            }
+        }
+        self.passed(queue.tid(), record.sequence.wrapping_add(1));
+        Attempt::Dropped(GivenUp::Unheard)
+    }
+
+    /// Withdraw the head of `queue`, of the number `sequence`, which is not to go any more for `loss`.
+    #[cold]
+    #[inline(never)]
+    fn head_over<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        queue: QueueId<PEERS>,
+        (loss, sequence): (DataLoss, SequenceNumber),
+        came: Option<&mut Came>,
+        events: &mut E,
+    ) -> Attempt
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
         let mut given_up = GivenUp::Unheard;
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
@@ -835,7 +863,11 @@ impl<X> Linked<X> {
                     given_up = GivenUp::of(loss, tries);
                 }
                 // It is none of the network's: its writer is told.
-                What::Own(..) => tell(own::left(&record)),
+                What::Own(..) => {
+                    if let Some(came) = came {
+                        *came = own::left(&record);
+                    }
+                }
             }
             self.passed(queue.tid(), sequence.wrapping_add(1));
         }
@@ -843,6 +875,8 @@ impl<X> Linked<X> {
     }
 
     /// Lend the head of `queue` to `write`, as [`Self::rewrite`] each frame.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn rewrite_head<
         'id,
         P,

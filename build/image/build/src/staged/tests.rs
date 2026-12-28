@@ -293,8 +293,10 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         &profile,
         Declared {
             instrumentation: &Instrumentation::default(),
-            harts: &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
-            stacks: &crate::stacks::StackChoices::default(),
+            harts: &[oer_build_chip_profile::image_harts::ImageHart::plain(
+                profile.facts.interrupts.as_ref().unwrap().boot_hart,
+            )],
+            paint: oer_build_chip_profile::policy::StackPaint::Plain,
             installed: &[],
             cached_polls: &[],
             reviews: &[],
@@ -372,8 +374,10 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             &profile,
             Declared {
                 instrumentation: &Instrumentation::default(),
-                harts: &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
-                stacks: &crate::stacks::StackChoices::default(),
+                harts: &[oer_build_chip_profile::image_harts::ImageHart::plain(
+                    profile.facts.interrupts.as_ref().unwrap().boot_hart,
+                )],
+                paint: oer_build_chip_profile::policy::StackPaint::Plain,
                 installed: &[],
                 cached_polls: &[],
                 reviews: &[],

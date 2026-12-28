@@ -6,6 +6,7 @@ use super::{
     KdeDataType, RSN_GTK_LEN, RSN_IGTK_LEN, RSN_PLAIN_KEY_DATA_CAPACITY, RsnFrameError, Zeroize,
     ZeroizeOnDrop,
 };
+use crate::announced::{AnnouncedParameters, RsnParametersDigest};
 use crate::bip::BipPacketNumber;
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
@@ -17,6 +18,7 @@ use oer_protocols_ieee80211_wire::eapol::{
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
+use oer_protocols_ieee80211_wire::security::overriding::RsnParameters;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -211,11 +213,8 @@ impl<const N: usize> RsnPlainKeyData<N> {
 
 /// Which elements a key-data body has to carry beside the group-key KDEs.
 enum KeyDataContext<'a> {
-    /// Pairwise Message 3: a copy of the association RSN IE and RSNXE.
-    Message3 {
-        expected_rsn_ie: &'a [u8],
-        expected_rsnxe: &'a [u8],
-    },
+    /// Pairwise Message 3: what the access point announced of its RSN parameters.
+    Message3(AnnouncedParameters<'a>),
     /// Group Message 1: none.
     GroupMessage1,
 }
@@ -228,18 +227,10 @@ enum KeyDataContext<'a> {
 /// protection, the BIGTK's (12.7.6.4).
 pub fn parse_gtk_key_data(
     bytes: &[u8],
-    expected_rsn_ie: &[u8],
-    expected_rsnxe: &[u8],
+    announced: AnnouncedParameters<'_>,
     group_management: Option<GroupManagementCipher>,
 ) -> Result<RsnGroupKeys, RsnFrameError> {
-    parse_key_data(
-        bytes,
-        KeyDataContext::Message3 {
-            expected_rsn_ie,
-            expected_rsnxe,
-        },
-        group_management,
-    )
+    parse_key_data(bytes, KeyDataContext::Message3(announced), group_management)
 }
 
 /// Parse the decrypted key-data body of a connected-state Group Message 1.
@@ -264,6 +255,12 @@ fn parse_key_data(
     let mut gtk = None;
     let mut igtk = None;
 
+    if let KeyDataContext::Message3(AnnouncedParameters::Overridden { digest, .. }) = &context {
+        let said = KeyDataElements::new(bytes).filter_map(Result::ok);
+        if RsnParametersDigest::of(said) != *digest {
+            return Err(RsnFrameError::OverriddenMismatch);
+        }
+    }
     for element in KeyDataElements::new(bytes) {
         let element = element.map_err(|_| RsnFrameError::MalformedKeyData)?;
         let Some(&first) = element.first() else {
@@ -272,9 +269,10 @@ fn parse_key_data(
         match (ElementId::new(first), &context) {
             (
                 ElementId::RSN,
-                KeyDataContext::Message3 {
-                    expected_rsn_ie, ..
-                },
+                KeyDataContext::Message3(AnnouncedParameters::Plain {
+                    rsn_ie: expected_rsn_ie,
+                    ..
+                }),
             ) => {
                 if saw_rsn {
                     return Err(RsnFrameError::DuplicateRsnIe);
@@ -284,7 +282,13 @@ fn parse_key_data(
                 }
                 saw_rsn = true;
             }
-            (ElementId::RSNX, KeyDataContext::Message3 { expected_rsnxe, .. }) => {
+            (
+                ElementId::RSNX,
+                KeyDataContext::Message3(AnnouncedParameters::Plain {
+                    rsnxe: expected_rsnxe,
+                    ..
+                }),
+            ) => {
                 if saw_rsnxe {
                     return Err(RsnFrameError::DuplicateRsnxe);
                 }
@@ -295,6 +299,12 @@ fn parse_key_data(
                     return Err(RsnFrameError::RsnxeMismatch);
                 }
                 saw_rsnxe = true;
+            }
+            (
+                ElementId::VENDOR_SPECIFIC,
+                KeyDataContext::Message3(AnnouncedParameters::Plain { .. }),
+            ) if RsnParameters::read(element).is_some_and(|(is, _)| is.overrides()) => {
+                return Err(RsnFrameError::UnexpectedOverride);
             }
             (ElementId::VENDOR_SPECIFIC, _) => {
                 // Another vendor's element is no KDE.
@@ -341,7 +351,11 @@ fn parse_key_data(
         }
     }
 
-    if let KeyDataContext::Message3 { expected_rsnxe, .. } = context {
+    if let KeyDataContext::Message3(AnnouncedParameters::Plain {
+        rsnxe: expected_rsnxe,
+        ..
+    }) = context
+    {
         if !saw_rsn {
             return Err(RsnFrameError::MissingRsnIe);
         }

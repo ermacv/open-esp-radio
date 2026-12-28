@@ -313,7 +313,7 @@ jobs:
           done
       - name: Image build
         # Every example, and every probe whose stacks are sized from their
-        # proven bounds (its manifest declares no `stack`), built as an image
+        # proven bounds (its manifest declares no size), built as an image
         # with the linked image's checks: its link proves the bounds or fails,
         # an example's but for the task stack it declares. Each at
         # both levels: the product's size and speed (level 3), each of which

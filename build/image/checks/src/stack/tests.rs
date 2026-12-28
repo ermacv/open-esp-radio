@@ -777,12 +777,12 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         base.runtime_environment(),
         [
             (
-                oer_build_chip_profile::policy::ISR_STACK_GUARD_ENV.to_owned(),
-                "placed".to_owned()
+                oer_build_chip_profile::policy::ISR_STACK_GUARDS_ENV.to_owned(),
+                "1".to_owned()
             ),
             (
-                oer_build_chip_profile::policy::STACK_GUARD_ENV.to_owned(),
-                "placed".to_owned()
+                oer_build_chip_profile::policy::STACK_GUARDS_ENV.to_owned(),
+                "1".to_owned()
             ),
             (
                 oer_build_chip_profile::policy::STACK_PAINT_ENV.to_owned(),
@@ -1053,7 +1053,7 @@ fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
         let boot = harts - 1;
         let mut contract = Contract::of(
             &crate::stack::contract::tracked_profile("esp32s31"),
-            crate::stack::contract::tracked_margin("esp32s31"),
+            crate::stack::contract::tracked_margins("esp32s31"),
             oer_build_chip_facts::roots::Stage::Runtime,
         )
         .unwrap()

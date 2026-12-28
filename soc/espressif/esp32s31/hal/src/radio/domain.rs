@@ -190,7 +190,13 @@ impl<P: RadioPlacement> RadioDomain<P> {
         pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::ModemSyscon>) -> T,
     ) -> T {
         let registers = &mut self.state_mut().registers;
-        let mac = pulse(&registers.radio_phy_mut().wifi_mac_reset_line());
+        let mac = pulse(
+            &registers
+                .radio_phy_mut()
+                .peripherals
+                .modem_syscon_resets
+                .wifi_mac(),
+        );
         // Nothing of it before the pulse, which would clear it.
         registers.write_back_wifi_mac_foreign_words(width);
         mac
@@ -247,7 +253,11 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
     /// values, and its power gate closes last.
     pub(crate) fn power_down(&mut self) {
         let registers = &mut self.radio.state_mut().registers;
-        registers.radio_phy.deselect_wifi_low_power_clock();
+        registers
+            .radio_phy
+            .peripherals
+            .modem_lpcon_power
+            .deselect_wifi();
         registers.platform.close_wifi_power();
     }
 

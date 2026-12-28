@@ -4,8 +4,8 @@
 //! AGC update mode, the 40 MHz state, the tick's target) is left for the
 //! next take, which writes it.
 //!
-//! SOURCE: the writers are this HAL's `set_wifi_baseband_enable` and
-//! `set_mac_baseband_enable` (`enable_mac_baseband`,
+//! SOURCE: the writers are `BasebandConfig`'s `set_wifi` and
+//! `set_mac_side` (`enable_mac_baseband`,
 //! ROM_REV0_PHY_FREQUENCY_CHANNEL) and `enable_frontend_baseband_power`
 //! (`phy_open_fe_bb_clk`, BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4: bit 22 of
 //! `HP_ACTIVE_HP_CK_POWER`); the vendor never takes them down.
@@ -15,7 +15,6 @@
 
 use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
 
-use crate::radio::modem::ops;
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::system::owner::{SharedPhyAccess, phy_blocks_mut};
 
@@ -29,8 +28,10 @@ pub fn switch_off(registers: &mut impl SharedPhyAccess) {
 }
 
 fn switch_off_parts<P: RadioPlacement>(blocks: &mut RadioPhyParts<P>) {
-    ops::set_wifi_baseband_enable(&mut blocks.modem_syscon_radio, WifiEnable::Disabled);
-    ops::set_mac_baseband_enable(&mut blocks.modem_syscon_radio, Bit28Opaque::Disabled);
+    blocks.modem_syscon_radio.set_wifi(WifiEnable::Disabled);
+    blocks
+        .modem_syscon_radio
+        .set_mac_side(Bit28Opaque::Disabled);
     blocks.active_power.disable_frontend_baseband_i2c_power();
 }
 

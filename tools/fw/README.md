@@ -67,7 +67,7 @@ broke. A bundle built with it is written by `flash` with the flag again.
 
 An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
-declared size (`stack`) fails the link; a declared size smaller than the known
+declared size (`bytes`) fails the link; a declared size smaller than the known
 part of the stack's need fails `build`, and what is not known is reported. The panic limits are
 reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. Missing or
 malformed panic-budget declarations remain configuration errors. The goal

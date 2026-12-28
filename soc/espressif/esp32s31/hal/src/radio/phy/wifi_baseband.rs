@@ -3,7 +3,10 @@
 //! Wi-Fi layer reaches it only through the PHY
 //! (BLOB_S31_WIFI_BB_CFG_WRITERS_20261214).
 
-use crate::{radio::modem::WifiBasebandAgcUpdate, radio::phy::RadioPhyRegisters};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate;
+use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
+
+use crate::radio::phy::RadioPhyRegisters;
 
 /// Clear the shared Wi-Fi control state before the open cold transition.
 ///
@@ -13,32 +16,37 @@ use crate::{radio::modem::WifiBasebandAgcUpdate, radio::phy::RadioPhyRegisters};
 pub fn prepare_cold_start<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &mut RadioPhyRegisters<P>,
 ) {
-    registers.clear_cold_start_wifi_control();
+    registers.peripherals.modem_syscon_radio.clear_cold_start();
 }
 
 /// Apply the single low update bit used by complete ROM `phy_bb_reg_init`.
 pub fn set_baseband_init_control<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &mut RadioPhyRegisters<P>,
 ) {
-    registers.set_bb_agc_update_mode(WifiBasebandAgcUpdate::Initialization);
+    registers
+        .peripherals
+        .modem_syscon_radio
+        .set_agc_update(AgcUpdate::Initialization);
 }
 
 /// Apply complete ROM `phy_wifi_enable_set(1)`.
 pub fn enable_wifi<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &mut RadioPhyRegisters<P>,
 ) {
-    registers.set_wifi_baseband_enabled(
-        oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled,
-    );
+    registers
+        .peripherals
+        .modem_syscon_radio
+        .set_wifi(WifiEnable::Enabled);
 }
 
 /// Apply complete ROM `phy_wifi_enable_set(0)`.
 pub fn disable_wifi<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &mut RadioPhyRegisters<P>,
 ) {
-    registers.set_wifi_baseband_enabled(
-        oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled,
-    );
+    registers
+        .peripherals
+        .modem_syscon_radio
+        .set_wifi(WifiEnable::Disabled);
 }
 
 /// Apply complete ROM `phy_mac_enable_bb`.
@@ -48,7 +56,10 @@ pub fn disable_wifi<P: crate::radio::phy::registers::RadioPlacement>(
 pub fn enable_mac_baseband<P: crate::radio::phy::registers::RadioPlacement>(
     registers: &mut RadioPhyRegisters<P>,
 ) {
-    registers.enable_mac_baseband();
+    let baseband = &mut registers.peripherals.modem_syscon_radio;
+    baseband.set_mac_side(Bit28Opaque::Enabled);
+    baseband.set_wifi(WifiEnable::Disabled);
+    baseband.set_wifi(WifiEnable::Enabled);
 }
 
 #[cfg(test)]
@@ -63,14 +74,14 @@ mod tests {
                 let enable = registers
                     .peripherals
                     .modem_syscon_radio
-                    .read_wifi_bb_cfg()
+                    .read()
                     .wifi_enable();
                 assert_eq!(enable, WifiEnable::Enabled);
                 super::disable_wifi(registers);
                 let enable = registers
                     .peripherals
                     .modem_syscon_radio
-                    .read_wifi_bb_cfg()
+                    .read()
                     .wifi_enable();
                 assert_eq!(enable, WifiEnable::Disabled);
             });
