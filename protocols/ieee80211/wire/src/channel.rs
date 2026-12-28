@@ -495,6 +495,50 @@ impl fmt::Display for ChannelError {
 
 impl core::error::Error for ChannelError {}
 
+oer_portable_values_bounded::members! {
+    /// A channel of 20 MHz of the 2.4 GHz band by its number, for a set of them.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, Annex E, Table E-4 (classes 81 and 82).
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum Ghz2_4Primary {
+        Channel1, Channel2, Channel3, Channel4, Channel5, Channel6, Channel7,
+        Channel8, Channel9, Channel10, Channel11, Channel12, Channel13, Channel14,
+    }
+}
+
+impl Ghz2_4Primary {
+    /// How many there are.
+    pub const COUNT: usize = 14;
+
+    /// The channel `number`; `None` where the band has none.
+    pub fn new(number: u8) -> Option<Self> {
+        let place = usize::from(number).checked_sub(1)?;
+        <Self as oer_portable_values_bounded::set::Member>::ALL
+            .get(place)
+            .copied()
+    }
+
+    /// Its number, 1 to 14.
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Channel1 => 1,
+            Self::Channel2 => 2,
+            Self::Channel3 => 3,
+            Self::Channel4 => 4,
+            Self::Channel5 => 5,
+            Self::Channel6 => 6,
+            Self::Channel7 => 7,
+            Self::Channel8 => 8,
+            Self::Channel9 => 9,
+            Self::Channel10 => 10,
+            Self::Channel11 => 11,
+            Self::Channel12 => 12,
+            Self::Channel13 => 13,
+            Self::Channel14 => 14,
+        }
+    }
+}
+
 /// Validated IEEE 802.11 2.4 GHz channel definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ghz2_4Channel(ChannelIndex);

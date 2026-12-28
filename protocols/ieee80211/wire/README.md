@@ -21,7 +21,8 @@ values for `oer-protocols-ieee80211-core-security-rsn` to interpret, and extensi
 (`sae`), the AAD and nonce of a CCMP-protected MPDU (`ccmp::protected`),
 the BIP Management MIC element (`bip`), single information elements
 (`element`), RSN element and RSNXE encoders, an access point's beacon and probe
-response written whole from its BSS (`beacon::ApBss`), the HE-SIG-B user field codecs
+response written whole from its BSS (`beacon::ApBss`), what neighbours say of 40 MHz in 2.4 GHz with the
+20/40 BSS Coexistence Management frame (`coexistence`), the HE-SIG-B user field codecs
 and the HE Capabilities element of a 20 MHz-only, one-stream 2.4 GHz station
 from its named HE MAC and PHY capability fields (`he::he_capability_ie`).
 The chip's RX-report SIG-B streams live in the S31 MAC.

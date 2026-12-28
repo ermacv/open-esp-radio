@@ -71,6 +71,8 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.6.7.1 (Public Action frames).
     PublicAction {
+        /// 20/40 BSS Coexistence Management.
+        COEXISTENCE_MANAGEMENT = 0,
         /// Extended Channel Switch Announcement.
         EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT = 4,
         /// FTM Request.
