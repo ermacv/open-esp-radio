@@ -7,6 +7,8 @@
 //!   code's data in cached memory.
 //! - Each function marked to run without the cache, and what it takes into the
 //!   SRAM ([`crate::uncached`]).
+//! - The strict code that lies in SRAM only because the image put its `.text` there, and
+//!   that code's data in a section that the image moved.
 //! - Each function in SRAM that no interrupt root (a level's handler, a
 //!   declared trap, vector or handler entry), no marked and no hot function reaches,
 //!   `.isr.text` marked.
@@ -18,7 +20,8 @@
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_build_image_report::hot::{CachedData, HotReach, Reached, Unreached};
+use oer_build_chip_facts::StandardSection;
+use oer_build_image_report::hot::{ByImage, CachedData, HotReach, Reached, Unreached};
 
 use crate::Result;
 use crate::interrupts::code::Location;
@@ -201,13 +204,77 @@ pub(crate) fn part(
                 .flat_map(|root| root.reached.iter().copied()),
         )
         .collect();
+    let moved = by_the_image(&elf, memory)?;
+    let own_word = |at: Address<Space>| moved.iter().any(|(_, section)| section.contains(&at));
+    // Ordinary code that the image put into the SRAM whole says nothing of its functions.
     let unreached = unreached_sram(
         image
             .functions
             .iter()
+            .filter(|function| !own_word(function.address))
             .map(|function| (function.address, located(function.address))),
         &reached,
     );
+    let strict = &stacks.code_placement;
+    let mut strict_code: BTreeMap<Address<Space>, u32> = strict
+        .strict()
+        .map(|(function, size)| (function, size.get()))
+        .collect();
+    strict_code.extend(
+        marked
+            .roots()
+            .iter()
+            .flat_map(|root| root.reached.iter())
+            .filter_map(|function| {
+                let facts = image.analysis.functions.get(function)?;
+                Some((*function, facts.function.size.get()))
+            }),
+    );
+    let mut cacheless = strict.terminal();
+    cacheless.extend(
+        marked
+            .roots()
+            .iter()
+            .flat_map(|root| root.reached.iter().copied()),
+    );
+    let named = if moved.is_empty() {
+        Vec::new()
+    } else {
+        crate::interrupts::references(
+            &elf,
+            &image.functions,
+            &cacheless,
+            &own_word,
+            &mut |function| crate::interrupts::value_accesses(&facts, function),
+        )?
+    };
+    let by_image = moved
+        .iter()
+        .map(|(section, range)| {
+            let mut code: Vec<_> = strict_code
+                .iter()
+                .filter(|(at, _)| range.contains(at))
+                .map(|(&at, &size)| (image.function_at(at), size))
+                .collect();
+            code.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let data = if *section == StandardSection::Text {
+                CachedData::default()
+            } else {
+                data(
+                    image,
+                    named
+                        .iter()
+                        .filter(|(_, _, target)| range.contains(target))
+                        .map(|&(function, _, target)| (function, target)),
+                )
+            };
+            ByImage {
+                section: section.name().to_owned(),
+                code,
+                data,
+            }
+        })
+        .collect();
     let unreached_sram = unreached
         .into_iter()
         .map(|function| Unreached {
@@ -227,8 +294,47 @@ pub(crate) fn part(
         hot_code,
         hot_data,
         uncached: crate::uncached::part(image, linked)?,
+        by_image,
         unreached_sram,
     })
+}
+
+/// The standard sections of `elf` that lie in no cached memory where the chip's own word has
+/// them in one: the image put them there. An empty one says nothing.
+pub(crate) fn by_the_image(
+    elf: &oer_analysis_elf::Executable<'_>,
+    memory: &oer_build_chip_facts::Memory,
+) -> Result<Vec<(StandardSection, core::ops::Range<Address<Space>>)>> {
+    let cached = |at: u64| {
+        memory
+            .cached()
+            .iter()
+            .any(|region| region.contains_range(at, at.saturating_add(1)))
+    };
+    let mut moved = Vec::new();
+    for section in StandardSection::ALL {
+        let chip = memory
+            .region(memory.sections.of(section).region())
+            .ok_or("a standard section's region is mapped")?;
+        let Some(found) = elf
+            .section_by_name(&format!(".{}", section.name()))
+            .filter(|found| found.allocated && found.size != 0)
+        else {
+            continue;
+        };
+        if cached(u64::from(chip.origin())) && !cached(found.address) {
+            let start = Address::of_field("section address", found.address)?;
+            let end = Address::of_field(
+                "section end",
+                found
+                    .address
+                    .checked_add(found.size)
+                    .ok_or("a section's end")?,
+            )?;
+            moved.push((section, start..end));
+        }
+    }
+    Ok(moved)
 }
 
 fn names(image: &Image, chain: &[Address<Space>]) -> Vec<String> {

@@ -45,6 +45,9 @@ pub struct HotReach {
     pub hot_data: CachedData,
     /// The functions that must run without the cache by their mark, each with its reach.
     pub uncached: Vec<UncachedRoot>,
+    /// What of the code that must run without the cache, and of its data, lies in the SRAM
+    /// by the image's word for a section alone.
+    pub by_image: Vec<ByImage>,
     /// The functions in SRAM no interrupt root, no marked and no hot function reach.
     pub unreached_sram: Vec<Unreached>,
 }
@@ -109,9 +112,57 @@ impl UncachedRoot {
     }
 }
 
+/// A section that the image put into the SRAM (`[package.metadata.open-radio.sections]`),
+/// with what lies there by that word alone: an image that takes it back gets this
+/// into its strict sections.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByImage {
+    pub section: String,
+    /// The strict functions in it with their octets, the largest first.
+    pub code: Vec<(String, u32)>,
+    /// The addresses in it that the code names whose data must be in no cached memory.
+    pub data: CachedData,
+}
+
+impl ByImage {
+    fn render(&self, out: &mut String) {
+        let Self {
+            section,
+            code,
+            data,
+        } = self;
+        if section == "text" {
+            let bytes = code
+                .iter()
+                .fold(0_u64, |sum, (_, bytes)| sum.saturating_add((*bytes).into()));
+            push_line!(
+                out,
+                "  .{section}: {bytes} bytes of strict code in {} functions",
+                code.len()
+            );
+            for (function, bytes) in code {
+                push_line!(out, "    {bytes:>6} {function}");
+            }
+        } else {
+            push_line!(
+                out,
+                "  .{section}: {} addresses that strict code names, from {} functions",
+                data.functions
+                    .iter()
+                    .fold(0_usize, |sum, (_, count)| sum.saturating_add(*count)),
+                data.functions.len()
+            );
+            for (function, count) in &data.functions {
+                push_line!(out, "    {count:>6} {function}");
+            }
+        }
+    }
+}
+
 /// The addresses in cached memory code reads, by relocation: each reading
 /// function and how many distinct addresses it reads, the most first.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CachedData {
     pub functions: Vec<(String, usize)>,
@@ -199,6 +250,16 @@ impl HotReach {
         }
         if self.uncached.is_empty() {
             push_line!(out, "  none");
+        }
+        if !self.by_image.is_empty() {
+            push_line!(
+                out,
+                "\nstrict code and its data in the SRAM only by the image's word for a section \
+                 (without that word the image linker moves them there by themselves):"
+            );
+            for section in &self.by_image {
+                section.render(&mut out);
+            }
         }
         push_line!(
             out,

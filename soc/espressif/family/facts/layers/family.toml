@@ -119,7 +119,7 @@ image = "runtime"
 id = "data"
 bounds = ["__runtime_data_start", "__runtime_data_end"]
 load = ["__runtime_data_load_start", "__runtime_data_load_end"]
-at-boot = "copied"
+at-boot = "as-placed"
 
 [[sections]]
 image = "runtime"
@@ -969,6 +969,8 @@ entry = { symbol = "_runtime_start", span = ["text"], beside-copied = ["entry_te
 range = [
     # A standard section's region is the image's word, or the chip's
     # (`[memory] sections`).
+    { span = ["text"], standard = "text" },
+    { span = ["rodata"], standard = "rodata" },
     { span = ["data"], standard = "data" },
     { span = ["bss"], standard = "bss" },
     { span = ["isr"], region = "sram" },

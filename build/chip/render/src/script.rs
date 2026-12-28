@@ -1597,18 +1597,69 @@ mod tests {
 
     #[test]
     fn a_loaded_section_that_nothing_fills_is_refused() {
-        for name in [".text", ".rodata"] {
+        // A row moved behind the rows' back: its span is still read where it is loaded.
+        for name in [".text", ".rodata", ".data"] {
             let mut inputs = inputs();
             row(&mut inputs.rows, SectionImage::Runtime, name).region = LinkRegion::Sram;
             let error = scripts_of(&inputs).unwrap_err().to_string();
             assert!(error.contains(&format!("`{name}` lies in")), "{error}");
         }
-        // The entry copies `.data` and clears `.bss`, wherever they lie.
-        for name in [".data", ".bss"] {
-            let mut inputs = inputs();
-            row(&mut inputs.rows, SectionImage::Runtime, name).region = LinkRegion::Sram;
-            scripts_of(&inputs).unwrap();
+        // The entry clears `.bss`, wherever it lies.
+        let mut inputs = inputs();
+        row(&mut inputs.rows, SectionImage::Runtime, ".bss").region = LinkRegion::Sram;
+        scripts_of(&inputs).unwrap();
+    }
+
+    /// The scripts and the entry's loops of an image that puts `moved` into the SRAM.
+    fn moved(moved: &[StandardSection]) -> (String, String) {
+        let mut inputs = inputs();
+        inputs.rows = placed(&inputs.facts, |section| {
+            Ok(moved.contains(&section).then_some(RuntimeRegion::Sram))
+        })
+        .unwrap();
+        (
+            scripts_of(&inputs).unwrap().runtime,
+            crate::sections::runtime_entry(&inputs.rows),
+        )
+    }
+
+    /// The line that opens the output `name`.
+    fn opens<'a>(script: &'a str, name: &str) -> Option<&'a str> {
+        script
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{name} ")))
+    }
+
+    #[test]
+    fn a_section_that_the_image_moves_is_loaded_with_the_payload_and_copied_by_the_entry() {
+        for (section, name) in [
+            (StandardSection::Text, "text"),
+            (StandardSection::Rodata, "rodata"),
+            (StandardSection::Data, "data"),
+        ] {
+            let copy = format!("la a0, __runtime_{name}_load_start");
+            let (script, entry) = moved(&[]);
+            assert!(!opens(&script, &format!(".{name}")).unwrap().contains("AT("));
+            assert!(!entry.contains(&copy), "{entry}");
+            let (script, entry) = moved(&[section]);
+            assert!(opens(&script, &format!(".{name}")).unwrap().contains("AT("));
+            assert_eq!(entry.matches(&copy).count(), 1, "{entry}");
         }
+    }
+
+    /// What copies the ordinary code runs beside it, in the payload, and the bootstrap jumps there.
+    #[test]
+    fn the_entry_lies_beside_the_code_that_it_copies() {
+        let (script, _) = moved(&StandardSection::ALL);
+        let entry = opens(&script, ".entry.text").unwrap();
+        assert!(!entry.contains("AT("), "{entry}");
+        let at = |text: &str| script.find(text).unwrap();
+        assert!(at("*(.text._start") < at("*(.text .text.*)"));
+        assert!(script.contains("LONG(__runtime_entry_text_start);"));
+        assert!(!script.contains("LONG(__runtime_text_start);"));
+        let (script, _) = moved(&[StandardSection::Rodata]);
+        assert_eq!(opens(&script, ".entry.text"), None);
+        assert!(script.contains("LONG(__runtime_text_start);"));
     }
 
     /// The bootstrap clears what the header names as the BSS: where it lies elsewhere than the

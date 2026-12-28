@@ -457,6 +457,28 @@ impl Layout {
         self.link
             .outputs
             .retain(|output| output.beside_copied.is_none_or(copied));
+        // An input lies in one output: what stands beside a section has it, and not the section.
+        let beside: Vec<(crate::StandardSection, Vec<String>)> = self
+            .link
+            .outputs
+            .iter()
+            .filter_map(|output| {
+                Some((output.beside_copied?, output.patterns().cloned().collect()))
+            })
+            .collect();
+        for output in &mut self.link.outputs {
+            for (section, taken) in &beside {
+                if output.region == LinkRegion::Standard(*section) {
+                    output.inputs.retain_mut(|input| match input {
+                        Input::Sections(patterns) => {
+                            patterns.retain(|pattern| !taken.contains(pattern));
+                            !patterns.is_empty()
+                        }
+                        Input::Mark(_) => true,
+                    });
+                }
+            }
+        }
         let outputs = &self.link.outputs;
         self.sections.retain(|span| {
             span.at_boot != AtBoot::Kept
