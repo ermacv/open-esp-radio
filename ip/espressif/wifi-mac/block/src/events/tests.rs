@@ -51,7 +51,7 @@ fn a_full_status_reads_every_cause() {
     let bank = bank(&mut memory);
     let observation = bank.mac_interrupt_status().observation();
     assert_eq!(observation.work_events(), MacInterruptEvents::all());
-    assert!(observation.has_auxiliary_event() && observation.has_unhandled_event());
+    assert!(observation.has_unhandled_event());
     assert!(
         observation
             .seen()
@@ -78,17 +78,17 @@ fn the_seen_set_names_each_observed_cause_and_side_event() {
     );
     let one = MacInterruptObservation::from_semantic_events(
         MacInterruptCause::RxSuccess.set(),
-        MacInterruptSideEvent::Auxiliary.set(),
+        MacInterruptSideEvent::Unhandled.set(),
     );
     assert_eq!(
         one.seen(),
         MacInterruptSeen::RxSuccess
             .set()
-            .union(MacInterruptSeen::Auxiliary.set())
+            .union(MacInterruptSeen::Unhandled.set())
     );
 }
 
-/// Each cause is compared by its own bit, also the two that an observation calls auxiliary.
+/// Each cause is compared by its own bit, also those that an observation gives one name.
 #[test]
 fn a_cause_is_up_again_by_its_bit_alone() {
     let status = status::OFFSET / WORD;

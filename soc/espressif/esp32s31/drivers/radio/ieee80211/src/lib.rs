@@ -75,6 +75,7 @@ pub use mac::{
 pub use port::Receive;
 pub use ring::{HalRing, OwnRing, PublishedRing, RingRest};
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_portable_values_bounded::Set;
 
 /// Whether an originator may be granted A-MSDUs in the aggregates of a receive agreement
@@ -87,6 +88,18 @@ use oer_portable_values_bounded::Set;
 /// (`HW_WIFIMAC_RX_AMSDU_MATRIX_20261118`). It is yes again once an access point of another make
 /// shows them whole.
 pub const RX_AMSDU_IN_AMPDU: bool = false;
+
+/// How many units of one PPDU the MAC receives for one interrupt: eight, as many as a turn of the
+/// network takes. The rest of a PPDU is told of as it ends, also where its last unit was lost, so no
+/// unit waits for another PPDU, and nobody counts or times what lies in the ring.
+///
+/// A departure from the vendor, by decision: its `hal_init` stores one. A full frame in aggregates of
+/// sixteen at HT40 took the radio's level 17 400 cycles for 32 300, and 20 700 with four; one of them
+/// lies some half a millisecond longer in the middle, and a lone frame, a beacon and the group's no
+/// longer at all.
+///
+/// SOURCE(esp32s31): `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
+pub const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
 
 #[cfg(test)]
 mod tests;

@@ -115,7 +115,9 @@ pub async fn prepare<M: MacPlacement, S: MacColdSources, T: Timer>(
     };
     loop {
         preparing = match preparing.look(timer.now()) {
-            Looked::Ready(ready) => return Ok(ready.configure(walker, platform, config)),
+            Looked::Ready(ready) => {
+                return Ok(ready.configure(walker, platform, config, crate::UNITS_PER_INTERRUPT));
+            }
             Looked::Later(preparing) => preparing,
             Looked::Never(mac) => return Err((mac, NotReady::NoEdge)),
         };

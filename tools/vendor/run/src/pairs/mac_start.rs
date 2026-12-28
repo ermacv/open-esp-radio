@@ -15,7 +15,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
-use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
@@ -100,6 +100,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "reads whose value nothing takes are left out",
         "the two interface addresses follow, and both contexts are closed",
         "the wait for the ready edge has a bound",
+        "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -279,7 +280,12 @@ fn run_ours<'c>(
         let Started::Ready(ready) = starting.look() else {
             return Err("a MAC that is ready is not found so".to_owned());
         };
-        let prepared = ready.configure(&mut parts.walker, &mut Platform, config);
+        let prepared = ready.configure(
+            &mut parts.walker,
+            &mut Platform,
+            config,
+            RxUnitsPerInterrupt::Eight,
+        );
         let mut open = prepared.open(&powers());
         open.mac_mut().open_interrupts();
         // Before the MAC is let go, which stops its timers.
@@ -312,6 +318,8 @@ mod word {
     /// The core's gates and the MAC's control.
     pub const GATES: Offset = Offset::new(0xc00);
     pub const CONTROL: Offset = Offset::new(0xcac);
+    /// The receive control whose second octet says how many units one interrupt tells of.
+    pub const RECEIVE_CONTROL: Offset = Offset::new(0x098);
     /// An interface's receive policy and its BSSID's high word, the station's.
     pub const POLICY: Offset = Offset::new(0x0d8);
     pub const BSSID_HIGH: Offset = Offset::new(0x004);
@@ -348,7 +356,9 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 /// 3. **The bank opens behind the preparation**, once the core's gates are open, for the causes
 ///    that our handler serves: of the mask that the vendor stores at its end ours leaves out
 ///    [`WITHOUT_A_HANDLER`]. Before it both banks are closed and cleared. SOURCE: the owner's word,
-///    2026-12-24, for the causes;
+///    2026-12-24, for the causes, and 2026-12-28 for the two that rise beside a receive's success,
+///    bits 5 and 24, which the vendor's handler clears and tells nobody of
+///    (`HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`);
 ///    `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
 ///    **The second bank stays closed**, where `hal_he_init` opens the BSS color's collision, which
 ///    would raise the first bank's source and enter a handler that does not know it. SOURCE: the
@@ -387,6 +397,9 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 /// 9. **The wait for the ready edge has a bound.** The vendor's has none, and a MAC that does not
 ///    answer holds his start for good; ours fails its start with the cause. A step's bound is compared
 ///    only where both sides state one, so the steps are the same. This item comes from our decision.
+/// 10. **One interrupt tells of eight units of a PPDU** ([`word::RECEIVE_CONTROL`], bits 15:8), where
+///     the vendor stores one. SOURCE: the owner's word, 2026-12-28;
+///     `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -434,6 +447,15 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                 if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
             (_, Direction::Read) if !taken => {}
             (Some(offset), _) if word::POWERS.contains(&offset) => powers.push(*step),
+            // The vendor's own store of its one, and nothing before it: the word is not touched again.
+            (Some(word::RECEIVE_CONTROL), Direction::Write)
+                if made.value & UNITS == VENDORS_UNITS =>
+            {
+                steps.push(Step::Access(Access {
+                    value: made.value & !UNITS | OUR_UNITS,
+                    ..made
+                }));
+            }
             _ => steps.push(*step),
         }
     }
@@ -503,8 +525,13 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 /// The BSS color's collision, the second bank's one named cause.
 const COLOR_COLLISION: u32 = 1 << 12;
 
-/// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
-const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
+/// The causes of the first bank that no handler of ours serves: bits 5, 6, 11, 23, 24, 27 and 28.
+const WITHOUT_A_HANDLER: u32 = 1 << 5 | 1 << 6 | 1 << 11 | 1 << 23 | 1 << 24 | 1 << 27 | 1 << 28;
+
+/// The units of one interrupt in the receive control, as the vendor stores them and as ours does.
+const UNITS: u32 = 0x0000_ff00;
+const VENDORS_UNITS: u32 = 0x0000_0100;
+const OUR_UNITS: u32 = 0x0000_0800;
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.

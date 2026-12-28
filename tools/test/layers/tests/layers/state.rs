@@ -808,10 +808,6 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         LIST,
     ),
     (
-        "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs::Slots.behind",
-        "757/6",
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/engine/senders.rs::Sender.windows",
         WINDOW,
     ),

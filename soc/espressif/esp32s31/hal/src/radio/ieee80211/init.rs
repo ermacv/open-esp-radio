@@ -9,7 +9,8 @@ use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiRxDmaReg
 use crate::types::PhyLowRate;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, Starting,
+    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Ready,
+    RxUnitsPerInterrupt, Starting,
 };
 
 pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
@@ -102,6 +103,7 @@ impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
         walker: &mut WifiRxDmaRegisters<M>,
         platform: &mut S,
         config: MacColdStartConfig,
+        units: RxUnitsPerInterrupt,
     ) -> PreparedMac<M> {
         let (mac, mut beside) = self.part();
         let mut around = Around {
@@ -109,7 +111,7 @@ impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
             platform,
             slow_clock: config.slow_clock,
         };
-        let mac = mac.configure(walker, &mut around, config.addresses);
+        let mac = mac.configure(walker, &mut around, config.addresses, units);
         beside.with(mac)
     }
 }

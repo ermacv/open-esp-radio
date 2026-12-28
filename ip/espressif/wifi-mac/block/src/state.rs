@@ -27,7 +27,7 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, hol
 
 use crate::mac::ColdStart;
 use crate::receive::{ReceiveWalker, WalkerEdge};
-use crate::registers::{dictionaries::Interface, resets};
+use crate::registers::{dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt};
 use crate::transmit::{Sends, Silent};
 use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
 
@@ -110,11 +110,13 @@ pub struct AtReset<P: Placement>(Mac<P>);
 ///
 /// ```compile_fail,E0599
 /// use oer_ip_espressif_wifi_mac_block::{Addresses, Beside, Prepared, Starting, receive::ReceiveWalker};
+/// use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 /// use oer_portable_machine_mmio::Placement;
 /// fn unanswered<P: Placement, B: Beside>(
 ///     mac: Starting<P>, walker: &mut ReceiveWalker<P>, beside: &mut B, addresses: Addresses,
+///     units: RxUnitsPerInterrupt,
 /// ) -> Prepared<P> {
-///     mac.configure(walker, beside, addresses)
+///     mac.configure(walker, beside, addresses, units)
 /// }
 /// ```
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
@@ -281,8 +283,8 @@ impl<P: Placement> Starting<P> {
 
 impl<P: Placement> Ready<P> {
     /// The role-neutral configuration of the MAC, one stretch without a wait: `walker` is its
-    /// receive walker, lent for its enable and its control word, and `beside` what of it is not the
-    /// MAC's.
+    /// receive walker, lent for its enable and its control word, `beside` what of it is not the
+    /// MAC's, and `units` how many of one PPDU it receives for one interrupt.
     ///
     /// The order is the vendor's: the complete pinned `libpp.a[hal_mac.o]::hal_init`,
     /// `mac_txrx_init` and `mac_last_rxbuf_init`. It stops before a descriptor base is published,
@@ -293,6 +295,7 @@ impl<P: Placement> Ready<P> {
         walker: &mut ReceiveWalker<P>,
         beside: &mut impl Beside,
         addresses: Addresses,
+        units: RxUnitsPerInterrupt,
     ) -> Prepared<P> {
         let Self(mut mac) = self;
         // The handshake is complete, but no receive addresses or ring exist yet.
@@ -340,7 +343,7 @@ impl<P: Placement> Ready<P> {
         mac.init_antenna();
 
         // Complete direct hal_init tail before its first COEX operation.
-        mac.init_tail();
+        mac.init_tail(units);
         walker.enable_hw_beacon_reload();
         beside.follow_slow_clock();
 
