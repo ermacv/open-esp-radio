@@ -161,6 +161,7 @@ type End = KeeperEnd<Units, Raises, L, L, N, 1>;
 type Keeper = dyn Future<Output = Occupied<'static, End>>;
 
 struct Asleep;
+struct Awake;
 struct Ended;
 
 /// A line of the tests: its keeper is the real one, polled at its start
@@ -187,14 +188,16 @@ impl Line {
 impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
     type Hart = ();
     type Resting = Asleep;
+    type Running = Awake;
     type Ended = Ended;
     type Start = Occupied<'static, Start>;
     type Output = Occupied<'static, End>;
 
-    fn start(&mut self, Asleep: Asleep, start: Occupied<'static, Start>, (): &()) {
+    fn start(&mut self, Asleep: Asleep, start: Occupied<'static, Start>, (): &()) -> Awake {
         self.log.borrow_mut().push(Event::Started);
         *self.keeper.borrow_mut() = Some(Box::pin(crate::keep(start, |pend| pend)));
         self.enter();
+        Awake
     }
 
     fn pend(&self, (): &()) {
@@ -202,11 +205,13 @@ impl oer_soc_espressif_family_contracts_platform::LevelTaskLine for Line {
         self.enter();
     }
 
-    fn ended(&mut self) -> impl Future<Output = (Ended, Occupied<'static, End>)> {
-        core::future::poll_fn(|_| match self.output.borrow_mut().take() {
-            Some(end) => Poll::Ready((Ended, end)),
-            None => Poll::Pending,
-        })
+    fn poll_ended(
+        &mut self,
+        Awake: Awake,
+        _: &mut Context<'_>,
+    ) -> Result<(Ended, Occupied<'static, End>), Awake> {
+        let end = self.output.borrow_mut().take().ok_or(Awake)?;
+        Ok((Ended, end))
     }
 
     fn retire(&mut self, Ended: Ended, (): &()) -> Asleep {

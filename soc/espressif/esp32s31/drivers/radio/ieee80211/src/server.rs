@@ -9,13 +9,12 @@
 //! neither the second entry nor the raises between the two.
 
 use core::convert::Infallible;
-use core::future::Future;
 use core::mem::MaybeUninit;
-use core::task::{Context, Poll};
+use core::task::Context;
 
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
-use oer_portable_memory_placement::{Occupied, pinned};
+use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 use oer_soc_espressif_family_contracts_platform::LevelTaskLine;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Ends, Stop};
@@ -61,13 +60,17 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
         serving: Self::Serving,
         hart: &Self::Hart,
     ) -> Ending<Ended<Self::Resting, Self::Ring>, Self::Stops>;
-    /// Whether the service whose stop is under way has ended. The port's task is woken as it does.
+    /// The end of the service whose stop is under way.
+    ///
+    /// # Errors
+    ///
+    /// Its stop is under way still. The port's task is woken as it ends.
     fn poll_ended(
         &mut self,
-        stops: &Self::Stops,
+        stops: Self::Stops,
         hart: &Self::Hart,
         cx: &mut Context<'_>,
-    ) -> Poll<Ended<Self::Resting, Self::Ring>>;
+    ) -> Result<Ended<Self::Resting, Self::Ring>, Self::Stops>;
 }
 
 /// What a stop of a service came to at once.
@@ -220,11 +223,12 @@ impl<K: LevelTaskLine> LevelServer<K> {
     }
 }
 
-/// The keeper's stop, ordered and not ended.
-pub struct KeeperStops(());
+/// The keeper's stop, ordered and not ended, with the proof `U` that the keeper runs.
+pub struct KeeperStops<U>(U);
 
-/// The keeper at work: what it indicated since its start.
-pub struct KeeperServes {
+/// The keeper at work: the proof `U` that it runs, and what it indicated since its start.
+pub struct KeeperServes<U> {
+    running: U,
     indicated: Indication,
 }
 
@@ -241,8 +245,8 @@ where
     type Ring = R;
     type Hart = K::Hart;
     type Resting = AtRest<K, R, P, L, LONGEST, DOWN, PLACES>;
-    type Serving = KeeperServes;
-    type Stops = KeeperStops;
+    type Serving = KeeperServes<K::Running>;
+    type Stops = KeeperStops<K::Running>;
 
     fn start(
         &mut self,
@@ -250,7 +254,7 @@ where
         ring: R,
         walker: R::Enabled,
         hart: &K::Hart,
-    ) -> KeeperServes {
+    ) -> KeeperServes<K::Running> {
         let AtRest {
             resting,
             keeper:
@@ -262,7 +266,7 @@ where
                     places: KeeperPlaces { start, end },
                 },
         } = at;
-        self.line.start(
+        let running = self.line.start(
             resting,
             Occupied::fill(
                 start,
@@ -279,20 +283,21 @@ where
             hart,
         );
         KeeperServes {
+            running,
             indicated: Indication::EMPTY,
         }
     }
 
     /// The keeper serves at its own entries.
-    fn serve(&self, _serving: &mut KeeperServes) {}
+    fn serve(&self, _serving: &mut KeeperServes<K::Running>) {}
 
     /// The keeper is pended, and raises the port for what it sends down.
-    fn went_up(&self, _serving: &KeeperServes, hart: &K::Hart) -> Rest {
+    fn went_up(&self, _serving: &KeeperServes<K::Running>, hart: &K::Hart) -> Rest {
         self.line.pend(hart);
         Rest::Signal
     }
 
-    fn needs_stop(&mut self, serving: &mut KeeperServes) -> Signal {
+    fn needs_stop(&mut self, serving: &mut KeeperServes<K::Running>) -> Signal {
         serving.indicated = serving.indicated.union(self.indication.take());
         match serving.indicated.contains(Indicated::Anomaly) {
             true => Signal::Raised,
@@ -303,30 +308,23 @@ where
     /// The stop ordered and the keeper's line pended.
     fn stop(
         &mut self,
-        _serving: KeeperServes,
+        serving: KeeperServes<K::Running>,
         hart: &K::Hart,
-    ) -> Ending<Ended<Self::Resting, R>, KeeperStops> {
+    ) -> Ending<Ended<Self::Resting, R>, KeeperStops<K::Running>> {
         self.orders.raise(Order::Stop.set());
         self.line.pend(hart);
-        Ending::Waits(KeeperStops(()))
+        Ending::Waits(KeeperStops(serving.running))
     }
 
     /// The keeper's end, its line retired; what it
     /// indicated and nobody asked for goes with it, since its outcome says it.
     fn poll_ended(
         &mut self,
-        _stops: &KeeperStops,
+        KeeperStops(running): KeeperStops<K::Running>,
         hart: &K::Hart,
         cx: &mut Context<'_>,
-    ) -> Poll<Ended<Self::Resting, R>> {
-        // The end lies in the line's place until it is taken: a wait let go has taken nothing.
-        let came = {
-            pinned!(ended = self.line.ended());
-            ended.poll(cx)
-        };
-        let Poll::Ready((ended, end)) = came else {
-            return Poll::Pending;
-        };
+    ) -> Result<Ended<Self::Resting, R>, KeeperStops<K::Running>> {
+        let (ended, end) = self.line.poll_ended(running, cx).map_err(KeeperStops)?;
         let resting = self.line.retire(ended, hart);
         self.indication.take();
         let (
@@ -343,7 +341,7 @@ where
             },
             end,
         ) = end.vacate();
-        Poll::Ready(Ended {
+        Ok(Ended {
             at: AtRest {
                 resting,
                 keeper: KeeperParts {
@@ -489,10 +487,10 @@ impl<
 
     fn poll_ended(
         &mut self,
-        stops: &Infallible,
+        stops: Infallible,
         (): &(),
         _: &mut Context<'_>,
-    ) -> Poll<Ended<Self::Resting, R>> {
-        match *stops {}
+    ) -> Result<Ended<Self::Resting, R>, Infallible> {
+        match stops {}
     }
 }

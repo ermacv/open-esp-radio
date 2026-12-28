@@ -22,7 +22,9 @@ use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
-use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
+use oer_soc_espressif_family_platform_executor::{
+    LevelLine, LevelRaise, OwnLevel, Resting, Running as LevelRunning,
+};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, WifiIrq};
@@ -380,7 +382,7 @@ pub(crate) type Receive = port::Receive<Server, COPY, RING, LONG>;
 pub(crate) type AtRest =
     port::server::AtRest<Line, KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 /// Its keeper running.
-pub(crate) type Running = port::server::KeeperServes;
+pub(crate) type Running = port::server::KeeperServes<LevelRunning<KeeperLevel>>;
 
 static DOWN: static_cell::ConstStaticCell<
     AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,

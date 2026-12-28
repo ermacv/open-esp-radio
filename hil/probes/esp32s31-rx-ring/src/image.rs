@@ -515,7 +515,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let commands = lent::Line::new(commands, lent::Blank::new(OUTCOME.take(outcome)));
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
-    start_level(
+    let running = start_level(
         (&mut radio_line, resting, &on_hart),
         (
             dma,
@@ -540,6 +540,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         cycles: chip.cycles,
         cycles_per_micro,
         radio: radio_line,
+        level: crate::restart::Level::Runs(running),
         pend,
         hart: on_hart,
         timer: own.timer(),
@@ -613,7 +614,7 @@ fn start_level(
     (dma, seen, keeper, (stored, lies)): RingClaim,
     place: &'static mut MaybeUninit<RadioStart>,
     with: impl FnOnce(RingParts) -> RadioStart,
-) -> Result<(), StartFault> {
+) -> Result<oer_soc_espressif_family_platform_executor::Running<RadioLevel>, StartFault> {
     let ring = RingParts::claim(
         dma,
         seen,
@@ -621,8 +622,7 @@ fn start_level(
         (stored.write(PortStored::default()), lies),
     )
     .map_err(|_| name!("ring"; 32))?;
-    line.start(resting, Occupied::fill(place, with(ring)), hart);
-    Ok(())
+    Ok(line.start(resting, Occupied::fill(place, with(ring)), hart))
 }
 
 // ---------------------------------------------------------------- counts
@@ -1700,6 +1700,8 @@ pub(crate) struct Owner<'t> {
     identity: Identity,
     /// The radio level's task, running: its retirement is the owner's.
     radio: RadioLine,
+    /// Where it is: a restart takes its end.
+    level: crate::restart::Level<RadioLevel>,
     /// The owner's own pend of the radio level's line: a restart's late
     /// pend and its control.
     pend: RadioPend,
@@ -1836,14 +1838,15 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
                 };
                 let pend = &owner.pend;
                 let restarted = crate::restart::restart(
-                    &mut owner.radio,
+                    (&mut owner.radio, &mut owner.level),
                     &owner.timer,
                     &owner.hart,
                     |hart| pend.from_task(hart),
                     &POLLS,
                     disabled,
                 )
-                .await;
+                .await
+                .ok_or(Unanswered)?;
                 Given::Restarted(restarted)
             }
             Outcome::Marks(Marks { taken, answering }) => {

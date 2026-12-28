@@ -5,11 +5,11 @@
 //! A level task's place, in its static, and the operations on it: the
 //! bind, which gives the owner's handle once with the proof of rest; a
 //! start, which takes that proof; the entry's one operation, which makes,
-//! polls and drops the future and sends the output; the end, which gives
-//! the output with its proof; and the return to rest, which takes that
-//! proof and gives the proof of rest again. The owner's handle stays in its
-//! owner's place: every transition takes it by `&mut`, and the order is kept
-//! by the two zero-sized proofs.
+//! polls and drops the future and sends the output; the end, which takes the
+//! proof of the start and gives the output with its own; and the return to
+//! rest, which takes that proof and gives the proof of rest again. The
+//! owner's handle stays in its owner's place: every transition takes it by
+//! `&mut`, and the order is kept by the three zero-sized proofs.
 //!
 //! Who may call each operation is its contract:
 //!
@@ -21,7 +21,7 @@
 //! - [`LevelPlace::enter`] (`unsafe`): only the line's entry, which runs only
 //!   while the line is enabled, when the owner's handle is running and does
 //!   not touch the stage; its one call is proved by the vector's witness.
-//! - [`LevelOwner::ended`] (safe): the end's hand-over is the owner's end of
+//! - [`LevelOwner::try_ended`] (safe): the end's hand-over is the owner's end of
 //!   a queue the entry sends on.
 //! - [`LevelOwner::rest`] (`unsafe`): the line is disabled now, by its
 //!   holder's store before the call, so no entry runs while it writes.
@@ -32,7 +32,7 @@ use core::cell::{Cell, UnsafeCell};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
-use core::task::Poll;
+use core::task::{Context, Poll};
 
 use super::LevelHost;
 use crate::task::Wakes;
@@ -114,8 +114,15 @@ pub struct Resting<H> {
     _host: PhantomData<fn() -> H>,
 }
 
+/// The proof that level task `H` was started and that its end was not taken: made by a start, spent by
+/// the end's take. Let go, it leaves the task to run, and nobody retires it: a program whose task runs
+/// for its whole life does so. Zero-sized; neither `Copy` nor `Clone`.
+pub struct Running<H> {
+    _host: PhantomData<fn() -> H>,
+}
+
 /// The proof that level task `H`'s future returned and its output was
-/// taken: made only by [`LevelLine::ended`](super::LevelLine::ended).
+/// taken: made only by [`LevelLine::try_ended`](super::LevelLine::try_ended).
 /// Zero-sized; neither `Copy` nor `Clone`.
 #[must_use = "a task returns to rest only with the proof of its end"]
 pub struct Ended<H> {
@@ -216,20 +223,25 @@ impl<H: LevelHost> LevelOwner<H> {
     /// Write `start` into the place, taking the proof of its rest: no entry runs while the
     /// owner writes, for the line is disabled as long as the proof exists. The
     /// task's line is enabled by its holder after this.
-    pub fn start(&mut self, _resting: Resting<H>, start: H::Start) {
+    pub fn start(&mut self, _resting: Resting<H>, start: H::Start) -> Running<H> {
         self.place.stage.set(Stage::Started(start));
+        Running { _host: PhantomData }
     }
 
-    /// The task's end: once its future returned, its output and the proof.
+    /// Whether the end of the running task is there; if not, `cx` hears of it. It takes nothing.
+    pub fn poll_arrived(&self, _running: &Running<H>, cx: &mut Context<'_>) -> Poll<()> {
+        self.end.poll_ready(cx)
+    }
+
+    /// The task's end: if its future returned, its output and the proof.
     ///
-    /// It belongs between a start and its retirement: at rest no future runs
-    /// and nothing ends it.
-    pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
-        loop {
-            if let Some(output) = self.end.try_receive() {
-                return (Ended { _host: PhantomData }, output);
-            }
-            self.end.ready().await;
+    /// # Errors
+    ///
+    /// It runs still.
+    pub fn try_ended(&mut self, running: Running<H>) -> Result<(Ended<H>, H::Output), Running<H>> {
+        match self.end.try_receive() {
+            Some(output) => Ok((Ended { _host: PhantomData }, output)),
+            None => Err(running),
         }
     }
 

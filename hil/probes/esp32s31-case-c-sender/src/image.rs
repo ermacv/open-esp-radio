@@ -265,7 +265,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let commands = lent::Line::new(commands, lent::Blank::new(OUTCOME.take(outcome)));
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
-    radio_line.start(
+    let running = radio_line.start(
         resting,
         Occupied::fill(
             START.take(level_start),
@@ -285,6 +285,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         commands,
         release: oer_hil_agent::line::Line::new(release),
         radio: radio_line,
+        level: crate::restart::Level::Runs(running),
         pend,
         hart: on_hart,
         timer: own.timer(),
@@ -522,6 +523,8 @@ pub(crate) struct Owner<'t> {
     release: oer_hil_agent::line::Line<'static, Release, ()>,
     /// The radio level's line, in the owner's place for the image's life.
     radio: RadioLine,
+    /// Where its task is: a restart takes its end.
+    level: crate::restart::Level<RadioLevel>,
     /// The owner's own pend of the radio level's line: a restart's late
     /// pend and its control.
     pend: RadioPend,
@@ -597,14 +600,15 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
                 };
                 let pend = &owner.pend;
                 let restarted = crate::restart::restart(
-                    &mut owner.radio,
+                    (&mut owner.radio, &mut owner.level),
                     &owner.timer,
                     &owner.hart,
                     |hart| pend.from_task(hart),
                     &POLLS,
                     disabled,
                 )
-                .await;
+                .await
+                .ok_or(Unanswered)?;
                 Ok(Given::Restarted(restarted))
             }
         }
