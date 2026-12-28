@@ -28,36 +28,22 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// What a build's drop does with its directory when its test fails.
-#[derive(Clone, Copy)]
-enum OnFailure {
-    /// The directory goes, as when the test passes.
-    Remove,
-    /// The directory stays, so that its output can be copied over a
-    /// committed fixture; the next process of this number empties it.
-    Keep,
-}
-
 /// This process's own build directory `<name>-<pid>` below the one Cargo
 /// gives this package's integration tests, which its drop removes.
 struct Build {
     directory: PathBuf,
-    on_failure: OnFailure,
 }
 
 impl Build {
     /// The build `name`, emptied first: a directory of this name is left by
     /// an ended process whose process number this one has now.
-    fn new(name: &str, on_failure: OnFailure) -> Self {
+    fn new(name: &str) -> Self {
         let directory =
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
         if let Err(error) = std::fs::remove_dir_all(&directory) {
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
         }
-        Self {
-            directory,
-            on_failure,
-        }
+        Self { directory }
     }
 
     /// The directory of the case `name`, made.
@@ -71,9 +57,6 @@ impl Build {
 impl Drop for Build {
     fn drop(&mut self) {
         let panicking = std::thread::panicking();
-        if panicking && matches!(self.on_failure, OnFailure::Keep) {
-            return;
-        }
         if let Err(error) = std::fs::remove_dir_all(&self.directory)
             && error.kind() != std::io::ErrorKind::NotFound
             && !panicking
@@ -110,7 +93,7 @@ fn rustc(name: &str, source: &str, arguments: &[String]) -> Output {
 
 #[test]
 fn image_moves_above_the_policy_limit_warn_and_compile() {
-    let build = Build::new("toolchain-move-limit", OnFailure::Remove);
+    let build = Build::new("toolchain-move-limit");
     let directory = build.case("out");
     for limit in [64, 4096] {
         let mut flags = rustflags(
@@ -163,7 +146,7 @@ fn image_moves_above_the_policy_limit_warn_and_compile() {
 /// one flag the same object has it.
 #[test]
 fn an_async_function_of_an_image_has_no_panic_for_a_poll_after_its_end() {
-    let build = Build::new("toolchain-async-panic", OnFailure::Remove);
+    let build = Build::new("toolchain-async-panic");
     let directory = build.case("out");
     let source = r#"
         #![no_std]
@@ -216,7 +199,7 @@ fn an_async_function_of_an_image_has_no_panic_for_a_poll_after_its_end() {
 /// a site by the instance whose body holds it.
 #[test]
 fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() {
-    let build = Build::new("toolchain-callback-origins", OnFailure::Remove);
+    let build = Build::new("toolchain-callback-origins");
     let directory = build.case("out");
     let source = r#"
         #![no_std]
@@ -280,7 +263,7 @@ fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() 
 /// handler that it defines too: a compiler that renames one fails here.
 #[test]
 fn the_pinned_compiler_names_each_panic_as_the_checks_know_it() {
-    let build = Build::new("toolchain-panic-names", OnFailure::Remove);
+    let build = Build::new("toolchain-panic-names");
     let object = build.case("out").join("panics.o");
     let source = r#"
         #![no_std]
@@ -359,7 +342,7 @@ fn the_pinned_compiler_names_each_panic_as_the_checks_know_it() {
 /// them: a name that it does not know would be a warning today and an error one day.
 #[test]
 fn the_harts_extensions_reach_the_code_without_a_word_of_the_compilers() {
-    let build = Build::new("toolchain-extensions", OnFailure::Remove);
+    let build = Build::new("toolchain-extensions");
     let object = build.case("out").join("extensions.o");
     let source = r#"
         #![no_std]
@@ -441,7 +424,7 @@ fn a_name_goes_by_llvms_flag_only_while_rustc_does_not_know_it() {
 
 #[test]
 fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
-    let build = Build::new("toolchain-relaxation", OnFailure::Remove);
+    let build = Build::new("toolchain-relaxation");
     let object = build.case("out").join("relax.o");
     let source = r#"
         #![no_std]
@@ -501,12 +484,10 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     );
 }
 
-/// The relocatable object of the bootstrap loader fixture: an entry, the
+/// The relocatable object of a bootstrap in small: an entry, the
 /// ESP-IDF application descriptor and read-only `payload` octets and tuning
-/// reference inputs of `profile`'s sizes. The committed
-/// `src/staged/fixtures/bootstrap-loader.elf` is its link by
-/// [`loader_fixture`] for the esp32s31 profile
-/// (`src/staged/fixtures/README.md`).
+/// reference inputs of `profile`'s sizes. The tests link it by the chip's own script ([`loader`]) and encode what
+/// came: no linked file is kept, so a change of the script is held here by what it does to the image.
 fn loader_object(
     profile: &oer_build_chip_profile::Profile,
     trap_alignment: u64,
@@ -568,11 +549,6 @@ fn loader_object(
 /// The octets of the fixture's payload, and of its code in the RAM beside the entry and the trap.
 const PAYLOAD: (usize, usize) = (64, 0);
 
-/// The committed fixture of the staged encoder's test
-/// (`src/staged/fixtures/README.md`): the loader object's link through the
-/// shared script for the esp32s31 profile.
-const FIXTURE_ELF: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.elf");
-
 /// `bytes` in a memfd of this process, and the path a child opens it by:
 /// `/proc/<this process>/fd/<n>`. The descriptor closes on exec, so no
 /// child inherits it; it lives while the returned file does.
@@ -594,14 +570,8 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
 /// contiguous-data layout, into `directory`. The real espflash encoder then
 /// decides how many mapped ESP records the loader sees; ELF section count is
 /// not it. The object and the script are memfds of this process, and
-/// `directory` holds lld's output alone (`loader.elf`). Through the shared
-/// script, the link is the committed ELF; on a mismatch the output stays
-/// to replace it (`src/staged/fixtures/README.md`).
-fn loader_fixture(
-    directory: &Path,
-    profile: &oer_build_chip_profile::Profile,
-    split: bool,
-) -> Vec<u8> {
+/// `directory` holds lld's output alone (`loader.elf`).
+fn loader(directory: &Path, profile: &oer_build_chip_profile::Profile, split: bool) -> Vec<u8> {
     let interrupts = profile.facts.interrupts.as_ref().unwrap();
     let alignment = u64::from(interrupts.mtvec_alignment_bytes);
     let result = link_loader(directory, profile, split, alignment, PAYLOAD);
@@ -614,17 +584,10 @@ fn loader_fixture(
     let linked = std::fs::read(&output).unwrap();
     let memory = profile.facts.memory.as_ref().unwrap();
     oer_build_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &linked).unwrap();
-    if split {
-        assert!(
-            linked == FIXTURE_ELF,
-            "bootstrap-loader.elf is not the shared script's link: copy {} over it (fixtures/README.md)",
-            output.display()
-        );
-    }
     linked
 }
 
-/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`, with `payload` and `ram` octets of
+/// lld's run of [`loader`], its exception entry aligned to `trap_alignment`, with `payload` and `ram` octets of
 /// its payload and of code in the RAM.
 fn link_loader(
     directory: &Path,
@@ -679,7 +642,7 @@ fn link_loader(
 #[test]
 fn the_link_refuses_an_exception_entry_off_its_boundary() {
     let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let build = Build::new("toolchain-loader-trap", OnFailure::Remove);
+    let build = Build::new("toolchain-loader-trap");
     let refused = link_loader(&build.case("off"), &profile, true, 4, PAYLOAD);
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success());
@@ -687,6 +650,48 @@ fn the_link_refuses_an_exception_entry_off_its_boundary() {
         said.contains("the exception entry _bootstrap_trap lies off mtvec's alignment"),
         "{said}"
     );
+}
+
+/// What encodes a bootstrap of the ESP32-S31.
+struct Encodes {
+    profile: oer_build_chip_profile::Profile,
+    stage: oer_build_chip_boot_chain::second_stage::SecondStage,
+    table: oer_build_chip_boot_chain::partitions::PartitionTable,
+}
+
+impl Encodes {
+    fn s31() -> Self {
+        let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
+        let table = oer_build_chip_boot_chain::partitions::read(
+            &mut oer_build_chip_boot_chain::tracked::Tracked,
+            "esp32s31",
+            16 << 20,
+        )
+        .unwrap();
+        Self {
+            profile: oer_build_chip_profile::Profile::tracked("esp32s31").unwrap(),
+            stage,
+            table,
+        }
+    }
+
+    /// The application image of the linked bootstrap `elf`, and what the loader maps of it.
+    fn encode(
+        &self,
+        directory: &Path,
+        elf: &[u8],
+    ) -> oer_build_image_build::Result<(
+        Vec<u8>,
+        Option<oer_build_image_report::placement::BootstrapLoader>,
+    )> {
+        oer_build_image_build::staged::encode_application(
+            &self.profile,
+            &self.stage,
+            &self.table,
+            elf,
+            &loader_bundle(directory, &self.profile),
+        )
+    }
 }
 
 /// The bundle a loader's image is encoded into.
@@ -715,14 +720,8 @@ fn loader_bundle(
 /// into that page; the segment behind it still lies where the script laid it.
 #[test]
 fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() {
-    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
-    let table = oer_build_chip_boot_chain::partitions::read(
-        &mut oer_build_chip_boot_chain::tracked::Tracked,
-        "esp32s31",
-        16 << 20,
-    )
-    .unwrap();
+    let chip = Encodes::s31();
+    let profile = &chip.profile;
     let staged = profile.facts.staged.as_ref().unwrap();
     let alignment = u64::from(
         profile
@@ -736,25 +735,19 @@ fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() 
     // application's descriptor.
     let before = staged.image_segment_header_bytes as usize + 256;
     let page = staged.mmu_page_bytes as usize - before;
-    let build = Build::new("toolchain-loader-page", OnFailure::Remove);
+    let build = Build::new("toolchain-loader-page");
     // The octets by which the payload ends past the page, less than none for before it.
     for past in [-5_isize, -4, -3, -1, 0, 1, 4, 0x23, 0x24, 0x25] {
         let payload = page.checked_add_signed(past).unwrap();
         let directory = build.case(&format!("payload-{payload}"));
-        let linked = link_loader(&directory, &profile, true, alignment, (payload, 0));
+        let linked = link_loader(&directory, profile, true, alignment, (payload, 0));
         assert!(
             linked.status.success(),
             "{past}: {}",
             String::from_utf8_lossy(&linked.stderr)
         );
         let bytes = std::fs::read(directory.join("loader.elf")).unwrap();
-        let encoded = oer_build_image_build::staged::encode_application(
-            &profile,
-            &stage,
-            &table,
-            &bytes,
-            &loader_bundle(&directory, &profile),
-        );
+        let encoded = chip.encode(&directory, &bytes);
         let (_, report) = encoded.unwrap_or_else(|error| panic!("{past}: {error}"));
         assert_eq!(
             report,
@@ -769,14 +762,8 @@ fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() 
 /// laid it, and the RAM has each of its octets.
 #[test]
 fn a_gap_that_the_ram_nearly_fills_is_encoded_with_each_segment_in_its_place() {
-    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
-    let table = oer_build_chip_boot_chain::partitions::read(
-        &mut oer_build_chip_boot_chain::tracked::Tracked,
-        "esp32s31",
-        16 << 20,
-    )
-    .unwrap();
+    let chip = Encodes::s31();
+    let profile = &chip.profile;
     let staged = profile.facts.staged.as_ref().unwrap();
     let interrupts = profile.facts.interrupts.as_ref().unwrap();
     let alignment = u64::from(interrupts.mtvec_alignment_bytes);
@@ -784,10 +771,10 @@ fn a_gap_that_the_ram_nearly_fills_is_encoded_with_each_segment_in_its_place() {
     // A payload that ends this far before a page, with the word that the script ends it by.
     let short = 0x400;
     let payload = staged.mmu_page_bytes as usize - header - 256 - short - 4;
-    let build = Build::new("toolchain-loader-gap", OnFailure::Remove);
+    let build = Build::new("toolchain-loader-gap");
     let code = |name: &str, ram| {
         let directory = build.case(name);
-        let linked = link_loader(&directory, &profile, true, alignment, (payload, ram));
+        let linked = link_loader(&directory, profile, true, alignment, (payload, ram));
         assert!(
             linked.status.success(),
             "{}",
@@ -805,13 +792,7 @@ fn a_gap_that_the_ram_nearly_fills_is_encoded_with_each_segment_in_its_place() {
         let ram = short + header - 8 - 8 - left;
         let (directory, bytes, code) = code(&format!("left-{left}"), 4 + ram - least.len());
         assert_eq!(code.len(), ram);
-        let encoded = oer_build_image_build::staged::encode_application(
-            &profile,
-            &stage,
-            &table,
-            &bytes,
-            &loader_bundle(&directory, &profile),
-        );
+        let encoded = chip.encode(&directory, &bytes);
         match encoded {
             Ok((_, report)) => assert_eq!(
                 report,
@@ -824,26 +805,120 @@ fn a_gap_that_the_ram_nearly_fills_is_encoded_with_each_segment_in_its_place() {
     assert!(refused.is_empty(), "{refused:#?}");
 }
 
+/// One record of an encoded image: its address, and its octets.
+type Record<'a> = (u32, &'a [u8]);
+
+/// The records of an image, and what lies behind them, read by the header's words and nothing of the encoder's.
+fn records(image: &[u8]) -> (Vec<Record<'_>>, &[u8]) {
+    let word = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
+    let (mut at, mut records) = (24, Vec::new());
+    for _ in 0..image[1] {
+        let length = word(at + 4) as usize;
+        records.push((word(at), &image[at + 8..at + 8 + length]));
+        at += 8 + length;
+    }
+    (records, &image[at..])
+}
+
+/// What the second stage reads an application by: the header's fields, each loaded octet of the bootstrap at its address
+/// once, the descriptor with the digest of the ELF that it describes, and the image's own sum and digest.
+#[test]
+fn a_linked_bootstrap_is_encoded_with_its_header_and_each_octet_at_its_address() {
+    use sha2::{Digest as _, Sha256};
+    let chip = Encodes::s31();
+    let build = Build::new("toolchain-loader-image");
+    let directory = build.case("linked");
+    let bytes = loader(&directory, &chip.profile, true);
+    let (image, _) = chip.encode(&directory, &bytes).unwrap();
+    let elf = oer_analysis_elf::Executable::read(&bytes).unwrap();
+
+    // The magic, QIO, 16 MiB at 80 MHz, the entry, this chip's number and a digest behind.
+    let header = &chip.stage.application_header;
+    assert_eq!(header.mode, oer_build_chip_facts::FlashMode::Qio);
+    assert_eq!(header.frequency_mhz, 80);
+    assert_eq!(
+        (image[0], image[2], image[3], image[23]),
+        (0xe9, 0, 0x4f, 1)
+    );
+    assert_eq!(
+        u64::from(u32::from_le_bytes(image[4..8].try_into().unwrap())),
+        elf.entry()
+    );
+    let number = oer_build_image_build::encode::chip(&chip.profile.facts.espflash_chip).unwrap();
+    oer_build_image_build::encode::require_chip_image(&image, number).unwrap();
+
+    let (records, behind) = records(&image);
+    let mut loaded = std::collections::BTreeMap::new();
+    for (address, octets) in records.iter().filter(|(address, _)| *address != 0) {
+        for (address, octet) in (u64::from(*address)..).zip(*octets) {
+            assert_eq!(loaded.insert(address, *octet), None, "{address:#x} twice");
+        }
+    }
+    let descriptor = elf.section_by_name(".flash.appdesc").unwrap().address;
+    // `app_elf_sha256` of `esp_app_desc_t`.
+    let digest = descriptor + 144..descriptor + 176;
+    let of = |range: std::ops::Range<u64>| range.map(|at| loaded[&at]).collect::<Vec<_>>();
+    assert_eq!(of(digest.clone()), Sha256::digest(&bytes).as_slice());
+    let mut octets = 0;
+    // What lies between two sections is nobody's.
+    for section in elf.sections().filter(|section| section.allocated) {
+        for (address, octet) in (section.address..).zip(section.data) {
+            octets += 1;
+            if !digest.contains(&address) {
+                assert_eq!(loaded.get(&address), Some(octet), "{address:#x}");
+            }
+        }
+    }
+    assert!(
+        octets
+            > chip
+                .profile
+                .facts
+                .staged
+                .as_ref()
+                .unwrap()
+                .flash_tuning_reference_bytes
+    );
+
+    let (line, digest) = behind.split_at(behind.len() - 32);
+    let sum = records.iter().flat_map(|(_, octets)| *octets);
+    assert_eq!(line.last(), Some(&sum.fold(0xef, |sum, octet| sum ^ octet)));
+    let body = &image[..image.len() - 32];
+    assert_eq!((body.len() % 16, line.len() <= 16), (0, true));
+    assert_eq!(Sha256::digest(body).as_slice(), digest);
+}
+
+/// The vendor's second stage reads the application descriptor: the
+/// pipeline's encoder of the application refuses a bootstrap without one,
+/// naming the image.
+#[test]
+fn a_bootstrap_without_the_application_descriptor_is_refused_before_encoding() {
+    let chip = Encodes::s31();
+    let build = Build::new("toolchain-loader-descriptor");
+    let directory = build.case("linked");
+    let mut bytes = loader(&directory, &chip.profile, true);
+    // The descriptor's section renamed (one byte of the
+    // section-name table): no `esp_app_desc` symbol is in it either.
+    let name = b".flash.appdesc";
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap();
+    bytes[at + name.len() - 1] = b'x';
+    let error = chip.encode(&directory, &bytes).unwrap_err().to_string();
+    assert!(error.contains(&directory.display().to_string()), "{error}");
+    assert!(error.contains("esp_app_desc"), "{error}");
+}
+
 #[test]
 fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
-    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
-    let table = oer_build_chip_boot_chain::partitions::read(
-        &mut oer_build_chip_boot_chain::tracked::Tracked,
-        "esp32s31",
-        16 << 20,
-    )
-    .unwrap();
-    // On a mismatch the build stays, so that the assertion's `loader.elf`
-    // can be copied over the fixture.
-    let build = Build::new("toolchain-loader-mappings", OnFailure::Keep);
+    let chip = Encodes::s31();
+    let profile = &chip.profile;
+    let build = Build::new("toolchain-loader-mappings");
     for split in [false, true] {
         let directory = build.case(&format!("split-{split}"));
-        let bytes = loader_fixture(&directory, &profile, split);
-        let bundle = loader_bundle(&directory, &profile);
-        let result = oer_build_image_build::staged::encode_application(
-            &profile, &stage, &table, &bytes, &bundle,
-        );
+        let bytes = loader(&directory, profile, split);
+        let result = chip.encode(&directory, &bytes);
         if split {
             let (_, report) = result.unwrap();
             assert_eq!(
@@ -903,7 +978,7 @@ fn compiled(manifest: &Path, target: &Path, identity: &str) -> bool {
 
 #[test]
 fn a_changed_facts_driver_compiles_a_reused_crate_again() {
-    let build = Build::new("toolchain-driver-flag", OnFailure::Remove);
+    let build = Build::new("toolchain-driver-flag");
     let package = build.case("package");
     std::fs::write(
         package.join("Cargo.toml"),
