@@ -437,6 +437,140 @@ fn a_beacon_that_was_changed_ends_the_handshake() {
     }
 }
 
+/// The network's word that its transition to WPA3 is over.
+const OVER: [u8; 7] = [0xdd, 5, 0x50, 0x6f, 0x9a, 0x20, 1];
+
+/// How often the application was told that the transition is over.
+fn told_over(world: &mut World<'_>) -> usize {
+    let seen = world.take();
+    let over = |event: &&Seen| matches!(event, Seen::Notify(StaNotice::TransitionOver));
+    seen.iter().filter(over).count()
+}
+
+/// Come again after a Disconnect, at `now`: whether the station joins the network of `beacon`.
+fn joins_again(world: &mut World<'_>, beacon: &[u8], now: u32) -> bool {
+    world.command(at(now), 92, StaCommand::Disconnect).unwrap();
+    world.run(at(now));
+    begin(world, beacon, now + 100, 93);
+    matches!(world.station.state, State::Join(_))
+}
+
+#[test]
+fn a_network_whose_transition_is_over_is_joined_by_sae_alone_from_then_on() {
+    let beacon = advertised(Transition::WithPsk, SaePwe::HashToElement);
+    let said = [&beacon[..], &OVER].concat();
+    for (over, message3) in [(false, &beacon), (true, &said)] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            begin(&mut world, &beacon, 0, 91);
+            let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
+            finish_handshake(&mut world, message3, Akm::Sae, &keys.pmk, 32);
+            let policy = if over {
+                StaSecurityPolicy::Wpa3
+            } else {
+                StaSecurityPolicy::Wpa2AndWpa3
+            };
+            assert_eq!(world.station.policy(), Some(policy));
+            // Once, behind the word that it is connected.
+            assert_eq!(told_over(&mut world), usize::from(over));
+            world.run(at(40));
+            assert_eq!(told_over(&mut world), 0);
+            // Another access point of the name has a pre-shared key alone.
+            assert_eq!(joins_again(&mut world, &wpa2_beacon(), 50), !over);
+        });
+    }
+}
+
+/// The pre-shared key is there again as the application gives it again.
+#[test]
+fn a_new_profile_takes_the_pre_shared_key_again() {
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, personal());
+        let beacon = advertised(Transition::WithPsk, SaePwe::HashToElement);
+        begin(&mut world, &beacon, 0, 91);
+        let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
+        let said = [&beacon[..], &OVER].concat();
+        finish_handshake(&mut world, &said, Akm::Sae, &keys.pmk, 32);
+        world.command(at(50), 92, StaCommand::Disconnect).unwrap();
+        world.run(at(50));
+        world.station.set_profile(test_profile(personal())).unwrap();
+        begin(&mut world, &wpa2_beacon(), 150, 93);
+        assert!(matches!(world.station.state, State::Join(_)));
+    });
+}
+
+/// To a station that came by the pre-shared key it says nothing, whoever sends it.
+#[test]
+fn a_station_that_came_by_the_pre_shared_key_hears_no_end_of_the_transition() {
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, personal());
+        begin(&mut world, &wpa2_beacon(), 0, 91);
+        world.answer_authentication(at(30), 0);
+        let said = [&wpa2_beacon()[..], &OVER].concat();
+        finish_handshake(&mut world, &said, Akm::Psk, &Pmk::from_bytes(PMK), 32);
+        assert_eq!(told_over(&mut world), 0);
+        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2AndWpa3));
+    });
+}
+
+/// An access point may come to say it as it renews the pairwise key.
+#[test]
+fn the_message3_of_a_renewal_says_it_too() {
+    use super::renewal::NEW_ANONCE;
+    use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, personal());
+        let beacon = advertised(Transition::WithPsk, SaePwe::HashToElement);
+        begin(&mut world, &beacon, 0, 91);
+        let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
+        finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 32);
+        assert_eq!(told_over(&mut world), 0);
+        let message1 = RsnTxFrame::<512>::message1(
+            Akm::Sae,
+            Eui48::new(LOCAL),
+            ReplayCounter::new(3),
+            NEW_ANONCE,
+        )
+        .unwrap();
+        let message1 = protected_received(eapol_frame(message1.as_bytes()), 3);
+        world.receive_verified(at(40), &message1);
+        let ptk = keys.pmk.derive_ptk(
+            Akm::Sae,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce: NEW_ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+        );
+        let mut plain = [&beacon[55..], &OVER].concat();
+        plain.extend_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
+        plain.extend_from_slice(&[0x99; 16]);
+        plain.extend_from_slice(&[0xdd, 28, 0, 0x0f, 0xac, 9, 4, 0, 1, 0, 0, 0, 0, 0]);
+        plain.extend_from_slice(&[0x77; 16]);
+        plain.push(0xdd);
+        plain.resize(plain.len().next_multiple_of(8), 0);
+        let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+        let message3 = RsnTxFrame::<512>::message3(
+            Akm::Sae,
+            Eui48::new(LOCAL),
+            ReplayCounter::new(4),
+            NEW_ANONCE,
+            [0; 8],
+            wrapped.as_bytes(),
+        )
+        .unwrap()
+        .authenticate(&ptk, &mut SoftwareAes128)
+        .unwrap();
+        world.receive_verified(
+            at(41),
+            &protected_received(eapol_frame(message3.as_bytes()), 4),
+        );
+        assert_eq!(told_over(&mut world), 1);
+        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa3));
+    });
+}
+
 /// How the second link ended: by the access point's word, or by nothing.
 #[derive(Clone, Copy, Debug)]
 enum Second {

@@ -53,6 +53,9 @@ The application's Connect is not the machine's: each attempt is a Connect of the
 - A link that is over is told as `Interrupted`, with the instant of the next attempt, and one that the policy brought back
   as `Linked`. A station that is given up with no Connect waiting is `Down`.
 - The network is named by `set_profile`, before the first Connect or in a pause.
+- `TransitionOver` says that the network has WPA3 at each access point: the station takes its pre-shared key no more
+  while it has this profile, and who keeps the profile keeps it as one of WPA3 alone. It is told behind the link by
+  which it came, once a profile.
 - The credits of the machine's commands lie in the state in which the machine is asked nothing.
 
 ## An access point

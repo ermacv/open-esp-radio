@@ -37,9 +37,11 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
   the block slower does not build. A turn of eight multiplications then holds its executor for
   0.4 ms from the crystal at that level, 0.14 ms without a protection, and 0.8 ms at the limit.
 - **A product's time tells a little of its scalar**, in the constant-time mode too: up to some 3 us of 7.4 ms
-  from 240 MHz, the same each time for the same scalar, and nothing of the point that was tried
-  (`HW730_S31_ECC_SCALARS_20261228`). So an asker does not multiply again and again by one secret
-  scalar where somebody can time it.
+  from 240 MHz, the same each time for the same scalar (`HW730_S31_ECC_SCALARS_20261228`). It told nothing of the
+  point, of 76 that were tried (`HW730_S31_ECC_POINTS_20261228`). So an asker does not multiply again and again by one
+  secret scalar where somebody can time it.
+- **The mode is not for a signature by ECDSA** as it stands. A number drawn for one signature is no help there: a few
+  known bits of the numbers of many signatures give the key away. SAE has no such relation between its numbers and what lasts.
 - **A stop** ends the one operation. Its asker sees `EngineStopped`; what the
   block showed is the driver's record (`EccCurve::last_stop`), and the next
   operation begins as the first did.

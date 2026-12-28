@@ -4,11 +4,16 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 
 use crate::security_policy::ApSecurityPolicy;
 
 /// How the network protects its links. Secrets erase themselves on drop.
+///
+/// The word [`PersonalTransition::Over`] is the application's alone to give, of a network of which it knows that each
+/// access point has WPA3: a station that hears it joins none by a pre-shared key any more, whatever access
+/// point it meets (Wi-Fi Alliance, WPA3 Specification 4.0, 9.2). An access point that says it may serve a pre-shared key itself.
 pub enum ApSecurity {
     Open,
     Wpa2 {
@@ -19,10 +24,14 @@ pub enum ApSecurity {
     Wpa2AndWpa3 {
         pmk: Pmk,
         credential: SaeCredential,
+        /// What a client that came by SAE is told of the whole network.
+        transition: PersonalTransition,
     },
     /// The password and its token for the network's name, derived with it.
     Wpa3 {
         credential: SaeCredential,
+        /// The same.
+        transition: PersonalTransition,
     },
 }
 

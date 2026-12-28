@@ -39,6 +39,7 @@ use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::sae::SaeOfferedCommit;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_regulatory::TEST_DOMAIN;
 
@@ -367,6 +368,7 @@ fn credential() -> SaeCredential {
 fn wpa3() -> ApSecurity {
     ApSecurity::Wpa3 {
         credential: credential(),
+        transition: PersonalTransition::Unsaid,
     }
 }
 
@@ -375,6 +377,7 @@ fn both() -> ApSecurity {
     ApSecurity::Wpa2AndWpa3 {
         pmk: Pmk::from_bytes(PMK),
         credential: credential(),
+        transition: PersonalTransition::Unsaid,
     }
 }
 

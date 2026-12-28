@@ -216,6 +216,7 @@ impl BssSecurityElements {
 
 pub mod overriding;
 pub mod rsn;
+pub mod transition;
 
 /// The security elements of the personal access point profiles, as fixed
 /// bytes for this crate's frame tests.
