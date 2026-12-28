@@ -27,7 +27,6 @@
 //! air time.
 
 use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution};
-use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
@@ -317,12 +316,6 @@ impl<P: RadioPlacement> RadioDomain<P> {
             .members()
             .map(|dependency| self.state().clocks.on(dependency))
             .collect()
-    }
-
-    /// The coexistence priority of `event`: the vendor's table, which no
-    /// code of this tree changes.
-    pub fn coex_pti(&self, event: CoexEventId) -> CoexPti {
-        CoexPtiTable::VENDOR.pti(event)
     }
 
     /// The radio's power, clock and reset words under this domain, and the

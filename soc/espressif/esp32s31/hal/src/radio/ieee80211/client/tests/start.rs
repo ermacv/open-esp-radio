@@ -30,11 +30,8 @@ use oer_portable_memory_placement::OfOneTest;
 use oer_portable_values_bounded::bits::U32;
 
 use crate::layouts::DmaWindow;
-use crate::radio::coex::CoexPti;
 use crate::radio::ieee80211::client::ResetMac;
-use crate::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
-};
+use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
@@ -55,20 +52,8 @@ const TABLE_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>(
 type Answer = MacReadyEdge<AsWritten>;
 type Log = JournalLog<Answer, Unmarked>;
 
-/// A platform whose every answer is another number.
 struct Sources;
 
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        let priority = match event {
-            MacCoexEvent::Event1 => 1,
-            MacCoexEvent::Event3 => 2,
-            MacCoexEvent::Event10 => 3,
-            MacCoexEvent::Event15 => 4,
-        };
-        MacCoexPti::from(CoexPti::new(priority).expect("a priority of four bits"))
-    }
-}
 impl MacDelayEntropy for Sources {
     fn mac_delay_random(&mut self) -> u32 {
         // Eleven slots: the third.
@@ -171,7 +156,31 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
 /// What the configuration asks beside the MAC, each answer written out.
 struct Written<'c, M: MacPlacement>(&'c mut RadioAccess<M, ()>);
 
+/// A priority, written out.
+const fn pti<const NUMBER: u32>() -> Pti {
+    Pti::from_bits(U32::constant::<NUMBER>())
+}
+
 impl<M: MacPlacement> Beside<M::Mac> for Written<'_, M> {
+    /// Events 1, 3, 10 and 15 have 5, 7, 3 and 1.
+    ///
+    /// SOURCE: `BLOB_LIBCOEX_PTI_TABLE`.
+    const PRIORITIES: ColdPriorities = ColdPriorities {
+        receive_ack: pti::<7>(),
+        default: pti::<1>(),
+        trigger_based: [
+            pti::<5>(),
+            pti::<7>(),
+            pti::<7>(),
+            pti::<7>(),
+            pti::<5>(),
+            pti::<5>(),
+            pti::<5>(),
+        ],
+        beamforming: [pti::<5>(), pti::<7>(), pti::<7>()],
+        multi_target: [pti::<3>(), pti::<3>()],
+    };
+
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(3)
     }
@@ -183,21 +192,6 @@ impl<M: MacPlacement> Beside<M::Mac> for Written<'_, M> {
     }
     fn follow_slow_clock(&mut self) {
         self.0.power.start_timer_update_by_slow_clock(slow_clock());
-    }
-    fn priorities(&mut self) -> ColdPriorities {
-        let [one, two, three, four] = [
-            Pti::from_bits(U32::constant::<1>()),
-            Pti::from_bits(U32::constant::<2>()),
-            Pti::from_bits(U32::constant::<3>()),
-            Pti::from_bits(U32::constant::<4>()),
-        ];
-        ColdPriorities {
-            receive_ack: two,
-            default: four,
-            trigger_based: [one, two, two, two, one, one, one],
-            beamforming: [one, two, two],
-            multi_target: [three, three],
-        }
     }
 }
 

@@ -27,7 +27,6 @@ enum Line {
     Delay,
     LowRateOff,
     SlowClock,
-    Priorities,
 }
 
 type Log = JournalLog<fn(&Read) -> u32, Line>;
@@ -106,18 +105,29 @@ struct Asked<'l>(&'l Log);
 const DELAY: DelaySlot = DelaySlot::from_random(14);
 
 /// The priorities, no two that stand beside each other the same.
-fn priorities() -> ColdPriorities {
-    let pti = |number| Pti::new(number).expect("four bits");
-    ColdPriorities {
-        receive_ack: pti(1),
-        default: pti(2),
-        trigger_based: [3, 4, 5, 6, 7, 8, 9].map(pti),
-        beamforming: [10, 11, 12].map(pti),
-        multi_target: [13, 14].map(pti),
-    }
+const PRIORITIES: ColdPriorities = ColdPriorities {
+    receive_ack: pti::<1>(),
+    default: pti::<2>(),
+    trigger_based: [
+        pti::<3>(),
+        pti::<4>(),
+        pti::<5>(),
+        pti::<6>(),
+        pti::<7>(),
+        pti::<8>(),
+        pti::<9>(),
+    ],
+    beamforming: [pti::<10>(), pti::<11>(), pti::<12>()],
+    multi_target: [pti::<13>(), pti::<14>()],
+};
+
+const fn pti<const NUMBER: u32>() -> Pti {
+    Pti::from_bits(oer_portable_values_bounded::bits::U32::constant::<NUMBER>())
 }
 
 impl<P: Placement> Beside<P> for Asked<'_> {
+    const PRIORITIES: ColdPriorities = PRIORITIES;
+
     fn delay(&mut self) -> DelaySlot {
         self.0.mark(Line::Delay);
         DELAY
@@ -127,10 +137,6 @@ impl<P: Placement> Beside<P> for Asked<'_> {
     }
     fn follow_slow_clock(&mut self) {
         self.0.mark(Line::SlowClock);
-    }
-    fn priorities(&mut self) -> ColdPriorities {
-        self.0.mark(Line::Priorities);
-        priorities()
     }
 }
 
@@ -174,8 +180,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
                 w.set_rxbuf_reload_use_hw_beacon_enable();
             });
             log.mark(Line::SlowClock);
-            log.mark(Line::Priorities);
-            mac.init_priorities(priorities());
+            mac.init_priorities(PRIORITIES);
             mac.publish_address(Interface::Station, STATION);
             mac.publish_address(Interface::AccessPoint, ACCESS_POINT);
             mac.disable_receive_policies();

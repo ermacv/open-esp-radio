@@ -276,7 +276,6 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
         "protocols/ieee80211/core/upper-mac",
         "protocols/ieee80211/wire",
         "protocols/network/core",
-        "protocols/radio/contracts/coex",
         "protocols/hil/protocol",
         "protocols/ieee80211/contracts/security",
         // A core that does not exist yet is taken the day it appears.

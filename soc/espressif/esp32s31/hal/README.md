@@ -43,7 +43,7 @@ windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners (`boot`). `power` holds the
 modem clock accounting (`clock`), the platform clocks it holds (`platform`),
 the radio's clients (`radio`) and the PMU sleep (`sleep`). `radio` holds the shared domain
-(`domain`), the modem (`modem`), coexistence (`coex`), the PHY's registers
+(`domain`), the modem (`modem`), the PHY's registers
 (`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
 drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
@@ -92,10 +92,9 @@ block no host serves failing the build. PHY calibration
 configuration/restore machines and other cross-block calibration operations
 remain here; the no-wait scan does not classify them as atoms.
 
-The radio domain answers each coexistence event's priority from the family's
-vendor table ([`oer-soc-espressif-family-radio-coex`](../../family/radio/coex/README.md)),
-which no code changes; Wi-Fi's cold initialisation publishes those
-priorities to its MAC. Coexistence timer 5 carries the PHY grant-protect
+Wi-Fi's cold initialisation publishes four priorities of the coexistence to its MAC, a
+constant of the family's vendor table
+([`oer-soc-espressif-family-radio-coex`](../../family/radio/coex/README.md)). Coexistence timer 5 carries the PHY grant-protect
 request, an operation of the block's unit (`ip/espressif/coex`); no other
 coexistence timer is programmed. The block's clock is the coexistence module's, which the
 PHY's module does not hold: `Clocked::protecting` holds it for a pass, a guard as

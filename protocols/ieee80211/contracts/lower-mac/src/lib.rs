@@ -33,7 +33,6 @@ pub use he::{
     BssColorScope, BssColorUse, HeAssociation, HeAssociationError, HeBssColor, StationHe,
 };
 pub mod instance;
-pub mod operation;
 pub mod owner;
 pub mod regulated;
 pub mod types;
@@ -68,7 +67,6 @@ pub use extensions::{AmpduCapabilities, AmpduLengthTable, LongestAmpdu};
 pub use instance::{
     ActiveChannel, BssChannel, ChannelRefused, InstanceChannel, PassiveChannel, StationChannel,
 };
-pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AggregateRate, AmpduPhy, AmpduRate, HeSu, Ieee80211Capabilities, InterfaceRole,
     LegacyPortRate, MinimumSubframe, PortRate, PpduRate, Receives, SinglePhy, SingleRate, Station,

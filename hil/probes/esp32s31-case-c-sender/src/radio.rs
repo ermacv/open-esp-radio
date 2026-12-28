@@ -23,7 +23,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
         client::WifiOff,
-        init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy},
+        init::{MacColdStartConfig, MacDelayEntropy},
         registers::WifiRxDmaRegisters,
     },
 };
@@ -113,26 +113,9 @@ pub(crate) fn split(
     )
 }
 
-/// The platform values the MAC cold start reads.
-///
-/// SOURCE: `oer-soc-espressif-esp32s31-drivers-radio-client` `wifi::MacColdSources` and
-/// `MAC_COEX_EVENTS` (the four events in `MacColdCoexPti::query` order), at
-/// the tag `legacy-wifi-2026-11-20`.
+/// The platform's value that the MAC's cold start reads: a random word.
 pub(crate) struct Sources {
-    pti: [MacCoexPti; 4],
     delay_random: u32,
-}
-
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        let [one, three, ten, fifteen] = self.pti;
-        match event {
-            MacCoexEvent::Event1 => one,
-            MacCoexEvent::Event3 => three,
-            MacCoexEvent::Event10 => ten,
-            MacCoexEvent::Event15 => fifteen,
-        }
-    }
 }
 
 impl MacDelayEntropy for Sources {
@@ -147,19 +130,7 @@ pub(crate) const READY_WITHIN: oer_portable_time_values::Duration =
 
 /// What every cold start of the MAC takes of the platform, and its addresses: data alone.
 pub(crate) fn cold(identity: Identity) -> (Sources, MacColdStartConfig) {
-    let events = [
-        MacCoexEvent::Event1,
-        MacCoexEvent::Event3,
-        MacCoexEvent::Event10,
-        MacCoexEvent::Event15,
-    ];
     let sources = Sources {
-        pti: events.map(|event| {
-            MacCoexPti::from(
-                oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR
-                    .pti(event.coex_event()),
-            )
-        }),
         delay_random: identity.seed,
     };
     let mac = MacColdStartConfig {

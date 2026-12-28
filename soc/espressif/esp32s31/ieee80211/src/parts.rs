@@ -17,12 +17,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Sensor, SensorPlacement, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
@@ -81,19 +78,9 @@ pub struct Identity {
     pub slow_clock: SlowClockPeriod,
 }
 
-/// The platform's values that a cold start of the MAC reads: the four events of the coexistence table
-/// and a random word.
-///
-/// SOURCE: `oer-soc-espressif-esp32s31-drivers-radio-client` `wifi::MacColdSources` and
-/// `MAC_COEX_EVENTS`, at the tag `legacy-wifi-2026-11-20`.
+/// The platform's value that a cold start of the MAC reads: a random word.
 pub struct Sources {
     delay_random: u32,
-}
-
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        MacCoexPti::from(CoexPtiTable::VENDOR.pti(event.coex_event()))
-    }
 }
 
 impl MacDelayEntropy for Sources {

@@ -50,10 +50,6 @@ in the CCMP header, which retries retain.
   else. What an installation has places for (key places, group key slots,
   agreements) is its layout. Why a backend lacks something is written in its
   documentation, not in code.
-- **Shared RF path.** Protocols name themselves with `RadioClient`
-  (`oer-protocols-radio-contracts-coex`) and name each request by the port's own `Operation`
-  enum; the chip family's coexistence owner maps both onto its arbitration
-  below the port. There is no urgency level.
 - **Names.** A trait of a contract that a backend fulfils is a `*Port`.
 
 Shared-PHY work (calibration, tracking, retune) is not a lifecycle operation

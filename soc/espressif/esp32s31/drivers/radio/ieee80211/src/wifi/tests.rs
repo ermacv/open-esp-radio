@@ -49,9 +49,7 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacDelayEntropy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
@@ -126,12 +124,6 @@ const SLOW_CLOCK: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod =
         None => panic!("the word holds its period"),
     };
 
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        let table = oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR;
-        MacCoexPti::from(table.pti(event.coex_event()))
-    }
-}
 impl MacDelayEntropy for Sources {
     fn mac_delay_random(&mut self) -> u32 {
         3

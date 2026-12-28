@@ -8,7 +8,7 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{HaltedMac, PreparedMac, ReadyMac, ResetMac, StartingMac},
-    init::{MacColdSources, MacColdStartConfig, Started},
+    init::{MacColdStartConfig, MacDelayEntropy, Started},
     registers::{MacPlacement, WifiRxDmaRegisters},
 };
 
@@ -102,7 +102,7 @@ impl<M: MacPlacement> Preparing<M> {
 /// # Errors
 ///
 /// Why it is not prepared, with the MAC given up: its way home is its block's reset.
-pub async fn prepare<M: MacPlacement, S: MacColdSources, T: Timer>(
+pub async fn prepare<M: MacPlacement, S: MacDelayEntropy, T: Timer>(
     mac: ResetMac<M>,
     walker: &mut WifiRxDmaRegisters<M>,
     platform: &mut S,

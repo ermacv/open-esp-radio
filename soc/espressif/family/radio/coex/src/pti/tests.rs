@@ -1,32 +1,31 @@
-use super::{CoexEventId, CoexPti, CoexPtiTable};
+use super::{PRIORITIES, priority};
+use oer_portable_values_bounded::Index;
 
-fn event(value: u8) -> CoexEventId {
-    CoexEventId::new(value).unwrap_or_else(|| panic!("event {value} is in the vendor table"))
+/// The events that this tree programs, by their numbers.
+#[test]
+fn the_cold_mac_s_events_and_the_grant_protect_s_have_the_vendor_s_priorities() {
+    let known = [
+        priority::<1>(),
+        priority::<3>(),
+        priority::<10>(),
+        priority::<15>(),
+        priority::<48>(),
+    ];
+    assert_eq!(
+        known.map(|priority| priority.index().get()),
+        [5, 7, 3, 1, 15]
+    );
 }
 
-/// The cold Wi-Fi MAC events and the PHY grant-protect event carry the
-/// vendor priorities, and every entry fits the four-bit hardware field.
+/// The table read by an event's index and at the build answers the same, its first and its last
+/// event among them.
 #[test]
-fn the_vendor_table_holds_the_cold_mac_and_grant_protect_priorities() {
-    let table = CoexPtiTable::VENDOR;
-    for (value, pti) in [(1, 5), (3, 7), (10, 3), (15, 1), (48, 15)] {
-        assert_eq!(table.pti(event(value)).value(), pti);
-    }
-}
-
-#[test]
-fn events_and_priorities_outside_their_domains_are_rejected() {
-    assert!(CoexEventId::new(49).is_none());
-    assert!(CoexPti::new(0x10).is_none());
-}
-
-#[test]
-fn every_raw_event_and_priority_is_admitted_exactly_within_its_domain() {
-    for value in 0..=u8::MAX {
-        assert_eq!(CoexEventId::new(value).is_some(), value < 49);
-        if let Some(event) = CoexEventId::new(value) {
-            assert_eq!(event.value(), value);
-        }
-        assert_eq!(CoexPti::new(value).is_some(), value < 16);
+fn an_event_s_index_reads_the_same_table() {
+    for (event, known) in [
+        (Index::constant::<0>(), priority::<0>()),
+        (Index::constant::<36>(), priority::<36>()),
+        (Index::constant::<48>(), priority::<48>()),
+    ] {
+        assert_eq!(event.read(&PRIORITIES), known);
     }
 }

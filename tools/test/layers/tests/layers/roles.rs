@@ -916,7 +916,7 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             (Role::HostLink, "protocols/host-link/wire", false),
             (
                 Role::SharedVocabulary,
-                "protocols/radio/contracts/coex",
+                "protocols/radio/contracts/installation",
                 false,
             ),
             (
