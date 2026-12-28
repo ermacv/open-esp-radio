@@ -379,8 +379,9 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
         served: &mut Self::Serving,
         reception: &impl Reception,
         hart: &(),
-    ) -> (StagedPlaces, Emptied) {
-        self.side.service(served, reception, hart)
+        staged: &mut StagedPlaces,
+    ) -> Emptied {
+        self.side.service(served, reception, hart, staged)
     }
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
         self.side.take(place)

@@ -300,14 +300,15 @@ pub trait ReceiveSide {
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
     /// [`Staging::open`].
     fn open(&mut self) -> usize;
-    /// The ring served, and what is down staged ([`Staging::stage`]); whether the queue down is
+    /// The ring served, and what is down staged ([`Staging::stage`]) as `staged` says; whether the queue down is
     /// empty behind it.
     fn service(
         &mut self,
         served: &mut Self::Serving,
         reception: &impl Reception,
         hart: &Self::Hart,
-    ) -> (StagedPlaces, Emptied);
+        staged: &mut StagedPlaces,
+    ) -> Emptied;
     /// [`Staging::take`].
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
     /// [`Staging::unit`].
@@ -433,24 +434,24 @@ impl<
         served: &mut V::Serving,
         reception: &impl Reception,
         hart: &V::Hart,
-    ) -> (StagedPlaces, Emptied) {
+        staged: &mut StagedPlaces,
+    ) -> Emptied {
         let Self {
             arena,
             staging,
             receive,
         } = self;
         receive.serve(served);
-        let (staged, up) = staging.stage(arena, &receive.ends, reception);
+        let up = staging.stage(arena, &receive.ends, reception, staged);
         if up == Up::Something {
             // A server in the port's own task answers that it left units for want of what went up
             // now: the port's next look at its facts serves them.
             let _: Rest = receive.went_up(served, hart);
         }
-        let emptied = match receive.ends.down.is_empty() {
+        match receive.ends.down.is_empty() {
             true => Emptied::Yes,
             false => Emptied::No,
-        };
-        (staged, emptied)
+        }
     }
 
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
@@ -838,10 +839,10 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         self.parts.rx.open()
     }
 
-    fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
+    fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
         // An installation has no round of a radio that does not run, which receives nothing.
         let Some(runs) = self.parts.radio.runs() else {
-            return StagedPlaces::EMPTY;
+            return;
         };
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
@@ -853,11 +854,11 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
             mac,
         };
         let served = &mut runs.served;
-        let (staged, emptied) = self.parts.rx.service(served, &heard, &self.parts.hart);
+        let hart = &self.parts.hart;
+        let emptied = self.parts.rx.service(served, &heard, hart, staged);
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);
         }
-        staged
     }
 
     fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<W::Held>> {

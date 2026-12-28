@@ -65,8 +65,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   its reset, which is lent to the call, or for one that never came.
 - **The MAC bank's handler** (`wifi_interrupt`) samples STATUS,
   ORs what it holds into its latch (`MacRaise`, `MacSeen`), acknowledges
-  the sample and looks again, `LOOKS` times at the most. For a receive (`RxSuccess`
-  or `Auxiliary`) it pends the task that serves the ring, and for a chain's end or for what closes
+  the sample and looks again, `LOOKS` times at the most. For a receive (`RxSuccess`,
+  as the vendor) it pends the task that serves the ring, and for a chain's end or for what closes
   its line the port's own, each through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, the unit's, which its event registers are wherever they lie, so the
