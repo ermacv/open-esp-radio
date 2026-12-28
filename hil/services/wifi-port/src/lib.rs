@@ -564,6 +564,8 @@ pub struct Forwarded {
     pub copied: u16,
     /// Those that found no place to wait in.
     pub dropped: u16,
+    /// The most that waited at once.
+    pub deepest: u16,
 }
 
 /// What came of the forwarding.

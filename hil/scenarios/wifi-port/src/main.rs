@@ -472,7 +472,8 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
     };
     let relays = cx.device(AP)?.call(Relay { over }, STEP)?;
     check(relays == Relays::Relays, format!("relay: {AP}: {relays:?}"))?;
-    let mut acknowledged = [0_u16; 2];
+    // Of each station's frames, those that the access point acknowledged and those lost to the air.
+    let mut ended = [(0_u16, 0_u16); 2];
     for round in 0..RELAYS {
         let mut posted = Vec::new();
         for (station, from) in STATIONS.into_iter().zip(RELAYED_FROM) {
@@ -491,12 +492,13 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
             move_to(cx, AP, AWAY, Stay::Away)?;
             move_to(cx, AP, HOME, Stay::Back)?;
         }
-        for ((station, posted), acknowledged) in
-            STATIONS.into_iter().zip(posted).zip(&mut acknowledged)
+        for ((station, posted), (acknowledged, lost)) in
+            STATIONS.into_iter().zip(posted).zip(&mut ended)
         {
             let sent = cx.device(station)?.wait(posted, STEP)?;
             let settled = settled(station, sent)?;
             *acknowledged = acknowledged.saturating_add(settled.acknowledged);
+            *lost = lost.saturating_add(settled.lost);
             if beside == Beside::Moves {
                 keep(
                     cx,
@@ -518,25 +520,23 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         .iter()
         .fold(0_u16, |sum, way| sum.saturating_add(way.copied));
     let chains = settled.by_interrupt.saturating_add(settled.otherwise);
-    let ended = match beside {
+    let went = match beside {
         // Each went once, and its chain ended.
         Beside::Nothing | Beside::Moves => chains == copied && settled.collided == 0,
         // Each has a last chain, and each other of its chains was unanswered or lost its slot.
-        Beside::TwoQueues => {
-            settled.collided > 0 && settled.acknowledged.saturating_add(settled.lost) == copied
-        }
+        Beside::TwoQueues => settled.collided > 0,
     };
     check(
-        ended && !received.needs_stop,
+        went && settled.acknowledged.saturating_add(settled.lost) == copied && !received.needs_stop,
         format!("relay: {name}: {AP} sent {settled:?} of {of:?}, received {received:?}"),
     )?;
     let mut whole = 0_u16;
     let [b, c] = STATIONS;
     // Whose frames they are, what became of them, and who gets them.
-    for (((from, station), way), (first, acknowledged)) in [(b, c), (c, b)]
+    for (((from, station), way), (first, (acknowledged, lost))) in [(b, c), (c, b)]
         .into_iter()
         .zip(of)
-        .zip(RELAYED_FROM.into_iter().zip(acknowledged))
+        .zip(RELAYED_FROM.into_iter().zip(ended))
     {
         let received = take(cx, station)?;
         keep(cx, station, &format!("relay/{name}/received"), &received);
@@ -544,10 +544,11 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         whole = whole.saturating_add(of_peer.whole);
         check(
             (acknowledged..=const { RELAYS * FRAMES }).contains(&way.came)
-                && acknowledged >= const { RELAYS * FRAMES / 2 }
-                // What found no place is the odd one.
-                && way.came == way.copied.saturating_add(way.dropped)
-                && way.dropped <= way.came / 10
+                // The air alone loses a frame, and each is told.
+                && acknowledged.saturating_add(lost) == const { RELAYS * FRAMES }
+                // What was acknowledged goes on.
+                && way.dropped == 0
+                && way.came == way.copied
                 // Each octet as the other station wrote it, in the order of its numbers.
                 && of_peer.whole <= way.copied
                 && of_peer.mismatched == 0
@@ -557,13 +558,13 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
                 })
                 && !received.needs_stop,
             format!(
-                "relay: {name}: of {acknowledged} acknowledged frames of {from} {way:?}, {station} received {received:?}"
+                "relay: {name}: of {acknowledged} acknowledged and {lost} lost frames of {from} {way:?}, {station} received {received:?}"
             ),
         )?;
     }
     // A frame whose acknowledgement was lost was received too.
     check(
-        settled.acknowledged <= whole && settled.acknowledged >= copied / 2,
+        settled.acknowledged <= whole && whole <= copied,
         format!("relay: {name}: {whole} frames came of {settled:?}"),
     )
 }
