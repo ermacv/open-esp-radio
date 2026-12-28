@@ -5,8 +5,10 @@
 //! - Each function outside SRAM that the hot code (`.hot.text`,
 //!   `.hot.<N>.text`) reaches, with its chain from a hot root, and the hot
 //!   code's data in cached memory.
+//! - Each function marked to run without the cache, and what it takes into the
+//!   SRAM ([`crate::uncached`]).
 //! - Each function in SRAM that no interrupt root (a level's handler, a
-//!   declared trap, vector or handler entry) and no hot function reaches,
+//!   declared trap, vector or handler entry), no marked and no hot function reaches,
 //!   `.isr.text` marked.
 //!
 //! Calls are the stack analysis' call graph; data are relocations: a read
@@ -84,6 +86,7 @@ pub(crate) fn part(
     image: &Image,
     stacks: &InterruptStacks,
     placement: &InterruptPlacement,
+    linked: &oer_build_image_report::interrupts::Linked,
 ) -> Result<HotReach> {
     let elf = oer_analysis_elf::Executable::read(&image.elf)?;
     let hot = hot_code(&elf);
@@ -187,8 +190,17 @@ pub(crate) fn part(
             interrupt_reached.extend(bound.reached);
         }
     }
-    let reached: BTreeSet<Address<Space>> =
-        interrupt_reached.union(&hot_reached).copied().collect();
+    let marked = crate::uncached::Uncached::of(image)?;
+    let reached: BTreeSet<Address<Space>> = interrupt_reached
+        .union(&hot_reached)
+        .copied()
+        .chain(
+            marked
+                .roots()
+                .iter()
+                .flat_map(|root| root.reached.iter().copied()),
+        )
+        .collect();
     let unreached = unreached_sram(
         image
             .functions
@@ -214,6 +226,7 @@ pub(crate) fn part(
         hot_functions: hot_roots.len(),
         hot_code,
         hot_data,
+        uncached: crate::uncached::part(image, linked)?,
         unreached_sram,
     })
 }

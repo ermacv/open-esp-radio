@@ -57,7 +57,7 @@ impl Location {
         }
     }
 
-    pub(super) fn cached(self) -> bool {
+    pub(crate) fn cached(self) -> bool {
         matches!(self, Self::Psram | Self::Flash)
     }
 

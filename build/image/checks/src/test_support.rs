@@ -95,6 +95,7 @@ pub fn select(
         .iter()
         .map(|function| crate::linker::strict::Requested {
             name: function.name.clone(),
+            path: None,
             symbols: function.symbols.clone(),
             size: function.size,
         })
@@ -112,4 +113,70 @@ pub fn final_sizes(placement: &mut Placement, elf: &[u8]) -> crate::Result<()> {
 /// first with the worst stack bound.
 pub fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlacement {
     crate::interrupts::fixture::same_level_handler_placement(handlers)
+}
+
+/// A linked fixture, whose marked functions must run without the cache, as the image linker
+/// reads it, beside the chip's memory.
+pub struct UncachedFixture {
+    image: crate::stack::Image,
+    memory: oer_build_chip_facts::Memory,
+}
+
+impl UncachedFixture {
+    /// Of the linked `elf`, by the memory of the tracked chip `chip`.
+    pub fn of(elf: Vec<u8>, chip: &str) -> crate::Result<Self> {
+        let (facts, _) = oer_build_chip_facts::tracked::facts(chip)?;
+        Ok(Self {
+            image: crate::stack::Image::new(
+                elf,
+                &[],
+                None,
+                &oer_build_image_stack::taken::Fact::default(),
+                &[],
+            )?,
+            memory: facts.memory.ok_or("the chip has a memory map")?,
+        })
+    }
+
+    /// What the second link places of the input sections `code` and `data`.
+    pub fn place(
+        &self,
+        code: &[InputSection],
+        data: &[InputSection],
+        free: u64,
+    ) -> crate::Result<Placement> {
+        use crate::linker::strict;
+        let inner = |sections: &[InputSection]| -> Vec<_> {
+            sections.iter().map(|section| section.0.clone()).collect()
+        };
+        let uncached = crate::uncached::Uncached::of(&self.image)?;
+        let marked = uncached.cached_code(&self.image, &self.memory);
+        let requested = strict::uncached_code(
+            &self.image,
+            &uncached,
+            &marked,
+            &std::collections::BTreeMap::new(),
+        )?;
+        let mut placement = Placement::select(&requested, &inner(code), free)?;
+        placement.add_objects(strict::uncached_tables(
+            &self.image,
+            &uncached,
+            &self.memory,
+            &inner(data),
+        )?);
+        Ok(placement)
+    }
+
+    /// Whether what the marked functions reach has left the cached memory.
+    pub fn check(&self) -> crate::Result<()> {
+        crate::linker::strict::left_cached(&self.image, &self.memory)
+    }
+
+    /// The report's part, `placement` linked.
+    pub fn report(
+        &self,
+        placement: &Placement,
+    ) -> crate::Result<Vec<oer_build_image_report::hot::UncachedRoot>> {
+        crate::uncached::part(&self.image, &placement.linked())
+    }
 }

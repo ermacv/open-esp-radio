@@ -1,5 +1,5 @@
 //! Which code sections an image's reports single out, by their names: the
-//! hot code and the interrupt entries' code. One place, read by every
+//! hot code, the interrupt entries' code and the code marked to run without the cache. One place, read by every
 //! report that asks; an address is placed by its section's range.
 
 use oer_portable_values_address_space::{Address, Image, Offset};
@@ -17,6 +17,12 @@ pub fn hot_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
 /// `.isr.text`.
 pub fn isr_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
     ranges(elf, |name| name == ".isr.text")
+}
+
+/// The address ranges of `elf`'s code that must run without the cache by its
+/// mark: its executable section `.uncached.text`.
+pub fn uncached_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
+    ranges(elf, |name| name == ".uncached.text")
 }
 
 /// Whether `address` lies in one of `ranges`.
