@@ -558,7 +558,9 @@ pub fn parse_association_response(
             wmm_parameters = parse_wmm_parameter_element(element).or(wmm_parameters);
         }
         if id == ElementId::TIMEOUT_INTERVAL {
-            association_comeback = crate::management::association_comeback(element);
+            // One of another type says nothing of it.
+            association_comeback =
+                crate::management::association_comeback(element).or(association_comeback);
         }
         remaining = tail;
     }
