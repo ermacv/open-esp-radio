@@ -147,8 +147,9 @@ fn a_slope_without_end_spends_the_fit_limit_and_keeps_the_least_measured() {
         searched,
         Searched {
             vertex: Vertex::Missed { code: highest },
-            fits: FIT_LIMIT,
-            measurements: 2 + FIT_LIMIT,
+            // The limit, as a number: six fits, and a code each behind the first three.
+            fits: 6,
+            measurements: 8,
         }
     );
     assert_eq!(asked.last(), Some(&highest));
