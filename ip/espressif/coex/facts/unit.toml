@@ -29,8 +29,8 @@ registers = ["PTI", "CONTROL", "ENABLE_1", "ENABLE_MASK_0", "ENABLE_MASK_1"]
 sources = ["BLOB_LIBCOEX_EXTERNAL"]
 
 [undivided]
-registers = ["CONFIGURATION6", "SECONDARY_TARGET6", "ENABLE_CONTROL6", "DISABLE_CONTROL6", "WORD_00B4_OPAQUE", "WORD_00B8_OPAQUE"]
-reason = "No owner yet: timer six is the vendor's for a transmitted Null, and no transaction reaches the two words behind the external control."
+registers = ["CONFIGURATION6", "SECONDARY_TARGET6", "ENABLE_CONTROL6", "DISABLE_CONTROL6", "FORCED_BLUETOOTH", "FORCED_IEEE802154"]
+reason = "No owner yet: timer six is the vendor's for a transmitted Null, and nothing of ours forces a radio by hand as the vendor's test code does."
 
 [[narrowings]]
 name = "set_primary_tick_image_low_bits"

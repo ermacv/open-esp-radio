@@ -17,6 +17,10 @@ id = "BLOB_LIBCOEX_SEVENTH_TIMER"
 description = "SOURCE: esp-coex-lib 5c9ffdeae3c0ec601c59cf740c950ab558dfe1ab, esp32s31/libcoexist.a sha256 8806b9ce293d79e99be94e1c1b1ed72a9e725fb7692f27bf29c27421f2f6b191. The 48-byte switch table of libcoexist[coexist_core.o]::coex_core_timer_idx_get, libcoexist[coexist_core.o]::CSWTCH.31, gives event 9 the timer index 6; at fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9 it gave 0xff, and its other 47 octets are the same. coexist_hw.o, whose leaves address 0x2010f400 + index * 0x10, is the same file in both, so index 6 is the seventh entry, at 0x2010f460. The commit's own words: 'set hw timer pti for null data tx'."
 
 [[sources]]
+id = "BLOB_S31_COEX_FORCED_RADIO_20261228"
+description = "SOURCE: disassembly of esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, 2026-12-28: esp32s31/libphy.a sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2, esp32s31/librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a, esp32s31/libbttestmode.a sha256 2d8151fd417b34cf8de716f503d212223f652b06f2defae439f915ccdf661118. phy_force_txon_mode(mode, second, index) with the second argument nonzero writes COEX +0xb4 bit 0 as (mode & second) & 1, the rest kept, and adds 0x20 to the index of the forced gain; with it zero it does not reach the word. The gain memory holds 32 entries of Wi-Fi's and behind them 16 of Bluetooth's (phy_set_tx_gain_mem_new). force_rx_gain(on, gain, kind) with a nonzero kind writes +0xb4 bit 0 as on where the kind is 1 and zero otherwise, then +0xb8 bit 0 as on where the kind is 2 and zero otherwise, the rest kept. zb_tx sets +0xb8 bit 0 as it begins and clears it as it ends, the rest kept. None reads either word to decide."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L176"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_lpcon_ll.h:176, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
 
