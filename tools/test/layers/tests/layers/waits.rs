@@ -83,7 +83,6 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
         "ip/espressif/sha/driver",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "soc/espressif/esp32s31/drivers/watchdog",
-        "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time/model",
         "tools/vendor/run",

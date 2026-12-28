@@ -264,9 +264,15 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
             .peripherals
             .modem_lpcon_gates
             .set_wifi_power(ClockGate::Enabled);
-        oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
-            &mut registers.radio_phy,
-        );
+        // SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK (`esp_perip_clk_init`): the crystal where
+        // the RTC's slow clock runs from it, and the oscillator for every other source, one that
+        // the vendor calls invalid among them.
+        let parts = &mut registers.radio_phy.peripherals;
+        let source = match parts.rtc_slow_clock.source() {
+            SlowSource::Crystal32Khz => WifiSource::Crystal32Khz,
+            SlowSource::SlowOscillator | SlowSource::Invalid => WifiSource::SlowOscillator,
+        };
+        parts.modem_lpcon_power.select_wifi(source);
         WifiPowered { _radio: self.radio }
     }
 
@@ -351,4 +357,6 @@ mod tests;
 use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::SlowSource;
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::WifiSource;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;

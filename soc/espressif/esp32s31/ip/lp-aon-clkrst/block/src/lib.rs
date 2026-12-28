@@ -1,15 +1,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Four devices of `LP_AON_CLKRST`, each over its PAC partition:
+//! Five devices of `LP_AON_CLKRST`, each over its PAC partition:
 //!
 //! - the CPU PLL's divider pair ([`CpllDivider`], `LpAonClkrstCpll`): the
 //!   word is handed over running; its owner compares and writes it;
 //! - the memory PLL's feedback divider ([`MemoryPllDivider`],
 //!   `LpAonClkrstMemoryPll`): the bootstrap writes it as it sets the PLL up;
 //! - LP-fast's source selector ([`LpFastClock`], `LpAonRadioClock`): the
-//!   bootstrap writes it once; the runtime's PHY holds the same partition
-//!   through its own root and reads it alone;
+//!   bootstrap writes it once;
+//! - the source of the RTC's slow clock ([`RtcSlowClock`]), the same partition in the program's stage:
+//!   the radio reads it, and it has no write;
 //! - why each hart last left reset ([`reset_cause`], `LpAonResetCause`): read alone.
 
 #[cfg(test)]
@@ -136,11 +137,62 @@ impl<P: Placement> LpFastClock<P> {
     }
 }
 
+/// What the RTC's slow clock is taken from.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_RTC_SLOW_CLOCK_SOURCE (`clk_ll_rtc_slow_get_src`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SlowSource {
+    SlowOscillator,
+    Crystal32Khz,
+    /// A code that the vendor reports as invalid.
+    Invalid,
+}
+
+/// The RTC's slow clock (`ROOT_CLK_CONF.SLOW_CLK_SEL`), whose source is read and not written: no code
+/// of ours moves it, and a program may be entered with either.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct RtcSlowClock<P: Placement = At<instances::LpAonClkrst>> {
+    part: LpAonRadioClock<P>,
+}
+
+impl<P: Placement> RtcSlowClock<P> {
+    /// The device over its partition.
+    pub const fn new(part: LpAonRadioClock<P>) -> Self {
+        Self { part }
+    }
+
+    /// The source as it stands.
+    pub fn source(&self) -> SlowSource {
+        match self.part.read_root_clk_conf().slow_clk_sel().get() {
+            0 => SlowSource::SlowOscillator,
+            1 => SlowSource::Crystal32Khz,
+            _ => SlowSource::Invalid,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::vec;
 
     use super::*;
+
+    /// Bits 25:23, every other bit set or clear.
+    #[test]
+    fn the_slow_clock_s_source_is_its_field_and_a_third_code_is_none() {
+        for (code, source) in [
+            (0, SlowSource::SlowOscillator),
+            (1, SlowSource::Crystal32Khz),
+            (2, SlowSource::Invalid),
+            (7, SlowSource::Invalid),
+        ] {
+            for beside in [0, !(0b111 << 23)] {
+                let mut words = vec![beside | code << 23; instances::lp_aon_clkrst::SIZE / 4];
+                let part = LpAonRadioClock::host(&mut words).expect("host memory holds it");
+                assert_eq!(RtcSlowClock::new(part).source(), source);
+            }
+        }
+    }
 
     #[test]
     fn the_pair_reads_back_each_divider_from_its_own_field() {

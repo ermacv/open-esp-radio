@@ -83,8 +83,8 @@ writes its known value at rest. The 160 MHz reference that the PLL's source come
 the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
 The radio runs by its share of it (`Share<Reference160, Radio>`), which `RadioHardware::split` takes
 and the reunion gives back.
-The registration's epoch and Wi-Fi's low-power clock choice live in
-`oer-soc-espressif-family-radio-power`.
+Wi-Fi's low-power clock is the 32 kHz crystal where the RTC's slow clock runs from it, and the slow
+oscillator otherwise.
 The analog bus's whole
 transactions, the retained wake's parallel pairs among them, are the
 analog bus's IP block (`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
