@@ -234,9 +234,13 @@ pub(super) const fn calibration_threshold(
     population: crate::rx::dc_offset::ControlPopulation,
 ) -> DcOffset {
     match request.stage {
-        PhyRxDcCalibrationStage::Radio => {
-            DcOffset::new((population.get() as i32).wrapping_mul(2).wrapping_add(1))
-        }
+        PhyRxDcCalibrationStage::Radio => DcOffset::new(
+            population
+                .get()
+                .cast_signed()
+                .wrapping_mul(2)
+                .wrapping_add(1),
+        ),
         PhyRxDcCalibrationStage::Baseband if matches!(request.bank, PhyRxGainDcBank::Shared) => {
             SHARED_BASEBAND_THRESHOLD
         }

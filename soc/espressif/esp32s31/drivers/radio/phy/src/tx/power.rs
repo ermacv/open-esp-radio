@@ -377,6 +377,8 @@ pub struct CurvePoint(i8);
 impl CurvePoint {
     pub(crate) const ZERO: Self = Self(0);
 
+    /// A point of so many quarters, for a test.
+    #[cfg(test)]
     pub(crate) const fn new(quarters: i8) -> Self {
         Self(quarters)
     }

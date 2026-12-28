@@ -101,7 +101,12 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
     let mut groups: &[&[u32]] = &GROUPS;
     let (mut group, mut first) = (0, 0);
     while let ([place, tail @ ..], [words, later @ ..]) = (rest, groups) {
-        let size = words.len() as u8;
+        let mut size = 0;
+        let mut counted: &[u32] = words;
+        while let [_, others @ ..] = counted {
+            size += 1;
+            counted = others;
+        }
         let last = first + size - 1;
         *place = match PbusMemoryGroupBoundary::new(group, first, last) {
             Some(boundary) => boundary,

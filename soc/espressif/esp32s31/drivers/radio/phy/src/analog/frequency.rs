@@ -479,25 +479,19 @@ const fn frequency_i2c_descriptors(
 /// depends on its place alone, not on the bytes read, so the
 /// table is built once, here, and checked when the crate is compiled.
 pub(crate) const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses = {
-    const fn number<const WIDTH: u32>(descriptor: PhyFrequencyI2cDescriptor) -> U32<WIDTH> {
-        match U32::new(descriptor.number_address() as u32) {
-            Ok(number) => number,
-            Err(_) => panic!("a number address fits its field"),
-        }
-    }
-    let [a, b, c, d, e, f, g, h, i, j, k] = frequency_i2c_descriptors(0, 0, 0);
+    const DESCRIPTORS: [PhyFrequencyI2cDescriptor; 11] = frequency_i2c_descriptors(0, 0, 0);
     PhyFrequencyI2cNumberAddresses::new([
-        number(a),
-        number(b),
-        number(c),
-        number(d),
-        number(e),
-        number(f),
-        number(g),
-        number(h),
-        number(i),
-        number(j),
-        number(k),
+        U32::constant::<{ DESCRIPTORS[0].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[1].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[2].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[3].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[4].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[5].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[6].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[7].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[8].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[9].number_address() as u32 }>(),
+        U32::constant::<{ DESCRIPTORS[10].number_address() as u32 }>(),
     ])
 };
 
