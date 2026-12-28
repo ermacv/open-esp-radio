@@ -1,5 +1,5 @@
 //! The service's drivers of the real stand: its boards through
-//! `oer-lab-board` and the router over its SSH.
+//! `oer-lab-board`, the router over its SSH and the phone over ADB.
 //!
 //! Each board has one owner here ([`BoardOwner`]): its operations take
 //! turns on it in the order they asked. A board's radio works only on its
@@ -28,7 +28,8 @@ use oer_lab_model::{ResetStep, Stand, hubs::PortNumber, rom::ResetPath};
 use oer_lab_records::{
     claims::{AIR, Claim, covers},
     journal::ImageIdentity,
-    readiness::{Emission, ROUTER, resources},
+    phone::PhoneOperation,
+    readiness::{Emission, PHONE, ROUTER, resources},
 };
 
 use crate::service::{Drivers, OperationIo};
@@ -51,6 +52,8 @@ pub struct StandDrivers {
     root: PathBuf,
     stand_file: PathBuf,
     journal: Journal,
+    /// What of ours lies on the phone.
+    phone: oer_lab_phone::owed::Ledger,
     /// Each board's owner, by MAC.
     boards: Mutex<BTreeMap<String, Arc<BoardOwner>>>,
 }
@@ -125,8 +128,10 @@ impl StandDrivers {
         root: PathBuf,
         stand_file: PathBuf,
         journal: Journal,
+        phone: PathBuf,
     ) -> Self {
         Self {
+            phone: oer_lab_phone::owed::Ledger::at(Arc::clone(&fs), phone),
             parent,
             fs,
             root,
@@ -383,6 +388,20 @@ impl Drivers for StandDrivers {
                 },
             };
         }
+        if recovery.resource == PHONE {
+            // Its end state: nothing of ours on it. Whatever it sends then is
+            // its owner's, as any phone's near the stand.
+            let settled = self
+                .stand()
+                .and_then(|stand| crate::phone::settle(self.parent, &stand, &self.phone));
+            return match settled {
+                Ok(()) => Confirmation::Ready,
+                Err(reason) => Confirmation::Unavailable {
+                    reason,
+                    emission: Emission::Quiet,
+                },
+            };
+        }
         Confirmation::Unavailable {
             reason: format!("no driver recovers `{}`", recovery.resource),
             emission: Emission::Unknown,
@@ -422,7 +441,12 @@ impl Drivers for StandDrivers {
         }
     }
 
-    fn prepare(&self, _: &str, _: &[Claim]) -> std::result::Result<(), String> {
+    /// The phone alone has something to prepare, for a lease that names it: a lease of the
+    /// whole stand is granted whether the phone is there or not.
+    fn prepare(&self, resource: &str, claims: &[Claim]) -> std::result::Result<(), String> {
+        if resource == PHONE && claims.iter().any(|claim| claim.resource == PHONE) {
+            crate::phone::is_ready(self.parent, &self.stand()?, &self.phone)?;
+        }
         Ok(())
     }
 
@@ -564,6 +588,15 @@ impl Drivers for StandDrivers {
                     );
                 }
                 crate::router::run(self.parent, request, &self.stand()?, &io, &self.journal)
+            }
+            Operation::Phone { request } => {
+                if !covers(claims, &[Claim::exclusive(PHONE)]) {
+                    return Err(
+                        "a phone operation needs a lease that holds the phone exclusively"
+                            .to_owned(),
+                    );
+                }
+                crate::phone::run(self.parent, request, &self.stand()?, &self.phone, stop)
             }
             Operation::ProbeRouter => {
                 if !covers(claims, &[Claim::shared(ROUTER)]) {
@@ -733,8 +766,14 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 /// access point is down, and its one interface is a monitor with IPv6 off
 /// (`oer-lab-router`, `monitor`), so it may stand beside who holds the air.
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
-    let Operation::Router { request } = operation else {
-        return None;
+    let request = match operation {
+        Operation::Router { request } => request,
+        Operation::Phone {
+            request: PhoneOperation::Join { .. } | PhoneOperation::Ping { .. },
+        } if !covers(claims, &[Claim::shared(AIR)]) => {
+            return Some("the phone sends for us: the lease must hold the air".to_owned());
+        }
+        _ => return None,
     };
     let silent = matches!(
         request,
