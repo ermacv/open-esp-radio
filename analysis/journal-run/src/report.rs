@@ -58,6 +58,7 @@ fn access(access: &Access) -> String {
 fn time(time: &Time, samples: u32) -> String {
     match time {
         Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
+        Time::Spun(length) => format!("clock read for {} µs", length.as_micros()),
         Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
         Time::Wait { word, bound, ended } => format!(
             "wait {}+{:#05x}, bound {}, {}, {samples} samples",

@@ -215,7 +215,7 @@ fn tally(
                 }
             }
             Entry::Mark(Mark::Polled { .. }) => tally.polls = tally.polls.saturating_add(1),
-            Entry::Mark(_) | Entry::Fence(_) | Entry::Asked(_) => {}
+            Entry::Mark(_) | Entry::Fence(_) | Entry::Asked(_) | Entry::Spun(_) => {}
         }
     }
     for viewed in planes::view(entries) {

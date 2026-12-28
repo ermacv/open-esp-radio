@@ -11,7 +11,7 @@ use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
+    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, RunDuration, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -55,7 +55,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
 use oer_soc_espressif_family_boot::{
     BootFailure, MmuFailure,
     mmu::{MappedRange, map},
-    wait::{BootBudget, BootDeadline, BootWait, WaitFailure},
+    wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure},
 };
 
 use crate::read_point::{ReadPointTaken, ReadSearch};
@@ -876,6 +876,19 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     assert!(
         opened - divided >= WAITS.memory_pll_rate.bound().as_micros(),
         "the PLL is at its rate before the controller has its clock"
+    );
+    // The two holds of the whole start, behind the write each settles; what is polled stands by
+    // its reads.
+    let hold = |behind: usize, wait: BootWait| {
+        let length = wait.bound().as_micros() + TICK.as_micros();
+        (behind + 1, RunDuration::from_micros(length))
+    };
+    assert_eq!(
+        log.spun_at(),
+        [
+            hold(limited, WAITS.supply_settle),
+            hold(stopped, WAITS.memory_pll_rate)
+        ]
     );
     let aon = LpAonClkrstMemoryPll::new(Block::hooked(&log, memories.aon).unwrap());
     assert_eq!(aon.read_mspi_div().mspi_fb_div().get(), 24, "500 MHz");

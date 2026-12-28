@@ -832,12 +832,60 @@ fn a_hold_that_is_lost_or_shorter_parts_two_runs() {
     }
 }
 
-/// The clock of code that polls it moves at each reading and leaves nothing.
-#[test]
-fn a_clock_that_moves_as_it_is_read_leaves_no_entry() {
-    let (log, _) = log(AsWritten, 0);
+/// The readings of a clock that moves as it is read, by the time each gave.
+fn readings<A: Answers>(log: &JournalLog<A>, count: usize) -> Vec<u64> {
     let clock = log.read_time();
-    let read = [Clock::now(&clock), Clock::now(&clock)].map(Instant::as_micros);
-    assert_eq!((read, log.time().now()), ([0, 1], 2));
-    assert_eq!(log.entries(), []);
+    (0..count)
+        .map(|_| Clock::<oer_portable_time_values::Monotonic>::now(&clock).as_micros())
+        .collect()
+}
+
+/// Readings in a row are one entry, of the time from the first to the last, however many they are
+/// and through however many clocks.
+#[test]
+fn readings_in_a_row_are_one_entry_of_the_time_they_lasted() {
+    let (log, _) = log(AsWritten, 0);
+    assert_eq!(readings(&log, 2), [0, 1]);
+    assert_eq!(log.entries(), [Entry::Spun(micros(1))]);
+    // What passes between two of them is of the same row.
+    log.time().advance(5);
+    assert_eq!(readings(&log, 1), [7]);
+    assert_eq!(log.entries(), [Entry::Spun(micros(7))]);
+}
+
+#[test]
+fn one_reading_leaves_no_entry() {
+    let (log, _) = log(AsWritten, 0);
+    assert_eq!(readings(&log, 1), [0]);
+    assert_eq!((log.entries(), log.time().now()), (Vec::new(), 1));
+}
+
+/// An entry between two readings ends their row, of whatever kind it is; the next row is its own,
+/// at its own place.
+#[test]
+fn an_entry_between_two_readings_ends_their_row() {
+    let (log, memory) = log(AsWritten, 0);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    readings(&log, 1);
+    block.write::<0>(1);
+    readings(&log, 1);
+    log.held(micros(3));
+    readings(&log, 1);
+    assert_eq!(log.entries().len(), 2, "each reading stood alone");
+    block.write::<0>(2);
+    readings(&log, 3);
+    block.write::<0>(3);
+    readings(&log, 2);
+    let spun: Vec<_> = log
+        .entries()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Spun(length) => Some((at, length)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(spun, [(3, micros(2)), (5, micros(1))]);
+    // By the accesses before each, which a hold is none of.
+    assert_eq!(log.spun_at(), [(2, micros(2)), (3, micros(1))]);
 }

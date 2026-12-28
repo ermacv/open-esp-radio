@@ -54,9 +54,12 @@ the journal records, answers and compares.
   `RunClock`), so a device ready after a time is ready after that many
   microseconds. The test and its models read and move it by
   `JournalLog::time`, which is no counter: what is asked goes through the
-  journal. Code that polls its clock and is told no bound, as a boot does,
-  is lent `JournalLog::read_time`, which moves at each reading and leaves no
-  entry.
+  journal. Code that waits by reading its clock until an instant has come, as
+  a boot does, is lent `JournalLog::read_time`, which moves a microsecond at
+  each reading. It asks nothing, so its bound is not in the record; the time it
+  spent is: readings with no entry between them are one `Entry::Spun`, from the
+  first to the last. A reading alone leaves none, so a poll stands in the
+  record by its tries, and its bound is held by a test in which it runs out.
   Between
   two waits the code takes no device time: what depends on how long the
   code runs against the hardware is the stand's.

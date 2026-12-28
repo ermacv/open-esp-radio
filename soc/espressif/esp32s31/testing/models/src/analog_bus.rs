@@ -406,6 +406,10 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
                 view.push((at, Entry::Fence(fence)));
                 continue;
             }
+            Entry::Spun(length) => {
+                view.push((at, Entry::Spun(length)));
+                continue;
+            }
             Entry::Asked(asked) => {
                 view.push((at, Entry::Asked(asked)));
                 continue;

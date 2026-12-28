@@ -4449,6 +4449,7 @@ name = "oer-soc-espressif-family-boot"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-systimer-access-order",
+ "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",

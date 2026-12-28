@@ -218,6 +218,7 @@ impl Step {
             ),
             Self::Time(time) => match time {
                 Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
+                Time::Spun(length) => format!("clock read for {} µs", length.as_micros()),
                 Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
                 Time::Wait { word, bound, ended } => format!(
                     "wait {}+{:#05x}, bound {:?}, {ended:?}",
@@ -257,7 +258,10 @@ impl Bus {
                 Entry::Access(_) => {
                     bus.others.insert(at);
                 }
-                Entry::Mark(OnTheBus::Mark(_)) | Entry::Fence(_) | Entry::Asked(_) => {}
+                Entry::Mark(OnTheBus::Mark(_))
+                | Entry::Fence(_)
+                | Entry::Asked(_)
+                | Entry::Spun(_) => {}
             }
         }
         bus

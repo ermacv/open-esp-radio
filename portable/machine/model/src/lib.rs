@@ -46,8 +46,11 @@
 //! two waits the code takes no device time: what depends on how long the code
 //! runs against the hardware is outside the model and is the stand's.
 //!
-//! Code that polls its clock and is told no bound has a clock that moves at
-//! each reading, [`JournalLog::read_time`]; it leaves no entry.
+//! Code that waits by reading its clock until an instant has come has a clock
+//! that moves at each reading, [`JournalLog::read_time`]. It tells the clock
+//! nothing, so nothing it asks can stand in the record; what it did does:
+//! readings with no entry between them are one [`Entry::Spun`], the time from
+//! the first to the last. One reading alone leaves none.
 //!
 //! Two runs over the same models are compared by [`compare_runs`], each run
 //! on a journal whose models the same constructor made; it names the first
@@ -134,29 +137,30 @@ impl RunTime {
     pub fn advance(&self, micros: u32) {
         self.now.set(self.now.get().wrapping_add(micros));
     }
-
-    /// The time as a clock that moves as it is read
-    /// ([`JournalLog::read_time`]), for a test that has no journal too.
-    pub const fn read(&self) -> ReadTime<'_> {
-        ReadTime { time: self }
-    }
 }
 
-/// The run's time as a clock that moves a microsecond at each reading
-/// ([`JournalLog::read_time`]).
-#[derive(Clone, Copy, Debug)]
-pub struct ReadTime<'log> {
-    time: &'log RunTime,
+/// The run's time as a clock that moves a microsecond at each reading, and
+/// whose readings in a row stand in the record ([`JournalLog::read_time`]).
+pub struct ReadTime<'log, A: Answers, M = Unmarked> {
+    log: &'log JournalLog<A, M>,
 }
 
 /// Of whatever domain it is lent for: the code under test says whose deadlines it
 /// keeps, and the run has one time.
-impl<D: Deadlines> Clock<D> for ReadTime<'_> {
+impl<D: Deadlines, A: Answers, M: Copy> Clock<D> for ReadTime<'_, A, M> {
     fn now(&self) -> DomainInstant<D> {
-        let now = self.time.now();
-        self.time.advance(1);
-        DomainInstant::from_micros(u64::from(now))
+        DomainInstant::from_micros(u64::from(self.log.reading()))
     }
+}
+
+/// Readings of [`ReadTime`] with no entry between them.
+#[derive(Clone, Copy)]
+struct Readings {
+    /// The first one's time.
+    from: u32,
+    /// The entries of the record behind the last one: while there are no more, the next
+    /// reading is of this row, and the record's last entry is its own where it has one.
+    entries: usize,
 }
 
 /// The place of one entry in a journal's record ([`JournalLog::entries`]):
@@ -277,7 +281,7 @@ pub struct Access {
 }
 
 /// One entry of a journal's record: an access, a fence, what was asked of
-/// time, or a mark of the test.
+/// time or spent by reading it, or a mark of the test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Entry<M> {
     /// A register access.
@@ -286,6 +290,9 @@ pub enum Entry<M> {
     Fence(Fence),
     /// What the code asked of the run's time between two accesses.
     Asked(Asked),
+    /// The time the code spent in readings of its clock with nothing between
+    /// them ([`JournalLog::read_time`]): it was told nobody, and is seen.
+    Spun(RunDuration),
     /// A mark the test made between two accesses.
     Mark(M),
 }
@@ -295,6 +302,7 @@ pub enum Entry<M> {
 enum Between<M> {
     Fence(Fence),
     Asked(Asked),
+    Spun(RunDuration),
     Mark(M),
 }
 
@@ -303,6 +311,7 @@ impl<M> Between<M> {
         match self {
             Self::Fence(fence) => Entry::Fence(fence),
             Self::Asked(asked) => Entry::Asked(asked),
+            Self::Spun(length) => Entry::Spun(length),
             Self::Mark(mark) => Entry::Mark(mark),
         }
     }
@@ -419,6 +428,8 @@ pub struct JournalLog<A: Answers, M = Unmarked> {
     answers: A,
     /// The run's time.
     time: RunTime,
+    /// The last readings of its clock ([`Self::read_time`]).
+    readings: Cell<Option<Readings>>,
     accesses: Cell<Vec<Access>>,
     /// Each mark with the number of accesses made before it.
     marks: Cell<Vec<(usize, Between<M>)>>,
@@ -442,6 +453,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             memories: Vec::new(),
             answers,
             time: RunTime::default(),
+            readings: Cell::new(None),
             accesses: Cell::new(Vec::new()),
             marks: Cell::new(Vec::new()),
             labels: Cell::new(Vec::new()),
@@ -490,10 +502,60 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 
     /// The run's time for code that reads its clock until an instant has come
     /// and waits by nothing else, as a boot does: each reading moves it a
-    /// microsecond. What such code asks leaves no entry, for a clock is not
-    /// told a bound.
-    pub const fn read_time(&self) -> ReadTime<'_> {
-        self.time.read()
+    /// microsecond. Readings with no entry between them are one entry, the time
+    /// from the first to the last ([`Entry::Spun`]); a reading alone is none,
+    /// so a poll that looks at the clock between two of its tries stands in the
+    /// record by its tries.
+    pub const fn read_time(&self) -> ReadTime<'_, A, M> {
+        ReadTime { log: self }
+    }
+
+    /// The time of a reading of [`ReadTime`], which moves the time on and
+    /// stands in the record with those before it.
+    fn reading(&self) -> u32 {
+        let now = self.time.now();
+        self.time.advance(1);
+        let entries = self.count_entries();
+        let from = match self.readings.get() {
+            Some(row) if row.entries == entries => row.from,
+            _ => now,
+        };
+        if from != now {
+            let length = RunDuration::from_micros(u64::from(now.wrapping_sub(from)));
+            self.spun(length);
+        }
+        self.readings.set(Some(Readings {
+            from,
+            entries: self.count_entries(),
+        }));
+        now
+    }
+
+    /// The readings in a row that end here have lasted `length`: their entry is
+    /// the record's last one, or begins.
+    fn spun(&self, length: RunDuration) {
+        let at = self.count_accesses();
+        let mut marks = self.marks.take();
+        match marks.last_mut() {
+            Some((stands, Between::Spun(spun))) if *stands == at => *spun = length,
+            _ => marks.push((at, Between::Spun(length))),
+        }
+        self.marks.set(marks);
+    }
+
+    /// The record's [`Entry::Spun`], each with the number of accesses made before it: where the
+    /// code waited by its clock, and how long.
+    pub fn spun_at(&self) -> Vec<(usize, RunDuration)> {
+        let marks = self.marks.take();
+        let spun = marks
+            .iter()
+            .filter_map(|(at, between)| match between {
+                Between::Spun(length) => Some((*at, *length)),
+                _ => None,
+            })
+            .collect();
+        self.marks.set(marks);
+        spun
     }
 
     /// Mark the record here with `mark`.
@@ -526,8 +588,8 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         copy
     }
 
-    /// The record so far: the accesses, the fences, what was asked of time and
-    /// the marks, in their order.
+    /// The record so far: the accesses, the fences, what was asked of time or
+    /// spent by reading it, and the marks, in their order.
     pub fn entries(&self) -> Vec<Entry<M>> {
         let accesses = self.accesses.take();
         let marks = self.marks.take();

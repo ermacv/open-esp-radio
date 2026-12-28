@@ -561,7 +561,7 @@ impl Board {
         &self,
         operation: impl FnOnce(
             &mut Flash<Placed<'_>, Placed<'_>, Placed<'_>>,
-            &BootDeadline<'_, ReadTime<'_>>,
+            &BootDeadline<'_, ReadTime<'_, Stand>>,
         ) -> T,
     ) -> T {
         let ticking = self.log.read_time();
