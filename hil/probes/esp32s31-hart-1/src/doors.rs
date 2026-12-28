@@ -311,7 +311,12 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
 impl<const H: u8> Beside<H> {
     #[inline(always)]
     pub fn enter(&mut self) -> Leaves {
-        side::<H>().beside.fetch_add(1, SeqCst);
+        // The trial of tasks/650: the handler's first and last instructions.
+        let at = cycle32().count();
+        let side = side::<H>();
+        side.beside.fetch_add(1, SeqCst);
+        side.at.store(at, Relaxed);
+        side.opened.store(cycle32().count(), Relaxed);
         Leaves::Over
     }
 }
@@ -838,9 +843,44 @@ pub fn begin_look() {
     MEETING.turn.store(0, SeqCst);
 }
 
+/// The trial of tasks/650: the cycles from the store that pends a line of this hart to its
+/// handler's first instruction, and from its last to the next of the interrupted code: the
+/// least, the sum and the entries of 1 000.
+fn entry_and_exit(lines: &mut Lines<0>, on: &OnHart<0>) -> ([u32; 3], [u32; 3]) {
+    let side = side::<0>();
+    lines.open(on);
+    let mut into = [u32::MAX, 0, 0];
+    let mut out = [u32::MAX, 0, 0];
+    for _ in 0..1_000 {
+        let entries = side.beside.load(SeqCst);
+        let from = cycle32().count();
+        lines.pends.pend_line(BESIDE, on);
+        let _ = lines.seen.read_ip(BESIDE);
+        let mut back = cycle32().count();
+        while side.beside.load(SeqCst) == entries && back.wrapping_sub(from) < LOST {
+            back = cycle32().count();
+        }
+        if side.beside.load(SeqCst) == entries {
+            continue;
+        }
+        for (account, cycles) in [
+            (&mut into, side.at.load(Relaxed).wrapping_sub(from)),
+            (&mut out, back.wrapping_sub(side.opened.load(Relaxed))),
+        ] {
+            let [least, sum, times] = account;
+            *least = (*least).min(cycles);
+            *sum = sum.wrapping_add(cycles);
+            *times = times.wrapping_add(1);
+        }
+    }
+    lines.close(on);
+    (into, out)
+}
+
 /// Read and write the words of the doors, hart 1 looking at its own meanwhile.
 pub fn windows(on: &OnHart<0>) -> Windowed {
-    let lines = Lines::claim(on);
+    let mut lines = Lines::claim(on);
+    let (into, out) = entry_and_exit(&mut lines, on);
     let mut step = 0_u32;
     let mut asked = || {
         step = step.wrapping_add(1);
@@ -865,14 +905,16 @@ pub fn windows(on: &OnHart<0>) -> Windowed {
         }
     };
     let answered = asked();
-    let before = look(&lines, answered);
+    let mut before = look(&lines, answered);
+    [before.own, before.other, before.theirs] = into;
     lines
         .words
         .other_bell
         .write_shared::<{ msip::OFFSET }>(msip::MSIP_MASK);
     let _ = lines.words.other_bell.read::<{ msip::OFFSET }>();
     let answered = asked();
-    let raised = look(&lines, answered);
+    let mut raised = look(&lines, answered);
+    [raised.own, raised.other, raised.theirs] = out;
     lines.words.other_bell.write_shared::<{ msip::OFFSET }>(0);
     let _ = lines.words.other_bell.read::<{ msip::OFFSET }>();
     let answered = asked();
