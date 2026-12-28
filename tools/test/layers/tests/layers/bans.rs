@@ -308,7 +308,8 @@ fn library_code_holds_no_trait_object() {
 const RECORD_WORD_CALLERS: &[&str] = &[
     // The active state's clock power word, for the PHY's power records.
     "soc/espressif/esp32s31/ip/pmu/block/src/active.rs",
-    "soc/espressif/esp32s31/hal/src/power/platform.rs",
+    // The 160 MHz reference's word, for the pair's cold snapshot.
+    "soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/shares.rs",
     "soc/espressif/esp32s31/hal/src/radio/phy/power_words.rs",
     // The RF PLL's parameter word for the radio probe's readings.
     "ip/espressif/fe/block/src/frequency.rs",

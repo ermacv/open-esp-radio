@@ -41,6 +41,7 @@ pub struct ModemWords {
     pub syscon_clk_conf_power_st: u32,
     pub syscon_modem_rst_conf: u32,
     pub syscon_wifi_bb_cfg: u32,
+    pub lpcon_clk_conf: u32,
     pub lpcon_lp_timer_conf: u32,
     pub lpcon_coex_lp_clk_conf: u32,
     pub lpcon_wifi_lp_clk_conf: u32,
@@ -146,6 +147,7 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
             syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
             syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
             syscon_wifi_bb_cfg: parts.modem_syscon_radio.read().record_word(),
+            lpcon_clk_conf: parts.modem_lpcon_gates.read().record_word(),
             lpcon_lp_timer_conf: parts
                 .bluetooth_lp_timer_clock
                 .read_lp_timer_conf()

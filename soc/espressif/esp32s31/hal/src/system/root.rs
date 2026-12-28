@@ -199,7 +199,6 @@ impl Root {
             soc,
             analog_bus,
             slow_clock_calibration,
-            chip_clocks,
             supply_fuses,
             core_voltage,
             temperature_sensor,
@@ -274,7 +273,7 @@ impl Root {
                 ),
                 crate::system::boot::AnalogMasterClock::new(
                     oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
-                        chip_clocks.modem_lpcon_chip_clocks,
+                        radio_phy.modem_lpcon_chip_clocks,
                     ),
                     oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
                         radio_phy.modem_syscon_clocks,
@@ -378,7 +377,6 @@ impl Root {
             temperature_sensor,
             debug,
             bus_monitor,
-            chip_clocks,
             timer_group0,
             timer_group1,
             aes,
@@ -592,7 +590,6 @@ impl Root {
                         shared_radio,
                         analog_bus,
                         temperature_sensor,
-                        chip_clocks,
                     },
                     dma,
                 )),
@@ -743,7 +740,6 @@ struct RadioParts {
     shared_radio: oer_soc_espressif_esp32s31_pac::ownership::SharedRadioPeripherals,
     analog_bus: oer_soc_espressif_esp32s31_pac::ownership::AnalogBusPeripherals,
     temperature_sensor: oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals,
-    chip_clocks: oer_soc_espressif_esp32s31_pac::ownership::ChipClockPeripherals,
 }
 
 /// The radio's owners: the shared radio owner and the protocol partitions.
@@ -783,16 +779,11 @@ impl RadioPartitions {
             shared_radio,
             analog_bus,
             temperature_sensor,
-            chip_clocks,
         } = parts;
         let (sensor, sensor_supply) =
             crate::peripherals::temperature_sensor::parts(temperature_sensor);
-        let shared = SharedRadioRegisters::new(
-            RadioPhyRegisters::new(radio_phy),
-            coexistence,
-            shared_radio,
-            chip_clocks,
-        );
+        let shared =
+            SharedRadioRegisters::new(RadioPhyRegisters::new(radio_phy), coexistence, shared_radio);
         Self {
             shared,
             wifi: WifiPartition {
@@ -881,16 +872,6 @@ impl RadioHardware {
             .observe_agc_antenna_control(baseband)
     }
 
-    /// The platform clock words, as the domain observes them
-    /// ([`RadioDomain::observe_platform_clocks`]), before the split. Writes
-    /// nothing.
-    pub fn observe_platform_clocks(
-        &self,
-        bus: &crate::radio::phy::power_words::ModemBus<'_>,
-    ) -> crate::power::ChipClockWords {
-        self.partitions.shared.platform.observe(bus)
-    }
-
     fn new(partitions: RadioPartitions) -> Self {
         Self {
             partitions,
@@ -933,7 +914,6 @@ impl RadioHardware {
             shared_radio,
             analog_bus,
             temperature_sensor,
-            chip_clocks,
             ..
         } = partitions;
         Self::new(RadioPartitions::compose(
@@ -947,7 +927,6 @@ impl RadioHardware {
                 shared_radio,
                 analog_bus,
                 temperature_sensor,
-                chip_clocks,
             },
             0..0,
         ))

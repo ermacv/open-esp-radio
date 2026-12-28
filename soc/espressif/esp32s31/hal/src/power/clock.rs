@@ -20,10 +20,5 @@ impl ModemClockTable for Table {
 /// The radio's modem clocks: the modules held.
 pub(crate) type ModemClocks = oer_soc_espressif_family_radio_modem_clock::ModemClocks<Table>;
 
-mod executor;
-#[cfg(test)]
-pub(crate) use executor::ModemClockPort;
-pub(crate) use executor::ModemExecution;
-
 #[cfg(test)]
 mod tests;

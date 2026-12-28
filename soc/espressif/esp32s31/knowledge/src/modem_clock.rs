@@ -19,12 +19,12 @@ oer_portable_values_bounded::members! {
         ModemAdcCommonFe,
         /// Private front-end clocks.
         ModemPrivateFe,
-        /// First acquires the upstream 160 MHz source, then opens the modem
-        /// PLL-source gate; release closes the gate first.
+        /// The modem's clock from the PLL. The vendor acquires the 160 MHz reference around it; ours
+        /// has it open from the bootstrap on.
         Pll160AndModemSource,
         /// Coexistence.
         Coexistence,
-        /// Acquires the platform analog-I2C clock reference.
+        /// The analog-I2C master's gate and its source.
         AnalogI2cMaster,
         /// Wi-Fi APB clock.
         WifiApb,

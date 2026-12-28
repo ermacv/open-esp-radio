@@ -50,15 +50,15 @@ use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFail
 #[cfg(test)]
 mod tests;
 
-/// Hold the BBPLL on: its ties, its clock's gate, and its power in the active state, to
-/// which a wake returns. An earlier stage left it running, and the flash's and the console's
+/// Hold the BBPLL on: its ties, its clock's gate, its power in the active state, to
+/// which a wake returns, and the gate of its 160 MHz reference. An earlier stage left it running, and the flash's and the console's
 /// clocks come from it too, so it is opened and never taken down. From here on it has
 /// holders: each has its share, and `clocks` is the tree's trunk.
 ///
 /// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
 /// without it).
 pub fn hold_baseband_pll<P, Q, R, S>(
-    clocks: BootClocks<S>,
+    mut clocks: BootClocks<S>,
     power: &mut BootPower<P>,
     gates: &mut PllGates<Q>,
     active: &mut ActivePower<Plls, R>,
@@ -72,6 +72,7 @@ where
     power.tie_baseband_pll();
     gates.open_bbpll_480m();
     active.keep_baseband_pll();
+    clocks.open_reference_160m();
     clocks.share_out()
 }
 

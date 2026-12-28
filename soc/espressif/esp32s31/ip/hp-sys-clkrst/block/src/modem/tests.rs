@@ -6,76 +6,62 @@ use oer_soc_espressif_esp32s31_testing_models::regions::hp_sys_clkrst::REGION;
 
 use super::*;
 
-/// What one store of the modem's clock word says.
-#[derive(Debug, Eq, PartialEq)]
-struct Stored {
-    /// The selector names the PLL, not the crystal.
-    on_pll: bool,
-    pll_gate: bool,
-    crystal_gate: bool,
-}
-
-/// The source a change goes to.
-#[derive(Clone, Copy)]
-enum To {
-    Pll,
-    Crystal,
-}
-
-/// Every store of the change to `to` over a word of `fill`, in its order. The modem's
-/// bus stays clocked and out of its reset through each.
-fn stores(fill: u32, to: To) -> std::vec::Vec<Stored> {
+/// The stores of `change` to the source's word, which lies at `+0x1e0` and reads `found` first.
+fn stores(
+    found: u32,
+    change: impl for<'l> FnOnce(
+        &mut ModemClocks<oer_portable_machine_mmio::hook::Hooked<'l, JournalLog<AsWritten>>>,
+    ),
+) -> std::vec::Vec<(u32, u32)> {
     let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(REGION, fill);
-    let mut clkrst = ModemClocks::new(HpSysClkrstRadio::new(
+    let memory = log.block(REGION, found);
+    change(&mut ModemClocks::new(HpSysClkrstRadio::new(
         Block::hooked(&log, memory).expect("the memory holds the part"),
-    ));
-    match to {
-        To::Pll => clkrst.run_from_pll(),
-        To::Crystal => clkrst.run_from_crystal(),
-    }
-    log.accesses()
-        .into_iter()
+    )));
+    let written = log.accesses().into_iter();
+    written
         .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            let mut words = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
-            words[access.offset.get() as usize / 4] = access.value;
-            let word = HpSysClkrstRadio::host(&mut words)
-                .expect("the words hold the part")
-                .read_modem_conf();
-            assert!(word.modem_apb_clk_en() && word.modem_clk_en() && !word.modem_rst_en());
-            Stored {
-                on_pll: word.modem_clk_source_sel(),
-                pll_gate: word.modem_pll_clk_en(),
-                crystal_gate: word.modem_xtal_clk_en(),
-            }
-        })
+        .map(|access| (access.offset.get(), access.value))
         .collect()
 }
 
-const fn stored(on_pll: bool, pll_gate: bool, crystal_gate: bool) -> Stored {
-    Stored {
-        on_pll,
-        pll_gate,
-        crystal_gate,
+/// The vendor's own words, from what the chip's reset gives, 0x25, to the PLL and back; and from the
+/// PLL's to the PLL, as a start behind a reset of one hart finds it: the selector stays.
+///
+/// SOURCE: `ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE`.
+#[test]
+fn the_modem_s_clock_has_no_source_before_its_selector_moves() {
+    for (found, stopped, runs) in [(0x25, 0x05, 0x1d), (0x1d, 0x0d, 0x1d)] {
+        assert_eq!(
+            stores(found, |clocks| clocks.run_from_pll()),
+            [(0x1e0, stopped), (0x1e0, runs)]
+        );
+    }
+    for (found, stopped, runs) in [(0x1d, 0x0d, 0x25), (0x25, 0x05, 0x25)] {
+        assert_eq!(
+            stores(found, |clocks| clocks.run_from_crystal()),
+            [(0x1e0, stopped), (0x1e0, runs)]
+        );
     }
 }
 
+/// The bus's clock, the source clock, the reset and the reserved bits are kept, set or clear.
 #[test]
-fn the_modem_s_clock_has_no_source_before_its_selector_moves() {
-    for fill in [0, u32::MAX] {
+fn a_change_of_the_source_keeps_the_word_s_other_bits() {
+    const SOURCE: u32 = 0b11_1000;
+    for found in [0, u32::MAX] {
+        let kept = found & !SOURCE;
         assert_eq!(
-            stores(fill, To::Pll),
-            [stored(false, false, false), stored(true, true, false)],
-            "to the PLL, over {fill:#x}"
+            stores(found, |clocks| clocks.run_from_pll()),
+            [(0x1e0, kept | found & 0x08), (0x1e0, kept | 0x18)]
         );
         assert_eq!(
-            stores(fill, To::Crystal),
-            [stored(true, false, false), stored(false, false, true)],
-            "to the crystal, over {fill:#x}"
+            stores(found, |clocks| clocks.run_from_crystal()),
+            [(0x1e0, kept | found & 0x08), (0x1e0, kept | 0x20)]
         );
     }
 }
+
 /// The bus's clock is one field of its word, which lies at `+0x40`, and no other word is written.
 #[test]
 fn the_register_bus_is_one_bit() {

@@ -28,10 +28,8 @@ A chip binding supplies:
   set members by `oer_portable_values_bounded::members!` (the dependencies in the
   vendor device order; each place proven its position at build time), and
   each module's dependency `Set`;
-- the physical action of each edge, through `execution`'s `RegisterPort`:
-  sources are acquired before device gates and released after gates close,
-  and the modem maps are published before an acquire's first gate. None can
-  refuse.
+- the physical action of each edge, through `execution`'s `RegisterPort`: the modem maps are
+  published before an acquire's first gate. None can refuse.
 
 The crate performs no MMIO. The ESP32-S31 table is in
 `oer_soc_espressif_esp32s31_knowledge::modem_clock`; the HAL's newtype implements the

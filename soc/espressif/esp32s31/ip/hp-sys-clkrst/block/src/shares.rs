@@ -92,7 +92,7 @@ pub struct Trunk<P: Placement = Placed> {
 impl<P: Placement> BootClocks<P> {
     /// Give every share out. Writes nothing.
     ///
-    /// The caller has the 480 MHz PLL on, for as long as a share of it is out: it wrote so,
+    /// The caller has the 480 MHz PLL on and the 160 MHz reference open, for as long as a share of it is out: it wrote so,
     /// or it is a program whose bootstrap did.
     pub const fn share_out(self) -> (Trunk<P>, Shares) {
         (
@@ -112,5 +112,10 @@ impl<P: Placement> Trunk<P> {
     /// The words, for the set-up of what nobody runs from yet: the memory PLL.
     pub const fn clocks(&mut self) -> &mut BootClocks<P> {
         &mut self.clocks
+    }
+
+    /// The word of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> u32 {
+        self.clocks.part.read_ref_160m_ctrl0().record_word()
     }
 }

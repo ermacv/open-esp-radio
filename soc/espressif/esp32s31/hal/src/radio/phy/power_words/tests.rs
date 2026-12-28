@@ -86,6 +86,7 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
         );
         if let Some(modem) = modem {
             assert_eq!(modem.syscon_clk_conf, bus.fill());
+            assert_eq!(modem.lpcon_clk_conf, bus.fill());
             assert_eq!(modem.lpcon_tick_conf, bus.fill());
         }
     }
@@ -182,7 +183,13 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
         let registers = &mut *hardware.registers;
         let parts = &mut registers.peripherals;
         parts.modem_clocks.open_register_bus();
-        parts.modem_clocks.run_from_crystal();
+        // The modem's APB clock, which the chip's reset leaves on and no operation writes.
+        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(
+            Block::hooked(&log, memories.hp_sys_clkrst).expect("the memory holds the block"),
+        )
+        .modify_modem_conf(|w| {
+            w.set_modem_apb_clk_en();
+        });
         parts
             .modem_syscon_clocks
             .open_wifi_baseband(&mut parts.modem_syscon_resets);

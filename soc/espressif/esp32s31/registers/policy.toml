@@ -741,6 +741,12 @@ registers = ["COEX_LP_CLK_CONF"]
 description = "Coexistence timer clock selection."
 
 [[partitions.parts]]
+name = "ModemLpconChipClocks"
+instance = "MODEM_LPCON"
+registers = ["CLK_CONF"]
+description = "The gates of the modem's low-power side: the analog-I2C master, the coexistence, Wi-Fi's power and the low-power timer."
+
+[[partitions.parts]]
 name = "ModemLpconPower"
 instance = "MODEM_LPCON"
 registers = ["WIFI_LP_CLK_CONF", "MODEM_32K_CLK_CONF", "CLK_CONF_POWER_ST"]
@@ -998,21 +1004,6 @@ description = "Before binding, this owner discards inherited event pending while
 sources = ["esp-idf-7b9cc1ac-ieee802154-common-ll"]
 
 [[partitions]]
-name = "ChipClockPeripherals"
-member = "chip_clocks"
-description = "The platform clock words the radio shares with the SoC: the modem low-power clock gates (Wi-Fi power, coexistence, analog-I2C master, modem low-power timer) and the 160 MHz PLL output's gate. One owner, the HAL's chip clock manager, writes them and counts references for every user."
-
-[[partitions.parts]]
-name = "ModemLpconChipClocks"
-instance = "MODEM_LPCON"
-registers = ["CLK_CONF"]
-
-[[partitions.parts]]
-name = "HpSysClkrstPll160"
-instance = "HP_SYS_CLKRST"
-registers = ["REF_160M_CTRL0"]
-
-[[partitions]]
 name = "BootPeripherals"
 member = "boot"
 description = "The blocks the bootstrap brings the chip up with: the CPU clock, its PLL and update, the flash clock, the memory PLL and the PSRAM supply; the L1 cache's fetch suspension and sync engine; the flash command port, timing and MMU; the PSRAM controllers, command port, pads and MMU; the brownout detector. Owned by the bootstrap image alone."
@@ -1020,7 +1011,7 @@ description = "The blocks the bootstrap brings the chip up with: the CPU clock, 
 [[partitions.parts]]
 name = "HpSysClkrstBootClock"
 instance = "HP_SYS_CLKRST"
-registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0"]
+registers = ["SOC_CLK_SEL", "CPU_FREQ_CTRL0", "MEM_FREQ_CTRL0", "SYS_FREQ_CTRL0", "APB_FREQ_CTRL0", "ROOT_CLK_CTRL0", "ANA_PLL_CTRL0", "REF_160M_CTRL0", "REF_500M_CTRL0", "REF_50M_CTRL0", "REF_25M_CTRL0"]
 
 [[partitions.parts]]
 name = "HpSysClkrstFlashClock"
@@ -1378,37 +1369,6 @@ register = "CLIC.IE%s"
 value = 0x00
 whole-word = true
 sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
-
-# The modem's clock changes its source in two stores: both sources' gates off
-# with the selector as it stands, then the selector moved and the target's gate
-# on in one. The two sources never run together at the selector.
-[[fixed-register-images]]
-name = "prepare_open_modem_pll_source_gate"
-register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x00000005
-whole-word = true
-sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
-
-[[fixed-register-images]]
-name = "prepare_close_modem_pll_source_gate"
-register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x0000000d
-whole-word = true
-sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
-
-[[fixed-register-images]]
-name = "open_modem_pll_source_gate"
-register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x0000001d
-whole-word = true
-sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
-
-[[fixed-register-images]]
-name = "close_modem_pll_source_gate"
-register = "HP_SYS_CLKRST.MODEM_CONF"
-value = 0x00000025
-whole-word = true
-sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE", "ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
 
 [[fixed-register-images]]
 name = "clear_bluetooth_primary_baseline_bank_0"

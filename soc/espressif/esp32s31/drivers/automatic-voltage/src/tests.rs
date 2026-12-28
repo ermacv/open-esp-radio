@@ -328,3 +328,37 @@ fn the_baseband_pll_is_held_by_its_ties_its_gate_and_the_active_state() {
     assert_eq!(written(regions::hp_alive_sys::REGION, 0), [1 << 30]);
     assert_eq!(written(regions::pmu::REGION, 0x1c), [1 << 28 | 1 << 24]);
 }
+
+/// The PLL is held before its reference opens, and the reference is open before a share is out: its
+/// gate is the hold's last write, and the loop starts behind it.
+#[test]
+fn the_reference_opens_behind_the_pll_and_before_who_runs_from_it() {
+    let (log, _) = run(10_000);
+    let writes: Vec<(Region, u32, u32)> = log
+        .accesses()
+        .into_iter()
+        .filter(|access| access.direction == Direction::Write)
+        .map(|access| (access.region, access.offset.get(), access.value))
+        .collect();
+    let reference: Vec<usize> = writes
+        .iter()
+        .enumerate()
+        .filter(|(_, (region, offset, _))| {
+            *region == regions::hp_sys_clkrst::REGION && *offset == 0x180
+        })
+        .map(|(at, _)| at)
+        .collect();
+    let [at] = reference[..] else {
+        panic!("the reference is written once: {reference:?}");
+    };
+    assert_eq!(writes[at].2, 0x100);
+    // The hold's five writes before it are the PMU's and the 480 MHz gate's.
+    assert!(writes[..at].iter().all(|(region, ..)| {
+        [regions::pmu::REGION, regions::hp_alive_sys::REGION].contains(region)
+    }));
+    assert!(
+        writes[at + 1..].iter().any(|(region, offset, _)| *region
+            == regions::hp_sys_clkrst::REGION
+            && *offset == 0x50)
+    );
+}

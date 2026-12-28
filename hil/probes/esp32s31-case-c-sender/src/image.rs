@@ -225,7 +225,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
-    let (_clocks, shares) = chip.clocks.running();
+    let (clocks, shares) = chip.clocks.running();
     let mut console = CONSOLE.device(
         hart.router(),
         chip.console,
@@ -238,7 +238,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let HostPlace { writer, cold } = HOST.take(host);
     {
         let observed = chip.radio.observe_power();
-        let platform = chip.radio.observe_platform_clocks(&observed.1);
         let agc_disable = pair::agc_disable(&chip.radio, &observed.1);
         pair::cold(
             cold,
@@ -246,7 +245,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             observed,
             chip.radio.observe_sensor_power_word(),
             agc_disable,
-            platform,
+            clocks.observe_reference_160m(),
             (console.compare(), pair::debugger_attached()),
         );
     }

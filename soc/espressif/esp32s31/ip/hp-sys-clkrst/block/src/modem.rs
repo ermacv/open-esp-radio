@@ -44,29 +44,34 @@ impl<P: Placement> ModemClocks<P> {
         });
     }
 
-    /// The modem's clock from the crystal to the PLL: both sources off, then the
-    /// selector on the PLL with its gate alone open, in one store. The clock stops
-    /// between the two stores and never has two sources.
+    /// The modem's clock from the crystal to the PLL, in the vendor's two steps: both sources off with
+    /// the selector as it stands, then the selector on the PLL with its gate alone open, in one
+    /// store. The clock stops between the two and never has two sources.
     ///
-    /// The stores are whole words, where the vendor's keep what they read. The word
-    /// holds the crystal's image at an opening: the chip's reset gives it, and a
-    /// closing leaves it. So the first store moves no selector.
-    ///
-    /// The exception is a start after a reset of one hart alone (a lock-up of a
-    /// program that keeps the reset the loader arms; a debugger) with the radio up: the word is
-    /// `0x1d` then, and the first store moves the selector while the PLL's gate shuts.
+    /// Each step keeps the word's other fields and its reserved bits as it reads them. The vendor
+    /// reads the word once for both; ours reads it at each, and nobody else writes it between.
     ///
     /// SOURCE: `ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE`.
     pub fn run_from_pll(&mut self) {
-        self.part.prepare_open_modem_pll_source_gate();
-        self.part.open_modem_pll_source_gate();
+        self.stop_sources();
+        self.part.modify_modem_conf(|w| {
+            w.set_modem_clk_source_sel().set_modem_pll_clk_en();
+        });
     }
 
     /// The modem's clock from the PLL back to the crystal, as
     /// [`run_from_pll`](Self::run_from_pll) in the other direction.
     pub fn run_from_crystal(&mut self) {
-        self.part.prepare_close_modem_pll_source_gate();
-        self.part.close_modem_pll_source_gate();
+        self.stop_sources();
+        self.part.modify_modem_conf(|w| {
+            w.clear_modem_clk_source_sel().set_modem_xtal_clk_en();
+        });
+    }
+
+    fn stop_sources(&mut self) {
+        self.part.modify_modem_conf(|w| {
+            w.clear_modem_pll_clk_en().clear_modem_xtal_clk_en();
+        });
     }
 
     /// The register bus's word as it stands: an observation. No operation here reads it to decide.

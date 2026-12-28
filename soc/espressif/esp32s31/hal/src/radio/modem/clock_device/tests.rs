@@ -1,0 +1,120 @@
+//! A module's hold and its release on the journal, each against the units' operations in the
+//! vendor's order, written out.
+
+use oer_portable_machine_model::AsWritten;
+use oer_soc_espressif_family_radio_modem_clock::execution::{acquire, release};
+
+use super::*;
+use crate::{
+    phy_pac_mut,
+    power::clock::{ModemClockModule, ModemClocks},
+    radio::phy::{
+        on_journal::{Placement, same_accesses},
+        registers::RadioPhyParts,
+    },
+};
+
+type Parts<'a> = RadioPhyParts<Placement<'a, AsWritten>>;
+
+/// The modem's power state published: the first hold's edge before any gate.
+fn published(parts: &mut Parts<'_>) {
+    parts.modem_clocks.open_register_bus();
+    parts.radio_supply.gate_as_active();
+    parts.modem_syscon_clocks.publish_maps();
+    parts.modem_lpcon_power.publish_maps();
+}
+
+/// And withdrawn, the register bus last.
+fn withdrawn(parts: &mut Parts<'_>) {
+    parts.modem_lpcon_power.empty_maps();
+    parts.modem_syscon_clocks.empty_maps();
+    parts.radio_supply.gate_as_asleep();
+    parts.modem_clocks.close_register_bus();
+}
+
+/// `module` held and released over what the last program left, zeros or ones: the accesses of
+/// `opened` between the power state's two edges, then those of `closed`.
+fn held_and_released(
+    module: ModemClockModule,
+    opened: impl Fn(&mut Parts<'_>),
+    closed: impl Fn(&mut Parts<'_>),
+) {
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            || AsWritten,
+            fill,
+            |hardware| {
+                let mut clocks = ModemClocks::new();
+                acquire(&mut clocks, module, phy_pac_mut(hardware));
+                release(&mut clocks, module, phy_pac_mut(hardware));
+            },
+            |hardware| {
+                let parts = &mut phy_pac_mut(hardware).peripherals;
+                published(parts);
+                opened(parts);
+                closed(parts);
+                withdrawn(parts);
+            },
+        );
+    }
+}
+
+/// The PHY's registration runs before Wi-Fi's power-up: the power state is published before its
+/// first gate, the analog master's source is selected behind its gate and let go before it.
+#[test]
+fn the_phy_s_module_opens_its_clocks_behind_the_power_state_and_closes_each() {
+    let (on, off) = (ClockGate::Enabled, ClockGate::Disabled);
+    held_and_released(
+        ModemClockModule::Phy,
+        |parts| {
+            parts.modem_syscon_clocks.set(Gates::FrontEndCommon, on);
+            parts.modem_syscon_clocks.set(Gates::FrontEndPrivate, on);
+            parts.modem_clocks.run_from_pll();
+            parts.modem_lpcon_gates.set_analog_master(on);
+            parts
+                .modem_syscon_clocks
+                .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, on);
+        },
+        |parts| {
+            parts.modem_syscon_clocks.set(Gates::FrontEndCommon, off);
+            parts.modem_syscon_clocks.set(Gates::FrontEndPrivate, off);
+            parts.modem_clocks.run_from_crystal();
+            parts
+                .modem_syscon_clocks
+                .select_analog_master_source(ClkI2cMstSel160m::Default);
+            parts.modem_lpcon_gates.set_analog_master(off);
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, off);
+        },
+    );
+}
+
+/// Wi-Fi's module: the coexistence's gate among its own, and the baseband opened behind the pulse of
+/// its reset, which its closing does not make.
+#[test]
+fn wifi_s_module_opens_the_coexistence_and_pulses_the_baseband_once() {
+    let (on, off) = (ClockGate::Enabled, ClockGate::Disabled);
+    held_and_released(
+        ModemClockModule::Wifi,
+        |parts| {
+            parts.modem_clocks.run_from_pll();
+            parts.modem_lpcon_gates.set_coexistence(on);
+            parts.modem_syscon_clocks.set(Gates::WifiApb, on);
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, on);
+            parts.modem_syscon_clocks.set(Gates::WifiMac, on);
+            parts
+                .modem_syscon_clocks
+                .open_wifi_baseband(&mut parts.modem_syscon_resets);
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, on);
+        },
+        |parts| {
+            parts.modem_clocks.run_from_crystal();
+            parts.modem_lpcon_gates.set_coexistence(off);
+            parts.modem_syscon_clocks.set(Gates::WifiApb, off);
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, off);
+            parts.modem_syscon_clocks.set(Gates::WifiMac, off);
+            parts.modem_syscon_clocks.close_wifi_baseband();
+            parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, off);
+        },
+    );
+}

@@ -41,8 +41,7 @@ holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners (`boot`). `power` holds the
-modem clock accounting (`clock`), the platform clocks it holds (`platform`),
-the radio's clients (`radio`) and the PMU sleep (`sleep`). `radio` holds the shared domain
+modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the shared domain
 (`domain`), the modem (`modem`), the PHY's registers
 (`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
@@ -79,10 +78,10 @@ field the radio's modules share is written only by the modem clock
 accounting, at its first hold and its last release: the modem's register bus
 clock, the active ICG code and the ICG maps are its edge of "any holder"; the
 analog-I2C master's source select goes with that master's gate; every gate of
-`CLK_CONF1` and `MODEM_CONF` is its device's. A platform gate's last release
-writes its known value at rest. The 160 MHz reference's gate is not the radio's
-to close, since the console's PLL chain hangs on it: a hold opens it and no
-release writes it. The registration's epoch and Wi-Fi's low-power clock choice live in
+`CLK_CONF1` and `MODEM_CONF` is its device's. A gate's last release
+writes its known value at rest. The 160 MHz reference that the PLL's source comes from is not
+the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
+The registration's epoch and Wi-Fi's low-power clock choice live in
 `oer-soc-espressif-family-radio-power`.
 The analog bus's whole
 transactions, the retained wake's parallel pairs among them, are the
@@ -235,18 +234,11 @@ names the initial bounded check, before a `BootDeadline` exists. The reset
 bootstrap binding calls it after opening the timer clock; the runner starts its common
 deadline over the returned monotonic clock.
 
-The platform clock words the radio needs (`HP_SYS_CLKRST.REF_160M_CTRL0`
-and `MODEM_LPCON.CLK_CONF`) are the radio owner's alone at run time: the
-build's only writers of them are `power::platform`'s, on the radio's level
-(the PAC gives each word to one part). The root
-gives their parts to the radio's shared registers; the split and the reunion
-write no register. Each platform clock is taken by the edges of one modem
-clock dependency, which come once on and once off, so a clock is held or
-free, and nothing counts or is kept. A release writes a known value: the
-analog-I2C master's and coexistence's gates closed, the master's source
-select at its reset value. The 160 MHz reference's gate is not the radio's
-(the console's PLL chain hangs on it, below): its hold opens it and its
-release writes nothing. Wi-Fi's power gate is opened first by
+The gates of the modem's low-power side (`MODEM_LPCON.CLK_CONF`) are the radio owner's alone at
+run time (the PAC gives the word to one part); the split and the reunion write no register. The
+analog-I2C master's and the coexistence's go by the edges of one modem clock dependency each, which
+come once on and once off, so nothing counts or is kept; a release writes a known value, the gate
+closed and the master's source select at its reset value. Wi-Fi's power gate is opened first by
 Wi-Fi's power-up and closed last by its power-down, both while Wi-Fi's clocks
 hold the modem's register bus open.
 
@@ -261,7 +253,7 @@ holds:
 | The USB Serial/JTAG console | the 48 MHz from the BBPLL (`CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, analog `0x66/05` `I2C_BBPLL_EN_USB`), and the 160 MHz reference's gate being open | the console: in a power turn that closed `REF_160M_CTRL0.REG_REF_160M_CLK_EN` among its writes, the console went down and the gate's opening did not bring it back; which write took it down is not established. A closure of about 1 ms alone, with the radio down, kept it (`HW_S31_REF160M_SHORT_CLOSURE_CONSOLE_20261129`) | back: a reset over RTS (`CHIP_USB_UART_RESET`) brings the console back; a reset of the core alone was not tried | `HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128` (`registers/evidence/hw-radio-rest.toml`) |
 | PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`oer-soc-espressif-esp32s31-ip-pmu-block`'s `ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the PAC's part `PmuActiveCkPower` |
 | The flash after its tuning, the console, the radio, and the automatic voltage on a chip that carries its calibration | the BBPLL, held on every chip by its ties, its 480 MHz gate and its two bits of the active state (`BootProfile::hold_shared_pll`), for the image's whole life | the flash's reads and the console; and the loop that drives the regulators of the harts and of the LP system: they would stay at its last codes | started again by the bootstrap, whose first write on the supply gives the regulators back to the PMU's register | ESP_IDF_B30AD8BA_S31_PVT_LOOP, ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE |
-| The radio | the 160 MHz reference's gate (opened at its hold, never closed by it) and the analog-I2C master's clock (opened at its hold, closed at its release); both were open at boot (`0x102` and `0x4`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; HW_S31_RADIO_POWER_ON_WORDS_20261128 |
+| The radio | the 160 MHz reference, which the bootstrap opens with the BBPLL and nobody closes, and the analog-I2C master's clock (opened at its hold, closed at its release) | the modem PLL source and the PHY's analog I2C | the reference is opened again by the bootstrap | `BootClocks::open_reference_160m`; HW_S31_RADIO_POWER_ON_WORDS_20261128 (both open at boot, `0x102` and `0x4`) |
 
 The modem's code during sleep (`PMU.HP_SLEEP_ICG_MODEM`) is the one word a
 light sleep with the radio up asks of the radio's owner; it is the sleep

@@ -11,8 +11,6 @@ pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
     pub(crate) radio_phy: RadioPhyRegisters<P>,
     pub(crate) coexistence: P::Coexistence,
     pub(crate) shared_radio: SharedBasebandParts<P>,
-    /// The platform clocks' words, which the radio owner alone writes.
-    pub(crate) platform: crate::power::platform::PlatformClocks<P::ModemLpcon, P::HpClock>,
 }
 
 /// The coexistence blocks a radio domain holds, by what the domain reads
@@ -59,7 +57,6 @@ impl SharedRadioRegisters {
         radio_phy: RadioPhyRegisters,
         coexistence: CoexistencePeripherals,
         shared_radio: SharedRadioPeripherals,
-        chip_clocks: oer_soc_espressif_esp32s31_pac::ownership::ChipClockPeripherals,
     ) -> Self {
         let SharedRadioPeripherals {
             bt_v32_baseband: _,
@@ -75,7 +72,6 @@ impl SharedRadioRegisters {
             shared_radio: SharedBasebandParts {
                 shared_radio_init_control,
             },
-            platform: crate::power::platform::PlatformClocks::new(chip_clocks),
         }
     }
 }

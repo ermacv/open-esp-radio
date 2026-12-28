@@ -61,6 +61,7 @@ pub(crate) fn with_registers_memory<R>(
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel,
         phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
+        modem_lpcon_chip_clocks: modem_lpcon::ModemLpconChipClocks,
         pmu_radio: pmu::PmuRadio,
         pmu_active_ck_power: pmu::PmuActiveCkPower,
         modem_syscon_radio: modem_syscon::ModemSysconRadio,
@@ -104,6 +105,9 @@ pub(crate) fn with_registers_memory<R>(
             phy_frequency_channel_oracle_wifi_mac,
             modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
                 hp_sys_clkrst_radio,
+            ),
+            modem_lpcon_gates: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
+                modem_lpcon_chip_clocks,
             ),
             radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(pmu_radio),
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(

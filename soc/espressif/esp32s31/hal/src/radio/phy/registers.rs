@@ -121,6 +121,9 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     /// The modem's clock from the chip's tree.
     pub(crate) modem_clocks:
         oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks<P::HpClock>,
+    /// The gates of the modem's low-power side.
+    pub(crate) modem_lpcon_gates:
+        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates<P::ModemLpcon>,
     /// What the PMU gives the radio.
     pub(crate) radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply<P::Pmu>,
     /// The active state's clock power, in the radio's stage.
@@ -245,6 +248,10 @@ impl RadioPhyRegisters {
                 modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
                     parts.hp_sys_clkrst_radio,
                 ),
+                modem_lpcon_gates:
+                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
+                        parts.modem_lpcon_chip_clocks,
+                    ),
                 radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
                     parts.pmu_radio,
                 ),

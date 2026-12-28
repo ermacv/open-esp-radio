@@ -29,102 +29,41 @@ fn registration_epoch_persists_in_the_domain() {
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
-/// A port that records nothing: the held modules are what these tests check.
-struct Silent;
-
-impl crate::power::platform::I2cMasterSource for Silent {
-    fn set_i2c_master_source(
-        &mut self,
-        _source: oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
-    ) {
-    }
-}
-
-impl crate::power::clock::ModemClockPort for Silent {
-    fn publish_power_state(&mut self) {}
-    fn withdraw_power_state(&mut self) {}
-    fn enable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
-    fn disable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
-}
-
-/// Hold `module`, or release it, over a silent port.
-fn step(
-    radio: &mut RadioDomain,
-    platform: &mut crate::power::test_gates::RecordingGates,
-    module: ModemClockModule,
-    acquire: bool,
-) {
-    let state = radio.state_mut();
-    let mut execution = ModemExecution {
-        port: &mut Silent,
-        platform,
-    };
-    if acquire {
-        oer_soc_espressif_family_radio_modem_clock::execution::acquire(
-            &mut state.clocks,
-            module,
-            &mut execution,
-        );
-    } else {
-        oer_soc_espressif_family_radio_modem_clock::execution::release(
-            &mut state.clocks,
-            module,
-            &mut execution,
-        );
-    }
-}
-
 /// The PHY's and calibration's holds turn their dependencies on; a release
 /// keeps on what the other module still lists, and a second hold or a
 /// release of a module not held changes nothing.
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
-    let mut radio = radio_domain();
-    let mut platform = crate::power::test_gates::RecordingGates::new();
-    step(&mut radio, &mut platform, ModemClockModule::Phy, true);
-    step(&mut radio, &mut platform, ModemClockModule::Phy, true);
-    assert!(radio.module_held(ModemClockModule::Phy));
-    assert!(
-        radio
-            .module_dependencies_on(ModemClockModule::Phy)
-            .iter()
-            .all(|on| *on)
-    );
-    step(
-        &mut radio,
-        &mut platform,
-        ModemClockModule::PhyCalibration,
-        true,
-    );
-    step(
-        &mut radio,
-        &mut platform,
-        ModemClockModule::PhyCalibration,
-        false,
-    );
-    // `Pll160AndModemSource` and `WifiBb80x1` stay on for the PHY.
-    assert!(
-        radio
-            .module_dependencies_on(ModemClockModule::Phy)
-            .iter()
-            .all(|on| *on)
-    );
-    assert_eq!(
-        radio
-            .module_dependencies_on(ModemClockModule::PhyCalibration)
-            .iter()
-            .filter(|on| **on)
-            .count(),
-        2
-    );
-    step(&mut radio, &mut platform, ModemClockModule::Phy, false);
-    step(&mut radio, &mut platform, ModemClockModule::Phy, false);
-    assert!(!radio.module_held(ModemClockModule::Phy));
-    for module in [ModemClockModule::Phy, ModemClockModule::PhyCalibration] {
-        assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
-    }
-    assert!(platform.held().is_empty());
-    let _parts = radio.into_parts();
+    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
+
+    let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    with_domain(log, memories, |mut radio| {
+        let (phy, calibration) = (ModemClockModule::Phy, ModemClockModule::PhyCalibration);
+        radio.acquire_module(phy);
+        let held = log.accesses().len();
+        radio.acquire_module(phy);
+        assert_eq!(log.accesses().len(), held, "a second hold makes no access");
+        assert!(radio.module_held(phy));
+        assert!(radio.module_dependencies_on(phy).iter().all(|on| *on));
+        radio.acquire_module(calibration);
+        radio.release_module(calibration);
+        // `Pll160AndModemSource` and `WifiBb80x1` stay on for the PHY.
+        assert!(radio.module_dependencies_on(phy).iter().all(|on| *on));
+        let shared = radio.module_dependencies_on(calibration);
+        assert_eq!(shared.iter().filter(|on| **on).count(), 2);
+        radio.release_module(phy);
+        let released = log.accesses().len();
+        radio.release_module(phy);
+        assert_eq!(log.accesses().len(), released, "nor does a second release");
+        assert!(!radio.module_held(phy));
+        for module in [phy, calibration] {
+            assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
+        }
+    })
+    .expect("each memory holds its block's window");
 }
 
 /// The pulse is the first two writes, one word held and let go; what the domain keeps in the block

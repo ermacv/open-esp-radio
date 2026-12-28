@@ -37,12 +37,10 @@ impl ModemClockTable for Table {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Event {
-    Prepare,
+    Publish,
     Withdraw,
-    Acquire(u8),
-    Enable(u8),
-    Disable(u8),
-    Release(u8),
+    Open(Dependency),
+    Close(Dependency),
 }
 
 #[derive(Default)]
@@ -51,51 +49,33 @@ struct Port {
 }
 
 impl RegisterPort<Dependency> for Port {
-    type Device = u8;
-    type Clock = u8;
-    fn action(dependency: Dependency) -> Action<u8, u8> {
-        match dependency {
-            Dependency::Source => Action::Source {
-                clock: 0,
-                device: 0,
-            },
-            Dependency::Analog => Action::Platform(1),
-            Dependency::Gate => Action::Device(1),
-        }
-    }
     fn publish_power_state(&mut self) {
-        self.events.push(Event::Prepare);
+        self.events.push(Event::Publish);
     }
     fn withdraw_power_state(&mut self) {
         self.events.push(Event::Withdraw);
     }
-    fn enable_device(&mut self, device: u8) {
-        self.events.push(Event::Enable(device));
+    fn open(&mut self, dependency: Dependency) {
+        self.events.push(Event::Open(dependency));
     }
-    fn disable_device(&mut self, device: u8) {
-        self.events.push(Event::Disable(device));
-    }
-    fn acquire_clock(&mut self, clock: u8) {
-        self.events.push(Event::Acquire(clock));
-    }
-    fn release_clock(&mut self, clock: u8) {
-        self.events.push(Event::Release(clock));
+    fn close(&mut self, dependency: Dependency) {
+        self.events.push(Event::Close(dependency));
     }
 }
 
 #[test]
-fn upstream_brackets_its_device_in_both_directions_in_order() {
+fn the_power_state_brackets_every_edge_and_both_ways_go_lowest_device_first() {
+    use Dependency::{Analog, Gate, Source};
     let mut clocks = ModemClocks::<Table>::new();
     let mut port = Port::default();
     acquire(&mut clocks, Module::Every, &mut port);
     assert_eq!(
         port.events,
         [
-            Event::Prepare,
-            Event::Acquire(0),
-            Event::Enable(0),
-            Event::Acquire(1),
-            Event::Enable(1)
+            Event::Publish,
+            Event::Open(Source),
+            Event::Open(Analog),
+            Event::Open(Gate),
         ]
     );
     port.events.clear();
@@ -103,11 +83,10 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
     assert_eq!(
         port.events,
         [
-            Event::Disable(0),
-            Event::Release(0),
-            Event::Release(1),
-            Event::Disable(1),
-            Event::Withdraw
+            Event::Close(Source),
+            Event::Close(Analog),
+            Event::Close(Gate),
+            Event::Withdraw,
         ]
     );
 }
@@ -124,7 +103,7 @@ fn a_second_lister_publishes_nothing_and_performs_no_edge() {
     release(&mut clocks, Module::Gate, &mut port);
     assert!(port.events.is_empty());
     release(&mut clocks, Module::Every, &mut port);
-    assert_eq!(port.events.len(), 5);
+    assert_eq!(port.events.len(), 4);
     assert_eq!(port.events.last(), Some(&Event::Withdraw));
     port.events.clear();
     release(&mut clocks, Module::Every, &mut port);
