@@ -285,8 +285,12 @@ sources = ["ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"]
 [review.entity."TSF_DEVIATION_CONTROL.DEVIATION_SYNC_ENABLE"]
 sources = ["ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"]
 
-[review.entity."TSF_DEVIATION_CONTROL.BITS_17_18_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D828", "S31_MMIO_DECLARED_2010D828"]
+[review.entity."TSF_DEVIATION_CONTROL.RX_BEACON_FAIL_SYNC_ENABLE"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."TSF_DEVIATION_CONTROL.RX_BEACON_SUCCESS_SYNC_ENABLE"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
 completeness = "partial"
 
 [review.entity."TSF_DEVIATION_CONTROL.BITS_20_31_OPAQUE"]
@@ -315,7 +319,19 @@ sources = ["BLOB_LIBPP_HAL_TSF"]
 [review.entity."RTC_TIMER_UPDATE_CONTROL.LP_CLOCK_SYNC_ENABLE"]
 sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "BLOB_LIBPP_HAL_PWR_LPCLK_SYNC"]
 
-[review.entity."RTC_TIMER_UPDATE_CONTROL.BITS_0_20_OPAQUE"]
+[review.entity."RTC_TIMER_UPDATE_CONTROL.BITS_0_15_OPAQUE"]
+sources = ["S31_MMIO_USE_2010D830", "S31_MMIO_DECLARED_2010D830"]
+completeness = "partial"
+
+[review.entity."RTC_TIMER_UPDATE_CONTROL.MODEM_STATE_RX_END_EXIT_CODE"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."RTC_TIMER_UPDATE_CONTROL.MODEM_STATE_INTERFACE"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."RTC_TIMER_UPDATE_CONTROL.BIT_20_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D830", "S31_MMIO_DECLARED_2010D830"]
 completeness = "partial"
 
@@ -323,7 +339,11 @@ completeness = "partial"
 sources = ["S31_MMIO_USE_2010D830", "S31_MMIO_DECLARED_2010D830"]
 completeness = "partial"
 
-[review.entity."RTC_TIMER_UPDATE_CONTROL.BITS_28_31_OPAQUE"]
+[review.entity."RTC_TIMER_UPDATE_CONTROL.TBTT_TARGET_IN_RX_FRAME"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."RTC_TIMER_UPDATE_CONTROL.BITS_29_31_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D830", "S31_MMIO_DECLARED_2010D830"]
 completeness = "partial"
 
@@ -340,7 +360,7 @@ sources = ["BLOB_LIBPP_HAL_PWR"]
 completeness = "unknown"
 
 [review.entity."SOC_WAKEUP_CLEAR.BEACON_FILTER_FORCE_DUMP_LIMIT"]
-sources = ["BLOB_LIBPP_HAL_PWR"]
+sources = ["BLOB_LIBPP_HAL_PWR", "BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
 completeness = "unknown"
 
 [review.entity."SOC_WAKEUP_CLEAR.BEACON_FILTER_FORCE_DUMP_ENABLE"]
@@ -363,10 +383,6 @@ completeness = "unknown"
 [review.entity."SOC_WAKEUP_CLEAR.CLEAR_BEACON_INFO"]
 sources = ["BLOB_LIBPP_HAL_PWR"]
 completeness = "unknown"
-
-[review.entity."SOC_WAKEUP_CLEAR.BITS_18_20_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D834", "S31_MMIO_DECLARED_2010D834"]
-completeness = "partial"
 
 [review.entity."MODEM_SLEEP_LIMIT_CONTROL"]
 sources = ["BLOB_LIBPP_HAL_PWR"]
@@ -397,10 +413,9 @@ completeness = "partial"
 [review.entity."REGDMA_CONTROL.MODEM_WAKEUP_PROTECT_EARLY_TIME"]
 sources = ["BLOB_LIBPP_HAL_PWR"]
 
-[review.entity."REGDMA_CONTROL.BIT_16_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_2010D83C"]
-accuracy = "unknown"
-completeness = "unknown"
+[review.entity."REGDMA_CONTROL.CLEAR_MODEM_WAKEUP_PROTECT_SIGNAL"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
 
 [review.entity."REGDMA_CONTROL.ACTIVE_LINK"]
 sources = ["BLOB_LIBPP_MAC_CHANNEL_SWITCH", "HIL_OPEN_REGDMA_LINK4_2026_07_29"]
@@ -422,8 +437,8 @@ sources = ["BLOB_LIBPP_HAL_TSF_RUNTIME"]
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."STA_LIGHT_SLEEP_WAKE_AHEAD.BITS_0_15_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D840", "S31_MMIO_DECLARED_2010D840"]
+[review.entity."STA_LIGHT_SLEEP_WAKE_AHEAD.TIMER_WAKE_AHEAD"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
 completeness = "partial"
 
 [review.entity."TBTT_RF_CONTROL_WAIT_CYCLES"]
@@ -435,23 +450,35 @@ sources = ["ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"]
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."WORD_0848_OPAQUE"]
+[review.entity."MODEM_RF_CLOSE_DELAY"]
 sources = ["S31_MMIO_USE_2010D848"]
 completeness = "partial"
 
-[review.entity."WORD_0848_OPAQUE.BITS_0_31_OPAQUE"]
+[review.entity."MODEM_RF_CLOSE_DELAY.BITS_0_1_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D848", "S31_MMIO_DECLARED_2010D848"]
 completeness = "partial"
 
-[review.entity."WORD_0850_OPAQUE"]
+[review.entity."MODEM_RF_CLOSE_DELAY.DELAY_CYCLES"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."MODEM_RF_CLOSE_DELAY.BITS_10_31_OPAQUE"]
+sources = ["S31_MMIO_USE_2010D848", "S31_MMIO_DECLARED_2010D848"]
+completeness = "partial"
+
+[review.entity."RX_BEACON_MEMORY_STATUS"]
 sources = ["S31_MMIO_USE_2010D850"]
 completeness = "partial"
 
-[review.entity."WORD_0850_OPAQUE.BITS_0_1_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D850", "S31_MMIO_DECLARED_2010D850"]
+[review.entity."RX_BEACON_MEMORY_STATUS.LOCATION"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
 completeness = "partial"
 
-[review.entity."WORD_0850_OPAQUE.BITS_2_31_OPAQUE"]
+[review.entity."RX_BEACON_MEMORY_STATUS.VALID"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."RX_BEACON_MEMORY_STATUS.BITS_2_31_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D850_RUN", "S31_MMIO_DECLARED_2010D850"]
 completeness = "partial"
 
@@ -857,16 +884,16 @@ completeness = "unknown"
 sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT", "BLOB_LIBPP_HAL_TSF_TIMER", "S31_MMIO_DECLARED_2010D8C0", "BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027", "BLOB_S31_PWR_CLEAR_READBACK_FORWARDING_20261027", "BLOB_WIFI_PWR_RAW18_BEACON_SERVICE_20261027", "BLOB_LIBPP_S31_PWR17_19_CONTROL_20261027"]
 completeness = "unknown"
 
-[review.entity."WORD_08D0_OPAQUE"]
+[review.entity."TBTT_TARGET_READ"]
 sources = ["S31_MMIO_USE_2010D8D0"]
 completeness = "partial"
 
-[review.entity."WORD_08D0_OPAQUE.BITS_0_25_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D8D0", "S31_MMIO_DECLARED_2010D8D0"]
+[review.entity."TBTT_TARGET_READ.TARGET"]
+sources = ["BLOB_LIBPP_S31_TBTT_TARGET_READ_20261228"]
 completeness = "partial"
 
-[review.entity."WORD_08D0_OPAQUE.BITS_30_31_OPAQUE"]
-sources = ["S31_MMIO_USE_2010D8D0", "S31_MMIO_DECLARED_2010D8D0"]
+[review.entity."TBTT_TARGET_READ.TSF"]
+sources = ["BLOB_LIBPP_S31_TBTT_TARGET_READ_20261228"]
 completeness = "partial"
 
 [review.entity."WORD_0004_OPAQUE"]
@@ -892,7 +919,11 @@ completeness = "partial"
 sources = ["BLOB_LIBPP_HAL_TSF_TBTT_20260927", "S31_MMIO_USE_2010D814", "S31_MMIO_DECLARED_2010D814", "BLOB_LIBPP_S31_TBTT_SHARED_LOAD_20261027"]
 completeness = "partial"
 
-[review.entity."TSF_LOAD_CONTROL.BITS_12_31_OPAQUE"]
+[review.entity."TSF_LOAD_CONTROL.RX_START_DEFAULT_TSF"]
+sources = ["BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"]
+completeness = "partial"
+
+[review.entity."TSF_LOAD_CONTROL.BITS_14_31_OPAQUE"]
 sources = ["S31_MMIO_USE_2010D814", "S31_MMIO_DECLARED_2010D814"]
 completeness = "partial"
 
@@ -1569,8 +1600,14 @@ class = "plain"
 description = "Project-assigned name. TBTT target-load selector for TSF domain 3, set after the shared TARGET staging word is written by tsf_hal_set_tbtt_start_time. Self-clear and completion semantics are unproved."
 
 [[registers.fields]]
-name = "BITS_12_31_OPAQUE"
-bits = "31:12"
+name = "RX_START_DEFAULT_TSF"
+bits = "13:12"
+class = "plain"
+description = "The TSF, by its index, of which a receive takes the time of its start where nothing else names one: tsf_hal_select_rx_start_default_tsf replaces both bits."
+
+[[registers.fields]]
+name = "BITS_14_31_OPAQUE"
+bits = "31:14"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -1637,10 +1674,16 @@ bits = "19"
 class = "plain"
 
 [[registers.fields]]
-name = "BITS_17_18_OPAQUE"
-bits = "18:17"
+name = "RX_BEACON_FAIL_SYNC_ENABLE"
+bits = "17"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "A beacon received with a failure adjusts the TSF by the deviation: its own pair of enable and disable leaves, beside those of an aborted one."
+
+[[registers.fields]]
+name = "RX_BEACON_SUCCESS_SYNC_ENABLE"
+bits = "18"
+class = "plain"
+description = "A beacon received whole adjusts the TSF by the deviation: its own pair of enable and disable leaves."
 
 [[registers.fields]]
 name = "BITS_20_31_OPAQUE"
@@ -1685,8 +1728,26 @@ class = "plain"
 description = "Low-power clock synchronization enable. The dedicated pwr_hal_set_lpclk_sync_enable and pwr_hal_set_lpclk_sync_disable leaves set and clear only this bit; hal_timer_update_by_rtc sets it when its enable argument is nonzero and clears it otherwise."
 
 [[registers.fields]]
-name = "BITS_0_20_OPAQUE"
-bits = "20:0"
+name = "BITS_0_15_OPAQUE"
+bits = "15:0"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "MODEM_STATE_RX_END_EXIT_CODE"
+bits = "17:16"
+class = "plain"
+description = "The code by which the end of a receive leaves the modem state: pwr_hal_set_modem_state_rxend_exit_code replaces both bits. What each value does is unknown."
+
+[[registers.fields]]
+name = "MODEM_STATE_INTERFACE"
+bits = "19:18"
+class = "plain"
+description = "The interface the modem state serves, by its index: pwr_hal_set_modem_state_interface replaces both bits."
+
+[[registers.fields]]
+name = "BIT_20_OPAQUE"
+bits = "20"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -1697,8 +1758,14 @@ class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
-name = "BITS_28_31_OPAQUE"
-bits = "31:28"
+name = "TBTT_TARGET_IN_RX_FRAME"
+bits = "28"
+class = "plain"
+description = "The TBTT target is written into a received frame: tsf_hal_map_tbtt_target_to_rx_frame sets the bit and its unmap leaf clears it. Where in the frame it lies is unknown."
+
+[[registers.fields]]
+name = "BITS_29_31_OPAQUE"
+bits = "31:29"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -1721,9 +1788,9 @@ description = "Dedicated enable/disable leaves set or clear bit 10."
 
 [[registers.fields]]
 name = "BEACON_FILTER_FORCE_DUMP_LIMIT"
-bits = "17:11"
+bits = "20:11"
 class = "plain"
-description = "The dedicated setter replaces bits 17:11."
+description = "The dedicated setter replaces bits 20:11, ten as those of the limit beside it: its mask is 0x1ff800."
 
 [[registers.fields]]
 name = "BEACON_FILTER_FORCE_DUMP_ENABLE"
@@ -1753,12 +1820,6 @@ name = "CLEAR_BEACON_INFO"
 bits = "31"
 class = "plain"
 description = "Dedicated clear leaf sets bit 31."
-
-[[registers.fields]]
-name = "BITS_18_20_OPAQUE"
-bits = "20:18"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
 name = "BITS_22_24_OPAQUE"
@@ -1834,9 +1895,10 @@ description = "libpp[hal_pwr.o]::pwr_hal_set_mac_modem_state_wakeup_protect_earl
 write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
-name = "BIT_16_OPAQUE"
+name = "CLEAR_MODEM_WAKEUP_PROTECT_SIGNAL"
 bits = "16"
 class = "plain"
+description = "Clears the signal of the wake-up's protection: libpp[hal_pwr.o]::pwr_hal_clear_mac_modem_state_wakeup_protect_signal sets the bit and no leaf clears it. Whether it clears itself is unknown."
 
 [[registers.fields]]
 name = "ACTIVE_LINK"
@@ -1871,10 +1933,10 @@ class = "plain"
 write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
-name = "BITS_0_15_OPAQUE"
+name = "TIMER_WAKE_AHEAD"
 bits = "15:0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "How long before a TSF timer's target the modem wakes: tsf_hal_set_modem_timer_wakeup_early_time replaces the low half, as its neighbour does the high one for a TBTT. The unit is not stated."
 
 [[registers]]
 name = "TBTT_RF_CONTROL_WAIT_CYCLES"
@@ -1887,26 +1949,44 @@ bits = "23:0"
 class = "plain"
 
 [[registers]]
-name = "WORD_0848_OPAQUE"
+name = "MODEM_RF_CLOSE_DELAY"
 offset = 0x848
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0850_OPAQUE"
-offset = 0x850
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "How long after its cause the modem closes the RF."
 
 [[registers.fields]]
 name = "BITS_0_1_OPAQUE"
 bits = "1:0"
-class = "read-only"
+class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "DELAY_CYCLES"
+bits = "9:2"
+class = "plain"
+description = "The delay of the RF's closing in cycles of an unnamed clock: tsf_hal_set_modem_close_rf_delay_cycles replaces the eight bits."
+
+[[registers.fields]]
+name = "BITS_10_31_OPAQUE"
+bits = "31:10"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers]]
+name = "RX_BEACON_MEMORY_STATUS"
+offset = 0x850
+description = "What the modem state says of the beacon it received by itself; two leaves read it and none writes it."
+
+[[registers.fields]]
+name = "LOCATION"
+bits = "0"
+class = "read-only"
+description = "What pwr_hal_get_mac_modem_rx_beacon_location_state returns: where the beacon the modem state received lies. Which place each value names is unknown."
+
+[[registers.fields]]
+name = "VALID"
+bits = "1"
+class = "read-only"
+description = "What pwr_hal_get_mac_modem_rx_beacon_valid_state returns: a beacon that the modem state received stands."
 
 [[registers.fields]]
 name = "BITS_2_31_OPAQUE"
@@ -2872,21 +2952,21 @@ class = "write-one-to-clear"
 description = "The vendor FIQ forwards these lanes from complete sampled power STATUS and RAW images. Named TBTT/TSF and beacon interrupt helpers can also forward unchanged CLEAR readback lanes. Individual event identities, readback semantics and positive per-lane clearing are unqualified. SOURCE: BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027; BLOB_S31_PWR_CLEAR_READBACK_FORWARDING_20261027."
 
 [[registers]]
-name = "WORD_08D0_OPAQUE"
+name = "TBTT_TARGET_READ"
 offset = 0x8d0
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "The read of a TSF's TBTT target: pwr_hal_get_tbtt_target writes the TSF's index and reads the word again."
 
 [[registers.fields]]
-name = "BITS_0_25_OPAQUE"
+name = "TARGET"
 bits = "25:0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "The TBTT target of the TSF that TSF names, in the units of the staging word TARGET."
 
 [[registers.fields]]
-name = "BITS_30_31_OPAQUE"
+name = "TSF"
 bits = "31:30"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "The TSF, by its index, whose target is read."
 
 [[interrupt-pairs]]
 status = "POWER_INTERRUPT_STATUS"

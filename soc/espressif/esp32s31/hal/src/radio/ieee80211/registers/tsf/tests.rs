@@ -217,7 +217,7 @@ fn the_tbtt_leads_and_interval_replace_their_fields() {
     );
     let wake = rtc.read_sta_light_sleep_wake_ahead();
     assert_eq!(wake.time(), 0x0304);
-    assert_eq!(wake.bits_0_15_opaque(), 0xffff);
+    assert_eq!(wake.timer_wake_ahead(), 0xffff);
     let interval = rtc.read_sta_tbtt_interval();
     assert_eq!(interval.interval_tsf_bits_35_10().get(), 0x1000);
     assert_eq!(interval.bits_30_31_opaque().get(), 0b11);
