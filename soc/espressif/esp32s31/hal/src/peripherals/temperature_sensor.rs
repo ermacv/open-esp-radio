@@ -8,6 +8,9 @@
 //! its waits are held, by the unit's driver (`ip/espressif/tsens/driver`). The reading's procedure
 //! (rev0 ROM `phy_tsens_temp_read`) is the PHY's, over
 //! [`SensorAccess`](crate::system::owner::SensorAccess).
+//!
+//! SOURCE: pinned IDF S31 `regi2c_ctrl_ll.h` (the power and reset edges), rev0 ROM
+//! `phy_tsens_temp_read` (the reading).
 #![forbid(unsafe_code)]
 
 use oer_portable_bus_byte_registers::{ByteField, FieldValue};

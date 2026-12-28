@@ -448,7 +448,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     power_words_into(
                         &mut kept.stored.words.last_down,
                         phy.radio(),
-                        powered.observe_power_word(),
+                        powered.supply().observe_power_word(),
                     );
                     let went_down = timer.now();
                     kept.stored.turned = None;
