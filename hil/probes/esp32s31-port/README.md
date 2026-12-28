@@ -50,7 +50,8 @@ own touches the radio.
 
 Every place is taken by a right of the program, the DMA memory among them, all before the
 radio's level starts. The engine lies in a `Ground`, since its type names an
-installation, and so does what each queue carries; the port's parts name none, and outlive each. The
+installation, and so does what each queue carries; the port's parts name none, and outlive each. So
+does everybody beside the engine, made once on the port's task and begun anew by each installation. The
 host asks for the next installation of a stopped radio (`Reinstall`): the last is retired and
 released, and the next is made over the same memory. It moves a running radio to another channel
 (`Move`) by the engine's own gate and the port's retune. A link has the QoS Control field where the
