@@ -3886,6 +3886,8 @@ pub(crate) fn met(bit: u32) {
 /// A measure: the idle sections that the network alone woke, by what they met.
 pub static WHY: [core::sync::atomic::AtomicU32; 32] =
     [const { core::sync::atomic::AtomicU32::new(0) }; 32];
+/// A measure: what the MAC's handler pended for since the last pass.
+pub static PENDED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// A measure: the things that the engine did: a chain settled, an answer taken, a grant, a chain out, a unit.
 pub static DID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub(crate) fn did() {

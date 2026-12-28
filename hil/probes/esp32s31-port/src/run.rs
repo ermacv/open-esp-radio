@@ -601,6 +601,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             | usize::from(self.owed == oer_protocols_ieee80211_core_datapath::engine::Rest::Round)
                 << 4;
         let before = DID.load(Relaxed);
+        let pended =
+            oer_protocols_ieee80211_core_datapath::engine::PENDED.swap(0, Relaxed) as usize;
+        if let (0, Some(of)) = (
+            woke,
+            oer_protocols_ieee80211_core_datapath::engine::WHY.get(16 + pended),
+        ) {
+            of.fetch_add(1, Relaxed);
+        }
         oer_protocols_ieee80211_core_datapath::engine::MET.store(0, Relaxed);
         let began = (
             oer_portable_machine_riscv::instret32(),

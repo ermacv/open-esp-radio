@@ -140,6 +140,10 @@ impl MacEvents for Counted<'_> {
         ];
         // A measure: the entries by what they saw of the receive side: the first without RxSuccess.
         let entry = usize::from(seen.contains(MacInterruptSeen::RxSuccess));
+        let ended = ends_of().into_iter().any(|end| seen.contains(end));
+        let bits =
+            u32::from(entry == 1) | u32::from(ended) << 1 | u32::from(entry == 0 && !ended) << 2;
+        oer_protocols_ieee80211_core_datapath::engine::PENDED.fetch_or(bits, Ordering::Relaxed);
         if seen.contains(MacInterruptSeen::Auxiliary) || entry == 1 {
             if let Some(of) = oer_protocols_ieee80211_core_datapath::engine::WAKES
                 .last()
@@ -166,6 +170,14 @@ impl MacEvents for Counted<'_> {
     fn raw_word(&self) -> u32 {
         MacEvents::raw_word(&*self.0)
     }
+}
+
+fn ends_of() -> [MacInterruptSeen; 3] {
+    [
+        MacInterruptSeen::TxComplete,
+        MacInterruptSeen::TxTimeout,
+        MacInterruptSeen::TxQueueCollision,
+    ]
 }
 
 /// The MAC bank's handler: the port's, over the counted events.
