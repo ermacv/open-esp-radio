@@ -11,10 +11,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_datapath::plane::{ClientLink, LinkRates};
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_testing_model::engines::software;
 use oer_protocols_ieee80211_wire::power::Dbm;
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -626,7 +626,7 @@ macro_rules! serve {
         let mut idle = 0;
         while idle < 4 {
             idle += 1;
-            while let Some(action) = $ap.poll_action($now, &mut SoftwareAes128) {
+            while let Some(action) = $ap.poll_action($now, &mut software()) {
                 idle = 0;
                 match action {
                     ApAction::Bss(command) => $end.send_bss(command),
@@ -643,7 +643,7 @@ macro_rules! serve {
             for frame in heard.frames {
                 idle = 0;
                 let lent = ApLent {
-                    aes: &mut SoftwareAes128,
+                    engines: &mut software(),
                     random: $random,
                 };
                 $ap.receive($now, &frame, (Integrity::Unverified, METRIC), lent);
@@ -759,7 +759,7 @@ fn uplink(control: [u8; 2], sequence: u16, body: &[u8]) -> Vec<u8> {
 
 /// The client's EAPOL `message`, signed with `ptk`.
 fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
-    let signed = message.authenticate(ptk, &mut SoftwareAes128).unwrap();
+    let signed = message.authenticate(ptk, &mut software()).unwrap();
     let mut body = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
     body.extend_from_slice(signed.as_bytes());
     uplink([0x08, 0x01], sequence, &body)

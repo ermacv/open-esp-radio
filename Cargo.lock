@@ -3630,6 +3630,7 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-core-security-cipher",
  "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
  "oer-tools-test-ui-cases",
  "p256",
@@ -3705,6 +3706,9 @@ dependencies = [
 name = "oer-protocols-ieee80211-testing-model"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-software-aes",
+ "oer-portable-crypto-software-hash",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-protocols-ieee802-wire",

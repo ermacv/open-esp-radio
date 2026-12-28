@@ -16,7 +16,7 @@ use super::super::whole::{
     SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, engine_scalar,
 };
 use super::*;
-use crate::test_engine::{Done, HashRuns, Refusing, refusing, software};
+use crate::test_engine::{HashRuns, Refusing, Unstopped, refusing, software};
 use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 

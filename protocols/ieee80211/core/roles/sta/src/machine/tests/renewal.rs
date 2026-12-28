@@ -3,6 +3,7 @@
 use super::repeated_message3::response_counters;
 use super::*;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
@@ -14,15 +15,18 @@ pub(super) fn new_keys() -> Ptk {
 }
 
 fn keys_of(authenticator_nonce: Nonce) -> Ptk {
-    Pmk::from_bytes(PMK).derive_ptk(
-        Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(LOCAL),
-            authenticator_nonce,
-            supplicant_nonce: SNONCE,
-        },
-    )
+    Pmk::from_bytes(PMK)
+        .derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done()
 }
 
 pub(super) fn open_message1(counter: u64, nonce: Nonce) -> Vec<u8> {
@@ -73,7 +77,7 @@ fn message3_carrying(counter: u64, nonce: Nonce, plain: &[u8]) -> Vec<u8> {
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     protected_received(eapol_frame(message.as_bytes()), counter)
 }

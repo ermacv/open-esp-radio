@@ -1,6 +1,6 @@
 //! The pairwise key renewed by a second four-way handshake.
 use super::*;
-use crate::test_engine::{Done, Packet, software};
+use crate::test_engine::{Packet, Unstopped, software};
 
 const NEW_ANONCE: Nonce = Nonce::new([14; 32]);
 const NEW_SNONCE: Nonce = snonce(13);

@@ -59,7 +59,7 @@ pub enum AnnouncedParameters<'a> {
 mod tests {
     use super::*;
     use crate::frames::{KeyDataUnread, RsnFrameError, parse_gtk_key_data};
-    use crate::test_engine::{Done, software};
+    use crate::test_engine::{Unstopped, software};
     use std::vec::Vec;
 
     const RSN: [u8; 22] = [

@@ -187,7 +187,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_engine::{Done, refusing, software};
+    use crate::test_engine::{Unstopped, refusing, software};
     use core::convert::Infallible;
     use oer_portable_crypto_contracts_engine::{
         block::EngineStopped,

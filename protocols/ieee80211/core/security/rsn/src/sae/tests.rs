@@ -3,7 +3,7 @@ use super::whole::{
     peer_element, point, sswu,
 };
 use super::*;
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeOfferedCommit};
 use p256::{
     FieldElement, ProjectivePoint,

@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::announced::AnnouncedParameters;
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The negotiated group management cipher of an association that protects

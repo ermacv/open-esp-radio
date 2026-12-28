@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use crate::{EapolKeyFrame, EapolKeyMessage, frames};
 use oer_protocols_ieee80211_wire::eapol::EAPOL_KEY_PACKET_LEN;
 

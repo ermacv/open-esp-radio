@@ -153,7 +153,7 @@ impl core::fmt::Debug for SaeTokenKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_engine::{Done, software};
+    use crate::test_engine::{Unstopped, software};
 
     const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 7]);
     const PERIOD: SaeTokenPeriod = SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>());

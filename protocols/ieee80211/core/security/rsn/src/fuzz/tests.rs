@@ -17,7 +17,7 @@ use std::vec::Vec;
 
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use super::*;
 use crate::bip::BipPacketNumber;
 use crate::{

@@ -7,6 +7,7 @@ use oer_protocols_ieee80211_core_security_rsn::announced::AnnouncedParameters;
 use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::RsnApHandshake, frames::parse_gtk_key_data,
 };
+use oer_protocols_ieee80211_testing_model::engines::{refusing, software};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
 /// Its link did not take the frame.
@@ -277,14 +278,14 @@ fn message3s(client: fn(u8) -> Client, protection: Option<GroupManagementCipher>
     let mut keys = Vec::new();
     for (message, number) in [(first, 5), (again, 9)] {
         let key = EapolKeyFrame::parse(&message).unwrap();
-        assert!(key.check_mic(&client.ptk(), &mut SoftwareAes128).is_ok());
+        assert!(key.check_mic(&client.ptk(), &mut software()).is_ok());
         assert_eq!(
             key.key_receive_sequence(),
             Ok(CcmpPacketNumber::new(number).unwrap())
         );
         let mut wrapped = key.key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(
-            &mut SoftwareAes128,
+            &mut software().aes,
             &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(
                 client.ptk().kek().as_bytes(),
             ),
@@ -301,6 +302,7 @@ fn message3s(client: fn(u8) -> Client, protection: Option<GroupManagementCipher>
                 rsnxe: &[],
             },
             protection,
+            &mut software(),
         )
         .unwrap();
         assert_eq!(group.igtk.is_some(), protection.is_some());
@@ -327,7 +329,7 @@ fn a_stopped_engine_builds_no_message3_and_its_window_tries_again() {
     client.learn(&bench.frame);
     bench.ended(Delivered);
     bench.take(&client.message2(), Integrity::Unverified);
-    assert_eq!(bench.steps_on(&mut Stopped), "");
+    assert_eq!(bench.steps_on(&mut refusing(0)), "");
     assert_eq!(bench.state(0), "m3");
     // The key goes with the first that was built.
     assert_eq!(at_deadline(&mut bench).1, "0: m3 #3 behind its key");
@@ -335,7 +337,7 @@ fn a_stopped_engine_builds_no_message3_and_its_window_tries_again() {
     bench.ended(NotAcknowledged);
     for _ in 0..2 {
         bench.now = bench.ap.poll_deadline().unwrap().as_micros();
-        assert_eq!(bench.steps_on(&mut Stopped), "");
+        assert_eq!(bench.steps_on(&mut refusing(0)), "");
     }
     assert_eq!(
         at_deadline(&mut bench).1,

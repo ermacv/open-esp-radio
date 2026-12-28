@@ -94,7 +94,9 @@ fn an_owner_let_go_with_an_operation_costs_one_attempt() {
 #[test]
 fn an_owner_that_is_gone_is_told_and_not_waited_for() {
     let (joins, serves) = meeting(Owner::GoneFrom(0), Owner::Lives);
-    let stopped = StationFailure::Station(StaDisconnectReason::Sae(StaSaeFailure::EngineStopped));
+    let stopped = StationFailure::Station(StaDisconnectReason::Sae(StaSaeFailure::EngineStopped(
+        StoppedEngine::Curve,
+    )));
     assert_eq!(joins.told, [Told::GivenUp(stopped), Told::Disconnected]);
     assert_eq!(serves.told, [Told::Own(Own::Serves(NETWORK_ON))]);
 

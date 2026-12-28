@@ -1,10 +1,10 @@
 //! The network of the test: an access point on one channel, which answers the station's frames.
 
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use std::vec::Vec;
 
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_portable_crypto_modes::rfc3394::wrap;
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Channel;
@@ -228,15 +228,18 @@ fn eapol(message: &[u8]) -> Vec<u8> {
 }
 
 fn message3(said: u8) -> Vec<u8> {
-    let ptk = Pmk::from_bytes(PMK).derive_ptk(
-        Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(OWN),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    );
+    let ptk = Pmk::from_bytes(PMK)
+        .derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(OWN),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done();
     let mut plain = RSN.to_vec();
     plain.extend([0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
     plain.extend([0x99; 16]);
@@ -244,7 +247,7 @@ fn message3(said: u8) -> Vec<u8> {
     let mut data = RsnKeyData::new();
     let data = data.plaintext(&plain).unwrap();
     let kek = Aes128Key::copy_from(ptk.kek().as_bytes());
-    let Ok(()) = wrap(&mut SoftwareAes128, &kek, data) else {
+    let Ok(()) = wrap(&mut software(), &kek, data) else {
         panic!("the key data is whole blocks");
     };
     let message = RsnTxFrame::<512>::message3(
@@ -255,7 +258,7 @@ fn message3(said: u8) -> Vec<u8> {
         [0; 8],
         data,
     );
-    let message = message.unwrap().authenticate(&ptk, &mut SoftwareAes128);
+    let message = message.unwrap().authenticate(&ptk, &mut software());
     eapol(message.unwrap().as_bytes())
 }
 
@@ -300,7 +303,7 @@ pub mod client {
 /// The password's credential for [`SSID`], derived once.
 pub fn credential() -> SaeCredential {
     let password = SaePassword::new(b"a long password").unwrap();
-    let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
+    let mut derivation = SaeTokenDerivation::new(SSID, &password, None, &mut software());
     loop {
         let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {

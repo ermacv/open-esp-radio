@@ -4,7 +4,7 @@ use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 use super::*;
 use crate::frames::RsnTxFrame;
-use crate::test_engine::{Done, Packet, refusing, software};
+use crate::test_engine::{Packet, Unstopped, refusing, software};
 use crate::{
     frames::{RsnGtk, RsnPlainKeyData},
     keys::RsnKeyKind,

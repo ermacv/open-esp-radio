@@ -1,6 +1,7 @@
 //! The controller over the real lanes, driven by a script of the application's, with a level at their other
 //! end that a test chooses ([`Radio`]).
 
+use oer_protocols_ieee80211_testing_model::engines::software;
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::vec::Vec;
@@ -14,7 +15,6 @@ use core::task::{Context, Poll, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::{Circulation, Ends, Scope, generation};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -866,7 +866,7 @@ where
                     &mut cut,
                     application,
                     &mut Beside {
-                        aes: &mut SoftwareAes128,
+                        engines: &mut software(),
                         random: &mut draws,
                         events: &mut (),
                         now,

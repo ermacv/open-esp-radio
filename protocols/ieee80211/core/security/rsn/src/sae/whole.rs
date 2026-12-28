@@ -2,7 +2,7 @@
 //! tests that shares no step of the product's computation, and so a second
 //! opinion on it.
 
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use core::ops::{Mul, Neg};
 use oer_portable_crypto_software_hash::SoftwareHash;
 

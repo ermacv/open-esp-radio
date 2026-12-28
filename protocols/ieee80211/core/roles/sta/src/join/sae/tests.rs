@@ -1,6 +1,11 @@
 use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
 use super::*;
+use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::StoppedEngine;
+use oer_protocols_ieee80211_testing_model::engines::{
+    HashRuns, Refusing, Unstopped, refusing, software,
+};
 
 const POLICY: StaSaePolicy = crate::policy::tests::VALUES.sae;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -17,13 +22,14 @@ struct Station {
     credential: SaeCredential,
     exchange: StaSaeAuthentication,
     curve: Curve,
+    engines: Pair<Refusing, HashRuns>,
 }
 
 impl Station {
     fn new(pwe: SaePwe) -> Self {
         let credential = credential(SSID, PASSWORD);
         let address = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
-        Self {
+        let mut station = Self {
             exchange: StaSaeAuthentication::new(
                 OwnAddress::new(address(LOCAL)),
                 Bssid::new(address(BSSID)).unwrap(),
@@ -32,7 +38,17 @@ impl Station {
             ),
             credential,
             curve: Curve::default(),
-        }
+            engines: refusing(usize::MAX),
+        };
+        assert!(
+            station.exchange.computing().is_none(),
+            "nothing is computed yet"
+        );
+        assert!(matches!(
+            station.exchange.begin(&mut station.engines),
+            StaSaeEvent::Going
+        ));
+        station
     }
 
     /// Compute until nothing is owed, with one operation out at a time.
@@ -41,7 +57,9 @@ impl Station {
             let completion = self.curve.run(operation);
             assert_eq!(self.exchange.computing(), Some(SaeComputing::Out));
             assert!(self.exchange.operation().is_none());
-            let event = self.exchange.completed(completion, &mut Draws(0x20));
+            let event = self
+                .exchange
+                .completed(completion, (&mut self.engines, &mut Draws(0x20)));
             if !matches!(event, StaSaeEvent::Going) {
                 return event;
             }
@@ -52,13 +70,18 @@ impl Station {
     /// Its frame, handed out at `now`.
     fn sent(&mut self, now: Instant) -> StaSaeTransmission {
         assert!(self.exchange.owes_frame());
-        let sent = self.exchange.transmission(now, &POLICY).unwrap().unwrap();
+        let sent = self
+            .exchange
+            .transmission(now, &POLICY, &mut self.engines)
+            .unwrap()
+            .unwrap();
         assert!(!self.exchange.owes_frame());
         sent
     }
 
     fn hear(&mut self, frame: &[u8], now: Instant) -> StaSaeEvent {
-        self.exchange.observe_management_frame(frame, now)
+        self.exchange
+            .observe_management_frame(frame, now, &mut self.engines)
     }
 }
 
@@ -128,8 +151,10 @@ fn a_full_exchange_yields_the_access_point_pmk() {
         const RSN: [u8; 4] = [0x30, 2, 1, 0];
         assert!(
             keys.pmk
-                .bind_association_security_ies(&RSN)
-                .matches(&accepted.pmk, &RSN)
+                .bind_association_security_ies(&RSN, &mut software())
+                .done()
+                .matches(&accepted.pmk, &RSN, &mut software())
+                .done()
         );
         over(&mut station);
     }
@@ -142,7 +167,7 @@ fn over(station: &mut Station) {
     assert!(
         station
             .exchange
-            .transmission(Instant::EPOCH, &POLICY)
+            .transmission(Instant::EPOCH, &POLICY, &mut software())
             .is_none()
     );
     assert!(station.exchange.operation().is_none());
@@ -316,7 +341,7 @@ fn a_stop_at_each_operation_ends_the_exchange_and_is_no_wrong_password() {
             }
             assert!(matches!(
                 event,
-                StaSaeEvent::Failed(StaSaeFailure::EngineStopped)
+                StaSaeEvent::Failed(StaSaeFailure::EngineStopped(StoppedEngine::Curve))
             ));
             assert_eq!(station.curve.asked, stop + 1);
             over(&mut station);
@@ -368,7 +393,9 @@ fn an_exchange_that_ends_while_it_computes_is_over() {
     assert_eq!(station.exchange.computing(), None);
     assert!(station.exchange.operation().is_none());
     assert!(matches!(
-        station.exchange.completed(completion, &mut Draws(0)),
+        station
+            .exchange
+            .completed(completion, (&mut software(), &mut Draws(0))),
         StaSaeEvent::Going
     ));
     over(&mut station);
@@ -402,9 +429,14 @@ fn confirming(
             }
         }
         // Nothing of it is read before ours went.
-        assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+        assert!(matches!(
+            station.exchange.read_early(&mut software()),
+            StaSaeEvent::Going
+        ));
         if let Some(completion) = completion {
-            let event = station.exchange.completed(completion, &mut Draws(0));
+            let event = station
+                .exchange
+                .completed(completion, (&mut software(), &mut Draws(0)));
             assert!(matches!(event, StaSaeEvent::Going));
         }
     }
@@ -425,7 +457,10 @@ fn a_confirm_that_comes_before_ours_went_is_read_once_it_did() {
             assert_eq!(went, Ok(()));
             assert_eq!(station.exchange.next_deadline(), None, "it is here");
             assert!(
-                matches!(station.exchange.read_early(), StaSaeEvent::Authenticated(_)),
+                matches!(
+                    station.exchange.read_early(&mut software()),
+                    StaSaeEvent::Authenticated(_)
+                ),
                 "{pwe:?} at {heard_at}"
             );
             over(&mut station);
@@ -448,7 +483,7 @@ fn the_last_early_confirm_counts_and_a_wrong_one_ends_the_attempt() {
         _ => None,
     });
     assert!(matches!(
-        station.exchange.read_early(),
+        station.exchange.read_early(&mut software()),
         StaSaeEvent::Authenticated(_)
     ));
     let (mut station, _) = confirming(SaePwe::HashToElement, &|eager, point| match point {
@@ -457,7 +492,7 @@ fn the_last_early_confirm_counts_and_a_wrong_one_ends_the_attempt() {
         _ => None,
     });
     assert!(matches!(
-        station.exchange.read_early(),
+        station.exchange.read_early(&mut software()),
         StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::ConfirmMismatch))
     ));
     over(&mut station);
@@ -490,7 +525,10 @@ fn an_early_refusal_is_ignored_and_a_slow_access_point_is_awaited() {
     ));
     assert!(matches!(station.compute(), StaSaeEvent::Going));
     let _confirm = station.sent(Instant::EPOCH);
-    assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+    assert!(matches!(
+        station.exchange.read_early(&mut software()),
+        StaSaeEvent::Going
+    ));
     let last = station
         .exchange
         .next_deadline()

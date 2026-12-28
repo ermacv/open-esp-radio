@@ -10,7 +10,7 @@ use super::super::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, SaePas
 use super::super::{SAE_PRIME_LEN, SaePassword};
 use super::*;
 use crate::sae::computation::StoppedEngine;
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 
 const SSID: &[u8] = b"byteme";
 const PASSWORD: &[u8] = b"mekmitasdigoat";

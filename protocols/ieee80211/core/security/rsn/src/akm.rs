@@ -179,7 +179,7 @@ fn prf_sha1<H: HashEngine<Sha1>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_engine::{Done, refusing, software};
+    use crate::test_engine::{Unstopped, refusing, software};
 
     fn expanded(akm: Akm, pmk: &[u8; 32], context: &[u8; 76]) -> [[u8; 16]; 3] {
         let mut bytes = [[0; 16]; 3];

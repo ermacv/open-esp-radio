@@ -26,6 +26,7 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
     ModelLent, ModelPort, ModelRoom, StationModel,
@@ -622,15 +623,18 @@ fn from_access_point(number: u16, tag: u8) -> Vec<u8> {
 
 /// The keys of the test network's handshake with the station.
 fn handshake_keys() -> oer_protocols_ieee80211_core_security_rsn::Ptk {
-    Pmk::from_bytes(PMK).derive_ptk(
-        oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        oer_protocols_ieee80211_core_security_rsn::PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(LOCAL),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    )
+    Pmk::from_bytes(PMK)
+        .derive_ptk(
+            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+            oer_protocols_ieee80211_core_security_rsn::PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done()
 }
 
 fn message1() -> Vec<u8> {

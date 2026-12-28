@@ -7,6 +7,7 @@ use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::announced::AnnouncedParameters;
 use oer_protocols_ieee80211_core_security_rsn::bip::BipPacketNumber;
 use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
 /// [`check_on`] each network whose client protects its management frames: that of WPA3, and that of
@@ -316,7 +317,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         let frame = message(&bench.frame);
         let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(
-            &mut SoftwareAes128,
+            &mut software().aes,
             &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(
                 client.ptk().kek().as_bytes(),
             ),
@@ -331,6 +332,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
                 rsnxe: elements.rsnxe(),
             },
             Some(GroupManagementCipher::BipCmac128),
+            &mut software(),
         )
         .unwrap();
         let igtk = group.igtk.unwrap();
@@ -893,7 +895,14 @@ fn the_permits_wait_for_the_operation_that_is_on_its_way_and_a_stop_does_not() {
         assert_eq!(bench.steps(), "bss stops");
         assert_eq!(bench.stopped(), "stopped");
         assert!(bench.ap.give().is_none(), "the right is out");
-        bench.ap.computed(completion, at(1), &mut bench.random);
+        bench.ap.computed(
+            completion,
+            at(1),
+            ApLent {
+                engines: &mut software(),
+                random: &mut bench.random,
+            },
+        );
         assert_eq!(bench.steps(), "");
         assert_eq!(bench.ap.sae_counts(), SaeCounts::default());
         assert!(bench.ap.give().is_some());
@@ -915,7 +924,14 @@ fn a_finished_run_leaves_its_operation_to_the_engine() {
         // One operation of an asker at a time: the next one waits for it.
         let (_, frame) = Client::wpa3(2).commit();
         assert_eq!(bench.hear(&frame), "");
-        bench.ap.computed(completion, at(1), &mut bench.random);
+        bench.ap.computed(
+            completion,
+            at(1),
+            ApLent {
+                engines: &mut software(),
+                random: &mut bench.random,
+            },
+        );
         let expected = if matches!(security(), ApSecurity::Open) {
             ""
         } else {
@@ -943,12 +959,19 @@ fn our_commit_goes_after_the_last_operation() {
             panic!("the engine holds");
         };
         let completion = held.pop().unwrap();
-        bench.ap.computed(completion, at(1), &mut bench.random);
+        bench.ap.computed(
+            completion,
+            at(1),
+            ApLent {
+                engines: &mut software(),
+                random: &mut bench.random,
+            },
+        );
         did = bench.steps();
     }
     assert_eq!(did, "sae: commit 126");
     let keys = client.keys(commit, &bench.frame);
-    let confirm = client.sae(2, 0, &keys.own_confirm(1));
+    let confirm = client.sae(2, 0, &keys.own_confirm(1, &mut software()).done());
     assert_eq!(
         bench.take(&confirm, Integrity::Unverified),
         ApReceived::Taken
@@ -975,7 +998,7 @@ fn a_confirm_before_the_keys_accepts_a_station_that_began_anew() {
         let (commit, second) = client.commit();
         assert_eq!(bench.hear(&second), "compute");
         let keys = client.keys(commit, &ours);
-        let confirm = client.sae(2, 0, &keys.own_confirm(1));
+        let confirm = client.sae(2, 0, &keys.own_confirm(1, &mut software()).done());
         let word = if forged {
             client.sae(2, 0, &[0; 34])
         } else {
@@ -989,7 +1012,14 @@ fn a_confirm_before_the_keys_accepts_a_station_that_began_anew() {
                 panic!("the engine holds");
             };
             let completion = held.pop().unwrap();
-            bench.ap.computed(completion, at(1), &mut bench.random);
+            bench.ap.computed(
+                completion,
+                at(1),
+                ApLent {
+                    engines: &mut software(),
+                    random: &mut bench.random,
+                },
+            );
             did = bench.steps();
         }
         if forged {
@@ -1001,7 +1031,10 @@ fn a_confirm_before_the_keys_accepts_a_station_that_began_anew() {
         } else {
             assert_eq!(did, "sae: confirm 0");
         }
-        assert_eq!(keys.verify_peer_confirm(&bench.frame[30..]), Ok(1));
+        assert_eq!(
+            keys.verify_peer_confirm(&bench.frame[30..], &mut software()),
+            Ok(1)
+        );
         assert_eq!(bench.state(0), "authenticated");
         let shared = bench.ap.pmksa.of(client.individual()).unwrap();
         assert_eq!(shared.pmkid(), keys.pmkid());

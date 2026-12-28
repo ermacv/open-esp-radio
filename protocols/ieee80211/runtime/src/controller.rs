@@ -21,7 +21,7 @@
 //! An end that comes behind the first step waits for the next turn. Frames come from the air, and anybody
 //! sends them: with their bound every turn comes to the deadlines and to the application.
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
@@ -97,7 +97,7 @@ pub trait Above<'id, R: Roles<'id>, T, S> {
 
 /// What a turn is lent beside the controller, its lanes and the application.
 pub struct Beside<'t, E, N, V> {
-    pub aes: &'t mut E,
+    pub engines: &'t mut E,
     pub random: &'t mut N,
     pub events: &'t mut V,
     pub now: Instant,
@@ -129,7 +129,7 @@ where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
     A: Above<'id, R, T, E::Stop>,
-    E: Aes128Engine,
+    E: Engines,
     N: RandomSource,
     V: EventSink<R::Event>,
 {
@@ -143,7 +143,11 @@ where
     }
     controller.ends_read(now);
     if let Some(completion) = above.completion() {
-        controller.computed(now, completion, beside.random, beside.events);
+        let lent = Lent {
+            engines: &mut *beside.engines,
+            random: &mut *beside.random,
+        };
+        controller.computed(now, completion, lent, beside.events);
     }
     if let Some(right) = above.is_down() {
         controller.is_down(now, right);
@@ -155,7 +159,7 @@ where
         radio = either(radio, carries_out(controller, lanes, above, beside));
         let was_read = lanes.unit(|unit| {
             let lent = Lent {
-                aes: &mut *beside.aes,
+                engines: &mut *beside.engines,
                 random: &mut *beside.random,
             };
             if let Err(why) = controller.receive(now, unit, lent, beside.events) {
@@ -202,14 +206,14 @@ where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
     A: Above<'id, R, T, E::Stop>,
-    E: Aes128Engine,
+    E: Engines,
     N: RandomSource,
     V: EventSink<R::Event>,
 {
     let mut radio = Signal::Quiet;
     loop {
         let lent = Lent {
-            aes: &mut *beside.aes,
+            engines: &mut *beside.engines,
             random: &mut *beside.random,
         };
         match controller.step(beside.now, lent, beside.events) {

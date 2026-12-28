@@ -37,8 +37,8 @@ use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates;
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
@@ -194,9 +194,9 @@ pub struct ApConfig<K> {
     pub policy: ApPolicy,
 }
 
-/// What a step is lent: the AES engine and the source of random octets.
+/// What a step is lent: the engines and the source of random octets.
 pub struct ApLent<'l, E, R> {
-    pub aes: &'l mut E,
+    pub engines: &'l mut E,
     pub random: &'l mut R,
 }
 
@@ -1132,13 +1132,15 @@ impl<
     }
 
     /// The operation of [`ApAction::Compute`] ended, and the right that it was asked with is back. One that
-    /// finds no exchange with an operation out says nothing. Our Commit draws its numbers from `random`.
-    pub fn computed<R: RandomSource>(
+    /// finds no exchange with an operation out says nothing. Our Commit draws its numbers from what is `lent`,
+    /// and the keys and a Confirm that waited for them are hashed there.
+    pub fn computed<E: Engines, R: RandomSource>(
         &mut self,
         (completion, right): (Completion<ResponderAsker>, T::Curve),
         now: Instant,
-        random: &mut R,
+        lent: ApLent<'_, E, R>,
     ) {
+        let ApLent { engines, random } = lent;
         self.courier.curve_ended(right);
         // Without a credential there is no exchange: it outlived its run, and another network took the
         // place of its own.
@@ -1147,10 +1149,17 @@ impl<
             Security::Wpa2AndWpa3 { credential, .. } | Security::Wpa3 { credential, .. },
         ) = &self.life
         {
-            self.exchanges
-                .completed(completion, now, SaeLent { credential, random });
+            self.exchanges.completed(
+                completion,
+                now,
+                SaeLent {
+                    credential,
+                    engines: &mut *engines,
+                    random,
+                },
+            );
             if let Some(mut door) = self.door() {
-                door.read_early_sae(now);
+                door.read_early_sae(now, engines);
             }
         }
     }
@@ -1210,7 +1219,7 @@ impl<
     /// the EAPOL of a client. Data is its link's, never the machine's.
     /// `integrity` is the port's evidence of a protected frame, and `link_metric` the frame's
     /// signal over the noise floor.
-    pub fn receive<E: Aes128Engine, R: RandomSource>(
+    pub fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         frame: &[u8],
@@ -1224,7 +1233,7 @@ impl<
             return ApReceived::Dropped(ApDrop::NotServed);
         };
         if header.control().is_data() {
-            return door.receive_eapol(now, &header, integrity, lent.aes);
+            return door.receive_eapol(now, &header, integrity, lent.engines);
         }
         if header.control().protected() {
             return door.receive_protected(&header, integrity);
@@ -1270,7 +1279,7 @@ impl<
                     link_metric,
                     sleeps: door.air.interval.listened(listens),
                 });
-                door.receive_association(now, peer, asked, &security, facts, lent.random)
+                door.receive_association(now, peer, asked, &security, facts, lent)
             }
             ApManagementRequest::SaeAuthentication {
                 peer,
@@ -1286,6 +1295,7 @@ impl<
                     status,
                     body,
                 },
+                lent.engines,
             ),
             ApManagementRequest::Deauthentication { peer, .. }
             | ApManagementRequest::Disassociation { peer, .. }
@@ -1343,18 +1353,18 @@ impl<
     }
 
     /// The next step at `now`, or `None` until an input or
-    /// [`Self::poll_deadline`]. A Message 3 is wrapped and signed on `aes`.
+    /// [`Self::poll_deadline`]. A Message 3 is wrapped and signed on `engines`.
     ///
     /// The machine never owes for ever: each step it hands out moves what
     /// owed it to a state that waits, and so does a frame that was not made.
     #[must_use = "carry out the step before waiting"]
-    pub fn poll_action<E: Aes128Engine>(
+    pub fn poll_action<E: Engines>(
         &mut self,
         now: Instant,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Option<ApAction<'_, T, K, CLIENTS>> {
         loop {
-            match self.owed(now, aes) {
+            match self.owed(now, engines) {
                 Owed::Act(action) => return Some(action.into()),
                 // It ended as one that did not go.
                 Owed::NotMade => {}
@@ -1366,13 +1376,12 @@ impl<
         };
         if security.phase() == Phase::Serving {
             let (credential, _) = security.serves()?.sae?;
-            if !self.exchanges.owes_operation() {
+            if !self.courier.may_compute() {
                 return None;
             }
-            let right = self.courier.curve()?;
-            // One is owed, so the right goes with it.
             let operation = self.exchanges.operation(credential)?;
-            return Some(ApAction::Compute(operation, right));
+            // It is here, so it goes with the operation.
+            return Some(ApAction::Compute(operation, self.courier.curve()?));
         }
         let vacant = Index::every().all(|client: Index<CLIENTS>| {
             let ready = self.courier.ready(client);
@@ -1389,7 +1398,7 @@ impl<
     }
 
     /// What the machine owes at `now` before a computation or the run's end.
-    fn owed<E: Aes128Engine>(&mut self, now: Instant, aes: &mut E) -> Owed<T, K, CLIENTS> {
+    fn owed<E: Engines>(&mut self, now: Instant, engines: &mut E) -> Owed<T, K, CLIENTS> {
         let Self {
             config,
             life,
@@ -1482,7 +1491,7 @@ impl<
                         .map_or(PersonalTransition::Unsaid, |(_, transition)| transition),
                     owes,
                 };
-                let owed = step.carry_out(&mut desk, aes);
+                let owed = step.carry_out(&mut desk, engines);
                 if let Owed::NotMade = owed {
                     place.frame_ended(NOT_MADE, now, policy);
                 }
@@ -1636,10 +1645,10 @@ struct ClientStep<'a, const CLIENTS: usize> {
 
 impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
     /// The step, handed out.
-    fn carry_out<T: AccessPointTypes, K, E: Aes128Engine>(
+    fn carry_out<T: AccessPointTypes, K, E: Engines>(
         self,
         desk: &mut Desk<'_, T, K, CLIENTS>,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Owed<T, K, CLIENTS> {
         let Self {
             client,
@@ -1733,7 +1742,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                         },
                     };
                     desk.eapol(client, (address, sending.qos), |place| {
-                        write_message3(message, facts.elements, told, last, place, aes)
+                        write_message3(message, facts.elements, told, last, place, engines)
                     })
                 });
                 let made = made.map(|made| match key {
@@ -1920,7 +1929,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
 
     /// An SAE Authentication frame: its exchange's, and a client's place once
     /// the station proved that it knows the password.
-    fn receive_sae(&mut self, now: Instant, frame: SaeFrame<'_>) -> ApReceived {
+    fn receive_sae<E: Engines>(
+        &mut self,
+        now: Instant,
+        frame: SaeFrame<'_>,
+        engines: &mut E,
+    ) -> ApReceived {
         let Some(SaeAdmission {
             pmksa,
             exchanges,
@@ -1929,7 +1943,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
-        match exchanges.receive(now, frame, tokens) {
+        match exchanges.receive(now, frame, tokens, engines) {
             SaeReceived::Taken => {}
             SaeReceived::Dropped(drop) => return ApReceived::Dropped(ApDrop::Sae(drop)),
             SaeReceived::Proven(proven) => {
@@ -1943,14 +1957,14 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
     }
 
     /// The keys of an exchange are there: a Confirm that came before them is read.
-    fn read_early_sae(&mut self, now: Instant) {
+    fn read_early_sae<E: Engines>(&mut self, now: Instant, engines: &mut E) {
         let Some(SaeAdmission {
             pmksa, exchanges, ..
         }) = self.admission.sae()
         else {
             return;
         };
-        if let Some(proven) = exchanges.read_early(now) {
+        if let Some(proven) = exchanges.read_early(now, engines) {
             let until = now.saturating_add(self.config.policy.values().association.get());
             let (limit, courier) = (self.network.limit, self.courier);
             let ready = |client| courier.ready(client);
@@ -2007,14 +2021,14 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
     }
 
     /// `facts` are the client's, `None` when it shares no legacy rate.
-    fn receive_association<R: RandomSource>(
+    fn receive_association<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         address: IndividualAddress,
         asked: ApAssociationAsked,
         security: &ApAssociationSecurityObservation<'_>,
         facts: Option<ClientFacts>,
-        random: &mut R,
+        ApLent { engines, random }: ApLent<'_, E, R>,
     ) -> ApReceived {
         let Some(client) = client_of(self.places, address.get()) else {
             // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
@@ -2044,9 +2058,10 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             .and_then(
                 |(facts, admitted)| match place.passage(now, policy, random) {
                     Passage::ComesBack(time) => Err(ApAssociationRefusal::ComeBack(time)),
-                    Passage::Begins => {
-                        Ok((facts, admitted.start(self.config.address, address, random)?))
-                    }
+                    Passage::Begins => Ok((
+                        facts,
+                        admitted.start(self.config.address, address, (engines, random))?,
+                    )),
                 },
             );
         match start {
@@ -2112,12 +2127,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
     }
 
     /// A data frame: the EAPOL of a client whose handshake runs.
-    fn receive_eapol<E: Aes128Engine>(
+    fn receive_eapol<E: Engines>(
         &mut self,
         now: Instant,
         header: &DecodedHeader<'_>,
         integrity: Integrity,
-        aes: &mut E,
+        engines: &mut E,
     ) -> ApReceived {
         let control = header.control();
         if header.receiver() != self.config.address.get()
@@ -2144,10 +2159,13 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let Ok(frame) = EapolKeyFrame::parse(body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
         };
-        match client
-            .slot(self.places)
-            .on_eapol(pmk, frame, aes, now, self.config.policy.values())
-        {
+        match client.slot(self.places).on_eapol(
+            pmk,
+            frame,
+            engines,
+            now,
+            self.config.policy.values(),
+        ) {
             Ok(()) => ApReceived::Taken,
             Err(EapolRefused::State) => ApReceived::Dropped(ApDrop::State),
             Err(EapolRefused::Handshake) => ApReceived::Dropped(ApDrop::Handshake),
@@ -2175,13 +2193,13 @@ struct Told<'m> {
 
 /// Write `message` with the network's `elements` and its group keys into the front of `place`: the
 /// message. The last packet number of the GTK is `last`.
-fn write_message3<'p, E: Aes128Engine>(
+fn write_message3<'p, E: Engines>(
     message: Message3<'_>,
     elements: BssSecurityElements,
     told: Told<'_>,
     last: CcmpPacketNumber,
     place: &'p mut [u8],
-    aes: &mut E,
+    engines: &mut E,
 ) -> Option<&'p mut [u8]> {
     let key_data = RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(
         [
@@ -2204,7 +2222,7 @@ fn write_message3<'p, E: Aes128Engine>(
                 group_packet_number: last,
             },
             place,
-            aes,
+            engines,
         )
         .ok()
 }

@@ -5,7 +5,7 @@
 //! that is wanted meanwhile comes up between two attempts: the first time behind the end of the first one.
 //! Joined, the station names the channel; not joined, the network has its own, while the station goes on.
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
@@ -213,7 +213,7 @@ impl<
         }
     }
 
-    fn receive<E: Aes128Engine, R: RandomSource>(
+    fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         unit: BothUnit<'_, S::RxMeta>,
@@ -232,11 +232,11 @@ impl<
                 return taken.map_err(BothDropped::AccessPoint);
             }
         };
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         let station = StationUnit { frame, meta };
         let access_point = AccessPointUnit::Frame { frame, meta };
         let lent = Lent {
-            aes: &mut *aes,
+            engines: &mut *engines,
             random: &mut *random,
         };
         if readers == Readers::One(VifRole::AccessPoint) {
@@ -249,24 +249,24 @@ impl<
         }
         let taken = self
             .access_point
-            .receive(now, access_point, Lent { aes, random }, &mut ());
+            .receive(now, access_point, Lent { engines, random }, &mut ());
         match (heard, taken) {
             (Err(station), Err(access_point)) => Err(BothDropped::Each(station, access_point)),
             (Ok(()), _) | (_, Ok(())) => Ok(()),
         }
     }
 
-    fn computed<R: RandomSource>(
+    fn computed<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         completion: Self::Completion,
-        random: &mut R,
+        lent: Lent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
     ) {
         match completion {
-            Of::Station(completion) => self.station.computed(now, completion, random, events),
+            Of::Station(completion) => self.station.computed(now, completion, lent, events),
             Of::AccessPoint(completion) => {
-                self.access_point.computed(now, completion, random, &mut ());
+                self.access_point.computed(now, completion, lent, &mut ());
             }
         }
     }
@@ -321,7 +321,7 @@ impl<
         }
     }
 
-    fn step<E: Aes128Engine, R: RandomSource>(
+    fn step<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         on: On,
@@ -333,9 +333,9 @@ impl<
             station,
             access_point,
         } = self;
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         let lent = Lent {
-            aes: &mut *aes,
+            engines: &mut *engines,
             random: &mut *random,
         };
         match station.step(now, on, arbiter, lent, events) {
@@ -345,7 +345,7 @@ impl<
             Step::Again => return Step::Again,
             Step::Rests => {}
         }
-        match access_point.steps(now, on, arbiter, Lent { aes, random }) {
+        match access_point.steps(now, on, arbiter, Lent { engines, random }) {
             Step::Orders(order) => Step::Orders(Of::AccessPoint(order)),
             Step::Tells(told) => Step::Tells(Of::AccessPoint(told)),
             Step::Computes(operation) => Step::Computes(Of::AccessPoint(operation)),

@@ -2,15 +2,14 @@
 //! each step down as words; a [`Client`] is the other side, with its own
 //! frames and its own keys.
 
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use std::boxed::Box;
 use std::string::{String, ToString};
 use std::vec::Vec;
 use std::{format, vec};
 
 use crate::security_policy::RsnOverriding;
-use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
@@ -214,31 +213,6 @@ impl RandomSource for Random {
     }
 }
 
-/// An engine that stops at its first key.
-struct Stopped;
-
-impl oer_portable_crypto_contracts_engine::block::BlockEngine for Stopped {
-    type Stop = EngineStopped;
-    fn encrypt(&mut self, _: &mut [u8; 16]) -> Result<(), EngineStopped> {
-        Err(EngineStopped)
-    }
-    fn decrypt(&mut self, _: &mut [u8; 16]) -> Result<(), EngineStopped> {
-        Err(EngineStopped)
-    }
-}
-
-impl Aes128Engine for Stopped {
-    type Stop = EngineStopped;
-    type Keyed<'a> = Self;
-    fn with_key<'a, T>(
-        &'a mut self,
-        _: &oer_portable_crypto_contracts_engine::Aes128Key,
-        _: impl FnOnce(&mut Self::Keyed<'a>) -> T,
-    ) -> Result<T, EngineStopped> {
-        Err(EngineStopped)
-    }
-}
-
 /// The access point, its engine, which is the bench, and what it did, in words.
 struct Bench<'p> {
     ap: Occupied<'p, Ap<'p>>,
@@ -364,7 +338,7 @@ fn profile(security: ApSecurity, limit: usize) -> ApProfile<CLIENTS> {
 /// The password and the token of the network's name.
 fn credential() -> SaeCredential {
     let password = SaePassword::new(PASSWORD).unwrap();
-    let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
+    let mut derivation = SaeTokenDerivation::new(SSID, &password, None, &mut software()).unwrap();
     loop {
         let operation = derivation.operation().unwrap();
         let completion = oer_portable_crypto_software_curve::run(operation);
@@ -499,13 +473,13 @@ impl<'p> Bench<'p> {
 
     /// Carry out every step the machine owes now: what it did, in words.
     fn steps(&mut self) -> String {
-        self.steps_on(&mut SoftwareAes128)
+        self.steps_on(&mut software())
     }
 
-    fn steps_on<E: Aes128Engine>(&mut self, aes: &mut E) -> String {
+    fn steps_on<E: Engines>(&mut self, engines: &mut E) -> String {
         for _ in 0..200 {
             let now = at(self.now);
-            let Some(action) = self.ap.poll_action(now, aes) else {
+            let Some(action) = self.ap.poll_action(now, engines) else {
                 return core::mem::take(&mut self.did).join(", ");
             };
             let word = match action {
@@ -513,7 +487,14 @@ impl<'p> Bench<'p> {
                     let completion = (oer_portable_crypto_software_curve::run(operation), right);
                     match &mut self.curve {
                         CurveEngine::Runs => {
-                            self.ap.computed(completion, now, &mut self.random);
+                            self.ap.computed(
+                                completion,
+                                now,
+                                ApLent {
+                                    engines: &mut *engines,
+                                    random: &mut self.random,
+                                },
+                            );
                             None
                         }
                         CurveEngine::Holds(held) => {
@@ -714,7 +695,7 @@ impl<'p> Bench<'p> {
             frame,
             (integrity, METRIC),
             ApLent {
-                aes: &mut SoftwareAes128,
+                engines: &mut software(),
                 random: &mut self.random,
             },
         )
@@ -1000,12 +981,13 @@ impl Client {
         let (local, peer) = (Eui48::new(self.address), Eui48::new(AP));
         let credential = credential();
         let mut random = Random::Next(self.address[5] ^ self.exchanges << 5);
-        let mut committing = SaeCommitting::new(&credential, self.method, local, peer);
+        let mut committing =
+            SaeCommitting::new(&credential, self.method, (local, peer), &mut software()).unwrap();
         let commit = loop {
             let completion =
                 oer_portable_crypto_software_curve::run(committing.operation(&credential).unwrap());
             match committing
-                .completed(completion, &credential, &mut random)
+                .completed(completion, &credential, (&mut software(), &mut random))
                 .unwrap()
             {
                 Progress::Next(next) => committing = next,
@@ -1029,11 +1011,11 @@ impl Client {
     /// The keys of `commit` and the access point's Commit `frame`.
     fn keys(&self, commit: SaeCommitted, frame: &[u8]) -> SaeKeys {
         let theirs = SaeOfferedCommit::parse(&frame[30..], self.method).unwrap();
-        let claim = commit.offered(theirs).unwrap();
+        let claim = commit.offered(theirs, &mut software()).unwrap();
         let mut keying = commit.keying(claim);
         loop {
             let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
-            match keying.completed(completion).unwrap() {
+            match keying.completed(completion, &mut software()).unwrap() {
                 Progress::Next(next) => keying = next,
                 Progress::Done(keys) => return keys,
             }
@@ -1047,10 +1029,13 @@ impl Client {
         let mut did = bench.hear(&frame);
         let keys = self.keys(commit, &bench.frame);
         bench.sae_ended();
-        let confirm = self.sae(2, 0, &keys.own_confirm(1));
+        let confirm = self.sae(2, 0, &keys.own_confirm(1, &mut software()).done());
         did = format!("{did}, {}", bench.hear(&confirm));
         if did.ends_with("confirm 0") {
-            assert_eq!(keys.verify_peer_confirm(&bench.frame[30..]), Ok(1));
+            assert_eq!(
+                keys.verify_peer_confirm(&bench.frame[30..], &mut software()),
+                Ok(1)
+            );
             self.pmk = keys.pmk().duplicate();
             self.pmkid = *keys.pmkid().octets();
         }
@@ -1091,15 +1076,18 @@ impl Client {
     }
 
     fn ptk(&self) -> Ptk {
-        self.pmk.derive_ptk(
-            self.akm,
-            PtkContext {
-                authenticator_address: Eui48::new(AP),
-                supplicant_address: Eui48::new(self.address),
-                authenticator_nonce: self.anonce.unwrap(),
-                supplicant_nonce: Nonce::new(self.nonce),
-            },
-        )
+        self.pmk
+            .derive_ptk(
+                self.akm,
+                PtkContext {
+                    authenticator_address: Eui48::new(AP),
+                    supplicant_address: Eui48::new(self.address),
+                    authenticator_nonce: self.anonce.unwrap(),
+                    supplicant_nonce: Nonce::new(self.nonce),
+                },
+                &mut software(),
+            )
+            .done()
     }
 
     /// A management frame of `subtype` under the next sequence number.
@@ -1170,9 +1158,7 @@ impl Client {
     }
 
     fn eapol(&self, frame: RsnTxFrame<512>) -> Vec<u8> {
-        let signed = frame
-            .authenticate(&self.ptk(), &mut SoftwareAes128)
-            .unwrap();
+        let signed = frame.authenticate(&self.ptk(), &mut software()).unwrap();
         self.data(EtherType::EAPOL, signed.as_bytes())
     }
 

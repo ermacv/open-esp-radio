@@ -1,7 +1,7 @@
 use super::*;
 use crate::announced::AnnouncedParameters;
 use crate::frames::{OwnedAssociationSecurityIes, RsnTxFrame};
-use crate::test_engine::{Done, Packet, refusing, software};
+use crate::test_engine::{Packet, Unstopped, refusing, software};
 use crate::{
     EapolKeyMessage,
     frames::{RsnGtk, parse_gtk_key_data},

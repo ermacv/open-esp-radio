@@ -5,8 +5,8 @@
 //! attempt left, or as another command replaces it, and each attempt between is a Connect of the
 //! machine's.
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
@@ -690,7 +690,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         }
     }
 
-    fn receive<E: Aes128Engine, R: RandomSource>(
+    fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         unit: StationUnit<'_, T::RxMeta>,
@@ -698,19 +698,21 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<(), StaRxError<E::Stop>> {
         let StationUnit { frame, meta } = unit;
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         self.machine
-            .receive(now, frame, meta, StaLent { aes, random }, events)
+            .receive(now, frame, meta, StaLent { engines, random }, events)
     }
 
-    fn computed<R: RandomSource>(
+    fn computed<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         completion: Self::Completion,
-        random: &mut R,
+        lent: Lent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
     ) {
-        self.machine.computed(now, completion, random, events);
+        let Lent { engines, random } = lent;
+        self.machine
+            .computed(now, completion, StaLent { engines, random }, events);
     }
 
     fn due(&mut self, now: Instant, events: &mut impl EventSink<StaEvent>) {
@@ -794,7 +796,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         }
     }
 
-    fn step<E: Aes128Engine, R: RandomSource>(
+    fn step<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         on: On,
@@ -818,9 +820,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         if let Life::Rests(_) | Life::Returns(_) | Life::Gone(_) = self.side.life {
             return Step::Rests;
         }
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         let Self { machine, side } = self;
-        match machine.poll_action(now, arbiter, StaLent { aes, random }, events) {
+        match machine.poll_action(now, arbiter, StaLent { engines, random }, events) {
             None => Step::Rests,
             Some(StaAction::Command(order)) => Step::Orders(order),
             Some(StaAction::Compute(operation, right)) => Step::Computes((operation, right)),

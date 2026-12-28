@@ -1,5 +1,6 @@
 use super::*;
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 
 #[test]
 fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
@@ -66,15 +67,18 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         .unwrap();
         world.receive(at(85), &eapol_frame(m1.as_bytes()));
         assert_eq!(world.random.draws, draws + 1);
-        let ptk = Pmk::from_bytes(PMK).derive_ptk(
-            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-            oer_protocols_ieee80211_core_security_rsn::PtkContext {
-                authenticator_address: Eui48::new(BSSID),
-                supplicant_address: Eui48::new(LOCAL),
-                authenticator_nonce: ANONCE,
-                supplicant_nonce: SNONCE,
-            },
-        );
+        let ptk = Pmk::from_bytes(PMK)
+            .derive_ptk(
+                oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+                oer_protocols_ieee80211_core_security_rsn::PtkContext {
+                    authenticator_address: Eui48::new(BSSID),
+                    supplicant_address: Eui48::new(LOCAL),
+                    authenticator_nonce: ANONCE,
+                    supplicant_nonce: SNONCE,
+                },
+                &mut software(),
+            )
+            .done();
         world.receive(at(86), &retry_message3(&ptk, 2, 0x99));
         assert!(world.station.is_connected());
         assert!(

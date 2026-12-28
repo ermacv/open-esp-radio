@@ -1,6 +1,7 @@
 use super::{Overriding, ScanObservation, ScanRoom, ScanTable};
 use crate::security::StaSecurityPolicy;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_wire::{
     channel::{Band, Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
@@ -50,7 +51,15 @@ fn a_zero_bssid_cannot_enter_the_scan_table() {
     assert!(parse_management(&frame, Band::Ghz2_4).is_none());
     let mut table = empty::<1>();
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-40)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Ignored
     );
     assert_eq!(table.records().count(), 0);
@@ -68,7 +77,15 @@ fn vacant_scan_slots_never_appear_as_observations() {
     for last in 1..=2 {
         frame[21] = last;
         assert_eq!(
-            table.observe_management(&frame, twenty(6), Some(Dbm::new(-40)), POLICY),
+            table
+                .observe_management(
+                    &frame,
+                    twenty(6),
+                    Some(Dbm::new(-40)),
+                    POLICY,
+                    &mut software()
+                )
+                .done(),
             ScanObservation::Inserted
         );
     }
@@ -78,7 +95,15 @@ fn vacant_scan_slots_never_appear_as_observations() {
     assert_eq!(table.records().count(), 0);
     assert!(!holds(&table, b"test"));
     assert_eq!(
-        table.observe_management(&frame, twenty(6), Some(Dbm::new(-40)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(6),
+                Some(Dbm::new(-40)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
     assert_eq!(table.records().count(), 1);
@@ -103,47 +128,67 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
     // Other networks heard first do not take the table's cells.
     for bssid in 1..=4 {
         assert_eq!(
-            table.observe_network(
-                &beacon(bssid, b"other"),
-                twenty(1),
-                Some(Dbm::new(-30)),
-                (b"lab", POLICY)
-            ),
+            table
+                .observe_network(
+                    &beacon(bssid, b"other"),
+                    twenty(1),
+                    Some(Dbm::new(-30)),
+                    (b"lab", POLICY),
+                    &mut software()
+                )
+                .done(),
             ScanObservation::Ignored
         );
     }
     assert_eq!(
-        table.observe_network(
-            &beacon(9, b"lab"),
-            twenty(13),
-            Some(Dbm::new(-60)),
-            (b"lab", POLICY)
-        ),
+        table
+            .observe_network(
+                &beacon(9, b"lab"),
+                twenty(13),
+                Some(Dbm::new(-60)),
+                (b"lab", POLICY),
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
     // A held BSS is updated by its hidden beacon, keeping the SSID it had.
     assert_eq!(
-        table.observe_network(
-            &beacon(9, b""),
-            twenty(13),
-            Some(Dbm::new(-58)),
-            (b"lab", POLICY)
-        ),
+        table
+            .observe_network(
+                &beacon(9, b""),
+                twenty(13),
+                Some(Dbm::new(-58)),
+                (b"lab", POLICY),
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert!(holds(&table, b"lab"));
     // Without the network, the same air fills the table and loses it.
     let mut crowded = empty::<2>();
     for bssid in 1..=4 {
-        let _ = crowded.observe_management(
-            &beacon(bssid, b"other"),
-            twenty(1),
-            Some(Dbm::new(-30)),
-            POLICY,
-        );
+        let _ = crowded
+            .observe_management(
+                &beacon(bssid, b"other"),
+                twenty(1),
+                Some(Dbm::new(-30)),
+                POLICY,
+                &mut software(),
+            )
+            .done();
     }
     assert_eq!(
-        crowded.observe_management(&beacon(9, b"lab"), twenty(13), Some(Dbm::new(-60)), POLICY),
+        crowded
+            .observe_management(
+                &beacon(9, b"lab"),
+                twenty(13),
+                Some(Dbm::new(-60)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Dropped
     );
     assert!(!holds(&crowded, b"lab"));
@@ -164,12 +209,28 @@ fn a_network_heard_again_keeps_its_position_whatever_cell_it_is_in() {
     };
     let mut table = empty::<2>();
     for bssid in [1, 2] {
-        let heard = table.observe_management(&beacon(bssid, 100), twenty(1), None, POLICY);
+        let heard = table
+            .observe_management(
+                &beacon(bssid, 100),
+                twenty(1),
+                None,
+                POLICY,
+                &mut software(),
+            )
+            .done();
         assert_eq!(heard, ScanObservation::Inserted);
     }
     let mut last = [100, 100];
     for (interval, bssid) in (1..).zip([1, 1, 2, 1, 3, 2, 2, 3, 1]) {
-        let heard = table.observe_management(&beacon(bssid, interval), twenty(1), None, POLICY);
+        let heard = table
+            .observe_management(
+                &beacon(bssid, interval),
+                twenty(1),
+                None,
+                POLICY,
+                &mut software(),
+            )
+            .done();
         match usize::from(bssid - 1) {
             2 => assert_eq!(heard, ScanObservation::Dropped),
             index => {
@@ -424,7 +485,15 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     // A sound frame: Use Protection clear.
     let sound = erp_beacon(&[0x00]);
     assert!(matches!(
-        table.observe_management(&sound, twenty(6), Some(Dbm::new(-50)), POLICY),
+        table
+            .observe_management(
+                &sound,
+                twenty(6),
+                Some(Dbm::new(-50)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     ));
     assert_eq!(erp(&table), ErpProtection::NONE);
@@ -434,7 +503,15 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     let mut damaged = erp_beacon(&[0x00]);
     damaged.extend_from_slice(&[221, 9, 0]);
     assert_eq!(
-        table.observe_management(&damaged, twenty(6), Some(Dbm::new(-50)), POLICY),
+        table
+            .observe_management(
+                &damaged,
+                twenty(6),
+                Some(Dbm::new(-50)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     let kept = table.observations().next().unwrap();
@@ -453,12 +530,28 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     );
     // Repeating the damaged frame changes nothing.
     assert_eq!(
-        table.observe_management(&damaged, twenty(6), Some(Dbm::new(-50)), POLICY),
+        table
+            .observe_management(
+                &damaged,
+                twenty(6),
+                Some(Dbm::new(-50)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Duplicate
     );
     // The next sound frame lifts the requirement again.
     assert_eq!(
-        table.observe_management(&sound, twenty(6), Some(Dbm::new(-50)), POLICY),
+        table
+            .observe_management(
+                &sound,
+                twenty(6),
+                Some(Dbm::new(-50)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(erp(&table), ErpProtection::NONE);
@@ -469,7 +562,9 @@ fn the_scan_table_keeps_the_stations_erp_decision() {
     let mut table = empty::<1>();
     let frame = erp_beacon(&[0, 0, 0, 0, 0, 0x02]);
     assert!(matches!(
-        table.observe_management(&frame, twenty(6), None, POLICY),
+        table
+            .observe_management(&frame, twenty(6), None, POLICY, &mut software())
+            .done(),
         ScanObservation::Inserted
     ));
     assert_eq!(
@@ -547,11 +642,27 @@ fn table_deduplicates_by_bssid_and_retains_latest_record() {
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-70)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-70)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-30)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-30)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(
@@ -559,7 +670,15 @@ fn table_deduplicates_by_bssid_and_retains_latest_record() {
         Some(Dbm::new(-30))
     );
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-60)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-60)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(
@@ -583,7 +702,15 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
     ]);
 
     assert_eq!(
-        table.observe_management(&frame, twenty(11), Some(Dbm::new(-30)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(11),
+                Some(Dbm::new(-30)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
     assert_eq!(
@@ -599,7 +726,15 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
 
     frame[49] = 0;
     assert_eq!(
-        table.observe_management(&frame, twenty(11), Some(Dbm::new(-60)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(11),
+                Some(Dbm::new(-60)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(
@@ -627,7 +762,15 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
     probe[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     probe[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert_eq!(
-        table.observe_management(&probe, twenty(1), Some(Dbm::new(-40)), POLICY),
+        table
+            .observe_management(
+                &probe,
+                twenty(1),
+                Some(Dbm::new(-40)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
 
@@ -637,7 +780,15 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
     beacon[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     beacon[36..38].copy_from_slice(&[0, 0]);
     assert_eq!(
-        table.observe_management(&beacon, twenty(1), Some(Dbm::new(-55)), POLICY),
+        table
+            .observe_management(
+                &beacon,
+                twenty(1),
+                Some(Dbm::new(-55)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(table.records().next().unwrap().ssid_bytes(), b"test");
@@ -650,7 +801,15 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
     let mut renamed = probe;
     renamed[38..42].copy_from_slice(b"next");
     assert_eq!(
-        table.observe_management(&renamed, twenty(1), Some(Dbm::new(-55)), POLICY),
+        table
+            .observe_management(
+                &renamed,
+                twenty(1),
+                Some(Dbm::new(-55)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Updated
     );
     assert_eq!(table.records().next().unwrap().ssid_bytes(), b"next");
@@ -680,7 +839,9 @@ fn a_bss_is_on_a_channel_of_the_band_where_it_was_heard() {
         (Some(6), wide, None),
     ] {
         let mut table = empty::<1>();
-        let heard = table.observe_management(&named(names), heard_on, None, POLICY);
+        let heard = table
+            .observe_management(&named(names), heard_on, None, POLICY, &mut software())
+            .done();
         assert_eq!(heard == ScanObservation::Inserted, is_on.is_some());
         let on = table.observations().next().map(|heard| heard.channel);
         assert_eq!(on, is_on, "{names:?} on {heard_on:?}");
@@ -806,7 +967,11 @@ fn observe_management_never_panics(count: usize) {
         rssi = rssi.wrapping_sub(7);
         // Every seventh frame has no signal level.
         let level = (rssi % 7 != 0).then_some(Dbm::new(rssi));
-        if table.observe_management(frame, twenty(1), level, POLICY) != ScanObservation::Ignored {
+        if table
+            .observe_management(frame, twenty(1), level, POLICY, &mut software())
+            .done()
+            != ScanObservation::Ignored
+        {
             observed += 1;
         }
         if observed.is_multiple_of(64) {
@@ -993,12 +1158,28 @@ fn a_full_table_drops_a_new_bss_and_keeps_its_records() {
     let mut table = empty::<1>();
     let mut frame = rich_frame(8);
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-40)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Inserted
     );
     frame[21] = 7;
     assert_eq!(
-        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40)), POLICY),
+        table
+            .observe_management(
+                &frame,
+                twenty(1),
+                Some(Dbm::new(-40)),
+                POLICY,
+                &mut software()
+            )
+            .done(),
         ScanObservation::Dropped
     );
     assert_eq!(table.records().count(), 1);
@@ -1059,7 +1240,9 @@ fn an_overriding_element_is_taken_as_the_policy_has_it() {
         frame[34] = 0x10;
         frame.extend(elements.concat());
         let mut table = empty::<1>();
-        let observed = table.observe_management(&frame, twenty(1), None, policy);
+        let observed = table
+            .observe_management(&frame, twenty(1), None, policy, &mut software())
+            .done();
         assert_eq!(observed, ScanObservation::Inserted);
         let observation = *table.observations().next().unwrap();
         (

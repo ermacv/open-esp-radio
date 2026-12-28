@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_engine::{Done, software};
+use crate::test_engine::{Unstopped, software};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{address::Bssid, management::MAX_SSID_LEN};
 

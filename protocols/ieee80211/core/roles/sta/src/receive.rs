@@ -13,6 +13,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_protocols_ieee802_wire::EtherType;
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, RxMetadata};
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
@@ -143,13 +144,17 @@ pub(crate) fn eapol<'f>(
 /// A record without a DS Parameter Set element takes the channel the
 /// receiver was configured to. A frame without a received signal level is
 /// recorded without one.
-pub fn observe_scan<const N: usize>(
+///
+/// # Errors
+///
+/// As [`ScanTable::observe_management`].
+pub fn observe_scan<E: Engines, const N: usize>(
     scan: &mut ScanTable<'_, N>,
     management: Management<'_>,
     meta: &impl RxMetadata,
-    network: Option<&[u8]>,
-    policy: StaSecurityPolicy,
-) -> ScanObservation {
+    (network, policy): (Option<&[u8]>, StaSecurityPolicy),
+    engines: &mut E,
+) -> Result<ScanObservation, E::Stop> {
     let common = meta.common();
     let rssi = match common.rssi_dbm {
         RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => Some(rssi),
@@ -157,8 +162,10 @@ pub fn observe_scan<const N: usize>(
     };
     let channel = common.channel;
     match network {
-        Some(ssid) => scan.observe_network(management.frame(), channel, rssi, (ssid, policy)),
-        None => scan.observe_management(management.frame(), channel, rssi, policy),
+        Some(ssid) => {
+            scan.observe_network(management.frame(), channel, rssi, (ssid, policy), engines)
+        }
+        None => scan.observe_management(management.frame(), channel, rssi, policy, engines),
     }
 }
 
