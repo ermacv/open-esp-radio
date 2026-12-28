@@ -2710,8 +2710,29 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."CCA_CONTROL.BITS_0_27_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104C5C"]
+[review.entity."CCA_CONTROL.BITS_0_1_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BITS_2_14_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BIT_15_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BITS_16_22_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BIT_23_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BIT_24_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BIT_25_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
+
+[review.entity."CCA_CONTROL.BITS_26_27_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20104C5C", "HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227"]
 
 [review.entity."CCA_CONTROL.PHY_AUX_FORCE"]
 sources = ["HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224", "ROM_REV0_PHY_CCA_CONTROL"]
@@ -10511,9 +10532,52 @@ offset = 0xc5c
 description = "Global Wi-Fi TX CCA control; complete PHY enable/disable leaves update the high two fields through separate fresh reads."
 
 [[registers.fields]]
-name = "BITS_0_27_OPAQUE"
-bits = "27:0"
+name = "BITS_0_1_OPAQUE"
+bits = "1:0"
 class = "plain"
+description = "A one written there did not stay. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_2_14_OPAQUE"
+bits = "14:2"
+class = "plain"
+description = "Each turned alone changed nothing that was seen. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BIT_15_OPAQUE"
+bits = "15"
+class = "plain"
+description = "Set, no chain goes, at 20 and at 40 MHz. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_16_22_OPAQUE"
+bits = "22:16"
+class = "plain"
+description = "Bits 22:18, each turned alone, changed nothing that was seen; 17:16 were not tried. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BIT_23_OPAQUE"
+bits = "23"
+class = "plain"
+description = "Set, chains go and no answer is heard. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BIT_24_OPAQUE"
+bits = "24"
+class = "plain"
+description = "Turned alone it changed nothing that was seen. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BIT_25_OPAQUE"
+bits = "25"
+class = "plain"
+description = "Set, chains go and no answer is heard. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_26_27_OPAQUE"
+bits = "27:26"
+class = "plain"
+description = "Each turned alone changed nothing that was seen. SOURCE: HW_WIFIMAC_CCA_CONTROL_BIT_BY_BIT_20261227."
 
 [[registers.fields]]
 name = "PHY_AUX_FORCE"

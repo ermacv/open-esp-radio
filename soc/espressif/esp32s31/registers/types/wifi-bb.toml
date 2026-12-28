@@ -43,22 +43,56 @@ completeness = "partial"
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
 
 [review.entity."NOISE_FLOOR_CONTROL.BIT_23_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20107018"]
+sources = ["S31_MMIO_DECLARED_20107018", "BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE"]
+accuracy = "exact"
+completeness = "partial"
 
 [review.entity."NOISE_FLOOR_CONTROL.BIT_28_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20107018"]
+sources = ["S31_MMIO_DECLARED_20107018", "ROM_REV0_PHY_REGISTER_INITIALIZATION"]
+accuracy = "exact"
+completeness = "partial"
 
-[review.entity."NOISE_FLOOR_CONTROL.BITS_0_22_OPAQUE"]
+[review.entity."NOISE_FLOOR_CONTROL.BITS_0_3_OPAQUE"]
 sources = ["S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."NOISE_FLOOR_CONTROL.BITS_24_27_OPAQUE"]
+[review.entity."NOISE_FLOOR_CONTROL.LEVEL_BY_HAND_ENABLE"]
+sources = ["BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE", "S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.LEVEL_BY_HAND"]
+sources = ["BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE", "S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.BITS_15_22_OPAQUE"]
 sources = ["S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."NOISE_FLOOR_CONTROL.BITS_29_31_OPAQUE"]
+[review.entity."NOISE_FLOOR_CONTROL.MEASURE_DONE"]
+sources = ["BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE", "S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.MEASURE_RESET"]
+sources = ["BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE", "S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.BITS_26_27_OPAQUE"]
+sources = ["S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.BIT_29_OPAQUE"]
+sources = ["S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.CCA_THRESHOLD_ENABLE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
+completeness = "partial"
+
+[review.entity."NOISE_FLOOR_CONTROL.BIT_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20107018", "S31_MMIO_DECLARED_20107018"]
 accuracy = "exact"
 completeness = "partial"
@@ -72,6 +106,45 @@ completeness = "unknown"
 sources = ["S31_MMIO_USE_2010701C", "S31_MMIO_DECLARED_2010701C"]
 accuracy = "exact"
 completeness = "partial"
+
+[review.entity."WORD_0020_OPAQUE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0020_OPAQUE.BIT_8_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0020_OPAQUE.BIT_18_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0020_OPAQUE.BIT_23_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0024_OPAQUE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0024_OPAQUE.BIT_2_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0024_OPAQUE.BIT_4_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0024_OPAQUE.BIT_5_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0024_OPAQUE.BITS_6_7_OPAQUE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+
+[review.entity."WORD_0028_OPAQUE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0028_OPAQUE.BIT_28_OPAQUE"]
+sources = ["HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227", "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"]
 
 [review.entity."AGC_SHARED_CONTROL"]
 sources = ["ROM_REV0_PHY_AGC", "ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_FORCE_RX_GAIN", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW"]
@@ -222,7 +295,21 @@ sources = ["S31_MMIO_DECLARED_2010706C"]
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."WORD_0074_OPAQUE.BITS_0_31_OPAQUE"]
+[review.entity."WORD_0074_OPAQUE.BITS_0_18_OPAQUE"]
+sources = ["S31_MMIO_USE_20107074", "S31_MMIO_DECLARED_20107074"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0074_OPAQUE.CCA_FORCE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_20107074", "S31_MMIO_DECLARED_20107074"]
+completeness = "partial"
+
+[review.entity."WORD_0074_OPAQUE.BITS_21_22_OPAQUE"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_20107074", "S31_MMIO_DECLARED_20107074"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0074_OPAQUE.BITS_23_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20107074", "S31_MMIO_DECLARED_20107074"]
 accuracy = "exact"
 completeness = "partial"
@@ -291,7 +378,19 @@ sources = ["S31_MMIO_MANUAL_201070B8"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_00CC_OPAQUE.BITS_0_31_OPAQUE"]
+[review.entity."WORD_00CC_OPAQUE.RX_SENSE_0"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_201070CC", "S31_MMIO_DECLARED_201070CC"]
+completeness = "partial"
+
+[review.entity."WORD_00CC_OPAQUE.RX_SENSE_1"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_201070CC", "S31_MMIO_DECLARED_201070CC"]
+completeness = "partial"
+
+[review.entity."WORD_00CC_OPAQUE.RX_SENSE_2"]
+sources = ["HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227", "S31_MMIO_USE_201070CC", "S31_MMIO_DECLARED_201070CC"]
+completeness = "partial"
+
+[review.entity."WORD_00CC_OPAQUE.BITS_30_31_OPAQUE"]
 sources = ["S31_MMIO_USE_201070CC", "S31_MMIO_DECLARED_201070CC"]
 accuracy = "exact"
 completeness = "partial"
@@ -1115,33 +1214,77 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "NOISE_FLOOR_CONTROL"
 offset = 0x18
-description = "Complete phy_noise_floor_auto_set sets both control bits."
+description = "The noise floor's measure, by hand and by itself, and one bit of the CCA. Complete phy_noise_floor_auto_set sets bits 23 and 28. Found 0x51e1500c behind a start."
+
+[[registers.fields]]
+name = "BITS_0_3_OPAQUE"
+bits = "3:0"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "LEVEL_BY_HAND_ENABLE"
+bits = "4"
+class = "plain"
+description = "Complete set_noise_floor sets it behind the level that it writes. SOURCE: BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE."
+
+[[registers.fields]]
+name = "LEVEL_BY_HAND"
+bits = "14:5"
+class = "plain"
+description = "A noise floor given by hand: complete set_noise_floor holds it between -0x188 and -0x160. SOURCE: BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE."
+
+[[registers.fields]]
+name = "BITS_15_22_OPAQUE"
+bits = "22:15"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
 name = "BIT_23_OPAQUE"
 bits = "23"
 class = "plain"
+description = "Begins a measure of the noise floor: complete check_noise_floor clears it before one and sets it to begin; the automatic measure has it set. SOURCE: BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE, ROM_REV0_PHY_REGISTER_INITIALIZATION."
+
+[[registers.fields]]
+name = "MEASURE_DONE"
+bits = "24"
+class = "plain"
+description = "Complete check_noise_floor polls it, and reads the noise floor from 0x20107050 once it is set. SOURCE: BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE."
+
+[[registers.fields]]
+name = "MEASURE_RESET"
+bits = "25"
+class = "plain"
+description = "Complete check_noise_floor raises and lowers it before it begins a measure. SOURCE: BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE."
+
+[[registers.fields]]
+name = "BITS_26_27_OPAQUE"
+bits = "27:26"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown. That they are the noise floor's is not shown."
 
 [[registers.fields]]
 name = "BIT_28_OPAQUE"
 bits = "28"
 class = "plain"
+description = "The measure repeats by itself: complete phy_noise_floor_auto_set sets it behind bit 23. SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION."
 
 [[registers.fields]]
-name = "BITS_0_22_OPAQUE"
-bits = "22:0"
+name = "BIT_29_OPAQUE"
+bits = "29"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
-name = "BITS_24_27_OPAQUE"
-bits = "27:24"
+name = "CCA_THRESHOLD_ENABLE"
+bits = "30"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Complete phy_set_cca sets it before the threshold. Cleared, the CCA counter calls both channels busy nearly always and no chain goes, at 20 and at 40 MHz. SOURCE: HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
 
 [[registers.fields]]
-name = "BITS_29_31_OPAQUE"
-bits = "31:29"
+name = "BIT_31_OPAQUE"
+bits = "31"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -1161,6 +1304,69 @@ name = "BITS_8_31_OPAQUE"
 bits = "31:8"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown. Each octet at -20 and at -90 left the CCA counter as it was. SOURCE: HW_WIFIBB_CCA_COUNTER_20261227."
+
+[[registers]]
+name = "WORD_0020_OPAQUE"
+offset = 0x20
+description = "No vendor code that was read addresses it by itself. Found 0x4aa4a3f0 behind a start; each bit was turned on a board, and only those here did anything."
+
+[[registers.fields]]
+name = "BIT_8_OPAQUE"
+bits = "8"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers.fields]]
+name = "BIT_18_OPAQUE"
+bits = "18"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers.fields]]
+name = "BIT_23_OPAQUE"
+bits = "23"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers]]
+name = "WORD_0024_OPAQUE"
+offset = 0x24
+description = "No vendor code that was read addresses it by itself. Found 0x4d4769f4 behind a start; each bit was turned on a board, and only those here did anything."
+
+[[registers.fields]]
+name = "BIT_2_OPAQUE"
+bits = "2"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers.fields]]
+name = "BIT_4_OPAQUE"
+bits = "4"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers.fields]]
+name = "BIT_5_OPAQUE"
+bits = "5"
+class = "plain"
+description = "Turned from the one that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
+
+[[registers.fields]]
+name = "BITS_6_7_OPAQUE"
+bits = "7:6"
+class = "plain"
+description = "Either one, turned from the one that a start leaves, costs answers: 5 to 14 of 20 chains are answered. SOURCE: HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers]]
+name = "WORD_0028_OPAQUE"
+offset = 0x28
+description = "No vendor code that was read addresses it by itself. Found 0x278b85ce behind a start; each bit was turned on a board, and only the one here did anything."
+
+[[registers.fields]]
+name = "BIT_28_OPAQUE"
+bits = "28"
+class = "plain"
+description = "Turned from the zero that a start leaves, it has the MAC wait for an OFDM frame on the second channel, at some -28 dBm, at 20 and at 40 MHz. What the bit is, is not known. SOURCE: HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227."
 
 [[registers]]
 name = "AGC_SHARED_CONTROL"
@@ -1400,11 +1606,29 @@ description = "Received signal strength above the noise floor: complete phy_get_
 [[registers]]
 name = "WORD_0074_OPAQUE"
 offset = 0x74
-description = "Complete phy_chan_filt_set read-modify-writes this word and complete phy_dig_reg_backup saves/restores it."
+description = "Complete phy_chan_filt_set read-modify-writes this word and complete phy_dig_reg_backup saves/restores it. Found 0x3201e081 behind a start."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "BITS_0_18_OPAQUE"
+bits = "18:0"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "CCA_FORCE"
+bits = "20:19"
+class = "plain"
+description = "Works on this chip, though its vendor forces the CCA in the MAC's word (CCA_CONTROL): with 3 no chain goes, at 20 and at 40 MHz; with 1 chains go and no answer is heard. Found 0. SOURCE: HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_21_22_OPAQUE"
+bits = "22:21"
+class = "plain"
+description = "With 1 and with 3 nothing changed. SOURCE: HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_23_31_OPAQUE"
+bits = "31:23"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -1497,11 +1721,29 @@ write-range = { min = 0x0, max = 0x7 }
 [[registers]]
 name = "WORD_00CC_OPAQUE"
 offset = 0xcc
-description = "Complete phy_dig_reg_backup saves and restores this word; all field semantics remain unknown."
+description = "Three thresholds of ten bits that complete phy_set_rx_sense writes; complete phy_dig_reg_backup saves and restores the word. Found 0x2a8a3aa8 behind a start, each at its least."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "RX_SENSE_0"
+bits = "9:0"
+class = "plain"
+description = "A threshold of the receive sensitivity: complete phy_set_rx_sense writes four times its argument plus 256, never below 680. What it is held against is not known. SOURCE: S31_MMIO_USE_201070CC, HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "RX_SENSE_1"
+bits = "19:10"
+class = "plain"
+description = "A threshold of the receive sensitivity: complete phy_set_rx_sense writes four times its argument plus 256, never below 654. The same. SOURCE: S31_MMIO_USE_201070CC, HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "RX_SENSE_2"
+bits = "29:20"
+class = "plain"
+description = "A threshold of the receive sensitivity: complete phy_set_rx_sense writes four times its argument plus 256, never below 680. The same. SOURCE: S31_MMIO_USE_201070CC, HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227."
+
+[[registers.fields]]
+name = "BITS_30_31_OPAQUE"
+bits = "31:30"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
