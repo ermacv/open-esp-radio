@@ -9,8 +9,8 @@ use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiRxDmaReg
 use crate::types::PhyLowRate;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Ready,
-    RxUnitsPerInterrupt, Starting,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, RxUnitsPerInterrupt,
+    Starting,
 };
 
 pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};

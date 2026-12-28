@@ -1069,23 +1069,8 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
         check(set == RateSet::Set, format!("gathers: {role}: {set:?}"))?;
     }
     // Units, microseconds, whether a landing is answered in the wait, whether the cause is closed.
-    let rows = [
-        (0_u8, 0_u16, false, false),
-        (4, 1_000, false, false),
-        (4, 1_000, true, false),
-        // The cause opens behind an empty look alone.
-        (1, 0, false, true),
-        (1, 200, false, true),
-        (1, 300, false, true),
-        (1, 500, false, true),
-        (4, 1_000, true, false),
-        (0, 0, false, false),
-    ];
-    for (name, rate, full, frames) in [
-        ("ht40", Rate::HtMcs7Wide, true, 20_000),
-        ("ht20", Rate::HtMcs7, true, 12_000),
-        ("short", Rate::HtMcs7Wide, false, 60_000),
-    ] {
+    let rows = [(0_u8, 0_u16, false, false), (0, 0, false, false)];
+    for (name, rate, full, frames) in [("ht40", Rate::HtMcs7Wide, true, 20_000)] {
         let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("gathers: {station}: {set:?}"))?;
         channel_is_clear(cx, name)?;

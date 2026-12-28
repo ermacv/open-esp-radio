@@ -1351,9 +1351,7 @@ where
     // In the wait of the level's task: a landing alone, which ends no wait.
     #[oer_portable_memory_hot::uncached]
     fn rests(&mut self, now: Instant) -> bool {
-        const LANDING: MacInterruptSeenSet = MacInterruptSeen::RxSuccess
-            .set()
-            .union(MacInterruptSeen::Auxiliary.set());
+        const LANDING: MacInterruptSeenSet = MacInterruptSeen::RxSuccess.set();
         if !self.parts.rx.gather().cheap() {
             return false;
         }
