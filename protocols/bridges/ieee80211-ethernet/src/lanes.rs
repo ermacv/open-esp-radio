@@ -27,7 +27,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, ethernet::LONGEST_PAYLOAD};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant};
@@ -305,6 +305,9 @@ impl<
     #[must_use]
     pub const fn new(network: M, home: M, answers: N, room: N, places: N, marked: N) -> Self {
         const {
+            if MSDU < LONGEST_PAYLOAD {
+                panic!("a packet of the network's fits the buffer that the engine lends");
+            }
             if PEERS > 32 {
                 panic!("a peer is a bit of one word");
             }

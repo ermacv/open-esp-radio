@@ -4017,6 +4017,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]

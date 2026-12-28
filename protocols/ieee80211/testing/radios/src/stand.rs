@@ -67,10 +67,11 @@ use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_ieee80211_testing_model::{InterfaceState, MODEL_PLACES, ModelCaps, ModelMeta};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::{
-    AssociationCapabilities, HeUlMuPowerCapability, HtCapabilityElements, StaPowerCapability,
+    AssociationCapabilities, HeUlMuPowerCapability, StaPowerCapability,
 };
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
@@ -1040,15 +1041,6 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
     shown
 }
 
-/// The element of a station that receives MCS 0 to 7 and aggregates of 64 KiB.
-const HT: [u8; 28] = {
-    let mut element = [0; 28];
-    (element[0], element[1]) = (45, 26);
-    (element[2], element[3]) = (0x0c, 0x10);
-    (element[4], element[5]) = (3, 0xff);
-    element
-};
-
 /// The agreements of a role whose network talks.
 pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
     window: BlockAckWindow::constant::<8>(),
@@ -1065,11 +1057,11 @@ pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAck
 };
 
 static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
-    ht: HtCapabilityElements {
-        mhz20: HT,
-        mhz40: HT,
-    },
-    ht_with_he: [0; 28],
+    // A-MPDUs of 64 KiB.
+    ht: HtLocalCapabilities::new(
+        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtAmpduParameters::from_bytes([0x03]),
+    ),
     he: [0; 24],
     he_extended: None,
     wmm: [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0],

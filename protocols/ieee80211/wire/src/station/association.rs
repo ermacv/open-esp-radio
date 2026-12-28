@@ -13,7 +13,10 @@ use crate::channel_switch::{
     with_station_capabilities,
 };
 use crate::element::{ElementId, ElementIdExtension};
-use crate::ht::{HtPeerCapabilities, ht_peer_capabilities};
+use crate::ht::{
+    HT_CAPABILITY_IE_LEN, HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities,
+    HtPeerCapabilities, ht_peer_capabilities,
+};
 use crate::management::AidField;
 use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
@@ -129,11 +132,9 @@ impl StaPowerCapability {
 /// no default chip profile and does not derive capabilities from peer claims.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssociationCapabilities {
-    /// The HT Capabilities element of an HT request, for each channel width.
-    pub ht: HtCapabilityElements,
-    /// The HT Capabilities element an HE request carries beside its HE
-    /// Capabilities.
-    pub ht_with_he: [u8; 28],
+    /// What the HT Capabilities element of a request says, an HE one's too. The element itself is made
+    /// of it for each request ([`crate::ht::ht_capability_element`]).
+    pub ht: HtLocalCapabilities,
     /// The HE Capabilities element of an HE request.
     pub he: [u8; 24],
     /// What an HE request's Extended Capabilities element says beside the extended channel switch,
@@ -145,17 +146,6 @@ pub struct AssociationCapabilities {
 /// The Extended Capabilities element of an HE request.
 const EXTENDED_CAPABILITIES_LEN: usize = 14;
 
-/// A station's HT Capabilities element for each channel width it requests
-/// HT at: the element's Supported Channel Width Set and short guard
-/// intervals follow the width (IEEE Std 802.11-2024, 9.4.2.54.2).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HtCapabilityElements {
-    /// At 20 MHz.
-    pub mhz20: [u8; 28],
-    /// At 40 MHz.
-    pub mhz40: [u8; 28],
-}
-
 /// The PHY elements a request carries, chosen with its access point
 /// before the request is built: an HE request carries its power elements
 /// by type, and a request of another format carries none.
@@ -164,11 +154,13 @@ pub enum AssociationPhyElements<'a> {
     /// Non-HT: no HT or HE element.
     NonHt,
     /// HT: its HT Capabilities.
-    Ht { ht_capability: &'a [u8; 28] },
+    Ht {
+        ht_capability: [u8; HT_CAPABILITY_IE_LEN],
+    },
     /// HE: the HT Capabilities beside it, its HE Capabilities, the HE Power
     /// Capability and the HE UL-MU power capability.
     He {
-        ht_capability: &'a [u8; 28],
+        ht_capability: [u8; HT_CAPABILITY_IE_LEN],
         he_capability: &'a [u8; 24],
         power_capability: StaPowerCapability,
         he_ul_mu_power: HeUlMuPowerCapability,
@@ -193,17 +185,11 @@ pub struct AssociationRequest<'a> {
 /// element that it may have, at its longest.
 pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
     const ELEMENT_HEADER_LEN: usize = 2;
-    let AssociationCapabilities {
-        ht_with_he,
-        he,
-        wmm,
-        ..
-    } = AssociationCapabilities {
-        ht: HtCapabilityElements {
-            mhz20: [0; 28],
-            mhz40: [0; 28],
-        },
-        ht_with_he: [0; 28],
+    let AssociationCapabilities { he, wmm, .. } = AssociationCapabilities {
+        ht: HtLocalCapabilities::new(
+            HtCapabilityInfo::from_bytes([0; 2]),
+            HtAmpduParameters::from_bytes([0]),
+        ),
         he: [0; 24],
         he_extended: None,
         wmm: [0; 9],
@@ -219,7 +205,7 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + super::SELECTED_SECURITY_IES_CAPACITY
         + super::POWER_CAPABILITY_IE_LEN
         + SupportedOperatingClasses::CAPACITY
-        + ht_with_he.len()
+        + HT_CAPABILITY_IE_LEN
         + he.len()
         + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
         + wmm.len()
@@ -258,7 +244,7 @@ impl AssociationRequest<'_> {
         }
         let first_rates_len = rates_len.min(SUPPORTED_RATES_ELEMENT_CAPACITY);
         let selected_rsn = self.security;
-        let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match self.phy {
+        let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match &self.phy {
             AssociationPhyElements::NonHt => (None, None, None, None),
             AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None, None),
             AssociationPhyElements::He {
@@ -268,9 +254,9 @@ impl AssociationRequest<'_> {
                 he_ul_mu_power,
             } => (
                 Some(ht_capability),
-                Some(he_capability),
-                Some(power_capability),
-                Some(he_ul_mu_power),
+                Some(*he_capability),
+                Some(*power_capability),
+                Some(*he_ul_mu_power),
             ),
         };
         let mut fixed = [0; MANAGEMENT_HEADER_LEN + ASSOCIATION_FIXED_BODY_LEN];
