@@ -130,6 +130,42 @@ _runtime_stack_bootstrap:
     csrw mscratch, t0
     .endm
 
+    // The trial: an interrupt's entry stays on the stack it finds.
+    .macro INTERRUPT_ENTER
+    addi sp, sp, -{frame_bytes}
+    sw t1, {frame_t1}(sp)
+    sw t0, {frame_t0}(sp)
+    // Capture the synchronous cause before any handler or platform operation.
+    csrr t1, mcause
+    sw t1, {frame_mcause}(sp)
+    csrr t1, mepc
+    sw t1, {frame_mepc}(sp)
+    csrr t1, mtval
+    sw t1, {frame_mtval}(sp)
+    csrr t1, mstatus
+    sw t1, {frame_mstatus}(sp)
+    sw ra, {frame_ra}(sp)
+    sw t2, {frame_t2}(sp)
+    sw t3, {frame_t3}(sp)
+    sw t4, {frame_t4}(sp)
+    sw t5, {frame_t5}(sp)
+    sw t6, {frame_t6}(sp)
+    sw a0, {frame_a0}(sp)
+    sw a1, {frame_a1}(sp)
+    sw a2, {frame_a2}(sp)
+    sw a3, {frame_a3}(sp)
+    sw a4, {frame_a4}(sp)
+    sw a5, {frame_a5}(sp)
+    sw a6, {frame_a6}(sp)
+    sw a7, {frame_a7}(sp)
+    csrr t1, {mintthresh}
+    sw t1, {frame_mintthresh}(sp)
+    csrr t1, {tcontrol}
+    sw t1, {frame_tcontrol}(sp)
+    li t1, {fs}
+    csrc mstatus, t1
+    .endm
+
     .macro TRAP_RESTORE_REGISTERS
     lw ra, {frame_ra}(sp)
     lw t0, {frame_t0}(sp)
@@ -176,7 +212,7 @@ _start_trap:
     .global _runtime_isr_h\hart\()_l\line
     .type _runtime_isr_h\hart\()_l\line, @function
 _runtime_isr_h\hart\()_l\line:
-    TRAP_ENTER
+    INTERRUPT_ENTER
     RECORD_RA \hart
     csrr t1, {tcontrol}
     srli t1, t1, {mpte_shift}
@@ -203,7 +239,7 @@ _runtime_isr_h\hart\()_l\line:
     .global _runtime_isr_unserved
     .type _runtime_isr_unserved, @function
 _runtime_isr_unserved:
-    TRAP_ENTER
+    INTERRUPT_ENTER
     csrr t1, {tcontrol}
     srli t1, t1, {mpte_shift}
     andi t1, t1, {mte}
@@ -228,19 +264,6 @@ _runtime_isr_exit:
     csrw mstatus, t0
     lw t0, {frame_mintthresh}(sp)
     csrw {mintthresh}, t0
-    lw t0, {frame_outermost}(sp)
-    beqz t0, 92f
-
-    // The outermost return restores the task stack and arms mscratch with
-    // the IRQ stack top for the next first-level trap.
-    TRAP_RESTORE_REGISTERS
-    addi sp, sp, {frame_bytes}
-    csrrw sp, mscratch, sp
-    mret
-
-92:
-    // A nested return resumes the interrupted handler on its SRAM stack;
-    // mscratch stays the task sp.
     TRAP_RESTORE_REGISTERS
     addi sp, sp, {frame_bytes}
     mret
