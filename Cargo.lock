@@ -3612,6 +3612,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-arbiter",
  "oer-protocols-ieee80211-core-controller",
  "oer-protocols-ieee80211-core-datapath",
  "oer-protocols-ieee80211-core-installation",
