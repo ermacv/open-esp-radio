@@ -106,7 +106,9 @@ pub fn runtime_link(
     let mut vectors = oer_build_chip_facts::Vectors::of(facts).unwrap();
     vectors.harts = harts;
     vectors.boot_hart = 0;
-    let rows = oer_build_chip_facts::sections::family().unwrap();
+    let rows = oer_build_chip_facts::sections::family()
+        .unwrap()
+        .placed(&memory.sections);
     let (module_file, _) = oer_build_chip_render::link::module_layer(&files).unwrap();
     let scripts = script::scripts(&script::Chip {
         facts,

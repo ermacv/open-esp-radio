@@ -126,10 +126,12 @@ fn the_chip_s_placement_ranges_are_the_spans_bounds() {
         .filter(|rule| rule.hart.is_none())
         .map(|rule| rule.range.clone())
         .collect();
-    assert!(ranges.contains(&[
-        String::from("__runtime_data_start"),
-        String::from("__runtime_bss_end")
-    ]));
+    for (start, end) in [
+        ("__runtime_data_start", "__runtime_data_end"),
+        ("__runtime_bss_start", "__runtime_bss_end"),
+    ] {
+        assert!(ranges.contains(&[String::from(start), String::from(end)]));
+    }
     assert!(ranges.contains(&[
         String::from("__runtime_critical_data_start"),
         String::from("__runtime_critical_bss_end")
@@ -142,26 +144,40 @@ fn the_chip_s_placement_ranges_are_the_spans_bounds() {
 }
 
 #[test]
-fn the_runtime_places_each_standard_section_in_the_region_the_chip_names() {
+fn each_standard_section_takes_the_image_s_word_or_the_chip_s_and_no_other_section_does() {
+    use crate::{RuntimeRegion, StandardSection};
+
     let (facts, _) = crate::tracked::facts("esp32s31").unwrap();
-    let memory = facts.memory.expect("memory");
-    let layout = family().unwrap();
-    for (name, region) in memory.sections.each() {
-        let row = layout
-            .link
-            .outputs_of(SectionImage::Runtime)
-            .find(|output| output.name == name)
-            .unwrap();
-        let placed = match row.region {
-            LinkRegion::Psram => crate::RuntimeRegion::Psram,
-            LinkRegion::Sram => crate::RuntimeRegion::Sram,
-            other => panic!("{name} lies in {other:?}"),
-        };
-        assert_eq!(
-            placed, region,
-            "{name}: the chip's `[memory] sections` and the runtime's rows differ"
-        );
-    }
+    let chip = facts.memory.expect("memory").sections;
+    let regions = |regions: &crate::StandardSections| {
+        let layout = family().unwrap().placed(regions);
+        StandardSection::ALL.map(|section| {
+            let name = format!(".{}", section.name());
+            let row = layout
+                .link
+                .outputs_of(SectionImage::Runtime)
+                .find(|output| output.name == name)
+                .unwrap();
+            row.region
+        })
+    };
+    assert_eq!(regions(&chip), [LinkRegion::Psram; 4]);
+    let image =
+        chip.with(|section| (section == StandardSection::Bss).then_some(RuntimeRegion::Sram));
+    assert_eq!(
+        regions(&image),
+        [
+            LinkRegion::Psram,
+            LinkRegion::Psram,
+            LinkRegion::Psram,
+            LinkRegion::Sram
+        ]
+    );
+    // A section's word is of the runtime's section of that name.
+    assert!(refused(
+        "region = { standard = \"bss\" }",
+        "region = { standard = \"data\" }"
+    ));
 }
 
 #[test]

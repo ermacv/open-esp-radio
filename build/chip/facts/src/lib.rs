@@ -657,12 +657,17 @@ impl Facts {
 /// `per-hart = true` stands once for each hart, `{hart}` replaced by its
 /// number, a rule with `bytes-per-hart` has `bytes` of that many for each
 /// hart, a rule with `per-line = true` numbers `{n}` by every vector-entry
-/// line, 1 to `[interrupts] lines` less one, and a range rule's region
-/// `stacks` is the region `[memory] stacks` names.
+/// line, 1 to `[interrupts] lines` less one, a range rule's region
+/// `stacks` is the region `[memory] stacks` names, and a range rule of a
+/// `standard` section has the region `[memory] sections` names for it.
 fn expand_rules(table: &mut Table) -> Result<()> {
     let stacks = table
         .get("memory")
         .and_then(|memory| memory.get(STACKS))
+        .cloned();
+    let standards = table
+        .get("memory")
+        .and_then(|memory| memory.get("sections"))
         .cloned();
     let interrupts = table.get("interrupts");
     let harts: Option<Vec<i64>> = interrupts
@@ -707,6 +712,29 @@ fn expand_rules(table: &mut Table) -> Result<()> {
                     "a `[placement] range` rule in region `stacks` needs `[memory] stacks`",
                 )?;
                 fields.insert("region".to_string(), region);
+            }
+            if kind == "range"
+                && let Some(standard) = fields
+                    .get("standard")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            {
+                let region = standards
+                    .as_ref()
+                    .and_then(|sections| sections.get(&standard))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "a `[placement] range` rule of `{standard}` needs it in \
+                             `[memory] sections`"
+                        )
+                    })?;
+                if fields.insert("region".to_string(), region).is_some() {
+                    return Err(format!(
+                        "the `[placement] range` rule of `{standard}` has a region of its own"
+                    )
+                    .into());
+                }
             }
             match fields.remove("per-line") {
                 None => {}

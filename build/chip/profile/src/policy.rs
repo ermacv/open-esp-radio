@@ -29,9 +29,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::image_harts::{ImageHart, ImageStack, StackGuard, StackSize};
+use crate::image_sections::ImageSections;
 use oer_build_chip_facts::RegionName;
-use oer_build_chip_facts::RuntimeRegion;
 use oer_build_chip_facts::stacks::{self, Stack};
+use oer_build_chip_facts::{RuntimeRegion, StandardSection};
 use serde::Deserialize;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -92,6 +93,10 @@ pub struct StackPolicy {
     /// (`[package.metadata.open-radio] harts`).
     #[serde(skip)]
     pub image: BTreeMap<u32, ImageHart>,
+    /// What the image says of its sections; not in the policy file
+    /// (`[package.metadata.open-radio.sections]`).
+    #[serde(skip)]
+    pub sections: ImageSections,
     /// Whether the image's start paints its stacks; not in the policy file: an image that the
     /// HIL asks how deep they went does.
     #[serde(skip)]
@@ -738,6 +743,13 @@ impl StackPolicy {
         self.image_hart(hart).region.unwrap_or(chip)
     }
 
+    /// This policy with the image's word of where its sections lie.
+    #[must_use]
+    pub const fn with_image_sections(mut self, sections: ImageSections) -> Self {
+        self.sections = sections;
+        self
+    }
+
     /// This policy with the image's stacks painted by its start, or not.
     #[must_use]
     pub const fn with_image_paint(mut self, paint: StackPaint) -> Self {
@@ -831,6 +843,14 @@ impl StackPolicy {
             ));
             variables.push((USED_HARTS_ENV.to_owned(), self.used_harts().to_string()));
         }
+        for section in StandardSection::ALL {
+            if let Some(region) = self.sections.of(section) {
+                variables.push((
+                    stacks::section_environment(section),
+                    region.name().to_owned(),
+                ));
+            }
+        }
         for (&hart, stacks) in &self.core {
             for (stack, allocation) in [
                 // A used task stack takes the policy's analysis placeholder
@@ -916,6 +936,13 @@ impl StackPolicy {
             .iter()
             .map(|&hart| Ok((hart, self.guard_bytes(hart, Stack::Isr)?)))
             .collect::<Result<_>>()?;
+        // A section lies where the image or `[memory] sections` says.
+        let regions = memory.sections.with(|section| self.sections.of(section));
+        for rule in &mut placement.range {
+            if let Some(section) = rule.standard {
+                rule.region = regions.of(section).region();
+            }
+        }
         // A used stack is sized at link time: an interrupt stack's range
         // lies in SRAM, a task stack's in the region the image or
         // `[memory] stacks` names, with no size fixed; the region limits it.
@@ -1303,6 +1330,7 @@ mod tests {
             isr_stack_guard_bytes: [(0, 4096), (1, 1024)].into_iter().collect(),
             stack_guard_bytes: [(0, 1024), (1, 1024)].into_iter().collect(),
             image: BTreeMap::new(),
+            sections: ImageSections::default(),
             stack_paint: StackPaint::Plain,
         }
     }
@@ -1761,6 +1789,35 @@ mod launch_tests {
         }
         let region = |key: &str| environment.iter().any(|(name, _)| name == key);
         assert!(!region("OPEN_RADIO_STACK_HART1_REGION"));
+        // A section's word is its rule's region, and no other's.
+        let sections = ImageSections {
+            bss: Some(RuntimeRegion::Sram),
+            ..ImageSections::default()
+        };
+        let placed = policy.clone().with_image_sections(sections);
+        assert!(
+            placed
+                .runtime_environment()
+                .contains(&("OPEN_RADIO_SECTION_BSS_REGION".into(), "sram".into()))
+        );
+        let ranges = placed
+            .runtime_profile(&crate::Profile::tracked("esp32s31").unwrap())
+            .unwrap()
+            .facts
+            .placement
+            .unwrap()
+            .range;
+        let of = |section| {
+            ranges
+                .iter()
+                .find(|rule| rule.standard == Some(section))
+                .unwrap()
+                .region
+        };
+        assert_eq!(
+            [of(StandardSection::Data), of(StandardSection::Bss)],
+            [RegionName::Psram, RegionName::Sram]
+        );
         // Each hart's rule holds its stack to its own region.
         let profile = policy
             .runtime_profile(&crate::Profile::tracked("esp32s31").unwrap())

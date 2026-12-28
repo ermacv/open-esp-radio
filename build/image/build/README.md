@@ -320,6 +320,32 @@ the image runs the boot hart alone. An empty value takes the policy's and the ch
 interrupt stack has no `region`: it lies in the SRAM, below the hart's task stack, which the trap's
 entry tells it apart by. An unknown key or value fails the build.
 
+## Where the sections lie
+
+An image says for each of its four standard sections where it lies as the program runs; a section
+that it does not name lies where the chip says (`[memory] sections`):
+
+```toml
+[package.metadata.open-radio.sections]
+bss = "sram"
+data = { runs = "sram", from = "psram" }
+```
+
+| Word | What it says | Values | Absent |
+| --- | --- | --- | --- |
+| `runs`, or the value alone | where the section lies as the program runs | `"sram"`, `"psram"` | the chip's |
+| `from` | where its octets lie before the program's entry: the payload that the bootstrap copied | `"psram"` | `"psram"` |
+
+What the start does follows from it and is no word of the image: `.data` in the SRAM is copied by the
+program's entry, and `.bss` is cleared by it wherever it lies. The bootstrap clears the `.bss` that
+lies with the payload too; one in the SRAM it does not name, for it runs there itself. `bss` has no
+`from`. `"flash"` is known in both words and refused: no program runs from it yet. `text` and
+`rodata` are read, and the renderer refuses them in the SRAM until the entry copies them.
+
+The sections lie behind the DMA memory in the SRAM, in the order of the link's rows. What the strict
+code reaches needs no copy of its own there, and what does not fit fails the link by the region's
+overflow. The checks hold each section to the place that the image gave it.
+
 ## Boot chain
 
 An image's chip boots through three owners, which the pipeline reads apart

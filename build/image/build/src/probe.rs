@@ -127,6 +127,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         &root.join(&analysis.stack_policy),
     )?
     .for_image(&analysis.harts)?
+    .with_image_sections(analysis.sections)
     .with_image_paint(crate::harts::paint(&metadata, package)?);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
@@ -273,6 +274,7 @@ fn analysis(
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
         harts: crate::harts::of_metadata(metadata, package, profile)?,
+        sections: crate::sections::of_metadata(metadata, package)?,
         hot: crate::hot::of_metadata(metadata, package)?,
         installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
         stack_reviews: crate::stack_reviews::of_metadata(metadata, package)?,
