@@ -5,10 +5,9 @@
 //! a scenario's TCP peer). The network's DHCP server can be stopped and
 //! served again while the network stays applied ([`serve_dhcp`]).
 
-use crate::{
-    router::quote,
-    ssh::{Remote, Result},
-};
+use oer_lab_capture::quote;
+
+use crate::ssh::{Remote, Result};
 use std::{net::Ipv4Addr, time::Duration};
 
 pub const NAME: &str = "oer_station";

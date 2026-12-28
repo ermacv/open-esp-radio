@@ -20,7 +20,7 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, poll};
 
-use crate::ssh::Result;
+use crate::Result;
 
 /// What a wait for a message ended with.
 #[derive(Debug, Eq, PartialEq)]

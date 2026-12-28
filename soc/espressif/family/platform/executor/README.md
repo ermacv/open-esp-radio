@@ -51,18 +51,19 @@ the output.
 - `bind` takes the entry's token: the router gives the closed line's pend, which goes to the slot once, and its control (enable,
   disable, clear). The owner's handle, `LevelLine`, holds the place's owner
   side, the control and a pend, and stays in its owner's place: every
-  transition takes it by `&mut`, the order kept by two zero-sized proofs,
-  `Resting` (the bind's and a retirement's) and `Ended`.
-- `LevelLine::start` takes `Resting`, writes the start and enables and
-  pends the line.
+  transition takes it by `&mut`, the order kept by three zero-sized proofs,
+  `Resting` (the bind's and a retirement's), `Running` (a start's) and `Ended`.
+- `LevelLine::start` takes `Resting`, writes the start, enables and
+  pends the line, and gives `Running`.
 - The entry makes the future in place, at its first poll, from the start
   ([below](#a-start-in-its-place)), and polls it under
   its poll boundary (`level_entry`) with the level waker: the binding's one
   vtable, whose level kind takes an even word for a slot's address (a task's
   word is odd) and pends its line.
 - At the future's end the entry drops it in place and sends the output;
-  `LevelLine::ended` gives it with `Ended`. It belongs between a start and
-  its retirement: at rest nothing ends it. `LevelLine::retire` takes
+  `LevelLine::try_ended` takes `Running` and gives it with `Ended`, so nobody
+  waits for an end at rest or a second time. `LevelLine::arrived` waits for it and
+  takes nothing, so a wait let go loses nothing. `LevelLine::retire` takes
   `Ended`, disables the line, clears its pending byte, empties the place and
   gives `Resting`.
 - The task's timer (`LevelTimer`) writes nothing to the hardware: a wait

@@ -26,7 +26,7 @@ use crate::stream::{self, Ran, Row};
 use crate::{RECEIVER, SENDER};
 
 /// How long the router may take to listen: its commands go over SSH, a wait of ten seconds
-/// among them (`oer-lab-router`, `monitor`).
+/// among them (`oer-lab-capture`, `monitor`).
 const READY: Duration = Duration::from_secs(30);
 /// How long it may take to end: a second and a half more, two waits of ten seconds, and the
 /// commands that take its interface down.

@@ -26,9 +26,10 @@ use oer_lab_records::spans;
 use serde::{Deserialize, Serialize};
 
 use super::mac_text;
+use oer_lab_capture::quote;
+
 use crate::{
     mac::Mac,
-    router::quote,
     ssh::{Remote, Result},
 };
 

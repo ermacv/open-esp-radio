@@ -81,17 +81,19 @@ where
     }
 
     /// The end of a service whose stop is under way, and what it had sent down brought home.
+    ///
+    /// # Errors
+    ///
+    /// Its stop is under way still ([`RingServer::poll_ended`]).
     pub fn poll_ended(
         &mut self,
-        stops: &V::Stops,
+        stops: V::Stops,
         hart: &V::Hart,
         cx: &mut Context<'_>,
-    ) -> Poll<Ended<V::Resting, V::Ring>> {
-        let ended = self.server.poll_ended(stops, hart, cx);
-        if ended.is_ready() {
-            self.ends.bring_home();
-        }
-        ended
+    ) -> Result<Ended<V::Resting, V::Ring>, V::Stops> {
+        let ended = self.server.poll_ended(stops, hart, cx)?;
+        self.ends.bring_home();
+        Ok(ended)
     }
 
     /// [`Self::stop`] to its end, for a composition that has nothing else to do meanwhile.
@@ -102,7 +104,21 @@ where
     ) -> Ended<V::Resting, V::Ring> {
         match self.stop(serving, hart) {
             Ending::Ended(ended) => ended,
-            Ending::Waits(stops) => poll_fn(|cx| self.poll_ended(&stops, hart, cx)).await,
+            Ending::Waits(stops) => {
+                // Absent only inside a poll, which gives it away and puts it back.
+                let mut stops = Some(stops);
+                poll_fn(|cx| match stops.take() {
+                    Some(asked) => match self.poll_ended(asked, hart, cx) {
+                        Ok(ended) => Poll::Ready(ended),
+                        Err(still) => {
+                            stops = Some(still);
+                            Poll::Pending
+                        }
+                    },
+                    None => Poll::Pending,
+                })
+                .await
+            }
         }
     }
 }

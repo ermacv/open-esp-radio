@@ -15,6 +15,10 @@ sockets, pid files and leases lie in
 control socket is its `wpa-control/`
 (`oer_lab_fixture::linux_net::supplicant_dir`).
 
+While the LAB service holds the radio ([`oer-lab-laptop`](../laptop/README.md)),
+every operation that keeps state ends with exit 75: `cargo stand queue` names
+the lease.
+
 The helper is restricted to `wlan0`; the capabilities are not: they reach
 every interface and every port below 1024 of the host.
 

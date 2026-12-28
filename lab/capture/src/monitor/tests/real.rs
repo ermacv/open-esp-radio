@@ -603,7 +603,7 @@ fn a_failed_stderr_fails_the_capture(end: StderrEnd, failure: &str) {
 
 #[test]
 fn a_stderr_read_error_after_readiness_fails_a_cancelled_capture() {
-    a_failed_stderr_fails_the_capture(StderrEnd::ReadError, "cannot read router stderr");
+    a_failed_stderr_fails_the_capture(StderrEnd::ReadError, "cannot read its stderr");
 }
 
 #[test]

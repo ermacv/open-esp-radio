@@ -43,6 +43,10 @@
 
 use std::{fmt, time::Duration};
 
+use oer_lab_capture::{
+    channel::{Ghz2_4Channel, Tuned, describe},
+    quote,
+};
 use oer_lab_records::router::{
     ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterSecurity,
     RsnOverriding,
@@ -53,11 +57,7 @@ use oer_protocols_radio_regulatory::Country;
 use zeroize::Zeroizing;
 
 pub use crate::ssh::{Remote, Result};
-use crate::{
-    channel::{Ghz2_4Channel, StationChannel, Tuned},
-    mac::Mac,
-    ssh::token,
-};
+use crate::{channel::StationChannel, mac::Mac, ssh::token};
 
 /// The radio's `beacon_int`.
 pub const BEACON_INTERVAL: BeaconInterval = match BeaconInterval::new(TimeUnits::new(100)) {
@@ -101,13 +101,6 @@ fn section_name(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-/// `text` as one word of the remote shell.
-pub fn quote(text: &str) -> Result<String> {
-    shlex::try_quote(text)
-        .map(|word| word.into_owned())
-        .map_err(|error| error.to_string())
 }
 
 /// Step 3's checks of the regulatory domain.
@@ -792,7 +785,7 @@ impl Applied {
         format!(
             "the stand AP {} is on {}",
             self.bssid,
-            crate::channel::describe(self.channel)
+            describe(self.channel)
         )
     }
 }

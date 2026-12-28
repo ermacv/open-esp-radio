@@ -20,7 +20,7 @@ use crate::Failure;
 
 /// How long the runner waits for the end of what a case left running: a service that ends an
 /// operation answers with its result, and the longest of them, a capture's, is bounded by a
-/// second and a half and two waits of ten seconds (`oer-lab-router`, `monitor`).
+/// second and a half and two waits of ten seconds (`oer-lab-capture`, `monitor`).
 const SETTLE: Duration = Duration::from_secs(60);
 
 /// How often a wait looks at the run's cancellation.

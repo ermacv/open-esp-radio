@@ -21,11 +21,13 @@ use crate::claims::Claim;
 
 /// The resource name of the lab router.
 pub const ROUTER: &str = "router";
+/// The resource name of the Wi-Fi radio of the lab's laptop, the service's host.
+pub const LAPTOP: &str = "laptop";
 /// The resource name of the lab's phone.
 pub const PHONE: &str = "phone";
 
-/// The stateful resources that `stand` names: every board, and its router and its phone where it
-/// has them.
+/// The stateful resources that `stand` names: every board, and its router, its phone and its
+/// laptop's radio where it has them.
 pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
     stand
         .boards
@@ -33,6 +35,13 @@ pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
         .map(|board| Claim::board(&board.mac).resource)
         .chain(stand.router.as_ref().map(|_| ROUTER.to_owned()))
         .chain(stand.phone.as_ref().map(|_| PHONE.to_owned()))
+        .chain(
+            stand
+                .local_station
+                .as_ref()
+                .and_then(|station| station.interface.as_ref())
+                .map(|_| LAPTOP.to_owned()),
+        )
         .collect()
 }
 

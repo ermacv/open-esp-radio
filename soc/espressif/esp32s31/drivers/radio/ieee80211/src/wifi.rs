@@ -279,12 +279,16 @@ pub trait ReceiveSide {
         hart: &Self::Hart,
     ) -> Ending<Ended<Self::Resting, Self::Ring>, Self::Stops>;
     /// [`Receive::poll_ended`].
+    ///
+    /// # Errors
+    ///
+    /// The stop is under way still.
     fn poll_ended(
         &mut self,
-        stops: &Self::Stops,
+        stops: Self::Stops,
         hart: &Self::Hart,
         cx: &mut Context<'_>,
-    ) -> Poll<Ended<Self::Resting, Self::Ring>>;
+    ) -> Result<Ended<Self::Resting, Self::Ring>, Self::Stops>;
     /// [`Staging::stop`].
     fn at_reset(&mut self);
     /// [`Receive::needs_stop`].
@@ -384,10 +388,10 @@ impl<
 
     fn poll_ended(
         &mut self,
-        stops: &V::Stops,
+        stops: V::Stops,
         hart: &V::Hart,
         cx: &mut Context<'_>,
-    ) -> Poll<Ended<V::Resting, V::Ring>> {
+    ) -> Result<Ended<V::Resting, V::Ring>, V::Stops> {
         self.receive.poll_ended(stops, hart, cx)
     }
 

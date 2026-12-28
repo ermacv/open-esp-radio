@@ -7,7 +7,6 @@
 #![expect(clippy::string_slice, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
     reason = "the sites are the host line's debt"
 )]
 #![expect(
@@ -26,7 +25,6 @@ pub mod fixtures;
 pub mod channel;
 pub mod credentials;
 pub mod mac;
-pub mod monitor;
 pub mod router;
 pub mod ssh;
 pub mod station;

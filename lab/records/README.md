@@ -20,6 +20,7 @@ order) and its text (`Display`). Its methods answer from the value alone.
 | `maintenance` | A board, or the whole stand, out of service |
 | `status` | The stand's report for `cargo stand queue` |
 | `router` | The operations a client asks of the lab router |
+| `laptop` | The operations a client asks of the laptop's Wi-Fi radio |
 | `phone` | The operations a client asks of the lab's phone, and their results |
 | `station_link` | The router's view of one station's link and its AP queues (`queue::window`) |
 | `unknown` | The fields a newer build wrote, kept when an older one rewrites a stored record |

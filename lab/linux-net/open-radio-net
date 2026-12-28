@@ -35,6 +35,11 @@ use_state() {
     AP_CONFIG="$STATE_DIR/hostapd.conf"
     WPA_CTRL="$RUN_DIR/wpa-control"
     /bin/mkdir -p -m 0700 "$RUN_DIR"
+    # The LAB service holds the radio (`oer_lab_laptop::radio::MARK`): hands stay off it.
+    if test -d "$RUN_DIR/held-by-the-service"; then
+        echo "open-radio-net: the LAB service holds the laptop's radio: \`cargo stand queue\` names the lease" >&2
+        exit 75
+    fi
 }
 
 # Whether the checkout's build $1 is there; else name it and the command $2
@@ -406,6 +411,7 @@ case "$1" in
         exec "$CLIENT_TOOL" dhcp
         ;;
     monitor)
+        use_state
         # Compatibility mode: retain an associated/AP wlan0 and add a monitor
         # view on its existing channel.
         /usr/bin/iw dev mon0 del 2>/dev/null || true

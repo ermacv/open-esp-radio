@@ -12,10 +12,13 @@ description = "The LAB service: the one owner of the stand's leases and hardware
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-lab-arbiter = { path = "../arbiter" }
+oer-lab-capture = { path = "../capture" }
 oer-lab-client = { path = "../client" }
 oer-board-device = { path = "../../board/device" }
 oer-board-identity = { path = "../../board/identity" }
 oer-lab-board = { path = "../board" }
+oer-lab-fixture = { path = "../fixture" }
+oer-lab-laptop = { path = "../laptop" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
 oer-lab-phone = { path = "../phone" }
