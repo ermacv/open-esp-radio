@@ -24,7 +24,7 @@ use oer_lab_model::Stand;
 use crate::{
     Program, Result,
     console::{Console, of_port},
-    select::{Listed, Uses},
+    select::{Listed, Now, Uses},
     taken,
 };
 
@@ -59,7 +59,7 @@ pub(crate) fn boards() -> Result<Vec<Listed>> {
             chip,
             port: Some(port.port),
             // Who holds it says so as it is asked for.
-            free: true,
+            now: Now::Free,
         });
     }
     Ok(boards)
@@ -130,7 +130,7 @@ impl Direct {
                 .map_or(espflash, |profile| profile.facts.id);
             device::remember_chip(&oer_os_files::Host, &board.mac, &chip)?;
             if !uses.takes(Some(&chip)) {
-                return Err(format!("board {name}: {}", uses.refuses(&chip)).into());
+                return Err(uses.refuses(name, &chip).into());
             }
             direct.chip = Some(chip);
         }

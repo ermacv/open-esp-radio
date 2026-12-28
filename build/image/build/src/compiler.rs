@@ -252,7 +252,7 @@ pub(crate) fn build_host_tool(
     let mut command = oer_build_repository_toolchain::command(parent, Tool::Cargo)?;
     command
         .current_dir(root)
-        .args(["build", "--quiet", "--profile", HOST_PROFILE])
+        .args(["build", "--profile", HOST_PROFILE])
         .args(["-p", package, "--bin", binary])
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))

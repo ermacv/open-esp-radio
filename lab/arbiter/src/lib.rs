@@ -34,6 +34,7 @@ pub mod scheduler;
 pub mod state;
 mod status;
 mod store;
+pub mod waits;
 
 pub use balance::HARD_LIMIT;
 pub use estimate::{DEFAULT_ESTIMATE, EstimateSource, estimate};

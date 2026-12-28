@@ -152,6 +152,7 @@ pub fn run(
     choice: &image::Choice,
 ) -> Result<ExitCode> {
     let board = way.board(named, CHANGES)?;
+    eprintln!("fw: building {image} for board {}", board.name());
     // Before the board is held: a broken check ends the command here.
     let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
     let told = told(broken, image, Some(&report));
@@ -173,12 +174,12 @@ pub fn run(
         functions: &tables.functions,
     };
     let mut reader = Monitor::new(None);
-    let mut console = follow(&held_board, Start::Resets)?;
     eprintln!(
-        "fw: {} reset into {image}; reading its console for {}s",
+        "fw: starting {image} on {} and reading its console, for {}s at most",
         board.name(),
         timeout.as_secs()
     );
+    let mut console = follow(&held_board, Start::Resets)?;
     let deadline = Deadline::after(Instant::now(), timeout);
     let mut flaws = 0_usize;
     let mut verdict = None;
@@ -323,13 +324,13 @@ fn hil_run(
         )?)
     };
     let deadline = Deadline::after(Instant::now(), timeout);
-    let mut link = open(Start::Resets)?;
     eprintln!(
-        "fw: {} reset into {image}, which speaks over the host link: waiting {}s for its Hello; \
+        "fw: starting {image} on {}, which speaks over the host link: waiting {}s for its Hello; \
          its verdict is its scenario's (`cargo hil run`)",
         board.name(),
         timeout.as_secs()
     );
+    let mut link = open(Start::Resets)?;
     // A start may begin with the reset of the whole chip that the program before it asked for,
     // whatever image that was: the line closes, and the board is back on USB soon after.
     let mut openings = 0..REOPENS.openings;
@@ -404,8 +405,8 @@ pub fn monitor(way: &Way, root: &Path, named: Option<&str>, watched: &Watched) -
     };
 
     let held_board = way.hold(&board)?;
-    let mut console = follow(&held_board, start)?;
     eprintln!("fw: console of {}", board.name());
+    let mut console = follow(&held_board, start)?;
     let bounded = watched.within.is_some() || watched.until.is_some();
     let mut kept = match bounded {
         true => Some(Kept::new(root, "monitor")?),

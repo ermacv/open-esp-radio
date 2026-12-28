@@ -352,7 +352,8 @@ pub enum Reply {
     Begun {
         message: String,
     },
-    /// The lease request waits as ticket `ticket`.
+    /// The lease request waits as ticket `ticket`: for whom, and for which command. Said again when that is
+    /// another; never said of a request that is granted at once.
     Waiting {
         ticket: u64,
         message: String,
