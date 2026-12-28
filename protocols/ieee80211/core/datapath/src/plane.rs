@@ -706,8 +706,9 @@ impl<X> Linked<X> {
             // The front is flush against the end of its array, and ends with the
             // octets it was lent.
             let lent = front.len().saturating_sub(octets.len());
-            let _count =
-                oer_portable_values_bounded::copy(octets, front.get(lent..).unwrap_or_default());
+            if let Some(front) = front.get(lent..) {
+                oer_portable_values_bounded::copy(octets, front);
+            }
             let mpdu = octets.len().saturating_add(payload.get());
             let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
             Ok(Laying {

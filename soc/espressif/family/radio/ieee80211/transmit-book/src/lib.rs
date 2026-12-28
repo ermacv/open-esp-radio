@@ -413,7 +413,7 @@ impl<const N: usize> Line<N> {
     };
 
     /// Whether it has neither a frame nor a buffer lent.
-    const fn is_empty(&self) -> bool {
+    const fn is_empty(self) -> bool {
         self.list.length == 0 && self.lent == 0
     }
 

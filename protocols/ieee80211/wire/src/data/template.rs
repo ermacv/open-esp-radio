@@ -417,6 +417,30 @@ mod tests {
         (PeerQos::Qos, LinkProtection::Ccmp),
     ];
 
+    /// The CCMP header lies between the MAC header and LLC/SNAP, and an open link's MPDU has none.
+    #[test]
+    fn the_ccmp_header_lies_behind_the_mac_header() {
+        let ccmp = [1, 2, 3, 4, 5, 6, 7, 8];
+        let fields = DataHeaderFields {
+            msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::IPV4),
+            sequence_number: SequenceNumber::ZERO,
+            priority: WmmUserPriority::UP0,
+        };
+        for (peer_qos, protection) in MODES {
+            let ends = DataLinkEnds::to_access_point(source(), bssid(), peer_qos);
+            let template = ends.under(protection);
+            let [mut with, mut without] = [[0xee; DataHeaderTemplate::MAX_PREFIX_LEN]; 2];
+            template.write_before(fields, ccmp, &mut with);
+            template.write_before(fields, [0; 8], &mut without);
+            let at = with.len() - LLC_SNAP_HEADER_LEN - ccmp.len();
+            if protection == LinkProtection::Ccmp {
+                assert_eq!(with[at..at + ccmp.len()], ccmp);
+                with[at..at + ccmp.len()].fill(0);
+            }
+            assert_eq!(with, without);
+        }
+    }
+
     /// An MPDU put under another key differs in its CCMP header alone.
     #[test]
     fn a_renumbered_mpdu_differs_in_its_ccmp_header_alone() {

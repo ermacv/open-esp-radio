@@ -49,8 +49,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Publish, Published, QueueNow,
     ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, SentOf,
     Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
-    TsfRunning, TsfStopped, TxContender, TxPort, TxQueuePlace, TxTypes, ValueCommand, Waiting,
-    data::Sealed,
+    TsfRunning, TsfStopped, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, ValueCommand,
+    Waiting, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
@@ -88,7 +88,7 @@ use crate::{
 /// [`CONTENDER_QUEUES`](crate::transmit::CONTENDER_QUEUES)'.
 pub struct TxSide<
     'p,
-    Q,
+    Q: TxQueue,
     R,
     B: Brand<Window = DmaWindow>,
     const PLACE: usize,
@@ -987,7 +987,7 @@ impl<
     'id,
     C: PortTypes,
     W,
-    Q,
+    Q: TxQueue,
     R,
     B: Brand<Window = DmaWindow>,
     const PLACE: usize,
