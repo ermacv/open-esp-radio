@@ -2763,6 +2763,52 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
     data.rest(&mut rights);
 }
 
+/// **What lands without a free place is not forgotten**: the receive fact is quiet as it lands,
+/// however often it is asked, and stands as a round that took nothing gave the places back.
+pub fn a_unit_that_found_no_free_place_is_told_behind_the_round<
+    'id,
+    H,
+    const G: usize,
+    const A: usize,
+>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let mut taken = Vec::new();
+    while taken.len() < staging {
+        harness.land(&data_mpdu(20));
+        let mut round = Round::open(harness.port(), NOW);
+        taken.push(round.staged().expect("a place is free"));
+        let _ = round.close();
+    }
+    harness.land(&data_mpdu(20));
+    for _ in 0..2 {
+        assert_eq!(receive_fact(harness), Signal::Quiet, "no place is free");
+    }
+    let mut round = Round::open(harness.port(), NOW);
+    for unit in taken {
+        round.release(unit);
+    }
+    assert_eq!(
+        round.close(),
+        Rest::Round,
+        "a unit waits, and the places are free"
+    );
+    assert_eq!(receive_fact(harness), Signal::Raised, "it waits still");
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = round.staged().expect("the unit that waited");
+    round.release(unit);
+    let _ = round.close();
+    assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
 /// **8. A round's port calls are bounded**: with a full ring, a round
 /// hands as many units as one service staged, and services the ring once.
 pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(

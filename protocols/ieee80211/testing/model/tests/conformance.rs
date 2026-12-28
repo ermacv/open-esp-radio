@@ -543,6 +543,18 @@ fn the_receive_fact_stands_while_a_round_has_work() {
 }
 
 #[test]
+fn a_unit_that_found_no_free_place_is_told_behind_the_round() {
+    installed(|mut model, rights| {
+        suite::a_unit_that_found_no_free_place_is_told_behind_the_round(&mut model, rights);
+    });
+    // A service of the ring that stages one unit: a place is free after each round but the last.
+    installed(|mut model, rights| {
+        model.port.set_frontier(1);
+        suite::a_unit_that_found_no_free_place_is_told_behind_the_round(&mut model, rights);
+    });
+}
+
+#[test]
 fn the_transmit_fact_stands_until_the_settlement() {
     installed(|mut model, rights| {
         suite::the_transmit_fact_stands_until_the_settlement(&mut model, rights);

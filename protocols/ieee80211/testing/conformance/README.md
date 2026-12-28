@@ -39,6 +39,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_start_a_move_and_a_stop_ask_before_they_go_on` | Each answers "not yet" while the hardware holds it and asks nobody meanwhile; as the hardware ends, the task that polled is asked to run and the next poll goes on |
 | `a_deadline_ends_as_it_comes` | Polled at the instant it names, the port says a fact, or names a later one, or none; a poll before it moves it no nearer |
 | `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone, also behind every other anomaly, and a round is given nothing and asks for no other |
+| `a_unit_that_found_no_free_place_is_told_behind_the_round` | A unit that lands while no place is free is told once a round gave places back, also where it took nothing |
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close and its place takes another; a lent one comes home when the network drops it, and then every place is free |
