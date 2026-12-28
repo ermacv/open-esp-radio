@@ -410,6 +410,40 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
         relay_at(cx, rate, name, Beside::Nothing)?;
     }
+    for at in 0..15 {
+        channel_is_clear(cx, &format!("quiet-{at}"))?;
+    }
+    let _set = cx.device("c")?.call(
+        SetRate {
+            rate: Rate::Ofdm24M,
+        },
+        STEP,
+    )?;
+    for (micros, frames) in [
+        (4_000, 300),
+        (2_000, 600),
+        (1_000, 1_200),
+        (500, 2_400),
+        (0, 6_000),
+    ] {
+        let pace = if micros == 0 {
+            Pace::AtOnce
+        } else {
+            Pace::Every { micros }
+        };
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames,
+            pace,
+            category: Category::BestEffort,
+        };
+        let posted = cx.device("c")?.post(send)?;
+        std::thread::sleep(Duration::from_millis(50));
+        channel_is_clear(cx, &format!("load-{micros}"))?;
+        let sent = cx.device("c")?.wait(posted, STEP)?;
+        keep(cx, "c", &format!("load-{micros}/sent"), &sent);
+    }
     // Each side has as many buffers as it had, whichever they are.
     all_stop(cx)
 }
