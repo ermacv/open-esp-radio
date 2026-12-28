@@ -16,13 +16,14 @@
 //! the data engine with the installation's machine over the model ([`engine`]), a pass at a time. A radio has a
 //! station ([`stand`]), an access point ([`own`]) or both ([`mod@both`]). What it hears is the test's network
 //! ([`network`]), or another radio over one air ([`ether`]); what stands behind its engine is the caller's
-//! ([`engine::Behind`]).
+//! ([`engine::Behind`]). The curve engine of a radio with an access point is another task's ([`curve`]).
 
 extern crate std;
 
 #[macro_use]
 mod passes;
 pub mod both;
+pub mod curve;
 pub mod engine;
 pub mod ether;
 pub mod network;
