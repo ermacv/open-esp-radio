@@ -286,13 +286,6 @@ impl Owner {
                 group,
                 lent,
                 copied,
-                beacons: {
-                    let mut all = took.beacons;
-                    for (to, of) in all.late_by.iter_mut().zip(seen.into_iter().take(7)) {
-                        *to = u16::try_from(of & 0xffff).unwrap_or(0);
-                    }
-                    all
-                },
                 ..*took
             }),
             other => Taken::Refused(other.refusal()),

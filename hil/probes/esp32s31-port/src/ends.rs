@@ -191,6 +191,18 @@ pub(crate) fn radio_busy() -> u32 {
     use core::sync::atomic::Ordering::SeqCst;
     BUSY[0].load(SeqCst).wrapping_add(BUSY[1].load(SeqCst))
 }
+/// A measure: of each kind of pass the cycles and the count: ends, units, both, answers alone, else; then
+/// what is beside the engine, and the polls.
+pub(crate) static KINDS: [[core::sync::atomic::AtomicU32; 2]; 7] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 7];
+pub(crate) fn clock() -> u32 {
+    oer_portable_machine_riscv::cycle32().count()
+}
+pub(crate) fn kind(at: usize, since: u32) {
+    use core::sync::atomic::Ordering::SeqCst;
+    KINDS[at][0].fetch_add(clock().wrapping_sub(since), SeqCst);
+    KINDS[at][1].fetch_add(1, SeqCst);
+}
 /// Lent until written, written until taken, taken until settled, settled until lent.
 pub(crate) static SPANS: [Span; 4] = [const { Span::new() }; 4];
 

@@ -573,6 +573,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 }
                 let came = came.as_mut().poll(cx).map(Some);
                 crate::ends::busy(0, began);
+                crate::ends::kind(6, began);
                 came
             })
             .await
@@ -598,8 +599,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
         let mut turn = self.ends.turn(self.port, timer.now());
         turn.network.seen[3] = turn.network.seen[3].wrapping_add(1);
+        let at = match (came.port.tx.is_raised(), came.port.rx.is_raised()) {
+            (true, false) => 0,
+            (false, true) => 1,
+            (true, true) => 2,
+            (false, false) if came.network.sends.is_raised() => 3,
+            (false, false) => 4,
+        };
+        let began = crate::ends::clock();
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        crate::ends::kind(at, began);
+        let began = crate::ends::clock();
         self.lines.pass(ends());
+        crate::ends::kind(5, began);
     }
 
     /// The engine with what a section of the host's is lent.
@@ -1051,6 +1063,20 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             u64::from(of[2] / 320) << 32 | u64::from(of[3] / 320),
             u64::from(of[4] / 320) << 32 | u64::from(of[5]),
         ));
+        let mut beacons = beacons;
+        for (to, of) in beacons
+            .late_by
+            .iter_mut()
+            .zip(crate::ends::KINDS.iter().flatten().take(12).enumerate())
+        {
+            let (at, of) = of;
+            let of = of.swap(0, core::sync::atomic::Ordering::SeqCst);
+            // Hundredths of a millisecond would not fit: tenths.
+            let of = if at % 2 == 0 { of / 32_000 } else { of };
+            *to = u16::try_from(of).unwrap_or(u16::MAX);
+        }
+        beacons.late_sum =
+            crate::ends::KINDS[6][0].swap(0, core::sync::atomic::Ordering::SeqCst) / 320;
         Received {
             probe_responses,
             beacons,
