@@ -50,7 +50,6 @@ fn the_longest_answer_fits_one_frame() {
             gate_closed: u32::MAX,
             rts_unnamed: u32::MAX,
         },
-        seen: [u32::MAX; 14],
         needs_stop: true,
     };
     let mut frame = [0; oer_protocols_host_link_wire::MAX_PAYLOAD];

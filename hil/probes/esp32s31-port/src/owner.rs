@@ -286,9 +286,11 @@ impl Owner {
                 group,
                 lent,
                 copied,
-                seen: {
-                    let mut all = took.seen;
-                    all[..8].copy_from_slice(&seen);
+                beacons: {
+                    let mut all = took.beacons;
+                    for (to, of) in all.late_by.iter_mut().zip(seen.into_iter().take(7)) {
+                        *to = u16::try_from(of & 0xffff).unwrap_or(0);
+                    }
                     all
                 },
                 ..*took

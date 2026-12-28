@@ -1010,10 +1010,23 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             EngineGate::Shut(_) => 3 << 24,
         };
         let net = core::mem::take(&mut self.ends.net.seen);
-        let mut seen = [0; 14];
-        seen[8..12].copy_from_slice(&net);
-        seen[12] = queue.unwrap_or(u32::MAX) | gate;
-        seen[13] = ends();
+        let mut beacons = beacons;
+        let low = |of: u32| u16::try_from(of & 0xffff).unwrap_or(0);
+        beacons.late_by = [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            low(net[0]),
+            low(net[1]),
+            low(net[2]),
+            low(net[3]),
+            low(ends()),
+        ];
+        beacons.late_sum = queue.unwrap_or(u32::MAX) | gate;
         Received {
             probe_responses,
             beacons,
@@ -1021,7 +1034,6 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             needs_stop: self.ends.net.needs_stop,
-            seen,
             ..Received::default()
         }
     }

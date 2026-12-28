@@ -748,8 +748,6 @@ pub struct Received {
     /// The chains that the port took back in the run, whenever it was asked last.
     pub taken_back: TakenBack,
     /// Whether the port asks for its stop.
-    /// Counts of a measure.
-    pub seen: [u32; 14],
     pub needs_stop: bool,
 }
 
