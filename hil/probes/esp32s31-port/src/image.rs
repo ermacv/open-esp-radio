@@ -145,7 +145,14 @@ impl MacEvents for Counted<'_> {
                 of.fetch_add(1, Ordering::Relaxed);
             }
         }
+        if entry == 1 {
+            oer_portable_machine_riscv::steps::event(14, 0);
+        }
+        if seen.contains(MacInterruptSeen::TxTimeout) {
+            oer_portable_machine_riscv::steps::event(12, 0);
+        }
         if ends.into_iter().any(|end| seen.contains(end)) {
+            oer_portable_machine_riscv::steps::event(13, 0);
             // ORDERING: as at `ends`.
             ENDS.fetch_add(1, Ordering::Relaxed);
         }

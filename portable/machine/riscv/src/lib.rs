@@ -318,22 +318,27 @@ pub mod steps {
     #[unsafe(link_section = ".critical.bss.steps_of_ring")]
     pub static STEPS_OF_RING: [[AtomicU32; 2]; 16] =
         [const { [const { AtomicU32::new(0) }; 2] }; 16];
-    /// The last events of the relay's queue: the time in us, shifted by four, and what: 0 and 1 a
-    /// frame of that way came, 2 and 3 one was written, 4 and 5 one was dropped, 8 + n as deep.
-    static LAST: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    /// The last events of a relay: the time in us, shifted by four, and what it was: 0, 1 a frame of
+    /// that way came to the network; 2, 3 the network wrote one; 4 it dropped one; 5 the engine
+    /// published a chain; 8, 9 a turn ended with no chain out and nothing, something to publish;
+    /// 10, 11 a chain was settled as acknowledged, as not; 12, 13 the MAC said of a timeout, of
+    /// another end; 14 of a received frame; 15 the network was given a buffer.
+    const EVENTS: usize = 128;
+    static LAST: [AtomicU32; EVENTS] = [const { AtomicU32::new(0) }; EVENTS];
     static AT: AtomicU32 = AtomicU32::new(0);
     static DEEP: AtomicU32 = AtomicU32::new(0);
     /// What `LAST` held as the queue was deepest.
-    pub static KEPT: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    pub static KEPT: [AtomicU32; EVENTS] = [const { AtomicU32::new(0) }; EVENTS];
+    #[inline(never)]
     pub fn event(what: u32, deep: usize) {
-        let at = AT.fetch_add(1, Relaxed) as usize % 32;
+        let at = AT.fetch_add(1, Relaxed) as usize % EVENTS;
         if let Some(of) = LAST.get(at) {
             of.store((crate::cycle32().count() / 320) << 4 | what, Relaxed);
         }
-        if deep >= 3 && deep as u32 > DEEP.load(Relaxed) {
+        if deep >= 4 && deep as u32 > DEEP.load(Relaxed) {
             DEEP.store(deep as u32, Relaxed);
             for (n, kept) in KEPT.iter().enumerate() {
-                if let Some(of) = LAST.get((at + 1 + n) % 32) {
+                if let Some(of) = LAST.get((at + 1 + n) % EVENTS) {
                     kept.store(of.load(Relaxed), Relaxed);
                 }
             }

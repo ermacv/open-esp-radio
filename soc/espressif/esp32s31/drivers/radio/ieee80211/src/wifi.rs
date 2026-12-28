@@ -1116,7 +1116,12 @@ where
         queue: Q,
         publication: &mut impl Publish<'c, R, C::Caps>,
     ) -> Published<R> {
-        self.transmit(|port| port.publish(queue, publication))
+        let published = self.transmit(|port| port.publish(queue, publication));
+        #[cfg(target_arch = "riscv32")]
+        if matches!(published, Published::Sent) {
+            oer_portable_machine_riscv::steps::event(5, 0);
+        }
+        published
     }
 
     fn settle<E: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> E) -> Option<E> {

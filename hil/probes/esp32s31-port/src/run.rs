@@ -607,6 +607,26 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             oer_portable_machine_riscv::cycle32().count(),
         );
         self.owed = part(22, || data::turn(self.engine, self.owed, came, &mut turn));
+        {
+            use oer_protocols_ieee80211_contracts_lower_mac::{
+                HardwareIs, TxContender, TxPort as _,
+            };
+            static FREE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+            let category = oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort;
+            let now = match self.port.air(TxContender::Category(category)) {
+                HardwareIs::Free
+                    if self.port.held().data
+                        != oer_protocols_ieee80211_core_datapath::queues::QueueSet::EMPTY =>
+                {
+                    9
+                }
+                HardwareIs::Free => 8,
+                _ => 0,
+            };
+            if FREE.swap(now, Relaxed) != now && now != 0 {
+                oer_portable_machine_riscv::steps::event(now, 0);
+            }
+        }
         if let Some([ran, idle]) = WAKES.get(woke) {
             ran.fetch_add(1, Relaxed);
             if DID.load(Relaxed) == before {
@@ -1056,7 +1076,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.refusals = now;
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
-        let steps = oer_protocols_ieee80211_core_datapath::engine::STEPS
+        let mut steps = oer_protocols_ieee80211_core_datapath::engine::STEPS
             .each_ref()
             .map(|[cycles, instructions, ran]| {
                 let take = |of: &core::sync::atomic::AtomicU32| {
@@ -1064,31 +1084,33 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 };
                 [take(cycles) / 1_000, take(instructions) / 1_000, take(ran)]
             });
+        let why = {
+            use core::sync::atomic::Ordering::Relaxed;
+            let mut why = oer_protocols_ieee80211_core_datapath::engine::WHY
+                .each_ref()
+                .map(|of| of.swap(0, Relaxed));
+            let serves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SERVES
+                .iter()
+                .flatten();
+            let _ = serves;
+            let of_ring = oer_portable_machine_riscv::steps::STEPS_OF_RING
+                .iter()
+                .flatten();
+            for (place, of) in why.iter_mut().zip(of_ring) {
+                *place = of.swap(0, Relaxed);
+            }
+            let kept = &oer_portable_machine_riscv::steps::KEPT;
+            if kept.iter().any(|of| of.load(Relaxed) != 0) {
+                let places = steps.iter_mut().flatten().chain(&mut why);
+                for (place, of) in places.zip(kept) {
+                    *place = of.load(Relaxed);
+                }
+            }
+            why
+        };
         Received {
             steps,
-            why: {
-                use core::sync::atomic::Ordering::Relaxed;
-                let mut why = oer_protocols_ieee80211_core_datapath::engine::WHY
-                    .each_ref()
-                    .map(|of| of.swap(0, Relaxed));
-                let serves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SERVES
-                    .iter()
-                    .flatten();
-                let _ = serves;
-                let steps = oer_portable_machine_riscv::steps::STEPS_OF_RING
-                    .iter()
-                    .flatten();
-                for (place, of) in why.iter_mut().zip(steps) {
-                    *place = of.swap(0, Relaxed);
-                }
-                let kept = &oer_portable_machine_riscv::steps::KEPT;
-                if kept.iter().any(|of| of.load(Relaxed) != 0) {
-                    for (place, of) in why.iter_mut().zip(kept) {
-                        *place = of.load(Relaxed);
-                    }
-                }
-                why
-            },
+            why,
             wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
                 .each_ref()
                 .map(|of| {

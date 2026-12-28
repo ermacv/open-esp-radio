@@ -228,6 +228,7 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
+        oer_portable_machine_riscv::steps::event(15, 0);
         self.bridge.grant(grant);
     }
 
@@ -323,8 +324,17 @@ impl Steady {
             &mut settled.otherwise
         };
         *way = way.saturating_add(1);
+        let acknowledged = settled.acknowledged;
         let end = of(&mut settled);
         *end = end.saturating_add(1);
+        oer_portable_machine_riscv::steps::event(
+            if settled.acknowledged != acknowledged {
+                10
+            } else {
+                11
+            },
+            0,
+        );
         self.settled.set(settled);
     }
 }
