@@ -269,6 +269,59 @@ fn the_stand_s_report_names_every_part() {
 }
 
 #[test]
+fn a_phone_operation_and_its_results_keep_their_forms() {
+    use oer_lab_records::phone::{
+        PhoneEchoes, PhoneJoined, PhoneLink, PhoneOperation, PhoneSecurity, PhoneWifi,
+    };
+    let address = Ipv4Addr::new(10, 0, 0, 1);
+    form(&PhoneOperation::State, r#"{"phone":"state"}"#);
+    let join = PhoneOperation::Join {
+        ssid: "s".to_owned(),
+        passphrase: Some("a-secret".to_owned()),
+    };
+    form(
+        &join,
+        r#"{"phone":"join","ssid":"s","passphrase":"a-secret"}"#,
+    );
+    assert!(!format!("{join:?}").contains("a-secret"));
+    form(
+        &PhoneOperation::Ping {
+            address,
+            count: EchoCount::Ten,
+        },
+        r#"{"phone":"ping","address":"10.0.0.1","count":10}"#,
+    );
+    form(
+        &PhoneOperation::Forget {
+            ssid: "s".to_owned(),
+        },
+        r#"{"phone":"forget","ssid":"s"}"#,
+    );
+    let link = PhoneLink {
+        ssid: "s".to_owned(),
+        address: Some(address),
+        security: PhoneSecurity::Wpa3,
+        frequency_mhz: 2472,
+    };
+    form(&PhoneWifi::Another, r#"{"wifi":"another"}"#);
+    form(
+        &PhoneWifi::Ours(link.clone()),
+        r#"{"wifi":"ours","ssid":"s","address":"10.0.0.1","security":"wpa3","frequency_mhz":2472}"#,
+    );
+    form(
+        &PhoneJoined { link, took_ms: 7 },
+        r#"{"link":{"ssid":"s","address":"10.0.0.1","security":"wpa3","frequency_mhz":2472},"took_ms":7}"#,
+    );
+    form(
+        &PhoneEchoes {
+            sent: 10,
+            answered_us: vec![3_250],
+        },
+        r#"{"sent":10,"answered_us":[3250]}"#,
+    );
+}
+
+#[test]
 fn a_router_operation_is_tagged_by_its_name() {
     let mac = || "02:00:00:00:00:01".to_owned();
     let address = Ipv4Addr::new(10, 0, 0, 1);

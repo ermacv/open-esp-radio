@@ -28,6 +28,7 @@ use std::io::{self, Read, Write};
 
 use oer_lab_records::claims::Claim;
 use oer_lab_records::journal::{BoardEventKind, ImageIdentity};
+use oer_lab_records::phone::PhoneOperation;
 use oer_lab_records::readiness::Readiness;
 use oer_lab_records::router::RouterOperation;
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds, the manifest of a flashed bundle among it: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -294,6 +295,8 @@ pub enum Operation {
     ProvePowerLoss { board: String },
     /// An operation on the lab router; the lease must hold the router.
     Router { request: RouterOperation },
+    /// An operation on the lab's phone; the lease must hold the phone.
+    Phone { request: PhoneOperation },
     /// Probe the equipment the stand reaches over SSH (the lab router, the
     /// air observer). The lease must hold the router. Result: the
     /// `oer_lab_router::fixtures::Fixture` list.
