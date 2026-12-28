@@ -68,8 +68,7 @@ pub struct Section {
     pub at_boot: AtBoot,
 }
 
-/// A region of memory as an image's script sees it: a `[memory]` region,
-/// or the one `[memory] stacks` names.
+/// A region of memory as an image's script sees it: a `[memory]` region.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LinkRegion {
@@ -80,6 +79,18 @@ pub enum LinkRegion {
     /// The words the mask ROM keeps for the bootstrap (`[rom] stood`): a chip whose ROM
     /// keeps none has neither the region nor the outputs in it.
     RomStood,
+    /// The one of a standard section, which the image or the chip says: what the
+    /// row has until [`Layout::placed`] puts the region in its place.
+    Standard(crate::StandardSection),
+}
+
+impl From<crate::RuntimeRegion> for LinkRegion {
+    fn from(region: crate::RuntimeRegion) -> Self {
+        match region {
+            crate::RuntimeRegion::Sram => Self::Sram,
+            crate::RuntimeRegion::Psram => Self::Psram,
+        }
+    }
 }
 
 /// An owner's alignment of an address, by the fact that states it.
@@ -429,6 +440,18 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// These rows with each standard section in its region of `regions`, the image's
+    /// word or the chip's.
+    #[must_use]
+    pub fn placed(mut self, regions: &crate::StandardSections) -> Self {
+        for output in &mut self.link.outputs {
+            if let LinkRegion::Standard(section) = output.region {
+                output.region = regions.of(section).into();
+            }
+        }
+        self
+    }
+
     /// Every symbol `section` defines: its bounds, its load bounds and the
     /// marks among its outputs' inputs.
     pub fn symbols<'a>(&'a self, section: &'a Section) -> impl Iterator<Item = &'a str> {
@@ -464,6 +487,16 @@ impl Layout {
             let name = format!("{:?} output `{}`", output.image, output.name);
             if !names.insert((output.image, output.name.as_str())) {
                 return Err(format!("{name}: a second output of that name").into());
+            }
+            if let LinkRegion::Standard(section) = output.region
+                && (output.image != SectionImage::Runtime
+                    || output.name.strip_prefix('.') != Some(section.name()))
+            {
+                return Err(format!(
+                    "{name}: it is no `{}` of the runtime, whose region it takes",
+                    section.name()
+                )
+                .into());
             }
             if self.link.requirement(&output.requires).is_none() {
                 return Err(

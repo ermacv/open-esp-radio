@@ -186,7 +186,7 @@ pub fn configure(
     for (key, _) in env::vars_os() {
         if key
             .to_str()
-            .is_some_and(oer_build_chip_facts::stacks::is_stack_environment)
+            .is_some_and(oer_build_chip_facts::stacks::is_layout_environment)
         {
             command.env_remove(key);
         }

@@ -45,6 +45,7 @@ mod large_values;
 mod manifest;
 pub mod panic_budget;
 pub mod probe;
+mod sections;
 pub mod sizes;
 mod stack_reviews;
 pub mod staged;
@@ -156,6 +157,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let (harts, paint) = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let sections = sections::declared(parent, &spec.root, &spec.application.package)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
@@ -180,6 +182,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
             instrumentation: &instrumentation,
             harts: &harts,
             paint,
+            sections,
             installed: &installed,
             cached_polls: &cached_polls,
             reviews: &reviews,

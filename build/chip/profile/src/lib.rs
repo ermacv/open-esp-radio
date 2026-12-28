@@ -35,6 +35,7 @@ pub fn platform_dir(id: &str) -> PathBuf {
 }
 
 pub mod image_harts;
+pub mod image_sections;
 pub mod policy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

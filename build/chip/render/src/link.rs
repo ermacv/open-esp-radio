@@ -14,9 +14,11 @@ extern crate std;
 use crate::StagedLayout;
 use crate::parts::{Datum, HartStacks, Source};
 use alloc::{format, string::String, vec::Vec};
-use oer_build_chip_facts::RuntimeRegion;
 use oer_build_chip_facts::Vectors;
-use oer_build_chip_facts::stacks::{Stack, region_environment, size_environment};
+use oer_build_chip_facts::stacks::{
+    Stack, region_environment, section_environment, size_environment,
+};
+use oer_build_chip_facts::{RuntimeRegion, StandardSection};
 use std::{
     boxed::Box,
     error::Error,
@@ -110,7 +112,11 @@ fn link(
     directory: &Path,
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Link> {
-    let (scripts, files) = crate::script::tracked_with(id, |hart| stack_region(variable, hart))?;
+    let (scripts, files) = crate::script::tracked_with(
+        id,
+        |hart| stack_region(variable, hart),
+        |section| region_of(variable, &section_environment(section)),
+    )?;
     let entry = if script == RUNTIME_SCRIPT {
         scripts.runtime
     } else {
@@ -144,8 +150,15 @@ fn stack_region(
     variable: &dyn Fn(&str) -> Option<String>,
     hart: u32,
 ) -> crate::Result<Option<RuntimeRegion>> {
-    let key = region_environment(hart);
-    variable(&key)
+    region_of(variable, &region_environment(hart))
+}
+
+/// The region that the variable `key` names.
+fn region_of(
+    variable: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+) -> crate::Result<Option<RuntimeRegion>> {
+    variable(key)
         .map(|name| {
             RuntimeRegion::named(&name)
                 .ok_or_else(|| format!("{key} is `sram` or `psram`, not {name:?}").into())
@@ -197,6 +210,8 @@ fn runtime_link(
         }
         out.variables.push(region_environment(hart));
     }
+    out.variables
+        .extend(StandardSection::ALL.map(section_environment));
     out.variables.push(LAYOUT_SEED_ENV.into());
     out.arguments.extend(seed_arguments(variable)?);
     Ok(out)
