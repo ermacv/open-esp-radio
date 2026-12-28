@@ -1,6 +1,8 @@
 //! One block of a hash: by the SHA accelerator, and by the crates on the hart.
 
-use oer_hil_services_ecc_facts::{Compress, Compressed, Hash, HashEnd, HashKind, Hashed, Least};
+use oer_hil_services_ecc_facts::{
+    Compress, Compressed, Hash, HashEnd, HashKind, Hashed, Least, Step, Stepped,
+};
 use oer_portable_machine_riscv::{HartCycles, interrupt_free};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_values_counter::{Reading, Ticks};
@@ -89,6 +91,59 @@ pub(crate) fn hash(sha: &mut Sha, supply: &ShaClock<'_>, clock: Clock, request: 
     sha.write_block(&BlockWords::default());
     supply.close();
     ended.map_or(Hashed::Late, |end| Hashed::Ended(HashEnd { erased, ..end }))
+}
+
+pub(crate) fn step(sha: &mut Sha, supply: &ShaClock<'_>, clock: Clock, request: &Step) -> Stepped {
+    supply.run_from_reset();
+    sha.disable_interrupt();
+    sha.hold();
+    let stepped = rounds(sha, clock, request);
+    supply.run_from_reset();
+    supply.close();
+    stepped.unwrap_or(Stepped::Late)
+}
+
+fn rounds(sha: &mut Sha, clock: Clock, request: &Step) -> Option<Stepped> {
+    sha.sha1();
+    let mut block = BlockWords::default();
+    for (word, value) in block
+        .iter_mut()
+        .zip(request.first.iter().chain(&request.tail))
+    {
+        *word = *value;
+    }
+    sha.write_block(&block);
+    // What a state of five words leaves is no zero.
+    sha.write_state(&[u32::MAX; 8]);
+    let mut words = request.first;
+    let mut asked = words;
+    let mut cycles = Spread::EMPTY;
+    for _ in 0..request.rounds {
+        let (ended, took) = interrupt_free(|| {
+            let from = clock.cycles.sample();
+            for state in [&request.inner, &request.outer] {
+                asked = words;
+                sha.write_state(state);
+                sha.write_block(&words);
+                if one(sha, clock, Accelerator::resume).is_none() {
+                    return (None, clock.cycles.sample().since(from));
+                }
+                words = sha.read_state();
+            }
+            (Some(()), clock.cycles.sample().since(from))
+        });
+        ended?;
+        cycles.add(took);
+    }
+    let message_stays = sha
+        .read_block()
+        .iter()
+        .eq(asked.iter().chain(&request.tail));
+    Some(Stepped::Ended {
+        cycles: cycles.told(),
+        last: words,
+        message_stays,
+    })
 }
 
 fn message(sha: &mut Sha, clock: Clock, request: &Hash) -> Option<HashEnd> {

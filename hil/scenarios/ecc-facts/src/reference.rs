@@ -217,6 +217,10 @@ impl Draw {
     }
 
     pub fn message(&mut self) -> [u32; 16] {
+        self.words()
+    }
+
+    pub fn words<const N: usize>(&mut self) -> [u32; N] {
         core::array::from_fn(|_| self.word())
     }
 }
@@ -290,4 +294,25 @@ pub fn hashed(kind: HashKind, block: [u32; 16], times: u16) -> Vec<u32> {
         }
     };
     state.into_iter().map(u32::swap_bytes).collect()
+}
+
+/// The words of the last of `times` rounds, each a block behind each of `states`: the words of the
+/// one before and `tail`. All as the accelerator's words.
+pub fn rounds(states: [[u32; 5]; 2], first: [u32; 5], tail: [u32; 11], times: u16) -> [u32; 5] {
+    let mut words = first;
+    for _ in 0..times {
+        for state in states {
+            let mut block = [0; 64];
+            for (octet, given) in block
+                .iter_mut()
+                .zip(words.into_iter().chain(tail).flat_map(u32::to_le_bytes))
+            {
+                *octet = given;
+            }
+            let mut state = state.map(u32::swap_bytes);
+            sha1::compress(&mut state, &[block.into()]);
+            words = state.map(u32::swap_bytes);
+        }
+    }
+    words
 }

@@ -2,7 +2,7 @@
 
 use oer_hil_services_ecc_facts::{
     Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, Hash, Hashed,
-    LONGEST, Look, Looked, Number, Operands, Operate, Operated, Work,
+    LONGEST, Look, Looked, Number, Operands, Operate, Operated, Step, Stepped, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::interrupt_free;
@@ -404,6 +404,16 @@ impl<'t> Bench<'t> {
         let mut on = self.clocks.on(source(request.source));
         let _level = Leveled::at(&mut self.surroundings, request.level);
         crate::hashes::hash(self.sha.accelerator(), &on.lend().sha, clock, request)
+    }
+
+    /// Rounds of a password's key by the SHA accelerator.
+    pub(crate) fn step(&mut self, request: &Step) -> Stepped {
+        let clock = Clock {
+            cycles: self.curve.cycles,
+            longest: cycles_of(self.curve.per_micro, LONGEST_BLOCK),
+        };
+        let mut on = self.clocks.on(source(request.source));
+        crate::hashes::step(self.sha.accelerator(), &on.lend().sha, clock, request)
     }
 
     pub(crate) fn sample(&self) -> Reading<HartCycles> {
