@@ -4255,7 +4255,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-coex",
- "oer-soc-espressif-family-radio-phy",
  "oer-tools-test-ui-cases",
 ]
 
@@ -4365,7 +4364,6 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-modem-clock",
- "oer-soc-espressif-family-radio-phy",
  "oer-soc-espressif-family-radio-power",
  "oer-tools-test-ui-cases",
  "static_assertions",
@@ -4992,10 +4990,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-values-bounded",
 ]
-
-[[package]]
-name = "oer-soc-espressif-family-radio-phy"
-version = "0.1.0"
 
 [[package]]
 name = "oer-soc-espressif-family-radio-power"

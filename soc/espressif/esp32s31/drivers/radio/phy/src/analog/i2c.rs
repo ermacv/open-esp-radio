@@ -81,13 +81,22 @@ pub(crate) fn configure_i2c_initialization_stage_two<
 /// Execute the finite register prefix which precedes the vendor
 /// `ets_delay_us(100)` call in `phy_open_i2c_xpd_new(true)`.
 ///
-/// This leaf deliberately stops before the delay and delegates to the
-/// family PHY driver over shared-PHY atoms. Basis: complete pinned `libphy.a[phy_reg.o]` sequence at
-/// offsets `0x2e..0x4e`; field identities remain private to the custom PAC.
+/// This leaf deliberately stops before the delay. Basis: complete pinned `libphy.a[phy_reg.o]`
+/// sequence at offsets `0x2e..0x4e`.
+///
+/// The vendor releases the tie of the baseband's analog bus here too. It is a write trigger, so its
+/// release writes nothing.
+// REDUNDANT: the vendor's read of `IMM_HP_CK_POWER_0` and its write of
+// the word with bit 28 zero, at each release and each set
+// (`phy_open_i2c_xpd_new`, `phy_xpd_rf_new`), which this code does not
+// repeat. HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212: the word read zero
+// after a write of bit 28 and after the vendor's clearing write. Not
+// known: whether a write of zero in bit 28 acts on the tie it drives;
+// no observable of the tie was read, so the release stays a write of
+// nothing, as the trigger class gives it. The owner's word, 2026-12-13:
+// the departure is accepted.
 pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_family_radio_phy::analog_i2c::prepare_open_i2c_pre_delay(
-        &mut oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::radio_supply(registers).cut_rf_circuits();
 }
 
 /// Execute the finite common register suffix of `phy_open_i2c_xpd_new`.
@@ -99,9 +108,9 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 /// 2026-12-14; its pair is `cargo vendor-run pair
 /// open-i2c-xpd`).
 pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_family_radio_phy::analog_i2c::complete_open_i2c_power(
-        &mut oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
-    );
+    let supply = oer_soc_espressif_esp32s31_hal::radio::phy::radio_supply(registers);
+    supply.power_rf_circuits();
+    supply.tie_baseband_i2c();
 }
 
 /// A field the PHY writes on its routed byte, and the value written.

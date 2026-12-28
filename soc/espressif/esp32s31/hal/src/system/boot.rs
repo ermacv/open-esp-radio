@@ -12,7 +12,6 @@
 mod analog_clock;
 mod clock;
 mod clock_tree;
-mod radio_power;
 mod soc;
 
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
@@ -25,7 +24,6 @@ pub use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootBudget, BootDeadline, BootWait},
 };
-pub use radio_power::RadioPower;
 pub use soc::Soc;
 
 /// The PSRAM's devices as the root hands them to the bootstrap: the

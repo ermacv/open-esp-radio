@@ -261,7 +261,9 @@ impl Root {
                 Generator::new(trng_init, lp_periclkrst_rng_init),
                 CoreControlRegisters::new(core_control),
             ),
-            radio_power: crate::system::boot::RadioPower::new(radio_phy.pmu_radio),
+            radio_power: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
+                radio_phy.pmu_radio,
+            ),
             brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
                 lp_ana_brownout,
             ),
@@ -686,7 +688,7 @@ pub struct Bootstrap {
     /// The SoC initialization.
     pub soc: Soc,
     /// The PMU's radio words, put at rest before any program runs.
-    pub radio_power: crate::system::boot::RadioPower,
+    pub radio_power: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply,
     /// The brownout detector's IP device.
     pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector,
     /// The analog bus with its master's clock, off, for the bootstrap's

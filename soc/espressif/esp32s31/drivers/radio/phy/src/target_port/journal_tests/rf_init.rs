@@ -14,7 +14,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
-use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as hal_analog_i2c;
+use oer_soc_espressif_esp32s31_hal::radio::phy::active_power;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Configuration;
@@ -164,7 +164,7 @@ async fn vendor_until_clear<A: Answers>(
 ) -> Result<(), PhyFault> {
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
     crate::hardware::open_phy_front_end_clocks(hardware);
-    hal_analog_i2c::enable_frontend_baseband_power(hardware);
+    active_power(hardware).enable_frontend_baseband_power();
     hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
     open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;

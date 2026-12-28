@@ -56,7 +56,7 @@ replay.
 | [PHY state](src/state.rs) | Configuration, calibration results and temperature references | Values do not grant register access |
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking](src/tracking.rs) and [waits](src/wait.rs) | The tracking pass's measure, decide and execute; the PHY's waits on the caller's timer | No independent RF arbitration |
-| [Target port](src/target_port.rs), [family PHY](../../../../family/radio/phy/README.md) and [HAL PHY](../../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
+| [Target port](src/target_port.rs) and [HAL PHY](../../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
 | [Hardware coex control](../../../../family/radio/coex/README.md) | Recovered timer requests, PTI, clock conversion and withdrawal accounting | Programmed timer identity is not an RF grant |
 
 ```mermaid

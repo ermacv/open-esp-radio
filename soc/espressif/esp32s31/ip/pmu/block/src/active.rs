@@ -170,7 +170,7 @@ impl<P: Placement> ActivePower<Plls, P> {
     /// Awake, the clock's gate already reads open in `CLK_STATE0` with this word at
     /// its reset, so that field counts at a wake. What the C channel is no header
     /// says. The words lie before the modem gates' two immediate updates, which the
-    /// bootstrap's end makes (the HAL's `RadioPower::rest`), as in `pmu_init`.
+    /// bootstrap's end makes ([`RadioSupply::rest`](crate::RadioSupply::rest)), as in `pmu_init`.
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_ACTIVE_STATE; HW_S31_WARM_RESETS_PMU_20261128
     /// (the PMU's words are kept).

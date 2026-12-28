@@ -4,10 +4,10 @@ use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::{clocked::Clocked, registers as wifi_bb};
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Radio, RadioSupply};
+use registers::RadioPlacement;
 
 use crate::system::owner::{CalibrationAccess, SharedPhyAccess, SharedPhyContext};
-
-pub mod analog_i2c;
 
 pub mod i2c;
 
@@ -183,6 +183,21 @@ pub fn mac_i2c_tx_rate<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
 ) -> &mut wifi_mac::I2cTxRate<MacWords<R>> {
     &mut crate::phy_blocks_mut(registers).phy_baseband_config_oracle_wifi_mac
+}
+
+/// What the PMU gives the radio, lent: the RF circuits' power and the tie of the baseband's analog
+/// bus.
+pub fn radio_supply<R: SharedPhyAccess + ?Sized>(
+    registers: &mut R,
+) -> &mut RadioSupply<<R::Placement as RadioPlacement>::Pmu> {
+    &mut crate::phy_blocks_mut(registers).radio_supply
+}
+
+/// The active state's clock power, lent: the front end's and its baseband's are the PHY's.
+pub fn active_power<R: SharedPhyAccess + ?Sized>(
+    registers: &mut R,
+) -> &mut ActivePower<Radio, <R::Placement as RadioPlacement>::Pmu> {
+    &mut crate::phy_blocks_mut(registers).active_power
 }
 
 /// The baseband's settings in the modem's system words, lent. The word is the PHY's: at the vendor

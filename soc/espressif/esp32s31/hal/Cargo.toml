@@ -35,7 +35,6 @@ oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../ip/espressif/usb-
 oer-ip-espressif-wifi-bb-block = { path = "../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
-oer-soc-espressif-family-radio-phy = { path = "../../family/radio/phy" }
 oer-soc-espressif-family-radio-power = { path = "../../family/radio/power" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }

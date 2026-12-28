@@ -1,40 +1,72 @@
 use super::*;
 use crate::radio::phy::registers::host::with_registers_memory;
 
-/// A word no gate field of the host memory decides: every lane the same.
-const FILL: u32 = 0x5a5a_5a5a;
+/// What the two words of the modem register bus say: their fields' bits, the APB clock's the lowest
+/// of `MODEM_CONF` and the reset's beside it.
+#[derive(Clone, Copy, Debug)]
+struct Bus {
+    clock: RegModemClkEn,
+    apb: u32,
+    reset: u32,
+}
 
-/// The modem register bus set as `open` says: clock, APB clock and reset
-/// through their own fields, every other bit as the fill left it.
-fn gate<P: RadioPlacement>(
-    registers: &mut RadioPhyRegisters<P>,
-    clock: bool,
-    apb: bool,
-    reset: bool,
-) {
-    let parts = &mut registers.peripherals;
-    parts.hp_sys_clkrst_radio.modify_modem_ctrl0(|w| {
-        w.set_reg_modem_clk_en(if clock {
-            RegModemClkEn::Enabled
-        } else {
-            RegModemClkEn::Disabled
-        });
-    });
-    parts.hp_sys_clkrst_radio.modify_modem_conf(|w| {
-        w.assign_modem_apb_clk_en(apb).assign_modem_rst_en(reset);
-    });
+impl Bus {
+    const OPEN: Self = Self {
+        clock: RegModemClkEn::Enabled,
+        apb: 1,
+        reset: 0,
+    };
+
+    /// The value of every word of the memory: the lanes of no gate's field alternate.
+    const fn fill(self) -> u32 {
+        0x5a5a_5a58 | self.reset << 1 | self.apb
+    }
+
+    /// `run` over a memory whose words say this.
+    fn over<T>(
+        self,
+        run: impl FnOnce(&mut RadioPhyRegisters<crate::radio::phy::registers::HostPlacement<'_>>) -> T,
+    ) -> (
+        T,
+        std::vec::Vec<crate::radio::phy::registers::host::PartMemory>,
+    ) {
+        with_registers_memory(self.fill(), |registers| {
+            match self.clock {
+                RegModemClkEn::Enabled => registers.peripherals.modem_clocks.open_register_bus(),
+                RegModemClkEn::Disabled => registers.peripherals.modem_clocks.close_register_bus(),
+            }
+            run(registers)
+        })
+    }
 }
 
 #[test]
 fn the_modem_words_are_read_only_behind_an_open_register_bus() {
-    for (clock, apb, reset, open) in [
-        (true, true, false, true),
-        (false, true, false, false),
-        (true, false, false, false),
-        (true, true, true, false),
+    for (bus, open) in [
+        (Bus::OPEN, true),
+        (
+            Bus {
+                clock: RegModemClkEn::Disabled,
+                ..Bus::OPEN
+            },
+            false,
+        ),
+        (
+            Bus {
+                apb: 0,
+                ..Bus::OPEN
+            },
+            false,
+        ),
+        (
+            Bus {
+                reset: 1,
+                ..Bus::OPEN
+            },
+            false,
+        ),
     ] {
-        let ((words, modem), _) = with_registers_memory(FILL, |registers| {
-            gate(registers, clock, apb, reset);
+        let ((words, modem), _) = bus.over(|registers| {
             let (words, bus) = registers.observe_power();
             let modem = match bus {
                 ModemBus::Open { words, .. } => Some(words),
@@ -42,11 +74,7 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
             };
             (words, modem)
         });
-        assert_eq!(
-            modem.is_some(),
-            open,
-            "clock {clock}, apb {apb}, reset {reset}"
-        );
+        assert_eq!(modem.is_some(), open, "{bus:?}");
         // The PMU's words answer whatever the gate: as the memory holds them.
         assert_eq!(
             [
@@ -54,26 +82,21 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
                 words.pmu_hp_active_hp_ck_power,
                 words.pmu_rf_pwc,
             ],
-            [FILL; 3]
+            [bus.fill(); 3]
         );
         if let Some(modem) = modem {
-            assert_eq!(modem.syscon_clk_conf, FILL);
-            assert_eq!(modem.lpcon_tick_conf, FILL);
+            assert_eq!(modem.syscon_clk_conf, bus.fill());
+            assert_eq!(modem.lpcon_tick_conf, bus.fill());
         }
     }
 }
 
 #[test]
 fn a_snapshot_writes_nothing() {
-    let (before, after) = {
-        let (_, before) =
-            with_registers_memory(FILL, |registers| gate(registers, true, true, false));
-        let (_, after) = with_registers_memory(FILL, |registers| {
-            gate(registers, true, true, false);
-            let _ = registers.observe_power();
-        });
-        (before, after)
-    };
+    let (_, before) = Bus::OPEN.over(|_| ());
+    let (_, after) = Bus::OPEN.over(|registers| {
+        let _ = registers.observe_power();
+    });
     assert_eq!(before, after, "every part's memory as the gate left it");
 }
 
@@ -157,8 +180,9 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     let memories = RadioMemories::new(&mut log, 0);
     let (answer, first) = with_hardware(&log, memories, |hardware| {
         let registers = &mut *hardware.registers;
-        gate(registers, true, true, false);
         let parts = &mut registers.peripherals;
+        parts.modem_clocks.open_register_bus();
+        parts.modem_clocks.run_from_crystal();
         parts
             .modem_syscon_clocks
             .open_wifi_baseband(&mut parts.modem_syscon_resets);

@@ -120,7 +120,6 @@ fn the_wifi_power_gate_is_opened_and_closed_by_its_own_edges() {
 #[test]
 fn the_modem_low_power_word_is_read_only_with_the_radio_s_open_bus() {
     use crate::radio::phy::registers::host::with_registers_memory;
-    use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
     let (mut lpcon, mut clkrst) = memory();
     let clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
     let closed = clocks.observe(&crate::radio::phy::power_words::ModemBus::Closed);
@@ -128,12 +127,8 @@ fn the_modem_low_power_word_is_read_only_with_the_radio_s_open_bus() {
     assert_eq!(closed.hp_sys_clkrst_ref_160m_ctrl0, 0xa5a5_a400);
     let (open, _) = with_registers_memory(0, |registers| {
         let parts = &mut registers.peripherals;
-        parts.hp_sys_clkrst_radio.modify_modem_ctrl0(|w| {
-            w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
-        });
-        parts.hp_sys_clkrst_radio.modify_modem_conf(|w| {
-            w.set_modem_apb_clk_en().clear_modem_rst_en();
-        });
+        parts.modem_clocks.open_register_bus();
+        parts.modem_clocks.run_from_crystal();
         let (_, bus) = registers.observe_power();
         assert!(
             matches!(bus, crate::radio::phy::power_words::ModemBus::Open { .. }),

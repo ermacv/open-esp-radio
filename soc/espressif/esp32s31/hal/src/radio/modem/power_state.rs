@@ -20,10 +20,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// updates); `modem_clock.c:42-45` with `modem_clock_domain_icg_config`
     /// (the maps). The vendor sets each once and never undoes it.
     pub(crate) fn publish_modem_power_state(&mut self) {
-        self.enable_modem_register_bus_clock();
-        self.select_hp_active_modem_icg();
-        self.apply_modem_icg_selection();
-        self.apply_sleep_icg_selection();
+        self.peripherals.modem_clocks.open_register_bus();
+        self.peripherals.radio_supply.gate_as_active();
         self.peripherals.modem_syscon_clocks.publish_maps();
         self.peripherals.modem_lpcon_power.publish_maps();
     }
@@ -39,8 +37,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     pub(crate) fn withdraw_modem_power_state(&mut self) {
         self.peripherals.modem_lpcon_power.empty_maps();
         self.peripherals.modem_syscon_clocks.empty_maps();
-        super::ops::rest_modem_icg(&mut self.peripherals.pmu_radio);
-        super::ops::disable_modem_register_bus_clock(&mut self.peripherals.hp_sys_clkrst_radio);
+        self.peripherals.radio_supply.gate_as_asleep();
+        self.peripherals.modem_clocks.close_register_bus();
     }
 }
 
