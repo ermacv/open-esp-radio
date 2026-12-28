@@ -1073,6 +1073,36 @@ fn a_second_installation_is_as_the_first() {
     assert_eq!(first, second);
 }
 
+/// An installation that is made, lends its first block, is looked at twice and is released, no run of its asked
+/// for: no register is read or written and the handler's line stays as it is. So it may be made while
+/// whoever has the radio takes that down.
+#[test]
+fn an_installation_without_a_run_touches_no_register() {
+    home! { AtHome, "wifi_test_no_run" }
+    let mut bench = Bench::<AtHome, StationModel>::new();
+    let session = Rc::clone(&bench.session);
+    let lines = Rc::clone(&bench.lines);
+    for _ in 0..2 {
+        let (accesses, stores) = (session.log().accesses().len(), lines.borrow().len());
+        at_once(branded::<PortPools<StationModel>, _>(
+            async |mint, _grant| {
+                let mut air = MaybeUninit::uninit();
+                let (mut stand, rights) = seated(mint, &mut bench, &mut air);
+                let block = stand.port.lend_block().expect("every buffer is home");
+                for _ in 0..2 {
+                    let mut cx = Context::from_waker(Waker::noop());
+                    let facts = stand.port.poll_facts(&mut cx, stand.clock.now());
+                    assert!(facts.is_empty(), "nothing waits");
+                }
+                stand.port.block_unused(block);
+                (suite::retire_whole(&mut stand, rights), ())
+            },
+        ));
+        assert_eq!(session.log().accesses().len(), accesses);
+        assert_eq!(lines.borrow().len(), stores);
+    }
+}
+
 mod life;
 
 /// The rule of a station outside a BSS.

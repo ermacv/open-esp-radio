@@ -222,7 +222,8 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
         ["soc", _, _, "platform", _] => Role::Platform,
-        ["soc", _, _, "interrupt-table"] | ["oer"] => Role::Application,
+        // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
+        ["soc", _, _, "interrupt-table" | "ieee80211"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
         ["protocols", "hil", "agent"] => Role::HilAgent,
         ["protocols", "host-link", _] => Role::HostLink,
@@ -440,7 +441,19 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::Composition => assembled || to == Role::UnitOrder,
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
-        Role::Application => assembled || matches!(to, Role::Composition | Role::Application),
+        // The table's rows hold what their handlers read, a unit's events among it. A protocol on the
+        // chip has the rings of its unit and stands under the bridge to its network.
+        Role::Application => {
+            assembled
+                || matches!(
+                    to,
+                    Role::Composition
+                        | Role::Application
+                        | Role::Unit
+                        | Role::ChipBlock
+                        | Role::Bridge
+                )
+        }
         Role::HilProtocol => matches!(to, Role::HostLink | Role::Portable),
         Role::HilAgent => matches!(to, Role::HostLink | Role::HilProtocol | Role::Portable),
         // The one agent of probes and images: it serves the

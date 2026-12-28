@@ -1,0 +1,23 @@
+#![cfg(target_arch = "riscv32")]
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! A radio with a Wi-Fi station on the ESP32-S31, put together: what an image's start gives its places, its
+//! lines and its tasks.
+//!
+//! It is written over the interrupt table of the image ([`Table`]), which says which line and which level a
+//! source has, so it names no line and no token. See the README.
+
+mod channels;
+mod level;
+mod memory;
+mod network;
+mod parts;
+mod station;
+
+pub use channels::scanned;
+pub use level::{Start, radio_level};
+pub use memory::*;
+pub use network::Net;
+pub use parts::{Identity, Random, SessionParts, split};
+pub use station::*;

@@ -40,18 +40,46 @@ network = [
     "oer-soc-espressif-esp32s31-interrupt-table?/network",
 ]
 
+## A Wi-Fi station: the radio, its driver and its controller, with a network behind it.
+station = [
+    "network",
+    "dep:oer-soc-espressif-esp32s31-ieee80211",
+    "dep:oer-protocols-ieee80211-contracts-lower-mac",
+    "dep:oer-protocols-ieee80211-core-arbiter",
+    "dep:oer-protocols-ieee80211-core-controller",
+    "dep:oer-protocols-ieee80211-core-roles-sta",
+    "dep:oer-protocols-ieee80211-core-security-rsn",
+    "dep:oer-protocols-ieee80211-core-upper-mac",
+    "dep:oer-protocols-ieee80211-runtime",
+    "dep:oer-protocols-ieee80211-wire",
+    "dep:oer-protocols-radio-regulatory",
+    "dep:oer-portable-values-bounded",
+    "oer-soc-espressif-esp32s31-interrupt-table?/station",
+]
+
 [dependencies]
 oer-portable-time-contracts-clock = { path = "../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../portable/time/values" }
+oer-portable-values-bounded = { path = "../portable/values/bounded", optional = true }
 oer-protocols-host-link-device = { path = "../protocols/host-link/device", optional = true }
 oer-protocols-host-link-line = { path = "../protocols/host-link/line", optional = true }
 oer-protocols-host-link-wire = { path = "../protocols/host-link/wire", optional = true }
 oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = true }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../protocols/ieee80211/contracts/lower-mac", optional = true }
+oer-protocols-ieee80211-core-arbiter = { path = "../protocols/ieee80211/core/arbiter", optional = true }
+oer-protocols-ieee80211-core-controller = { path = "../protocols/ieee80211/core/controller", optional = true }
+oer-protocols-ieee80211-core-roles-sta = { path = "../protocols/ieee80211/core/roles/sta", optional = true }
+oer-protocols-ieee80211-core-security-rsn = { path = "../protocols/ieee80211/core/security/rsn", optional = true }
+oer-protocols-ieee80211-core-upper-mac = { path = "../protocols/ieee80211/core/upper-mac", optional = true }
+oer-protocols-ieee80211-runtime = { path = "../protocols/ieee80211/runtime", optional = true }
+oer-protocols-ieee80211-wire = { path = "../protocols/ieee80211/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
 oer-protocols-network-runtime = { path = "../protocols/network/runtime", optional = true }
 oer-protocols-network-wire = { path = "../protocols/network/wire", optional = true }
+oer-protocols-radio-regulatory = { path = "../protocols/radio/regulatory", optional = true }
 oer-soc-espressif-esp32s31-composition = { path = "../soc/espressif/esp32s31/composition", optional = true }
+oer-soc-espressif-esp32s31-ieee80211 = { path = "../soc/espressif/esp32s31/ieee80211", optional = true }
 oer-soc-espressif-esp32s31-interrupt-table = { path = "../soc/espressif/esp32s31/interrupt-table", optional = true }
 oer-soc-espressif-esp32s31-hal = { path = "../soc/espressif/esp32s31/hal", optional = true }
 oer-soc-espressif-family-platform-executor = { path = "../soc/espressif/family/platform/executor", optional = true }

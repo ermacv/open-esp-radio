@@ -1,15 +1,7 @@
-//! The Espressif LMAC's values that an image gives: the length from which a frame alone
-//! goes behind RTS and CTS, and the lifetime of an aggregate's MSDU. They are those that
-//! `libpp[lmac.o]::lmacInit` installs in the pinned ESP32-S31 library.
+//! The Espressif LMAC's lifetime of an aggregate's MSDU, which an image gives, as
+//! `libpp[lmac.o]::lmacInit` installs it in the pinned ESP32-S31 library.
 
 use oer_portable_time_values::Duration;
-use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
-
-/// dot11RTSThreshold in PSDU octets.
-///
-/// SOURCE(esp32s31): `libpp[lmac.o]::lmacInit` stores 0x092a at `lmacConfMib+0x16`, and
-/// `libpp[lmac.o]::lmacIsLongFrame` compares a frame's length with it.
-pub const RTS_THRESHOLD: PsduOctets = PsduOctets::new(0x092a);
 
 /// Lifetime of an A-MPDU member MSDU: 1536 lifetime units
 /// of 1024 µs.

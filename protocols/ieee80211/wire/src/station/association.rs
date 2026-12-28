@@ -44,6 +44,11 @@ pub enum HeUlMuPowerCapabilityError {
 }
 
 impl HeUlMuPowerCapability {
+    /// Every rate at rate 16's power.
+    pub const LEVEL: Self = Self {
+        relative_to_rate_16: [0; 9],
+    };
+
     pub fn from_rate_power_indices(
         rate_16_through_25: [i8; 10],
     ) -> Result<Self, HeUlMuPowerCapabilityError> {

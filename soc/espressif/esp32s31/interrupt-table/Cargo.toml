@@ -15,13 +15,31 @@ console = []
 second-hart = []
 ## The clock of what an image's networks count.
 network = ["dep:oer-protocols-network-runtime"]
+## A Wi-Fi station: the radio's level, its alarm, the MAC's handler and the curve's engine, with the
+## station's places and its start.
+station = [
+    "dep:oer-soc-espressif-esp32s31-ieee80211",
+    "dep:oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
+    "dep:oer-soc-espressif-family-contracts-layout",
+    "dep:oer-ip-espressif-wifi-mac-block",
+    "dep:oer-portable-memory-hand-over",
+    "dep:oer-portable-memory-placement",
+    "dep:oer-portable-time-contracts-clock",
+]
 
 # The table is the chip target's only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block", optional = true }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over", optional = true }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement", optional = true }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock", optional = true }
 oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime", optional = true }
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211", optional = true }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-ieee80211 = { path = "../ieee80211", optional = true }
+oer-soc-espressif-family-contracts-layout = { path = "../../family/contracts/layout", optional = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor" }
 oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runtime" }
