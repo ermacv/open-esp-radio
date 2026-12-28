@@ -71,88 +71,6 @@ pub(crate) fn configure_phy_rx_table(
     enable_phy_agc(registers);
 }
 
-/// An entry of a transmit gain image.
-pub(crate) type TxGainEntry = oer_portable_values_bounded::Index<32>;
-
-/// The seed row of a baseband gain, a row of [`tx_gain_seed_rows`].
-pub(crate) const fn tx_baseband_gain_row(gain: u16) -> oer_portable_values_bounded::Index<5> {
-    let row = match gain {
-        0x0080 => oer_portable_values_bounded::Index::try_from_byte(1),
-        0x0100 => oer_portable_values_bounded::Index::try_from_byte(2),
-        0x0020 => oer_portable_values_bounded::Index::try_from_byte(3),
-        0x00a0 => oer_portable_values_bounded::Index::try_from_byte(4),
-        _ => None,
-    };
-    match row {
-        Some(row) => row,
-        None => oer_portable_values_bounded::Index::FIRST,
-    }
-}
-
-/// The entry's halfword of its word: the even entry the low half.
-pub(crate) fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
-    let [b0, b1, b2, b3] = entry.coarse::<16>().read(words).to_le_bytes();
-    if entry.get() & 1 == 0 {
-        u16::from_le_bytes([b0, b1])
-    } else {
-        u16::from_le_bytes([b2, b3])
-    }
-}
-
-/// The entry's byte of its word, from the low byte up.
-fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
-    let [b0, b1, b2, b3] = entry.coarse::<8>().read(words).to_le_bytes();
-    match entry.get() & 3 {
-        0 => b0,
-        1 => b1,
-        2 => b2,
-        _ => b3,
-    }
-}
-
-/// A 32-bit word's two halves, low first.
-const fn halves(word: u32) -> [u16; 2] {
-    use oer_portable_values_bounded::bits::U16;
-    [
-        U16::<16>::field_u32::<0>(word).get(),
-        U16::<16>::field_u32::<16>(word).get(),
-    ]
-}
-
-/// The four seed halfwords of each baseband gain: the image's seed, then the
-/// start of its 32-bit output.
-const fn tx_gain_seed_rows(image: &crate::channel::PhyWifiTxGainImage) -> [[u16; 4]; 5] {
-    let [a, b, c, d, e, f] = image.seed;
-    let [g, h, i, j, ..] = image.output_32;
-    [
-        quartet(a, b),
-        quartet(c, d),
-        quartet(e, f),
-        quartet(g, h),
-        quartet(i, j),
-    ]
-}
-
-const fn quartet(first: u32, second: u32) -> [u16; 4] {
-    let [a, b] = halves(first);
-    let [c, d] = halves(second);
-    [a, b, c, d]
-}
-
-/// The seed row of a Bluetooth gain.
-const fn bluetooth_tx_gain_seed(
-    image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
-    gain: crate::calibration::bluetooth::PhyBluetoothBasebandGain,
-) -> [u16; 4] {
-    use crate::calibration::bluetooth::PhyBluetoothBasebandGain as Gain;
-    let [a, b, c, d, e, f] = image.seed;
-    match gain {
-        Gain::Zero => quartet(a, b),
-        Gain::Half => quartet(c, d),
-        Gain::Full => quartet(e, f),
-    }
-}
-
 /// Apply the complete direct-register prefix/suffix of ROM
 /// `phy_set_rx_gain_cal_dc`.
 pub(crate) fn configure_phy_rx_gain_dc_registers(
@@ -374,26 +292,6 @@ pub(crate) fn clear_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) 
     registers.clear_tx_dc_measurement();
 }
 
-/// Encode one complete entry using the same cold/channel publication arithmetic.
-pub(crate) fn tx_gain_memory_entry(
-    image: &crate::channel::PhyWifiTxGainImage,
-    memory_base: u8,
-    entry: TxGainEntry,
-) -> oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry {
-    let gain_72 = packed_halfword(&image.output_72, entry);
-    let gain_64 = packed_halfword(&image.output_64, entry);
-    let gain_32 = packed_byte(&image.output_32, entry);
-    let seed = tx_baseband_gain_row(gain_64).read(&tx_gain_seed_rows(image));
-    oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
-        memory_base.wrapping_add(entry.to_u8()),
-        gain_72,
-        gain_64,
-        gain_32,
-        seed,
-        image.config,
-    )
-}
-
 /// Encode and publish a finite PHY transmit-gain table.
 ///
 /// Reference: pinned
@@ -401,32 +299,54 @@ pub(crate) fn tx_gain_memory_entry(
 /// complete rev0 ROM leaves `phy_txbbgain_to_index` at `0x2f826ac8` and
 /// `phy_write_gain_mem` at `0x2f8274f0`.
 ///
-/// The vendor body accepts 16 BT or 32 Wi-Fi entries. The open channel path
-/// owns and publishes the exact 32-entry Wi-Fi image. Its historical
-/// `seed_and_output_32` pointer treated the six seed words and eight packed
-/// output words as one contiguous halfword view; Rust models that
-/// concatenation explicitly instead of relying on struct layout or pointer
-/// arithmetic.
+/// The vendor body accepts 16 Bluetooth or 32 Wi-Fi entries. It packs the gains into words and
+/// takes each entry's seed out of one array of halfwords, by the entry's baseband gain; here an
+/// entry names its row.
 ///
-/// Every iteration performs three ordinary input reads and selects four
-/// halfwords from that contiguous layout. It passes those semantic values to
-/// the PAC-owned gain-memory encoder and publisher. There is no allocation,
-/// wait, indirect call, hidden state, raw pointer, or hardware-dependent loop
-/// exit.
+/// The Wi-Fi bank's entries begin at the table memory's base.
 pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
-    image: &crate::channel::PhyWifiTxGainImage,
+    image: &crate::channel::WifiTxGainImage,
+) {
+    publish_tx_gains(registers, image, 0);
+}
+
+/// The entries of `image`, from the one `offset` behind the table memory's base.
+fn publish_tx_gains<const N: usize>(
+    registers: &mut impl SharedPhyAccess,
+    image: &crate::tx::gain::Image<N>,
+    offset: u8,
 ) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
-    // The Wi-Fi bank's entries begin at the table memory's base; the bank
-    // 32 entries above it is the Bluetooth gain's
-    // (`publish_bluetooth_tx_gain_memory`).
-    let memory_base = memory::read_table_memory_base_index(registers);
-    let mut entry = Some(TxGainEntry::FIRST);
-    while let Some(at) = entry {
-        memory::program_gain_memory_entry(registers, tx_gain_memory_entry(image, memory_base, at));
-        entry = at.next();
+    let first = memory::read_table_memory_base_index(registers).wrapping_add(offset);
+    for (entry, gain) in (0_u8..).zip(&image.gains) {
+        memory::program_gain_memory_entry(
+            registers,
+            tx_gain_memory_entry(
+                first.wrapping_add(entry),
+                *gain,
+                gain.baseband.row(&image.seed),
+                image.config,
+            ),
+        );
     }
+}
+
+/// The memory's entry `index` of a generated gain, its seed and the table's configuration.
+pub(crate) const fn tx_gain_memory_entry(
+    index: u8,
+    gain: crate::tx::gain::Gain,
+    seed: [u16; 4],
+    config: u16,
+) -> oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry {
+    oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
+        index,
+        gain.radio,
+        gain.baseband.word(),
+        gain.digital,
+        seed,
+        config,
+    )
 }
 
 /// Publish the 16-entry Bluetooth bank produced by
@@ -435,30 +355,10 @@ pub(crate) fn publish_phy_tx_gain_memory(
 /// explicitly Bluetooth-owned.
 pub(crate) fn publish_bluetooth_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
-    image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
+    image: &crate::tx::gain::Image<{ crate::calibration::bluetooth::BLUETOOTH_TX_GAINS }>,
 ) {
-    let hardware_base =
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers);
-    let memory_base = hardware_base.wrapping_add(32);
-    let gains = image
-        .output_72
-        .iter()
-        .zip(&image.output_64)
-        .zip(&image.output_32);
-    for (entry, ((&gain_72, &gain_64), &gain_32)) in (0_u8..).zip(gains) {
-        let memory_entry = oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
-            memory_base.wrapping_add(entry),
-            gain_72,
-            gain_64.word(),
-            gain_32,
-            bluetooth_tx_gain_seed(image, gain_64),
-            image.config,
-        );
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
-            registers,
-            memory_entry,
-        );
-    }
+    // Behind Wi-Fi's bank.
+    publish_tx_gains(registers, image, 32);
 }
 
 #[cfg(test)]

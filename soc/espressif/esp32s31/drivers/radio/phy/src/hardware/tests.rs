@@ -1,70 +1,57 @@
-use super::{packed_byte, packed_halfword, tx_baseband_gain_row, tx_gain_seed_rows};
+use crate::tx::gain::{BasebandGain, Gain, Image, SeedRows};
 
-#[test]
-fn phy_baseband_gain_indices_match_the_rom_leaf() {
-    assert_eq!(tx_baseband_gain_row(0x0080).get(), 1);
-    assert_eq!(tx_baseband_gain_row(0x0100).get(), 2);
-    assert_eq!(tx_baseband_gain_row(0x0020).get(), 3);
-    assert_eq!(tx_baseband_gain_row(0x00a0).get(), 4);
-    assert_eq!(tx_baseband_gain_row(0).get(), 0);
-    assert_eq!(tx_baseband_gain_row(u16::MAX).get(), 0);
+/// The seed's rows, each halfword its own.
+const SEED: SeedRows = [
+    [0x1000, 0x1001, 0x1002, 0x1003],
+    [0x1004, 0x1005, 0x1006, 0x1007],
+    [0x1008, 0x1009, 0x100a, 0x100b],
+];
+
+/// The baseband gains by the ROM's leaf `phy_txbbgain_to_index`: each with its row of the seed.
+const GAINS: [(BasebandGain, u16, [u16; 4]); 3] = [
+    (BasebandGain::Zero, 0, SEED[0]),
+    (BasebandGain::Half, 0x0080, SEED[1]),
+    (BasebandGain::Full, 0x0100, SEED[2]),
+];
+
+/// A table whose every entry has values of its own and the three baseband gains in turn.
+fn image<const N: usize>() -> Image<N> {
+    Image {
+        seed: SEED,
+        gains: core::array::from_fn(|entry| {
+            let entry_byte = u8::try_from(entry).expect("a table's entry");
+            Gain {
+                radio: 0x0300 + u16::from(entry_byte),
+                baseband: GAINS[entry % 3].0,
+                digital: 0x40 + entry_byte,
+            }
+        }),
+        config: 0x0123,
+    }
 }
 
-#[test]
-fn tx_gain_seed_view_crosses_the_owned_field_boundary_explicitly() {
-    let image = crate::channel::PhyWifiTxGainImage {
-        seed: [
-            0x0100_0000,
-            0x0302_0000,
-            0x0504_0000,
-            0x0706_0000,
-            0x0908_0000,
-            0x0b0a_0000,
-        ],
-        output_32: [
-            0x0f0e_0d0c,
-            0x1312_1110,
-            0x1716_1514,
-            0x1b1a_1918,
-            0,
-            0,
-            0,
-            0,
-        ],
-        output_64: [0; 16],
-        output_72: [0; 16],
-        config: 0,
-    };
-
-    let rows = tx_gain_seed_rows(&image);
-    assert_eq!(rows[2][2], 0);
-    assert_eq!(rows[2][3], 0x0b0a);
-    assert_eq!(rows[3][0], 0x0d0c);
-    assert_eq!(rows[4][3], 0x1b1a);
-    let mut words = [0; 16];
-    words[0] = 0x0f0e_0d0c;
-    assert_eq!(
-        packed_halfword(
-            &words,
-            super::TxGainEntry::new(1).expect("an index of the table")
-        ),
-        0x0f0e
-    );
-    assert_eq!(
-        packed_byte(
-            &image.output_32,
-            super::TxGainEntry::new(3).expect("an index of the table")
-        ),
-        0x0f
-    );
-}
-
-/// The halfwords two a word, the low half first.
-fn halfwords(of: impl Fn(u16) -> u16) -> [u32; 16] {
-    core::array::from_fn(|word| {
-        let low = 2 * u16::try_from(word).expect("sixteen words");
-        u32::from(of(low)) | u32::from(of(low + 1)) << 16
-    })
+/// The entries of [`image`] from the memory's entry `first`, by the HAL's operation.
+fn vendor_bank(
+    hardware: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    first: u8,
+    entries: u8,
+) {
+    use oer_soc_espressif_esp32s31_hal::{radio::phy::memory, types::PhyGainMemoryEntry};
+    assert_eq!(memory::read_table_memory_base_index(hardware), 0);
+    for entry in 0..entries {
+        let (_, gain, seed) = GAINS[usize::from(entry % 3)];
+        memory::program_gain_memory_entry(
+            hardware,
+            PhyGainMemoryEntry::transmit(
+                first + entry,
+                0x0300 + u16::from(entry),
+                gain,
+                0x40 + entry,
+                seed,
+                0x0123,
+            ),
+        );
+    }
 }
 
 /// Any devices: a publication reads the table's base alone, zero here.
@@ -86,109 +73,27 @@ fn devices() -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevi
 }
 
 /// The Wi-Fi bank: 32 entries from the memory's base, each of its own two gains and byte, its seed
-/// by its baseband gain. The seed's last two rows are the first four words of the bytes, as the
-/// vendor's one array holds them.
+/// by its baseband gain.
 ///
 /// SOURCE: `libphy.a[phy_tx_gain.o]::phy_set_tx_gain_mem_new`.
 #[test]
 fn the_wifi_bank_is_thirty_two_entries_from_the_base() {
-    use oer_soc_espressif_esp32s31_hal::{radio::phy::memory, types::PhyGainMemoryEntry};
-    const GAINS: [u16; 5] = [0, 0x0080, 0x0100, 0x0020, 0x00a0];
-    const SEEDS: [[u16; 4]; 5] = [
-        [0x1000, 0x1001, 0x1002, 0x1003],
-        [0x1004, 0x1005, 0x1006, 0x1007],
-        [0x1008, 0x1009, 0x100a, 0x100b],
-        [0x4140, 0x4342, 0x4544, 0x4746],
-        [0x4948, 0x4b4a, 0x4d4c, 0x4f4e],
-    ];
-    let image = crate::channel::PhyWifiTxGainImage {
-        seed: [
-            0x1001_1000,
-            0x1003_1002,
-            0x1005_1004,
-            0x1007_1006,
-            0x1009_1008,
-            0x100b_100a,
-        ],
-        // The bytes 0x40 to 0x5f.
-        output_32: core::array::from_fn(|word| {
-            let first = 0x40 + 4 * u8::try_from(word).expect("eight words");
-            u32::from_le_bytes([first, first + 1, first + 2, first + 3])
-        }),
-        output_64: halfwords(|entry| GAINS[usize::from(entry % 5)]),
-        output_72: halfwords(|entry| 0x0300 + entry),
-        config: 0x0123,
-    };
     crate::journal_runs::same(
         devices,
-        |_, hardware, _| super::publish_phy_tx_gain_memory(hardware, &image),
-        |_, hardware| {
-            assert_eq!(memory::read_table_memory_base_index(hardware), 0);
-            for entry in 0..32_u8 {
-                let row = usize::from(entry % 5);
-                memory::program_gain_memory_entry(
-                    hardware,
-                    PhyGainMemoryEntry::transmit(
-                        entry,
-                        0x0300 + u16::from(entry),
-                        GAINS[row],
-                        0x40 + entry,
-                        SEEDS[row],
-                        0x0123,
-                    ),
-                );
-            }
-        },
+        |_, hardware, _| super::publish_phy_tx_gain_memory(hardware, &image()),
+        |_, hardware| vendor_bank(hardware, 0, 32),
     );
 }
 
-/// The Bluetooth bank: 16 entries behind the Wi-Fi bank's 32, each of its own two gains and byte,
-/// its seed by its baseband gain.
+/// The Bluetooth bank: 16 entries behind the Wi-Fi bank's 32.
 ///
 /// SOURCE: archive `phy_bt_get_tx_tab_new` over `phy_set_tx_gain_mem_new`.
 #[test]
 fn the_bluetooth_bank_is_sixteen_entries_behind_the_wifi_bank() {
-    use crate::calibration::bluetooth::PhyBluetoothBasebandGain as Gain;
-    use oer_soc_espressif_esp32s31_hal::{radio::phy::memory, types::PhyGainMemoryEntry};
-    const GAINS: [(Gain, u16, [u16; 4]); 3] = [
-        (Gain::Zero, 0, [0x1000, 0x1001, 0x1002, 0x1003]),
-        (Gain::Half, 0x0080, [0x1004, 0x1005, 0x1006, 0x1007]),
-        (Gain::Full, 0x0100, [0x1008, 0x1009, 0x100a, 0x100b]),
-    ];
-    let image = crate::calibration::bluetooth::PhyBluetoothTxGainImage {
-        seed: [
-            0x1001_1000,
-            0x1003_1002,
-            0x1005_1004,
-            0x1007_1006,
-            0x1009_1008,
-            0x100b_100a,
-        ],
-        output_32: core::array::from_fn(|entry| 0x40 + u8::try_from(entry).expect("sixteen")),
-        output_64: core::array::from_fn(|entry| GAINS[entry % 3].0),
-        output_72: core::array::from_fn(|entry| 0x0300 + u16::try_from(entry).expect("sixteen")),
-        config: 0x0123,
-    };
     crate::journal_runs::same(
         devices,
-        |_, hardware, _| super::publish_bluetooth_tx_gain_memory(hardware, &image),
-        |_, hardware| {
-            assert_eq!(memory::read_table_memory_base_index(hardware), 0);
-            for entry in 0..16_u8 {
-                let (_, gain, seed) = GAINS[usize::from(entry % 3)];
-                memory::program_gain_memory_entry(
-                    hardware,
-                    PhyGainMemoryEntry::transmit(
-                        32 + entry,
-                        0x0300 + u16::from(entry),
-                        gain,
-                        0x40 + entry,
-                        seed,
-                        0x0123,
-                    ),
-                );
-            }
-        },
+        |_, hardware, _| super::publish_bluetooth_tx_gain_memory(hardware, &image()),
+        |_, hardware| vendor_bank(hardware, 32, 16),
     );
 }
 

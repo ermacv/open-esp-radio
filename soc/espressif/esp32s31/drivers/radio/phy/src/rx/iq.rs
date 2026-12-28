@@ -163,12 +163,29 @@ pub struct PhyRxIqGainParameters {
 pub struct PhyRxIqGainOutcome {
     pub coefficient: u16,
     pub attenuation: crate::tx::calibration::ToneAttenuation,
-    pub baseband_gain: u8,
+    pub baseband_gain: LoopbackGain,
     pub dco_configuration: [u32; 2],
     pub rf_attempts: u8,
 }
 
-const fn loopback_gain_transaction(index: u8, baseband_gain: u8) -> ForceTest {
+/// The baseband's gain of the search's loopback: raised, until a power above the window drops it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoopbackGain {
+    Raised,
+    Zero,
+}
+
+impl LoopbackGain {
+    /// The code forced. SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
+    const fn code(self) -> u16 {
+        match self {
+            Self::Raised => 0x20,
+            Self::Zero => 0,
+        }
+    }
+}
+
+const fn loopback_gain_transaction(index: u8, baseband_gain: LoopbackGain) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
         1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
@@ -181,7 +198,7 @@ const fn loopback_gain_transaction(index: u8, baseband_gain: u8) -> ForceTest {
         5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
         _ => ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
-            baseband_gain as u16,
+            baseband_gain.code(),
         ),
     }
 }

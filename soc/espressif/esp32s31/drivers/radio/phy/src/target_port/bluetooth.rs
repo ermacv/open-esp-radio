@@ -25,7 +25,8 @@ use crate::{
         Selector, force,
     },
     calibration::bluetooth::{
-        PhyBluetoothTxGainParameters, PhyBluetoothTxPowerOutcome, calculate_bluetooth_tx_gain,
+        BLUETOOTH_TX_GAINS, BluetoothTxGainRequest, PhyBluetoothTxPowerOutcome,
+        calculate_bluetooth_tx_gain,
     },
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
@@ -118,15 +119,15 @@ where
         record,
     )?;
     let rows = place.power_detector_rows();
-    let image = calculate_bluetooth_tx_gain(PhyBluetoothTxGainParameters {
-        seed: crate::channel::packed_seed(&rows),
+    let image = crate::tx::gain::Image {
+        seed: rows,
+        gains: calculate_bluetooth_tx_gain(BluetoothTxGainRequest {
+            curve: power.power_curve,
+            adjustment: power.power_adjustment,
+            base: crate::tx::gain::GainBase::ZERO,
+        }),
         config,
-        calibration_curve: power.power_curve,
-        correction: power.power_adjustment,
-        // SOURCE: the vendor's Bluetooth gain base, 0 in the initial data
-        // (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223).
-        base: 0,
-    });
+    };
     publish_gain::<_, _>(timer, registers, &image, depth);
     Ok(())
 }
@@ -137,7 +138,7 @@ where
 pub(super) fn publish_gain<K, R>(
     timer: &K,
     registers: &mut R,
-    image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
+    image: &crate::tx::gain::Image<BLUETOOTH_TX_GAINS>,
     depth: ForceTxRxDepth,
 ) where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

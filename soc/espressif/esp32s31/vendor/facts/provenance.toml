@@ -8142,6 +8142,12 @@ code = "39753e67615232b78e478c2e610c44ed1e91cb7eda56b9b77d6548f12b7ba348"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_set_chan_cal_interp"
+code = "c0386e6e334ade6eee2a2ea24cfcbb28ef07a614e9af57776bdc9c1be3c0c84d"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_set_chan_freq_sw_start"
 code = "e1a073104fb3cf480e4828e5fdde5d8aab20576039ade848beeec9ee21621de7"
 
@@ -8288,6 +8294,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_tx_state_set"
 code = "ffbbe2e6695f4e7b236433f4ba52373cabf14ef9b9860ccf7ba15f05da78b8bc"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_txbbgain_to_index"
+code = "c7fee80a99f810edccf2488bf449015585f9769e4190f05bac05284f8059b2a8"
 
 [[function]]
 artifact = "rom"

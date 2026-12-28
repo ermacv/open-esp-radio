@@ -1362,7 +1362,7 @@ fn power_due(state: &mut PhyState) {
 }
 
 /// The gain base the TX power's decision gives over `state`.
-fn power_gain_base(state: &PhyState) -> i8 {
+fn power_gain_base(state: &PhyState) -> crate::tx::gain::GainBase {
     crate::tracking::power::decide_tx_power_tracking(
         state.tx_power_tracking_parameters(),
         Branch::Run,
@@ -1380,7 +1380,7 @@ fn vendor_tx_power<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     grant: &mut Grant<'_, A>,
     state: &PhyState,
-    gain_base: i8,
+    gain_base: crate::tx::gain::GainBase,
 ) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::{i2c::configure_bbpll_calibration, memory},
@@ -1392,16 +1392,15 @@ fn vendor_tx_power<A: Answers>(
     let base = memory::read_table_memory_base_index(hardware);
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
     for entry in 0..32u8 {
-        let crate::channel::WifiTxGain { value, row } =
-            crate::channel::next_wifi_tx_gain(&mut generator);
-        let (seed, config) = state.tracking_gain_seed(row);
+        let gain = crate::channel::next_wifi_tx_gain(&mut generator);
+        let (seed, config) = state.tracking_gain_seed(gain.baseband);
         memory::program_gain_memory_entry(
             hardware,
             PhyGainMemoryEntry::transmit(
                 base.wrapping_add(entry),
-                value.gain_72,
-                value.gain_64,
-                value.gain_32,
+                gain.radio,
+                gain.baseband.word(),
+                gain.digital,
                 seed,
                 config,
             ),
@@ -1457,7 +1456,11 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(ours.edges.len(), 2);
     let gain_base = vendor.answer;
-    assert_ne!(gain_base, 0, "the published base was 0: a change");
+    assert_ne!(
+        gain_base,
+        crate::tx::gain::GainBase::ZERO,
+        "the published base was 0: a change"
+    );
     let parameters = ours.state.tx_power_tracking_parameters();
     assert_eq!(parameters.wifi_gain_base, gain_base);
     assert_eq!(parameters.previous_tracking_gain_base, gain_base);

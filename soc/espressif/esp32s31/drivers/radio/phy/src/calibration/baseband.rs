@@ -10,6 +10,7 @@
 //! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
 //! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
+use crate::rx::gain_calibration::{EncodedReceiveGain, ReceiveGainWord};
 use oer_portable_values_bounded::Index;
 pub use oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry;
 
@@ -81,10 +82,11 @@ pub const PHY_WIFI_RX_GAIN_GENERATED_CAPACITY: usize = 0x55;
 // `phy_set_rx_gain_table(0x985, 0)`. Keep these byte-oriented: the ROM
 // generator deliberately reads signed adjustment bytes from the latter two
 // objects and aligned halfwords from the first two.
-const PHY_RX_GAIN_BASE_BANK_0: [u16; 8] = [0x40, 0x41, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x7f];
-const PHY_RX_GAIN_BASE_BANK_1: [u16; 11] = [
+const PHY_RX_GAIN_BASE_BANK_0: [ReceiveGainWord; 8] =
+    ReceiveGainWord::table([0x40, 0x41, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x7f]);
+const PHY_RX_GAIN_BASE_BANK_1: [ReceiveGainWord; 11] = ReceiveGainWord::table([
     0x40, 0x41, 0x42, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x027f, 0x017f, 0x007f,
-];
+]);
 const PHY_RX_GAIN_ADVANCE_BANK_0: [i8; 8] = [8, 8, 10, 8, 5, 7, 6, 0];
 const PHY_RX_GAIN_ADVANCE_BANK_1: [i8; 11] = [6, 5, 5, 5, 7, 5, 7, 7, 5, 4, 0];
 const PHY_RX_GAIN_THRESHOLD_BANK_0: [u8; 8] = [3, 5, 3, 9, 12, 12, 12, 10];
@@ -134,7 +136,7 @@ pub(crate) type PhyRxGainEntry = Index<PHY_WIFI_RX_GAIN_GENERATED_CAPACITY>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyGeneratedRxGainTable {
-    pub words: [u32; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY],
+    pub words: [EncodedReceiveGain; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY],
     /// The base gain each word came from.
     sources: [PhyRxGainSource; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY],
     /// Highest valid generated index, matching the return value of ROM
@@ -169,7 +171,7 @@ pub fn phy_generated_rx_gain_memory_entry(
     // entry bits 4..=9, saturated at the last fine code. The vendor publisher
     // discards it for the shared bank, whose per-gain radio DC values still
     // come from shared_index_dc.
-    let selected_bits = ((encoded >> 4) & 0x3f).count_ones() as usize;
+    let selected_bits = encoded.fine_bits();
     let fine = crate::rx::gain_calibration::FinePosition::clamped(selected_bits)
         .read(&tables.wifi_fine_dc);
     let [dc_i, dc_q] = match bank {
@@ -195,7 +197,7 @@ pub fn phy_generated_rx_gain_memory_entry(
         [dc_i, dc_q],
         index_dc,
         auxiliary,
-        encoded,
+        encoded.get(),
         mixer_digital_gain,
         crate::analog::pbus::RX_PATH,
     )
@@ -245,7 +247,7 @@ impl<const SHARED: bool> GeneratedRxGain<SHARED> {
             Some(source) => source,
             None => panic!("a bank has a first base gain"),
         };
-        let mut words = [0_u32; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
+        let mut words = [EncodedReceiveGain::UNSET; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
         let mut sources = [first_source; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY];
         let mut gain = of_bank!(
             PHY_RX_GAIN_THRESHOLD_BANK_0,
@@ -256,7 +258,7 @@ impl<const SHARED: bool> GeneratedRxGain<SHARED> {
         let mut output_index = 0_usize;
         // The output's places in turn, walked as slices: one a generated
         // gain, the walk ending at the last.
-        let mut word_places: &mut [u32] = &mut words;
+        let mut word_places: &mut [EncodedReceiveGain] = &mut words;
         let mut source_places: &mut [PhyRxGainSource] = &mut sources;
         loop {
             let advance = of_bank!(
@@ -298,7 +300,7 @@ impl<const SHARED: bool> GeneratedRxGain<SHARED> {
             else {
                 panic!("the generated table holds every generated gain");
             };
-            *word = base as u32 * 0x1000 + low as u32 * 0x10 + (gain % 6) as u32;
+            *word = base.encoded(low, gain % 6);
             *source = match PhyRxGainSource::of(Self::BANK, source_index) {
                 Some(source) => source,
                 None => panic!("the generator walks its bank's base gains"),

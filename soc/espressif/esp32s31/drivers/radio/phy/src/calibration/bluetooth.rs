@@ -5,12 +5,23 @@
 //! leaves are the complete rev0 ROM conversions used by
 //! `phy_bt_tx_gain_init`.
 
+use crate::tx::{
+    gain::{
+        BasebandGain, Gain, GainAdjustment, GainBase, GainPosition, Generator, select_gain_position,
+    },
+    power::GainCurve,
+};
+
 /// The baseband encodings of the three Bluetooth gain indices, in order.
 ///
 /// Basis: complete rev0 ROM `phy_bt_index_to_bb` at `0x2f82_6b1a`, size
 /// `0x1c`: indices one and two encode 0x80 and 0x100, every other zero; its
 /// callers pass the three indices.
-pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [0, 0x80, 0x100];
+pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [
+    BasebandGain::Zero.word(),
+    BasebandGain::Half.word(),
+    BasebandGain::Full.word(),
+];
 
 // ESP32-S31 BT/154 gain profile from `phy_bt_get_tx_tab_new` in esp-phy-lib
 // 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a SHA-256
@@ -23,27 +34,8 @@ const BLUETOOTH_TX_GAIN_TABLE_LOW: [u16; 18] = [
     0x003f, 0x002f, 0x001f, 0x0016, 0x000f, 0x000e, 0x000d, 0x000d, 0x000c, 0x000b, 0x0005, 0x0004,
     0x0003, 0x0002, 0x0001, 0x0001, 0x0000, 0x0000,
 ];
-/// A Bluetooth baseband gain: each has a row of the image's seed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBluetoothBasebandGain {
-    Zero,
-    Half,
-    Full,
-}
-
-impl PhyBluetoothBasebandGain {
-    /// The gain's hardware encoding.
-    pub const fn word(self) -> u16 {
-        match self {
-            Self::Zero => 0,
-            Self::Half => 0x0080,
-            Self::Full => 0x0100,
-        }
-    }
-}
-
-const BLUETOOTH_TX_GAIN_TABLE_MID: [PhyBluetoothBasebandGain; 18] = {
-    use PhyBluetoothBasebandGain::{Full, Half, Zero};
+const BLUETOOTH_TX_GAIN_TABLE_MID: [BasebandGain; 18] = {
+    use BasebandGain::{Full, Half, Zero};
     [
         Full, Full, Full, Full, Full, Full, Full, Half, Half, Half, Half, Half, Half, Half, Half,
         Zero, Half, Zero,
@@ -61,30 +53,18 @@ const BLUETOOTH_TX_GAIN_TABLE_HIGH: [i16; 18] = [
 /// phy_param[8]`, and no writer of it was found
 /// (BLOB_LIBPHY_PHY_PARAM_READERS_20261213, with what that reading leaves
 /// open).
-const TX_GAIN_ATTENUATION: u8 = 0;
+const TX_GAIN_ATTENUATION: i8 = 0;
 
+/// What a Bluetooth gain table is generated from, but its seed and its configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyBluetoothTxGainParameters {
-    pub seed: [u32; 6],
-    pub config: u16,
-    pub calibration_curve: [i8; 3],
-    pub correction: i8,
-    pub base: u8,
+pub(crate) struct BluetoothTxGainRequest {
+    pub curve: GainCurve,
+    pub adjustment: GainAdjustment,
+    pub base: GainBase,
 }
 
-/// Canonical 16-entry Bluetooth gain table before its PAC-backed publication.
-///
-/// The three arrays correspond to semantic gain components, not to a C stack
-/// layout. Keeping them separate lets the Rust implementation reuse the
-/// shared hardware encoder without exposing the vendor's temporary buffers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyBluetoothTxGainImage {
-    pub seed: [u32; 6],
-    pub output_32: [u8; 16],
-    pub output_64: [PhyBluetoothBasebandGain; 16],
-    pub output_72: [u16; 16],
-    pub config: u16,
-}
+/// The entries of Bluetooth's gain table.
+pub(crate) const BLUETOOTH_TX_GAINS: usize = 16;
 
 /// Pure Rust translation of archive `phy_bt_get_tx_tab_new` and complete ROM
 /// children `phy_bt_get_tx_gain`, `phy_get_data_sat` and
@@ -92,46 +72,31 @@ pub struct PhyBluetoothTxGainImage {
 ///
 /// The debug-print argument used by the vendor caller is zero and is omitted.
 /// Arithmetic retains the vendor's signed 8/16-bit domains explicitly.
-pub fn calculate_bluetooth_tx_gain(
-    parameters: PhyBluetoothTxGainParameters,
-) -> PhyBluetoothTxGainImage {
-    let mut image = PhyBluetoothTxGainImage {
-        seed: parameters.seed,
-        output_32: [0; 16],
-        output_64: [PhyBluetoothBasebandGain::Zero; 16],
-        output_72: [0; 16],
-        config: parameters.config,
-    };
-    let mut generator = begin_bluetooth_tx_gain(parameters);
-    // The sixteen entries in order, each written into its three images.
-    for entry in oer_portable_values_bounded::Index::<16>::every() {
-        let (value, gain) = next_bluetooth_tx_gain(&mut generator, entry);
-        *entry.slot(&mut image.output_72) = value.gain_72;
-        *entry.slot(&mut image.output_64) = gain;
-        *entry.slot(&mut image.output_32) = value.gain_32;
+pub(crate) fn calculate_bluetooth_tx_gain(
+    request: BluetoothTxGainRequest,
+) -> [Gain; BLUETOOTH_TX_GAINS] {
+    let mut generator = begin_bluetooth_tx_gain(request);
+    let mut gains = [Gain::UNSET; BLUETOOTH_TX_GAINS];
+    for entry in oer_portable_values_bounded::Index::every() {
+        *entry.slot(&mut gains) = next_bluetooth_tx_gain(&mut generator, entry);
     }
-    image
+    gains
 }
 
-pub(crate) const fn begin_bluetooth_tx_gain(
-    parameters: PhyBluetoothTxGainParameters,
-) -> crate::tx::gain::Generator {
-    crate::tx::gain::Generator {
-        target: (parameters
-            .base
-            .wrapping_sub(TX_GAIN_ATTENUATION)
-            .cast_signed() as i16)
-            .wrapping_sub(parameters.correction as i16),
-        interpolation: parameters.calibration_curve[1],
-        table_index: crate::tx::gain::GainPosition::FIRST,
+pub(crate) const fn begin_bluetooth_tx_gain(request: BluetoothTxGainRequest) -> Generator {
+    Generator {
+        target: (request.base.get().wrapping_sub(TX_GAIN_ATTENUATION) as i16)
+            .wrapping_sub(request.adjustment.get() as i16),
+        interpolation: request.curve.channel_6,
+        table_index: GainPosition::FIRST,
     }
 }
 
 #[inline(always)]
 pub(crate) fn next_bluetooth_tx_gain(
-    generator: &mut crate::tx::gain::Generator,
-    entry: oer_portable_values_bounded::Index<16>,
-) -> (crate::tx::gain::Value, PhyBluetoothBasebandGain) {
+    generator: &mut Generator,
+    entry: oer_portable_values_bounded::Index<BLUETOOTH_TX_GAINS>,
+) -> Gain {
     // The ROM's 16-bit arithmetic: an entry below sixteen, no wrap.
     let driver = i16::from(entry.to_u8()).wrapping_mul(12).wrapping_sub(96);
     let target = generator
@@ -141,37 +106,29 @@ pub(crate) fn next_bluetooth_tx_gain(
             80,
             -72,
         ));
-    let index = crate::tx::gain::select_gain_position(
-        &BLUETOOTH_TX_GAIN_TABLE_HIGH,
-        generator.table_index,
-        target,
-    );
+    let index = select_gain_position(&BLUETOOTH_TX_GAIN_TABLE_HIGH, generator.table_index, target);
     generator.table_index = index;
     let residual = target
         .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH))
         .wrapping_sub(i16::from(generator.interpolation));
-    let gain = index.read(&BLUETOOTH_TX_GAIN_TABLE_MID);
-    (
-        crate::tx::gain::Value {
-            gain_72: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
-            gain_64: gain.word(),
-            // The ROM's byte store of the saturated residual.
-            gain_32: crate::calibration::math::low_u8(crate::calibration::math::saturate_signed(
-                i32::from(residual),
-                24,
-                -60,
-            )),
-        },
-        gain,
-    )
+    Gain {
+        radio: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
+        baseband: index.read(&BLUETOOTH_TX_GAIN_TABLE_MID),
+        // The ROM's byte store of the saturated residual.
+        digital: crate::calibration::math::low_u8(crate::calibration::math::saturate_signed(
+            i32::from(residual),
+            24,
+            -60,
+        )),
+    }
 }
 
 /// What the Bluetooth step reads of its TX power: the curve and the
 /// adjustment, four bytes, read from the procedure's place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyBluetoothTxPowerOutcome {
-    pub power_curve: [i8; 3],
-    pub power_adjustment: i8,
+    pub power_curve: GainCurve,
+    pub power_adjustment: GainAdjustment,
 }
 
 impl PhyBluetoothTxPowerOutcome {

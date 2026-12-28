@@ -204,7 +204,11 @@ async fn vendor_order<A: Answers>(
         tx_cap(timer, hardware, state, Some(capacitance))?;
         // Every request here is on the channel grid: its MHz is its channel's.
         frequency::configure_nrx_frequency(hardware, u32::from(request.frequency.mhz()));
-        let image = crate::channel::wifi_tx_gain_image(state.tx_results(), request.frequency, 0);
+        let image = crate::channel::wifi_tx_gain_image(
+            state.tx_results(),
+            request.frequency,
+            crate::tx::gain::GainBase::ZERO,
+        );
         // `phy_wifi_set_tx_gain_new`'s own pair around its publication.
         vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
         crate::hardware::publish_phy_tx_gain_memory(hardware, &image);

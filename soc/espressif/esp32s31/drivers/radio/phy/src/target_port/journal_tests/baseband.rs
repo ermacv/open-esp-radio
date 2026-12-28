@@ -173,7 +173,7 @@ fn vendor_bluetooth_step<A: Answers>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault> {
     use crate::{
-        calibration::bluetooth::{PhyBluetoothTxGainParameters, calculate_bluetooth_tx_gain},
+        calibration::bluetooth::{BluetoothTxGainRequest, calculate_bluetooth_tx_gain},
         record::WaitSite,
         tx::{
             calibration::PhyTxCalibrationParameters,
@@ -231,13 +231,15 @@ fn vendor_bluetooth_step<A: Answers>(
         &mut crate::tx::sar::Unwatched,
         record,
     )?;
-    let image = calculate_bluetooth_tx_gain(PhyBluetoothTxGainParameters {
-        seed: crate::channel::packed_seed(&searched.power_detector_rows()),
+    let image = crate::tx::gain::Image {
+        seed: searched.power_detector_rows(),
+        gains: calculate_bluetooth_tx_gain(BluetoothTxGainRequest {
+            curve: power.power_curve,
+            adjustment: power.power_adjustment,
+            base: crate::tx::gain::GainBase::ZERO,
+        }),
         config: tx.iq().coefficient[0],
-        calibration_curve: power.power_curve,
-        correction: power.power_adjustment,
-        base: 0,
-    });
+    };
     crate::target_port::bluetooth::publish_gain::<_, _>(
         timer,
         hardware,

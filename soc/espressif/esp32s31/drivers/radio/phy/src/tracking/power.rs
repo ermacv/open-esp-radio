@@ -7,7 +7,10 @@
 //! call is diagnostic-only and has no radio or retained-state effect, so it
 //! is deliberately absent.
 
-use crate::tracking::{Temperature, TemperatureShift};
+use crate::{
+    tracking::{Temperature, TemperatureShift},
+    tx::gain::GainBase,
+};
 
 /// The temperature the tracking computes from: the read one, held to -60 and 80. The policy's
 /// shift for the TX power is this one's from the temperature the gain base was last computed
@@ -35,10 +38,10 @@ impl BoundedTemperature {
     /// The subtraction is truncated to a signed 16-bit delta. Wi-Fi's positive deltas use divisor
     /// eight, its zero and negative deltas divisor three. The quotient becomes the gain-base byte
     /// and is finally truncated and sign-extended from eight bits.
-    const fn gain_base(self, reference: Temperature) -> i8 {
+    const fn gain_base(self, reference: Temperature) -> GainBase {
         let delta = self.0.celsius().wrapping_sub(reference.celsius());
         let power = if delta > 0 { delta / 8 } else { delta / 3 };
-        crate::calibration::math::low_i8(power as i32)
+        GainBase::new(crate::calibration::math::low_i8(power as i32))
     }
 }
 
@@ -48,15 +51,15 @@ pub struct PhyTxPowerTrackingParameters {
     pub current_temperature: Temperature,
     pub reference_temperature: Temperature,
     pub previous_tracking_temperature: Temperature,
-    pub previous_tracking_gain_base: i8,
-    pub wifi_gain_base: i8,
+    pub previous_tracking_gain_base: GainBase,
+    pub wifi_gain_base: GainBase,
 }
 
 /// Pure decision result before any retained state or hardware is changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingDecision {
     pub bounded_temperature: BoundedTemperature,
-    pub gain_base: i8,
+    pub gain_base: GainBase,
     /// Whether the gain base was recomputed: the policy's branch.
     pub recomputed: crate::tracking::decision::Branch,
     pub update_required: bool,
@@ -83,7 +86,7 @@ pub const fn decide_tx_power_tracking(
         bounded_temperature,
         gain_base,
         recomputed: recompute,
-        update_required: gain_base != published_gain_base,
+        update_required: gain_base.get() != published_gain_base.get(),
     }
 }
 
