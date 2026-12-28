@@ -14,6 +14,12 @@ pub enum ApSecurity {
     Wpa2 {
         pmk: Pmk,
     },
+    /// The PMK of the pre-shared key, and the password with its token for the network's name: a
+    /// client joins by either.
+    Wpa2AndWpa3 {
+        pmk: Pmk,
+        credential: SaeCredential,
+    },
     /// The password and its token for the network's name, derived with it.
     Wpa3 {
         credential: SaeCredential,
@@ -26,6 +32,7 @@ impl ApSecurity {
         match self {
             Self::Open => ApSecurityPolicy::Open,
             Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
+            Self::Wpa2AndWpa3 { .. } => ApSecurityPolicy::Wpa2AndWpa3,
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }

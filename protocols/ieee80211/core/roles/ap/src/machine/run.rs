@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
-use super::admission::Admission;
+use super::admission::{Admission, SaeAdmission};
 use super::{ApNotServing, ApNotice, ApStartRefused};
 use crate::security_policy::ApSecurityPolicy;
 
@@ -39,9 +39,14 @@ pub(super) enum Security {
         pmk: Pmk,
         run: Run<NetworkKeys>,
     },
+    Wpa2AndWpa3 {
+        pmk: Pmk,
+        credential: SaeCredential,
+        run: Run<SaeKeys>,
+    },
     Wpa3 {
         credential: SaeCredential,
-        run: Run<Wpa3Keys>,
+        run: Run<SaeKeys>,
     },
 }
 
@@ -66,8 +71,8 @@ impl NetworkKeys {
     }
 }
 
-/// What a run of a WPA3 network holds.
-pub(super) struct Wpa3Keys {
+/// What a run of a network that offers SAE holds.
+pub(super) struct SaeKeys {
     pub group: NetworkKeys,
     /// The key of the anti-clogging tokens the run's exchanges ask for.
     pub tokens: SaeTokenKey,
@@ -175,7 +180,7 @@ impl RunKeys for NetworkKeys {
     }
 }
 
-impl RunKeys for Wpa3Keys {
+impl RunKeys for SaeKeys {
     fn group(&self) -> Option<&NetworkKeys> {
         Some(&self.group)
     }
@@ -382,6 +387,7 @@ macro_rules! of_run {
         match $security {
             Security::Open($run) => $of,
             Security::Wpa2 { run: $run, .. } => $of,
+            Security::Wpa2AndWpa3 { run: $run, .. } => $of,
             Security::Wpa3 { run: $run, .. } => $of,
         }
     };
@@ -401,8 +407,8 @@ impl Security {
         match self {
             Self::Open(run) => run.start(air, || Ok(NoKeys)),
             Self::Wpa2 { run, .. } => run.start(air, || NetworkKeys::draw(random)),
-            Self::Wpa3 { run, .. } => run.start(air, || {
-                Ok(Wpa3Keys {
+            Self::Wpa2AndWpa3 { run, .. } | Self::Wpa3 { run, .. } => run.start(air, || {
+                Ok(SaeKeys {
                     group: NetworkKeys::draw(random)?,
                     tokens: SaeTokenKey::draw(random)?,
                 })
@@ -466,7 +472,10 @@ impl Security {
         let (group, credential) = match self {
             Self::Open(run) => (run.serving()?.group(), None),
             Self::Wpa2 { run, .. } => (run.serving()?.group(), None),
-            Self::Wpa3 { run, credential } => (run.serving()?.group(), Some(credential)),
+            Self::Wpa2AndWpa3 {
+                run, credential, ..
+            }
+            | Self::Wpa3 { run, credential } => (run.serving()?.group(), Some(credential)),
         };
         Some(Serves { group, credential })
     }
@@ -486,11 +495,19 @@ impl Security {
                 let _: &NetworkKeys = run.serving()?;
                 Admission::Wpa2(pmk)
             }
-            Self::Wpa3 { run, .. } => Admission::Wpa3 {
+            Self::Wpa2AndWpa3 { pmk, run, .. } => Admission::Wpa2AndWpa3(
+                pmk,
+                SaeAdmission {
+                    pmksa,
+                    exchanges,
+                    tokens: &run.serving()?.tokens,
+                },
+            ),
+            Self::Wpa3 { run, .. } => Admission::Wpa3(SaeAdmission {
                 pmksa,
                 exchanges,
                 tokens: &run.serving()?.tokens,
-            },
+            }),
         })
     }
 
@@ -499,6 +516,7 @@ impl Security {
         match self {
             Self::Open(_) => ApSecurityPolicy::Open,
             Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
+            Self::Wpa2AndWpa3 { .. } => ApSecurityPolicy::Wpa2AndWpa3,
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }

@@ -437,7 +437,7 @@ fn unanswered(bench: &mut Bench<'_>, client: &mut Client) {
 
 /// Bring the query that `request` starts to an end without an answer, each Request of it ended
 /// by `end`.
-fn asked(bench: &mut Bench<'_>, request: &[u8], end: FrameEnd) {
+pub(super) fn asked(bench: &mut Bench<'_>, request: &[u8], end: FrameEnd) {
     let did = bench.hear(request);
     assert!(did.starts_with("0: protected query"), "{did}");
     assert!(did.ends_with("association 30"), "{did}");

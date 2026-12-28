@@ -42,10 +42,23 @@ fn wpa2(rsn_ie: &[u8]) -> bool {
 fn the_personal_profile_advertises_its_recorded_element() {
     assert_eq!(AP_WPA2_RSN_ELEMENT, PSK_ABLE);
     assert_eq!(AP_WPA3_RSN_ELEMENT, SAE);
+    // PSK, PSK by SHA-256 and SAE.
+    assert_eq!(
+        AP_WPA2_AND_WPA3_RSN_ELEMENT,
+        [
+            0x30, 34, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 3, 0, 0, 0x0f, 0xac, 2, 0,
+            0x0f, 0xac, 6, 0, 0x0f, 0xac, 8, 0x80, 0, 0, 0, 0, 0x0f, 0xac, 6,
+        ]
+    );
+    assert_eq!(
+        ApSecurityPolicy::Wpa2AndWpa3.advertisement().rsnxe(),
+        AP_SAE_H2E_RSNX_ELEMENT.as_bytes()
+    );
     assert_eq!(AP_SAE_H2E_RSNX_ELEMENT.as_bytes(), [244, 1, 0x20]);
     for policy in [
         ApSecurityPolicy::Open,
         ApSecurityPolicy::Wpa2,
+        ApSecurityPolicy::Wpa2AndWpa3,
         ApSecurityPolicy::Wpa3,
     ] {
         assert_eq!(
@@ -167,6 +180,39 @@ fn wpa3_admits_sae_that_protects_its_management_and_nothing_else() {
         .err(),
         Some(NotOffered)
     );
+}
+
+#[test]
+fn a_network_of_both_admits_by_the_one_suite_that_is_named() {
+    let of = |suites: &[u8], capabilities: u8| {
+        let mut element = std::vec![0x30, 0, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4];
+        element.extend([u8::try_from(suites.len()).unwrap(), 0]);
+        for suite in suites {
+            element.extend([0, 0x0f, 0xac, *suite]);
+        }
+        element.extend([capabilities, 0]);
+        element[1] = u8::try_from(element.len() - 2).unwrap();
+        element
+    };
+    let by = |element: &[u8]| {
+        admit_personal(&request(ElementOccurrence::Once(element))).map(|admitted| match admitted {
+            PersonalRequest::Psk(psk) => (Some(psk.suite), psk.management),
+            PersonalRequest::Sae(_) => (None, FrameProtection::Protected),
+        })
+    };
+    use FrameProtection::{Protected, Unprotected};
+    assert_eq!(by(&of(&[2], 0)), Ok((Some(RsnApSuite::Psk), Unprotected)));
+    assert_eq!(by(&of(&[2], 0x80)), Ok((Some(RsnApSuite::Psk), Protected)));
+    let sha256 = Some(RsnApSuite::PskSha256);
+    assert_eq!(by(&of(&[6], 0)), Ok((sha256, Unprotected)));
+    assert_eq!(by(&of(&[6], 0xc0)), Ok((sha256, Protected)));
+    assert_eq!(by(&of(&[8], 0x80)), Ok((None, Protected)));
+    // SAE without protected management, two suites, and one that is not offered.
+    for refused in [of(&[8], 0), of(&[2, 8], 0x80), of(&[24], 0x80)] {
+        assert_eq!(by(&refused), Err(NotOffered));
+    }
+    // A WPA2 network offers no PSK by SHA-256.
+    assert!(!wpa2(&of(&[6], 0x80)));
 }
 
 #[test]

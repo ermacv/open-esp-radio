@@ -3,6 +3,7 @@
 use super::{Bssid, StaCommand, StaDisconnectReason};
 
 use core::{fmt, marker::PhantomData};
+use oer_protocols_ieee80211_wire::security::LinkSecurity;
 use oer_protocols_radio_contracts_installation::{PoolPath, Root};
 
 /// A command kind whose one admission credit is available.
@@ -157,6 +158,8 @@ pub enum StaCommandOutcome {
         channel: oer_protocols_ieee80211_wire::channel::Channel,
         /// The PHY mode the station associated in.
         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
+        /// How the link is protected.
+        security: LinkSecurity,
     },
     ConnectFailed(StaDisconnectReason),
     Disconnected(StaDisconnectReason),

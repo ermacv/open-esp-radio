@@ -55,6 +55,7 @@ use oer_protocols_ieee80211_wire::{
 };
 
 mod agreements;
+mod both;
 mod golden;
 mod life;
 mod table;
@@ -261,6 +262,8 @@ struct Bench<'p> {
     curve: CurveEngine,
     /// What the last association made known.
     made: Option<ClientFacts>,
+    /// How the link is protected of the client that joined last.
+    joined: Option<LinkSecurity>,
     /// The link that was made last.
     link: Option<ClientLink>,
     /// What the members ask of every transmitter, as the engine was told last.
@@ -367,6 +370,14 @@ fn wpa3() -> ApSecurity {
     }
 }
 
+/// A network of both, of one password.
+fn both() -> ApSecurity {
+    ApSecurity::Wpa2AndWpa3 {
+        pmk: Pmk::from_bytes(PMK),
+        credential: credential(),
+    }
+}
+
 const fn wpa2() -> ApSecurity {
     ApSecurity::Wpa2 {
         pmk: Pmk::from_bytes(PMK),
@@ -412,6 +423,7 @@ impl<'p> Bench<'p> {
             watched: Vec::new(),
             starting: None,
             made: None,
+            joined: None,
             link: None,
             protection: None,
             switch: None,
@@ -526,7 +538,12 @@ impl<'p> Bench<'p> {
                     ApNotice::NotStarted(why) => format!("not started {why:?}"),
                     ApNotice::Stopped => "stopped".to_string(),
                     ApNotice::Switches(switches) => format!("switches {switches:?}"),
-                    ApNotice::Joined { client, .. } => format!("{}: joined", client.get()),
+                    ApNotice::Joined {
+                        client, security, ..
+                    } => {
+                        self.joined = Some(security);
+                        format!("{}: joined", client.get())
+                    }
                     ApNotice::Left { client, cause, .. } => {
                         format!("{}: left {cause:?}", client.get())
                     }
@@ -917,6 +934,14 @@ impl Client {
             rsn: rsn.to_vec(),
             ..Self::new(last)
         }
+    }
+
+    /// The same by SHA-256.
+    fn sha256(last: u8) -> Self {
+        let mut client = Self::able(last);
+        client.rsn[19] = 6;
+        client.akm = Akm::PskSha256;
+        client
     }
 
     /// Whether its element says that it is able to protect its management frames.

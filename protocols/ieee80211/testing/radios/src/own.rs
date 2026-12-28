@@ -155,6 +155,9 @@ impl<'r, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T, I
         self.log.tells(Told::Own(told));
     }
     fn told(&mut self, told: AccessPointTold<'id, CLIENTS>) {
+        if let AccessPointTold::Joined { security, .. } = &told {
+            self.log.links.push(*security);
+        }
         let told = own_told(told, self.log.now, &mut self.start, &mut self.stop);
         self.log.tells(Told::Own(told));
     }
@@ -434,6 +437,12 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                     Network::Wpa2 => ApSecurity::Wpa2 {
                                                         pmk: Pmk::from_bytes(PMK),
                                                     },
+                                                    Network::Wpa2AndWpa3 => {
+                                                        ApSecurity::Wpa2AndWpa3 {
+                                                            pmk: Pmk::from_bytes(PMK),
+                                                            credential: credential(),
+                                                        }
+                                                    }
                                                     Network::Wpa3 => ApSecurity::Wpa3 {
                                                         credential: credential(),
                                                     },
@@ -459,6 +468,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                         let shown = Shown {
                                             told: application.log.told,
                                             at: application.log.at,
+                                            links: application.log.links,
                                             runs,
                                             seen,
                                             cuts: at,

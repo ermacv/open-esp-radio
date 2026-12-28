@@ -45,6 +45,7 @@ use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
+use oer_protocols_ieee80211_wire::security::{LinkSecurity, rsn::Akm};
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
@@ -385,6 +386,8 @@ pub(crate) struct Authorized {
     pub announced: Announced,
     pub watch: Watch,
     pub reading: Reading,
+    /// By which its keys were made; an open network's client has none.
+    akm: Option<Akm>,
     pub management: Management,
     pub agreements: Agreements,
 }
@@ -518,6 +521,25 @@ pub(crate) enum Client {
 }
 
 impl Client {
+    /// Whether SAE proved it for the association that it asks for or makes: not one that is authorized.
+    pub const fn proves_itself_by_sae(&self) -> bool {
+        match self {
+            Self::Authenticated(client) => matches!(client.proof, Proof::Sae),
+            Self::Associating(Associating {
+                start: Start::Rsn { handshake, .. },
+                ..
+            })
+            | Self::Handshaking(Handshaking { handshake, .. }) => {
+                matches!(handshake.akm(), Akm::Sae)
+            }
+            Self::Free
+            | Self::Associating(_)
+            | Self::Authorized(_)
+            | Self::Leaving(_)
+            | Self::Left(..) => false,
+        }
+    }
+
     /// Whether the client's robust management frames are protected, its key known.
     pub const fn shielded(&self) -> bool {
         match self {
@@ -708,11 +730,15 @@ impl Release<'_> {
 }
 
 /// The application is told of an authorized client.
-pub(crate) struct Joined<'p>(&'p mut Announced);
+pub(crate) struct Joined<'p> {
+    /// How its link is protected.
+    pub security: LinkSecurity,
+    announced: &'p mut Announced,
+}
 
 impl Joined<'_> {
     pub const fn went(self) {
-        *self.0 = Announced::Everyone;
+        *self.announced = Announced::Everyone;
     }
 }
 
@@ -1096,7 +1122,7 @@ impl Place {
                             peer,
                             facts,
                             Announced::Engine,
-                            Management::Open,
+                            (None, Management::Open),
                             now,
                             policy,
                         )),
@@ -1274,11 +1300,14 @@ impl Place {
                     client.peer,
                     client.facts,
                     Announced::Nobody,
-                    if client.shielded() {
-                        Management::Ccmp(Protection::new())
-                    } else {
-                        Management::Open
-                    },
+                    (
+                        Some(client.handshake.akm()),
+                        if client.shielded() {
+                            Management::Ccmp(Protection::new())
+                        } else {
+                            Management::Open
+                        },
+                    ),
                     now,
                     policy,
                 ));
@@ -1445,7 +1474,7 @@ impl Authorized {
         peer: Peer,
         facts: ClientFacts,
         announced: Announced,
-        management: Management,
+        (akm, management): (Option<Akm>, Management),
         now: Instant,
         policy: &ApPolicyValues,
     ) -> Self {
@@ -1459,6 +1488,7 @@ impl Authorized {
             announced,
             watch: Watch::Until(now.saturating_add(policy.inactivity.get())),
             reading: Reading::Idle,
+            akm,
             management,
             agreements: match policy.agreements {
                 ClientAgreements::Nothing => Agreements::Nothing,
@@ -1471,6 +1501,20 @@ impl Authorized {
         }
     }
 
+    /// How its link is protected.
+    const fn security(&self) -> LinkSecurity {
+        match self.akm {
+            None => LinkSecurity::Open,
+            Some(akm) => LinkSecurity::Rsn {
+                akm,
+                management: match self.management {
+                    Management::Open => FrameProtection::Unprotected,
+                    Management::Ccmp(_) => FrameProtection::Protected,
+                },
+            },
+        }
+    }
+
     /// See [`Place::owes`].
     fn owes(&mut self, now: Instant, ready: Ready) -> Option<Owes<'_>> {
         match self.announced {
@@ -1479,7 +1523,12 @@ impl Authorized {
                     .word()
                     .then_some(Owes::Release(Release(&mut self.announced)));
             }
-            Announced::Engine => return Some(Owes::Joined(Joined(&mut self.announced))),
+            Announced::Engine => {
+                return Some(Owes::Joined(Joined {
+                    security: self.security(),
+                    announced: &mut self.announced,
+                }));
+            }
             Announced::Everyone => {}
         }
         if self.asks_last_heard(now) && self.reading == Reading::Idle && ready.word() {

@@ -137,7 +137,7 @@ use {
     oer_protocols_ieee80211_wire::{
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
         scan::ScanRecord,
-        security::{AssociationAkm, AssociationSecurity, RsnAssociation},
+        security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation},
         sequence::SequenceNumber,
         station::{
             AssociationCapabilities, AssociationRequest, OpenAuthenticationRequest, SelectedRsn,
@@ -404,6 +404,8 @@ pub enum StaNotice {
         channel: Channel,
         /// The PHY the station associated in.
         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
+        /// How the link is protected.
+        security: LinkSecurity,
     },
     /// The station left its network, or failed to join one.
     Disconnected(StaDisconnectReason),
@@ -1433,6 +1435,19 @@ struct Connected<T: StaTypes, C: InstanceChannel> {
     overlaps: Overlaps,
     /// The supplicant of a protected link and its group key's handshake.
     rsn: Option<ConnectedRsn>,
+}
+
+impl<T: StaTypes, C: InstanceChannel> Connected<T, C> {
+    /// How the link is protected.
+    const fn security(&self) -> LinkSecurity {
+        match &self.rsn {
+            None => LinkSecurity::Open,
+            Some(rsn) => LinkSecurity::Rsn {
+                akm: rsn.supplicant.akm(),
+                management: protection_of(rsn.management.as_ref()),
+            },
+        }
+    }
 }
 
 /// Where the network of a link goes, as its beacons say.
@@ -2665,6 +2680,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                         bssid: connected.bssid,
                         channel: connected.channel.channel(),
                         phy: connected.peer.associated.format.mode(),
+                        security: connected.security(),
                     });
                 }
             }
@@ -4933,6 +4949,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 bssid: connected.bssid,
                 channel: connected.channel.channel(),
                 phy: connected.peer.associated.format.mode(),
+                security: connected.security(),
             };
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }

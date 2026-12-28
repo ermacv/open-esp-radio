@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::channel::Channel;
+use oer_protocols_ieee80211_wire::security::LinkSecurity;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
 use crate::failing::RadioFailure;
@@ -145,6 +146,8 @@ pub enum AccessPointTold<'id, const CLIENTS: usize> {
     Joined {
         client: Index<CLIENTS>,
         address: IndividualAddress,
+        /// How its link is protected.
+        security: LinkSecurity,
     },
     /// An associated client left.
     Left {
@@ -382,8 +385,16 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
             }
             // Its stop says so.
             ApNotice::Switches(Switches::Stopped) => {}
-            ApNotice::Joined { client, address } => {
-                return Some(AccessPointTold::Joined { client, address });
+            ApNotice::Joined {
+                client,
+                address,
+                security,
+            } => {
+                return Some(AccessPointTold::Joined {
+                    client,
+                    address,
+                    security,
+                });
             }
             ApNotice::Left {
                 client,

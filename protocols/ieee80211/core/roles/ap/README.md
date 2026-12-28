@@ -2,8 +2,8 @@
 
 `oer-protocols-ieee80211-core-roles-ap`: the access point's control plane as
 one sans-IO machine, `machine::AccessPoint`. It decides who is a client, in
-which state and with which keys, for an open network, one of WPA2
-or one of WPA3, both personal. No other crate uses it yet.
+which state and with which keys, for an open network, or a personal one of WPA2,
+of WPA3 or of both. No other crate uses it yet.
 
 The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
@@ -94,8 +94,8 @@ table, run through the public calls.
 - A link is made held when the association is accepted, passes the
   handshake's EAPOL, and carries data from Message 4 on, on an open network from the
   delivery of the response on.
-- No client holds a PMK: a step of its handshake is lent the network's, or on
-  a WPA3 network that of the client's last SAE exchange, from the PMKSA cache.
+- No client holds a PMK: a step of its handshake is lent the network's, or, of
+  one that joins by SAE, that of the client's last exchange, from the PMKSA cache. Which, its handshake's AKM says.
 - A run's group keys are drawn at its start, and the engine has the BSS with the GTK before
   anybody is admitted. A start that the engine refuses is told (`ApNotice::NotStarted`), and the
   network is idle again.
@@ -127,6 +127,20 @@ point.**
 - Open System is answered: a client that names a PMKID of the cache resumes it.
   Without one its association is refused with status 53.
 
+## A network of WPA2 and WPA3
+
+`ApSecurity::Wpa2AndWpa3` is the transition mode of the Wi-Fi Alliance's WPA3 Specification 4.0, 2.3: PSK, PSK by
+SHA-256 and SAE in one RSN element, of one password. A client joins by the one AKM that its request names; a request
+that names several is refused. What is said above of SAE holds for one that joins by it.
+
+| The client | asks for SAE | asks for the pre-shared key |
+| --- | --- | --- |
+| proved itself by SAE | by the PMK of that exchange | is refused with status 43, a rule of ours |
+| came by Open System | by a PMKSA of the cache that it names, else refused with status 53 | joins |
+| is authorized | is asked first whether it holds its association, where that protects its management frames | the same |
+
+`ApNotice::Joined` says by which AKM a client joined and whether its management frames are protected.
+
 ## Protected management frames
 
 Whether an association protects them is the client's fact, held from its start: the access point is able to in every
@@ -135,6 +149,7 @@ network that protects its links, so the client's own element decides (IEEE Std 8
 | Network | It says | A client that is able to | One that is not |
 | --- | --- | --- | --- |
 | WPA2 | MFPC, BIP-CMAC-128 | protects them | joins without |
+| WPA2 and WPA3 | MFPC, BIP-CMAC-128 | protects them | joins without by the pre-shared key; by SAE is refused |
 | WPA3 | MFPC and MFPR, BIP-CMAC-128 | protects them | is refused |
 
 - Such a client's Deauthentication, Disassociation and SA Query are protected under its

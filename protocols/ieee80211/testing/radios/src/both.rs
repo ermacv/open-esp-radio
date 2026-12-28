@@ -396,7 +396,10 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
             Of::Station(StationTold::Connected(permission, end)) => {
                 home(&mut self.connect, permission);
                 match end {
-                    Connected::Linked(_) => Told::Linked,
+                    Connected::Linked(link) => {
+                        self.log.links.push(link.security);
+                        Told::Linked
+                    }
                     Connected::GivenUp(why) => Told::GivenUp(why),
                     Connected::Replaced => Told::Replaced,
                 }
@@ -800,6 +803,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                             let shown = Shown {
                                                 told: application.log.told,
                                                 at: application.log.at,
+                                                links: application.log.links,
                                                 runs,
                                                 seen,
                                                 cuts: at,
