@@ -19,7 +19,7 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
-use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks};
+use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{

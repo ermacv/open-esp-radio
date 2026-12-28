@@ -20,6 +20,7 @@ use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort as _, FrameSource as _, LinkState, PortWakes as _, Priority, Way,
 };
 
+use crate::RadioEnd as _;
 use crate::{Interface, Lanes, Marks};
 
 const PREEMPTIONS: usize = 3;

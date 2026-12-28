@@ -9,7 +9,7 @@ use std::task::Wake;
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
-use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks};
+use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::{Peer, Room};
 use oer_protocols_ieee80211_core_datapath::network::{Receives as _, Sends as _};
