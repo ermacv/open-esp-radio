@@ -8,7 +8,10 @@ const A0: u32 = 10;
 const A1: u32 = 11;
 const A2: u32 = 12;
 const A3: u32 = 13;
+const A4: u32 = 14;
+const S1: u32 = 9;
 const SP: u32 = 2;
+const NOP: u32 = 0b001_0011;
 
 /// `lw rd, offset(rs)`.
 fn load(rd: u32, offset: u32, rs: u32) -> u32 {
@@ -283,6 +286,15 @@ fn a_constant_that_keeps_the_loop_or_that_a_way_round_misses_ends_nothing() {
         branch(EQUAL, A2, 0, 4, 0),
     ];
     assert_eq!(polls_of(&kept), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // Whichever of the two is written last.
+    let kept = [
+        load(A0, 0, A1),
+        add(A2, 0, 0),
+        branch(NOT_EQUAL, A0, 0, 2, 4),
+        add(A2, 0, 1),
+        branch(EQUAL, A2, 0, 4, 0),
+    ];
+    assert_eq!(polls_of(&kept), [(0, LoadAddress::Unread, Turns::Wait)]);
     let missed = [
         load(A0, 0, A1),
         branch(NOT_EQUAL, A0, 0, 1, 3),
@@ -299,4 +311,89 @@ fn a_constant_that_keeps_the_loop_or_that_a_way_round_misses_ends_nothing() {
         branch(EQUAL, A2, 0, 4, 0),
     ];
     assert_eq!(polls_of(&loaded), [(0, LoadAddress::Unread, Turns::Wait)]);
+}
+
+/// The first queue of a category's two identifiers, as the compiler lays it
+/// (`QueueSet::each_of` of `protocols/ieee80211/core/datapath`, whose two choices of a place are
+/// jump tables of eight): the register that counts holds a loaded place in between, so does the one
+/// that the end compares, and the bound stands in a third since before the loop. `bound` is the
+/// instruction before the loop, `again` the branch behind the place that the stack gave, and
+/// `against` the register that the last branch compares the count with.
+fn two_turns(bound: u32, again: u32, against: u32) -> [u32; 15] {
+    [
+        bound,
+        add(A2, 0, 0),
+        // The loop: a place of two, and what lies there.
+        add(A4, A1, 0),
+        branch(EQUAL, A0, 0, 3, 5),
+        add(A4, A1, 4),
+        load(A0, 0, A4),
+        // The turns so far, in the register that held the place.
+        add(A4, A2, 1),
+        branch(EQUAL, A0, 0, 7, 13),
+        // A place of two that the frame keeps, in the register that counts.
+        branch(EQUAL, A0, A1, 8, 11),
+        load(A2, 0x10, SP),
+        branch(EQUAL, 0, 0, 10, 12),
+        load(A2, 0x14, SP),
+        again,
+        add(A2, 0, 1),
+        branch(NOT_EQUAL, A4, against, 14, 2),
+    ]
+}
+
+/// The two loads of the frame, by what ends the loop.
+fn own_stack(turns: Turns) -> Vec<(u32, LoadAddress, Turns)> {
+    [9, 11]
+        .map(|site| (site, LoadAddress::Stack, turns))
+        .to_vec()
+}
+
+#[test]
+fn a_loop_counts_where_several_ways_lead_to_its_count_and_its_bound_stands_before_it() {
+    let out = branch(NOT_EQUAL, A2, 0, 12, 15);
+    let counts = two_turns(add(A3, 0, 2), out, A3);
+    assert_eq!(polls_of(&counts), own_stack(Turns::Count));
+}
+
+#[test]
+fn a_wait_on_its_own_stack_in_such_a_loop_is_found() {
+    // It goes round until the frame's word is no longer zero, whatever is counted.
+    let until = branch(EQUAL, A2, 0, 12, 2);
+    let waits = two_turns(add(A3, 0, 2), until, A3);
+    assert_eq!(polls_of(&waits), own_stack(Turns::Wait));
+}
+
+#[test]
+fn a_bound_from_before_the_loop_ends_it_only_where_it_is_known_and_reached() {
+    let out = branch(NOT_EQUAL, A2, 0, 12, 15);
+    for (bound, why) in [
+        (NOP, "the caller gave it"),
+        (load(A3, 0x18, SP), "it was loaded"),
+        (add(A3, 0, 1), "the count goes past it"),
+    ] {
+        let words = two_turns(bound, out, A3);
+        assert_eq!(polls_of(&words), own_stack(Turns::Wait), "{why}");
+    }
+    // One way to the loop sets it and the other brings the caller's.
+    let mut one_way = vec![branch(EQUAL, A0, 0, 0, 2)];
+    one_way.extend(two_turns(add(A3, 0, 2), out, A3));
+    let turns: Vec<_> = polls_of(&one_way)
+        .into_iter()
+        .map(|(_, _, turns)| turns)
+        .collect();
+    assert_eq!(turns, [Turns::Wait; 2]);
+    // A call before the loop keeps a saved register and no other.
+    for (register, turns) in [(S1, Turns::Count), (A3, Turns::Wait)] {
+        let mut words = vec![add(register, 0, 2)];
+        // Behind the loop's fifteen words, the bound and the function's return.
+        let called = call(TEXT + 4, TEXT + 4 * 17);
+        words.extend(two_turns(called, out, register));
+        let found = polls_of(&words);
+        let expected = own_stack(turns)
+            .into_iter()
+            .map(|(site, address, turns)| (site + 1, address, turns))
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected, "register {register}");
+    }
 }

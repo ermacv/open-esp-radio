@@ -275,9 +275,7 @@ Module map:
 - the station's SAE PMKSA cache, `oer_protocols_ieee80211_core_security_rsn::pmksa::PmksaCache` keyed
   by BSSID and SSID, owned by the station across connections;
 - `ftm`, `twt`: bounded requester state and deadlines; their presence does not
-  establish a chip timestamp or wake-schedule implementation. FTM local
-  exchange timing carries a `NonZeroU8` dialog token from validation through
-  replay tracking; terminal token zero cannot enter that state. The TWT wake
+  establish a chip timestamp or wake-schedule implementation. The TWT wake
   plan is computed in `TsfInstant`s of one TSF generation the caller tracks;
   its intervals and guards are `TsfDuration`s. A guard that reaches behind the
   epoch is a wake now, and an endpoint beyond the epoch is `BeyondTsfRange`;
@@ -292,28 +290,20 @@ the association, so no terminal flag or repeatable terminal operation remains.
 A comeback retains the received-frame count and gets a fresh request schedule
 and response deadline after its wait. A second temporary refusal ends it.
 
-FTM starts by consuming `FtmRequester` into an owned `FtmSession`.
-Its peer is a checked `IndividualAddress`. `FtmOperationId` has private
-fields and is obtained from that session; its getters expose diagnostics.
-`service` transfers that session into the transmission handle until
-`complete` or `reject_hardware_admission` consumes it; a completion takes
-no separate requester argument. The copyable generation numbers are
-diagnostics within one requester, not completion authority. Only an owned
-`FtmTerminal` returns the requester for another operation. A competing
-request retains its value and names the current `SessionTerminal` as its
-wait source; waiting sessions expose their exact `next_deadline`.
+The FTM requester has one session at a time, in an `FtmRoom` that it borrows. `place` lends what may
+be asked now: an idle one starts, one that runs is cancelled, and one that ended is read. Its request
+goes out as one value that nobody can copy (`FtmTransmission`) and is given back with what came of it,
+which is never refused; a session that is cancelled meanwhile ends then, and one that the peer answered
+meanwhile goes on, however the request comes back. The value borrows the room too,
+so another requester is made there when it is gone. A policy is checked where it is made, with the room
+for its exchanges (`FtmPolicy<SAMPLES>`), so a start refuses nothing.
 
-Cancelling a session with a completed RX result returns that result.
-Cancellation and failure otherwise return collected samples plus the
-unmatched local timestamp pair. A session is refused before its start alone,
-with its requester, where its samples have no room: neither the clock's end nor
-the numbers', which wrap, refuses anything. Forgetting
-an affine handle forfeits that operation; it cannot unlock or complete a
-different one. These ownership contracts establish no FTM
-timestamp-capture or calibrated-distance capability.
-Samples live in one bounded `heapless::Vec`, whose length is the count.
-The terminal takes this vector by value, preserving order through completion,
-failure and cancellation without sparse entries or a separate counter.
+The exchanges stay in the room, in their order, until the end is read, also those of a session that
+failed or was cancelled. Each has the four times as they were taken, t1 and t4 of the peer's clock and
+t2 and t3 of ours; the types keep the clocks apart, and one function takes a span of the one for a span
+of the other, as if both ran at one rate. An exchange whose times say no way has the reason
+(`FtmNoRoundTrip`) and does not end its session. This establishes no FTM timestamp capture and no
+calibrated distance.
 
 The TWT requester gives out three values that nobody can copy: a frame to send
 (`IndividualTwtTransmission`), an agreement for the hardware to take
@@ -321,7 +311,8 @@ The TWT requester gives out three values that nobody can copy: a frame to send
 is given back once with what came of it, and that is never refused. Its flow is
 busy until then: no setup is taken in it. A teardown of the access point, and
 the end of the association (`leaves`), end a busy flow as its value comes back,
-and an agreement that the hardware took meanwhile is let go again. A flow that
+and an agreement that the hardware took meanwhile is let go again. An answer that
+is read before its setup is back counts as that comes, however it did. A flow that
 is ended by us lets the hardware go first and tells the access point then. The
 requester lies in an `IndividualTwtRoom` that it and its values borrow, so
 another is made there when the last of them is gone. A value that is dropped

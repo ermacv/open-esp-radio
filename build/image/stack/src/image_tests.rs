@@ -32,6 +32,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         loads: observer.loads,
         predecessors: observer.predecessors,
         edges: observer.edges,
+        jumps_known: false,
         open_graph: observer.open_graph,
     }
 }
