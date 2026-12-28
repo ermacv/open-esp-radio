@@ -587,6 +587,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     fn turn(&mut self, came: Came, timer: &RadioTimer<'_>) {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
+        if came.port.tx.is_raised() {
+            crate::ends::SPANS[2].ends();
+            crate::ends::SPANS[3].begins();
+        }
         let mut turn = self.ends.turn(self.port, timer.now());
         turn.network.seen[3] = turn.network.seen[3].wrapping_add(1);
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
@@ -1027,9 +1031,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             low(ends()),
         ];
         let _unused = (queue, gate);
-        beacons.late_sum = self.engine.why(self.port, 0);
-        let other = self.engine.why(self.port, 1);
-        beacons.kbps = Some((other, 0));
+        let [a, b, c, d] = crate::ends::SPANS.each_ref().map(crate::ends::Span::take);
+        beacons.late_sum = a.0 | (b.0 << 16);
+        beacons.kbps = Some((c.0 | (d.0 << 16), 0));
+        beacons.heard = a.1;
+        beacons.risen = b.1;
+        beacons.untold = c.1;
         Received {
             probe_responses,
             beacons,

@@ -395,7 +395,9 @@ impl Network {
                     Work::Offers(_) | Work::Nothing => {}
                 }
                 while side.port.lend(|asked, slot| {
+                    crate::ends::SPANS[0].ends();
                     let answer = work.write(own, asked, slot, now);
+                    crate::ends::SPANS[1].begins();
                     let at = if matches!(answer, Answer::Unused) {
                         4
                     } else {

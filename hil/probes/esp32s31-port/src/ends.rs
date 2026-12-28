@@ -143,6 +143,40 @@ impl Ends {
     }
 }
 
+/// A measure: the cycles from one mark to the next, their sum in microseconds, the longest, the count.
+pub(crate) struct Span(pub(crate) [core::sync::atomic::AtomicU32; 4]);
+impl Span {
+    const fn new() -> Self {
+        Self([const { core::sync::atomic::AtomicU32::new(0) }; 4])
+    }
+    pub(crate) fn begins(&self) {
+        let now = oer_portable_machine_riscv::cycle32().count() | 1;
+        self.0[0].store(now, core::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn ends(&self) {
+        use core::sync::atomic::Ordering::SeqCst;
+        let began = self.0[0].swap(0, SeqCst);
+        if began != 0 {
+            let took = oer_portable_machine_riscv::cycle32()
+                .count()
+                .wrapping_sub(began)
+                / 320;
+            self.0[1].fetch_add(took, SeqCst);
+            self.0[2].fetch_max(took, SeqCst);
+            self.0[3].fetch_add(1, SeqCst);
+        }
+    }
+    pub(crate) fn take(&self) -> (u32, u16) {
+        use core::sync::atomic::Ordering::SeqCst;
+        let count = self.0[3].swap(0, SeqCst).max(1);
+        let mean = self.0[1].swap(0, SeqCst) / count;
+        let most = self.0[2].swap(0, SeqCst);
+        (mean, u16::try_from(most).unwrap_or(u16::MAX))
+    }
+}
+/// Lent until written, written until taken, taken until settled, settled until lent.
+pub(crate) static SPANS: [Span; 4] = [const { Span::new() }; 4];
+
 /// The network as the engine sees it: the bridge's end on this level, and who has a link.
 pub(crate) struct Net {
     bridge: NetEnd,
@@ -234,12 +268,16 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
 
     fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
         self.seen[1] = self.seen[1].wrapping_add(1);
+        SPANS[3].ends();
+        SPANS[0].begins();
         self.bridge.grant(grant);
     }
 
     fn answer(&mut self) -> Option<Answer<Buffer, PEERS, MSDU>> {
         let answer = self.bridge.answer();
         if answer.is_some() {
+            SPANS[1].ends();
+            SPANS[2].begins();
             self.seen[2] = self.seen[2].wrapping_add(1);
         }
         answer
