@@ -208,9 +208,9 @@ pub fn parse_link(text: &str) -> Result<StationLink> {
             .ok_or_else(|| format!("the router's channel line is unreadable: `{}`", line.trim()))?;
         let channel = on.channel();
         link.channel = Some(channel.primary());
-        link.frequency_mhz = Some(channel.primary_frequency_mhz().into());
+        link.frequency_mhz = Some(channel.primary_frequency().mhz().into());
         link.width_mhz = match on {
-            Tuned::On(channel) | Tuned::NoHt(channel) => Some(channel.bandwidth_mhz().into()),
+            Tuned::On(channel) | Tuned::NoHt(channel) => Some(channel.bandwidth().mhz().into()),
             // A width none of ours is, which no figure of a run may take for one.
             Tuned::Other(_) => None,
         };

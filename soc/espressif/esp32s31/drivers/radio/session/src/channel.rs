@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 /// [`PhyChannelWidth`] cites it).
 pub const fn phy_channel(channel: Ghz2_4Channel) -> ChannelRequest {
     ChannelRequest {
-        frequency: TableFrequency::clamped(channel.center_frequency_mhz()),
+        frequency: TableFrequency::clamped(channel.center_frequency().mhz()),
         width: match channel.width() {
             ChannelWidth::Mhz20 => PhyChannelWidth::Mhz20,
             ChannelWidth::Mhz40Above => PhyChannelWidth::Mhz40SecondaryAbove,
@@ -30,7 +30,7 @@ const _: () = {
     let mut rows = oer_protocols_ieee80211_wire::channel::Channel::ALL.as_slice();
     while let Some((row, rest)) = rows.split_first() {
         if let Some(channel) = row.ghz2_4_channel()
-            && phy_channel(channel).frequency.mhz() != channel.center_frequency_mhz()
+            && phy_channel(channel).frequency.mhz() != channel.center_frequency().mhz()
         {
             panic!("a 2.4-GHz channel's centre is outside the PHY's frequency table");
         }

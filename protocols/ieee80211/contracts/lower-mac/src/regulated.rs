@@ -66,8 +66,8 @@ static SPANS: [FrequencySpan; Channel::COUNT] = const {
     while let (Some((channel, rest)), Some((cell, cells_rest))) =
         (channels.split_first(), cells.split_first_mut())
     {
-        let half_khz = channel.bandwidth_mhz() as u32 * 500;
-        let center_khz = channel.center_frequency_mhz() as u32 * 1_000;
+        let half_khz = channel.bandwidth().khz() / 2;
+        let center_khz = channel.center_frequency().khz();
         *cell = match FrequencySpan::new(center_khz - half_khz, center_khz + half_khz) {
             Some(span) => span,
             None => panic!("a channel occupies no frequencies"),
@@ -100,8 +100,8 @@ mod tests {
     fn every_channel_spans_its_width_and_a_ghz2_4_channel_the_same() {
         for channel in Channel::ALL {
             let span = RegulatedChannel::new(channel).span();
-            let center = u32::from(channel.center_frequency_mhz()) * 1000;
-            let half = u32::from(channel.bandwidth_mhz()) * 500;
+            let center = u32::from(channel.center_frequency().mhz()) * 1000;
+            let half = u32::from(channel.bandwidth().mhz()) * 500;
             assert_eq!(
                 (span.low_khz(), span.high_khz()),
                 (center - half, center + half)

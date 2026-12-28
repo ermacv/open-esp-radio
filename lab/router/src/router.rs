@@ -42,6 +42,7 @@
 
 use std::{fmt, time::Duration};
 
+use oer_protocols_ieee80211_wire::channel::Frequency;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_regulatory::Country;
 use zeroize::Zeroizing;
@@ -850,14 +851,15 @@ impl Wireless {
 
 /// `* <MHz>[.0] MHz [<channel>] (…)` of `iw phy <phy> info`: the channel
 /// and the rest of the line, which carries `disabled` or `no IR`.
-fn phy_channel(line: &str) -> Option<(u8, u16, &str)> {
+fn phy_channel(line: &str) -> Option<(u8, Frequency, &str)> {
     let rest = line.trim().strip_prefix("* ")?;
     let (frequency, rest) = rest.split_once(" MHz [")?;
     let frequency = frequency
         .strip_suffix(".0")
         .unwrap_or(frequency)
-        .parse::<u16>()
-        .ok()?;
+        .parse()
+        .ok()
+        .map(Frequency::from_mhz)?;
     let (channel, rest) = rest.split_once(']')?;
     Some((channel.parse().ok()?, frequency, rest))
 }
@@ -877,7 +879,7 @@ pub fn check_channel(text: &str, channel: Ghz2_4Channel, country: Option<Country
             },
         )
     };
-    let (channel, frequency) = (channel.primary(), channel.primary_frequency_mhz());
+    let (channel, frequency) = (channel.primary(), channel.primary_frequency());
     let mut found = None;
     for (number, line) in text.lines().enumerate() {
         if line.trim().is_empty() {

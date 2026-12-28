@@ -553,7 +553,7 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
             interface: INTERFACE.to_owned(),
             channel: channel.primary(),
             width: recorded(channel.width()),
-            centre_mhz: channel.center_frequency_mhz(),
+            centre_mhz: channel.center_frequency().mhz(),
             octets: kept.0,
             listened: CaptureListened { from, until },
             went_on_ms: u64::try_from(AFTER_STOP.as_millis()).unwrap_or(u64::MAX),

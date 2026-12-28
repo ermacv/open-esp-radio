@@ -375,7 +375,11 @@ fn a_header_of_the_stand_s_router_reads() {
         panic!("{:?}", read.rate);
     };
     assert_eq!(
-        (rate.mcs().index(), rate.bandwidth().mhz(), rate.short_gi()),
+        (
+            rate.mcs().index(),
+            rate.bandwidth().width().mhz(),
+            rate.short_gi()
+        ),
         (7, 40, true)
     );
     // Cut in its fields, or longer than the record.

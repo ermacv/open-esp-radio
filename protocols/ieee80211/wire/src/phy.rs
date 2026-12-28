@@ -10,6 +10,7 @@
 use oer_portable_time_values::Duration;
 
 use crate::ampdu::{PsduOctets, SubframeDistance};
+use crate::channel::Bandwidth;
 
 /// A data rate. Rates of all PPDU formats compare by it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -98,13 +99,14 @@ pub enum PpduBandwidth {
 }
 
 impl PpduBandwidth {
-    pub const fn mhz(self) -> u16 {
-        match self {
+    /// The megahertz of it: of both halves of 80+80 MHz.
+    pub const fn width(self) -> Bandwidth {
+        Bandwidth::from_mhz(match self {
             Self::Mhz20 => 20,
             Self::Mhz40 => 40,
             Self::Mhz80 => 80,
             Self::Mhz160 => 160,
-        }
+        })
     }
 }
 
