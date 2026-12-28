@@ -2975,7 +2975,7 @@ sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
 
 [[vendor-narrowings]]
 name = "set_nrx_quotient_low_bits"
-field = "WIFI_BB.NRX_FREQUENCY_CONTROL.BITS_0_23_OPAQUE"
+field = "WIFI_BB.NRX_FREQUENCY_CONTROL.FREQUENCY_RECIPROCAL"
 value = "u32"
 arithmetic = "low-bits"
 description = "phy_nrx_freq_set masks its signed quotient to the low 24 bits before the store."

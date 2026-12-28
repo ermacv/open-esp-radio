@@ -197,15 +197,12 @@ mod foreign_word_tests {
                     frequency
                         .wifi_bb
                         .read_channel_cbw_control_0()
-                        .bits_0_1_opaque(),
+                        .primary_position(),
+                    frequency.wifi_bb.read_channel_cbw_control_1().width_mode(),
                     frequency
                         .wifi_bb
                         .read_channel_cbw_control_1()
-                        .bits_2_4_opaque(),
-                    frequency
-                        .wifi_bb
-                        .read_channel_cbw_control_1()
-                        .bits_0_1_opaque(),
+                        .channel_width(),
                 );
                 // HT40 with the secondary below, as the radio system lowers it.
                 write_back_wifi_mac_foreign_words(
@@ -221,15 +218,12 @@ mod foreign_word_tests {
                         frequency
                             .wifi_bb
                             .read_channel_cbw_control_0()
-                            .bits_0_1_opaque(),
+                            .primary_position(),
+                        frequency.wifi_bb.read_channel_cbw_control_1().width_mode(),
                         frequency
                             .wifi_bb
                             .read_channel_cbw_control_1()
-                            .bits_2_4_opaque(),
-                        frequency
-                            .wifi_bb
-                            .read_channel_cbw_control_1()
-                            .bits_0_1_opaque(),
+                            .channel_width(),
                     ),
                     baseband
                 );

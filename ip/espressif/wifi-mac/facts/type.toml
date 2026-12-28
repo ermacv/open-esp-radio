@@ -159,11 +159,6 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."MULTI_BSSID_CONTROL_INTERFACE_1.BITS_28_31_OPAQUE"]
-sources = ["S31_MMIO_USE_2010402C", "S31_MMIO_DECLARED_2010402C"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."BROADCAST_RU_LOW"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
@@ -339,23 +334,23 @@ sources = ["S31_MMIO_USE_2010408C", "S31_MMIO_DECLARED_2010408C"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0090_OPAQUE"]
-sources = ["S31_MMIO_USE_20104090"]
+[review.entity."RX_START_DESCRIPTOR"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_WORDS_20261228", "S31_MMIO_USE_20104090"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0090_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104090", "S31_MMIO_DECLARED_20104090"]
+[review.entity."RX_START_DESCRIPTOR.DESCRIPTOR_ADDRESS"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_WORDS_20261228", "S31_MMIO_USE_20104090", "S31_MMIO_DECLARED_20104090"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0094_OPAQUE"]
-sources = ["S31_MMIO_USE_20104094"]
+[review.entity."RX_COM_DESCRIPTOR"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_WORDS_20261228", "S31_MMIO_USE_20104094"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0094_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104094", "S31_MMIO_DECLARED_20104094"]
+[review.entity."RX_COM_DESCRIPTOR.DESCRIPTOR_ADDRESS"]
+sources = ["BLOB_LIBPP_RX_DESCRIPTOR_WORDS_20261228", "S31_MMIO_USE_20104094", "S31_MMIO_DECLARED_20104094"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -471,11 +466,6 @@ provenance = "observed"
 
 [review.entity."WORD_00AC_OPAQUE"]
 sources = ["S31_MMIO_USE_201040AC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_00AC_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -619,8 +609,8 @@ sources = ["BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_00F0_OPAQUE.BIT_16_OPAQUE"]
-sources = ["BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
+[review.entity."WORD_00F0_OPAQUE.BB_ERROR_CODE_ENABLE"]
+sources = ["BLOB_LIBPP_RX_ERROR_DUMP_FOUR_WORDS_20261228", "BLOB_MAC_ERROR_FRAME_DUMP_20261103"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -646,13 +636,13 @@ provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."MISC_PACKET_POLICY.BITS_0_7_OPAQUE"]
-sources = ["S31_MMIO_USE_201040F4", "S31_MMIO_DECLARED_201040F4", "BLOB_MAC_MISC_FCS_FILTER_20261104"]
+[review.entity."MISC_PACKET_POLICY.BB_ERROR_CODE"]
+sources = ["BLOB_LIBPP_RX_ERROR_DUMP_FOUR_WORDS_20261228", "S31_MMIO_USE_201040F4", "S31_MMIO_DECLARED_201040F4", "BLOB_MAC_MISC_FCS_FILTER_20261104"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."MISC_PACKET_POLICY.BITS_17_25_OPAQUE"]
-sources = ["S31_MMIO_USE_201040F4", "S31_MMIO_DECLARED_201040F4", "BLOB_MAC_MISC_FCS_FILTER_20261104"]
+[review.entity."MISC_PACKET_POLICY.ERROR_BIT_MASK_LOW"]
+sources = ["BLOB_LIBPP_RX_ERROR_DUMP_FOUR_WORDS_20261228", "S31_MMIO_USE_201040F4", "S31_MMIO_DECLARED_201040F4", "BLOB_MAC_MISC_FCS_FILTER_20261104"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1058,17 +1048,12 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
 provenance = "observed"
 
-[review.entity."TRANSMITTER_ADDRESS_WORD_0.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201042A4", "S31_MMIO_DECLARED_201042A4"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TRANSMITTER_ADDRESS_WORD_1"]
 sources = ["BLOB_LIBPP_DBG_READ_INTERNAL_TXBA"]
 provenance = "observed"
 
-[review.entity."TRANSMITTER_ADDRESS_WORD_1.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201042A8", "S31_MMIO_DECLARED_201042A8"]
+[review.entity."TRANSMITTER_ADDRESS_WORD_1.ADDRESS_BYTES_0_3"]
+sources = ["BLOB_LIBPP_TXBA_TRANSMITTER_20261228", "S31_MMIO_USE_201042A8", "S31_MMIO_DECLARED_201042A8"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1196,11 +1181,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
 
-[review.entity."FREQUENCY_HOP_ERROR.BITS_16_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104394", "S31_MMIO_DECLARED_20104394"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."RX_STATISTICS_TRIGGER"]
 sources = ["BLOB_LIBPP_PP_DEBUG_HW_STATISTICS"]
 provenance = "observed"
@@ -1221,8 +1201,8 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
 provenance = "observed"
 
-[review.entity."RX_TRIGGER.BITS_16_31_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_201043A0"]
+[review.entity."RX_TRIGGER.TX_BF_REPORT_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_DECLARED_201043A0"]
 
 [review.entity."TB_TRANSMISSION"]
 sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
@@ -1240,11 +1220,6 @@ provenance = "observed"
 
 [review.entity."WORD_03A8_OPAQUE"]
 sources = ["S31_MMIO_USE_201043A8", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_03A8_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201043A8", "S31_MMIO_DECLARED_201043A8"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1689,8 +1664,8 @@ sources = ["S31_MMIO_USE_20104494"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0494_OPAQUE.BIT_15_OPAQUE"]
-sources = ["S31_MMIO_USE_20104494", "S31_MMIO_DECLARED_20104494"]
+[review.entity."WORD_0494_OPAQUE.HE_TB_BY_HAND"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_20104494", "S31_MMIO_DECLARED_20104494"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1699,18 +1674,8 @@ sources = ["S31_MMIO_USE_201044C4"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_04C4_OPAQUE.BITS_0_29_OPAQUE"]
-sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."WORD_04C8_OPAQUE"]
 sources = ["S31_MMIO_USE_201044C8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_04C8_OPAQUE.BITS_0_27_OPAQUE"]
-sources = ["S31_MMIO_USE_201044C8", "S31_MMIO_DECLARED_201044C8"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -1719,28 +1684,13 @@ sources = ["S31_MMIO_USE_201044CC"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_04CC_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201044CC", "S31_MMIO_DECLARED_201044CC"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."WORD_04D0_OPAQUE"]
 sources = ["S31_MMIO_USE_201044D0"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_04D0_OPAQUE.BITS_0_30_OPAQUE"]
-sources = ["S31_MMIO_USE_201044D0", "S31_MMIO_DECLARED_201044D0"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."WORD_04D4_OPAQUE"]
 sources = ["S31_MMIO_USE_201044D4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_04D4_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201044D4", "S31_MMIO_DECLARED_201044D4"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -2647,11 +2597,6 @@ sources = ["S31_MMIO_USE_20104C50"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0C50_OPAQUE.BITS_0_15_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C50", "S31_MMIO_DECLARED_20104C50"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."DELAY_SECONDARY"]
 sources = ["BLOB_LIBPP_MAC_TXRX_CALLBACKS", "BLOB_LIBPP_HAL_WDEV_DELAY_DEBUG", "ROM_REV0_PHY_SIFS_REG_INIT"]
 provenance = "observed"
@@ -2781,7 +2726,7 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 
 [review.entity."WORD_0C74_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C74"]
+sources = ["BLOB_LIBRFTEST_MAC_WORDS_20261228", "S31_MMIO_USE_20104C74"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -3049,7 +2994,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 
 [review.entity."TXRX_PREFIX_FEATURE_EDGES"]
-sources = ["BLOB_LIBPP_MAC_TXRX_INIT_PREFIX", "BLOB_LIBPP_HAL_INIT_TAIL"]
+sources = ["BLOB_LIBPP_WDEVOPTIONS_NAME_20261228", "BLOB_LIBPP_MAC_TXRX_INIT_PREFIX", "BLOB_LIBPP_HAL_INIT_TAIL"]
 provenance = "observed"
 accuracy = "exact"
 
@@ -3141,11 +3086,6 @@ accuracy = "exact"
 [review.entity."MODE_CONTROL.BIT_3_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104C98"]
 
-[review.entity."MODE_CONTROL.BITS_6_12_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C98", "S31_MMIO_DECLARED_20104C98"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TXRX_PREFIX_SHARED_ENABLE_CONTROL"]
 sources = ["BLOB_LIBPP_MAC_TXRX_INIT_PREFIX"]
 provenance = "observed"
@@ -3206,16 +3146,6 @@ accuracy = "exact"
 
 [review.entity."FIELD_CONTROL.BITS_4_7_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104CA8"]
-
-[review.entity."FIELD_CONTROL.BIT_3_OPAQUE"]
-sources = ["S31_MMIO_USE_20104CA8", "S31_MMIO_DECLARED_20104CA8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."FIELD_CONTROL.BITS_8_12_OPAQUE"]
-sources = ["S31_MMIO_USE_20104CA8", "S31_MMIO_DECLARED_20104CA8"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."CONTROL"]
 sources = ["HW_WIFIMAC_WORDS_ABOUT_A_START_20261223", "OPEN_DRIVER_PROMISCUOUS_RX_FRONTIER", "BLOB_LIBPP_MAC_CHANNEL_SWITCH", "BLOB_LIBPP_PM_TX_BLOCK_20260927"]
@@ -3296,7 +3226,7 @@ sources = ["HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227", "S31_MMIO_MANUAL_20104CB
 provenance = "observed"
 
 [review.entity."QUEUE_STATE_CLEAR.BITS_8_15_OPAQUE"]
-sources = ["S31_MMIO_MANUAL_20104CB0"]
+sources = ["BLOB_LIBPP_QUEUE_STATE_MASKS_20261228", "S31_MMIO_MANUAL_20104CB0"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -3422,9 +3352,6 @@ provenance = "observed"
 [review.entity."QUEUE_STATE.TRIGGER_FLOW_QUEUE_3"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_TX_TRIGGER_FLOW", "PROMOTED_LMAC_TX"]
 provenance = "observed"
-
-[review.entity."QUEUE_STATE.BITS_28_31_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104CB4"]
 
 [review.entity."COMPLETE_CLEAR"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221", "PROMOTED_LMAC_TX"]
@@ -3923,21 +3850,6 @@ accuracy = "exact"
 sources = ["ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"]
 provenance = "observed"
 
-[review.entity."WDEV_TIMER_TARGET_1_CONTROL.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_USE_20104DF8", "S31_MMIO_DECLARED_20104DF8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WDEV_TIMER_TARGET_1_CONTROL.BITS_1_23_OPAQUE"]
-sources = ["S31_MMIO_USE_20104DF8_RUN", "S31_MMIO_DECLARED_20104DF8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WDEV_TIMER_TARGET_1_CONTROL.BITS_25_26_OPAQUE"]
-sources = ["S31_MMIO_USE_20104DF8_RUN", "S31_MMIO_DECLARED_20104DF8"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."WDEV_TIMER_TARGET_1_VALUE"]
 sources = ["ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"]
 provenance = "observed"
@@ -3994,11 +3906,6 @@ provenance = "observed"
 [review.entity."TB_TX_CONTROL.CLEAR_15"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX"]
 provenance = "observed"
-
-[review.entity."TB_TX_CONTROL.BITS_0_13_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E04", "S31_MMIO_DECLARED_20104E04"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."TB_TX_CONTROL.BITS_16_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20104E04", "S31_MMIO_DECLARED_20104E04"]
@@ -4078,11 +3985,6 @@ sources = ["S31_MMIO_USE_20104E3C"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0E3C_OPAQUE.BITS_0_8_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."DIAG0"]
 sources = ["BLOB_LIBPP_PP_DEBUG_DIAGNOSTIC_STATISTICS"]
 provenance = "observed"
@@ -4122,81 +4024,6 @@ provenance = "observed"
 [review.entity."DIAG_SELECT.VALUE"]
 sources = ["BLOB_LIBPP_PP_DEBUG_DIAGNOSTIC_STATISTICS"]
 provenance = "observed"
-
-[review.entity."WORD_0E74_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E74_OPAQUE.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E74", "S31_MMIO_DECLARED_20104E74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E74_OPAQUE.BITS_0_23_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E74_RUN", "S31_MMIO_DECLARED_20104E74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E74_OPAQUE.BITS_25_26_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E74_RUN", "S31_MMIO_DECLARED_20104E74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E7C_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E7C_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E7C", "S31_MMIO_DECLARED_20104E7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E80_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E80"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E80_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E80", "S31_MMIO_DECLARED_20104E80"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E84_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E84"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E84_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E84", "S31_MMIO_DECLARED_20104E84"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E84_OPAQUE.BITS_14_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E84", "S31_MMIO_DECLARED_20104E84"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E84_OPAQUE.BITS_7_13_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E84_RUN", "S31_MMIO_DECLARED_20104E84"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E88_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E88"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E88_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E88", "S31_MMIO_DECLARED_20104E88"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0E88_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E88", "S31_MMIO_DECLARED_20104E88"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."DISABLE_BITMAP"]
 sources = ["BLOB_HE_TRIGGER_QUEUE_AND_NARROW_RU_STORES_20261224", "HW_WIFIMAC_HE_WORDS_20261224"]
@@ -4328,156 +4155,6 @@ completeness = "complete"
 [review.entity."EXTRA_SOFTAP_RX_BLOCK_ACK_BITMAP_HIGH.BITMAP"]
 sources = ["BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK"]
 provenance = "observed"
-
-[review.entity."WORD_0EF0_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EF0_OPAQUE.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF0", "S31_MMIO_DECLARED_20104EF0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EF0_OPAQUE.BITS_0_23_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF0_RUN", "S31_MMIO_DECLARED_20104EF0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EF0_OPAQUE.BITS_25_26_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF0_RUN", "S31_MMIO_DECLARED_20104EF0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EF8_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EF8_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EF8", "S31_MMIO_DECLARED_20104EF8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EFC_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EFC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0EFC_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104EFC", "S31_MMIO_DECLARED_20104EFC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F00_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F00"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F00_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F00", "S31_MMIO_DECLARED_20104F00"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F00_OPAQUE.BITS_14_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F00", "S31_MMIO_DECLARED_20104F00"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F00_OPAQUE.BITS_7_13_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F00_RUN", "S31_MMIO_DECLARED_20104F00"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F04_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F04"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F04_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F04", "S31_MMIO_DECLARED_20104F04"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F04_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F04", "S31_MMIO_DECLARED_20104F04"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F6C_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F6C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F6C_OPAQUE.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F6C", "S31_MMIO_DECLARED_20104F6C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F6C_OPAQUE.BITS_0_23_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F6C_RUN", "S31_MMIO_DECLARED_20104F6C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F6C_OPAQUE.BITS_25_26_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F6C_RUN", "S31_MMIO_DECLARED_20104F6C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F74_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F74_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F74", "S31_MMIO_DECLARED_20104F74"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F78_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F78"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F78_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F78", "S31_MMIO_DECLARED_20104F78"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F7C_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F7C_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F7C", "S31_MMIO_DECLARED_20104F7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F7C_OPAQUE.BITS_14_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F7C", "S31_MMIO_DECLARED_20104F7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F7C_OPAQUE.BITS_7_13_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F7C_RUN", "S31_MMIO_DECLARED_20104F7C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F80_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F80"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F80_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F80", "S31_MMIO_DECLARED_20104F80"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_0F80_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20104F80", "S31_MMIO_DECLARED_20104F80"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."WORD_0FE8_OPAQUE"]
 sources = ["S31_MMIO_USE_20104FE8"]
@@ -4864,38 +4541,33 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
 
-[review.entity."WORD_11E0_OPAQUE"]
-sources = ["S31_MMIO_USE_201051E0"]
+[review.entity."ACK_ARRIVAL_FRACTION%s"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051E0", "S31_MMIO_DECLARED_2010525C", "S31_MMIO_DECLARED_201052D8", "S31_MMIO_DECLARED_20105354", "S31_MMIO_DECLARED_201053D0", "S31_MMIO_DECLARED_2010544C", "S31_MMIO_DECLARED_201054C8", "S31_MMIO_DECLARED_20105544", "S31_MMIO_USE_2010525C", "S31_MMIO_USE_201052D8", "S31_MMIO_USE_20105354", "S31_MMIO_USE_201053D0", "S31_MMIO_USE_2010544C", "S31_MMIO_USE_201054C8", "S31_MMIO_USE_20105544"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_11E0_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_201051E0", "S31_MMIO_DECLARED_201051E0"]
+[review.entity."DEPARTURE_TIME%s"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051E4", "S31_MMIO_DECLARED_20105260", "S31_MMIO_DECLARED_201052DC", "S31_MMIO_DECLARED_20105358", "S31_MMIO_DECLARED_201053D4", "S31_MMIO_DECLARED_20105450", "S31_MMIO_DECLARED_201054CC", "S31_MMIO_DECLARED_20105548", "S31_MMIO_USE_20105260", "S31_MMIO_USE_201052DC", "S31_MMIO_USE_20105358", "S31_MMIO_USE_201053D4", "S31_MMIO_USE_20105450", "S31_MMIO_USE_201054CC", "S31_MMIO_USE_20105548"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_11E4_OPAQUE"]
-sources = ["S31_MMIO_USE_201051E4"]
+[review.entity."DEPARTURE_TIME%s.MICROS"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051E4", "S31_MMIO_DECLARED_201051E4", "S31_MMIO_DECLARED_20105260", "S31_MMIO_DECLARED_201052DC", "S31_MMIO_DECLARED_20105358", "S31_MMIO_DECLARED_201053D4", "S31_MMIO_DECLARED_20105450", "S31_MMIO_DECLARED_201054CC", "S31_MMIO_DECLARED_20105548", "S31_MMIO_USE_20105260", "S31_MMIO_USE_201052DC", "S31_MMIO_USE_20105358", "S31_MMIO_USE_201053D4", "S31_MMIO_USE_20105450", "S31_MMIO_USE_201054CC", "S31_MMIO_USE_20105548"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_11E4_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201051E4", "S31_MMIO_DECLARED_201051E4"]
+[review.entity."ACK_ARRIVAL_TIME%s"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051EC", "S31_MMIO_DECLARED_20105268", "S31_MMIO_DECLARED_201052E4", "S31_MMIO_DECLARED_20105360", "S31_MMIO_DECLARED_201053DC", "S31_MMIO_DECLARED_20105458", "S31_MMIO_DECLARED_201054D4", "S31_MMIO_DECLARED_20105550", "S31_MMIO_USE_20105268", "S31_MMIO_USE_201052E4", "S31_MMIO_USE_20105360", "S31_MMIO_USE_201053DC", "S31_MMIO_USE_20105458", "S31_MMIO_USE_201054D4", "S31_MMIO_USE_20105550"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_11EC_OPAQUE"]
-sources = ["S31_MMIO_USE_201051EC"]
+[review.entity."ACK_ARRIVAL_TIME%s.TICK"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051EC", "S31_MMIO_DECLARED_201051EC", "S31_MMIO_DECLARED_20105268", "S31_MMIO_DECLARED_201052E4", "S31_MMIO_DECLARED_20105360", "S31_MMIO_DECLARED_201053DC", "S31_MMIO_DECLARED_20105458", "S31_MMIO_DECLARED_201054D4", "S31_MMIO_DECLARED_20105550", "S31_MMIO_USE_20105268", "S31_MMIO_USE_201052E4", "S31_MMIO_USE_20105360", "S31_MMIO_USE_201053DC", "S31_MMIO_USE_20105458", "S31_MMIO_USE_201054D4", "S31_MMIO_USE_20105550"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_11EC_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_201051EC", "S31_MMIO_DECLARED_201051EC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_11EC_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201051EC", "S31_MMIO_DECLARED_201051EC"]
+[review.entity."ACK_ARRIVAL_TIME%s.MICROS_LOW"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051EC", "S31_MMIO_DECLARED_201051EC", "S31_MMIO_DECLARED_20105268", "S31_MMIO_DECLARED_201052E4", "S31_MMIO_DECLARED_20105360", "S31_MMIO_DECLARED_201053DC", "S31_MMIO_DECLARED_20105458", "S31_MMIO_DECLARED_201054D4", "S31_MMIO_DECLARED_20105550", "S31_MMIO_USE_20105268", "S31_MMIO_USE_201052E4", "S31_MMIO_USE_20105360", "S31_MMIO_USE_201053DC", "S31_MMIO_USE_20105458", "S31_MMIO_USE_201054D4", "S31_MMIO_USE_20105550"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -4984,41 +4656,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
 
-[review.entity."WORD_125C_OPAQUE"]
-sources = ["S31_MMIO_USE_2010525C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_125C_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_2010525C", "S31_MMIO_DECLARED_2010525C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1260_OPAQUE"]
-sources = ["S31_MMIO_USE_20105260"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1260_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105260", "S31_MMIO_DECLARED_20105260"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1268_OPAQUE"]
-sources = ["S31_MMIO_USE_20105268"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1268_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20105268", "S31_MMIO_DECLARED_20105268"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1268_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105268", "S31_MMIO_DECLARED_20105268"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TX_QUEUE_INFORMATION_Q5"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
@@ -5104,41 +4741,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
 
-[review.entity."WORD_12D8_OPAQUE"]
-sources = ["S31_MMIO_USE_201052D8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12D8_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_201052D8", "S31_MMIO_DECLARED_201052D8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12DC_OPAQUE"]
-sources = ["S31_MMIO_USE_201052DC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12DC_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201052DC", "S31_MMIO_DECLARED_201052DC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12E4_OPAQUE"]
-sources = ["S31_MMIO_USE_201052E4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12E4_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_201052E4", "S31_MMIO_DECLARED_201052E4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_12E4_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201052E4", "S31_MMIO_DECLARED_201052E4"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TX_QUEUE_INFORMATION_Q4"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
@@ -5223,41 +4825,6 @@ completeness = "complete"
 [review.entity."TX_BLOCK_ACK_TRANSMITTER_ADDRESS_LOW_Q4.ADDRESS_BYTES_0_3"]
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
-
-[review.entity."WORD_1354_OPAQUE"]
-sources = ["S31_MMIO_USE_20105354"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1354_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_20105354", "S31_MMIO_DECLARED_20105354"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1358_OPAQUE"]
-sources = ["S31_MMIO_USE_20105358"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1358_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105358", "S31_MMIO_DECLARED_20105358"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1360_OPAQUE"]
-sources = ["S31_MMIO_USE_20105360"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1360_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20105360", "S31_MMIO_DECLARED_20105360"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1360_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105360", "S31_MMIO_DECLARED_20105360"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."PLCP1%s"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_KEY_ENTRY", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
@@ -5779,13 +5346,13 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_ACK_LEVEL_20261227", "HW_WIFIMAC
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."PRIMARY%s.BITS_8_11_OPAQUE"]
-sources = ["S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
+[review.entity."PRIMARY%s.MATCH"]
+sources = ["BLOB_LIBPP_TX_RESULT_MATCH_20261228", "S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."PRIMARY%s.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
+[review.entity."PRIMARY%s.TIMES_VALID"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5815,33 +5382,13 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "BLOB_LMAC_TX_COMPLETE_S
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."ALTERNATE%s.BITS_8_11_OPAQUE"]
-sources = ["S31_MMIO_USE_201053CC", "S31_MMIO_USE_20105448", "S31_MMIO_USE_201054C4", "S31_MMIO_USE_20105540", "S31_MMIO_DECLARED_201053CC"]
+[review.entity."ALTERNATE%s.MATCH"]
+sources = ["BLOB_LIBPP_TX_RESULT_MATCH_20261228", "S31_MMIO_USE_201053CC", "S31_MMIO_USE_20105448", "S31_MMIO_USE_201054C4", "S31_MMIO_USE_20105540", "S31_MMIO_DECLARED_201053CC"]
 accuracy = "exact"
 completeness = "partial"
 
 [review.entity."ALTERNATE%s.BITS_16_30_OPAQUE"]
 sources = ["S31_MMIO_USE_201053CC", "S31_MMIO_USE_20105448", "S31_MMIO_USE_201054C4", "S31_MMIO_USE_20105540", "S31_MMIO_DECLARED_201053CC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13D0_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13D0_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D0", "S31_MMIO_DECLARED_201053D0"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13D4_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13D4_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D4", "S31_MMIO_DECLARED_201053D4"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5856,28 +5403,13 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "S31_MMIO_USE_201051E8_R
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."AUX_C%s.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D8", "S31_MMIO_USE_20105454", "S31_MMIO_USE_201054D0", "S31_MMIO_USE_2010554C", "S31_MMIO_DECLARED_201053D8", "S31_MMIO_USE_201051E8", "S31_MMIO_DECLARED_201051E8", "S31_MMIO_USE_20105264", "S31_MMIO_DECLARED_20105264", "S31_MMIO_USE_201052E0", "S31_MMIO_DECLARED_201052E0", "S31_MMIO_USE_2010535C", "S31_MMIO_DECLARED_2010535C"]
+[review.entity."AUX_C%s.DEPARTURE_TICK"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201053D8", "S31_MMIO_USE_20105454", "S31_MMIO_USE_201054D0", "S31_MMIO_USE_2010554C", "S31_MMIO_DECLARED_201053D8", "S31_MMIO_USE_201051E8", "S31_MMIO_DECLARED_201051E8", "S31_MMIO_USE_20105264", "S31_MMIO_DECLARED_20105264", "S31_MMIO_USE_201052E0", "S31_MMIO_DECLARED_201052E0", "S31_MMIO_USE_2010535C", "S31_MMIO_DECLARED_2010535C"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."AUX_C%s.BITS_14_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201053D8", "S31_MMIO_USE_20105454", "S31_MMIO_USE_201054D0", "S31_MMIO_USE_2010554C", "S31_MMIO_DECLARED_201053D8", "S31_MMIO_USE_201051E8", "S31_MMIO_DECLARED_201051E8", "S31_MMIO_USE_20105264", "S31_MMIO_DECLARED_20105264", "S31_MMIO_USE_201052E0", "S31_MMIO_DECLARED_201052E0", "S31_MMIO_USE_2010535C", "S31_MMIO_DECLARED_2010535C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13DC_OPAQUE"]
-sources = ["S31_MMIO_USE_201053DC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13DC_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_201053DC", "S31_MMIO_DECLARED_201053DC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_13DC_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201053DC", "S31_MMIO_DECLARED_201053DC"]
+[review.entity."AUX_C%s.ACK_ARRIVAL_MICROS_HIGH"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201053D8", "S31_MMIO_USE_20105454", "S31_MMIO_USE_201054D0", "S31_MMIO_USE_2010554C", "S31_MMIO_DECLARED_201053D8", "S31_MMIO_USE_201051E8", "S31_MMIO_DECLARED_201051E8", "S31_MMIO_USE_20105264", "S31_MMIO_DECLARED_20105264", "S31_MMIO_USE_201052E0", "S31_MMIO_DECLARED_201052E0", "S31_MMIO_USE_2010535C", "S31_MMIO_DECLARED_2010535C"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5959,41 +5491,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
 
-[review.entity."WORD_144C_OPAQUE"]
-sources = ["S31_MMIO_USE_2010544C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_144C_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_2010544C", "S31_MMIO_DECLARED_2010544C"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1450_OPAQUE"]
-sources = ["S31_MMIO_USE_20105450"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1450_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105450", "S31_MMIO_DECLARED_20105450"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1458_OPAQUE"]
-sources = ["S31_MMIO_USE_20105458"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1458_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20105458", "S31_MMIO_DECLARED_20105458"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1458_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105458", "S31_MMIO_DECLARED_20105458"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TX_QUEUE_INFORMATION_Q1"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
@@ -6072,41 +5569,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA"]
 provenance = "observed"
 
-[review.entity."WORD_14C8_OPAQUE"]
-sources = ["S31_MMIO_USE_201054C8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14C8_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_201054C8", "S31_MMIO_DECLARED_201054C8"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14CC_OPAQUE"]
-sources = ["S31_MMIO_USE_201054CC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14CC_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201054CC", "S31_MMIO_DECLARED_201054CC"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14D4_OPAQUE"]
-sources = ["S31_MMIO_USE_201054D4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14D4_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_201054D4", "S31_MMIO_DECLARED_201054D4"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_14D4_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_201054D4", "S31_MMIO_DECLARED_201054D4"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TX_QUEUE_INFORMATION_Q0"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
@@ -6177,41 +5639,6 @@ completeness = "complete"
 
 [review.entity."TX_BLOCK_ACK_TRANSMITTER_ADDRESS_LOW_Q0.ADDRESS_BYTES_0_3"]
 sources = ["BLOB_LIBPP_DBG_READ_RX_BA", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"]
-
-[review.entity."WORD_1544_OPAQUE"]
-sources = ["S31_MMIO_USE_20105544"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1544_OPAQUE.BITS_0_18_OPAQUE"]
-sources = ["S31_MMIO_USE_20105544", "S31_MMIO_DECLARED_20105544"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1548_OPAQUE"]
-sources = ["S31_MMIO_USE_20105548"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1548_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105548", "S31_MMIO_DECLARED_20105548"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1550_OPAQUE"]
-sources = ["S31_MMIO_USE_20105550"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1550_OPAQUE.BITS_0_6_OPAQUE"]
-sources = ["S31_MMIO_USE_20105550", "S31_MMIO_DECLARED_20105550"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."WORD_1550_OPAQUE.BITS_18_31_OPAQUE"]
-sources = ["S31_MMIO_USE_20105550", "S31_MMIO_DECLARED_20105550"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."HE_SCRATCH%s"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_DBG_READ_TX_MPLEN", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_HE_INIT_PIN_20261108"]
@@ -6602,6 +6029,271 @@ accuracy = "exact"
 completeness = "partial"
 
 
+[review.entity."ACK_ARRIVAL_FRACTION%s.VALID"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051E0", "S31_MMIO_DECLARED_201051E0", "S31_MMIO_DECLARED_2010525C", "S31_MMIO_DECLARED_201052D8", "S31_MMIO_DECLARED_20105354", "S31_MMIO_DECLARED_201053D0", "S31_MMIO_DECLARED_2010544C", "S31_MMIO_DECLARED_201054C8", "S31_MMIO_DECLARED_20105544", "S31_MMIO_USE_2010525C", "S31_MMIO_USE_201052D8", "S31_MMIO_USE_20105354", "S31_MMIO_USE_201053D0", "S31_MMIO_USE_2010544C", "S31_MMIO_USE_201054C8", "S31_MMIO_USE_20105544"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."ACK_ARRIVAL_FRACTION%s.TICK_FRACTION"]
+sources = ["BLOB_LIBPP_TX_TIMES_20261228", "S31_MMIO_USE_201051E0", "S31_MMIO_DECLARED_201051E0", "S31_MMIO_DECLARED_2010525C", "S31_MMIO_DECLARED_201052D8", "S31_MMIO_DECLARED_20105354", "S31_MMIO_DECLARED_201053D0", "S31_MMIO_DECLARED_2010544C", "S31_MMIO_DECLARED_201054C8", "S31_MMIO_DECLARED_20105544", "S31_MMIO_USE_2010525C", "S31_MMIO_USE_201052D8", "S31_MMIO_USE_20105354", "S31_MMIO_USE_201053D0", "S31_MMIO_USE_2010544C", "S31_MMIO_USE_201054C8", "S31_MMIO_USE_20105544"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."TB_TX_CONTROL.BITS_10_13_OPAQUE"]
+sources = ["S31_MMIO_USE_20104E04", "S31_MMIO_DECLARED_20104E04"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."TB_TX_CONTROL.TB_POWER_OUT_OF_RANGE_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_20104E04", "S31_MMIO_DECLARED_20104E04"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."FREQUENCY_HOP_ERROR.BF_NDP_TIMEOUT_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_20104394", "S31_MMIO_DECLARED_20104394"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."FREQUENCY_HOP_ERROR.BF_REPORT_ERROR_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_20104394", "S31_MMIO_DECLARED_20104394"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_03A8_OPAQUE.TB_CCA_CANCEL_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_201043A8", "S31_MMIO_DECLARED_201043A8"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_03A8_OPAQUE.TB_SIFS_ABORT_COUNT"]
+sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_USE_201043A8", "S31_MMIO_DECLARED_201043A8"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_00AC_OPAQUE.RSSI"]
+sources = ["BLOB_LIBRFTEST_BEACON_PRINT_20261228", "S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_00AC_OPAQUE.FORMAT"]
+sources = ["BLOB_LIBRFTEST_BEACON_PRINT_20261228", "S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_00AC_OPAQUE.BIT_21_OPAQUE"]
+sources = ["S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_00AC_OPAQUE.LEGACY_RATE"]
+sources = ["BLOB_LIBRFTEST_BEACON_PRINT_20261228", "S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_00AC_OPAQUE.BITS_0_15_OPAQUE"]
+sources = ["S31_MMIO_USE_201040AC", "S31_MMIO_DECLARED_201040AC"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."MULTI_BSSID_CONTROL_INTERFACE_1.HE_BSSID_ENABLE"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "S31_MMIO_USE_2010402C", "S31_MMIO_DECLARED_2010402C"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."MULTI_BSSID_CONTROL_INTERFACE_1.BSSID_SELECT"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "S31_MMIO_USE_2010402C", "S31_MMIO_DECLARED_2010402C"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."MULTI_BSSID_CONTROL_INTERFACE_1.PARTIAL_BSS_COLOR_ENABLE"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "S31_MMIO_USE_2010402C", "S31_MMIO_DECLARED_2010402C"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."TRANSMITTER_ADDRESS_WORD_0.BITS_16_31_OPAQUE"]
+sources = ["S31_MMIO_USE_201042A4", "S31_MMIO_DECLARED_201042A4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."TRANSMITTER_ADDRESS_WORD_0.ADDRESS_BYTES_4_5"]
+sources = ["BLOB_LIBPP_TXBA_TRANSMITTER_20261228", "S31_MMIO_USE_201042A4", "S31_MMIO_DECLARED_201042A4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."QUEUE_STATE.TRIGGER_FLOW_QUEUE_7"]
+sources = ["BLOB_LIBPP_QUEUE_STATE_MASKS_20261228", "S31_MMIO_DECLARED_20104CB4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."QUEUE_STATE.TRIGGER_FLOW_QUEUE_6"]
+sources = ["BLOB_LIBPP_QUEUE_STATE_MASKS_20261228", "S31_MMIO_DECLARED_20104CB4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."QUEUE_STATE.TRIGGER_FLOW_QUEUE_5"]
+sources = ["BLOB_LIBPP_QUEUE_STATE_MASKS_20261228", "S31_MMIO_DECLARED_20104CB4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."QUEUE_STATE.TRIGGER_FLOW_QUEUE_4"]
+sources = ["BLOB_LIBPP_QUEUE_STATE_MASKS_20261228", "S31_MMIO_DECLARED_20104CB4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04C4_OPAQUE.BITS_23_29_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BIT_22_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BIT_21_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.RU_ALLOCATION"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04C4_OPAQUE.BIT_12_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BITS_9_11_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BITS_6_8_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BIT_5_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BITS_2_4_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C4_OPAQUE.BITS_0_1_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C4", "S31_MMIO_DECLARED_201044C4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C8_OPAQUE.HE_TB_COLUMN_0"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044C8", "S31_MMIO_DECLARED_201044C8"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04C8_OPAQUE.BITS_12_22_OPAQUE"]
+sources = ["S31_MMIO_USE_201044C8", "S31_MMIO_DECLARED_201044C8"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04C8_OPAQUE.HE_TB_COLUMN_1"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044C8", "S31_MMIO_DECLARED_201044C8"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04CC_OPAQUE.HE_SIG_A2"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044CC", "S31_MMIO_DECLARED_201044CC"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04CC_OPAQUE.HE_TB_COLUMN_2"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044CC", "S31_MMIO_DECLARED_201044CC"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04D0_OPAQUE.BITS_26_30_OPAQUE"]
+sources = ["S31_MMIO_USE_201044D0", "S31_MMIO_DECLARED_201044D0"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04D0_OPAQUE.HE_SIG_A1"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044D0", "S31_MMIO_DECLARED_201044D0"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04D4_OPAQUE.BITS_29_31_OPAQUE"]
+sources = ["S31_MMIO_USE_201044D4", "S31_MMIO_DECLARED_201044D4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04D4_OPAQUE.MCS"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044D4", "S31_MMIO_DECLARED_201044D4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_04D4_OPAQUE.BITS_12_24_OPAQUE"]
+sources = ["S31_MMIO_USE_201044D4", "S31_MMIO_DECLARED_201044D4"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_04D4_OPAQUE.HE_TB_COLUMN_3"]
+sources = ["BLOB_LIBRFTEST_HE_TB_FRAME_20261228", "S31_MMIO_USE_201044D4", "S31_MMIO_DECLARED_201044D4"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_0C50_OPAQUE.ACK_TEST_INPUT_1"]
+sources = ["BLOB_LIBRFTEST_MAC_WORDS_20261228", "S31_MMIO_USE_20104C50", "S31_MMIO_DECLARED_20104C50"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_0C50_OPAQUE.ACK_TEST_INPUT_0"]
+sources = ["BLOB_LIBRFTEST_MAC_WORDS_20261228", "S31_MMIO_USE_20104C50", "S31_MMIO_DECLARED_20104C50"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_0E3C_OPAQUE.ADC_TRIGGER_ENABLE"]
+sources = ["BLOB_LIBRFTEST_MAC_WORDS_20261228", "S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."WORD_0E3C_OPAQUE.ADC_TRIGGER_CODE"]
+sources = ["BLOB_LIBRFTEST_MAC_WORDS_20261228", "S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "complete"
+
 [[dictionaries]]
 name = "TX_COMPLETION_STATUS"
 description = "A transmit queue's top-level completion status, the same four bits in PRIMARY and ALTERNATE: libpp[hal_mac_tx.o]::hal_mac_get_txq_complete selects one of the two words and libpp[lmac.o]::lmacProcessTxComplete dispatches its bits 15:12. Status 3 is AUTOTX_CTS_ERR in the text of lmac.o's log; it and every status above 5 end in the wifi_assert of libpp[lmac.o]::lmacProcessTxComplete; rom[]::lmacProcessTxComplete passes over them (BLOB_ROM_TX_COMPLETE_STATUS_DISPATCH_20261224)."
@@ -6786,10 +6478,22 @@ bits = "27"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_28_31_OPAQUE"
-bits = "31:28"
+name = "HE_BSSID_ENABLE"
+bits = "31"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "As in MULTI_BSSID_CONTROL."
+
+[[registers.fields]]
+name = "BSSID_SELECT"
+bits = "30:29"
+class = "read-only"
+description = "As in MULTI_BSSID_CONTROL."
+
+[[registers.fields]]
+name = "PARTIAL_BSS_COLOR_ENABLE"
+bits = "28"
+class = "read-only"
+description = "As in MULTI_BSSID_CONTROL."
 
 [[registers]]
 name = "BROADCAST_RU_LOW"
@@ -7074,26 +6778,26 @@ class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
-name = "WORD_0090_OPAQUE"
+name = "RX_START_DESCRIPTOR"
 offset = 0x90
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "WDEVRXBUFDSCR_START of the vendor. Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "DESCRIPTOR_ADDRESS"
 bits = "31:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "The descriptor that a reception began with, by its name."
 
 [[registers]]
-name = "WORD_0094_OPAQUE"
+name = "RX_COM_DESCRIPTOR"
 offset = 0x94
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "WDEVRXBUFDSCR_COM of the vendor. Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "DESCRIPTOR_ADDRESS"
 bits = "31:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "What COM stands for is not known."
 
 [[registers]]
 name = "RX_CSI_CONTROL"
@@ -7242,8 +6946,32 @@ offset = 0xac
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "RSSI"
+bits = "31:24"
+class = "read-only"
+description = "Signed; librftest adds the noise floor to it and prints the sum as the level."
+
+[[registers.fields]]
+name = "FORMAT"
+bits = "23:22"
+class = "read-only"
+description = "The format of the last frame received: 0 for a frame of no HT."
+
+[[registers.fields]]
+name = "BIT_21_OPAQUE"
+bits = "21"
+class = "read-only"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "LEGACY_RATE"
+bits = "20:16"
+class = "read-only"
+description = "The code of the rate of a legacy frame."
+
+[[registers.fields]]
+name = "BITS_0_15_OPAQUE"
+bits = "15:0"
 class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -7409,9 +7137,10 @@ bits = "15:0"
 class = "read-observed"
 
 [[registers.fields]]
-name = "BIT_16_OPAQUE"
+name = "BB_ERROR_CODE_ENABLE"
 bits = "16"
 class = "read-observed"
+description = "As in RX_ERROR_DUMP: the vendor asks the four words from 0xe8 on, one an interface, for this bit."
 
 [[registers.fields]]
 name = "BITS_17_31_OPAQUE"
@@ -7437,16 +7166,16 @@ class = "plain"
 description = "Project-assigned name. Nonzero input to hal_sniffer_set_promis_misc_pkt sets this bit; zero clears it. The bitmap getter does not establish a hardware error-status meaning."
 
 [[registers.fields]]
-name = "BITS_0_7_OPAQUE"
+name = "BB_ERROR_CODE"
 bits = "7:0"
 class = "plain"
-description = "The vendor misc setter publishes 0x78 when enabled and zero when disabled. Units and individual hardware meaning remain unknown. SOURCE: BLOB_MAC_MISC_FCS_FILTER_20261104."
+description = "As in RX_ERROR_DUMP, whose fourth word this is: 0x78 where the sniffer takes such frames, else 0. The vendor misc setter publishes 0x78 when enabled and zero when disabled. Units and individual hardware meaning remain unknown. SOURCE: BLOB_MAC_MISC_FCS_FILTER_20261104."
 
 [[registers.fields]]
-name = "BITS_17_25_OPAQUE"
+name = "ERROR_BIT_MASK_LOW"
 bits = "25:17"
 class = "plain"
-description = "Constant lanes of the vendor misc-packet-dump profile; individual functions remain unknown. SOURCE: BLOB_MAC_MISC_FCS_FILTER_20261104."
+description = "The nine low bits of ERROR_BIT_MASK of RX_ERROR_DUMP; EXCLUDE_FCS_FAILURE is its tenth. Constant lanes of the vendor misc-packet-dump profile; individual functions remain unknown. SOURCE: BLOB_MAC_MISC_FCS_FILTER_20261104."
 
 [[registers.fields]]
 name = "EXCLUDE_FCS_FAILURE"
@@ -7965,10 +7694,16 @@ offset = 0x2a4
 description = "First WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "BITS_16_31_OPAQUE"
+bits = "31:16"
 class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "ADDRESS_BYTES_4_5"
+bits = "15:0"
+class = "read-only"
+description = "Octet 5 of the address above octet 4."
 
 [[registers]]
 name = "TRANSMITTER_ADDRESS_WORD_1"
@@ -7976,10 +7711,10 @@ offset = 0x2a8
 description = "Second WDEVTXBA TA word printed by the complete blob decoder. Byte ordering is retained as a raw word until a matching live frame qualifies it."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "ADDRESS_BYTES_0_3"
 bits = "31:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Octets 0 to 3 of the address, octet 0 the lowest."
 
 [[registers]]
 name = "CONTROL_SEQUENCE"
@@ -8455,10 +8190,16 @@ bits = "15:0"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_16_31_OPAQUE"
-bits = "31:16"
+name = "BF_NDP_TIMEOUT_COUNT"
+bits = "31:24"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "bf_ndp_timeout of ESP-IDF."
+
+[[registers.fields]]
+name = "BF_REPORT_ERROR_COUNT"
+bits = "23:16"
+class = "read-only"
+description = "bf_report_err of ESP-IDF."
 
 [[registers]]
 name = "LAST_UNMATCHED_ERROR"
@@ -8490,9 +8231,10 @@ bits = "15:0"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_16_31_OPAQUE"
+name = "TX_BF_REPORT_COUNT"
 bits = "31:16"
 class = "read-only"
+description = "tx_bfrpt of ESP-IDF."
 
 [[registers]]
 name = "TB_TRANSMISSION"
@@ -8515,10 +8257,16 @@ offset = 0x3a8
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established. The hardware counts in it: in the low half each MU-BAR for this station whose traffic identifier is not among those that HE_BUFFER_STATUS_CONTROL enables, and the high half rose by one where a Trigger with carrier sense went without its answer."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "TB_CCA_CANCEL_COUNT"
+bits = "31:16"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "tb_cca_cancel of ESP-IDF."
+
+[[registers.fields]]
+name = "TB_SIFS_ABORT_COUNT"
+bits = "15:0"
+class = "read-only"
+description = "tb_sifs_abort of ESP-IDF."
 
 [[registers]]
 name = "DIAG4"
@@ -8807,6 +8555,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "BITS_24_31_OPAQUE"
 bits = "31:24"
 class = "plain"
+description = "The fourth octet of the table: hal_mac_enable_low_rate writes the code of 6 Mb/s in it as in the other three."
 write-range = { min = 0x0, max = 0xff }
 
 [[registers]]
@@ -8916,6 +8665,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "BITS_24_31_OPAQUE"
 bits = "31:24"
 class = "plain"
+description = "The fourth octet of the table: hal_mac_enable_low_rate writes the code of 6 Mb/s in it as in the other three."
 write-range = { min = 0x0, max = 0xff }
 
 [[registers]]
@@ -8949,7 +8699,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "BITS_24_31_OPAQUE"
 bits = "31:24"
 class = "plain"
-description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_set_ack_rate); the hardware meaning is unknown."
+description = "The fourth octet of the table: hal_mac_enable_low_rate writes the code of 6 Mb/s in it as in the other three. Observed as zero in the vendor's store of the whole word (libpp[hal_mac_ctl.o]::hal_he_set_ack_rate); the hardware meaning is unknown."
 
 [[registers]]
 name = "CTS_SCCK_RATE_TABLE"
@@ -9109,10 +8859,10 @@ offset = 0x494
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BIT_15_OPAQUE"
+name = "HE_TB_BY_HAND"
 bits = "15"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "librftest sends an HE TB PPDU of its own making, without a trigger."
 
 [[registers]]
 name = "WORD_04C4_OPAQUE"
@@ -9120,8 +8870,62 @@ offset = 0x4c4
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_29_OPAQUE"
-bits = "29:0"
+name = "BITS_23_29_OPAQUE"
+bits = "29:23"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_22_OPAQUE"
+bits = "22"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_21_OPAQUE"
+bits = "21"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "RU_ALLOCATION"
+bits = "20:13"
+class = "plain"
+description = "The RU of the PPDU, its number in bits 20:14 and zero below."
+
+[[registers.fields]]
+name = "BIT_12_OPAQUE"
+bits = "12"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_9_11_OPAQUE"
+bits = "11:9"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_6_8_OPAQUE"
+bits = "8:6"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BIT_5_OPAQUE"
+bits = "5"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_2_4_OPAQUE"
+bits = "4:2"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_0_1_OPAQUE"
+bits = "1:0"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -9131,10 +8935,22 @@ offset = 0x4c8
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_27_OPAQUE"
-bits = "27:0"
+name = "HE_TB_COLUMN_0"
+bits = "27:23"
+class = "plain"
+description = "Column 0 of the table get_hetb_reg of librftest, by the rate and the RU."
+
+[[registers.fields]]
+name = "BITS_12_22_OPAQUE"
+bits = "22:12"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "HE_TB_COLUMN_1"
+bits = "11:0"
+class = "plain"
+description = "Column 1 of the table get_hetb_reg of librftest, by the rate and the RU."
 
 [[registers]]
 name = "WORD_04CC_OPAQUE"
@@ -9142,10 +8958,16 @@ offset = 0x4cc
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "HE_SIG_A2"
+bits = "31:16"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "HE-SIG-A2 of the PPDU."
+
+[[registers.fields]]
+name = "HE_TB_COLUMN_2"
+bits = "15:0"
+class = "plain"
+description = "Column 2 of the table get_hetb_reg of librftest, by the rate and the RU."
 
 [[registers]]
 name = "WORD_04D0_OPAQUE"
@@ -9153,10 +8975,16 @@ offset = 0x4d0
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_30_OPAQUE"
-bits = "30:0"
+name = "BITS_26_30_OPAQUE"
+bits = "30:26"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "HE_SIG_A1"
+bits = "25:0"
+class = "plain"
+description = "HE-SIG-A1 of the PPDU; librftest writes its value less one."
 
 [[registers]]
 name = "WORD_04D4_OPAQUE"
@@ -9164,10 +8992,28 @@ offset = 0x4d4
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "BITS_29_31_OPAQUE"
+bits = "31:29"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "MCS"
+bits = "28:25"
+class = "plain"
+description = "The four low bits of the code of the HE rate."
+
+[[registers.fields]]
+name = "BITS_12_24_OPAQUE"
+bits = "24:12"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "HE_TB_COLUMN_3"
+bits = "11:0"
+class = "plain"
+description = "Column 3 of the table get_hetb_reg of librftest, by the rate and the RU."
 
 [[registers]]
 name = "DIAG8"
@@ -10469,10 +10315,16 @@ offset = 0xc50
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_15_OPAQUE"
-bits = "15:0"
+name = "ACK_TEST_INPUT_1"
+bits = "15:8"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "tx_ack_init of librftest writes 0x4f in each octet."
+
+[[registers.fields]]
+name = "ACK_TEST_INPUT_0"
+bits = "7:0"
+class = "plain"
+description = "tx_ack_init of librftest writes 0x4f in each octet."
 
 [[registers]]
 name = "DELAY_SECONDARY"
@@ -10661,7 +10513,7 @@ class = "plain"
 [[registers]]
 name = "WORD_0C74_OPAQUE"
 offset = 0xc74
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "The word of a transmission that librftest prints as tx_state; its low octet it prints as Tx Over. Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
 name = "BITS_28_31_OPAQUE"
@@ -10955,7 +10807,7 @@ class = "plain"
 [[registers]]
 name = "TXRX_PREFIX_FEATURE_EDGES"
 offset = 0xc8c
-description = "Four separately ordered prefix updates: first set bits 31,23,15,13 together; set bit 12; set bit 28; later set bit 9 after queue defaults. Complete hal_init repeats the bit-28 set after antenna initialization."
+description = "WDEVOPTIONS of the vendor, whose log prints it whole beside WDEVAXOPTIONS1 (0xc7c) and WDEVAXOPTIONS2 (0xc80). Four separately ordered prefix updates: first set bits 31,23,15,13 together; set bit 12; set bit 28; later set bit 9 after queue defaults. Complete hal_init repeats the bit-28 set after antenna initialization."
 
 [[registers.fields]]
 name = "BIT_9_OPAQUE"
@@ -11073,12 +10925,6 @@ name = "BIT_3_OPAQUE"
 bits = "3"
 class = "plain"
 
-[[registers.fields]]
-name = "BITS_6_12_OPAQUE"
-bits = "12:6"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
 [[registers]]
 name = "TXRX_PREFIX_SHARED_ENABLE_CONTROL"
 offset = 0xca0
@@ -11155,18 +11001,6 @@ name = "BITS_4_7_OPAQUE"
 bits = "7:4"
 class = "plain"
 write-range = { min = 0x0, max = 0xf }
-
-[[registers.fields]]
-name = "BIT_3_OPAQUE"
-bits = "3"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_8_12_OPAQUE"
-bits = "12:8"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "CONTROL"
@@ -11267,6 +11101,7 @@ class = "write-trigger"
 name = "BITS_8_15_OPAQUE"
 bits = "15:8"
 class = "write-trigger"
+description = "The vendor reads the collisions with a mask of eleven bits, so bits 10:8 may be those of slots past the eight queues."
 
 [[registers.fields]]
 name = "TIMEOUT_QUEUE_0"
@@ -11420,10 +11255,28 @@ bits = "27"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_28_31_OPAQUE"
-bits = "31:28"
+name = "TRIGGER_FLOW_QUEUE_7"
+bits = "31"
 class = "read-only"
-description = "The complete HAL returns four additional high bitmap bits whose bounded ordinary-queue meaning remains unresolved."
+description = "As TRIGGER_FLOW_QUEUE_0, of queue 7: the vendor reads bits 31:24 as eight flags. The complete HAL returns four additional high bitmap bits whose bounded ordinary-queue meaning remains unresolved."
+
+[[registers.fields]]
+name = "TRIGGER_FLOW_QUEUE_6"
+bits = "30"
+class = "read-only"
+description = "As TRIGGER_FLOW_QUEUE_0, of queue 6: the vendor reads bits 31:24 as eight flags. The complete HAL returns four additional high bitmap bits whose bounded ordinary-queue meaning remains unresolved."
+
+[[registers.fields]]
+name = "TRIGGER_FLOW_QUEUE_5"
+bits = "29"
+class = "read-only"
+description = "As TRIGGER_FLOW_QUEUE_0, of queue 5: the vendor reads bits 31:24 as eight flags. The complete HAL returns four additional high bitmap bits whose bounded ordinary-queue meaning remains unresolved."
+
+[[registers.fields]]
+name = "TRIGGER_FLOW_QUEUE_4"
+bits = "28"
+class = "read-only"
+description = "As TRIGGER_FLOW_QUEUE_0, of queue 4: the vendor reads bits 31:24 as eight flags. The complete HAL returns four additional high bitmap bits whose bounded ordinary-queue meaning remains unresolved."
 
 [[registers]]
 name = "COMPLETE_CLEAR"
@@ -12138,24 +11991,6 @@ name = "ENABLE"
 bits = "0"
 class = "plain"
 
-[[registers.fields]]
-name = "BIT_24_OPAQUE"
-bits = "24"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_1_23_OPAQUE"
-bits = "23:1"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_25_26_OPAQUE"
-bits = "26:25"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
 [[registers]]
 name = "WDEV_TIMER_TARGET_1_VALUE"
 offset = 0xdfc
@@ -12229,10 +12064,16 @@ bits = "15"
 class = "plain"
 
 [[registers.fields]]
-name = "BITS_0_13_OPAQUE"
-bits = "13:0"
+name = "BITS_10_13_OPAQUE"
+bits = "13:10"
 class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "TB_POWER_OUT_OF_RANGE_COUNT"
+bits = "9:0"
+class = "plain"
+description = "tb_pwr_outof_range of ESP-IDF."
 
 [[registers.fields]]
 name = "BITS_16_31_OPAQUE"
@@ -12344,10 +12185,16 @@ offset = 0xe3c
 description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_8_OPAQUE"
-bits = "8:0"
+name = "ADC_TRIGGER_ENABLE"
+bits = "8"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Set by adctrig of librftest where the MAC is to start or stop the dump of the ADC."
+
+[[registers.fields]]
+name = "ADC_TRIGGER_CODE"
+bits = "7:0"
+class = "plain"
+description = "The third argument of adctrig."
 
 [[registers]]
 name = "DIAG0"
@@ -12393,91 +12240,6 @@ offset = 0xe64
 name = "VALUE"
 bits = "31:0"
 class = "read-only"
-
-[[registers]]
-name = "WORD_0E74_OPAQUE"
-offset = 0xe74
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BIT_24_OPAQUE"
-bits = "24"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_0_23_OPAQUE"
-bits = "23:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_25_26_OPAQUE"
-bits = "26:25"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0E7C_OPAQUE"
-offset = 0xe7c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0E80_OPAQUE"
-offset = 0xe80
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0E84_OPAQUE"
-offset = 0xe84
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_14_31_OPAQUE"
-bits = "31:14"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_7_13_OPAQUE"
-bits = "13:7"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0E88_OPAQUE"
-offset = 0xe88
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "DISABLE_BITMAP"
@@ -12640,176 +12402,6 @@ name = "BITMAP"
 bits = "31:0"
 class = "plain"
 description = "High 32 bits of the selected extra-SoftAP receive reorder bitmap."
-
-[[registers]]
-name = "WORD_0EF0_OPAQUE"
-offset = 0xef0
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BIT_24_OPAQUE"
-bits = "24"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_0_23_OPAQUE"
-bits = "23:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_25_26_OPAQUE"
-bits = "26:25"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0EF8_OPAQUE"
-offset = 0xef8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0EFC_OPAQUE"
-offset = 0xefc
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F00_OPAQUE"
-offset = 0xf00
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_14_31_OPAQUE"
-bits = "31:14"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_7_13_OPAQUE"
-bits = "13:7"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F04_OPAQUE"
-offset = 0xf04
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F6C_OPAQUE"
-offset = 0xf6c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BIT_24_OPAQUE"
-bits = "24"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_0_23_OPAQUE"
-bits = "23:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_25_26_OPAQUE"
-bits = "26:25"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F74_OPAQUE"
-offset = 0xf74
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F78_OPAQUE"
-offset = 0xf78
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F7C_OPAQUE"
-offset = 0xf7c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_14_31_OPAQUE"
-bits = "31:14"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_7_13_OPAQUE"
-bits = "13:7"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_0F80_OPAQUE"
-offset = 0xf80
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "WORD_0FE8_OPAQUE"
@@ -13243,43 +12835,52 @@ bits = "31:0"
 class = "read-only"
 
 [[registers]]
-name = "WORD_11E0_OPAQUE"
+name = "ACK_ARRIVAL_FRACTION%s"
 offset = 0x11e0
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+dim = { count = 8, stride = 0x7c }
+description = "The fraction of the time at which the answer to a frame came. Array element i is hardware queue 7 - i, as in PRIMARY."
 
 [[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
+name = "VALID"
+bits = "18"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "With TIMES_VALID of PRIMARY, the times of this queue are good; else the vendor drops them."
+
+[[registers.fields]]
+name = "TICK_FRACTION"
+bits = "17:0"
+class = "read-only"
+description = "Added to the time of arrival: signed, in 1/256 of a tick of 80 MHz."
 
 [[registers]]
-name = "WORD_11E4_OPAQUE"
+name = "DEPARTURE_TIME%s"
 offset = 0x11e4
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+dim = { count = 8, stride = 0x7c }
+description = "The time at which a frame left. Array element i is hardware queue 7 - i, as in PRIMARY."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "MICROS"
 bits = "31:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Microseconds of the MAC; the ticks lie in AUX_C."
 
 [[registers]]
-name = "WORD_11EC_OPAQUE"
+name = "ACK_ARRIVAL_TIME%s"
 offset = 0x11ec
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+dim = { count = 8, stride = 0x7c }
+description = "The time at which the answer to a frame came. Array element i is hardware queue 7 - i, as in PRIMARY."
 
 [[registers.fields]]
-name = "BITS_0_6_OPAQUE"
+name = "TICK"
 bits = "6:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Ticks of 80 MHz within the microsecond."
 
 [[registers.fields]]
-name = "BITS_18_31_OPAQUE"
+name = "MICROS_LOW"
 bits = "31:18"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Bits 13:0 of the microseconds; bits 31:14 lie in AUX_C."
 
 [[registers]]
 name = "TX_QUEUE_INFORMATION_Q6"
@@ -13373,45 +12974,6 @@ bits = "31:0"
 class = "read-only"
 
 [[registers]]
-name = "WORD_125C_OPAQUE"
-offset = 0x125c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1260_OPAQUE"
-offset = 0x1260
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1268_OPAQUE"
-offset = 0x1268
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
 name = "TX_QUEUE_INFORMATION_Q5"
 offset = 0x12b8
 description = "WDEVTXQ_TXINFO for reverse-addressed hardware queue 5."
@@ -13503,45 +13065,6 @@ bits = "31:0"
 class = "read-only"
 
 [[registers]]
-name = "WORD_12D8_OPAQUE"
-offset = 0x12d8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_12DC_OPAQUE"
-offset = 0x12dc
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_12E4_OPAQUE"
-offset = 0x12e4
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
 name = "TX_QUEUE_INFORMATION_Q4"
 offset = 0x1334
 description = "WDEVTXQ_TXINFO for reverse-addressed hardware queue 4."
@@ -13631,45 +13154,6 @@ description = "WDEVTXQBA_TALO; low four transmitter-address bytes."
 name = "ADDRESS_BYTES_0_3"
 bits = "31:0"
 class = "read-only"
-
-[[registers]]
-name = "WORD_1354_OPAQUE"
-offset = 0x1354
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1358_OPAQUE"
-offset = 0x1358
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1360_OPAQUE"
-offset = 0x1360
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "PLCP1%s"
@@ -14454,16 +13938,16 @@ class = "read-only"
 description = "The level at which the response came, a signed octet in dBm. Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies it to result byte two, whatever word it takes the status of. The vendor makes a ratio of it by a noise of -96 dBm (libpp[trc.o]::rcUpdateTxDone), and takes the same number off again to tell the level (ic_get_rssi). Of a frame that nobody answers it holds another number, so it is read behind a success alone."
 
 [[registers.fields]]
-name = "BITS_8_11_OPAQUE"
+name = "MATCH"
 bits = "11:8"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "What the vendor prints as match, between the state (STATUS) and the error (DETAIL). Its values have no names."
 
 [[registers.fields]]
-name = "BIT_24_OPAQUE"
+name = "TIMES_VALID"
 bits = "24"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "With VALID of ACK_ARRIVAL_FRACTION, the times of this queue are good."
 
 [[registers.fields]]
 name = "WENT_BANDWIDTH"
@@ -14497,36 +13981,14 @@ description = "Four-bit top-level completion status used when the auxiliary sele
 values = { dictionary = "TX_COMPLETION_STATUS" }
 
 [[registers.fields]]
-name = "BITS_8_11_OPAQUE"
+name = "MATCH"
 bits = "11:8"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "What the vendor prints as match, between the state (STATUS) and the error (DETAIL). Its values have no names."
 
 [[registers.fields]]
 name = "BITS_16_30_OPAQUE"
 bits = "30:16"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_13D0_OPAQUE"
-offset = 0x13d0
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_13D4_OPAQUE"
-offset = 0x13d4
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
 class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 
@@ -14543,33 +14005,16 @@ class = "read-only"
 description = "Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete contributes AUX_C bits 13:7 to reconstructed extension word one; complete libpp[lmac.o]::lmacProcessTxComplete shifts that image right by two before storing the seven-bit secondary Trigger-based packet count."
 
 [[registers.fields]]
-name = "BITS_0_6_OPAQUE"
+name = "DEPARTURE_TICK"
 bits = "6:0"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Ticks of 80 MHz within the microsecond of DEPARTURE_TIME."
 
 [[registers.fields]]
-name = "BITS_14_31_OPAQUE"
+name = "ACK_ARRIVAL_MICROS_HIGH"
 bits = "31:14"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_13DC_OPAQUE"
-offset = 0x13dc
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Bits 31:14 of the microseconds at which the answer came."
 
 [[registers]]
 name = "TX_QUEUE_INFORMATION_Q2"
@@ -14663,45 +14108,6 @@ bits = "31:0"
 class = "read-only"
 
 [[registers]]
-name = "WORD_144C_OPAQUE"
-offset = 0x144c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1450_OPAQUE"
-offset = 0x1450
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1458_OPAQUE"
-offset = 0x1458
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
 name = "TX_QUEUE_INFORMATION_Q1"
 offset = 0x14a8
 description = "WDEVTXQ_TXINFO for reverse-addressed hardware queue 1."
@@ -14793,45 +14199,6 @@ bits = "31:0"
 class = "read-only"
 
 [[registers]]
-name = "WORD_14C8_OPAQUE"
-offset = 0x14c8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_14CC_OPAQUE"
-offset = 0x14cc
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_14D4_OPAQUE"
-offset = 0x14d4
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
 name = "TX_QUEUE_INFORMATION_Q0"
 offset = 0x1524
 description = "WDEVTXQ_TXINFO for reverse-addressed hardware queue 0."
@@ -14921,45 +14288,6 @@ description = "WDEVTXQBA_TALO; low four transmitter-address bytes for completed 
 name = "ADDRESS_BYTES_0_3"
 bits = "31:0"
 class = "read-only"
-
-[[registers]]
-name = "WORD_1544_OPAQUE"
-offset = 0x1544
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_18_OPAQUE"
-bits = "18:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1548_OPAQUE"
-offset = 0x1548
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers]]
-name = "WORD_1550_OPAQUE"
-offset = 0x1550
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
-
-[[registers.fields]]
-name = "BITS_0_6_OPAQUE"
-bits = "6:0"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_18_31_OPAQUE"
-bits = "31:18"
-class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
 name = "HE_SCRATCH%s"

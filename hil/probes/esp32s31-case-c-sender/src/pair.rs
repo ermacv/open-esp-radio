@@ -101,7 +101,7 @@ pub(crate) fn agc_disable(
     match bus {
         ModemBus::Open { proof, .. } => match radio.observe_baseband(proof) {
             Ok(baseband) => Value::Word(u32::from(
-                radio.observe_agc_antenna_control(&baseband).bit_29_opaque(),
+                radio.observe_agc_antenna_control(&baseband).agc_disable(),
             )),
             Err(_) => Value::Unreadable,
         },
