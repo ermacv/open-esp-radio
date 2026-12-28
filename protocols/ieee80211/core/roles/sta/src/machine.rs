@@ -921,26 +921,18 @@ impl Keys {
     }
 }
 
-/// A new variant description contains no State, Connected or ConnectedRsn owner.
-enum Change<T: StaTypes, C: InstanceChannel> {
+/// What a step makes of the state, where that is small. A join, a handshake and a connection are written
+/// into the state by who makes them ([`State::join`], [`State::handshake`], [`State::establish`],
+/// [`State::confirm`]): they are too large to go by here.
+enum Change<C: InstanceChannel> {
     Keep,
     Idle,
     Scan(Scan<C>),
-    Join(NewJoin<C>),
-    Handshake(Handshake<T, C>),
     Leave {
         reason: StaDisconnectReason,
         step: LeaveStep,
     },
     Report(StaDisconnectReason),
-    Establish(NewConnection<T, C>),
-    Confirm {
-        response: EapolResponse,
-        supplicant: RsnConnectedSupplicant,
-        management: Option<ManagementProtection>,
-        brings: Brings,
-        transition: PersonalTransition,
-    },
 }
 
 struct NewConnection<T: StaTypes, C: InstanceChannel> {
@@ -956,6 +948,7 @@ struct NewConnection<T: StaTypes, C: InstanceChannel> {
     standing: Standing,
 }
 impl<T: StaTypes, C: InstanceChannel> State<T, C> {
+    /// The handshake's connection, with what its Message 3 brought.
     #[inline(never)]
     fn confirm(
         &mut self,
@@ -1007,42 +1000,63 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
     }
 
     #[inline(never)]
-    fn apply(&mut self, change: Change<T, C>) {
+    fn apply(&mut self, change: Change<C>) {
         match change {
             Change::Keep => {}
             Change::Idle => *self = Self::Idle,
             Change::Scan(scan) => *self = Self::Scan(scan),
-            Change::Join(NewJoin {
-                access_point,
-                erp,
-                overriding,
-                rsn,
-                channel,
-                phy,
-            }) => {
-                *self = Self::Join(Join {
-                    access_point,
-                    erp,
-                    overriding,
-                    rsn,
-                    channel,
-                    phy,
-                    step: JoinStep::NeedLease,
-                });
-            }
-            Change::Handshake(new) => *self = Self::Handshake(new),
             Change::Report(reason) => *self = Self::Report(reason),
             Change::Leave { reason, step } => self.leave(reason, step),
-            Change::Confirm {
-                response,
-                supplicant,
-                management,
-                brings,
-                transition,
-            } => self.confirm(response, (supplicant, transition), management, brings),
-            Change::Establish(new) => self.establish(new),
         }
     }
+    /// The join of the access point that `observation` heard.
+    ///
+    /// An assignment drops the state before it by a call, behind which the compiler copies from the stack
+    /// what it made before. So the variant is written with nothing large in it, and what is large goes to its
+    /// field from where it lies.
+    #[inline(never)]
+    fn join(
+        &mut self,
+        observation: &BssObservation,
+        rsn: SelectedRsn,
+        channel: C,
+        phy: NegotiatedPhy,
+    ) {
+        let heard = &observation.record;
+        *self = Self::Join(Join {
+            access_point: ScanRecord::new(heard.bssid, heard.beacon_interval),
+            erp: observation.erp,
+            overriding: Overriding::Nothing,
+            rsn: SelectedRsn::OPEN,
+            channel,
+            phy,
+            step: JoinStep::NeedLease,
+        });
+        if let Self::Join(join) = self {
+            join.access_point = *heard;
+            join.overriding = observation.overriding;
+            join.rsn = rsn;
+        }
+    }
+
+    /// The handshake of a new association.
+    #[inline(never)]
+    fn handshake(&mut self, new: NewHandshake<T, C>, supplicant: RsnStaHandshake, pmk: Pmk) {
+        *self = Self::Handshake(Handshake {
+            spp: new.spp,
+            bssid: new.bssid,
+            channel: new.channel,
+            rate: new.rate,
+            association_id: new.association_id,
+            qos: new.qos,
+            peer: new.peer,
+            edca: new.edca,
+            supplicant,
+            pmk,
+            deadline: new.deadline,
+        });
+    }
+
     #[inline(never)]
     fn leave(&mut self, reason: StaDisconnectReason, step: LeaveStep) {
         *self = Self::Leave(Leave { reason, step });
@@ -1267,33 +1281,8 @@ enum ScanStep {
 /// A candidate of the network's access points: its observation and what the
 /// join decided of it before any frame.
 #[derive(Clone, Copy)]
-struct Candidate<C: InstanceChannel> {
-    observation: BssObservation,
-    rsn: SelectedRsn,
-    channel: C,
-    phy: NegotiatedPhy,
-}
-
-impl<C: InstanceChannel> Candidate<C> {
-    /// Its join.
-    fn join<T: StaTypes>(self) -> Change<T, C> {
-        Change::Join(NewJoin {
-            access_point: self.observation.record,
-            erp: self.observation.erp,
-            overriding: self.observation.overriding,
-            rsn: self.rsn,
-            channel: self.channel,
-            phy: self.phy,
-        })
-    }
-}
-
-/// A join that begins: the access point and what was decided with it. It has no step
-/// yet, and nothing set in the port.
-struct NewJoin<C: InstanceChannel> {
-    access_point: ScanRecord,
-    erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
-    overriding: Overriding,
+struct Candidate<'s, C: InstanceChannel> {
+    observation: &'s BssObservation,
     rsn: SelectedRsn,
     channel: C,
     phy: NegotiatedPhy,
@@ -1397,6 +1386,19 @@ struct Handshake<T: StaTypes, C: InstanceChannel> {
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
     /// The deadline of the message the station waits for.
+    deadline: RsnStaResponseDeadline,
+}
+
+/// What a [`Handshake`] begins with beside its key and its supplicant.
+struct NewHandshake<T: StaTypes, C: InstanceChannel> {
+    bssid: Bssid,
+    channel: C,
+    rate: LegacyRate,
+    association_id: AidField,
+    qos: PeerQos,
+    peer: Peer<T::RxMeta>,
+    edca: SupportedEdca<C::Caps>,
+    spp: oer_protocols_ieee80211_wire::security::Spp,
     deadline: RsnStaResponseDeadline,
 }
 
@@ -2253,7 +2255,7 @@ impl<A> From<Option<A>> for ActionProgress<A> {
     }
 }
 
-type ActionStep<T, C> = (Change<T, C>, ActionProgress<Owed<T, C>>);
+type ActionStep<T, C> = (Change<C>, ActionProgress<Owed<T, C>>);
 
 /// What composition grants one station: its places with the channel
 /// arbiter.
@@ -2833,10 +2835,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             // The step is the call's own return place, read in place: an
             // unchanged state's wait, the connected link's every turn,
             // moves neither change nor action.
-            let mut step = context.owe(state, now, arbiter, &mut lent, events);
+            let step = context.owe(state, now, arbiter, &mut lent, events);
             let changed = !matches!(step.0, Change::Keep);
             if changed {
-                context.change(state, core::mem::replace(&mut step.0, Change::Keep));
+                context.change(state, step.0);
             }
             context.report_step(state, now, events);
             match step.1 {
@@ -3084,10 +3086,7 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
 
 impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id, T, C> {
     /// Apply `change` to `state`, the one way a state gives way to another.
-    fn change(&mut self, state: &mut State<T, C>, change: Change<T, C>) {
-        if let Change::Join(_) = &change {
-            self.past.last_join = LastJoin::NoLink;
-        }
+    fn change(&mut self, state: &mut State<T, C>, change: Change<C>) {
         if let Change::Leave { reason, .. } = &change
             && reason.forgets_the_key()
             && let Some(bssid) = state.joined()
@@ -3402,7 +3401,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The state after the lease ended (`end`): at its own end or cancelled.
-    fn lease_ended(&mut self, state: &mut State<T, C>, end: LeaseEnd) -> Change<T, C> {
+    fn lease_ended(&mut self, state: &mut State<T, C>, end: LeaseEnd) -> Change<C> {
         let lost = StaDisconnectReason::Arbiter(LeaveReason::PortFailed);
         match state {
             // A skipped absence: the same channel again, until too many in
@@ -3410,7 +3409,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             State::Scan(scan) if end == LeaseEnd::Cancelled => {
                 let skipped = scan.skipped.saturating_add(1);
                 if skipped >= self.config.skipped_absences {
-                    self.select(ScanCoverage::Partial, scan.access_point)
+                    let access_point = scan.access_point;
+                    self.select(state, ScanCoverage::Partial, access_point)
                 } else {
                     Change::Scan(Scan {
                         skipped,
@@ -3421,7 +3421,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
             // The visit's listening is over: the next channel.
-            State::Scan(scan) => self.visited(scan.visit, scan.access_point),
+            State::Scan(scan) => {
+                let (visit, access_point) = (scan.visit, scan.access_point);
+                self.visited(state, visit, access_point)
+            }
             State::Leave(leave) if leave.step == LeaveStep::AwaitEnd => {
                 Change::Report(leave.reason)
             }
@@ -3440,7 +3443,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The state after `done` in `state`.
     #[inline(never)]
-    fn step(&mut self, state: &mut State<T, C>, now: Instant, done: Done) -> Change<T, C> {
+    fn step(&mut self, state: &mut State<T, C>, now: Instant, done: Done) -> Change<C> {
         if let Done::Frame {
             purpose,
             end: FrameEnd::NotSent(why),
@@ -3449,12 +3452,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         {
             return self.unsent(state, now, purpose, reason);
         }
-        match (state, done) {
+        match (&mut *state, done) {
             (State::Idle | State::Report(_), Done::Command(StaCommand::Connect)) => {
                 self.epochs.begin();
                 self.scan.clear();
                 let first = ScanVisit::from(self.config.channels, self.past.linked);
-                self.visit(Some(first), 0, None)
+                self.visit(state, Some(first), 0, None)
             }
             (State::Connected(connected), Done::Command(StaCommand::Disconnect)) => {
                 leave_connected(
@@ -3548,7 +3551,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
         purpose: TxPurpose,
         reason: TxRefusal,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
         match (state, purpose) {
             // Every later frame under its key would be refused too, so the link ends, without a
             // Deauthentication under that key.
@@ -3607,7 +3610,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         connected: &mut Connected<T, C>,
         now: Instant,
         done: Done,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
         // The first handshake's last message is an answer of the link's, whatever opened the link
         // meanwhile.
         let (done, last) = match done {
@@ -3657,7 +3660,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         connected: &mut Connected<T, C>,
         now: Instant,
         done: Done,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
         if let Done::Frame {
             end: FrameEnd::NotSent(Unsent::Stopped),
             ..
@@ -3830,13 +3833,25 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// What follows the visit `visit`, whose listening is over: the join of a candidate that ends the scan, or
     /// the next channel.
-    fn visited(&mut self, visit: ScanVisit<C>, access_point: Option<C>) -> Change<T, C> {
-        if self.ends_early(access_point)
-            && let Some(best) = self.best(access_point)
-        {
-            return best.join();
+    fn visited(
+        &mut self,
+        state: &mut State<T, C>,
+        visit: ScanVisit<C>,
+        access_point: Option<C>,
+    ) -> Change<C> {
+        if self.ends_early(access_point) && self.joins(state, access_point).is_some() {
+            return Change::Keep;
         }
-        self.visit(visit.next(), 0, access_point)
+        self.visit(state, visit.next(), 0, access_point)
+    }
+
+    /// `state` is the join of the best candidate that the scan found ([`Self::best`]), written from where
+    /// that lies in the scan's table. `None`: there is none, and nothing changed.
+    fn joins(&mut self, state: &mut State<T, C>, access_point: Option<C>) -> Option<()> {
+        let best = self.best(access_point)?;
+        state.join(best.observation, best.rsn, best.channel, best.phy);
+        self.past.last_join = LastJoin::NoLink;
+        Some(())
     }
 
     /// Whether a candidate that was heard ends the scan ([`ScanEnds::AtACandidate`]).
@@ -3855,10 +3870,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The scan's visit of a channel, or its end behind the last.
     fn visit(
         &mut self,
+        state: &mut State<T, C>,
         visit: Option<ScanVisit<C>>,
         skipped: u8,
         access_point: Option<C>,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
         match visit {
             Some(visit) => Change::Scan(Scan {
                 visit,
@@ -3866,14 +3882,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 step: ScanStep::NeedLease,
                 access_point,
             }),
-            None => self.select(ScanCoverage::Complete, access_point),
+            None => self.select(state, ScanCoverage::Complete, access_point),
         }
     }
 
     /// The network's access points that were heard: those of its SSID and of a security selection that the
     /// station's policy admits, on a channel that the station scans. Each with the decision taken once
     /// from its scan record: how it is joined, or why it is no candidate.
-    fn decided(&self) -> impl Iterator<Item = Result<Candidate<C>, NotNegotiated>> {
+    fn decided(&self) -> impl Iterator<Item = Result<Candidate<'_, C>, NotNegotiated>> {
         let StaProfile {
             ssid, phy: request, ..
         } = self.profile;
@@ -3897,7 +3913,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 scanned.channel,
             );
             Some(joins.map(|(channel, phy)| Candidate {
-                observation: *observation,
+                observation,
                 rsn,
                 channel,
                 phy,
@@ -3907,7 +3923,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The best of the candidates: the strongest, unless one on the channel of the access point beside
     /// the station is within the margin of it.
-    fn best(&self, access_point_channel: Option<C>) -> Option<Candidate<C>> {
+    fn best(&self, access_point_channel: Option<C>) -> Option<Candidate<'_, C>> {
         let candidates = || self.decided().filter_map(Result::ok);
         let strongest = candidates().max_by_key(|candidate| candidate.observation.rssi)?;
         // Within the margin of the strongest: a known level no more than the
@@ -3928,9 +3944,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The join of the best candidate that the scan found ([`Self::best`]), or why there is none.
-    fn select(&mut self, scan: ScanCoverage, access_point_channel: Option<C>) -> Change<T, C> {
-        if let Some(best) = self.best(access_point_channel) {
-            return best.join();
+    fn select(
+        &mut self,
+        state: &mut State<T, C>,
+        scan: ScanCoverage,
+        access_point_channel: Option<C>,
+    ) -> Change<C> {
+        if self.joins(state, access_point_channel).is_some() {
+            return Change::Keep;
         }
         // Nobody was taken: the most telling of their refusals, if any.
         let refusals = || self.decided().filter_map(Result::err);
@@ -3992,12 +4013,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         ))
     }
 
-    fn sae_event(
-        &mut self,
-        join: &mut Join<T, C>,
-        event: StaSaeEvent,
-        now: Instant,
-    ) -> Change<T, C> {
+    fn sae_event(&mut self, join: &mut Join<T, C>, event: StaSaeEvent, now: Instant) -> Change<C> {
         match event {
             StaSaeEvent::Going => Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
@@ -4015,7 +4031,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The join goes on with its association, under `key`.
-    fn associates(&self, join: &mut Join<T, C>, key: AssociationKey, now: Instant) -> Change<T, C> {
+    fn associates(&self, join: &mut Join<T, C>, key: AssociationKey, now: Instant) -> Change<C> {
         let protection = match &key {
             AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
             AssociationKey::Protected(_) => {
@@ -4040,7 +4056,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         join: &mut Join<T, C>,
         event: StaAuthenticationEvent,
         now: Instant,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
         match event {
             StaAuthenticationEvent::Going => Change::Keep,
             StaAuthenticationEvent::Authenticated => {
@@ -4059,7 +4075,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// The join behind `done`. Each step changes where it lies.
-    fn join_step(&mut self, join: &mut Join<T, C>, now: Instant, done: Done) -> Change<T, C> {
+    fn join_step(&mut self, join: &mut Join<T, C>, now: Instant, done: Done) -> Change<C> {
         match (&mut join.step, done) {
             (JoinStep::Sae(authentication), Done::Tick) => {
                 let event = authentication.on_deadline(now);
@@ -4160,8 +4176,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ) -> Result<(), StaRxError<E::Stop>> {
         use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
         let change = match &mut *state {
-            State::Handshake(handshake) => {
-                self.handshake_eapol(handshake, now, packet, protection, lent.engines)
+            State::Handshake(_) => {
+                self.handshake_eapol(state, now, packet, protection, lent.engines)
             }
             State::Connected(connected) => {
                 let Some(rsn) = connected.rsn.as_mut() else {
@@ -4309,7 +4325,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         meta: &T::RxMeta,
         lent: &mut StaLent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<Change<T, C>, E::Stop> {
+    ) -> Result<Change<C>, E::Stop> {
         let frame = management.frame();
         let mut switch = None;
         let disconnect = match connected
@@ -4583,10 +4599,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         }
                         // Its end was told before.
                         Gives::Home => {
-                            return (
-                                self.visited(scan.visit, scan.access_point),
-                                ActionProgress::Transition,
-                            );
+                            let (visit, access_point) = (scan.visit, scan.access_point);
+                            let change = self.visited(state, visit, access_point);
+                            return (change, ActionProgress::Transition);
                         }
                     },
                     ScanStep::NeedLease => {
@@ -4652,7 +4667,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 };
                 (Change::Keep, owed.into())
             }
-            State::Join(join) => self.owe_join(join, now, arbiter, lent),
+            State::Join(_) => self.owe_join(state, now, arbiter, lent),
             State::Handshake(handshake) => self.owe_handshake(handshake, lent.engines),
             State::Connected(connected) => {
                 let purpose = if !connected.stands() {
@@ -4778,12 +4793,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn handshake_eapol<E: Engines>(
         &mut self,
-        handshake: &mut Handshake<T, C>,
+        state: &mut State<T, C>,
         now: Instant,
         eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
         engines: &mut E,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
+        let State::Handshake(handshake) = state else {
+            return Change::Keep;
+        };
         let message = eapol.message();
         // Message 3's key data is unwrapped here, in the step that takes it.
         let received = handshake
@@ -4802,8 +4820,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
                 Change::Keep
             }
-            Ok(RsnStaEapol::Connected(connected)) => {
-                self.install_first(handshake, connected, protection)
+            Ok(RsnStaEapol::Connected(RsnStaConnected { supplicant, keys })) => {
+                self.install_first(state, supplicant, keys, protection)
             }
             // The handshake ended: the role takes down what it installed.
             Ok(RsnStaEapol::End(end)) => leave_handshake(handshake, end_code(&end)),
@@ -4871,19 +4889,19 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn install_first(
         &mut self,
-        handshake: &Handshake<T, C>,
-        connected: RsnStaConnected,
+        state: &mut State<T, C>,
+        supplicant: RsnConnectedSupplicant,
+        keys: RsnPairwiseKeys,
         protection: EapolProtection,
-    ) -> Change<T, C> {
-        let RsnStaConnected {
-            supplicant,
-            keys:
-                RsnPairwiseKeys {
-                    pairwise,
-                    group,
-                    transition,
-                },
-        } = connected;
+    ) -> Change<C> {
+        let State::Handshake(handshake) = &*state else {
+            return Change::Keep;
+        };
+        let RsnPairwiseKeys {
+            pairwise,
+            group,
+            transition,
+        } = keys;
         let Ok(group_word) = self.group_word(group.group()) else {
             return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
         };
@@ -4894,19 +4912,16 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             management
         });
-        Change::Confirm {
-            response: EapolResponse {
-                answer: group.response(),
-                protection,
-            },
-            supplicant,
-            management,
-            brings: Brings {
-                link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
-                group_word,
-            },
-            transition,
-        }
+        let response = EapolResponse {
+            answer: group.response(),
+            protection,
+        };
+        let brings = Brings {
+            link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
+            group_word,
+        };
+        state.confirm(response, (supplicant, transition), management, brings);
+        Change::Keep
     }
 
     /// The EAPOL frame of `message` to `bssid`: written and signed in the block that it goes from,
@@ -5759,11 +5774,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
         engines: &mut E,
     ) -> ActionStep<T, C> {
-        let wait = (Change::Keep, ActionProgress::Wait);
+        // Each is made where it is given: a step held here would be copied out.
+        let wait = || (Change::Keep, ActionProgress::Wait);
         let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
         let bssid = join.access_point.bssid;
         let JoinStep::Sae(authentication) = &mut join.step else {
-            return wait;
+            return wait();
         };
         if let StaSaeEvent::Failed(reason) = authentication.on_deadline(now) {
             return leave(StaDisconnectReason::Sae(reason));
@@ -5778,13 +5794,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         if authentication.owes_frame() {
             if !self.courier.has_block() {
-                return wait;
+                return wait();
             }
             let transmission =
                 match authentication.transmission(now, &self.config.policy.sae, engines) {
                     Some(Ok(transmission)) => transmission,
                     Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
-                    None => return wait,
+                    None => return wait(),
                 };
             let source = self.config.address;
             let Some(rate) = before_link(join.channel.channel()) else {
@@ -5805,10 +5821,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             });
             return match given {
                 Ok(command) => (Change::Keep, ActionProgress::Action(Owed::Command(command))),
-                Err(not) => not.reason().map_or(wait, leave),
+                Err(not) => not.reason().map_or_else(wait, leave),
             };
         }
-        wait
+        wait()
     }
 
     /// The operation that was out ended: its exchange goes on, or the exchange
@@ -5833,11 +5849,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn owe_join<E: Engines, R: RandomSource>(
         &mut self,
-        join: &mut Join<T, C>,
+        state: &mut State<T, C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
         lent: &mut StaLent<'_, E, R>,
     ) -> ActionStep<T, C> {
+        let State::Join(join) = state else {
+            return (Change::Keep, ActionProgress::Wait);
+        };
         if let JoinStep::Sae(_) = &join.step {
             return self.owe_sae(join, now, lent.engines);
         }
@@ -6034,7 +6053,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     command.map(Owed::Command)
                 }
                 AssociationOwes::Link => {
-                    let change = self.joined(join, now, lent.random);
+                    let change = self.joined(state, now, lent.random);
                     return (change, ActionProgress::Transition);
                 }
             },
@@ -6053,10 +6072,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     #[inline(never)]
     fn joined<R: RandomSource>(
         &mut self,
-        join: &Join<T, C>,
+        state: &mut State<T, C>,
         now: Instant,
         random: &mut R,
-    ) -> Change<T, C> {
+    ) -> Change<C> {
+        let State::Join(join) = &*state else {
+            return Change::Keep;
+        };
         let JoinStep::Associated(association, _) = &join.step else {
             return Change::Keep;
         };
@@ -6100,7 +6122,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     FrameProtection::Unprotected,
                     tx,
                 ));
-                return Change::Establish(NewConnection {
+                state.establish(NewConnection {
                     bssid,
                     channel,
                     rate,
@@ -6110,6 +6132,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     edca,
                     standing: Standing::Tells,
                 });
+                return Change::Keep;
             }
         };
         // Nothing protects the station's farewell before the first key.
@@ -6167,7 +6190,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     management,
                     tx,
                 ));
-                Change::Handshake(Handshake {
+                let new = NewHandshake {
                     spp: rsn.spp,
                     bssid,
                     channel,
@@ -6176,10 +6199,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     qos,
                     peer,
                     edca,
-                    supplicant,
-                    pmk,
                     deadline,
-                })
+                };
+                state.handshake(new, supplicant, pmk);
+                Change::Keep
             }
             Err(_) => leaves(StaDisconnectReason::HandshakeFailed),
         }
@@ -6234,13 +6257,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ) -> Result<Command<T, C::Caps>, NotGiven> {
         let mut rates =
             heapless::Vec::<AdvertisedRate, { <SupportedRate as Member>::ALL.len() }>::new();
-        rates.extend(self.config.supported_rates.members().map(|rate| {
-            if self.config.basic_rates.contains(rate) {
+        for rate in self.config.supported_rates.members() {
+            let rate = if self.config.basic_rates.contains(rate) {
                 AdvertisedRate::Basic(rate)
             } else {
                 AdvertisedRate::Other(rate)
-            }
-        }));
+            };
+            // The list has a place for each rate there is.
+            rates.push(rate).map_err(|_| NotGiven::NotMade)?;
+        }
         let address = self.config.address.get();
         let ssid: &[u8] = match &asks {
             Asks::Everybody(_) | Asks::Bss(..) => &self.profile.ssid,
@@ -6452,7 +6477,7 @@ fn association_failure(failure: StaAssociationFailure) -> StaDisconnectReason {
 
 /// Leave a network the station holds no key of: receive off, the lease
 /// back.
-fn leave_unkeyed<T: StaTypes, C: InstanceChannel>(reason: StaDisconnectReason) -> Change<T, C> {
+fn leave_unkeyed<C: InstanceChannel>(reason: StaDisconnectReason) -> Change<C> {
     Change::Leave {
         reason,
         step: LeaveStep::NeedStop,
@@ -6466,10 +6491,10 @@ fn leave_key_step(deauthentication: Option<Deauthentication>) -> LeaveStep {
         other => LeaveStep::EndLink(other),
     }
 }
-fn leave_keyed<T: StaTypes, C: InstanceChannel>(
+fn leave_keyed<C: InstanceChannel>(
     reason: StaDisconnectReason,
     deauthentication: Option<Deauthentication>,
-) -> Change<T, C> {
+) -> Change<C> {
     Change::Leave {
         reason,
         step: leave_key_step(deauthentication),
@@ -6479,7 +6504,7 @@ fn leave_keyed<T: StaTypes, C: InstanceChannel>(
 fn leave_handshake<T: StaTypes, C: InstanceChannel>(
     handshake: &Handshake<T, C>,
     reason_code: ReasonCode,
-) -> Change<T, C> {
+) -> Change<C> {
     leave_handshake_because(handshake, StaDisconnectReason::HandshakeFailed, reason_code)
 }
 /// The join of a station whose request admits `formats`, whose access point took it with `response`, which came with `meta`.
@@ -6489,7 +6514,7 @@ fn associated<T: StaTypes, C: InstanceChannel>(
     response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
     meta: T::RxMeta,
     key: AssociationKey,
-) -> Change<T, C> {
+) -> Change<C> {
     let associated = match StaAssociatedPeer::derive(
         &join.access_point,
         join.erp,
@@ -6532,7 +6557,7 @@ fn leave_handshake_because<T: StaTypes, C: InstanceChannel>(
     handshake: &Handshake<T, C>,
     reason: StaDisconnectReason,
     reason_code: ReasonCode,
-) -> Change<T, C> {
+) -> Change<C> {
     leave_keyed(
         reason,
         Some(Deauthentication {
@@ -6548,7 +6573,7 @@ fn leave_connected<T: StaTypes, C: InstanceChannel>(
     connected: &Connected<T, C>,
     reason: StaDisconnectReason,
     reason_code: Option<ReasonCode>,
-) -> Change<T, C> {
+) -> Change<C> {
     let bssid = connected.bssid;
     let protection = management_frame_protection(connected);
     Change::Leave {
@@ -6561,7 +6586,7 @@ fn leave_connected<T: StaTypes, C: InstanceChannel>(
         })),
     }
 }
-fn leave_disabled<T: StaTypes, C: InstanceChannel>(_connected: &Connected<T, C>) -> Change<T, C> {
+fn leave_disabled<T: StaTypes, C: InstanceChannel>(_connected: &Connected<T, C>) -> Change<C> {
     Change::Leave {
         reason: StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged),
         step: LeaveStep::Disabled,
