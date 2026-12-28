@@ -24,6 +24,8 @@ use crate::functions::{Function, Functions, holder};
 /// of an entry is known (`soc/espressif/family/platform/runtime/src/vectors.s`).
 const ENTRY: &str = "_runtime_isr_h";
 const EXIT: &str = "_runtime_isr_exit";
+/// The handlers of the image's lines, each called by the entry of its line and by nothing else.
+const HANDLER: &str = "__oer_interrupt_h";
 /// The ends of a hart's interrupt stack are this, the hart's number and one of the two.
 const STACK: &str = "__runtime_isr_stack_hart";
 const BOTTOM: &str = "_bottom";
@@ -74,6 +76,8 @@ pub enum End {
     NoFunction,
     /// The first instructions of its last function do not say its frame.
     NoFrame,
+    /// Its last function kept its return address nowhere, since what it called never returns.
+    NoReturn,
     /// No address was kept where the next one lies: the stack was written over, or the function
     /// was entering or leaving.
     Missing,
@@ -137,20 +141,24 @@ impl Instructions {
         })
     }
 
-    /// The instructions from `start` on, each at its address, up to one that does not decode.
-    fn from(&self, start: Address<Image>) -> impl Iterator<Item = (Address<Image>, Instruction)> {
+    /// The instructions from `start` on, each between its address and the next one's, up to one
+    /// that does not decode.
+    fn from(
+        &self,
+        start: Address<Image>,
+    ) -> impl Iterator<Item = ([Address<Image>; 2], Instruction)> {
         let octets = self.stretches.iter().find_map(|(from, octets)| {
             let at = usize::try_from(start.checked_sub(*from)?.get()).ok()?;
             octets.get(at..).filter(|rest| !rest.is_empty())
         });
         let mut rest = octets.unwrap_or(&[]);
-        let mut at = Some(start);
+        let mut at = start;
         std::iter::from_fn(move || {
             let decoded = decode(rest, self.set).ok()?;
-            let here = at?;
+            let here = at;
             rest = rest.get(decoded.length().bytes()..)?;
-            at = here.checked_add(decoded.length().into());
-            Some((here, decoded.instruction()))
+            at = here.checked_add(decoded.length().into())?;
+            Some(([here, at], decoded.instruction()))
         })
     }
 
@@ -161,11 +169,11 @@ impl Instructions {
         let mut saved = None;
         let mut constants = BTreeMap::new();
         let mut reached = start;
-        for (at, instruction) in self.from(start) {
-            reached = at;
+        for ([at, next], instruction) in self.from(start) {
             if at >= pc {
                 break;
             }
+            reached = next;
             match instruction.memory() {
                 Memory::Stack(StackAccess {
                     list, adjustment, ..
@@ -317,11 +325,9 @@ impl Functions {
                 break End::NoFunction;
             };
             let next = if function.name.starts_with(ENTRY) {
-                entered
-                    .ok_or(End::NoFrame)
-                    .and_then(|entered| interrupted(entered, stands).ok_or(End::NoFrame))
+                interrupted(entered, stands.sp).ok_or(End::NoFrame)
             } else {
-                called(instructions, function, stands).ok_or(End::NoFrame)
+                called(instructions, entered, function, stands)
             };
             let next = match next {
                 Ok(next) => next,
@@ -392,6 +398,9 @@ impl Functions {
             End::Whole => "the chain is whole",
             End::NoFunction => "the chain is cut: its last address is in no function",
             End::NoFrame => "the chain is cut: its last function does not say its frame",
+            End::NoReturn => {
+                "the chain is cut: its last function called what never returns, and kept no way back"
+            }
             End::Missing => "the chain is cut: no address lies where its next one would",
             End::NotKept => "the chain is cut: the chip kept no address so far up",
         };
@@ -426,26 +435,39 @@ struct Next {
     sp: Address<Image>,
 }
 
-/// The code that an interrupt's entry, which stands at `stands`, found running.
-fn interrupted(entered: Entered, stands: Stands) -> Option<Next> {
+/// The code that an interrupt found running, whose entry has its frame at `sp`.
+fn interrupted(entered: Option<Entered>, sp: Address<Image>) -> Option<Next> {
+    let entered = entered?;
     Some(Next {
-        from: From::Stack(stands.sp.checked_add(entered.mepc)?),
+        from: From::Stack(sp.checked_add(entered.mepc)?),
         by: By::Interrupt {
-            ra: stands.sp.checked_add(entered.ra)?,
+            ra: sp.checked_add(entered.ra)?,
         },
-        sp: stands.sp.checked_add(entered.size)?,
+        sp: sp.checked_add(entered.size)?,
     })
 }
 
 /// The caller of `function`, which stands at `stands`.
-fn called(instructions: &Instructions, function: &Function, stands: Stands) -> Option<Next> {
-    let frame = instructions.frame(function.start, stands.pc)?;
-    let sp = stands.sp.checked_add(frame.size)?;
-    let from = match frame.saved {
-        Some(below) => From::Stack(sp.checked_sub_offset(below)?),
-        None => stands.ra?,
+fn called(
+    instructions: &Instructions,
+    entered: Option<Entered>,
+    function: &Function,
+    stands: Stands,
+) -> Result<Next, End> {
+    let frame = instructions
+        .frame(function.start, stands.pc)
+        .ok_or(End::NoFrame)?;
+    let sp = stands.sp.checked_add(frame.size).ok_or(End::NoFrame)?;
+    let from = match (frame.saved, stands.ra) {
+        (Some(below), _) => From::Stack(sp.checked_sub_offset(below).ok_or(End::NoFrame)?),
+        (None, Some(ra)) => ra,
+        // Its caller is known all the same, and has nothing between them.
+        (None, None) if function.name.starts_with(HANDLER) => {
+            return interrupted(entered, sp).ok_or(End::NoFrame);
+        }
+        (None, None) => return Err(End::NoReturn),
     };
-    Some(Next {
+    Ok(Next {
         from,
         by: By::Call,
         sp,

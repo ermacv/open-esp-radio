@@ -72,6 +72,8 @@ fn program() -> Functions {
         ("_runtime_isr_h0_l17", &[NOP, CALL, NOP]),
         ("_runtime_isr_exit", &WAY_OUT),
         ("task", &[NOP, NOP]),
+        ("__oer_interrupt_h0_l43", &[NOP, CALL]),
+        ("gives-up", &[NOP, CALL]),
     ])
 }
 
@@ -157,6 +159,28 @@ fn an_interrupted_leaf_returns_by_what_the_entry_kept() {
         ]
     );
     assert_eq!((chain.steps.len(), chain.older), (5, 0));
+}
+
+/// What calls a function that never returns keeps no return address. A line's handler has one
+/// caller all the same.
+#[test]
+fn a_handler_without_a_way_back_was_called_by_its_entry() {
+    let program = program();
+    let by = |caller| {
+        let mut trapped = trapped(0x5000_0004, TOP_AT - 96);
+        trapped.ra = at(behind(caller, 1));
+        program.chain(trapped, &kept(&[(76, TASK)]), 40).unwrap()
+    };
+    assert_eq!(
+        by(7),
+        Chain {
+            steps: vec![Step::Called(at(behind(7, 1))), Step::Interrupted(at(TASK)),],
+            end: End::Whole,
+            older: 0,
+        }
+    );
+    let cut = by(8);
+    assert_eq!((cut.steps.len(), cut.end), (1, End::NoReturn));
 }
 
 #[test]
