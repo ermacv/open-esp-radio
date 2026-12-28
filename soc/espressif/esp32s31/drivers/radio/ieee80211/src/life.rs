@@ -7,7 +7,7 @@
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped by the proof that it is
 //!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
-use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeen;
+use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
     StopFrom, StopRight, Stopped, Stopping, UnitsHome,
@@ -84,7 +84,8 @@ impl Needs {
         self.entry = LastEntry::Served;
     }
 
-    /// Take what the ring's server says and what the handler and the session latched. The transmit
+    /// Take what the ring's server says, what the handler latched, as its latch was emptied for
+    /// this look, and what the session latched. The transmit
     /// device raises for itself ([`TxIndication`]).
     ///
     /// A fatal assertion and a cause that stands ask for the stop, and so does the second entry in
@@ -93,11 +94,10 @@ impl Needs {
     pub fn look(
         &mut self,
         ring: Signal,
-        mac: &mut MacSeen,
+        seen: MacInterruptSeenSet,
         session: &mut StopNeeded,
     ) -> (Signal, LineIs) {
-        // Each is emptied, whatever the others say.
-        let seen = mac.take();
+        // It is emptied, whatever the others say.
         let session = session.take().is_some();
         let stands = seen.contains(MacInterruptSeen::FatalAssertion)
             || seen.contains(MacInterruptSeen::Standing);
