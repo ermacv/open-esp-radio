@@ -132,8 +132,14 @@ fn tx_cap_selection_uses_three_recovered_channel_bands() {
 
 #[test]
 fn point_power_average_matches_rom_zero_floor() {
-    assert_eq!(average_measured_power(-20, -20), 0);
-    assert_eq!(average_measured_power(20, 24), 6);
+    assert_eq!(
+        average_measured_power(SixteenthDb::new(-20), SixteenthDb::new(-20)),
+        QuarterDb::new(0)
+    );
+    assert_eq!(
+        average_measured_power(SixteenthDb::new(20), SixteenthDb::new(24)),
+        QuarterDb::new(6)
+    );
 }
 
 /// `phy_tx_pwctrl_init_cal_new`'s accepted first point: Wi-Fi's 0 to 16
@@ -216,23 +222,4 @@ fn the_channel_s_cap_bounds_every_target_under_the_maximum() {
         lower.pair(entry::<0>(), CHANNEL_14_CAP).primary.get(),
         0x20 >> 2
     );
-}
-
-/// The TX IQ reads the final attenuation as a signed byte: a byte the
-/// points' wrapping sum left above 0x7f is negative there.
-#[test]
-fn the_iq_reads_the_final_attenuation_signed() {
-    for (stored, read) in [
-        (0x00, 0),
-        (0x78, 0x78),
-        (0x7f, 0x7f),
-        (0x80, -128),
-        (0xf0, -16),
-    ] {
-        let outcome = PhyTxPowerOutcome {
-            final_attenuation: stored,
-            ..PhyTxPowerOutcome::UNMEASURED
-        };
-        assert_eq!(outcome.iq_initial_attenuation(), read, "{stored:#x}");
-    }
 }

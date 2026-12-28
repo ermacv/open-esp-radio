@@ -33,10 +33,10 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                         0,
                         3,
                         super::DcLevel::Low,
-                        crate::calibration::estimator::PhyDcIqEstimate {
+                        crate::rx::dc_offset::PhyRxDcLeast {
                             i: 0,
                             q: 0,
-                            power: 1
+                            power: LeastPower::Of(WholeDb::new(1))
                         },
                         0
                     ) == super::Round::LowKept
@@ -47,10 +47,10 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                 0,
                 3,
                 super::DcLevel::High,
-                crate::calibration::estimator::PhyDcIqEstimate {
+                crate::rx::dc_offset::PhyRxDcLeast {
                     i: 64,
                     q: -64,
-                    power: 1,
+                    power: LeastPower::Of(WholeDb::new(1)),
                 },
                 0,
             );
@@ -108,16 +108,16 @@ fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
             rx_saturation: crate::rx::saturation::RxSaturation::Clear,
         };
         let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
-        let low = crate::calibration::estimator::PhyDcIqEstimate {
+        let low = crate::rx::dc_offset::PhyRxDcLeast {
             i: 0,
             q: 0,
-            power: 1,
+            power: LeastPower::Of(WholeDb::new(1)),
         };
         assert!(policy.accept(request, 0, 3, super::DcLevel::Low, low, 0) == super::Round::LowKept);
-        let high = crate::calibration::estimator::PhyDcIqEstimate {
+        let high = crate::rx::dc_offset::PhyRxDcLeast {
             i: 4_000,
             q: -4_000,
-            power: 1,
+            power: LeastPower::Of(WholeDb::new(1)),
         };
         assert!(policy.accept(request, 0, 3, super::DcLevel::High, high, 0) == super::Round::Again);
         [

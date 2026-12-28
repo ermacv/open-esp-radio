@@ -520,7 +520,10 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
                 estimating(power, Signal::Constant([0; 4])),
                 crate::wait::Seen::Ready
             ),
-            (Ok(expected), PhyRecord::CLEAN),
+            (
+                Ok(crate::rx::iq::TotalPower::new(expected)),
+                PhyRecord::CLEAN
+            ),
             "{power:#x}"
         );
     }
@@ -655,7 +658,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
 fn the_rf_calibration_runs_the_cover_inside_the_tone() {
     let request = PhyRxIqRfCalibrationRequest {
         selector: crate::hardware::ToneSelector::Calibration,
-        attenuation: 0x30,
+        attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x30),
         exponent: 14,
     };
     for (ready, expected) in [(true, Ok([6, -4])), (false, Err(PhyFault))] {
@@ -785,7 +788,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
                     hardware,
                     PhyRxIqDataRequest {
                         selector: crate::hardware::ToneSelector::Calibration,
-                        attenuation: 0x24,
+                        attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x24),
                     },
                     record,
                     WaitSite::RxIqGain,
@@ -852,7 +855,9 @@ fn searched(
 fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
     PhyRxIqGainOutcome {
         coefficient: 0x06fc,
-        attenuation,
+        attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+            attenuation.cast_signed(),
+        ),
         baseband_gain: baseband,
         dco_configuration: dco,
         rf_attempts: 2,
@@ -996,7 +1001,7 @@ fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
     );
     assert_eq!(
         result.map(|outcome| (outcome.attenuation, outcome.rf_attempts)),
-        Ok((0, 2))
+        Ok((crate::tx::calibration::ToneAttenuation::ZERO, 2))
     );
     assert_eq!(record, PhyRecord::CLEAN);
 }

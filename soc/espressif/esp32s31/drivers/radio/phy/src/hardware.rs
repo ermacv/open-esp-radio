@@ -181,9 +181,9 @@ pub(crate) fn configure_phy_rx_gain_dc_registers(
 pub(crate) fn start_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
     selector: ToneSelector,
-    step: u8,
+    attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.start_calibration_tone(selector.word(), step);
+    registers.start_calibration_tone(selector.word(), attenuation.byte());
 }
 
 /// The calibration tone's stop: the disabled path of the same leaf
@@ -191,9 +191,9 @@ pub(crate) fn start_phy_calibration_tone(
 pub(crate) fn stop_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
     selector: ToneSelector,
-    step: u8,
+    attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.stop_calibration_tone(selector.word(), step);
+    registers.stop_calibration_tone(selector.word(), attenuation.byte());
 }
 
 /// The tone the TX tone generator makes, as the vendor's
@@ -240,9 +240,9 @@ impl ToneSelector {
 pub(crate) fn configure_phy_power_control_tone(
     registers: &mut impl SharedPhyAccess,
     selector: ToneSelector,
-    step: u8,
+    attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.configure_power_control_tone(selector.word(), step);
+    registers.configure_power_control_tone(selector.word(), attenuation.byte());
 }
 
 /// The ROM power-control tone's stop before its 5 µs wait: selectors and
@@ -250,9 +250,9 @@ pub(crate) fn configure_phy_power_control_tone(
 pub(crate) fn disarm_phy_power_control_tone(
     registers: &mut impl SharedPhyAccess,
     selector: ToneSelector,
-    step: u8,
+    attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.disarm_power_control_tone(selector.word(), step);
+    registers.disarm_power_control_tone(selector.word(), attenuation.byte());
 }
 
 /// The ROM power-control tone's stop after its 5 µs wait: the stop

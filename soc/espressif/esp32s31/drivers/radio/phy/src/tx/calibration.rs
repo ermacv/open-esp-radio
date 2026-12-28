@@ -12,7 +12,7 @@ use crate::{
         pbus::ForceTest,
         rfpll::{TableFrequency, table_frequency},
     },
-    calibration::estimator::phy_linear_to_db,
+    calibration::estimator::{QuarterDb, SixteenthDb, phy_linear_to_db},
     fault::PhyFault,
     tx::power_detector::sar_signal_reference,
 };
@@ -21,13 +21,78 @@ use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
+/// The attenuation of the calibrations' tone, in quarters of a decibel: -20 to 120. Below zero,
+/// where the search's back-off may end ([`power_attenuation`]), it amplifies: the byte is signed,
+/// and the tone's register takes it negated.
+///
+/// SOURCE(esp32s31): `phy_tx_cap_init` +0xa4..+0xac keeps the search's answer as a signed byte in
+/// `phy_param[24]`, and `phy_tx_pwctrl_init_cal_new` (+0xb0) and `phy_txiq_cal_init` (+0x98) load
+/// it so.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ToneAttenuation(i8);
+
+impl ToneAttenuation {
+    pub(crate) const ZERO: Self = Self(0);
+    /// The most that a calibration asks for.
+    pub(crate) const MOST: Self = Self(120);
+
+    pub const fn from_quarters(quarters: i8) -> Self {
+        Self(quarters)
+    }
+
+    pub const fn quarters(self) -> i8 {
+        self.0
+    }
+
+    /// The byte that the HAL's tone operations take.
+    pub const fn byte(self) -> u8 {
+        self.0.cast_unsigned()
+    }
+
+    /// Of a search's halfword, which lies within -20 to 120: its low byte, as the vendor's.
+    ///
+    /// SOURCE: rev0 ROM `phy_get_power_atten` (0x2f82_b0c8): the back-off is a
+    /// 16-bit subtraction (`addi s9, t1, -20` at +0x88, then a sign extension
+    /// from bit 15), and the tone's argument is its low byte (`andi a2, s9,
+    /// 255` at +0x42, before `phy_start_tx_tone_step`).
+    const fn searched(quarters: i16) -> Self {
+        Self(crate::calibration::math::low_i8(quarters as i32))
+    }
+
+    /// Held to 0 to [`Self::MOST`].
+    pub(crate) const fn bounded(self) -> Self {
+        Self(if self.0 < 0 {
+            0
+        } else if self.0 > Self::MOST.0 {
+            Self::MOST.0
+        } else {
+            self.0
+        })
+    }
+
+    /// `by` less where the byte, read without its sign, holds it, and else zero.
+    pub(crate) const fn below_as_a_byte(self, by: Self) -> Self {
+        Self(self.byte().saturating_sub(by.byte()).cast_signed())
+    }
+
+    /// `by` more, held to 0 to [`Self::MOST`].
+    pub(crate) const fn raised(self, by: Self) -> Self {
+        Self(self.0.saturating_add(by.0)).bounded()
+    }
+
+    /// `by` less, held to 0 to [`Self::MOST`].
+    pub(crate) const fn lowered(self, by: Self) -> Self {
+        Self(self.0.saturating_sub(by.0)).bounded()
+    }
+}
+
 /// The power detector's offset, added to every TX power reading.
 ///
 /// SOURCE: `phy_param[14..15]` (u16) = 360,
 /// BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223, read by
 /// `phy_tx_pwctrl_init_cal_new` (+0xba, passed to ROM `phy_rfcal_pwrctrl`)
 /// and `phy_tx_cap_init`; no libphy store writes it.
-pub(crate) const POWER_OFFSET: i16 = 360;
+pub(crate) const POWER_OFFSET: SixteenthDb = SixteenthDb::new(360);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCalibrationParameters {
@@ -88,27 +153,30 @@ const fn tx_work_pbus(index: u8) -> ForceTest {
     }
 }
 
-pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> i16 {
+/// The power of a SAR sample over the reference's, by the ROM's `phy_get_power_db`: sixteenths of
+/// a decibel.
+pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> SixteenthDb {
     let signal = sar_signal_reference(sample, reference_codes);
     // The ROM's halfword store of the difference.
-    crate::calibration::math::low_i16(
+    SixteenthDb::new(
         phy_linear_to_db(i32::from(signal[0]), 3)
-            .wrapping_add(i32::from(POWER_OFFSET))
-            .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3)),
+            .get()
+            .wrapping_add(POWER_OFFSET.get())
+            .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3).get()),
     )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerAttenuationRequest {
     pub tone_selector: crate::hardware::ToneSelector,
-    pub initial_attenuation: u8,
-    pub target_power: i16,
+    pub initial_attenuation: ToneAttenuation,
+    pub target_power: QuarterDb,
     pub reference_codes: [i16; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerAttenuationOutcome {
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
     pub iterations: u8,
 }
 
@@ -131,7 +199,7 @@ type TxCapChannel = Index<{ TX_CAP_CHANNELS.len() }>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapSearchRequest {
     pub tone_selector: crate::hardware::ToneSelector,
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -205,12 +273,12 @@ pub struct PhyTxCapParameters {
 /// SOURCE: `phy_param[24]`, 0x50 in the initial data
 /// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223), read by `phy_tx_cap_init`'s
 /// attenuation.
-pub(crate) const INITIAL_ATTENUATION: u8 = 0x50;
+pub(crate) const INITIAL_ATTENUATION: ToneAttenuation = ToneAttenuation::from_quarters(0x50);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapOutcome {
     pub capacitance: [u8; 6],
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
 }
 
 /// The force tests of the environment's entry ([`tx_debug_pbus`]).
@@ -541,18 +609,6 @@ const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
 /// after each TX power calibration.
 pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Kept;
 
-/// The tone's attenuation byte of an attenuation the search holds as 16
-/// bits: its low byte. Below zero, which the back-off by 20 reaches from
-/// below 20, the byte wraps as the vendor's does (19 − 20 → 0xff).
-///
-/// SOURCE: rev0 ROM `phy_get_power_atten` (0x2f82_b0c8): the back-off is a
-/// 16-bit subtraction (`addi s9, t1, -20` at +0x88, then a sign extension
-/// from bit 15), and the tone's argument is its low byte (`andi a2, s9,
-/// 255` at +0x42, before `phy_start_tx_tone_step`).
-pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
-    oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(attenuation.cast_unsigned()).get()
-}
-
 /// `phy_get_power_atten`, whole: up to
 /// [`PHY_POWER_ATTENUATION_MAX_ITERATIONS`] of the tone at an attenuation
 /// and two tone conversions, the attenuation moved by the measured power's
@@ -574,15 +630,15 @@ pub(crate) fn power_attenuation<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyPowerAttenuationOutcome, PhyFault> {
-    let mut attenuation = i16::from(request.initial_attenuation);
+    let mut attenuation = i16::from(request.initial_attenuation.quarters());
     let mut previous_attenuation = 0_i16;
-    let mut previous_power = 0_i16;
+    let mut previous_power = QuarterDb::new(0);
     let mut iteration = 0_u8;
     loop {
         crate::hardware::configure_phy_power_control_tone(
             registers,
             request.tone_selector,
-            attenuation_byte(attenuation),
+            ToneAttenuation::searched(attenuation),
         );
         // SOURCE: libphy `phy_get_power_atten` (+0x114..+0x11a): the tone
         // step, then `ets_delay_us(2)`, then `phy_get_power_db`.
@@ -596,15 +652,15 @@ pub(crate) fn power_attenuation<
             record,
             site,
         )?;
-        let power = phy_tx_power_db(sample, request.reference_codes) >> 2;
-        let error = power.wrapping_sub(request.target_power);
+        let power = phy_tx_power_db(sample, request.reference_codes).quarters();
+        let error = power.above(request.target_power).get();
         if iteration != 0 && previous_attenuation < attenuation && previous_power < power {
             attenuation = previous_attenuation.wrapping_sub(20);
         }
         let output = attenuation;
         if (-3..=3).contains(&error) {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: attenuation_byte(output),
+                attenuation: ToneAttenuation::searched(output),
                 iterations: iteration.wrapping_add(1),
             });
         }
@@ -620,7 +676,11 @@ pub(crate) fn power_attenuation<
         // only one within [0, 120] is measured again.
         if !(0..=120).contains(&next) {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: attenuation_byte(if next < 0 { 0 } else { 120 }),
+                attenuation: if next < 0 {
+                    ToneAttenuation::ZERO
+                } else {
+                    ToneAttenuation::MOST
+                },
                 iterations: iteration.wrapping_add(1),
             });
         }
@@ -630,7 +690,7 @@ pub(crate) fn power_attenuation<
         iteration = iteration.wrapping_add(1);
         if iteration == PHY_POWER_ATTENUATION_MAX_ITERATIONS {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: attenuation_byte(next),
+                attenuation: ToneAttenuation::searched(next),
                 iterations: iteration,
             });
         }
@@ -769,7 +829,7 @@ pub(crate) fn tx_cap<
                         PhyPowerAttenuationRequest {
                             tone_selector: crate::hardware::ToneSelector::Calibration,
                             initial_attenuation: attenuation,
-                            target_power: 0x28,
+                            target_power: QuarterDb::new(0x28),
                             reference_codes: parameters.reference_codes,
                         },
                         record,

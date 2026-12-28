@@ -427,7 +427,8 @@ fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
         state
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .wifi
-            .calibrated_attenuation,
+            .calibrated_attenuation
+            .quarters(),
         0x50
     );
 }

@@ -32,15 +32,31 @@ pub const fn signal_power_estimator_control(shift: u8) -> u16 {
     .get()
 }
 
+/// A received signal's linear power: a sum of two squares, on the scale of the estimator's shift.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SignalPower(i64);
+
+impl SignalPower {
+    pub const fn new(power: i64) -> Self {
+        Self(power)
+    }
+
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
 /// The power of the four signal words at the estimator's `shift`.
-fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> i64 {
+fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> SignalPower {
     let shift = u32::from(shift.wrapping_sub(2)) & 0x1f;
     let sum = (snapshot.sum_i >> shift).wrapping_add(snapshot.sum_q >> shift);
     let difference = (snapshot.difference_i >> shift).wrapping_sub(snapshot.difference_q >> shift);
     let sum = i64::from(sum);
     let difference = i64::from(difference);
-    sum.wrapping_mul(sum)
-        .wrapping_add(difference.wrapping_mul(difference))
+    SignalPower(
+        sum.wrapping_mul(sum)
+            .wrapping_add(difference.wrapping_mul(difference)),
+    )
 }
 
 /// One received signal's power, whole: rev0 ROM `phy_get_rx_sig_pwr`.
@@ -61,7 +77,7 @@ pub(crate) fn signal_power<
     shift: u8,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<i64, crate::fault::PhyFault> {
+) -> Result<SignalPower, crate::fault::PhyFault> {
     use crate::calibration::estimator::{await_ready, disable, enable};
     use oer_soc_espressif_esp32s31_hal::radio::phy::{iq_estimator, pbus};
     pbus::configure_tx_clock(registers, PhyClockPair::Enabled);

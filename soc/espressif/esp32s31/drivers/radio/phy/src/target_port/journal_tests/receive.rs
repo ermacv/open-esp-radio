@@ -824,7 +824,13 @@ mod signal_power {
                     },
                 );
                 if readies == crate::wait::Seen::Ready {
-                    assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
+                    assert_eq!(
+                        result,
+                        Ok(crate::rx::signal_power::SignalPower::new(power(
+                            shift, WORDS
+                        ))),
+                        "{shift}"
+                    );
                     assert_eq!(record, PhyRecord::CLEAN);
                 } else {
                     assert_eq!(result, Err(PhyFault));
@@ -1261,10 +1267,16 @@ mod crystal_duty {
                 assert_eq!(outcome.initial_duty, initial);
                 assert_eq!(outcome.low_frequency.frequency.mhz(), 0x988);
                 assert_eq!(outcome.low_frequency.best_candidate, first + 5);
-                assert_eq!(outcome.low_frequency.best_filtered_power, 1);
+                assert_eq!(
+                    outcome.low_frequency.best_filtered_power,
+                    crate::rx::signal_power::SignalPower::new(1)
+                );
                 assert_eq!(outcome.high_frequency.frequency.mhz(), 0x9b0);
                 assert_eq!(outcome.high_frequency.best_candidate, first);
-                assert_eq!(outcome.high_frequency.best_filtered_power, 49);
+                assert_eq!(
+                    outcome.high_frequency.best_filtered_power,
+                    crate::rx::signal_power::SignalPower::new(49)
+                );
             }
         }
     }
@@ -1291,8 +1303,14 @@ mod crystal_duty {
             End::Whole,
         );
         let outcome = result.expect("the calibration ends");
-        assert_eq!(outcome.low_frequency.best_filtered_power, 800);
-        assert_eq!(outcome.high_frequency.best_filtered_power, 800);
+        assert_eq!(
+            outcome.low_frequency.best_filtered_power,
+            crate::rx::signal_power::SignalPower::new(800)
+        );
+        assert_eq!(
+            outcome.high_frequency.best_filtered_power,
+            crate::rx::signal_power::SignalPower::new(800)
+        );
     }
 
     /// A sample on its lower bound lies inside it and is kept: powers of
@@ -1316,9 +1334,15 @@ mod crystal_duty {
             End::Whole,
         );
         let outcome = result.expect("the calibration ends");
-        assert_eq!(outcome.high_frequency.best_filtered_power, 16);
+        assert_eq!(
+            outcome.high_frequency.best_filtered_power,
+            crate::rx::signal_power::SignalPower::new(16)
+        );
         // The first candidate's filtered power: its four samples, kept.
-        assert_eq!(outcome.low_frequency.best_filtered_power, (3 * 16 + 9) / 4);
+        assert_eq!(
+            outcome.low_frequency.best_filtered_power,
+            crate::rx::signal_power::SignalPower::new((3 * 16 + 9) / 4)
+        );
     }
 
     /// A fault ends the calibration with it, after its pass's take-down:

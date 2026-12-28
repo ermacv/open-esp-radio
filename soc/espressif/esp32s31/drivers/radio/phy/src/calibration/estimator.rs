@@ -58,7 +58,7 @@ pub struct PhyDcIqAccumulatorSnapshot {
 pub struct PhyDcIqEstimate {
     pub i: i32,
     pub q: i32,
-    pub power: i32,
+    pub power: WholeDb,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -233,11 +233,67 @@ pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
     }
 }
 
-/// Exact stateless translation of rev0 ROM `phy_linear_to_db`.
+/// A power against another, in sixteenths of a decibel: 48 for each doubling, the scale of the
+/// ROM's `phy_linear_to_db` and `phy_get_power_db`, whatever their names say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SixteenthDb(i16);
+
+impl SixteenthDb {
+    pub const fn new(sixteenths: i16) -> Self {
+        Self(sixteenths)
+    }
+
+    pub const fn get(self) -> i16 {
+        self.0
+    }
+
+    /// In quarters, rounded down, as `phy_get_power_atten` takes it (+0x5c, `srai 2`).
+    pub const fn quarters(self) -> QuarterDb {
+        QuarterDb(self.0 >> 2)
+    }
+
+    /// In whole decibels, rounded to the nearest, as `phy_dc_iq_est` takes it.
+    pub const fn whole(self) -> WholeDb {
+        WholeDb(self.0.wrapping_add(8) >> 4)
+    }
+}
+
+/// A power against another, in quarters of a decibel: the step of the tone's attenuation. A
+/// measure of the detector, and no power at the antenna.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct QuarterDb(i16);
+
+impl QuarterDb {
+    pub const fn new(quarters: i16) -> Self {
+        Self(quarters)
+    }
+
+    pub const fn get(self) -> i16 {
+        self.0
+    }
+
+    /// How far it lies above `other`, on the same scale; the vendor's halfword.
+    pub const fn above(self, other: Self) -> Self {
+        Self(self.0.wrapping_sub(other.0))
+    }
+}
+
+/// A power against another, in whole decibels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct WholeDb(i16);
+
+impl WholeDb {
+    pub const fn new(decibels: i16) -> Self {
+        Self(decibels)
+    }
+}
+
+/// Exact stateless translation of rev0 ROM `phy_linear_to_db`, which answers sixteenths of a
+/// decibel.
 ///
 /// The lookup table is the sixteen-byte image at ROM address `0x2f84_832c`.
 /// Shift counts retain RISC-V's low-five-bit behavior.
-pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
+pub fn phy_linear_to_db(value: i32, scale: u8) -> SixteenthDb {
     // The ROM's shifts keep RISC-V's low five bits of the count, as
     // `wrapping_shl` and `wrapping_shr` do; the counts' subtractions are
     // the ROM's byte arithmetic, and neither wraps on its branch.
@@ -261,7 +317,7 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     let result = crate::calibration::math::low_u16(exponent)
         .wrapping_mul(48)
         .wrapping_add(u16::from(fraction_of(fraction)));
-    i32::from(result.cast_signed())
+    SixteenthDb(result.cast_signed())
 }
 
 /// The table's entry for the low four bits of `value`: every nibble names
@@ -327,7 +383,7 @@ pub fn calculate_dc_iq_estimate(
         .wrapping_shl(3)
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };
-    let power = phy_linear_to_db(linear, 0).wrapping_add(8) >> 4;
+    let power = phy_linear_to_db(linear, 0).whole();
     PhyDcIqEstimate { i, q, power }
 }
 
