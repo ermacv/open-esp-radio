@@ -272,6 +272,79 @@ ext_restore:
     WAITED
     .endm
 
+    // What our compiler makes of a half and of a word where it holds a misaligned access for
+    // none (rustc 1.101.0, `opt-level=s`).
+    .macro OCTETS_LOAD_HALF
+    lbu t2, 1(a1)
+    lbu t1, 0(a1)
+    slli t2, t2, 8
+    or t1, t1, t2
+    .endm
+    .macro OCTETS_LOAD_WORD
+    lbu t2, 1(a1)
+    lbu t4, 2(a1)
+    lbu t5, 3(a1)
+    lbu t1, 0(a1)
+    slli t2, t2, 8
+    slli t4, t4, 16
+    slli t5, t5, 24
+    or t1, t1, t2
+    or t4, t4, t5
+    or t1, t1, t4
+    .endm
+    .macro OCTETS_STORE_HALF
+    srli t1, a2, 8
+    sb a2, 0(a1)
+    sb t1, 1(a1)
+    .endm
+    .macro OCTETS_STORE_WORD
+    srli t1, a2, 24
+    srli t2, a2, 16
+    srli t4, a2, 8
+    sb a2, 0(a1)
+    sb t4, 1(a1)
+    sb t2, 2(a1)
+    sb t1, 3(a1)
+    .endm
+    .macro WAITED_OCTETS_LOAD_HALF
+    OCTETS_LOAD_HALF
+    WAITED
+    .endm
+    .macro WAITED_OCTETS_LOAD_WORD
+    OCTETS_LOAD_WORD
+    WAITED
+    .endm
+
+    .global ext_case_load_half_by_octets
+    CASE ext_case_load_half_by_octets
+    OCTETS_LOAD_HALF
+    mv a0, t1
+    TOLD
+    TIMED WAITED_OCTETS_LOAD_HALF
+    END ext_case_load_half_by_octets
+
+    .global ext_case_load_word_by_octets
+    CASE ext_case_load_word_by_octets
+    OCTETS_LOAD_WORD
+    mv a0, t1
+    TOLD
+    TIMED WAITED_OCTETS_LOAD_WORD
+    END ext_case_load_word_by_octets
+
+    .global ext_case_store_half_by_octets
+    CASE ext_case_store_half_by_octets
+    OCTETS_STORE_HALF
+    TOLD
+    TIMED OCTETS_STORE_HALF
+    END ext_case_store_half_by_octets
+
+    .global ext_case_store_word_by_octets
+    CASE ext_case_store_word_by_octets
+    OCTETS_STORE_WORD
+    TOLD
+    TIMED OCTETS_STORE_WORD
+    END ext_case_store_word_by_octets
+
     .global ext_case_load_half
     CASE ext_case_load_half
     lhu a0, 0(a1)
@@ -559,6 +632,10 @@ unsafe extern "C" {
     fn ext_case_store_half(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
     fn ext_case_store_word(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
     fn ext_case_store_float(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_half_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_word_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_half_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_word_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
     fn ext_case_zba(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbb(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbs(out: *mut [u32; 4]) -> u64;
@@ -708,6 +785,18 @@ unsafe fn made(access: Access, out: *mut [u32; 4], at: usize, timed: u32) -> u64
         Access::StoreWord => unsafe { ext_case_store_word(out, at, STORED, timed) },
         // SAFETY: the caller's.
         Access::StoreFloat => unsafe { ext_case_store_float(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadHalfByOctets => unsafe { ext_case_load_half_by_octets(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadWordByOctets => unsafe { ext_case_load_word_by_octets(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::StoreHalfByOctets => unsafe {
+            ext_case_store_half_by_octets(out, at, STORED, timed)
+        },
+        // SAFETY: the caller's.
+        Access::StoreWordByOctets => unsafe {
+            ext_case_store_word_by_octets(out, at, STORED, timed)
+        },
     }
 }
 

@@ -65,6 +65,14 @@ entered.
 register that the hart has not ends in an illegal instruction. The table begins with two that
 are there and a number that is no register's.
 
+`hart-extensions/reach` makes one load or store of a half, a word or an `f32` at an address that
+the host names, on either hart, under the same trap handler; a store only into the probe's two
+buffers, one in SRAM and one that lies over the end of a page of the mapping in the PSRAM
+(`hart-extensions/buffers/get` tells where). It reads the octets around the place one by one
+behind the access, and times 32 such accesses in a row. A refused access is told some instructions
+late, so 32 instructions pass behind it before the case ends. For comparison it makes the
+same by octets, as our compiler does where it holds a misaligned access for none.
+
 The probe executes no Zcmt table jump (`cm.jt`, `cm.jalt`): the image
 pipeline refuses an image that holds one.
 

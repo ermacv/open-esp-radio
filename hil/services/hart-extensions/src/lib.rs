@@ -114,21 +114,42 @@ pub enum Access {
     StoreHalf,
     StoreWord,
     StoreFloat,
+    /// A half and a word as our compiler takes and lays them where it holds a misaligned access
+    /// for none: by octets, shifted together or apart.
+    LoadHalfByOctets,
+    LoadWordByOctets,
+    StoreHalfByOctets,
+    StoreWordByOctets,
 }
 
 impl Access {
     /// Its octets.
     pub const fn octets(self) -> usize {
         match self {
-            Self::LoadHalf | Self::StoreHalf => 2,
-            Self::LoadWord | Self::LoadFloat | Self::StoreWord | Self::StoreFloat => 4,
+            Self::LoadHalf | Self::StoreHalf | Self::LoadHalfByOctets | Self::StoreHalfByOctets => {
+                2
+            }
+            Self::LoadWord
+            | Self::LoadFloat
+            | Self::StoreWord
+            | Self::StoreFloat
+            | Self::LoadWordByOctets
+            | Self::StoreWordByOctets => 4,
         }
     }
 
     pub const fn stores(self) -> bool {
         match self {
-            Self::StoreHalf | Self::StoreWord | Self::StoreFloat => true,
-            Self::LoadHalf | Self::LoadWord | Self::LoadFloat => false,
+            Self::StoreHalf
+            | Self::StoreWord
+            | Self::StoreFloat
+            | Self::StoreHalfByOctets
+            | Self::StoreWordByOctets => true,
+            Self::LoadHalf
+            | Self::LoadWord
+            | Self::LoadFloat
+            | Self::LoadHalfByOctets
+            | Self::LoadWordByOctets => false,
         }
     }
 }

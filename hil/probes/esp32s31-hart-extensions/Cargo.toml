@@ -49,7 +49,7 @@ source = "hil/probes/esp32s31-hart-extensions/src/cases.rs"
 reason = "The window around a case: the probe's trap entry and the routines that install it, undo it, and mask and unmask the hart. They save registers in static areas."
 
 [[package.metadata.open-radio.stack-reviews]]
-symbols = ["ext_case_misa", "ext_case_mtvt_low", "ext_case_zba", "ext_case_zbb", "ext_case_zbs", "ext_case_zcb_mul", "ext_case_zcb_lbu", "ext_case_push", "ext_case_popret", "ext_case_popretz", "ext_case_mva01s", "ext_case_mvsa01", "ext_case_fence_i", "ext_case_control", "ext_case_push_masked", "ext_case_load_half", "ext_case_load_word", "ext_case_load_float", "ext_case_store_half", "ext_case_store_word", "ext_case_store_float", "ext_popret_callee", "ext_popretz_callee", "ext_case_register", "ext_registers"]
+symbols = ["ext_case_misa", "ext_case_mtvt_low", "ext_case_zba", "ext_case_zbb", "ext_case_zbs", "ext_case_zcb_mul", "ext_case_zcb_lbu", "ext_case_push", "ext_case_popret", "ext_case_popretz", "ext_case_mva01s", "ext_case_mvsa01", "ext_case_fence_i", "ext_case_control", "ext_case_push_masked", "ext_case_load_half", "ext_case_load_word", "ext_case_load_float", "ext_case_store_half", "ext_case_store_word", "ext_case_store_float", "ext_case_load_half_by_octets", "ext_case_load_word_by_octets", "ext_case_store_half_by_octets", "ext_case_store_word_by_octets", "ext_popret_callee", "ext_popretz_callee", "ext_case_register", "ext_registers"]
 source = "hil/probes/esp32s31-hart-extensions/src/cases.rs"
 reason = "One instruction each under the probe's own trap entry, written as assembly so that the compiler neither chooses nor moves it."
 

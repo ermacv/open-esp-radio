@@ -126,22 +126,55 @@ impl Implemented for Zifencei {
 /// it was built with, as a const item at its caller,
 /// `const RUNS: Runs = Runs::base().with(M).with(C);`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Runs(Extensions);
+pub struct Runs {
+    extensions: Extensions,
+    misaligned: Misaligned,
+}
+
+/// What the machine does with a load or a store of a half or a word off its alignment, which the
+/// ISA leaves to the execution environment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Misaligned {
+    /// It stops.
+    Stops,
+    /// It gives what the octets there are.
+    Runs,
+}
 
 impl Runs {
-    /// The RV32I base alone.
+    /// The RV32I base alone, which stops at a misaligned access.
     pub const fn base() -> Self {
-        Self(Extensions::EMPTY)
+        Self {
+            extensions: Extensions::EMPTY,
+            misaligned: Misaligned::Stops,
+        }
     }
 
     /// This set and `extension`.
     #[must_use]
     pub const fn with<E: Implemented>(self, _extension: E) -> Self {
-        Self(self.0.union(E::EXTENSION.set()))
+        Self {
+            extensions: self.extensions.union(E::EXTENSION.set()),
+            misaligned: self.misaligned,
+        }
+    }
+
+    /// This set, of a hart that loads and stores misaligned halves and words of its memory. An
+    /// address of the bus is reached at its own width all the same, and so is an atomic's.
+    #[must_use]
+    pub const fn with_misaligned(self) -> Self {
+        Self {
+            misaligned: Misaligned::Runs,
+            ..self
+        }
     }
 
     /// The decoder's set: exactly these extensions.
     pub(crate) const fn extensions(self) -> Extensions {
-        self.0
+        self.extensions
+    }
+
+    pub(crate) const fn misaligned(self) -> Misaligned {
+        self.misaligned
     }
 }

@@ -259,7 +259,11 @@ pub(crate) fn cargo(
             root,
             &crate::linker_cache(root),
             target,
-            crate::target_features::TargetFeatures::of(&profile.facts.isa, target)?,
+            crate::target_features::TargetFeatures::of(
+                &profile.facts.isa,
+                profile.facts.misaligned_access,
+                target,
+            )?,
         ),
     )?;
     let link_steps = output.join(super::link_steps_file("bootstrap"));

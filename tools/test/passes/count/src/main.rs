@@ -35,13 +35,13 @@ struct Cli {
 
 /// The cases of the checkout at `root` whose names hold `text`; none where it has no program.
 fn counted(parent: Parent, root: &Path, text: &str) -> Result<Option<Vec<count::Case>>> {
-    let Some(elf) = build::program(parent, root)? else {
+    let Some(program) = build::program(parent, root)? else {
         return Ok(None);
     };
-    let image = image::Image::read(&elf)?;
+    let image = image::Image::read(&program.elf)?;
     let mut cases = Vec::new();
     for case in image.cases.iter().filter(|case| case.name.contains(text)) {
-        cases.push(count::count(&image, case)?);
+        cases.push(count::count(&image, case, program.misaligned)?);
     }
     Ok(Some(cases))
 }

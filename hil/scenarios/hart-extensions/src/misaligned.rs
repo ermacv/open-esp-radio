@@ -11,8 +11,20 @@ use oer_hil_services_hart_extensions::{
 
 use crate::{ANSWER, CODE, INTERRUPT};
 
-const LOADS: [Access; 3] = [Access::LoadHalf, Access::LoadWord, Access::LoadFloat];
-const STORES: [Access; 3] = [Access::StoreHalf, Access::StoreWord, Access::StoreFloat];
+const LOADS: [Access; 5] = [
+    Access::LoadHalf,
+    Access::LoadWord,
+    Access::LoadFloat,
+    Access::LoadHalfByOctets,
+    Access::LoadWordByOctets,
+];
+const STORES: [Access; 5] = [
+    Access::StoreHalf,
+    Access::StoreWord,
+    Access::StoreFloat,
+    Access::StoreHalfByOctets,
+    Access::StoreWordByOctets,
+];
 
 /// The exception code of a load access fault (privileged ISA, table 3.6).
 const LOAD_ACCESS_FAULT: u32 = 5;
@@ -233,6 +245,9 @@ impl Session {
     ) -> Result<(), Failure> {
         for access in accesses.iter().copied() {
             let width = if access.octets() == 2 { 2 } else { 4 };
+            // The first row of a kind fetches its own code: it is thrown away.
+            let first = end.wrapping_sub(LINE - 8);
+            reach(cx, self.hart, access, first, Look::Around)?;
             for at in around(end, width) {
                 let record = reach(cx, self.hart, access, at, Look::Around)?;
                 let made = Made { memory, access, at };

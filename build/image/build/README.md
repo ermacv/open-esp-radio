@@ -65,6 +65,15 @@ standard and are not passed.
   take-down, the table read by the analysis, the call graph's rule for it)
   is not supported; the instruction is decoded when it is.
 
+## Misaligned accesses
+
+Where the facts call the harts' misaligned accesses `fast` (`misaligned-access`), the same option
+holds `+unaligned-scalar-mem`: the compiler then loads and stores a half or a word that may lie
+off its alignment at once, where it would else take it by octets and shift it together. What
+does not change with it: a volatile access of a register or of a word that a DMA shares is made at
+its own type's width and alignment, and an atomic is aligned by its type. The toolchain's `core` and
+its `memcpy` are compiled without it.
+
 ## The linker's relaxation
 
 The same `-C target-feature` ends with `+relax` (`RELAX` in

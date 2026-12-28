@@ -4780,6 +4780,7 @@ dependencies = [
  "oer-analysis-elf",
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-execute",
+ "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-image-build",
  "oer-build-repository-checkout",
