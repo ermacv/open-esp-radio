@@ -331,9 +331,9 @@ pub struct Floor<'h, B: Brand, const BYTES: usize> {
 }
 
 impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
-    /// The buffer's first `N` bytes, all below the floor and what of them lies above it, copied out by volatile reads:
-    /// no reference to them is made, so a write of the hardware in progress
-    /// (the receive header's late bytes) is no data race of a slice.
+    /// The buffer's first `N` bytes, all below the floor and what of them lies above it, copied out by
+    /// volatile reads of whole words, as the hardware writes them: no reference to them is made, so a
+    /// write of the hardware in progress (the receive header's late bytes) is no data race of a slice.
     pub fn copy<const N: usize>(&self) -> [u8; N] {
         const {
             if N < B::FLOOR || N > B::SIZE {
@@ -341,24 +341,39 @@ impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
                     "a floor's copy is the brand's floor at the least, and its buffer at the most"
                 )
             }
+            if !N.is_multiple_of(4) {
+                panic!("a floor's copy is whole words");
+            }
         };
+        #[expect(
+            clippy::cast_ptr_alignment,
+            reason = "a place is aligned to a word, and a buffer's size is whole words"
+        )]
         let first = self
             .place
             .bytes
             .get()
             .cast::<u8>()
-            .wrapping_add(buffer_offset::<B>(self.index) as usize);
+            .wrapping_add(buffer_offset::<B>(self.index) as usize)
+            .cast::<u32>();
         let mut copy = [0_u8; N];
-        for (offset, byte) in copy.iter_mut().enumerate() {
+        let mut rest = copy.as_mut_slice();
+        let mut from = first;
+        while let Some((word, behind)) = rest.split_first_chunk_mut::<4>() {
             #[expect(unsafe_code, reason = "a held buffer's floor, copied out")]
             // SAFETY: the buffer `index < COUNT` is held by the handle this
             // view borrows (`Arena::floor`); a lent buffer has no handle. Its
-            // first `N <= SIZE` bytes lie inside it, inside the place
-            // (`claim`'s geometry), which is `'static`. A volatile read makes
-            // no reference to the byte: below the floor the hardware may still write
-            // it, and above it no `&mut` of it lives, for the handle is borrowed shared.
-            let value = unsafe { core::ptr::read_volatile(first.wrapping_add(offset)) };
-            *byte = value;
+            // first `N <= SIZE` bytes, whole words, lie inside it, inside the place
+            // (`claim`'s geometry), which is `'static`. The place is aligned to a
+            // word and a buffer's size is whole words (`Brand`'s check), so each
+            // word is aligned. A volatile read makes
+            // no reference to the bytes: below the floor the hardware may still write
+            // them, and above it no `&mut` of them lives, for the handle is borrowed shared.
+            let value = unsafe { core::ptr::read_volatile(from) };
+            // The window's hardware and every hart beside it are little-endian.
+            *word = value.to_le_bytes();
+            rest = behind;
+            from = from.wrapping_add(1);
         }
         copy
     }
