@@ -39,6 +39,8 @@ macro_rules! lines {
 lines! {
     /// The stage the last start reached, and this one's number.
     Start,
+    /// Why the last start refused, if it did.
+    Refused,
     /// Where the boot hart stood.
     Stood,
     /// Whether the console was found as wanted, or set up.

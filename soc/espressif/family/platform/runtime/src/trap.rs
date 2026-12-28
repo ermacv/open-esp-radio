@@ -175,6 +175,7 @@ fn exception_record(
 ///
 /// [`Platform::observe`]: oer_soc_espressif_family_contracts_platform::Platform::observe
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
+#[optimize(size)]
 pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(frame: &TrapFrame) -> ! {
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim() {

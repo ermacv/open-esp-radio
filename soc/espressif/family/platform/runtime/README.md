@@ -202,6 +202,7 @@ binding reads. Each word is checked by itself and has one writer:
 | this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
 | where each hart stood when it was reset, as the ROM kept it | the bootstrap, as it counts | beside the number |
 | the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
+| the step at which a start refused in its bootstrap and why, by the numbers of their texts, under that start's number | the bootstrap, as it refuses; the next start keeps it for its program | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
 | the last start that did not fail by its record | the runtime (`starts`) | its retained records |
@@ -221,7 +222,7 @@ binding reads. Each word is checked by itself and has one writer:
   program says when it is well (`starts::well`); no library does, but the HIL's agent for its images. A power-on and a
   program's own restart begin a new row.
 - **How the last one ended** (`last::end`) is one value. A start that ended in the
-  bootstrap is told first, by the stage found: only one whose runtime entered can have
+  bootstrap is told first, by the stage found and by the step that refused, if one did: only one whose runtime entered can have
   left a record. A record tells the end only if it names the start just before this one:
   an older one, never printed whole, tells nothing, and the end is `Unrecorded`.
 - **What a program ends by itself** (`fatal`): `boot_failure`, a start that refused;
@@ -248,6 +249,8 @@ Every record printed is followed by the number of its start (`fatal start`).
 
 It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions-and-reset) asks:
 
+- Its code lies in SRAM and nobody waits for it: it is built for size (`#[optimize(size)]`)
+  whatever the image's level is.
 - `fatal::reset_recording` masks the local hart, tries to stop the other
   (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
   recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
