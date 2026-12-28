@@ -345,6 +345,7 @@ impl RateControl for Steadily {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
                 service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
+                service::Rate::HeMcs7 => PhyRate::He(HE),
                 service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
@@ -354,11 +355,14 @@ impl RateControl for Steadily {
 
     /// Of a link with an agreement ([`service::Agree`]).
     fn aggregate(&self, _: Width) -> PhyRate {
-        PhyRate::Ht(match self.0.at.get() {
-            service::Rate::HtMcs0 => SLOW_HT,
-            service::Rate::HtMcs7Wide => WIDE_HT,
-            service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => HT,
-        })
+        match self.0.at.get() {
+            service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
+            service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
+            service::Rate::HeMcs7 => PhyRate::He(HE),
+            service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => {
+                PhyRate::Ht(HT)
+            }
+        }
     }
 
     fn report(&self) -> SoundingReport {
@@ -390,6 +394,27 @@ const HT: HtRate = match HtMcs::new(7) {
         None => panic!("HT has 20 MHz"),
     },
     None => panic!("HT has MCS 7"),
+};
+
+/// HE at MCS 7 and 20 MHz.
+const HE: oer_protocols_ieee80211_wire::phy::HeRate = {
+    use oer_protocols_ieee80211_wire::phy::{
+        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, SpatialStreams,
+    };
+    let Some(mcs) = HeMcs::new(7) else {
+        panic!("HE has MCS 7");
+    };
+    match HeRate::new(
+        mcs,
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        HeGiLtf::Ltf2xGi800Ns,
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    ) {
+        Some(rate) => rate,
+        None => panic!("HE has it"),
+    }
 };
 
 /// MCS 7 at 40 MHz.

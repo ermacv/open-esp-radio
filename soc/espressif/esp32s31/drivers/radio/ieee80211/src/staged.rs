@@ -25,6 +25,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Place};
 
 use crate::{
@@ -143,6 +144,8 @@ struct Stage<B: Brand, const L: usize> {
     holds: Holds<B, L>,
     /// The cycle in which it landed.
     landed: u32,
+    /// The MAC's time of its PPDU's begin.
+    began: u32,
 }
 
 /// The proof that no staging place is taken, by a unit, its reader or its loan. It borrows the
@@ -182,6 +185,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                     unit: VACANT,
                     holds: Holds::Nothing,
                     landed: 0,
+                    began: 0,
                 }
             }; STAGING],
             returned: Returned {
@@ -281,11 +285,16 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                 unit,
                 holds,
                 landed,
+                began,
             } = at.slot(&mut self.stages);
             *landed = cycle;
             let taken = match down {
                 Down::Rebound { mut buffer, len } => {
-                    let read = read(&header(&buffer), len, arena.bytes(&buffer), reception, unit)
+                    let head = header(&buffer);
+                    if let Some(prefix) = head.first_chunk() {
+                        *began = WifiRxControlPrefix::new(prefix).timestamp().value();
+                    }
+                    let read = read(&head, len, arena.bytes(&buffer), reception, unit)
                         .and_then(|octets| buffer.keep(octets.get()).map_err(|Beyond| Why::LENGTH));
                     match read {
                         Ok(()) => Ok(Holds::Buffer(buffer)),
@@ -346,6 +355,11 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     /// The cycle in which the unit at `place` landed.
     pub(crate) fn landed(&self, place: Index<PLACES>) -> u32 {
         Self::own(place).entry(&self.stages).landed
+    }
+
+    /// The MAC's time of the PPDU's begin, of the unit at `place`.
+    pub(crate) fn began(&self, place: Index<PLACES>) -> u32 {
+        Self::own(place).entry(&self.stages).began
     }
 
     /// The places that are taken.

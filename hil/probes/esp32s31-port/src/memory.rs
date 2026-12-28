@@ -77,7 +77,7 @@ const _: () = {
     }
 };
 /// The long places and the octets of each: a unit of two buffers.
-const LONG: usize = 2;
+const LONG: usize = if cfg!(feature = "halves") { 16 } else { 2 };
 pub(crate) const LONG_OCTETS: usize = 3_328;
 /// A cell for every buffer beyond the ring's and for each long place.
 const DOWN: usize = RECEIVED - RING + LONG;
@@ -89,7 +89,7 @@ pub(crate) const MPDU: usize = longest_mpdu(PortBuffers::SIZE);
 /// it itself.
 const _: () = {
     // The network's: 1 500 octets behind the longest header with its CCMP header, LLC and SNAP.
-    if DataHeaderTemplate::MAX_PREFIX_LEN + 1_500 > MPDU {
+    if cfg!(not(feature = "halves")) && DataHeaderTemplate::MAX_PREFIX_LEN + 1_500 > MPDU {
         panic!("a network's frame fits a buffer");
     }
     if AP_BEACON_CAPACITY > MPDU {
@@ -104,9 +104,17 @@ const _: () = {
     }
 };
 
+#[cfg(not(feature = "halves"))]
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 92, size 1_664, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+}
+/// A measure: a full frame takes two of them.
+#[cfg(feature = "halves")]
+oer_portable_memory_dma::arena! {
+    /// The port's buffers, of both sides.
+    pub(crate) PortBuffers: window DmaWindow, count 92, size 896, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -169,13 +177,10 @@ impl Ieee80211Capabilities for Caps {
             ht: CAPS.formats.ht,
             ..CAPS.formats
         },
-        rates: RateSupport {
-            he_max_mcs: None,
-            ..CAPS.rates
-        },
+        rates: RateSupport { ..CAPS.rates },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<16>(),
-            formats: PhyFormat::Ht.set(),
+            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
             ..CAPS.ampdu
         },
         max_mpdu_length: MpduOctets::constant::<MPDU>(),

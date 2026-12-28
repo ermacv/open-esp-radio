@@ -68,6 +68,8 @@ pub struct Counts {
     /// The ring's service, the staging and the look at the facts, the first of all in it: the
     /// instructions and the cycles, in 64s, and how often.
     pub steps: [[u32; 3]; 4],
+    /// Microseconds from a unit's PPDU's begin to its loan, of all, and the most.
+    pub age: [u32; 2],
 }
 
 /// When a step began.
@@ -152,6 +154,7 @@ impl Gather {
                 waited: 0,
                 longest: 0,
                 steps: [[0; 3]; 4],
+                age: [0; 2],
             },
         }
     }

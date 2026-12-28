@@ -513,6 +513,8 @@ pub enum Rate {
     HtMcs7,
     /// The same at 40 MHz.
     HtMcs7Wide,
+    /// HE at MCS 7, 20 MHz.
+    HeMcs7,
     /// HT at MCS 0, else the same.
     HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
@@ -588,6 +590,8 @@ pub struct Gather {
     pub lone: bool,
     /// A landing that ends no wait is answered in the wait.
     pub cheap: bool,
+    /// What the MAC's high octet holds; above one the causes 5 and 24 are closed.
+    pub size: u8,
     /// Instead of the wait: the cause of a landing is closed for `micros` behind a round with units.
     pub pause: bool,
 }
@@ -618,6 +622,8 @@ pub struct Gathers {
     pub network: [u32; 2],
     /// The units without a place in the ring.
     pub full: u16,
+    /// Microseconds from a unit's PPDU's begin to its loan, of all, and the most.
+    pub age: [u32; 2],
 }
 
 /// The answer.
@@ -637,6 +643,8 @@ pub struct Sizes {
     pub micros: u32,
     /// No change at zero.
     pub behind: u8,
+    /// The raw ends are kept too.
+    pub raw: bool,
     pub then: [u8; 2],
 }
 

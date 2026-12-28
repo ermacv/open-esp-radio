@@ -14,6 +14,8 @@ build = "build.rs"
 access-point = []
 # The board is both, a station of one network and the access point of another.
 both = []
+# A measure: an access point whose buffers a full frame takes two of.
+halves = ["access-point"]
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"

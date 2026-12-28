@@ -30,7 +30,19 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 21] = [
+const CASES: [Case; 24] = [
+    Case {
+        name: "unanswered",
+        run: unanswered,
+    },
+    Case {
+        name: "he",
+        run: he_row,
+    },
+    Case {
+        name: "halves",
+        run: halves,
+    },
     Case {
         name: "ends",
         run: ends,
@@ -1170,6 +1182,7 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
                 sizes: [1, size],
                 closed,
                 micros: 40_000,
+                raw: true,
                 behind: 0,
                 then: [1, 1],
             };
@@ -1192,6 +1205,116 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
     Ok(())
 }
 
+/// A measure: what a station is told of PPDUs that nobody answers, beacons and the group's.
+fn unanswered(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    aggregating(cx, 0)?;
+    hear_group(cx, station, Key::Third)?;
+    for (size, closed) in [(1_u8, false), (4, false), (1, true), (4, true), (8, true)] {
+        for frames in [0_u16, 1, 10] {
+            let row = format!("unanswered/{frames}/{size}-{closed}");
+            take(cx, station)?;
+            let sizes = [1, size];
+            let asked = Sizes {
+                sizes,
+                closed,
+                micros: 250_000,
+                raw: false,
+                behind: 0,
+                then: [1, 1],
+            };
+            let watch = cx.device(station)?.post(asked)?;
+            std::thread::sleep(Duration::from_millis(5));
+            if frames > 0 {
+                let sent = cx.device(AP)?.call(SendGroup { first: 0, frames }, STEP)?;
+                keep(cx, AP, &format!("{row}/group"), &sent);
+            }
+            let watched: Watched = cx.device(station)?.wait(watch, STEP)?;
+            keep(cx, station, &format!("{row}/watched"), &watched);
+            keep(cx, station, &format!("{row}/sent"), &Settled::default());
+            let received = take(cx, station)?;
+            keep(cx, station, &format!("{row}/received"), &received);
+        }
+    }
+    Ok(())
+}
+
+/// The boards for a stream of the first station's, in aggregates of `window` at the most; none at zero.
+fn aggregating(cx: &mut Cx<'_>, window: u8) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, station)?.station;
+    start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    for (role, peer) in [(AP, peer), (station, ap)] {
+        let protection = Protection::Sealed(Key::First);
+        let traffic = Traffic::Qos;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer,
+                protection,
+                traffic,
+            },
+        )?;
+    }
+    if window > 0 {
+        let agreed = cx.device(station)?.call(Agree { at: 0, window }, STEP)?;
+        check(
+            matches!(agreed, Agreed::Agreed { .. }),
+            format!("{agreed:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+fn looked_at(cx: &mut Cx<'_>, name: &str, rate: Rate) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    aggregating(cx, 10)?;
+    let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+    check(set == RateSet::Set, format!("{name}: {station}: {set:?}"))?;
+    for (size, closed) in [(1_u8, false), (4, false), (4, true), (8, true)] {
+        let row = format!("{name}/21/{size}-{closed}");
+        take(cx, AP)?;
+        let sizes = [1, size];
+        let asked = Sizes {
+            sizes,
+            closed,
+            micros: 40_000,
+            raw: true,
+            behind: 0,
+            then: [1, 1],
+        };
+        let watch = cx.device(AP)?.post(asked)?;
+        std::thread::sleep(Duration::from_millis(5));
+        let stream = Stream {
+            to: 0,
+            frames: 21,
+            full: true,
+            spoilt: 0,
+        };
+        let streamed = cx.device(station)?.call(stream, STEP)?;
+        let watched: Watched = cx.device(AP)?.wait(watch, STEP)?;
+        keep(cx, AP, &format!("{row}/watched"), &watched);
+        keep(cx, station, &format!("{row}/sent"), &streamed);
+        let received = take(cx, AP)?;
+        keep(cx, AP, &format!("{row}/received"), &received);
+    }
+    Ok(())
+}
+
+/// A measure: the sizes under HE's aggregates.
+fn he_row(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    looked_at(cx, "he", Rate::HeMcs7)
+}
+
+/// A measure: a full frame in two buffers of the ring, for an access point of the feature `halves`.
+fn halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    looked_at(cx, "halves", Rate::HtMcs7)
+}
+
 /// What the station sends under a watch.
 #[derive(Clone, Copy)]
 enum Loads {
@@ -1212,6 +1335,7 @@ fn watched(
         sizes,
         closed,
         micros,
+        raw: true,
         behind,
         then,
     };
@@ -1303,16 +1427,14 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     // Units, microseconds, whether a landing is answered in the wait, whether the cause is closed.
     let rows = [
-        (0_u8, 0_u16, false, false),
-        (4, 1_000, false, false),
-        (4, 1_000, true, false),
-        // The cause opens behind an empty look alone.
-        (1, 0, false, true),
-        (1, 200, false, true),
-        (1, 300, false, true),
-        (1, 500, false, true),
-        (4, 1_000, true, false),
-        (0, 0, false, false),
+        (0_u8, 0_u16, false, 1_u8),
+        (4, 1_000, true, 1),
+        (0, 0, false, 4),
+        (0, 0, false, 8),
+        (4, 1_000, true, 1),
+        (0, 0, false, 4),
+        (0, 0, false, 8),
+        (0, 0, false, 1),
     ];
     for (name, rate, full, frames) in [
         ("ht40", Rate::HtMcs7Wide, true, 20_000),
@@ -1322,15 +1444,16 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("gathers: {station}: {set:?}"))?;
         channel_is_clear(cx, name)?;
-        for (at, &(units, micros, cheap, pause)) in rows.iter().enumerate() {
-            let lone = true;
-            let row = format!("{name}/{at}-{units}-{micros}-{cheap}-{pause}");
+        for (at, &(units, micros, cheap, size)) in rows.iter().enumerate() {
+            let (lone, pause) = (true, false);
+            let row = format!("{name}/{at}-{units}-{micros}-{cheap}-size{size}");
             take(cx, AP)?;
             let gather = Gather {
                 units,
                 micros,
                 lone,
                 cheap,
+                size,
                 pause,
             };
             let begun = cx.device(AP)?.call(gather, STEP)?;

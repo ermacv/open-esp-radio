@@ -844,6 +844,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 .pause
                 .then(|| Duration::from_micros(asked.micros.into())),
         });
+        self.port.receive_sizes([1, asked.size]);
+        self.port.close_auxiliaries(asked.size > 1);
         let counts = self.port.gather().go_by(rule);
         let [cycles, instructions, polls] =
             crate::image::LEVEL.each_ref().map(|of| of.swap(0, Relaxed));
@@ -870,6 +872,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             network: crate::network::TURNS
                 .each_ref()
                 .map(|of| of.swap(0, Relaxed)),
+            age: counts.age,
             full: self.port.ring_full().unwrap_or(u16::MAX),
         })
     }
@@ -897,7 +900,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
             looks = looks.wrapping_add(1);
             let ends = self.port.take_reception_ends();
-            if ends != 0 {
+            if ends != 0 && asked.raw {
                 steps::event(64 + ends, 0);
             }
             let down = self.port.watch(now);

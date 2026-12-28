@@ -309,7 +309,15 @@ impl<
                     );
                     streams
                 }
-                Unit::Rebound { .. } | Unit::Joined { .. } => true,
+                Unit::Joined { place, .. } => {
+                    let number = place
+                        .get(crate::received::HEADER + 22..crate::received::HEADER + 24)
+                        .and_then(|octets| octets.first_chunk::<2>())
+                        .map_or(0, |octets| u32::from(u16::from_le_bytes(*octets) >> 4));
+                    oer_portable_machine_riscv::steps::event(18 | number << 16, 0);
+                    true
+                }
+                Unit::Rebound { .. } => true,
             };
             self.gather.came(now, streams);
             // As many cells as the queue down has buffers behind it.
@@ -393,6 +401,8 @@ pub trait ReceiveSide {
     fn waits_on(&mut self, served: &mut Self::Serving, now: Instant) -> Option<bool>;
     /// The units that are down.
     fn down(&self) -> usize;
+    /// [`Staging::began`].
+    fn began(&self, place: Index<PLACES>) -> u32;
     /// The measure.
     fn gather(&mut self) -> &mut Gather;
     /// When it goes without another word.
@@ -549,6 +559,10 @@ impl<
 
     fn down(&self) -> usize {
         self.receive.ends.gathered.len()
+    }
+
+    fn began(&self, place: Index<PLACES>) -> u32 {
+        self.staging.began(place)
     }
 
     fn gather(&mut self) -> &mut Gather {
@@ -1106,6 +1120,13 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     }
 
     fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {
+        if let Some(runs) = self.parts.radio.runs() {
+            let now = runs.mac.open().mac_local_time().count();
+            let age = now.wrapping_sub(self.parts.rx.began(place));
+            let [sum, most] = &mut self.parts.rx.gather().counts.age;
+            *sum = sum.wrapping_add(age);
+            *most = (*most).max(age);
+        }
         self.parts.rx.lend(place, held)
     }
 
