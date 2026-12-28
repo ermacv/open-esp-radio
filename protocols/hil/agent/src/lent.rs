@@ -3,8 +3,9 @@
 //! It is [`line`](crate::line)'s, for an answer that is too long to be handed from hand to hand.
 //! The handle of the place is with one side at a time. It goes with the question, blank
 //! ([`Blank`]), and comes back with the answer ([`Answered`]); between two questions the line has
-//! it. So whoever asks and goes away takes nothing with it: its future holds no handle, and the
-//! next question waits for the answer that is owed.
+//! it. A question that the worker lets go brings it back blank. So whoever asks and goes away takes
+//! nothing with it: its future holds no handle, and the next question waits for the answer that is
+//! owed.
 //!
 //! **A blank place can be written and not read, whatever lies there**: the first value, which the
 //! composition gives, is nobody's answer, and neither is the last one's.
@@ -13,7 +14,7 @@ use core::future::{pending, poll_fn};
 use core::ops::Deref;
 use core::task::Poll;
 
-use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, Reply};
+use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo, Reply};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 
 /// The place of an answer that is to be given: it is written and not read.
@@ -72,26 +73,26 @@ pub const fn exchange<'p, Q, T, N: QueueNotify>(asked: N) -> Lent<'p, Q, T, N> {
 pub type Asks<'a, 'p, Q, T, N = AtomicWaker> =
     Answering<'a, Question<'p, Q, T>, Answered<'p, T>, N, AtomicWaker>;
 
-/// The next question of `asks`, and what is owed for it.
-pub async fn next<'e, 'a, 'p, Q, T, N: QueueNotify>(
+/// The next question of `asks`, and what is owed for it: a copy, since the question itself lies in the
+/// exchange until its answer.
+pub async fn next<'e, 'a, 'p, Q: Clone, T, N: QueueNotify>(
     asks: &'e mut Asks<'a, 'p, Q, T, N>,
 ) -> (Q, Owes<'e, 'a, 'p, Q, T, N>) {
-    let ((question, place), reply) = asks.next().await;
-    (question, Owes { reply, place })
+    let reply = asks.next().await;
+    (reply.look(|(question, _)| question.clone()), Owes { reply })
 }
 
-/// The answering end while it owes the answer of one question, with the answer's place.
-#[must_use = "answer the question: its asker waits for it"]
-pub struct Owes<'e, 'a, 'p, Q, T, N = AtomicWaker> {
+/// The answering end while it owes the answer of one question. Let go, it gives the question back, and
+/// the answer's place with it.
+#[must_use = "answer the question, or its asker has it back"]
+pub struct Owes<'e, 'a, 'p, Q, T, N: QueueNotify = AtomicWaker> {
     reply: Reply<'e, 'a, Question<'p, Q, T>, Answered<'p, T>, N, AtomicWaker>,
-    place: Blank<'p, T>,
 }
 
 impl<'e, 'a, 'p, Q, T, N: QueueNotify> Owes<'e, 'a, 'p, Q, T, N> {
     /// Answers the question in its place, and gives the end back for the next one.
     pub fn answer(self, answer: T) -> &'e mut Asks<'a, 'p, Q, T, N> {
-        let Self { reply, place } = self;
-        reply.answer(place.fill(answer))
+        self.reply.answer(|(_, place)| (place.fill(answer), ())).0
     }
 }
 
@@ -100,7 +101,7 @@ type Free<'a, 'p, Q, T, N> = Asking<'a, Question<'p, Q, T>, Answered<'p, T>, N, 
 
 /// The asking end, in the state it is in.
 enum End<'a, 'p, Q, T, N> {
-    /// Nothing was asked yet.
+    /// Nothing was asked yet, or the last question was let go.
     New(Free<'a, 'p, Q, T, N>, Blank<'p, T>),
     /// The last question was answered, and its answer lies here until the next.
     Answered(Free<'a, 'p, Q, T, N>, Answered<'p, T>),
@@ -127,7 +128,11 @@ impl<'a, 'p, Q, T, N: QueueNotify> Line<'a, 'p, Q, T, N> {
     /// Asks `question` and waits for its answer, which lies in its place until the next question.
     /// The answer of a call that was let go comes first and is nobody's, so that no call takes
     /// another's.
-    pub async fn call(&mut self, question: Q) -> &T {
+    ///
+    /// # Errors
+    ///
+    /// The worker let the question go: there is no answer.
+    pub async fn call(&mut self, question: Q) -> Result<&T, LetGo<()>> {
         self.settled().await;
         self.end = match self.end.take() {
             Some(End::New(end, place)) => Some(End::Asked(end.ask((question, place)))),
@@ -139,9 +144,10 @@ impl<'a, 'p, Q, T, N: QueueNotify> Line<'a, 'p, Q, T, N> {
         };
         self.settled().await;
         match &self.end {
-            Some(End::Answered(_, answer)) => answer,
-            // Settled behind a question: its answer is there.
-            _ => pending().await,
+            Some(End::Answered(_, answer)) => Ok(answer),
+            Some(End::New(..)) => Err(LetGo(())),
+            // Settled behind a question: something came of it.
+            Some(End::Asked(_)) | None => pending().await,
         }
     }
 
@@ -149,8 +155,11 @@ impl<'a, 'p, Q, T, N: QueueNotify> Line<'a, 'p, Q, T, N> {
     async fn settled(&mut self) {
         poll_fn(|cx| match self.end.take() {
             Some(End::Asked(asked)) => match asked.poll(cx) {
-                Ok((answer, end)) => {
-                    self.end = Some(End::Answered(end, answer));
+                Ok((came, end)) => {
+                    self.end = Some(match came {
+                        Ok(answer) => End::Answered(end, answer),
+                        Err(LetGo((_, place))) => End::New(end, place),
+                    });
                     Poll::Ready(())
                 }
                 Err(asked) => {

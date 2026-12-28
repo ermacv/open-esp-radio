@@ -10,15 +10,15 @@ use core::{
     future::poll_fn,
     pin::pin,
     sync::atomic::Ordering::Relaxed,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 use std::boxed::Box;
 
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
 use crate::{
-    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, Question, WakingSpscQueue,
-    Wish, exchange::Exchange,
+    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, WakingSpscQueue, Wish,
+    exchange::{Answering, Asking, Exchange, LetGo},
 };
 
 const PREEMPTIONS: usize = 3;
@@ -51,11 +51,12 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 /// Leave a waker of nobody's where `wait` registers. The checker counts its own wakers, and one
 /// that stays in a leaked place is a leak.
 fn leave_none(wait: impl Future) {
-    assert!(
-        pin!(wait)
-            .poll(&mut Context::from_waker(Waker::noop()))
-            .is_pending()
-    );
+    assert!(leave(wait).is_pending());
+}
+
+/// The same, of a wait that may be over.
+fn leave<T>(wait: impl Future<Output = T>) -> Poll<T> {
+    pin!(wait).poll(&mut Context::from_waker(Waker::noop()))
 }
 
 /// What both threads look at beside the place.
@@ -166,46 +167,14 @@ fn a_latch_gives_each_raise_once() {
     });
 }
 
-/// Each answer is its question's, whole, and the words of one are not written while the one
-/// before is read.
-#[test]
-fn a_question_has_its_own_answer() {
-    check(|| {
-        let place = placed(Question::<2>::new());
-        let (mut asker, mut answerer, ask) = place.split();
-        let asked = asker.ask(ask);
-        answerer.question().unwrap().answer([0, 0]);
-        let Ok((_, mut ask)) = asker.answer(asked) else {
-            panic!("it was answered");
-        };
-        let (written, read) = beside();
-        thread::spawn(move || {
-            for _ in 0..2 {
-                let permit = loop {
-                    match answerer.question() {
-                        Some(permit) => break permit,
-                        None => thread::yield_now(),
-                    }
-                };
-                let asked = u32::try_from(read.load(Relaxed)).unwrap();
-                permit.answer([asked, asked + 10]);
-            }
-        });
-        for question in 1..=2 {
-            written.store(question, Relaxed);
-            let mut asked = asker.ask(ask);
-            let (words, back) = loop {
-                match asker.answer(asked) {
-                    Ok(given) => break given,
-                    Err(out) => asked = out,
-                }
-                thread::yield_now();
-            };
-            let question = u32::try_from(question).unwrap();
-            assert_eq!(words, [question, question + 10]);
-            ask = back;
-        }
-    });
+/// The exchange after a question and its answer, from the first thread: its places are made.
+fn used<'a>(
+    asking: Asking<'a, usize, usize>,
+    answering: &mut Answering<'a, usize, usize>,
+) -> Asking<'a, usize, usize> {
+    let asked = asking.ask(0);
+    run(answering.next()).answer(|question| (question, ()));
+    run(asked.answered()).1
 }
 
 /// Neither end of an exchange sleeps on, and its two cells, written without a look, are never
@@ -215,17 +184,12 @@ fn an_exchange_wakes_both_its_ends() {
     check(|| {
         let exchange = placed(Exchange::<usize, usize>::new());
         let (mut asking, mut answering) = exchange.split();
-        {
-            let asked = asking.ask(0);
-            let (question, reply) = run(answering.next());
-            reply.answer(question);
-            (_, asking) = run(asked.answered());
-        }
+        asking = used(asking, &mut answering);
         let other = thread::spawn(move || {
             run(async {
                 for _ in 0..2 {
-                    let (question, reply) = answering.next().await;
-                    reply.answer(question + 10);
+                    let reply = answering.next().await;
+                    reply.answer(|question| (question + 10, ()));
                 }
             });
             answering
@@ -233,13 +197,71 @@ fn an_exchange_wakes_both_its_ends() {
         let asking = run(async {
             for question in 1..=2 {
                 let (answer, back) = asking.ask(question).answered().await;
-                assert_eq!(answer, question + 10);
+                assert_eq!(answer, Ok(question + 10));
                 asking = back;
             }
             asking
         });
-        leave_none(other.join().unwrap().next());
+        // The end lives still, so that the last question waits.
+        let mut answering = other.join().unwrap();
+        leave_none(answering.next());
         leave_none(asking.ask(3).answered());
+    });
+}
+
+/// A question whose reply is let go comes back once, whole, and the next one is answered: the place is
+/// not reached by both sides at once.
+#[test]
+fn a_question_that_is_let_go_comes_back() {
+    check(|| {
+        let exchange = placed(Exchange::<usize, usize>::new());
+        let (asking, mut answering) = exchange.split();
+        let asking = used(asking, &mut answering);
+        let other = thread::spawn(move || {
+            run(async {
+                drop(answering.next().await);
+                let reply = answering.next().await;
+                reply.answer(|question| (question + 10, ()));
+            });
+            answering
+        });
+        let asking = run(async {
+            let (came, asking) = asking.ask(1).answered().await;
+            assert_eq!(came, Err(LetGo(1)));
+            let (came, asking) = asking.ask(2).answered().await;
+            assert_eq!(came, Ok(12));
+            asking
+        });
+        // The end lives still, so that the last question waits.
+        let mut answering = other.join().unwrap();
+        leave_none(answering.next());
+        leave_none(asking.ask(3).answered());
+    });
+}
+
+/// An end that goes at any moment leaves no question without an answer or its return.
+#[test]
+fn an_end_that_goes_gives_the_questions_back() {
+    check(|| {
+        let exchange = placed(Exchange::<usize, usize>::new());
+        let (asking, mut answering) = exchange.split();
+        let asking = used(asking, &mut answering);
+        leave_none(answering.next());
+        let other = thread::spawn(move || {
+            if let Some(reply) = answering.try_next() {
+                reply.answer(|question| (question + 10, ()));
+            }
+        });
+        let asking = run(async {
+            let (came, asking) = asking.ask(1).answered().await;
+            assert!(matches!(came, Ok(11) | Err(LetGo(1))));
+            let (came, asking) = asking.ask(2).answered().await;
+            assert_eq!(came, Err(LetGo(2)));
+            asking
+        });
+        other.join().unwrap();
+        let after = leave(asking.ask(3).answered());
+        assert!(matches!(after, Poll::Ready((Err(LetGo(3)), _))));
     });
 }
 

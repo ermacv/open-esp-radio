@@ -34,7 +34,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, exchange::LetGo};
 use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
@@ -1777,7 +1777,7 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
-                Told::Answer(answer) => Ok(Given::Lies(answer)),
+                Ok(Told::Answer(answer)) => Ok(Given::Lies(answer)),
                 _ => Err(Unanswered),
             };
         }
@@ -1796,7 +1796,11 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
             }
             other => (other, None),
         };
-        let given = owner.commands.call(command).await;
+        let given = owner
+            .commands
+            .call(command)
+            .await
+            .map_err(|LetGo(())| Unanswered)?;
         // Answered: the answer is the owner's.
         let answered = owner.cycles.sample();
         let answer = match given {
@@ -1804,7 +1808,11 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
             Outcome::Answer(Answer::Stopped(stopped)) => match taking {
                 None => {
                     if let service::Stopped::Stopped { .. } = stopped {
-                        let _released = owner.session.call(Ask::Release).await;
+                        let _released = owner
+                            .session
+                            .call(Ask::Release)
+                            .await
+                            .map_err(|LetGo(())| Unanswered)?;
                     }
                     Given::Stopped(stopped)
                 }
@@ -1813,11 +1821,11 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
             Outcome::Answer(answer) => Given::Lies(answer),
             // What the session adds to it is asked for beside it.
             Outcome::Started(waited) => match owner.session.call(Ask::BroughtUp).await {
-                Told::BroughtUp(phy) => Given::BroughtUp(owner.identity, waited, phy),
+                Ok(Told::BroughtUp(phy)) => Given::BroughtUp(owner.identity, waited, phy),
                 _ => return Err(Unanswered),
             },
             Outcome::Turned(turn) => match owner.session.call(Ask::Turned).await {
-                Told::Turned(read) => Given::Turned(turn, read),
+                Ok(Told::Turned(read)) => Given::Turned(turn, read),
                 _ => return Err(Unanswered),
             },
             // The radio level's task ended at rest: the owner retires it and
@@ -1864,14 +1872,14 @@ async fn taken_down(
         service::Stopped::Failed(failure) => return service::TakenDown::Failed(*failure),
     };
     match session.call(Ask::TakeDown(kind)).await {
-        Told::TakenDown(taken) => service::TakenDown::Down {
+        Ok(Told::TakenDown(taken)) => service::TakenDown::Down {
             record: taken.record,
             cycles: taken.cycles.count(),
             polls: taken.polls,
             finished: taken.finished,
             keeper,
         },
-        Told::Refused(refusal) => service::TakenDown::Refused(*refusal),
+        Ok(Told::Refused(refusal)) => service::TakenDown::Refused(*refusal),
         _ => service::TakenDown::Failed(service::Failure {
             phase: TAKE_DOWN,
             index: 1,
@@ -2332,10 +2340,11 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let crate::own_run::Stopped { mac, parts, place } =
         stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
     kept.stored.stop_words = Some((words, taken_back(&mac.mac().taken_back_words())));
-    kept.questions
-        .home
-        .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
-        .await;
+    crate::own_run::served(
+        &mut kept.questions.home,
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()),
+    )
+    .await;
     RingDown {
         ring: Occupied::fill(
             lies,
@@ -2739,7 +2748,9 @@ async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Move
             .channel
             .call(channel)
             .await
-            .map_err(|_| (MOVE, index))?;
+            .ok()
+            .and_then(Result::ok)
+            .ok_or((MOVE, index))?;
         powers.tuned(cap);
     }
     let _up = quiet.resume(powers.table());

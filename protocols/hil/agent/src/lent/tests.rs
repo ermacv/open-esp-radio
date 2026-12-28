@@ -2,6 +2,8 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
+use oer_portable_memory_hand_over::exchange::LetGo;
+
 use super::{Blank, Lent, Line, next};
 
 fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
@@ -31,7 +33,7 @@ fn a_line_asks_again_and_again_and_its_answers_lie_in_one_place() {
         assert!(poll(call.as_mut()).is_pending());
         let (taken, owes) = taken!(&mut answering);
         owes.answer(taken * 2);
-        let Poll::Ready(answer) = poll(call.as_mut()) else {
+        let Poll::Ready(Ok(answer)) = poll(call.as_mut()) else {
             panic!("it was answered");
         };
         assert_eq!((*answer, core::ptr::from_ref(answer)), (question * 2, lies));
@@ -63,6 +65,30 @@ fn a_call_let_go_leaves_its_answer_to_nobody() {
         let (question, owes) = taken!(end);
         assert_eq!(question, 2);
         owes.answer(20);
-        assert_eq!(poll(call.as_mut()), Poll::Ready(&20));
+        assert_eq!(poll(call.as_mut()), Poll::Ready(Ok(&20)));
     }
+}
+
+/// A question that the worker let go ends its call. The answer's place comes back with it, blank, and
+/// the next answer lies there.
+#[test]
+fn a_question_let_go_brings_the_place_back() {
+    let mut place = 99;
+    let lies = core::ptr::from_ref(&place);
+    let mut exchange = Lent::<u8, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let mut line = Line::new(asking, Blank::new(&mut place));
+    {
+        let mut call = pin!(line.call(1));
+        assert!(poll(call.as_mut()).is_pending());
+        drop(taken!(&mut answering));
+        assert_eq!(poll(call.as_mut()), Poll::Ready(Err(LetGo(()))));
+    }
+    let mut call = pin!(line.call(2));
+    assert!(poll(call.as_mut()).is_pending());
+    taken!(&mut answering).1.answer(20);
+    let Poll::Ready(Ok(answer)) = poll(call.as_mut()) else {
+        panic!("it was answered");
+    };
+    assert_eq!((*answer, core::ptr::from_ref(answer)), (20, lies));
 }

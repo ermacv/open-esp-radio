@@ -163,11 +163,11 @@ impl Run {
         O: PhyObserver + Copy,
     {
         if let Err(failed) = ready(on.over(), with).await {
-            asked.answer(Err(failed));
+            asked.give(Err(failed));
             return Err(mac.into());
         }
         let tuned = width(on.over());
-        asked.answer(Ok(on.first_reset(mac, tuned)));
+        asked.give(Ok(on.first_reset(mac, tuned)));
         Ok(Self {
             phase: Ok(Phase::Lent),
         })
@@ -227,8 +227,8 @@ impl Run {
             .await
         };
         match came {
-            Next::Home((home, reply)) => {
-                reply.answer(());
+            Next::Home(reply) => {
+                let (_, home) = reply.answer(|home| ((), home));
                 let (mac, after) = match (home, self.phase) {
                     (Home::Ended(mac), Ok(Phase::Lent | Phase::Halted)) => (mac, After::Stays),
                     (Home::Ended(mac), Err(PhyFault)) | (Home::NotReady(mac), _) => {
@@ -237,15 +237,16 @@ impl Run {
                 };
                 Turned::Home(mac, after)
             }
-            Next::Halted((halted, reply)) => {
+            Next::Halted(reply) => {
                 if let Ok(Phase::Lent) = self.phase {
                     self.phase = Ok(Phase::Halted);
                 }
                 let width = width(on.over());
-                reply.answer(on.reset_halted(halted, width));
+                reply.answer(|halted| (on.reset_halted(halted, width), ()));
                 Turned::Halted
             }
-            Next::Channel((channel, reply)) => {
+            Next::Channel(reply) => {
+                let channel = reply.question();
                 let tuned = match self.phase {
                     Ok(Phase::Lent | Phase::Halted) => {
                         tune(on.over(), phy_channel(channel), settled, with.observer)
@@ -259,7 +260,7 @@ impl Run {
                     // The port ends the run on this answer.
                     self.phase = Err(PhyFault);
                 }
-                reply.answer(tuned);
+                reply.give(tuned);
                 Turned::Channel(tuned)
             }
             Next::Pass => {
@@ -451,7 +452,8 @@ where
 }
 
 /// The radio's whole life. Its future lies in the place of its task, which awaits
-/// it for good: nothing drops it. Whoever wants the radio back asks for it by
+/// it for good. Let go all the same, it takes the PHY down and gives the port the question back that it
+/// had in work; what it owned is gone with it, `wifi` too. Whoever wants the radio back asks for it by
 /// [`Release`], which is answered with everything down and the MAC at home.
 pub async fn session<T, P, M, N, R, O>(
     radio: Radio<'_, '_, T, P>,
@@ -479,9 +481,9 @@ where
     loop {
         // Nothing is registered.
         let mut asked = match either(link.mac.next(), release.next()).await {
-            Came::First((NeedsMac, asked)) => asked,
-            Came::Other((Release, reply)) => {
-                reply.answer(());
+            Came::First(asked) => asked,
+            Came::Other(reply) => {
+                reply.give(());
                 continue;
             }
         };
@@ -496,7 +498,7 @@ where
         let mut phy = match registered {
             Ok(phy) => phy,
             Err(PhyFault) => {
-                asked.answer(Err(NoRadio::Registration));
+                asked.give(Err(NoRadio::Registration));
                 continue;
             }
         };
@@ -530,8 +532,8 @@ where
                 }
             };
             asked = match either(either(link.mac.next(), release.next()), idle).await {
-                Came::First(Came::First((NeedsMac, asked))) => asked,
-                Came::First(Came::Other((Release, reply))) => break Some(reply),
+                Came::First(Came::First(asked)) => asked,
+                Came::First(Came::Other(reply)) => break Some(reply),
                 Came::Other(()) => {
                     if let Rf::Open(open) = phy.rf()
                         && open.close(powered.settled(timer).await).is_err()
@@ -542,8 +544,8 @@ where
                     let came = either(link.mac.next(), release.next()).await;
                     powered = off.power_on(settle, timer);
                     match came {
-                        Came::First((NeedsMac, asked)) => asked,
-                        Came::Other((Release, reply)) => break Some(reply),
+                        Came::First(asked) => asked,
+                        Came::Other(reply) => break Some(reply),
                     }
                 }
             };
@@ -551,7 +553,7 @@ where
         drop(phy);
         drop(powered);
         if let Some(reply) = released {
-            reply.answer(());
+            reply.give(());
         }
     }
 }

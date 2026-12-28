@@ -52,7 +52,7 @@ use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{
     ClosedLine, KeeperOutcome, KeeperRecord, KeeperRing, MacSeen, OpenLine, PublishedRing,
     life::Down,
-    link::{self, Home, NeedsMac, TuneFailed},
+    link::{self, Home, NeedsMac, NoRadio, TuneFailed},
     run::{MacRun, Run, RunUp},
     server::{Ended, Ending},
     start::{Looked, Preparing},
@@ -322,11 +322,13 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         match (rising, goal) {
             (Rising::Asked, _) => match self.parts.asks.mac.poll(NeedsMac, cx) {
                 Poll::Pending => self.waits(Radio::Rises(parts, way, Rising::Asked)),
-                Poll::Ready(Err(none)) => {
+                // The session has none, or its run was let go: nothing began.
+                Poll::Ready(none @ (None | Some(Err(_)))) => {
+                    let none = none.and_then(Result::err).unwrap_or(NoRadio::LetGo);
                     let rest = AtRest::new(parts, way, Down::no_mac(none));
                     self.rests(rest, Why::Failed(StartFailure::Radio))
                 }
-                Poll::Ready(Ok(mac)) => match goal {
+                Poll::Ready(Some(Ok(mac))) => match goal {
                     Goal::Run => {
                         let radio = self.prepares(parts, way, mac, now);
                         self.on(radio)
@@ -367,16 +369,17 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                     (Poll::Pending, _) => {
                         self.waits(Radio::Rises(parts, way, Rising::Tuning(mac, asked)))
                     }
-                    (Poll::Ready(Ok(cap)), Goal::Run) => {
+                    (Poll::Ready(Some(Ok(cap))), Goal::Run) => {
                         let channel = self.parts.channel.permitted();
                         self.parts.powers.tuned(channel, cap);
                         let runs = self.opens(parts, way, mac);
                         self.on(Radio::Runs(runs, Stands::OnChannel))
                     }
-                    (Poll::Ready(Ok(_)), Goal::Rest) => {
+                    (Poll::Ready(Some(Ok(_))), Goal::Rest) => {
                         self.on(given_up(parts, way, mac.give_up(), Why::Stop))
                     }
-                    (Poll::Ready(Err(TuneFailed)), _) => {
+                    // It was not tuned, or nobody is there to do it.
+                    (Poll::Ready(None | Some(Err(TuneFailed))), _) => {
                         let why = Why::Failed(StartFailure::Channel);
                         self.on(given_up(parts, way, mac.give_up(), why))
                     }
@@ -430,7 +433,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 reset,
                 home,
                 why,
-            } => match reset.poll(cx) {
+            } => match link::poll_served(reset, cx) {
                 Err(reset) => {
                     return self.waits(Radio::Falls(Falling::Resetting {
                         ring,
@@ -470,7 +473,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 down,
                 why,
             } => {
-                return match home.poll(cx) {
+                return match link::poll_served(home, cx) {
                     Err(home) => self.waits(Radio::Falls(Falling::Homing {
                         parts,
                         reset,
@@ -734,8 +737,10 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             if let Stands::Moving(to, asked) = *stands {
                 *stands = match self.parts.asks.channel.poll(asked, cx) {
                     Poll::Pending => return Ok(RetunePoll::Pending(retuning)),
-                    Poll::Ready(Err(TuneFailed)) => Stands::Unmoved(RetuneCause::Channel),
-                    Poll::Ready(Ok(cap)) => {
+                    Poll::Ready(None | Some(Err(TuneFailed))) => {
+                        Stands::Unmoved(RetuneCause::Channel)
+                    }
+                    Poll::Ready(Some(Ok(cap))) => {
                         self.parts.channel = to;
                         self.parts.powers.tuned(to.permitted(), cap);
                         match runs.mac.now() {

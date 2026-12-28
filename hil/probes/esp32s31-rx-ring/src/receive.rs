@@ -7,7 +7,8 @@ use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
-    AffineSpscQueue, Answerer, Ask, Asked, Asker, Latch, Lending, Question,
+    AffineSpscQueue, Latch, Lending,
+    exchange::{Answering, Asked, Asking, Exchange},
 };
 use oer_portable_memory_placement::{Occupied, pinned};
 use oer_portable_values_bounded::Index;
@@ -100,12 +101,12 @@ pub(crate) fn least_free() -> u8 {
 /// finds it.
 pub(crate) struct Stamped {
     ring: PortRing,
-    question: Answerer<REPORT>,
+    question: StateAnswers,
 }
 
 impl Stamped {
     /// The port's ring, stamped, with the answerer's end of the question.
-    pub(crate) const fn new(ring: PortRing, question: Answerer<REPORT>) -> Self {
+    pub(crate) const fn new(ring: PortRing, question: StateAnswers) -> Self {
         Self { ring, question }
     }
 
@@ -115,9 +116,9 @@ impl Stamped {
     #[cold]
     #[inline(never)]
     fn tell(&mut self) {
-        if let Some(permit) = self.question.question() {
+        if let Some(reply) = self.question.try_next() {
             let ring = self.ring.ring();
-            permit.answer(words(ring.standing(), ring.descriptor_controls()));
+            reply.give(words(ring.standing(), ring.descriptor_controls()));
         }
     }
 
@@ -126,7 +127,7 @@ impl Stamped {
         self,
     ) -> (
         oer_portable_memory_placement::Occupied<'static, crate::image::Ring>,
-        Answerer<REPORT>,
+        StateAnswers,
     ) {
         (self.ring.into_ring(), self.question)
     }
@@ -395,8 +396,10 @@ static ORDERS: static_cell::ConstStaticCell<Latch<Orders>> =
     static_cell::ConstStaticCell::new(Latch::new());
 static INDICATION: static_cell::ConstStaticCell<Latch<Indication>> =
     static_cell::ConstStaticCell::new(Latch::new());
-static QUESTION: static_cell::ConstStaticCell<Question<REPORT>> =
-    static_cell::ConstStaticCell::new(Question::new());
+// Neither end waits by it: the keeper looks for a question at its service, and the reader for its
+// answer by a timer.
+static QUESTION: static_cell::ConstStaticCell<Exchange<(), [u32; REPORT]>> =
+    static_cell::ConstStaticCell::new(Exchange::new());
 
 /// Why the port's parts were not claimed: a static claimed twice, or a
 /// place with no slot, by its index.
@@ -425,7 +428,7 @@ pub(crate) fn claim(
     let (down_tx, down_rx) = down.split();
     let (order, orders_taken) = orders.split();
     let (indicated, indications) = indication.split();
-    let (asker, answerer, ask) = question.split();
+    let (asking, answerer) = question.split();
     for handle in spares {
         SPARES.put(handle);
     }
@@ -452,10 +455,7 @@ pub(crate) fn claim(
             },
         ),
         StateQuestion {
-            reader: StateReader {
-                asker,
-                asking: Asking::May(ask),
-            },
+            reader: StateReader::May(asking),
             answerer,
         },
     ))
@@ -507,21 +507,18 @@ pub(crate) fn record_of(
 /// answerer's end, which each run's ring carries.
 pub(crate) struct StateQuestion {
     pub(crate) reader: StateReader,
-    pub(crate) answerer: Answerer<REPORT>,
+    pub(crate) answerer: StateAnswers,
 }
+
+/// The keeper's end of the question of the ring's state.
+pub(crate) type StateAnswers = Answering<'static, (), [u32; REPORT]>;
 
 /// The reader's side of the question of the ring's state.
-pub(crate) struct StateReader {
-    asker: Asker<REPORT>,
-    asking: Asking,
-}
-
-/// Whether a question may be asked.
-enum Asking {
-    /// None is out.
-    May(Ask),
+pub(crate) enum StateReader {
+    /// No question is out.
+    May(Asking<'static, (), [u32; REPORT]>),
     /// One is, left by a keeper that served nothing more.
-    Out(Asked),
+    Out(Asked<'static, (), [u32; REPORT]>),
 }
 
 /// How often an answer is looked for, a hundred microseconds apart. The keeper
@@ -539,29 +536,24 @@ impl StateReader {
         own: &OwnLevel,
         timer: &crate::radio::RadioTimer<'_>,
     ) -> (Option<[u32; REPORT]>, Self) {
-        let Self { mut asker, asking } = self;
-        let mut asked = match asking {
-            Asking::May(ask) => asker.ask(ask),
+        let mut asked = match self {
+            Self::May(asking) => asking.ask(()),
             // An answer to the question left out is of an earlier run.
-            Asking::Out(asked) => match asker.answer(asked) {
-                Ok((_, ask)) => asker.ask(ask),
+            Self::Out(asked) => match asked.try_answered() {
+                Ok((_, asking)) => asking.ask(()),
                 Err(asked) => asked,
             },
         };
         // The keeper is pended by it: its rest says that the port is told.
         let _: PortRest = receive.went_up(running, own.hart());
         for _ in 0..LOOKS {
-            match asker.answer(asked) {
-                Ok((words, ask)) => {
-                    let asking = Asking::May(ask);
-                    return (Some(words), Self { asker, asking });
-                }
+            match asked.try_answered() {
+                Ok((words, asking)) => return (words.ok(), Self::May(asking)),
                 Err(out) => asked = out,
             }
             crate::image::wait_micros(timer, 100).await;
         }
-        let asking = Asking::Out(asked);
-        (None, Self { asker, asking })
+        (None, Self::Out(asked))
     }
 }
 

@@ -33,7 +33,7 @@ use oer_portable_machine_riscv::{OnHart, fence};
 #[cfg(target_arch = "riscv32")]
 use oer_portable_memory_hand_over::{
     AtomicWaker,
-    exchange::{Answering, Asked, Asking, Exchange},
+    exchange::{Answering, Asked, Asking, Exchange, LetGo},
 };
 #[cfg(target_arch = "riscv32")]
 use oer_portable_memory_placement::Place;
@@ -223,14 +223,18 @@ impl<S: Second> Hart1<S> {
         HartAlarm::of(clock, line, alarm.target)
     }
 
-    /// The hart whose run gave its answer.
+    /// The hart whose run is over, and what it was lent.
     fn back(
+        came: Result<S::Lent, LetGo<S::Lent>>,
         asking: Asking<'static, S::Lent, S::Lent, Raise<Esp32s31, 1>>,
         rows: Rows<Hart1Controller, 1, S::Table>,
-    ) -> Self {
+    ) -> (Self, S::Lent) {
         // The taker's: hart 1's accesses to what it was lent before this hart's.
         fence();
-        Self { asking, rows }
+        // Hart 1 gives back what it was lent by its answer, and by nothing else: its rest never
+        // ends, and answers in the stretch that takes the question. Either way it is all here.
+        let lent = came.unwrap_or_else(|LetGo(lent)| lent);
+        (Self { asking, rows }, lent)
     }
 
     /// Have hart 1 run the program's `main` for it with `lent`.
@@ -283,7 +287,7 @@ impl<S: Second> Hart1Running<S> {
     pub fn try_ended(self) -> Result<(Hart1<S>, S::Lent), Self> {
         let Self { asked, rows } = self;
         match asked.try_answered() {
-            Ok((lent, asking)) => Ok((Hart1::back(asking, rows), lent)),
+            Ok((came, asking)) => Ok(Hart1::back(came, asking, rows)),
             Err(asked) => Err(Self { asked, rows }),
         }
     }
@@ -291,8 +295,8 @@ impl<S: Second> Hart1Running<S> {
     /// Hart 1 at rest and what it was lent, once the run has ended.
     pub async fn ended(self) -> (Hart1<S>, S::Lent) {
         let Self { asked, rows } = self;
-        let (lent, asking) = asked.answered().await;
-        (Hart1::back(asking, rows), lent)
+        let (came, asking) = asked.answered().await;
+        Hart1::back(came, asking, rows)
     }
 }
 
@@ -379,21 +383,23 @@ pub fn rest<S: Second>(handoff: SecondaryHandoff<Port, 1>, up: Up<S>, table: S::
     let mut adopted = handoff.adopt(table);
     let mut executor = line.executor(adopted.parts().0, wake);
     executor.rest(|executor| {
-        let Some((lent, reply)) = work.try_next() else {
+        let Some(reply) = work.try_next() else {
             return Looked::Nothing;
         };
-        // The taker's: hart 0's accesses to what it lent before this hart's.
-        fence();
-        let lent = S::main(
-            &mut OnHart1 {
-                adopted: &mut adopted,
-                executor,
-            },
-            lent,
-        );
-        // The giver's: this hart's accesses to what it was lent before hart 0 goes on.
-        fence();
-        reply.answer(lent);
+        reply.answer(|lent| {
+            // The taker's: hart 0's accesses to what it lent before this hart's.
+            fence();
+            let lent = S::main(
+                &mut OnHart1 {
+                    adopted: &mut adopted,
+                    executor,
+                },
+                lent,
+            );
+            // The giver's: this hart's accesses to what it was lent before hart 0 goes on.
+            fence();
+            (lent, ())
+        });
         Looked::Worked
     })
 }

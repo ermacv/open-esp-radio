@@ -10,8 +10,6 @@
 //!   reserve a slot before it gives up its value.
 //! - [`Latch`]: a set of facts ORed in by one raiser and taken whole by
 //!   one reader.
-//! - [`Question`]: one question and its answer of words; the permit to ask
-//!   comes back only with the answer.
 //! - [`Circulation`]: tickets, down by a queue with a value and up by another
 //!   with an end; neither end refuses, by the brand of a [`Grant`].
 //! - [`Lending`]: values lent out, each with a cell of its own as its way home, which
@@ -19,7 +17,8 @@
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`LossyQueue`]: the queue whose sender never waits: what finds no room is counted, and
 //!   its receiver says what is worth sending.
-//! - [`exchange`]: a question and its answer over two such places.
+//! - [`exchange`]: a question and its answer over two such places; a question that nobody answers
+//!   comes back.
 
 #[cfg(test)]
 extern crate std;
@@ -28,7 +27,6 @@ pub mod exchange;
 mod latch;
 mod lossy;
 pub mod one_context;
-mod question;
 mod queue;
 mod waking;
 mod word;
@@ -41,7 +39,6 @@ pub use oer_portable_memory_waker::AtomicWaker;
 
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
 pub use lossy::{Came, LossyQueue, LossyReceiver, LossySender, Sent, Wish};
-pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,

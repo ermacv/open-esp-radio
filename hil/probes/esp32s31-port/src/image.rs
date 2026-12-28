@@ -16,7 +16,7 @@ use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{self as service, Command, Request};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
-    exchange::Exchange,
+    exchange::{Exchange, LetGo},
 };
 use oer_portable_memory_placement::{Next, Occupied, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -264,7 +264,11 @@ impl oer_hil_agent::serve::Run<Owner> for Command {
             Self::End(asked) => Some(asked.way),
             _ => None,
         };
-        let answer = owner.commands.call(self).await;
+        let answer = owner
+            .commands
+            .call(self)
+            .await
+            .map_err(|LetGo(())| oer_hil_agent::serve::Unanswered)?;
         if let (Some(way), Answer::Ending(service::Ending::Ends)) = (ends, answer) {
             owner.ends.ready().await.send(way);
         }

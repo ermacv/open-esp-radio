@@ -143,7 +143,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   air, by its queue's timeout or at its bound; one that has no end before the MAC's reset fails it.
 - **The link** (`link`) is what the port asks of the radio's session, on the
   level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
-  Each question is an exchange of its own. The session's one indication, that a
+  Each question is an exchange of its own. Where the session's future is let go with one, a start and a
+  move end by it (`NoRadio::LetGo`, the channel's failure), and the MAC stays the port's, which asks
+  for its reset and for its home again. The session's one indication, that a
   stop is needed, is a latch the port empties when it asks for its MAC.
 - **The receive header** (`received`) is the port's to read: how a frame was
   carried in its PPDU, as the port contract's evidence, and none for a format no

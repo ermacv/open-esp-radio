@@ -16,7 +16,7 @@ use oer_ip_espressif_systimer_access_order::CounterLatch;
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
-    exchange::{Answering, Asked, Asking, Exchange, Given},
+    exchange::{Answering, Asked, Asking, Exchange},
 };
 use oer_portable_memory_placement::Occupied;
 use oer_portable_memory_placement::pinned;
@@ -82,12 +82,14 @@ type InWork<Q, A> = Asked<'static, Q, A, Told, Told>;
 type Answers<Q, A> = Answering<'static, Q, A, Told, Told>;
 
 /// What an end of an exchange is asked: a question, or that its task ends with the run.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Ask<Q> {
     This(Q),
     End,
 }
 
 /// What hart 1 does beside answering.
+#[derive(Clone, Copy)]
 pub enum Job {
     /// It asks hart 0 so many questions.
     Ask(u32),
@@ -124,6 +126,7 @@ pub enum Came {
 }
 
 /// What hart 1 does beside hart 0, for as long as that one does its own.
+#[derive(Clone, Copy)]
 pub enum Beside {
     /// It polls its word until it is zero.
     Poll,
@@ -319,8 +322,12 @@ pub type LevelStart = (LevelEnd, SystemClock);
 /// Say of every question when it was had, until the end: what the level's task does.
 pub async fn had(mut start: Occupied<'static, LevelStart>) {
     let (end, clock) = &mut *start;
-    while let (Ask::This(asked), reply) = end.next().await {
-        reply.answer(Had {
+    loop {
+        let reply = end.next().await;
+        let Ask::This(asked) = reply.question() else {
+            return;
+        };
+        reply.give(Had {
             asked,
             at: clock.now(),
         });
@@ -336,8 +343,12 @@ async fn ask_level(
     let mut entries = Entries::default();
     for _ in 0..rounds {
         let asked = clock.now();
-        let had;
-        (had, end) = end.ask(Ask::This(asked)).answered().await;
+        let came;
+        (came, end) = end.ask(Ask::This(asked)).answered().await;
+        let Ok(had) = came else {
+            entries.wrong = entries.wrong.saturating_add(1);
+            continue;
+        };
         if had.asked != asked || had.at < asked {
             entries.wrong = entries.wrong.saturating_add(1);
         }
@@ -351,12 +362,13 @@ async fn ask_level(
 /// Answer every question with its complement, until the end.
 pub async fn answer(end: &mut Answers<Ask<u32>, u32>) {
     loop {
-        match end.next().await {
-            (Ask::This(question), reply) => {
-                reply.answer(!question);
+        let reply = end.next().await;
+        match reply.question() {
+            Ask::This(question) => {
+                reply.give(!question);
             }
-            (Ask::End, reply) => {
-                reply.answer(0);
+            Ask::End => {
+                reply.give(0);
                 return;
             }
         }
@@ -374,7 +386,7 @@ async fn ask(
         let asked = clock.now();
         let answer;
         (answer, end) = end.ask(Ask::This(question)).answered().await;
-        if answer != !question {
+        if answer != Ok(!question) {
             run.wrong = run.wrong.saturating_add(1);
         }
         run.longest = run
@@ -394,8 +406,9 @@ pub async fn work(
     on: &OnHart<1>,
 ) {
     loop {
-        match jobs.next().await {
-            (Ask::This(Job::Ask(rounds)), reply) => {
+        let reply = jobs.next().await;
+        match reply.question() {
+            Ask::This(Job::Ask(rounds)) => {
                 timer
                     .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
                     .await;
@@ -406,9 +419,9 @@ pub async fn work(
                     (run, back) = ask(end, rounds, &timer).await;
                     *up = Up::Here(back);
                 }
-                reply.answer(Did::Asked(run));
+                reply.give(Did::Asked(run));
             }
-            (Ask::This(Job::AskLevel(rounds)), reply) => {
+            Ask::This(Job::AskLevel(rounds)) => {
                 // It is there, as the one above.
                 let mut entries = Entries::default();
                 if let Up::Here(end) = core::mem::replace(level, Up::InWork) {
@@ -416,13 +429,13 @@ pub async fn work(
                     (entries, back) = ask_level(end, rounds, &timer).await;
                     *level = Up::Here(back);
                 }
-                reply.answer(Did::Entered(entries));
+                reply.give(Did::Entered(entries));
             }
-            (Ask::This(Job::Stray), reply) => {
-                reply.answer(Did::Strayed(stray::on_hart1(on)));
+            Ask::This(Job::Stray) => {
+                reply.give(Did::Strayed(stray::on_hart1(on)));
             }
-            (Ask::This(Job::Door(part)), reply) => {
-                reply.answer(Did::Came(match part {
+            Ask::This(Job::Door(part)) => {
+                reply.give(Did::Came(match part {
                     Part::Look => {
                         doors::look(on);
                         Came::Through
@@ -435,10 +448,10 @@ pub async fn work(
                     Part::Both(asked) => Came::Half(doors::both::<1, 0>(asked, on)),
                 }));
             }
-            (Ask::This(Job::Trap(at)), _reply) => trap(&timer, at),
-            (Ask::This(Job::Hang), _reply) => keep(&timer),
-            (Ask::End, reply) => {
-                reply.answer(Did::Ended);
+            Ask::This(Job::Trap(at)) => trap(&timer, at),
+            Ask::This(Job::Hang) => keep(&timer),
+            Ask::End => {
+                reply.give(Did::Ended);
                 return;
             }
         }
@@ -467,8 +480,8 @@ pub async fn beside(
     clock: SystemClock,
 ) {
     loop {
-        let (asked, reply) = end.next().await;
-        let was = match asked {
+        let reply = end.next().await;
+        let was = match reply.question() {
             Ask::This(Beside::Poll) => Was::Polled(misses::poll()),
             Ask::This(Beside::Clock) => Was::Read(clock::read_on(
                 clock.latch(),
@@ -485,11 +498,11 @@ pub async fn beside(
                 Was::Wrote
             }
             Ask::End => {
-                reply.answer(Was::Ended);
+                reply.give(Was::Ended);
                 return;
             }
         };
-        reply.answer(was);
+        reply.give(was);
     }
 }
 
@@ -519,12 +532,16 @@ async fn within<Q, A>(
     mut asked: InWork<Q, A>,
     timer: &impl Timer,
     deadline: Instant,
-) -> Result<Given<'static, Q, A, Told, Told>, Late> {
+) -> Result<(A, Asks<Q, A>), Late> {
     {
         pinned!(arrived = asked.arrived());
         before(arrived, timer, deadline).await;
     }
-    asked.try_answered().map_err(|_in_work| Late)
+    match asked.try_answered() {
+        Ok((Ok(answer), end)) => Ok((answer, end)),
+        // In work still, or let go: there is no answer.
+        Ok((Err(_), _)) | Err(_) => Err(Late),
+    }
 }
 
 impl Askings {

@@ -36,7 +36,7 @@ the frame of the task that has it.
 Beside the queue it has two forms of cells. `Bell` counts how often something happened,
 for one task that waits. `Latest` is the last value one side said, for one that reads it.
 
-## The five forms
+## The four forms
 
 | Form | What moves | A full place |
 |---|---|---|
@@ -44,7 +44,6 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Circulation<T, E, DEPTH>` | `DEPTH` tickets, a memory's handles or the permits of commands: down by a queue, each with a value of `T`, and up by another, each with its end of `E`, both in order. A split takes a `Grant` of a fresh brand (`generation`) and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the up queue's reader and every ticket and gives `Whole`; the up queue's raiser stays with the one it was given to and ends with it | never full: each queue has a cell for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes a scope of its own (two types cannot be proven different at compile time; a scope's fresh lifetime can) |
 | `Lending<T, N>` | `N` values out and home again, in no order: `Lender::lend` gives one with its way home (`Lent`), a cell of its own | never full: the cell is the value's and empty while it is out, so `give_back` answers nothing, and no other lender's value can enter it |
-| `Question<W>` | one question, and its answer of `W` words | the permit to ask (`Ask`) is taken by the question and comes back only with the answer's take, so a second question before the answer cannot be written |
 
 ## The forms that wait
 
@@ -55,7 +54,12 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   spent while a question is in work, so nothing waits for room and nothing is refused.
   An asker with a deadline waits for the answer's arrival beside its own timer
   (`Asked::arrived`): when the deadline comes first the question is still in work, and
-  what then is its program's to say.
+  what then is its program's to say. Whoever asks is told also when nobody answers: a reply
+  that is let go gives the question back (`LetGo`), and so does an answering end that is
+  gone, with that question and each one after it. An application lets a future go, a radio's
+  session among them, and runs it anew over the same ends. The question lies in its place
+  until `Reply::answer`, one step in which the answering side takes it, gives the answer and
+  keeps of the question what it wants, so an owner that goes with a question is never lost.
 
 - `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
   finds no room is not made, but lost and counted by the sender, and each value carries the count, so the
@@ -87,8 +91,8 @@ each have a data cache brings its own layout with that fact.
 
 The unit tests and Miri run each form in one thread. Between two, every schedule of at
 most three preemptions is run by `loom`, with each load free to answer what the orders let
-it: the ring, the ends that wait, the latch, the question, the lossy queue, the exchange
-and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
+it: the ring, the ends that wait, the latch, the lossy queue, the exchange, its question let
+go and its answering end gone, and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
 not among them: its brand is a scope's, and the checker's threads outlive one.
 
@@ -103,5 +107,7 @@ entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
 circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). The latch, the question and the circulation forbid `unsafe`
+`DEPTH`). A value is read at one site, for a permit too, and for a reply of the exchange,
+whose question was seen in its place and stays there until the reply takes it. The latch,
+the exchange and the circulation forbid `unsafe`
 (`#![forbid(unsafe_code)]` in their modules).

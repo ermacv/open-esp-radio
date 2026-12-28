@@ -89,6 +89,8 @@ pub(super) struct Session {
     pub(super) holds: Cell<Option<Question>>,
     /// Whether none is.
     pub(super) held: Cell<bool>,
+    /// The question that is let go once: the session's future is dropped with it.
+    pub(super) lets_go: Cell<Option<Question>>,
     /// The next question for the MAC is refused.
     pub(super) refuses: Cell<bool>,
     /// The cap of the PHY's on the powers of the next channels.
@@ -132,6 +134,7 @@ impl Session {
             keeps: Cell::new(false),
             holds: Cell::new(None),
             held: Cell::new(false),
+            lets_go: Cell::new(None),
             refuses: Cell::new(false),
             cap: Cell::new(None),
             detuned: Cell::new(false),
@@ -203,6 +206,15 @@ impl Session {
         self.held.get() || self.holds.get() == Some(question)
     }
 
+    /// Whether `question` is let go now.
+    fn let_go(&self, question: Question) -> bool {
+        let lets_go = self.lets_go.get() == Some(question);
+        if lets_go {
+            self.lets_go.set(None);
+        }
+        lets_go
+    }
+
     /// Answer what is asked and not held back.
     pub(super) fn answers(&self) {
         // Called from its own answers' wakes too: whoever answers goes on.
@@ -215,10 +227,14 @@ impl Session {
         loop {
             let mut answered = false;
             if !self.holds(Question::Mac)
-                && let core::task::Poll::Ready((_, reply)) = pin!(mac.next()).poll(&mut cx)
+                && let core::task::Poll::Ready(reply) = pin!(mac.next()).poll(&mut cx)
             {
+                if self.let_go(Question::Mac) {
+                    drop(reply);
+                    continue;
+                }
                 answered = true;
-                reply.answer(match self.refuses.take() {
+                reply.give(match self.refuses.take() {
                     true => Err(NoRadio::Tracking),
                     false => {
                         let MacParts { radio, access, .. } = self.parts();
@@ -228,38 +244,50 @@ impl Session {
                 });
             }
             if !self.holds(Question::Channel)
-                && let core::task::Poll::Ready((_, reply)) = pin!(run.channel.next()).poll(&mut cx)
+                && let core::task::Poll::Ready(reply) = pin!(run.channel.next()).poll(&mut cx)
             {
+                if self.let_go(Question::Channel) {
+                    drop(reply);
+                    continue;
+                }
                 answered = true;
-                reply.answer(match self.detuned.take() {
+                reply.give(match self.detuned.take() {
                     true => Err(TuneFailed),
                     false => Ok(self.cap.get()),
                 });
             }
             if !self.holds(Question::Reset)
-                && let core::task::Poll::Ready((mac, reply)) = pin!(run.reset.next()).poll(&mut cx)
+                && let core::task::Poll::Ready(reply) = pin!(run.reset.next()).poll(&mut cx)
             {
+                if self.let_go(Question::Reset) {
+                    drop(reply);
+                    continue;
+                }
                 answered = true;
                 let mut radio = self.radio.borrow_mut();
                 let radio = radio.as_mut().expect("the MAC was lent by it");
                 let width = PhyChannelWidth::Mhz20;
-                reply.answer(WifiOn::for_journal(radio).reset_halted(mac, width));
+                reply.answer(|mac| (WifiOn::for_journal(radio).reset_halted(mac, width), ()));
             }
             if !self.holds(Question::Home)
-                && let core::task::Poll::Ready((home, reply)) = pin!(run.home.next()).poll(&mut cx)
+                && let core::task::Poll::Ready(reply) = pin!(run.home.next()).poll(&mut cx)
             {
+                if self.let_go(Question::Home) {
+                    drop(reply);
+                    continue;
+                }
                 answered = true;
-                self.went.borrow_mut().push(match home {
+                self.went.borrow_mut().push(reply.look(|home| match home {
                     Home::Ended(_) => Went::Ended,
                     Home::NotReady(_) => Went::NotReady,
-                });
+                }));
                 if !self.keeps.get() {
                     let (log, memories) = registers(Rc::clone(&self.memory));
                     log.answers().ready().stands(self.ready.get());
                     self.log.set(log);
                     self.memories.set(memories);
                 }
-                reply.answer(());
+                reply.give(());
             }
             if !answered {
                 return;
