@@ -430,7 +430,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
     // selectors' low bits, then the first path armed at the step negated
     // with the selector's upper byte, the second path cleared. Selector
     // 0x103 at step 40: low bits 3, upper byte 0x40, negated step 0xd8.
-    use oer_soc_espressif_esp32s31_pac::fe::tone_path_1_control as path_1;
+    use oer_ip_espressif_fe_block::registers::tone_path_1_control as path_1;
     same_accesses(
         u32::MAX,
         |hardware| hardware.configure_power_control_tone(0x103, 40),
@@ -445,7 +445,14 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             fe.modify_dac_scale_control(|w| {
                 w.set_bits_8_15_opaque(0);
             });
-            fe.clear_tx_gain_compensation();
+            fe.store_tx_gain_compensation(
+                oer_ip_espressif_fe_block::registers::tx_gain_compensation::Whole {
+                    bits_0_7_opaque: 0,
+                    bits_8_15_opaque: 0,
+                    bits_16_23_opaque: 0,
+                    bits_24_31_opaque: 0,
+                },
+            );
             fe.write_tx_gain_compensation_aux(|w| {
                 w.set_value(0);
             });
@@ -457,7 +464,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             });
             fe.modify_tone_path_0_control(|w| {
                 w.set_selector_high(0x40)
-                    .set_bits_8_9_opaque(U32::constant::<0>())
+                    .set_selector_top(U32::constant::<0>())
                     .set_negated_step_or_attenuation(0xd8)
                     .set_tone_enable_or_arm(crate::types::PhyTone::Armed)
                     .set_bits_19_21_opaque(U32::constant::<0>())
@@ -466,7 +473,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             });
             fe.modify_tone_path_1_control(|w| {
                 w.set_selector_high(path_1::SelectorHigh::Cleared)
-                    .set_bits_8_9_opaque(path_1::Bits8_9Opaque::Cleared)
+                    .set_selector_top(path_1::SelectorTop::Cleared)
                     .set_negated_step_or_attenuation(path_1::NegatedStepOrAttenuation::Cleared)
                     .clear_tone_enable_or_arm()
                     .set_bits_19_27_opaque(path_1::Bits19_27Opaque::Cleared);

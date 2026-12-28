@@ -26,6 +26,18 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
             }],
             indirect: vec!["step".into()],
         }],
+        by_image: vec![
+            ByImage {
+                section: "text".into(),
+                holds: Held::Code(vec![("handler".into(), 90), ("leaf".into(), 10)]),
+            },
+            ByImage {
+                section: "rodata".into(),
+                holds: Held::Data(CachedData {
+                    functions: vec![("handler".into(), 2)],
+                }),
+            },
+        ],
         unreached_sram: vec![Unreached {
             function: "idle".into(),
             size: 48,
@@ -52,12 +64,23 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
         ),
         "{text}"
     );
+    assert!(
+        text.contains(
+            "moves them there by themselves):\n  .text: 100 bytes of strict code in 2 functions\n    \
+             \u{20}   90 handler\n        10 leaf\n  .rodata: 2 addresses that strict code names, \
+             from 1 functions\n         2 handler\n"
+        ),
+        "{text}"
+    );
     reach.uncached.clear();
+    reach.by_image.clear();
     reach.interrupt_code.clear();
     reach.hot_code = vec![reached("far")];
     let text = reach.render();
     assert!(text.contains("found it:\n  none\n"), "{text}");
     assert!(text.contains("counted by both):\n  none\n"), "{text}");
+    // An image that says nothing of its sections has no such part.
+    assert!(!text.contains("by the image's word"), "{text}");
     assert!(
         text.contains("hot root):\n  flash XIP far: root -> far\n"),
         "{text}"

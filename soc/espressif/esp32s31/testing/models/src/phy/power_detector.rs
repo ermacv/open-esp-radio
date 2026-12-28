@@ -6,16 +6,15 @@
 
 use core::cell::Cell;
 
+use oer_ip_espressif_fe_block::registers::{
+    Baseband, power_detector_control, power_detector_sar_control_status, power_detector_sar_result,
+};
 use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::{
-    PhyBasebandConfigOracleFe, power_detector_control, power_detector_sar_control_status,
-    power_detector_sar_result,
-};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::pbus::Pbus;
-use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};
+use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -147,8 +146,7 @@ impl Sar {
             return false;
         };
         *slot = word;
-        PhyBasebandConfigOracleFe::host(&mut words)
-            .is_ok_and(|fe| fe.read_power_detector_control().sar_trigger())
+        Baseband::host(&mut words).is_ok_and(|fe| fe.read_power_detector_control().sar_trigger())
     }
 
     /// Told of `write`: a write of the control word.

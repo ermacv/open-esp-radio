@@ -8,11 +8,9 @@
 use core::cell::Cell;
 
 use alloc::vec::Vec;
+use oer_ip_espressif_fe_block::registers::{Baseband, tx_dc_measurement_control_status};
 use oer_portable_machine_model::{Direction, Entry, EntryIndex, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::{
-    PhyBasebandConfigOracleFe, tx_dc_measurement_control_status,
-};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::regions;
@@ -126,7 +124,7 @@ impl TxDcMeasurement {
             return false;
         };
         *slot = word;
-        PhyBasebandConfigOracleFe::host(&mut words).is_ok_and(|fe| {
+        Baseband::host(&mut words).is_ok_and(|fe| {
             fe.read_tx_dc_measurement_control_status()
                 .measurement_start()
         })
@@ -196,7 +194,7 @@ impl TxDcMeasurement {
 /// back of what a read found shows what was written between the two
 /// places.
 pub fn without_tone_word_reads<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<M>)> {
-    use oer_soc_espressif_esp32s31_pac::fe::tone_path_0_control;
+    use oer_ip_espressif_fe_block::registers::tone_path_0_control;
     entries
         .iter()
         .copied()

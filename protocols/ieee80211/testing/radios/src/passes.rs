@@ -52,7 +52,7 @@ macro_rules! passes {
             fn pass(&mut self) -> bool {
                 self.port.set_clock(self.now);
                 self.network.is_now(self.now);
-                self.up.units.take_read();
+                self.up.take_read();
                 self.woken.0.store(false, Ordering::SeqCst);
                 let waker = Waker::from(Arc::clone(&self.woken));
                 let cx = &mut Context::from_waker(&waker);
@@ -90,7 +90,7 @@ macro_rules! passes {
                 let (owed, roles) = $gives;
                 self.owed = owed;
                 self.until = served.until;
-                let gave = core::mem::take(&mut self.up.gave);
+                let gave = self.up.gave();
                 let stops = core::mem::take(&mut self.parties.network_stops);
                 if stops.is_raised() {
                     self.network.stops();

@@ -2,15 +2,15 @@
 //! the PAC's accessors with literal values on a second journal, over the
 //! PBUS and modem models; the force test's endings and observations.
 
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
-use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
-use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::{
+use oer_ip_espressif_fe_block::registers::{
     mode::WorkModeEnable,
     pbus_command::DebugModeEnable,
     status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
 };
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
+use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::bits::U32;
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
 use crate::phy_blocks;
@@ -234,7 +234,7 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
                 access.region == regions::fe::REGION
                     && access.offset
                         == oer_portable_machine_model::offset!(
-                            oer_soc_espressif_esp32s31_pac::fe::status_clock_force::OFFSET
+                            oer_ip_espressif_fe_block::registers::status_clock_force::OFFSET
                         )
             })
             .count();
@@ -271,7 +271,7 @@ fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
                 access.region == regions::fe::REGION
                     && access.offset
                         == oer_portable_machine_model::offset!(
-                            oer_soc_espressif_esp32s31_pac::fe::status_clock_force::OFFSET
+                            oer_ip_espressif_fe_block::registers::status_clock_force::OFFSET
                         )
             })
             .count()

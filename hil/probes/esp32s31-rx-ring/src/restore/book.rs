@@ -124,7 +124,7 @@ fn values(registers: &impl SharedPhyAccess) -> RestoreFieldValues {
         pwdet_calibration,
         tone: ToneControl {
             selector_high: tone.selector_high(),
-            bits_8_9: narrow(tone.bits_8_9_opaque().get()),
+            bits_8_9: narrow(tone.selector_top().get()),
             negated_step_or_attenuation: tone.negated_step_or_attenuation(),
             tone: match tone.tone_enable_or_arm() {
                 oer_soc_espressif_esp32s31_hal::types::PhyTone::Disarmed => ToneArm::Disarmed,

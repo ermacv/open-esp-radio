@@ -228,13 +228,12 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
 mod tests {
     use core::cell::Cell;
 
+    use oer_ip_espressif_fe_block::registers::{
+        estimator_control, frequency_control, frequency_memory_data,
+    };
     use oer_portable_machine_model::{Answers, Read, Region, Width, Write};
     use oer_soc_espressif_esp32s31_pac::{
-        analog_i2c,
-        fe::{estimator_control, frequency_control, frequency_memory_data},
-        i2c_ana_mst::ana_conf1,
-        modem_syscon::wifi_bb_cfg,
-        pmu::imm_hp_ck_power_0,
+        analog_i2c, i2c_ana_mst::ana_conf1, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
     };
 
     use super::{PbusScript, PhyDevices, WifiBaseband};

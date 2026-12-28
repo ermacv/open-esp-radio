@@ -107,7 +107,9 @@ tie-break = "highest-line"
 # output sections of one image's linker script, with the symbols of its
 # bounds and of its load image and what the boot does with it: `copied`
 # from its load image by the image's entry, `zeroed` by it, `refused` (the
-# script takes every input of it and asserts it empty) or `kept`. The
+# script takes every input of it and asserts it empty) or `kept`; `as-placed` is
+# `copied` where its standard section runs elsewhere than it is loaded and `kept`
+# where it runs there. The
 # runtime's entry copies and zeroes its `copied` and `zeroed` spans in this
 # order; the bootstrap's clears its `zeroed` span and starts on the top of
 # its `stack`. Its output sections are the `[[link.outputs]]` that name it.
@@ -119,7 +121,7 @@ image = "runtime"
 id = "data"
 bounds = ["__runtime_data_start", "__runtime_data_end"]
 load = ["__runtime_data_load_start", "__runtime_data_load_end"]
-at-boot = "copied"
+at-boot = "as-placed"
 
 [[sections]]
 image = "runtime"
@@ -192,9 +194,24 @@ at-boot = "kept"
 
 [[sections]]
 image = "runtime"
+id = "entry_text"
+bounds = ["__runtime_entry_text_start", "__runtime_entry_text_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "rodata"
+bounds = ["__runtime_rodata_start", "__runtime_rodata_end"]
+load = ["__runtime_rodata_load_start", "__runtime_rodata_load_end"]
+at-boot = "as-placed"
+
+# The last to be copied: the entry's `fence.i` follows.
+[[sections]]
+image = "runtime"
 id = "text"
 bounds = ["__runtime_text_start", "__runtime_text_end"]
-at-boot = "kept"
+load = ["__runtime_text_load_start", "__runtime_text_load_end"]
+at-boot = "as-placed"
 
 [[sections]]
 image = "bootstrap"
@@ -467,7 +484,9 @@ reason = "what a text's number stands for, which the host's table is made of"
 # the section follows the latest in its region. A `kept` span's section
 # that no loader loads says `bytes = "reserved"`. `body` names what the
 # render writes in it: the stage-two header, the payload's end, the word of
-# the texts' name, the stacks or the region's end.
+# the texts' name, the stacks or the region's end. An output `beside-copied` a standard
+# section is there only where the entry copies that section, and has its `inputs`
+# in that section's stead.
 #
 # No `KEEP`: an input stays when the image references it. What a reader
 # outside the image reads is held at its source by `#[used]`: the
@@ -661,8 +680,19 @@ region = "sram"
 requires = "dma"
 inputs = [[".dma.bss", ".dma.bss.*"]]
 
-# Ordinary code directly after the SRAM load images: its address and load
-# address are one, so the flat payload stays contiguous.
+# Ordinary code directly after the SRAM load images: where it runs there, its address
+# and load address are one, so the flat payload stays contiguous. Where it runs elsewhere
+# the entry copies it, and what runs before that copy ends (the entry, the painting of the
+# stacks, the FPU's switch, which a second hart's entry calls too) stays with the payload.
+[[link.outputs]]
+image = "runtime"
+name = ".entry.text"
+span = "entry_text"
+region = "psram"
+requires = "code"
+beside-copied = "text"
+inputs = [[".text._start", ".text._runtime_stack_bootstrap", ".text.runtime_fpu"]]
+
 [[link.outputs]]
 image = "runtime"
 name = ".text"
@@ -681,6 +711,7 @@ inputs = [
 [[link.outputs]]
 image = "runtime"
 name = ".rodata"
+span = "rodata"
 region = { standard = "rodata" }
 requires = "constants"
 body = "texts-name"
@@ -937,10 +968,13 @@ inputs = [[".esp.metadata", ".esp.metadata.*"]]
 [placement]
 name = "psram-code-psram-data"
 image = { span = ["image"], origin = "runtime-psram" }
-entry = { symbol = "_runtime_start", span = ["text"] }
+# The entry lies in the ordinary code, or beside it where the entry copies that.
+entry = { symbol = "_runtime_start", span = ["text"], beside-copied = ["entry_text"] }
 range = [
     # A standard section's region is the image's word, or the chip's
     # (`[memory] sections`).
+    { span = ["text"], standard = "text" },
+    { span = ["rodata"], standard = "rodata" },
     { span = ["data"], standard = "data" },
     { span = ["bss"], standard = "bss" },
     { span = ["isr"], region = "sram" },

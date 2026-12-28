@@ -2,13 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+use oer_ip_espressif_fe_block::registers::Estimator;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::PhyIqEstimatorOracle;
 
 /// Capture only the software fields this engine changes.
 pub(crate) fn capture_configuration<P: Placement>(
-    estimator: &PhyIqEstimatorOracle<P>,
+    estimator: &Estimator<P>,
 ) -> super::Configuration {
     super::Configuration {
         config: estimator.read_estimator_config(),
@@ -18,7 +18,7 @@ pub(crate) fn capture_configuration<P: Placement>(
 
 /// Restore the named fields; unrelated and unassigned lanes retain their current values.
 pub(crate) fn restore_configuration<P: Placement>(
-    estimator: &mut PhyIqEstimatorOracle<P>,
+    estimator: &mut Estimator<P>,
     saved: super::Configuration,
 ) {
     estimator.modify_estimator_config(|w| {
@@ -34,9 +34,7 @@ pub(crate) fn restore_configuration<P: Placement>(
 
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, BLOB_LIBPHY_PHY_CHECK_RX_SAT.
 /// Both observations are exposed without assigning an electrical identity to the pair.
-pub(crate) fn sample_indications<P: Placement>(
-    estimator: &PhyIqEstimatorOracle<P>,
-) -> super::Indications {
+pub(crate) fn sample_indications<P: Placement>(estimator: &Estimator<P>) -> super::Indications {
     let ready = estimator.read_estimator_ready_status().ready();
     let opaque_pair = estimator
         .read_word_08d0_opaque()
@@ -50,7 +48,7 @@ pub(crate) fn sample_indications<P: Placement>(
 /// Complete `phy_iq_est_enable` performs three separate fresh-read RMW
 /// operations in this order. Bit 15 of `control` is discarded by the ROM
 /// shift and mask, as the fifteen-bit control window keeps it.
-pub(crate) fn configure<P: Placement>(estimator: &mut PhyIqEstimatorOracle<P>, control: u16) {
+pub(crate) fn configure<P: Placement>(estimator: &mut Estimator<P>, control: u16) {
     // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, S31_ESP_PACS_SVD.
     estimator.modify_estimator_config(|w| {
         w.set_bits_26_27_opaque(U32::constant::<0x1>());
@@ -66,7 +64,7 @@ pub(crate) fn configure<P: Placement>(estimator: &mut PhyIqEstimatorOracle<P>, c
 
 /// Set or clear the first estimator-enable phase through one fresh RMW.
 pub(crate) fn set_start_enabled<P: Placement>(
-    estimator: &mut PhyIqEstimatorOracle<P>,
+    estimator: &mut Estimator<P>,
     start: crate::types::PhyEstimatorStart,
 ) {
     estimator.modify_estimator_control(|w| {
@@ -76,7 +74,7 @@ pub(crate) fn set_start_enabled<P: Placement>(
 
 /// Set or clear the second estimator-enable phase through one fresh RMW.
 pub(crate) fn set_measurement_enabled<P: Placement>(
-    estimator: &mut PhyIqEstimatorOracle<P>,
+    estimator: &mut Estimator<P>,
     measurement: crate::types::PhyEstimatorMeasurement,
 ) {
     estimator.modify_estimator_control(|w| {
@@ -89,7 +87,7 @@ pub(crate) fn set_measurement_enabled<P: Placement>(
 /// Complete ROM `phy_iq_est_enable` returns immediately from a ready
 /// observation. Its activity read belongs only to the not-ready branch.
 pub(crate) fn sample_readiness<P: Placement>(
-    estimator: &PhyIqEstimatorOracle<P>,
+    estimator: &Estimator<P>,
 ) -> super::EstimatorReadiness {
     if estimator.read_estimator_ready_status().ready() {
         super::EstimatorReadiness::Ready
@@ -101,7 +99,7 @@ pub(crate) fn sample_readiness<P: Placement>(
 }
 
 /// Read I, Q and power accumulators in complete `phy_dc_iq_est` order.
-pub(crate) fn read_dc_accumulators<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 3] {
+pub(crate) fn read_dc_accumulators<P: Placement>(estimator: &Estimator<P>) -> [i32; 3] {
     let i = estimator.read_dc_i_accumulator().value().cast_signed();
     let q = estimator.read_dc_q_accumulator().value().cast_signed();
     let power = estimator.read_power_accumulator().value().cast_signed();
@@ -109,7 +107,7 @@ pub(crate) fn read_dc_accumulators<P: Placement>(estimator: &PhyIqEstimatorOracl
 }
 
 /// Read the signed total-power accumulator exactly once.
-pub(crate) fn read_total_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> i32 {
+pub(crate) fn read_total_power<P: Placement>(estimator: &Estimator<P>) -> i32 {
     estimator.read_power_accumulator().value().cast_signed()
 }
 
@@ -118,7 +116,7 @@ pub(crate) fn read_total_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>
 /// The returned semantic order is sum-I, difference-I, difference-Q,
 /// sum-Q. The hardware reads remain sum-I, sum-Q, difference-Q,
 /// difference-I as proved by the complete rev0 ROM body.
-pub(crate) fn read_rxiq_mismatch<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 4] {
+pub(crate) fn read_rxiq_mismatch<P: Placement>(estimator: &Estimator<P>) -> [i32; 4] {
     let sum_i = estimator.read_signal_power_sum_i().value().cast_signed();
     let sum_q = estimator.read_signal_power_sum_q().value().cast_signed();
     let difference_q = estimator
@@ -137,7 +135,7 @@ pub(crate) fn read_rxiq_mismatch<P: Placement>(estimator: &PhyIqEstimatorOracle<
 /// Hardware reads remain sum-I, sum-Q, difference-I, difference-Q. The
 /// returned common semantic order is sum-I, difference-I, difference-Q,
 /// sum-Q.
-pub(crate) fn read_signal_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 4] {
+pub(crate) fn read_signal_power<P: Placement>(estimator: &Estimator<P>) -> [i32; 4] {
     let sum_i = estimator.read_signal_power_sum_i().value().cast_signed();
     let sum_q = estimator.read_signal_power_sum_q().value().cast_signed();
     let difference_i = estimator
@@ -154,6 +152,6 @@ pub(crate) fn read_signal_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P
 /// Sample the opaque indication pair once; its nonzero predicate is not busy.
 ///
 /// The bounded 100-sample policy remains in the upper PHY transition.
-pub(crate) fn active<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> bool {
+pub(crate) fn active<P: Placement>(estimator: &Estimator<P>) -> bool {
     estimator.read_word_08d0_opaque().bits_20_21_opaque().get() != 0
 }

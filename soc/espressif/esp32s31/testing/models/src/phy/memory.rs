@@ -6,12 +6,10 @@
 
 use core::cell::Cell;
 
+use oer_ip_espressif_fe_block::registers::{PbusMemory, data_0, group_boundary, memory_command};
 use oer_portable_machine_model::Write;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_pac::{
-    fe::{PhyMemory, data_0, group_boundary, memory_command},
-    instances,
-};
+use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -78,7 +76,7 @@ impl PbusTable {
             return;
         };
         *place = write.word;
-        let Ok(memory) = PhyMemory::host(&mut words) else {
+        let Ok(memory) = PbusMemory::host(&mut words) else {
             return;
         };
         const DATA: usize = data_0::OFFSET / 4;

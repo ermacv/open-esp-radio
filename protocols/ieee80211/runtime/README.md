@@ -67,6 +67,16 @@ and with whoever takes down what is under the port of a radio that [keeps failin
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
+`station_alone` is a radio with a station alone, as the two tasks of a program that has one. `level::serve` is the
+radio's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
+until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
+application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
+station stands), and hands the curve's operations to their owner. **The lanes outlive an installation**: their places
+are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
+installation begins with the same ends and all the tickets; the radio's level makes it and lends the first block, for
+which the controller waits. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
+a stop and a second start.
+
 `curve::serve` is the task that owns the curve's engine, over the contract's `Engine`: each asker (the station, the access
 point's exchanges, a password's token) has an exchange of its own, and the first of the list that asks is served first,
 one operation at a time. `curve::derive` makes a network's token over such an exchange.

@@ -4,12 +4,12 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
+use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyI2cCommandCommand;
+use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHigh;
+use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
-use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyI2cCommandCommand;
-use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordCapAndSdm;
-use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordSdmHigh;
-use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordXtalDuty;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryAddress;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyFrequencyI2cNumberAddresses;

@@ -1202,7 +1202,21 @@ pub struct FlatImage {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Entry {
     pub symbol: String,
+    /// The bounds of the code it lies in.
     pub text: [String; 2],
+    /// The bounds of the code it lies in where it copies the ordinary code itself.
+    pub beside_copied_text: Option<[String; 2]>,
+}
+
+impl Entry {
+    /// The bounds of the code it lies in, of an image whose ordinary code runs in
+    /// `text` and is loaded in `loaded`.
+    pub fn text_of<R: PartialEq>(&self, text: R, loaded: R) -> &[String; 2] {
+        match &self.beside_copied_text {
+            Some(beside) if text != loaded => beside,
+            Some(_) | None => &self.text,
+        }
+    }
 }
 
 /// `[start, end]` symbols that lie in `region`.

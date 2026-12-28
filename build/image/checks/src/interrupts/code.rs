@@ -161,6 +161,25 @@ impl CodePlacement {
         })
     }
 
+    /// The code that must not depend on the cache for its data either: each hardware
+    /// level's strict code, the exception entry's and the panic entry's reach.
+    pub(crate) fn terminal(&self) -> BTreeSet<Address<Space>> {
+        self.contexts
+            .iter()
+            .filter(|context| matches!(context.class, None | Some(Class::Hardware)))
+            .flat_map(|context| context.strict.iter())
+            .chain(&self.panic)
+            .copied()
+            .collect()
+    }
+
+    /// Every strict function with its size, wherever it lies.
+    pub(crate) fn strict(&self) -> impl Iterator<Item = (Address<Space>, Offset)> + '_ {
+        self.functions.iter().filter_map(|(&address, function)| {
+            (function.role == Role::Strict).then_some((address, function.size))
+        })
+    }
+
     /// The resolved strict functions still in cached memory, by address and size.
     /// The image linker consumes this same partition as the final check.
     pub fn strict_cached(&self) -> impl Iterator<Item = (Address<Space>, Offset)> + '_ {
