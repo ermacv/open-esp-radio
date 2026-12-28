@@ -150,14 +150,15 @@ impl<P: Copy + Eq, C> PmksaCache<P, C> {
     where
         C: PartialEq<Q>,
     {
-        let entries = core::mem::replace(&mut self.entries, [const { None }; PMKSA_CAPACITY]);
-        let mut places = self.entries.iter_mut();
-        for entry in entries.into_iter().flatten() {
-            if entry.context != *context
-                && let Some(place) = places.next()
-            {
-                *place = Some(entry);
-            }
+        loop {
+            let mut remaining = self.entries.iter_mut();
+            let of_it = |slot: &&mut Option<Pmksa<P, C>>| {
+                slot.as_ref().is_some_and(|entry| entry.context == *context)
+            };
+            let Some(slot) = remaining.find(of_it) else {
+                return;
+            };
+            Self::forget(slot, remaining);
         }
     }
 
