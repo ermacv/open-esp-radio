@@ -219,10 +219,6 @@ pub struct Controller<T: Table> {
 
 /// Put the radio together in `places` and `uncached`, over `dma`: nothing of it runs. `notify` pends the
 /// radio's level.
-///
-/// # Errors
-///
-/// The arena has fewer buffers than the ring.
 pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     LaneRights {
         radio: of_radio,
@@ -235,7 +231,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     found: Found,
     settings: &'static Settings,
     notify: impl Fn() -> T::Notify,
-) -> Result<Made<T, ENGINE, PORT>, NoRing> {
+) -> Made<T, ENGINE, PORT> {
     let Found {
         radio,
         seen,
@@ -249,11 +245,11 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     // The receive side: the ring's buffers first, then the transmit side's, and the rest are spares.
     let Dma {
         arena,
-        mut fresh,
+        fresh,
         rx,
         tx,
     } = dma;
-    let handles = first_of::<_, RING>(&mut fresh).ok_or(NoRing)?;
+    let (handles, mut fresh) = fresh.first::<RING>();
     let book = Book::place(&mut places.book, CONTENDER_QUEUES);
     for (at, room) in Index::<BUFFERS>::every().zip(fresh.by_ref()) {
         book.give(at, TxRoom::of(arena.whole(room)));
@@ -336,7 +332,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
     let (refused, refused_answers) = desk.split();
 
-    Ok(Made {
+    Made {
         level: Start {
             seen,
             link,
@@ -411,20 +407,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         secrets,
         refused,
         net,
-    })
-}
-
-/// The arena has fewer buffers than the ring.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NoRing;
-
-/// The first `N` of `items`, or none when there are fewer.
-fn first_of<I, const N: usize>(items: impl Iterator<Item = I>) -> Option<[I; N]> {
-    let mut first = heapless::Vec::<I, N>::new();
-    for item in items.take(N) {
-        first.push(item).ok()?;
     }
-    first.into_array().ok()
 }
 
 impl<T: Table> Session<T> {

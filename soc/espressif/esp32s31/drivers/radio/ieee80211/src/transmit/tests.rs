@@ -68,7 +68,9 @@ where
     /// Every buffer of the brand's place, which is claimed once.
     pub(crate) fn claim() -> Self {
         let (arena, fresh) = Arena::claim(B::Right::right());
-        let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
+        let rooms = fresh
+            .into_iter()
+            .map(|handle| TxRoom::of(arena.whole(handle)));
         Self {
             arena,
             rooms: rooms.collect(),

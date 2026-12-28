@@ -401,7 +401,7 @@ fn mac() -> Mac<Placed> {
 
 fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B> {
     let (arena, fresh) = Arena::<B, BYTES>::claim_at(B::Right::right(), ARENA_BASE);
-    let mut fresh: Vec<_> = fresh.collect();
+    let mut fresh: Vec<_> = fresh.into_iter().collect();
     let spares = fresh.split_off(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().unwrap();
     let table = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));

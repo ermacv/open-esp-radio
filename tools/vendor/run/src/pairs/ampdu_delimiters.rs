@@ -280,7 +280,9 @@ oer_portable_memory_dma::arena! {
 type Rooms = (Arena<Tx, PLACE>, Vec<TxRoom<Tx, PLACE, ROOM>>);
 static ROOMS: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
     let (arena, fresh) = Arena::claim(Own::right());
-    let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
+    let rooms = fresh
+        .into_iter()
+        .map(|handle| TxRoom::of(arena.whole(handle)));
     Mutex::new((arena, rooms.collect()))
 });
 

@@ -108,7 +108,7 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
     let prepared = ready.configure(&mut walker, &mut Sources, config);
     let mut open = prepared.open(&powers());
     let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
-    let mut fresh: Vec<_> = fresh.collect();
+    let mut fresh: Vec<_> = fresh.into_iter().collect();
     fresh.truncate(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().expect("the ring's buffers");
     let table = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));

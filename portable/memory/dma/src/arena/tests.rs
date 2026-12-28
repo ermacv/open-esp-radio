@@ -82,8 +82,10 @@ fn release<B: Brand>(lent: BufferIndex<B>, start: usize, len: usize) -> Released
 #[test]
 fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
     let (arena, fresh) = Arena::<Rx, { 40 * 64 }>::claim(Own::right());
-    let mut handles: Vec<_> = fresh.collect();
-    assert_eq!(handles.len(), 40, "every buffer once");
+    let (first, left) = fresh.first::<3>();
+    let mut handles: Vec<_> = first.into_iter().chain(left).collect();
+    let each: Vec<_> = handles.iter().map(|handle| handle.index).collect();
+    assert_eq!(each, (0..40).collect::<Vec<_>>(), "every buffer once");
     assert!(handles.iter().all(|handle| handle.span() == Span::FULL));
     assert_eq!((Span::<Rx>::FULL.start(), Span::<Rx>::FULL.len()), (8, 56));
 
@@ -112,7 +114,7 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
 #[test]
 fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
     let (arena, fresh) = Arena::<Tx, { 3 * 16 }>::claim(Own::right());
-    let mut handles: Vec<_> = fresh.collect();
+    let mut handles: Vec<_> = fresh.into_iter().collect();
     assert_eq!(handles.len(), 3);
     let mut last = handles.pop().expect("three");
     assert_eq!(last.index, 2);
@@ -211,7 +213,7 @@ fn a_span_lies_between_the_floor_and_the_buffer_end() {
 #[test]
 fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
     let (arena, fresh) = Arena::<Fl, { 3 * 32 }>::claim(Own::right());
-    let mut handles: Vec<_> = fresh.collect();
+    let mut handles: Vec<_> = fresh.into_iter().collect();
     // The hardware's header in each buffer: buffer `b`'s byte `k` is
     // `b * 64 + k`, below the floor and above it.
     let handles_back = handles.drain(..).enumerate().map(|(buffer, handle)| {
@@ -243,7 +245,7 @@ fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
 #[test]
 fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
     let (arena, fresh) = Arena::<In, { 3 * 16 }>::claim(Own::right());
-    let mut handles: Vec<_> = fresh.collect();
+    let mut handles: Vec<_> = fresh.into_iter().collect();
     let second = handles.remove(1);
     let (lent, at) = arena.lend(second);
     let written: [u8; 16] = core::array::from_fn(|offset| offset as u8 + 1);
@@ -275,7 +277,7 @@ fn the_hardware_has_the_lent_buffers_alone_by_their_addresses() {
     const AT: u32 = 0x4000_8000;
     let (arena, fresh) = Arena::<De, { 3 * 16 }>::claim_at(Own::right(), AT);
     let device = arena.device();
-    let mut handles: Vec<_> = fresh.collect();
+    let mut handles: Vec<_> = fresh.into_iter().collect();
     let model = |inside: u32| DmaWindowAddress::model(AT + inside);
     assert_eq!(
         device.write(model(16), &[1]),

@@ -56,7 +56,8 @@ fn an_arena_over_a_dma_static_has_its_buffers_once() {
             placed by test_static in "placement_check", for Own<Checked>;
     }
     type Check = crate::arena::Arena<PlacementCheck, 64>;
-    let (_arena, mut fresh) = Check::claim(Own::right());
+    let (_arena, fresh) = Check::claim(Own::right());
+    let mut fresh = fresh.into_iter();
     assert!(fresh.next().is_some(), "its one buffer, fresh");
     assert!(fresh.next().is_none());
 }

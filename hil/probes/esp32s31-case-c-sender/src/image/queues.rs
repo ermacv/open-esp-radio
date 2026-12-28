@@ -484,17 +484,15 @@ impl Frames {
         let into = INSTALLATION
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;
-        let (arena, mut fresh) = Arena::<QueuesTx, PLACE>::claim(buffers);
-        let (Some(first), Some(second)) = (fresh.next(), fresh.next()) else {
-            return Err((PHASE, 7));
-        };
+        let (arena, fresh) = Arena::<QueuesTx, PLACE>::claim(buffers);
+        let (rooms, _) = fresh.first::<2>();
         let table = TABLE.take(table);
         let descriptors = table.at();
         let installation = Installation::claim(into, arena, table);
         Ok(Self {
             installation,
             descriptors,
-            rooms: [first, second].map(|handle| TxRoom::of(arena.whole(handle))),
+            rooms: rooms.map(|handle| TxRoom::of(arena.whole(handle))),
         })
     }
 

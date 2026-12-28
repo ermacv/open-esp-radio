@@ -10,7 +10,8 @@ use crate::arena::tests::Wh;
 /// another buffer; the hardware is told where those bytes begin.
 #[test]
 fn a_buffer_held_whole_is_its_holders_from_the_floor_to_its_end() {
-    let (arena, mut fresh) = Arena::<Wh, 96>::claim(Own::right());
+    let (arena, fresh) = Arena::<Wh, 96>::claim(Own::right());
+    let mut fresh = fresh.into_iter();
     let first = fresh.next().unwrap();
     // As the ring gives one back: the span of a short frame.
     let (index, lent_at) = arena.lend(first);

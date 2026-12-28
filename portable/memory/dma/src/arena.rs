@@ -610,22 +610,99 @@ impl<'q, B: Brand> Quiet<'q, B> {
     }
 }
 
-/// The fresh handles of a new arena, each once, in index order.
+/// The fresh handles of a new arena, none given yet: every one of the brand's buffers.
+#[must_use = "a buffer without its handle is nobody's"]
 pub struct Fresh<B: Brand> {
-    next: u16,
     brand: PhantomData<fn() -> B>,
 }
 
 impl<B: Brand> Fresh<B> {
     const fn new() -> Self {
-        Self {
-            next: 0,
-            brand: PhantomData,
+        Self { brand: PhantomData }
+    }
+
+    /// The first `N` handles, and the others.
+    ///
+    /// ```no_run
+    /// # use oer_portable_memory_dma::{DmaWindow, arena::*, placed::DmaStatic};
+    /// # use oer_portable_memory_placement::{Program, Right};
+    /// # pub struct Window;
+    /// # impl DmaWindow for Window {
+    /// #     const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
+    /// # }
+    /// # macro_rules! place {
+    /// #     (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
+    /// #         // SAFETY: the example publishes no address to any hardware.
+    /// #         static $name: DmaStatic<$right, $ty> = unsafe { DmaStatic::placed() };
+    /// #     };
+    /// # }
+    /// oer_portable_memory_dma::arena! {
+    ///     pub Rx: window Window, count 4, size 64, floor 8,
+    ///         placed by place in ".dma.bss.rx", for Program;
+    /// }
+    /// fn ring(fresh: Fresh<Rx>) -> [Handle<Rx>; 4] {
+    ///     fresh.first().0
+    /// }
+    /// # let _ = ring as fn(_) -> _;
+    /// ```
+    ///
+    /// An arena of fewer does not build:
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_portable_memory_dma::{DmaWindow, arena::*, placed::DmaStatic};
+    /// # use oer_portable_memory_placement::{Program, Right};
+    /// # pub struct Window;
+    /// # impl DmaWindow for Window {
+    /// #     const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
+    /// # }
+    /// # macro_rules! place {
+    /// #     (static $name:ident: $ty:ty = zeroed in $section:literal, for $right:ty;) => {
+    /// #         // SAFETY: the example publishes no address to any hardware.
+    /// #         static $name: DmaStatic<$right, $ty> = unsafe { DmaStatic::placed() };
+    /// #     };
+    /// # }
+    /// oer_portable_memory_dma::arena! {
+    ///     pub Rx: window Window, count 4, size 64, floor 8,
+    ///         placed by place in ".dma.bss.rx", for Program;
+    /// }
+    /// fn ring(fresh: Fresh<Rx>) -> [Handle<Rx>; 5] {
+    ///     fresh.first().0
+    /// }
+    /// # let _ = ring as fn(_) -> _;
+    /// ```
+    pub fn first<const N: usize>(self) -> ([Handle<B>; N], FreshLeft<B>) {
+        const {
+            if N > B::COUNT {
+                panic!("the arena has fewer buffers");
+            }
         }
+        // `N` is no more than the brand's count, whose every index is a `u16`.
+        let first = core::array::from_fn(|at| Handle::full(at as u16));
+        let left = FreshLeft {
+            next: N as u16,
+            brand: PhantomData,
+        };
+        (first, left)
     }
 }
 
-impl<B: Brand> Iterator for Fresh<B> {
+impl<B: Brand> IntoIterator for Fresh<B> {
+    type Item = Handle<B>;
+    type IntoIter = FreshLeft<B>;
+
+    fn into_iter(self) -> FreshLeft<B> {
+        let ([], all) = self.first::<0>();
+        all
+    }
+}
+
+/// The fresh handles that are not given yet, each once, in index order.
+pub struct FreshLeft<B: Brand> {
+    next: u16,
+    brand: PhantomData<fn() -> B>,
+}
+
+impl<B: Brand> Iterator for FreshLeft<B> {
     type Item = Handle<B>;
 
     fn next(&mut self) -> Option<Handle<B>> {

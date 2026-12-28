@@ -86,8 +86,8 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Member, Set};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ActiveChannel, FrameRoom, Ieee80211Capabilities, InstanceChannel, InterfaceProtection,
-    ManagementTxPlan, RxMetadata, Station as StationRole, StationHe, StationReceive, SupportedEdca,
-    SupportedFilter,
+    ManagementTxPlan, PhyFormat, RxMetadata, Station as StationRole, StationHe, StationReceive,
+    SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -570,9 +570,89 @@ pub const STA_FRAME_CAPACITY: usize = {
 /// own, which the composition computes from that channel's ceiling when it
 /// builds the configuration. They are the scanned primary's because HE is
 /// offered at 20 MHz only: an HE join is on the channel it was scanned on.
+///
+/// A set without HE has none of them:
+///
+/// ```no_run
+/// # use oer_portable_values_bounded::Set;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::{
+/// #     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, StationChannel,
+/// # };
+/// # use oer_protocols_ieee80211_core_roles_sta::machine::ScanChannel;
+/// # use oer_protocols_ieee80211_testing_model::ModelCaps;
+/// struct WithoutHe;
+/// impl Ieee80211Capabilities for WithoutHe {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         formats: FormatWidths { he: Set::EMPTY, ..ModelCaps::CAPS.formats },
+///         ..ModelCaps::CAPS
+///     };
+/// }
+/// fn scanned(channel: StationChannel<WithoutHe>) -> ScanChannel<StationChannel<WithoutHe>> {
+///     ScanChannel::new(channel)
+/// }
+/// # let _ = scanned as fn(_) -> _;
+/// ```
+///
+/// One that has HE does not build without them:
+///
+/// ```compile_fail,E0080
+/// # use oer_portable_values_bounded::Set;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::{
+/// #     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, StationChannel,
+/// # };
+/// # use oer_protocols_ieee80211_core_roles_sta::machine::ScanChannel;
+/// # use oer_protocols_ieee80211_testing_model::ModelCaps;
+/// struct WithoutHe;
+/// impl Ieee80211Capabilities for WithoutHe {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         formats: FormatWidths { he: Set::EMPTY, ..ModelCaps::CAPS.formats },
+///         ..ModelCaps::CAPS
+///     };
+/// }
+/// fn scanned(channel: StationChannel<ModelCaps>) -> ScanChannel<StationChannel<ModelCaps>> {
+///     ScanChannel::new(channel)
+/// }
+/// # let _ = scanned as fn(_) -> _;
+/// ```
 pub struct ScanChannel<C: InstanceChannel> {
-    pub channel: C,
-    pub he_power: StaHePower,
+    channel: C,
+    /// `None`: the image's set has no HE.
+    he_power: Option<StaHePower>,
+}
+
+impl<C: InstanceChannel> ScanChannel<C> {
+    /// `channel` of a set without HE, whose stations send no power elements of HE. A set that has HE
+    /// does not build with it: [`Self::with_he`].
+    pub const fn new(channel: C) -> Self {
+        const {
+            if !C::Caps::CAPS.formats.of(PhyFormat::He).is_empty() {
+                panic!("a set with HE says the powers of each channel");
+            }
+        }
+        Self {
+            channel,
+            he_power: None,
+        }
+    }
+
+    /// `channel` of a set with HE, and the power elements of a request on it. A set without HE does not
+    /// build with it: [`Self::new`].
+    pub const fn with_he(channel: C, power: StaHePower) -> Self {
+        const {
+            if C::Caps::CAPS.formats.of(PhyFormat::He).is_empty() {
+                panic!("a set without HE sends no powers of HE");
+            }
+        }
+        Self {
+            channel,
+            he_power: Some(power),
+        }
+    }
+
+    /// The channel.
+    pub const fn channel(self) -> C {
+        self.channel
+    }
 }
 
 impl<C: InstanceChannel> Clone for ScanChannel<C> {

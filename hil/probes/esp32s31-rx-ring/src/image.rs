@@ -2020,15 +2020,6 @@ struct Returned {
     work: RadioWork,
 }
 
-/// The first `N` items of `items`, or `None` when it has fewer.
-fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
-    let mut collected = heapless::Vec::<T, N>::new();
-    for item in items.take(N) {
-        collected.push(item).ok()?;
-    }
-    collected.into_array().ok()
-}
-
 /// A move's failure: the phase it names. The index 0x10 and above: the MAC did
 /// not go idle, its activity in the low bits.
 const MOVE: u32 = 22;
@@ -2152,8 +2143,8 @@ impl RingParts {
         let (queues, rights) = rights.next();
         let (asked, _left) = rights.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
-        let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim(rx);
-        let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
+        let (arena, fresh) = Arena::<RingRx, BYTES>::claim(rx);
+        let (handles, fresh) = fresh.first::<RING>();
         let (line, resting, pend, places) = keeper;
         // Every spare put to rest, once an image.
         let (receive, keeper, question) =

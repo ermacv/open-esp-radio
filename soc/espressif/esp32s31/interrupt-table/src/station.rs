@@ -30,7 +30,6 @@ use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
 use oer_soc_espressif_family_platform_executor::{Executor, LevelNotify};
-use oer_soc_espressif_family_platform_runtime::name;
 
 use crate::{EccToken, InterruptTable, RadioAlarmToken, RadioTask, WakeToken, WifiToken};
 
@@ -290,8 +289,7 @@ pub fn start(
         },
         settings,
         || LevelNotify::new(pend()),
-    )
-    .map_err(|radio::NoRing| name!("wifi-ring"; 32))?;
+    );
     let radio::Made {
         level,
         session,

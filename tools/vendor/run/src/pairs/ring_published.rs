@@ -69,7 +69,7 @@ fn run_ours<'c>(
     memories: RadioMemories,
 ) -> Result<Made, String> {
     let (arena, fresh) = Arena::<Rx, PLACE>::claim(Own::right());
-    let ring: Vec<_> = fresh.collect();
+    let ring: Vec<_> = fresh.into_iter().collect();
     let table = Box::leak(Box::new(
         [const { WifiRxDmaDescriptor::zeroed() }; DESCRIPTORS],
     ));

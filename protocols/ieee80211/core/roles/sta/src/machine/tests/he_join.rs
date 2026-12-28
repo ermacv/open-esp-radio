@@ -949,7 +949,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         for (column, (access_point, expected)) in
             [&n, &h, &w, &eh, &ew].into_iter().zip(expected).enumerate()
         {
-            let decided = negotiate(asked, power(), access_point, &[below], scanned);
+            let decided = negotiate(asked, Some(power()), access_point, &[below], scanned);
             assert_eq!(
                 decided.map(|(channel, phy)| (channel, phy.mode())),
                 expected.ok_or(NotNegotiated::NoAdmittedFormat),
@@ -977,7 +977,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let decided = |formats| {
         negotiate(
             &request(formats, Width::Mhz20),
-            power(),
+            Some(power()),
             &bare,
             &[below],
             scanned,
@@ -1119,13 +1119,8 @@ fn an_he_request_carries_the_power_of_its_channel() {
             .unwrap(),
             ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([12; 10]).unwrap(),
         };
-        world.station.config.channels = scans([
-            scanned(channel(1)),
-            ScanChannel {
-                channel: channel(6),
-                he_power: lower,
-            },
-        ]);
+        world.station.config.channels =
+            scans([scanned(channel(1)), ScanChannel::with_he(channel(6), lower)]);
         world
             .station
             .profile

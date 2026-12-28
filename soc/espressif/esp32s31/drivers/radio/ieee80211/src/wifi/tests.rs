@@ -464,7 +464,8 @@ where
 {
     /// The parts of a stopped radio.
     fn new() -> Self {
-        let (arena, mut fresh) = Arena::claim_at(<H::Brand as Brand>::Right::right(), ARENA_AT);
+        let (arena, fresh) = Arena::claim_at(<H::Brand as Brand>::Right::right(), ARENA_AT);
+        let mut fresh = fresh.into_iter();
         let buffers: Vec<_> = fresh.by_ref().take(RING).collect();
         let table = Box::leak(Box::new([const { WifiRxDmaDescriptor::zeroed() }; RING]));
         let (table, descriptors) = SharedPlaced::host_beside(table, TABLE_AT);
