@@ -1081,6 +1081,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 for (place, of) in why.iter_mut().zip(steps) {
                     *place = of.swap(0, Relaxed);
                 }
+                let kept = &oer_portable_machine_riscv::steps::KEPT;
+                if kept.iter().any(|of| of.load(Relaxed) != 0) {
+                    for (place, of) in why.iter_mut().zip(kept) {
+                        *place = of.load(Relaxed);
+                    }
+                }
                 why
             },
             wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
