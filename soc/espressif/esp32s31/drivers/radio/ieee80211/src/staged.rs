@@ -425,6 +425,9 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 }
 
+/// Measure branch: the scenario's Probe Requests with the wildcard BSSID that the MAC gave.
+pub static WILDCARDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// What the port says of the unit behind `header`, of which the ring wrote `written` octets at the
 /// head of `bytes`: its frame's octets, what it is and the evidence of it, or why it goes back.
 fn read(
@@ -437,6 +440,15 @@ fn read(
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
     let head = RxHead::of(frame).ok_or(Why::Unread)?;
+    if let RxHead::Frame(header) = &head
+        && header.control.is_management_frame()
+        && header.control.management_subtype()
+            == oer_protocols_ieee80211_wire::frame::ManagementSubtype::ProbeRequest
+        && header.address3 == oer_protocols_ieee802_wire::Eui48::BROADCAST
+        && frame.windows(13).any(|at| at == b"oer-wifi-port")
+    {
+        WILDCARDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     if reception.asks(&head) == Asked::ByNone {
         return Err(Why::Unasked);
     }

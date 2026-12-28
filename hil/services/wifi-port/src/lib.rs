@@ -256,8 +256,8 @@ pub enum Hears {
 /// What became of a [`Listen`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Listening {
-    /// The rule holds.
-    Listens,
+    /// The rule holds; the wildcard Probe Requests given since the last one.
+    Listens(u32),
     /// It stands as it was.
     Refused(Refusal),
 }
