@@ -600,6 +600,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             | usize::from(self.owed == oer_protocols_ieee80211_core_datapath::engine::Rest::Round)
                 << 4;
         let before = DID.load(Relaxed);
+        oer_protocols_ieee80211_core_datapath::engine::MET.store(0, Relaxed);
         let began = (
             oer_portable_machine_riscv::instret32(),
             oer_portable_machine_riscv::cycle32().count(),
@@ -609,6 +610,13 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             ran.fetch_add(1, Relaxed);
             if DID.load(Relaxed) == before {
                 idle.fetch_add(1, Relaxed);
+                let met = oer_protocols_ieee80211_core_datapath::engine::MET.load(Relaxed) as usize;
+                if let (4, Some(why)) = (
+                    woke,
+                    oer_protocols_ieee80211_core_datapath::engine::WHY.get(met),
+                ) {
+                    why.fetch_add(1, Relaxed);
+                }
                 if let Some([cycles, count, ran]) =
                     oer_protocols_ieee80211_core_datapath::engine::STEPS.last()
                 {
@@ -1057,6 +1065,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             });
         Received {
             steps,
+            why: oer_protocols_ieee80211_core_datapath::engine::WHY
+                .each_ref()
+                .map(|of| of.swap(0, core::sync::atomic::Ordering::Relaxed)),
             wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
                 .each_ref()
                 .map(|of| {

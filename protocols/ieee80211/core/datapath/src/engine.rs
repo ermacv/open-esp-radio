@@ -1514,6 +1514,7 @@ where
     /// without a link is dropped, as every bit is while the data is stopped.
     fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         for raised in turn.network.raised().each() {
+            met(0);
             let (peer, asked) = (raised.peer(), raised.tid());
             if self.parts.link_of(peer).is_none() {
                 continue;
@@ -1938,6 +1939,12 @@ where
         }
         // Nobody asks, or nothing more may be lent: known before anything is worked out of either.
         let lent = *budget != 0 && turn.port.rooms_out().get() >= LENT;
+        if lent {
+            met(1);
+        }
+        if *self.queues.waits() != QueueSet::EMPTY {
+            met(2);
+        }
         if lent || *self.queues.waits() == QueueSet::EMPTY {
             #[cfg(test)]
             assert_eq!(self.grants_among(turn, of, budget), Granting::Nothing);
@@ -1954,6 +1961,9 @@ where
         budget: &mut u8,
     ) -> Granting {
         let (goers, mut among) = of;
+        if among != QueueSet::EMPTY {
+            met(3);
+        }
         let mut done = Granting::Nothing;
         let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
@@ -1982,6 +1992,7 @@ where
                     Err(NoBuffer)
                 };
                 let Ok(room) = room else {
+                    met(4);
                     // Whose frames stay when a buffer is short: also a poll's answer behind the window.
                     let stay = &goers.standing;
                     if certain && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
@@ -3867,6 +3878,14 @@ where
     }
 }
 
+/// A measure: what the last section met: a bit each.
+pub static MET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn met(bit: u32) {
+    MET.fetch_or(1 << bit, core::sync::atomic::Ordering::Relaxed);
+}
+/// A measure: the idle sections that the network alone woke, by what they met.
+pub static WHY: [core::sync::atomic::AtomicU32; 32] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 32];
 /// A measure: the things that the engine did: a chain settled, an answer taken, a grant, a chain out, a unit.
 pub static DID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub(crate) fn did() {

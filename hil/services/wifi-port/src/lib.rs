@@ -743,6 +743,8 @@ impl Beacons {
 pub struct Received {
     /// A measure: of each step of a pass the thousands of cycles and of instructions, and its runs.
     pub steps: [[u32; 3]; 32],
+    /// A measure: the idle passes that the network alone woke, by what they met.
+    pub why: [u32; 32],
     /// A measure: the passes by what woke them, and those that did nothing.
     pub wakes: [[u32; 2]; 32],
     /// Of each peer, by its number.
