@@ -12,31 +12,27 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
-use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow,
-    InterfaceProtection, LinkMetric, PhyRate, PortPools, RadioPort, ReceiveRule as Rule,
-    RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll, SupportedChannel, SupportedFilter,
+    AccessPoint, AccessPointReceive, Channel, ChannelWidth, GateNow, InterfaceProtection,
+    LinkMetric, PhyRate, PortPools, RadioPort, ReceiveRule as Rule, RegulatedChannel, RxMeta,
+    StartPoll, SupportedChannel, SupportedFilter,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, Client, CopyPermit, EngineData, EngineOfAccessPoint, FragmentContext,
-    InterfacePolicy, LendPermit, NamePlace, Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule,
-    Rest, Room, Told, Turn,
+    Carrying, Client, EngineData, EngineOfAccessPoint, FragmentContext, InterfacePolicy, NamePlace,
+    Part, PeerPlace, ReceivePolicy, ReceiveRule, Rest, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::{
     BssData, ClientLink, HtLimits, LinkRates, PeerLink,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_TX_BYTES, ModelCaps, ModelLent,
     ModelPort, ModelRoom,
@@ -45,7 +41,7 @@ use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
 };
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -57,9 +53,6 @@ use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority}
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
-/// The product's access point's.
-const CLIENTS: usize = 15;
-const PEERS: usize = CLIENTS + 1;
 const LENT: usize = 32;
 /// A whole aggregate lies in the port at once.
 const PLACES: usize = 40;
@@ -101,178 +94,11 @@ type Engine<'r, 'id> = EngineOfAccessPoint<
 type OfAccessPoint<'r, 'id> =
     Part<'r, 'id, Model<'id>, AccessPoint, OneRate, CLIENTS, 0, MODEL_AGREEMENTS, PLACES, WINDOW>;
 
-const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
-/// Somebody behind the access point's network.
-const BEHIND: [u8; 6] = [2, 0, 0, 0, 0, 2];
-/// LLC/SNAP and the EtherType of every frame here.
-const TYPE: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5];
-const PAYLOAD: usize = 1400;
-/// The frames of an aggregate.
-const TOGETHER: u16 = 32;
-/// So long that the model takes all of them in an aggregate; what a payload's octets cost is the network's.
-const SHORT: usize = 100;
+type PortLent = ModelLent;
+type PortRoom = ModelRoom;
 
-const fn client_address(client: u8) -> [u8; 6] {
-    [2, 0, 0, 0, 1, client]
-}
-
-fn address(octets: [u8; 6]) -> IndividualAddress {
-    match IndividualAddress::new(Eui48::new(octets)) {
-        Some(address) => address,
-        None => panic!("an individual address"),
-    }
-}
-
-/// What the network does with a frame it hears.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Does {
-    Reads,
-    /// It goes to the client it is for.
-    Relays,
-}
-
-/// The network behind the access point.
-struct Network {
-    does: Does,
-    /// The engine's name of each client.
-    peers: [Option<Peer<PEERS>>; CLIENTS],
-    /// For whom something waits that the engine was not told of yet.
-    raised: QueueSet<PEERS>,
-    /// Frames of its own wait for the second client, of so many octets.
-    own: u16,
-    octets: usize,
-    /// Those that it forwards, in their order.
-    held: VecDeque<(Peer<PEERS>, LentData<ModelLent, PEERS>)>,
-    answers: VecDeque<Answer<ModelRoom, PEERS, MSDU>>,
-    heard: u32,
-}
-
-impl Network {
-    fn raises(&mut self, client: usize) -> Peer<PEERS> {
-        let Some(Some(peer)) = self.peers.get(client).copied() else {
-            panic!("the client is linked");
-        };
-        self.raised.insert(QueueId::new(peer, WmmUserPriority::UP0));
-        peer
-    }
-}
-
-impl Receives<ModelLent, PEERS> for Network {
-    fn round_begins(&mut self) {}
-    fn room(&self, _: Peer<PEERS>) -> Room {
-        Room::new(TOGETHER as u8, 4)
-    }
-    fn lent(&mut self, _: LendPermit, data: LentData<ModelLent, PEERS>) {
-        self.heard += 1;
-        if self.does == Does::Relays {
-            let Some(destination) = data.msdus().next().map(|msdu| msdu.destination) else {
-                panic!("one MSDU a unit");
-            };
-            let client = destination.octets()[5];
-            let peer = self.raises(usize::from(client));
-            self.held.push_back((peer, data));
-        }
-    }
-    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {
-        panic!("every unit here is lent");
-    }
-}
-
-impl Sends<ModelRoom, PEERS, MSDU> for Network {
-    const BUFFERS: usize = usize::MAX;
-
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
-        let client = usize::from(station.octets()[5]);
-        if let Some(place) = self.peers.get_mut(client) {
-            *place = Some(peer);
-        }
-    }
-    fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        core::mem::replace(&mut self.raised, QueueSet::EMPTY)
-    }
-    fn grant(&mut self, mut grant: Grant<ModelRoom, PEERS, MSDU>) {
-        let of = grant.peer();
-        let mine = self.held.iter().position(|(peer, _)| *peer == of);
-        let answer = match mine.and_then(|at| self.held.remove(at)) {
-            Some((_, data)) => {
-                let Some(msdu) = data.msdus().next() else {
-                    panic!("one MSDU a unit");
-                };
-                let Ok(length) = Length::new(msdu.payload.len()) else {
-                    panic!("the payload fits");
-                };
-                let frame = grant.frame();
-                frame[..6].copy_from_slice(&msdu.destination.octets());
-                frame[6..12].copy_from_slice(&OWN);
-                frame[12..14].copy_from_slice(&msdu.ether_type.octets());
-                frame[14..14 + msdu.payload.len()].copy_from_slice(msdu.payload);
-                let more = self.held.iter().any(|(peer, _)| *peer == of);
-                grant.written(length, if more { More::Yes } else { More::No })
-            }
-            None if self.own != 0 => {
-                self.own -= 1;
-                let frame = grant.frame();
-                frame[..6].copy_from_slice(&client_address(1));
-                frame[6..12].copy_from_slice(&BEHIND);
-                frame[12..14].copy_from_slice(&TYPE[6..]);
-                frame[14..14 + self.octets].fill(7);
-                let Ok(length) = Length::new(self.octets) else {
-                    panic!("the payload fits");
-                };
-                grant.written(length, if self.own != 0 { More::Yes } else { More::No })
-            }
-            None => grant.unused(),
-        };
-        self.answers.push_back(answer);
-    }
-    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
-        self.answers.pop_front()
-    }
-}
-
-impl NetworkWake for Network {
-    fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
-        NetworkReady {
-            sends: if self.raised == QueueSet::EMPTY && self.answers.is_empty() {
-                Signal::Quiet
-            } else {
-                Signal::Raised
-            },
-            receives: Signal::Quiet,
-        }
-    }
-}
-
-struct NoDraw;
-
-impl BackoffSource for NoDraw {
-    fn draw(&mut self) -> BackoffDraw {
-        BackoffDraw(0)
-    }
-}
-
-type Desk = UnitDesk<(), 1>;
-
-/// A controller that hears nothing here.
-struct Controller(Desk);
-
-impl<'id, L: AsRef<[u8]>, M: RxMetadata> Told<'id, L, M, PEERS> for Controller {
-    type Units = Desk;
-
-    fn units(&self) -> &Desk {
-        &self.0
-    }
-    fn units_mut(&mut self) -> &mut Desk {
-        &mut self.0
-    }
-    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
-        self.0.back(unit.read());
-    }
-    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
-        self.0.back(stranger.read());
-    }
-}
+mod around;
+use around::*;
 
 type Section<'t, 'id> = Turn<'t, Model<'id>, (Network, (), Controller, NoDraw)>;
 

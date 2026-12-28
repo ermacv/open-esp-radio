@@ -15,11 +15,26 @@ test = false
 bench = false
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-soc-espressif-esp32s31-composition = { path = "../../../../soc/espressif/esp32s31/composition" }
+oer-soc-espressif-family-interrupt-table = { path = "../../../../soc/espressif/family/interrupt-table" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+heapless = "0.9.3"
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-core-datapath = { path = "../../../../protocols/ieee80211/core/datapath" }
+oer-protocols-radio-contracts-installation = { path = "../../../../protocols/radio/contracts/installation" }
+oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
+oer-soc-espressif-family-contracts-layout = { path = "../../../../soc/espressif/family/contracts/layout" }
+oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../../soc/espressif/esp32s31/hal" }
-oer-soc-espressif-family-boot = { path = "../../../../soc/espressif/family/boot" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../../../soc/espressif/family/drivers/usb-serial-jtag" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../../soc/espressif/family/platform/runtime" }
 

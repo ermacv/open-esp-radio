@@ -6,6 +6,8 @@
 #[cfg(target_arch = "riscv32")]
 mod cases;
 #[cfg(target_arch = "riscv32")]
+mod port;
+#[cfg(target_arch = "riscv32")]
 mod radio;
 
 #[cfg(not(target_arch = "riscv32"))]

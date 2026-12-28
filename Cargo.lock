@@ -5043,13 +5043,28 @@ dependencies = [
 name = "oer-tools-test-passes-port"
 version = "0.1.0"
 dependencies = [
+ "heapless",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-portable-memory-dma",
+ "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]
 
 [[package]]
