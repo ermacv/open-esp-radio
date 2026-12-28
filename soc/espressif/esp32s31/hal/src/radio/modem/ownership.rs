@@ -102,8 +102,6 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
     ///   which [`crate::radio::phy::frequency::ops::configure_channel_cbw`]
     ///   calls), with the tuned channel's width. The channel's three
     ///   baseband fields are outside the block and are not written.
-    /// - The read of the PHY's AGC word that `hal_he_init`'s prefix makes
-    ///   and discards, before its stores.
     /// - Wi-Fi's minimum transmit power (`hal_set_tx_min_pwr(-11)`) and bit
     ///   17 of the same word, which `hal_he_init` writes.
     /// - The low twelve bits of `RADIO_INIT_CONTROL`, `0x0f0`, which
@@ -111,11 +109,13 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
     ///   by the pulse already and is not written.
     /// - `I2C_TX_RATE_CONTROL` is not written: the vendor's station runs
     ///   with it cleared.
+    /// - The read of the PHY's AGC word that `hal_he_init`'s prefix makes
+    ///   and discards.
+    ///
     /// SOURCE: HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118 (what the pulse
     /// clears); complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_init`,
     /// `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr` and
-    /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants). The pair is
-    /// `foreign-words` (`tools/vendor/run`).
+    /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants).
     pub(crate) fn write_back_wifi_mac_foreign_words(
         &mut self,
         width: crate::radio::phy::frequency::PhyChannelWidth,
@@ -158,9 +158,6 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 ) {
     use oer_ip_espressif_wifi_mac_block::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
     crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, width);
-    // The complete `hal_he_init` prefix reads this word and discards it; the
-    // read is kept because an MMIO read may synchronize hardware state.
-    let _ = agc.read_agc_init_high_control().bits_24_31_opaque();
     channel.modify_channel_tx_offset_control(|w| {
         w.set_minimum_power_low(MINIMUM_TX_POWER_LOW)
             .set_minimum_power_high(MINIMUM_TX_POWER_HIGH);
@@ -171,6 +168,9 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     init.modify_radio_init_control(|w| {
         w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
     });
+    // The complete `hal_he_init` prefix reads this word and discards it; the
+    // read is kept because an MMIO read may synchronize hardware state.
+    let _ = agc.read_agc_init_high_control().bits_24_31_opaque();
 }
 
 #[cfg(test)]

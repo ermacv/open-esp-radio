@@ -433,14 +433,15 @@ impl LinkWrites {
     ) {
         let (bssid, filter) = match rule {
             Receives::Station(StationReceive::OtherBssManagement) => {
-                mac.mac_mut().receive_as_scanning_station();
+                mac.mac_mut()
+                    .receive_as_scanning_station(MacBssid::new(Eui48::BROADCAST.octets()));
                 (None, ReceiveRule::OtherBssManagement.set())
             }
             Receives::Station(StationReceive::Bss { bssid, filter }) => {
                 let (bssid, filter) = (bssid.get(), filter.get());
                 if filter.contains(ReceiveRule::OtherBssManagement) {
                     mac.mac_mut()
-                        .receive_as_scanning_station_of(MacBssid::new(bssid.octets()));
+                        .receive_as_scanning_station(MacBssid::new(bssid.octets()));
                 } else {
                     mac.mac_mut()
                         .receive_as_station(MacBssid::new(bssid.octets()));
