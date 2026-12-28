@@ -397,7 +397,7 @@ impl Image {
 
     /// The analysis of `elf` with its `companions`,
     /// within the [`budget`] of one image analysis.
-    fn new(
+    pub(crate) fn new(
         elf: Vec<u8>,
         companions: &[&[u8]],
         contract: Option<Contract>,

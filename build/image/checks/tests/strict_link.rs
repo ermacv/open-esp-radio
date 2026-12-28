@@ -20,8 +20,8 @@ mod build;
 use build::{Build, OnFailure, held};
 
 use oer_build_image_checks::test_support::{
-    Requested, final_sizes, inspect_data, inspect_inputs, same_level_handler_placement, select,
-    select_data,
+    Requested, UncachedFixture, final_sizes, inspect_data, inspect_inputs,
+    same_level_handler_placement, select, select_data,
 };
 use oer_os_process::Parent;
 
@@ -49,6 +49,27 @@ pub extern \"C\" fn worst_handler() -> u32 {
         COUNTS[0]
     }
 }
+";
+
+/// A function marked to run without the cache, by the section of its mark. It calls a function
+/// whose `match` the compiler makes a table of, and by a pointer another, which is not its reach.
+const UNCACHED_FIXTURE: &str = "#![no_std]
+#[unsafe(no_mangle)]
+#[inline(never)]
+#[unsafe(link_section = \".uncached.text.fixture::walk\")]
+pub extern \"C\" fn walk(at: u32, wake: extern \"C\" fn()) -> u32 { tell(wake); step(at) ^ 1 }
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern \"C\" fn tell(wake: extern \"C\" fn()) { wake(); wake() }
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern \"C\" fn step(at: u32) -> u32 {
+    match at { 0 => 7, 1 => 19, 2 => 4, 3 => 1000, 4 => 77, 5 => 3, 6 => 90, 7 => 41, _ => 0 }
+}
+#[unsafe(no_mangle)]
+pub extern \"C\" fn wakes() {}
+#[unsafe(no_mangle)]
+pub extern \"C\" fn worst_handler() -> u32 { walk(3, wakes) }
 ";
 
 /// The fixture `source` compiled by the pinned rustc from its standard
@@ -142,6 +163,7 @@ fn link(input: &str, strict: &oer_build_chip_render::parts::Strict, output: &Pat
           RUNTIME_PSRAM (rwx) : ORIGIN = 0x50000000, LENGTH = 0x10000 }}\n\
           SECTIONS {{ \
           .isr.text : {{ *(.isr.text) }} > SRAM \
+          .uncached.text : {{ *(.uncached.text.*) }} > SRAM \
           .isr.end : {{ }} > SRAM \
           .critical.rodata : {{ *(.critical.rodata) }} > SRAM \
           .critical.rodata.end : {{ }} > SRAM \
@@ -159,7 +181,7 @@ fn link(input: &str, strict: &oer_build_chip_render::parts::Strict, output: &Pat
     );
     let result = Command::new(oer_build_repository_toolchain::lld(Parent::test_owner()).unwrap())
         .current_dir(build::root())
-        .args(["-T", &script.1])
+        .args(["-T", &script.1, "--emit-relocs"])
         .arg(input)
         .arg("-o")
         .arg(output)
@@ -312,4 +334,107 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
             plan.objects
         );
     }
+}
+
+/// What a marked function reaches goes with it: the function it calls and the table of that
+/// function's `match`, and not what it enters by a pointer. Where it cannot go, the link is refused
+/// with the path.
+#[test]
+fn what_a_marked_function_reaches_is_linked_into_sram() {
+    let build = Build::new("uncached-link", OnFailure::Remove);
+    let directory = build.case("link");
+    let object = compiled(&directory, UNCACHED_FIXTURE);
+    let input = object.to_str().unwrap();
+    let output = directory.join("image.elf");
+    let first = link(
+        input,
+        &oer_build_chip_render::parts::Strict::default(),
+        &output,
+    );
+    let arguments = [OsString::from(input)];
+    let code = inspect_inputs(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let data = inspect_data(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let fixture = UncachedFixture::of(first, "esp32s31").unwrap();
+    assert!(
+        fixture
+            .check()
+            .unwrap_err()
+            .to_string()
+            .contains("walk -> step")
+    );
+    // A page short by one octet, and a function that no input section holds.
+    let needed: u64 = {
+        let whole = fixture.place(&code, &data, 4096).unwrap();
+        whole.functions.iter().map(|f| f.section_bytes).sum()
+    };
+    let short = fixture.place(&code, &data, needed - 1).unwrap_err();
+    assert!(short.to_string().contains("short by 1 bytes"), "{short}");
+    let unheld = fixture.place(&[], &data, 4096).unwrap_err();
+    assert!(
+        unheld.to_string().contains("reached by walk -> step"),
+        "{unheld}"
+    );
+    let unnamed = fixture.place(&code, &[], 4096).unwrap_err();
+    assert!(
+        unnamed.to_string().contains("reached by walk -> step"),
+        "{unnamed}"
+    );
+
+    let placement = fixture.place(&code, &data, 4096).unwrap();
+    let names: Vec<_> = placement.functions.iter().map(|f| &f.name).collect();
+    assert_eq!(names, ["step", "tell"]);
+    assert_eq!(placement.objects.len(), 1, "{:?}", placement.objects);
+    let second = link(input, &placement.strict(), &output);
+    let placed = UncachedFixture::of(second, "esp32s31").unwrap();
+    placed.check().unwrap();
+    let report = placed.report(&placement).unwrap();
+    let [root] = report.as_slice() else {
+        panic!("one root: {report:?}")
+    };
+    assert_eq!(root.function, "walk");
+    let reached: std::collections::BTreeSet<_> =
+        root.code.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(reached, ["step", "tell", "walk"].into());
+    assert_eq!(root.tables.len(), 1);
+    assert_eq!(root.indirect, ["tell"]);
+}
+
+/// Data that the program writes are not moved behind their owner's back: the refusal names them
+/// and the path.
+#[test]
+fn data_that_a_marked_function_writes_is_refused_by_its_name_and_path() {
+    const WRITES: &str = "#![no_std]
+#[unsafe(no_mangle)]
+pub static mut COUNTS: [u32; 4] = [0; 4];
+#[unsafe(no_mangle)]
+#[inline(never)]
+#[unsafe(link_section = \".uncached.text.fixture::walk\")]
+pub extern \"C\" fn walk() { count() }
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern \"C\" fn count() { unsafe { COUNTS[2] = COUNTS[2].wrapping_add(1) } }
+#[unsafe(no_mangle)]
+pub extern \"C\" fn worst_handler() { walk() }
+";
+    let build = Build::new("uncached-writes", OnFailure::Remove);
+    let directory = build.case("link");
+    let object = compiled(&directory, WRITES);
+    let input = object.to_str().unwrap();
+    let first = link(
+        input,
+        &oer_build_chip_render::parts::Strict::default(),
+        &directory.join("image.elf"),
+    );
+    let arguments = [OsString::from(input)];
+    let code = inspect_inputs(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let data = inspect_data(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let refused = UncachedFixture::of(first, "esp32s31")
+        .unwrap()
+        .place(&code, &data, 4096)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("`COUNTS`") && refused.contains("reached by walk -> count"),
+        "{refused}"
+    );
 }

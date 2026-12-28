@@ -50,6 +50,7 @@ pub mod stack;
 pub mod stretches;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod uncached;
 
 /// The set of a file that declares every name the decoder decodes.
 #[cfg(test)]
@@ -593,7 +594,7 @@ fn interrupts_check(
         }
         let placement = crate::interrupts::InterruptPlacement::of(image, stacks, context.profile)?;
         // A report beside the placement; it decides nothing.
-        match crate::hot_reach::part(image, stacks, &placement) {
+        match crate::hot_reach::part(image, stacks, &placement, &context.shared.linked) {
             Ok(reach) => piece.add(Part::HotReach { reach }),
             Err(error) => piece
                 .warnings

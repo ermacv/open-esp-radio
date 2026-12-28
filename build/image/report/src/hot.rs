@@ -43,7 +43,9 @@ pub struct HotReach {
     pub hot_code: Vec<Reached>,
     /// The hot code's data in cached memory.
     pub hot_data: CachedData,
-    /// The functions in SRAM no interrupt root and no hot function reach.
+    /// The functions that must run without the cache by their mark, each with its reach.
+    pub uncached: Vec<UncachedRoot>,
+    /// The functions in SRAM no interrupt root, no marked and no hot function reach.
     pub unreached_sram: Vec<Unreached>,
 }
 
@@ -55,6 +57,56 @@ pub struct Reached {
     pub function: String,
     /// The functions from the root to it.
     pub chain: Vec<String>,
+}
+
+/// A function that must run without the cache, and what it takes into the SRAM.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UncachedRoot {
+    pub function: String,
+    /// Every function it reaches by direct calls, itself included, with its octets, the
+    /// largest first. Two roots that reach one function both have it.
+    pub code: Vec<(String, u32)>,
+    /// The read-only data that the image linker moved for them.
+    pub tables: Vec<UncachedTable>,
+    /// Those among them that make an indirect call, whose reach is not theirs.
+    pub indirect: Vec<String>,
+}
+
+/// An input section of read-only data.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UncachedTable {
+    pub section: String,
+    pub bytes: u64,
+}
+
+impl UncachedRoot {
+    fn render(&self, out: &mut String) {
+        let code = self.code.iter().fold(0_u64, |sum, (_, bytes)| {
+            sum.saturating_add(u64::from(*bytes))
+        });
+        let tables = self
+            .tables
+            .iter()
+            .fold(0_u64, |sum, table| sum.saturating_add(table.bytes));
+        push_line!(
+            out,
+            "  {}: {code} bytes of code in {} functions, {tables} bytes of tables in {} sections",
+            self.function,
+            self.code.len(),
+            self.tables.len()
+        );
+        for (function, bytes) in &self.code {
+            push_line!(out, "    {bytes:>6} {function}");
+        }
+        for table in &self.tables {
+            push_line!(out, "    {:>6} {}", table.bytes, table.section);
+        }
+        for function in &self.indirect {
+            push_line!(out, "    not followed: an indirect call of {function}");
+        }
+    }
 }
 
 /// The addresses in cached memory code reads, by relocation: each reading
@@ -139,7 +191,18 @@ impl HotReach {
         self.hot_data.render(&mut out, "hot");
         push_line!(
             out,
-            "\nfunctions in SRAM that no interrupt root and no hot function reaches: {}",
+            "\nfunctions that must run without the cache by their mark, and what each takes into \
+             the SRAM (one reached by two is counted by both):"
+        );
+        for root in &self.uncached {
+            root.render(&mut out);
+        }
+        if self.uncached.is_empty() {
+            push_line!(out, "  none");
+        }
+        push_line!(
+            out,
+            "\nfunctions in SRAM that no interrupt root, no marked and no hot function reaches: {}",
             self.unreached_sram.len()
         );
         for unreached in &self.unreached_sram {

@@ -3,6 +3,7 @@ use super::*;
 fn requested(name: &str) -> Requested {
     Requested {
         name: name.into(),
+        path: None,
         symbols: vec![name.into()],
         size: Offset::new(4),
     }

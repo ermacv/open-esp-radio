@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of};
 use crate::stack::{Image, StackAudit};
+use crate::uncached::Uncached;
 use oer_build_chip_profile::policy::StackPolicy;
 use oer_os_files::inputs::Inputs;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
@@ -175,6 +176,9 @@ pub(crate) enum Pieces {
 #[derive(Debug)]
 pub(crate) struct Requested {
     pub(crate) name: String,
+    /// The path to it from a root that must run without the cache; none for the
+    /// code of handlers and of the terminal path, whose report has its paths.
+    pub(crate) path: Option<String>,
     pub(crate) symbols: Vec<String>,
     pub(crate) size: Offset,
 }
@@ -252,9 +256,14 @@ impl Placement {
                 .collect();
             let [section] = candidates.as_slice() else {
                 return Err(format!(
-                    "strict function {} has {} defining input sections; expected exactly one",
+                    "strict function {} has {} defining input sections; expected exactly one{}",
                     function.name,
-                    candidates.len()
+                    candidates.len(),
+                    function
+                        .path
+                        .as_ref()
+                        .map(|path| format!(": reached by {path}"))
+                        .unwrap_or_default()
                 )
                 .into());
             };
@@ -364,6 +373,27 @@ impl Placement {
             .map(str::to_owned)
             .collect();
         written == expected
+    }
+
+    /// Add `objects`: one that is moved already is moved once, for both that reach it.
+    pub(crate) fn add_objects(&mut self, objects: Vec<PlacedObject>) {
+        for object in objects {
+            match self
+                .objects
+                .iter_mut()
+                .find(|known| known.file == object.file && known.section == object.section)
+            {
+                None => self.objects.push(object),
+                Some(known) => {
+                    let both: BTreeSet<_> = known
+                        .reached_by
+                        .drain(..)
+                        .chain(object.reached_by)
+                        .collect();
+                    known.reached_by = both.into_iter().collect();
+                }
+            }
+        }
     }
 
     /// The bytes of the input sections moved: each file and section
@@ -501,28 +531,15 @@ pub(super) fn analyze(
     };
     let stacks = interrupt_stacks_of(&image)?;
     let placement = InterruptPlacement::of(&image, &stacks, &profile)?;
-    let requested = stacks
-        .code_placement
-        .strict_cached()
-        .map(|(address, size)| {
-            let function = image
-                .functions
-                .iter()
-                .find(|function| function.address == address)
-                .ok_or_else(|| {
-                    format!("strict cached function at {address:#x} has no image symbol")
-                })?;
-            Ok(Requested {
-                name: image
-                    .names
-                    .label(address)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{address:#x}")),
-                symbols: function.names.clone(),
-                size,
-            })
-        })
+    let memory = &stacks.contract.memory;
+    let uncached = Uncached::of(&image)?;
+    let strict: BTreeMap<_, _> = stacks.code_placement.strict_cached().collect();
+    let marked = uncached.cached_code(&image, memory);
+    let mut requested = strict
+        .iter()
+        .map(|(&address, &size)| request(&image, address, size, None))
         .collect::<Result<Vec<_>>>()?;
+    requested.extend(uncached_code(&image, &uncached, &marked, &strict)?);
     // The task stacks' audit holds the frame coverage both kinds of stack
     // read: a bound that reaches a function of unknown frame is not proven.
     let reviews = crate::stack::CoveragePolicy::of_image(&profile.facts.id, &spec.stack_reviews)?;
@@ -539,12 +556,15 @@ pub(super) fn analyze(
     let selection = data_selection(&image, &stacks, sections.data)?;
     placement.objects = selection.objects;
     placement.unplaced = selection.unplaced;
+    let tables = uncached_tables(&image, &uncached, memory, sections.data)?;
+    placement.add_objects(tables);
     let moved = placement.moved_bytes()?;
     if moved > free {
         return Err(format!(
             "strict code and the data it reaches need {moved} bytes of input sections; \
-             only {free} bytes of SRAM are free (short by {} bytes)",
-            moved - free
+             only {free} bytes of SRAM are free (short by {} bytes){}",
+            moved - free,
+            wants(&image, &uncached, &marked)
         )
         .into());
     }
@@ -604,6 +624,174 @@ fn data_selection(
     data::select(&reached, &symbols, data)
 }
 
+/// Refuse an image whose second link leaves in cached memory something that a marked root
+/// reaches.
+pub(crate) fn left_cached(image: &Image, memory: &oer_build_chip_facts::Memory) -> Result<()> {
+    let uncached = Uncached::of(image)?;
+    if let Some(&(function, _)) = uncached.cached_code(image, memory).first() {
+        return Err(format!(
+            "the second link leaves code that must run without the cache in cached memory: {}",
+            uncached.named_path(image, function)
+        )
+        .into());
+    }
+    if let Some((address, functions)) = uncached.cached_data(image, memory)?.first_key_value() {
+        return Err(format!(
+            "the second link leaves data in cached memory at {address:#x} that code names which \
+             must run without the cache: reached by {}",
+            functions
+                .first()
+                .map(|&function| uncached.named_path(image, function))
+                .unwrap_or_default()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// The function at `address` of `image` to move into the SRAM.
+fn request(
+    image: &Image,
+    address: Address<Space>,
+    size: Offset,
+    path: Option<String>,
+) -> Result<Requested> {
+    let function = image
+        .functions
+        .iter()
+        .find(|function| function.address == address)
+        .ok_or_else(|| {
+            format!(
+                "strict cached function at {address:#x} has no image symbol{}",
+                path.as_ref()
+                    .map(|path| format!(": reached by {path}"))
+                    .unwrap_or_default()
+            )
+        })?;
+    Ok(Requested {
+        name: image
+            .names
+            .label(address)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{address:#x}")),
+        path,
+        symbols: function.names.clone(),
+        size,
+    })
+}
+
+/// The functions in cached memory that a marked root reaches, but for those `strict` has.
+pub(crate) fn uncached_code(
+    image: &Image,
+    uncached: &Uncached,
+    marked: &[(Address<Space>, Offset)],
+    strict: &BTreeMap<Address<Space>, Offset>,
+) -> Result<Vec<Requested>> {
+    marked
+        .iter()
+        .filter(|(address, _)| !strict.contains_key(address))
+        .map(|&(address, size)| {
+            request(
+                image,
+                address,
+                size,
+                Some(uncached.named_path(image, address)),
+            )
+        })
+        .collect()
+}
+
+/// What each marked root asks of the SRAM, for a refusal: the octets of its code in cached
+/// memory, the most first, each with the path to the largest of them.
+fn wants(image: &Image, uncached: &Uncached, marked: &[(Address<Space>, Offset)]) -> String {
+    let mut roots: Vec<_> = uncached
+        .roots()
+        .iter()
+        .filter_map(|root| {
+            let own: Vec<_> = marked
+                .iter()
+                .filter(|(function, _)| root.reached.contains(function))
+                .collect();
+            let bytes = own.iter().fold(0_u64, |sum, (_, size)| {
+                sum.saturating_add(size.get().into())
+            });
+            let (largest, _) = own.iter().max_by_key(|(_, size)| *size)?;
+            Some((bytes, root.root, *largest))
+        })
+        .collect();
+    roots.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    roots
+        .into_iter()
+        .map(|(bytes, root, largest)| {
+            format!(
+                "\n  {} must run without the cache and reaches {bytes} bytes of code there, \
+                 the largest by {}",
+                image.function_at(root),
+                uncached.named_path(image, largest)
+            )
+        })
+        .collect()
+}
+
+/// The read-only data in cached memory that the code of the marked roots names, by the input
+/// sections of `data` that hold it.
+///
+/// # Errors
+///
+/// An address that no input section holds, or data that the program writes: each
+/// with the path to the function that names it.
+pub(crate) fn uncached_tables(
+    image: &Image,
+    uncached: &Uncached,
+    memory: &oer_build_chip_facts::Memory,
+    data: &[InputSection],
+) -> Result<Vec<PlacedObject>> {
+    let named = uncached.cached_data(image, memory)?;
+    let reached: Vec<_> = named
+        .iter()
+        .map(|(&address, functions)| data::Reached {
+            address,
+            functions: functions
+                .iter()
+                .map(|&function| image.function_at(function))
+                .collect(),
+        })
+        .collect();
+    let symbols = data::linked_symbols(&image.elf)?;
+    let selection = data::select(&reached, &symbols, data)?;
+    let by = |names: &[String]| {
+        named
+            .values()
+            .flatten()
+            .find(|&&function| names.contains(&image.function_at(function)))
+            .map(|&function| uncached.named_path(image, function))
+            .unwrap_or_default()
+    };
+    if let Some(unplaced) = selection.unplaced.first() {
+        return Err(format!(
+            "code that must run without the cache names {:#x} in cached memory, which no input \
+             section holds: reached by {}",
+            unplaced.address,
+            by(&unplaced.reached_by)
+        )
+        .into());
+    }
+    if let Some(written) = selection
+        .objects
+        .iter()
+        .find(|object| object.fill != Fill::ReadOnly)
+    {
+        return Err(format!(
+            "code that must run without the cache names `{}` in cached memory, which the program \
+             writes: its owner places it in the SRAM: reached by {}",
+            written.symbols.join(", "),
+            by(&written.reached_by)
+        )
+        .into());
+    }
+    Ok(selection.objects)
+}
+
 /// The second link is final: verify its bounds and linked allocations
 /// before fingerprinting, and that it is the fixed point of the placement:
 /// no strict function lies in cached memory, and its strict code reaches
@@ -645,6 +833,7 @@ pub(super) fn verify(
         .into());
     }
     placement.unplaced = second.unplaced;
+    left_cached(&image, &stacks.contract.memory)?;
     super::isr_stacks::verify(&stacks, &placement.isr_stacks)?;
     if !placement.stacks.is_empty() {
         let reviews =

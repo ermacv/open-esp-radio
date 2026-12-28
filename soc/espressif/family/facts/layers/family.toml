@@ -565,6 +565,18 @@ inputs = [
     [".rwtext", ".rwtext.*"],
 ]
 
+# Code that must run without the cache though no handler reaches it: a function
+# marked so has an input section of its own, `.uncached.text.*`. By this section the
+# image linker finds it, and places what it reaches as the strict code's
+# (build/image/checks/src/uncached.rs).
+[[link.outputs]]
+image = "runtime"
+name = ".uncached.text"
+span = "isr"
+region = "sram"
+requires = "strict-code"
+inputs = [[".uncached.text.*"]]
+
 [[link.outputs]]
 image = "runtime"
 name = ".isr.end"
