@@ -275,7 +275,7 @@ pub struct MissedVertex {
     pub row: u8,
     pub component: u8,
     pub fits: u8,
-    pub code: u16,
+    pub code: crate::tx::dc_offset::TransmitDcCode,
 }
 
 /// The searches of the record: every one found its vertex, or the last
@@ -491,7 +491,7 @@ mod tests {
             row: 1,
             component: 0,
             fits: 1,
-            code: 256,
+            code: crate::TransmitDcCode::of(256),
         };
         record.missed_vertex(first);
         assert_eq!((record.waits(), record.count()), (Waits::Clean, 0));
@@ -500,7 +500,7 @@ mod tests {
             row: 2,
             component: 1,
             fits: 6,
-            code: 316,
+            code: crate::TransmitDcCode::of(316),
         };
         record.missed_vertex(second);
         assert_eq!(record.count(), 1);

@@ -194,7 +194,7 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
                 crate::rx::dc_offset::rx_dco::<K>(
                     counter,
                     cleared.registers(),
-                    crate::rx::dc_offset::XTAL_DUTY_CONFIGURATION,
+                    crate::rx::dc_offset::SearchedReceiveDcPair::UNSET,
                     record,
                     site,
                 )

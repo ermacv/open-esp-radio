@@ -80,7 +80,7 @@ where
         initial_attenuation: tx.power().final_attenuation,
         reference_codes: tx.power().reference_codes,
     };
-    let config = tx.iq().coefficient[0];
+    let config = tx.iq().correction;
 
     // SOURCE: libphy `phy_bt_tx_gain_init`'s
     // `phy_set_channel_rfpll_freq_new(0x985, …, 0)`: a frequency of the
@@ -238,7 +238,10 @@ where
     /// # Errors
     ///
     /// The force test that ran out.
-    pub fn force_paths(&mut self, dco: [u16; 4]) -> Result<(), PhyFault> {
+    pub fn force_paths(
+        &mut self,
+        dco: crate::tx::dc_offset::TransmitDcPoints,
+    ) -> Result<(), PhyFault> {
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxB, PbusPath::First),
             u16::from(BLUETOOTH_POWER_PATH) + 0x1c0,
@@ -256,16 +259,8 @@ where
             PbusPoint::new(Selector::RftxA, PbusPath::Second),
             u16::from(BLUETOOTH_TX_PATH) << 3,
         ))?;
-        for (point, code) in [
-            PbusPoint::new(Selector::DcoA, PbusPath::First),
-            PbusPoint::new(Selector::DcoB, PbusPath::First),
-            PbusPoint::new(Selector::DcoA, PbusPath::Second),
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-        ]
-        .into_iter()
-        .zip(dco)
-        {
-            self.force(ForceTest::new(point, code))?;
+        for command in dco.forces() {
+            self.force(command)?;
         }
         Ok(())
     }
@@ -314,7 +309,7 @@ pub(super) fn bluetooth_tx_power<K, R>(
     record: &mut PhyRecord,
     parameters: PhyTxPowerParameters,
     registration: u8,
-    dco: [u16; 4],
+    dco: crate::tx::dc_offset::TransmitDcPoints,
 ) -> Result<PhyBluetoothTxPowerOutcome, PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

@@ -54,10 +54,35 @@ pub struct PhyDcIqAccumulatorSnapshot {
     pub power: i32,
 }
 
+/// A measured DC offset, or how much of one is let be: the estimator's unit, the mean of its
+/// samples.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct DcOffset(i32);
+
+impl DcOffset {
+    pub const fn new(offset: i32) -> Self {
+        Self(offset)
+    }
+
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+
+    /// The offset without its sign, the ROM's `phy_abs_temp`.
+    pub(crate) const fn size(self) -> Self {
+        Self(self.0.wrapping_abs())
+    }
+
+    /// The offset from `reference`.
+    pub(crate) const fn from(self, reference: Self) -> Self {
+        Self(self.0.wrapping_sub(reference.0))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcIqEstimate {
-    pub i: i32,
-    pub q: i32,
+    pub i: DcOffset,
+    pub q: DcOffset,
     pub power: WholeDb,
 }
 
@@ -384,7 +409,11 @@ pub fn calculate_dc_iq_estimate(
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };
     let power = phy_linear_to_db(linear, 0).whole();
-    PhyDcIqEstimate { i, q, power }
+    PhyDcIqEstimate {
+        i: DcOffset(i),
+        q: DcOffset(q),
+        power,
+    }
 }
 
 #[cfg(test)]

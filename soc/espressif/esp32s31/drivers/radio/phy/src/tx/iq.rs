@@ -14,7 +14,9 @@
 
 use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
+    calibration::iq::IqCorrection,
     tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation},
+    tx::power_detector::ReferenceCodes,
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::temperature_sensor::{Range, Temperature},
@@ -29,24 +31,6 @@ pub(crate) use procedure::{Dcodes, read_dcodes};
 pub(crate) use procedure::{TX_CAP_BYTE, tx_iq_init, tx_iq_loopback, write_external_dcodes};
 #[cfg(test)]
 pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
-
-const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
-    match kind {
-        PhyTxIqCoefficientKind::Gain => {
-            crate::calibration::math::saturate_i8(value as i32, 31, -31)
-        }
-        PhyTxIqCoefficientKind::Phase => {
-            crate::calibration::math::saturate_i8(value as i32, 63, -63)
-        }
-    }
-}
-
-/// The TX-IQ word: the gain's six bits over the phase's seven, each the
-/// low bits of its signed byte.
-/// SOURCE: libphy `phy_rfcal_txiq`.
-pub(crate) const fn txiq_word(gain: i8, phase: i8) -> u16 {
-    ((gain.cast_unsigned() as u16 & 0x3f) << 7) | (phase.cast_unsigned() as u16 & 0x7f)
-}
 
 /// The linear power of a polarity's tone over the reference's, shifted left by ten: the sum of
 /// `phy_txtone_linear_pwr`'s passes, the vendor's halfword.
@@ -68,7 +52,7 @@ pub struct PhyTxIqMisPowerRequest {
     pub polarity: TxIqMismatchPolarity,
     pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,22 +61,15 @@ pub struct PhyTxIqMisPowerOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxIqCoefficientKind {
-    Gain,
-    Phase,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverRequest {
     pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverOutcome {
-    pub gain: i8,
-    pub phase: i8,
+    pub correction: IqCorrection,
     pub iterations: u8,
 }
 
@@ -108,14 +85,12 @@ pub struct PhyTxIqCalibrationRequest {
     pub environment: PhyTxCalibrationParameters,
     pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCalibrationOutcome {
-    pub coefficient: u16,
-    pub gain: i8,
-    pub phase: i8,
+    pub correction: IqCorrection,
     pub attenuation: ToneAttenuation,
 }
 
@@ -140,14 +115,17 @@ pub struct PhyTxIqInitParameters {
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
     pub initial_attenuation: ToneAttenuation,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 /// The TX IQ's place, twelve bytes: written whole by
 /// [`procedure::tx_iq_init`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitOutcome {
-    pub coefficient: [u16; 2],
+    /// The Initial phase's: the gain tables' (`phy_param+208`).
+    pub correction: IqCorrection,
+    /// The Loopback phase's: the receive calibration's (`LB_TXIQ`, `phy_param+230`).
+    pub loopback: IqCorrection,
     pub external_dcode: [u8; 2],
     pub temperature: crate::PhyTemperatureOutcome,
 }
@@ -155,7 +133,8 @@ pub struct PhyTxIqInitOutcome {
 impl PhyTxIqInitOutcome {
     /// The place before its calibration: zero, the temperature unread.
     pub const UNMEASURED: Self = Self {
-        coefficient: [0; 2],
+        correction: IqCorrection::NONE,
+        loopback: IqCorrection::NONE,
         external_dcode: [0; 2],
         temperature: crate::PhyTemperatureOutcome {
             temperature: Temperature::from_celsius(0),
@@ -176,52 +155,5 @@ impl<'a> TxIqWritten<'a> {
     /// Made by the TX IQ alone, once it wrote `place`.
     const fn written(place: &'a PhyTxIqInitOutcome) -> Self {
         Self { _place: place }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{PhyTxIqCoefficientKind, txiq_coefficient, txiq_word};
-
-    /// Every coefficient pair the cover keeps reads back from its word as
-    /// ROM `phy_get_iq_value` decodes it: neither field spills into the
-    /// other.
-    #[test]
-    fn the_word_holds_each_coefficient_in_its_own_field() {
-        for gain in -31..=31 {
-            for phase in -63..=63 {
-                assert_eq!(
-                    crate::rx::iq::decode_txiq_coefficient(txiq_word(gain, phase)),
-                    [gain, phase],
-                    "{gain} {phase}"
-                );
-            }
-        }
-    }
-
-    /// The TX-IQ coefficients are held to ±31 (the gain) and ±63 (the
-    /// phase), each bound kept and the next value past it brought back.
-    /// SOURCE: libphy `phy_txiq_cover`.
-    #[test]
-    fn the_coefficients_stop_at_their_limits() {
-        for (value, gain, phase) in [
-            (31, 31, 31),
-            (32, 31, 32),
-            (-31, -31, -31),
-            (-32, -31, -32),
-            (63, 31, 63),
-            (64, 31, 63),
-            (-63, -31, -63),
-            (-64, -31, -63),
-        ] {
-            assert_eq!(
-                (
-                    txiq_coefficient(value, PhyTxIqCoefficientKind::Gain),
-                    txiq_coefficient(value, PhyTxIqCoefficientKind::Phase)
-                ),
-                (gain, phase),
-                "{value}"
-            );
-        }
     }
 }

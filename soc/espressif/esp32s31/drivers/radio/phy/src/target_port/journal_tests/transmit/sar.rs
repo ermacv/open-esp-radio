@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use crate::tx::sar::{ReadyPoll, ToneArm, Unwatched, convert, tone_sar};
+use crate::tx::sar::{ReadyPoll, SarCode, ToneArm, Unwatched, convert, tone_sar};
 
 /// The conversion by `poll` with `arm` over a SAR ready as `ready` says,
 /// against the vendor's: its result and its record.
@@ -12,7 +12,7 @@ fn converted(
     poll: ReadyPoll,
     arm: ToneArm,
     site: WaitSite,
-) -> (Result<u16, PhyFault>, PhyRecord) {
+) -> (Result<SarCode, PhyFault>, PhyRecord) {
     same(
         || devices(ready, IDLE),
         |counter, hardware, record| {
@@ -26,7 +26,7 @@ fn converted(
 
 /// A conversion never ready: its fault, the record's one exhaustion at
 /// `site`.
-fn never_ready(site: WaitSite) -> (Result<u16, PhyFault>, PhyRecord) {
+fn never_ready(site: WaitSite) -> (Result<SarCode, PhyFault>, PhyRecord) {
     let mut record = PhyRecord::CLEAN;
     record.exhausted(site, Transaction::SarReady);
     (Err(PhyFault), record)
@@ -48,7 +48,7 @@ fn a_tone_conversion_arms_triggers_polls_forty_reads_and_reads_its_result() {
         for arm in [ToneArm::Kept, ToneArm::Cleared] {
             let ran = converted(ready, ReadyPoll::Tone, arm, WaitSite::TxCap);
             let expected = if in_time {
-                (Ok(0x0f0), PhyRecord::CLEAN)
+                (Ok(SarCode::new(0x0f0)), PhyRecord::CLEAN)
             } else {
                 never_ready(WaitSite::TxCap)
             };
@@ -82,7 +82,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
             WaitSite::TxCap,
         )
     });
-    assert_eq!(result, Ok(0x0f0));
+    assert_eq!(result, Ok(SarCode::new(0x0f0)));
     assert_eq!(
         seen.0,
         std::vec![crate::tx::sar::Readiness {
@@ -102,7 +102,7 @@ fn a_reference_conversion_polls_by_one_observation_settle() {
         for arm in [ToneArm::Kept, ToneArm::Cleared] {
             assert_eq!(
                 converted(ready, ReadyPoll::Reference, arm, WaitSite::TxPowerDetector),
-                (Ok(0x0f0), PhyRecord::CLEAN),
+                (Ok(SarCode::new(0x0f0)), PhyRecord::CLEAN),
                 "{ready:?} {arm:?}"
             );
         }
@@ -157,7 +157,7 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
     for (count, expected) in [(1, 0x101), (2, 0x101), (3, 0x102), (4, 0x103)] {
         assert_eq!(
             average(Conversion::After(0), count),
-            (Ok(expected), PhyRecord::CLEAN),
+            (Ok(SarCode::new(expected)), PhyRecord::CLEAN),
             "{count}"
         );
     }

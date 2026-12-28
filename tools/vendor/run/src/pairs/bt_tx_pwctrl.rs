@@ -8,7 +8,7 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::JournalLog;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
+    BluetoothTxPowerLevel, PhyTxCalibrationParameters, TransmitDcPoints, record::PhyRecord, within,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -111,10 +111,12 @@ fn run_ours<'c>(
                 counter,
                 hardware,
                 &mut record,
-                PhyTxCalibrationParameters { dco: [0; 4] },
+                PhyTxCalibrationParameters {
+                    dco: TransmitDcPoints::UNMEASURED,
+                },
                 REGISTRATION,
             ),
-            |level| level.force_paths([0; 4]),
+            |level| level.force_paths(TransmitDcPoints::UNMEASURED),
         )
         .map_err(|fault| format!("{fault:?}, the record's last wait {:?}", record.last()))
     })

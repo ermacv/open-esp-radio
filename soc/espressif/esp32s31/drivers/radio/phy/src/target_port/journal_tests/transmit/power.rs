@@ -14,7 +14,11 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
 fn sample_of_level(level: i16, codes: [i16; 2]) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            let db = crate::tx::calibration::phy_tx_power_db(sample, codes).get();
+            let db = crate::tx::calibration::phy_tx_power_db(
+                crate::tx::sar::SarCode::new(sample),
+                crate::ReferenceCodes::halfwords(codes),
+            )
+            .get();
             (db.wrapping_mul(2).wrapping_add(4) >> 3).max(0) == level
         })
         .expect("a sample of that level")
@@ -36,7 +40,7 @@ mod power_control_point {
             initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
                 base + serial,
             ),
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -242,7 +246,7 @@ mod tx_power {
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
             initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
-            reference_codes: REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
         }
     }
 
@@ -442,7 +446,7 @@ mod tx_power {
         assert_eq!(
             result,
             Ok(PhyTxPowerOutcome {
-                reference_codes: REFERENCE_CODES,
+                reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                 power_curve: crate::GainCurve::of([12, 14, 14]),
                 point_corrections: crate::CurveCorrections::of([-12, -12, -10]),
                 power_adjustment: crate::GainAdjustment::new(32),
@@ -464,7 +468,7 @@ mod tx_power {
         assert_eq!(
             result,
             Ok(PhyTxPowerOutcome {
-                reference_codes: REFERENCE_CODES,
+                reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                 power_curve: crate::GainCurve::of([10, 12, 12]),
                 point_corrections: crate::CurveCorrections::of([32, 32, 34]),
                 power_adjustment: crate::GainAdjustment::new(78),

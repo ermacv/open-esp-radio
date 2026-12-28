@@ -12,10 +12,10 @@
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::tx::dc_offset::{TransmitDcCode, TransmitDcPoints};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
-const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
 type Row = Index<{ TX_BB_GAIN.len() }>;
@@ -24,24 +24,13 @@ type Row = Index<{ TX_BB_GAIN.len() }>;
 pub struct PhyTxDcPwdetSearchRequest {
     /// The power detector's row the search runs for.
     pub row: Row,
-    pub initial: [u16; 4],
+    pub initial: TransmitDcPoints,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchOutcome {
-    pub dco: [u16; 4],
+    pub dco: TransmitDcPoints,
     pub measurements: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxDcPwdetParameters {
-    pub dco: [[u16; 4]; 3],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxDcPwdetOutcome {
-    pub dco: [[u16; 4]; 3],
-    pub total_measurements: u16,
 }
 
 /// Which use of `phy_txdc_cal_pwdet_init` runs.
@@ -108,32 +97,11 @@ const fn tx_on(index: u8) -> ForceTest {
     }
 }
 
-const fn default_dco(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(
-            PbusPoint::new(Selector::DcoA, PbusPath::First),
-            DEFAULT_DCO[0],
-        ),
-        1 => ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::First),
-            DEFAULT_DCO[1],
-        ),
-        2 => ForceTest::new(
-            PbusPoint::new(Selector::DcoA, PbusPath::Second),
-            DEFAULT_DCO[2],
-        ),
-        _ => ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            DEFAULT_DCO[3],
-        ),
-    }
-}
-
 /// The 10 µs before each measurement of the search.
 const SEARCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
 
-/// The two places of a DCO word the search moves: its last two entries.
+/// The two points that the search moves: those of the second path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Component {
     First,
@@ -141,11 +109,10 @@ enum Component {
 }
 
 impl Component {
-    const fn of(self, word: [u16; 4]) -> u16 {
-        let [_, _, first, second] = word;
+    const fn of(self, points: TransmitDcPoints) -> TransmitDcCode {
         match self {
-            Self::First => first,
-            Self::Second => second,
+            Self::First => points.a_second,
+            Self::Second => points.b_second,
         }
     }
 
@@ -157,32 +124,25 @@ impl Component {
         }
     }
 
-    fn set(self, word: &mut [u16; 4], value: u16) {
-        let [_, _, first, second] = word;
+    const fn set(self, points: &mut TransmitDcPoints, code: TransmitDcCode) {
         *(match self {
-            Self::First => first,
-            Self::Second => second,
-        }) = value;
+            Self::First => &mut points.a_second,
+            Self::Second => &mut points.b_second,
+        }) = code;
     }
 }
 
-/// The four DCO force tests of `word`, in the archive's order.
+/// The four DCO force tests of `points`, in the archive's order.
 fn force_dco<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    word: [u16; 4],
+    points: TransmitDcPoints,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    let [a_first, b_first, a_second, b_second] = word;
-    for command in [
-        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), a_first),
-        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), b_first),
-        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), a_second),
-        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), b_second),
-    ] {
+    for command in points.forces() {
         crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
     Ok(())
@@ -248,12 +208,12 @@ pub fn tx_dc_pwdet_search<
                 record,
                 site,
             )?;
-            sum = sum.wrapping_add(u32::from(value));
+            sum = sum.wrapping_add(u32::from(value.get()));
         }
         // The mean of two 16-bit samples fits 16 bits.
-        Ok::<u16, crate::fault::PhyFault>(
+        Ok::<_, crate::fault::PhyFault>(crate::tx::sar::SarCode::new(
             oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(sum / 2).get(),
-        )
+        ))
     };
     let mut working = request.initial;
     let mut measurements = 0_u8;
@@ -313,7 +273,11 @@ impl<
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
-        for command in (0..4).map(default_dco).chain((0..5).map(tx_off)) {
+        for command in TransmitDcPoints::MIDDLE
+            .forces()
+            .into_iter()
+            .chain((0..5).map(tx_off))
+        {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,

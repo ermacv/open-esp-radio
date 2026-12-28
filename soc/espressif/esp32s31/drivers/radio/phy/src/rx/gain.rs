@@ -17,7 +17,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     rx::{
-        dc_offset::{ControlCleared, PhyRxDcMinimumRequest, rx_dc_minimum},
+        dc_offset::{ControlCleared, PhyRxDcMinimumRequest, ReceiveDcPair, rx_dc_minimum},
         gain_calibration::{
             Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
@@ -116,9 +116,6 @@ pub(crate) const SEARCH_SETTLE: SettleLimit = SettleLimit::constant::<10>();
 const BASEBAND_LEVELS: [(DcLevel, Option<u16>); 2] =
     [(DcLevel::Low, Some(0)), (DcLevel::High, Some(0x20))];
 const RADIO_LEVELS: [(DcLevel, Option<u16>); 1] = [(DcLevel::Low, None)];
-
-/// The DCO's code of the radio and baseband stages before a search.
-const DCO_UNSET: u16 = 0x100;
 
 /// The RX gain's calibration and publication, whole: pinned libphy
 /// `phy_set_rx_gain_table` with its DC calibration
@@ -305,8 +302,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         registers: &mut R,
         record: &mut PhyRecord,
         gains: &[ReceiveGainWord; N],
-        index_dc: &mut [[u16; 2]; N],
-        fine_dc: &mut [[u16; 2]; FINE_CODES],
+        index_dc: &mut [ReceiveDcPair; N],
+        fine_dc: &mut [ReceiveDcPair; FINE_CODES],
     ) -> Result<(), PhyFault> {
         use crate::analog::pbus::force;
         let bank = B::BANK;
@@ -316,19 +313,20 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             let baseband = if bank == PhyRxGainDcBank::Wifi && !first {
                 FinePosition::FIRST.read(fine_dc)
             } else {
-                [DCO_UNSET; 2]
+                ReceiveDcPair::MIDDLE
             };
+            let unset = ReceiveDcPair::MIDDLE.i.get();
             let encoded = gain.read(gains).encoded(0, 0);
             let mut commands = [
-                ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), DCO_UNSET),
-                ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), DCO_UNSET),
+                ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), unset),
+                ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), unset),
                 ForceTest::new(
                     PbusPoint::new(Selector::DcoA, PbusPath::Second),
-                    baseband[0],
+                    baseband.i.get(),
                 ),
                 ForceTest::new(
                     PbusPoint::new(Selector::DcoB, PbusPath::Second),
-                    baseband[1],
+                    baseband.q.get(),
                 ),
             ]
             .into_iter()
@@ -342,7 +340,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 stage: PhyRxDcCalibrationStage::Baseband,
                 control: SEARCH_CONTROL,
                 initial: if first {
-                    [DCO_UNSET; 2]
+                    ReceiveDcPair::MIDDLE
                 } else {
                     Index::<N>::FIRST.read(index_dc)
                 },
@@ -350,7 +348,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<R>(registers, record, request)?;
-            *gain.slot(index_dc) = outcome.configuration;
+            *gain.slot(index_dc) = outcome.dc;
             B::recorded(&mut self.quality, gain, outcome.converged);
             if bank == PhyRxGainDcBank::Wifi && first {
                 self.fine::<R>(registers, record, fine_dc)?;
@@ -366,9 +364,9 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
-        fine_dc: &mut [[u16; 2]; FINE_CODES],
+        fine_dc: &mut [ReceiveDcPair; FINE_CODES],
     ) -> Result<(), PhyFault> {
-        let mut current = [DCO_UNSET; 2];
+        let mut current = ReceiveDcPair::MIDDLE;
         let mut position = Some(FinePosition::FIRST);
         while let Some(fine) = position {
             crate::analog::pbus::force(
@@ -388,8 +386,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             };
             let outcome = self.search::<R>(registers, record, request)?;
             self.quality.record_wifi_fine(fine, outcome.converged);
-            current = outcome.configuration;
-            *fine.slot(fine_dc) = outcome.configuration;
+            current = outcome.dc;
+            *fine.slot(fine_dc) = outcome.dc;
             position = fine.next();
         }
         Ok(())
@@ -429,8 +427,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 };
                 let outcome = loop {
                     for (selector, code) in [
-                        (Selector::DcoA, policy.current[0]),
-                        (Selector::DcoB, policy.current[1]),
+                        (Selector::DcoA, policy.current.i.get()),
+                        (Selector::DcoB, policy.current.q.get()),
                     ] {
                         force(
                             counter,
@@ -482,7 +480,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                     }
                 };
                 // The found codes are what the take-down forces.
-                forced.leave(outcome.configuration);
+                forced.leave(outcome.dc);
                 Ok(outcome)
             })
         })
@@ -709,7 +707,7 @@ pub(crate) struct ForcedCodes<'a, K: SettleCounter + WaitTally + ?Sized, R: Shar
     record: &'a mut PhyRecord,
     path: PbusPath,
     /// The codes the take-down forces.
-    leave: [u16; 2],
+    leave: ReceiveDcPair,
 }
 
 impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes<'a, K, R> {
@@ -720,7 +718,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
         registers: &'a mut R,
         record: &'a mut PhyRecord,
         path: PbusPath,
-        initial: [u16; 2],
+        initial: ReceiveDcPair,
     ) -> Self {
         Self {
             counter,
@@ -737,7 +735,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
 
     /// The codes the take-down forces from now on: the ones the search
     /// found.
-    pub(crate) fn leave(&mut self, codes: [u16; 2]) {
+    pub(crate) fn leave(&mut self, codes: ReceiveDcPair) {
         self.leave = codes;
     }
 }
@@ -753,8 +751,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
         for (selector, code) in [
-            (Selector::DcoA, self.leave[0]),
-            (Selector::DcoB, self.leave[1]),
+            (Selector::DcoA, self.leave.i.get()),
+            (Selector::DcoB, self.leave.q.get()),
         ] {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,

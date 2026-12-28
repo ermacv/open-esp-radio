@@ -19,8 +19,6 @@ pub const PHY_TX_DC_GAIN_COUNT: u8 = 5;
 pub const PHY_TX_DC_ITERATION_COUNT: u8 = 12;
 const ENTER_PBUS_COUNT: u8 = 11;
 const EXIT_PBUS_COUNT: u8 = 7;
-const INITIAL_DCO: u16 = 0x100;
-pub(crate) const MAX_DCO: u16 = 0x1ff;
 const TONE_SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::TxDc;
 const TONE_ATTENUATION: crate::tx::calibration::ToneAttenuation =
     crate::tx::calibration::ToneAttenuation::MOST;
@@ -28,12 +26,119 @@ const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 
 type GainPosition = oer_portable_values_bounded::Index<{ PHY_TX_DC_GAIN_COUNT as usize }>;
 
-/// The TX DC offset's place: one four-halfword row a gain. Written whole
+/// A code of a transmit DC point, nine bits wide.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct TransmitDcCode(oer_portable_values_bounded::bits::U16<9>);
+
+impl TransmitDcCode {
+    const ZERO: Self = Self(oer_portable_values_bounded::bits::U16::constant::<0>());
+    /// The middle of the field, where a search begins.
+    const MIDDLE: Self = Self(oer_portable_values_bounded::bits::U16::constant::<0x100>());
+
+    /// `code`, or the greatest where it lies above the field.
+    pub(crate) const fn clamped(code: u16) -> Self {
+        match oer_portable_values_bounded::bits::U16::new(code) {
+            Ok(code) => Self(code),
+            Err(_) => Self(oer_portable_values_bounded::bits::U16::constant::<0x1ff>()),
+        }
+    }
+
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+
+    /// The code `code`, which a test writes within the field.
+    #[cfg(test)]
+    pub(crate) const fn of(code: u16) -> Self {
+        match oer_portable_values_bounded::bits::U16::new(code) {
+            Ok(code) => Self(code),
+            Err(_) => panic!("a test writes nine bits"),
+        }
+    }
+
+    /// The code `step` away, held to the field.
+    pub(crate) const fn moved(self, step: u16, direction: DcoMove) -> Self {
+        Self::clamped(match direction {
+            DcoMove::Down => self.get().saturating_sub(step),
+            DcoMove::Up => self.get().saturating_add(step),
+        })
+    }
+}
+
+/// The codes of the four transmit DC points: the PBUS's two DCO selectors, each on its two paths.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransmitDcPoints {
+    pub(crate) a_first: TransmitDcCode,
+    pub(crate) b_first: TransmitDcCode,
+    pub(crate) a_second: TransmitDcCode,
+    pub(crate) b_second: TransmitDcCode,
+}
+
+impl TransmitDcPoints {
+    /// Before a calibration: every code zero, as the vendor's initial data.
+    pub const UNMEASURED: Self = Self::all(TransmitDcCode::ZERO);
+    /// Every point in the middle of its field.
+    pub const MIDDLE: Self = Self::all(TransmitDcCode::MIDDLE);
+
+    const fn all(code: TransmitDcCode) -> Self {
+        Self {
+            a_first: code,
+            b_first: code,
+            a_second: code,
+            b_second: code,
+        }
+    }
+
+    /// The points of `codes`, in the order of [`Self::codes`].
+    #[cfg(test)]
+    pub(crate) const fn of([a_first, b_first, a_second, b_second]: [u16; 4]) -> Self {
+        Self {
+            a_first: TransmitDcCode::of(a_first),
+            b_first: TransmitDcCode::of(b_first),
+            a_second: TransmitDcCode::of(a_second),
+            b_second: TransmitDcCode::of(b_second),
+        }
+    }
+
+    /// The codes in the vendor's order: A's and B's on the first path, then on the second.
+    pub const fn codes(self) -> [u16; 4] {
+        [
+            self.a_first.get(),
+            self.b_first.get(),
+            self.a_second.get(),
+            self.b_second.get(),
+        ]
+    }
+
+    /// The force tests that set the four points, in the same order: `phy_pbus_set_dco`.
+    pub(crate) const fn forces(self) -> [ForceTest; 4] {
+        [
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::First),
+                self.a_first.get(),
+            ),
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::First),
+                self.b_first.get(),
+            ),
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                self.a_second.get(),
+            ),
+            ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                self.b_second.get(),
+            ),
+        ]
+    }
+}
+
+/// The TX DC offset's place: one row of four points a gain. Written whole
 /// by [`tx_dc`]; its first three rows revised by the power detector's
 /// search (`crate::tx::dc_power_detector`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxDc {
-    dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize],
+    dco: [TransmitDcPoints; PHY_TX_DC_GAIN_COUNT as usize],
 }
 
 /// A row the power detector's search revises: the first three gains.
@@ -43,56 +148,65 @@ impl TxDc {
     /// The place before its calibration: every word zero, as the vendor's
     /// initial data.
     pub const UNMEASURED: Self = Self {
-        dco: [[0; 4]; PHY_TX_DC_GAIN_COUNT as usize],
+        dco: [TransmitDcPoints::UNMEASURED; PHY_TX_DC_GAIN_COUNT as usize],
     };
 
     /// A place holding `dco`, for the tests of its readers.
     #[cfg(test)]
-    pub(crate) const fn from_rows(dco: [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize]) -> Self {
+    pub(crate) const fn from_rows(dco: [TransmitDcPoints; PHY_TX_DC_GAIN_COUNT as usize]) -> Self {
         Self { dco }
     }
 
     /// A place holding `rows` as its first three rows, for a reviser that
     /// keeps its rows apart (the tracking's search).
-    pub(crate) const fn with_power_detector_rows(rows: [[u16; 4]; 3]) -> Self {
+    pub(crate) const fn with_power_detector_rows(rows: [TransmitDcPoints; 3]) -> Self {
         let [first, second, third] = rows;
         Self {
-            dco: [first, second, third, [0; 4], [0; 4]],
+            dco: [
+                first,
+                second,
+                third,
+                TransmitDcPoints::UNMEASURED,
+                TransmitDcPoints::UNMEASURED,
+            ],
         }
     }
 
-    /// Revise the power detector's three rows: the tracking's search, whose
-    /// rows come back apart.
-    pub(crate) const fn set_power_detector_rows(&mut self, rows: [[u16; 4]; 3]) {
+    /// The power detector's three rows set, for the tests of their readers.
+    #[cfg(test)]
+    pub(crate) const fn set_power_detector_rows(&mut self, rows: [TransmitDcPoints; 3]) {
         let [first, second, third] = rows;
         let [_, _, _, fourth, fifth] = self.dco;
         self.dco = [first, second, third, fourth, fifth];
     }
 
     /// The first gain's row: the calibrations' environment.
-    pub fn first_row(&self) -> [u16; 4] {
+    pub fn first_row(&self) -> TransmitDcPoints {
         GainPosition::FIRST.read(&self.dco)
     }
 
     /// The power detector's three rows.
-    pub const fn power_detector_rows(&self) -> [[u16; 4]; 3] {
+    pub const fn power_detector_rows(&self) -> [TransmitDcPoints; 3] {
         let [first, second, third, _, _] = self.dco;
         [first, second, third]
     }
 
     /// Every row: a diagnostic report's copy.
-    pub const fn rows(&self) -> [[u16; 4]; PHY_TX_DC_GAIN_COUNT as usize] {
+    pub const fn rows(&self) -> [TransmitDcPoints; PHY_TX_DC_GAIN_COUNT as usize] {
         self.dco
     }
 
     /// One of the power detector's rows.
-    pub(crate) fn power_detector_row(&self, row: PowerDetectorRow) -> [u16; 4] {
+    pub(crate) fn power_detector_row(&self, row: PowerDetectorRow) -> TransmitDcPoints {
         row.widen::<{ PHY_TX_DC_GAIN_COUNT as usize }>()
             .read(&self.dco)
     }
 
     /// One of the power detector's rows, to revise.
-    pub(crate) fn power_detector_row_mut(&mut self, row: PowerDetectorRow) -> &mut [u16; 4] {
+    pub(crate) fn power_detector_row_mut(
+        &mut self,
+        row: PowerDetectorRow,
+    ) -> &mut TransmitDcPoints {
         row.widen::<{ PHY_TX_DC_GAIN_COUNT as usize }>()
             .slot(&mut self.dco)
     }
@@ -141,8 +255,8 @@ impl TxDcRevised<'_> {
 struct Search {
     gain_index: GainPosition,
     iteration: u8,
-    i: u16,
-    q: u16,
+    i: TransmitDcCode,
+    q: TransmitDcCode,
     step: u16,
     i_sum: u16,
     q_sum: u16,
@@ -153,8 +267,8 @@ impl Search {
         Self {
             gain_index,
             iteration: 0,
-            i: INITIAL_DCO,
-            q: INITIAL_DCO,
+            i: TransmitDcCode::MIDDLE,
+            q: TransmitDcCode::MIDDLE,
             step: 124,
             i_sum: 0,
             q_sum: 0,
@@ -164,8 +278,8 @@ impl Search {
     fn apply_comparators(&mut self, comparator_high: [bool; 2]) {
         // Down when the comparator reads high, up when it reads low.
         let [i, q] = comparator_high.map(|high| if high { DcoMove::Down } else { DcoMove::Up });
-        self.i = adjusted_dco(self.i, self.step, i);
-        self.q = adjusted_dco(self.q, self.step, q);
+        self.i = self.i.moved(self.step, i);
+        self.q = self.q.moved(self.step, q);
         self.step = if self.step == 2 {
             1
         } else {
@@ -173,17 +287,18 @@ impl Search {
             (self.step >> 1).wrapping_add(1)
         };
         if self.iteration > 7 {
-            self.i_sum = self.i_sum.wrapping_add(self.i);
-            self.q_sum = self.q_sum.wrapping_add(self.q);
+            self.i_sum = self.i_sum.wrapping_add(self.i.get());
+            self.q_sum = self.q_sum.wrapping_add(self.q.get());
         }
         // At most the search's iterations: no wrap.
         self.iteration = self.iteration.wrapping_add(1);
     }
 
-    const fn average(self) -> [u16; 2] {
+    /// The rounded means of the last four codes, codes again.
+    const fn average(self) -> [TransmitDcCode; 2] {
         [
-            self.i_sum.wrapping_add(2) >> 2,
-            self.q_sum.wrapping_add(2) >> 2,
+            TransmitDcCode::clamped(self.i_sum.wrapping_add(2) >> 2),
+            TransmitDcCode::clamped(self.q_sum.wrapping_add(2) >> 2),
         ]
     }
 }
@@ -224,16 +339,6 @@ impl PhyTxDcMode {
 pub enum DcoMove {
     Down,
     Up,
-}
-
-pub const fn adjusted_dco(current: u16, step: u16, direction: DcoMove) -> u16 {
-    match direction {
-        DcoMove::Down => current.saturating_sub(step),
-        DcoMove::Up => {
-            let value = current.saturating_add(step);
-            if value > MAX_DCO { MAX_DCO } else { value }
-        }
-    }
 }
 
 const fn enter_pbus_transaction(index: u8) -> ForceTest {
@@ -517,7 +622,7 @@ pub fn tx_dc<
                 },
                 |exiting| {
                     let (registers, record) = exiting.parts();
-                    place.dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
+                    place.dco = [TransmitDcPoints::MIDDLE; PHY_TX_DC_GAIN_COUNT as usize];
                     let mut gain = Some(GainPosition::FIRST);
                     for &baseband in mode.gains() {
                         let Some(this) = gain else { break };
@@ -528,11 +633,11 @@ pub fn tx_dc<
                             ),
                             ForceTest::new(
                                 PbusPoint::new(Selector::DcoA, PbusPath::Second),
-                                INITIAL_DCO,
+                                TransmitDcCode::MIDDLE.get(),
                             ),
                             ForceTest::new(
                                 PbusPoint::new(Selector::DcoB, PbusPath::Second),
-                                INITIAL_DCO,
+                                TransmitDcCode::MIDDLE.get(),
                             ),
                         ] {
                             force(counter, registers, command, record, site)?;
@@ -554,11 +659,11 @@ pub fn tx_dc<
                                     for command in [
                                         ForceTest::new(
                                             PbusPoint::new(Selector::DcoB, PbusPath::First),
-                                            search.q,
+                                            search.q.get(),
                                         ),
                                         ForceTest::new(
                                             PbusPoint::new(Selector::DcoA, PbusPath::First),
-                                            search.i,
+                                            search.i.get(),
                                         ),
                                     ] {
                                         force(counter, registers, command, record, site)?;
@@ -576,17 +681,21 @@ pub fn tx_dc<
                                 for command in [
                                     ForceTest::new(
                                         PbusPoint::new(Selector::DcoB, PbusPath::First),
-                                        q,
+                                        q.get(),
                                     ),
                                     ForceTest::new(
                                         PbusPoint::new(Selector::DcoA, PbusPath::First),
-                                        i,
+                                        i.get(),
                                     ),
                                 ] {
                                     force(counter, registers, command, record, site)?;
                                 }
                                 crate::hardware::clear_phy_tx_dc_measurement(registers);
-                                Ok::<_, crate::fault::PhyFault>([i, q, INITIAL_DCO, INITIAL_DCO])
+                                Ok::<_, crate::fault::PhyFault>(TransmitDcPoints {
+                                    a_first: i,
+                                    b_first: q,
+                                    ..TransmitDcPoints::MIDDLE
+                                })
                             },
                         )?;
                         gain = this.next();

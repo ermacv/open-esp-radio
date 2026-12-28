@@ -10,7 +10,13 @@
 //! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
 //! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
-use crate::rx::gain_calibration::{EncodedReceiveGain, ReceiveGainWord};
+use crate::{
+    calibration::iq::IqCorrection,
+    rx::{
+        dc_offset::ReceiveDcPair,
+        gain_calibration::{EncodedReceiveGain, ReceiveGainWord},
+    },
+};
 use oer_portable_values_bounded::Index;
 pub use oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry;
 
@@ -146,7 +152,7 @@ pub struct PhyGeneratedRxGainTable {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainMemoryParameters {
-    pub wifi_auxiliary: u16,
+    pub wifi_auxiliary: IqCorrection,
 }
 
 /// Reproduce one complete `phy_wr_rx_gain_mem_new` output record.
@@ -174,13 +180,13 @@ pub fn phy_generated_rx_gain_memory_entry(
     let selected_bits = encoded.fine_bits();
     let fine = crate::rx::gain_calibration::FinePosition::clamped(selected_bits)
         .read(&tables.wifi_fine_dc);
-    let [dc_i, dc_q] = match bank {
+    let dc = match bank {
         PhyRxGainBank::Wifi => fine,
-        PhyRxGainBank::Shared => [0x100, 0x100],
+        PhyRxGainBank::Shared => ReceiveDcPair::MIDDLE,
     };
     let auxiliary = match bank {
         PhyRxGainBank::Wifi => parameters.wifi_auxiliary,
-        PhyRxGainBank::Shared => 0,
+        PhyRxGainBank::Shared => IqCorrection::NONE,
     };
     let mixer_digital_gain: u8 = match source {
         PhyRxGainSource::Wifi(_) => 7,
@@ -194,9 +200,9 @@ pub fn phy_generated_rx_gain_memory_entry(
     };
     PhyGainMemoryEntry::generated_receive(
         memory_index,
-        [dc_i, dc_q],
-        index_dc,
-        auxiliary,
+        dc.codes(),
+        index_dc.codes(),
+        auxiliary.word(),
         encoded.get(),
         mixer_digital_gain,
         crate::analog::pbus::RX_PATH,

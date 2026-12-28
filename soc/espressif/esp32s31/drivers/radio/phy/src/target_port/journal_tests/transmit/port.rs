@@ -7,10 +7,7 @@
 use oer_portable_machine_model::compare_runs;
 
 use super::*;
-use crate::{
-    target_port::PhyFault,
-    tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
-};
+use crate::{target_port::PhyFault, tx::power::PhyTxPowerParameters};
 
 /// `run` over the chip's blocks of `log`, TSENS acquired: its result and
 /// its record.
@@ -169,16 +166,14 @@ const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
     initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
-    reference_codes: REFERENCE_CODES,
+    reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
 };
 
-const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
-    dco: [
-        [0x100; 4],
-        [0x101, 0x0ff, 0x102, 0x0fe],
-        [0x0f8, 0x108, 0x0f9, 0x107],
-    ],
-};
+const TX_DC_PWDET: [crate::TransmitDcPoints; 3] = [
+    crate::TransmitDcPoints::MIDDLE,
+    crate::TransmitDcPoints::of([0x101, 0x0ff, 0x102, 0x0fe]),
+    crate::TransmitDcPoints::of([0x0f8, 0x108, 0x0f9, 0x107]),
+];
 
 /// The Bluetooth TX power inside its level is the vendor's text: ready,
 /// never ready, and with PBUS busy from each of its first forty commands,
@@ -206,7 +201,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
                         record,
                         TX_POWER,
                         REGISTRATION,
-                        DCO,
+                        crate::TransmitDcPoints::of(DCO),
                     )
                 }));
             },
@@ -268,7 +263,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
             record,
             TX_POWER,
             REGISTRATION,
-            DCO,
+            crate::TransmitDcPoints::of(DCO),
         )
     });
     assert_eq!(answer, Err(PhyFault));
@@ -359,7 +354,7 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
             record,
             TX_POWER,
             REGISTRATION,
-            DCO,
+            crate::TransmitDcPoints::of(DCO),
         )
     });
     assert_eq!(answer, Err(PhyFault));
@@ -386,7 +381,7 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
 fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
     use crate::analog::pbus::ForceTxRxDepth;
     let image = crate::tx::gain::Image {
-        seed: [[0x0101; 4]; 3],
+        seed: [crate::TransmitDcPoints::of([0x0101; 4]); 3],
         gains: crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
             crate::calibration::bluetooth::BluetoothTxGainRequest {
                 curve: crate::GainCurve::of([3, 4, 5]),
@@ -394,7 +389,7 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
                 base: crate::tx::gain::GainBase::ZERO,
             },
         ),
-        config: 0x0123,
+        config: crate::IqCorrection::new(2, 35),
     };
     for depth in [
         ForceTxRxDepth::Outermost,
@@ -451,7 +446,7 @@ fn an_observer_is_told_every_conversion_of_the_search() {
     fn searched(ready: Conversion, watch: &mut impl crate::tx::sar::Watch) {
         let mut log = JournalLog::new(devices(ready, IDLE));
         let _ended = on(&mut log, |timer, registers, record| {
-            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
+            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
             super::super::super::calibration::tx_dc_pwdet::<_, _>(
                 timer,
                 registers,
@@ -497,7 +492,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
             |log| {
                 wrapped = Some(on(log, |timer, registers, record| {
                     let mut place =
-                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
+                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
                     super::super::super::calibration::tx_dc_pwdet::<_, _>(
                         timer,
                         registers,
@@ -513,7 +508,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                     use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
                     power_detector::prepare_txdc_calibration(registers);
                     let mut place =
-                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
+                        crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
                     let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
                         timer,
                         registers,

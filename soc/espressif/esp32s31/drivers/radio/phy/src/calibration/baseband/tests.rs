@@ -1,6 +1,6 @@
 use super::{
-    PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters, TX_CFR_ENTRIES,
-    phy_generated_rx_gain_memory_entry, tx_cfr_data,
+    IqCorrection, PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters, ReceiveDcPair,
+    TX_CFR_ENTRIES, phy_generated_rx_gain_memory_entry, tx_cfr_data,
 };
 
 #[test]
@@ -24,14 +24,16 @@ fn rx_gain_generator_reproduces_both_cold_parent_tables() {
 
 #[test]
 fn rx_gain_memory_entry_uses_only_copied_owner_state() {
-    let mut wifi_index_dc = [[0_u16; 2]; 8];
-    wifi_index_dc[0] = [3, 4];
+    let mut wifi_index_dc = [ReceiveDcPair::UNMEASURED; 8];
+    wifi_index_dc[0] = ReceiveDcPair::of([3, 4]);
     let tables = crate::rx::gain_calibration::PhyRxGainTables {
         wifi_index_dc,
-        wifi_fine_dc: [[11, 22]; crate::rx::gain_calibration::FINE_CODES],
-        shared_index_dc: [[0; 2]; 11],
+        wifi_fine_dc: [ReceiveDcPair::of([11, 22]); crate::rx::gain_calibration::FINE_CODES],
+        shared_index_dc: [ReceiveDcPair::UNMEASURED; 11],
     };
-    let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
+    let parameters = PhyRxGainMemoryParameters {
+        wifi_auxiliary: IqCorrection::new(0, 5),
+    };
     let table = *crate::rx::gain::generated_table(PhyRxGainBank::Wifi);
     assert_eq!(
         phy_generated_rx_gain_memory_entry(
@@ -90,16 +92,18 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
 #[test]
 fn each_entry_takes_the_fine_pair_of_its_population() {
     use crate::rx::gain_calibration::{FINE_CODES, PhyRxGainTables};
-    let mut fine = [[0_u16; 2]; FINE_CODES];
+    let mut fine = [ReceiveDcPair::UNMEASURED; FINE_CODES];
     for (code, pair) in (0_u16..).zip(fine.iter_mut()) {
-        *pair = [0x10 + code, 0x20 + code];
+        *pair = ReceiveDcPair::of([0x10 + code, 0x20 + code]);
     }
     let distinct = PhyRxGainTables {
-        wifi_index_dc: [[1, 2]; 8],
+        wifi_index_dc: [ReceiveDcPair::of([1, 2]); 8],
         wifi_fine_dc: fine,
-        shared_index_dc: [[3, 4]; 11],
+        shared_index_dc: [ReceiveDcPair::of([3, 4]); 11],
     };
-    let parameters = PhyRxGainMemoryParameters { wifi_auxiliary: 5 };
+    let parameters = PhyRxGainMemoryParameters {
+        wifi_auxiliary: IqCorrection::new(0, 5),
+    };
     let mut populations = [0_usize; 7];
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         let table = *crate::rx::gain::generated_table(bank);
@@ -112,7 +116,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
             let expected = PhyRxGainTables {
                 wifi_fine_dc: match bank {
                     PhyRxGainBank::Wifi => [fine[code]; FINE_CODES],
-                    PhyRxGainBank::Shared => [[0; 2]; FINE_CODES],
+                    PhyRxGainBank::Shared => [ReceiveDcPair::UNMEASURED; FINE_CODES],
                 },
                 ..distinct
             };

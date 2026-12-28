@@ -20,19 +20,19 @@ use oer_soc_espressif_esp32s31_hal::{
 
 use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
-    PhyTxIqCoefficientKind, PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome,
-    PhyTxIqInitParameters, PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
-    loopback_gain_transaction, txiq_coefficient,
+    PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters,
+    PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
+    loopback_gain_transaction,
 };
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
-    calibration::estimator::QuarterDb,
+    calibration::{estimator::QuarterDb, iq::IqCorrection},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
     tx::{
         calibration::{PhyPowerAttenuationRequest, ToneAttenuation},
-        power_detector::sar_signal_reference,
+        power_detector::{ReferenceCodes, SignalReference},
         sar::{ReadyPoll, ToneArm},
     },
     wait::WaitTally,
@@ -105,7 +105,7 @@ const INTERNAL_DCODE_1: RoutedField =
 pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    reference_codes: [i16; 2],
+    reference_codes: ReferenceCodes,
     arm: ToneArm,
     record: &mut PhyRecord,
     site: WaitSite,
@@ -121,7 +121,7 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
             record,
             site,
         )?;
-        let [signal, reference] = sar_signal_reference(sample, reference_codes);
+        let SignalReference { signal, reference } = reference_codes.signal_reference(sample);
         // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as
         // one. `None` is that zero reference: the quotient by one is the
         // dividend. The signal `<< 10` lies within 26 bits, so no quotient
@@ -247,18 +247,9 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     let mut gain_sum = 0_i8;
     let mut phase_sum = 0_i8;
     for iteration in 0..TXIQ_COVER_ITERATIONS {
-        gain = txiq_coefficient(i16::from(gain), PhyTxIqCoefficientKind::Gain);
-        crate::hardware::configure_phy_txiq_coefficient(
-            registers,
-            PhyTxIqCoefficientKind::Gain,
-            gain,
-        );
-        phase = txiq_coefficient(i16::from(phase), PhyTxIqCoefficientKind::Phase);
-        crate::hardware::configure_phy_txiq_coefficient(
-            registers,
-            PhyTxIqCoefficientKind::Phase,
-            phase,
-        );
+        let correction = IqCorrection::new(gain, phase);
+        crate::hardware::configure_phy_tx_iq_correction(registers, correction);
+        (gain, phase) = (correction.gain(), correction.phase());
         let inverted = tx_iq_mis_power::<K>(
             counter,
             registers,
@@ -286,23 +277,14 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
             phase_sum = phase_sum.wrapping_add(phase_correction);
         }
     }
-    gain = txiq_coefficient(
-        i16::from(gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2)),
-        PhyTxIqCoefficientKind::Gain,
+    // The ROM's byte arithmetic of the averages.
+    let correction = IqCorrection::new(
+        gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2),
+        phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2),
     );
-    phase = txiq_coefficient(
-        i16::from(phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2)),
-        PhyTxIqCoefficientKind::Phase,
-    );
-    crate::hardware::configure_phy_txiq_coefficient(registers, PhyTxIqCoefficientKind::Gain, gain);
-    crate::hardware::configure_phy_txiq_coefficient(
-        registers,
-        PhyTxIqCoefficientKind::Phase,
-        phase,
-    );
+    crate::hardware::configure_phy_tx_iq_correction(registers, correction);
     Ok(PhyTxIqCoverOutcome {
-        gain,
-        phase,
+        correction,
         iterations: TXIQ_COVER_ITERATIONS,
     })
 }
@@ -540,12 +522,8 @@ fn measure<K: SettleCounter + WaitTally + ?Sized>(
         record,
         WaitSite::TxIq,
     )?;
-    let gain = txiq_coefficient(i16::from(cover.gain), PhyTxIqCoefficientKind::Gain);
-    let phase = txiq_coefficient(i16::from(cover.phase), PhyTxIqCoefficientKind::Phase);
     Ok(PhyTxIqCalibrationOutcome {
-        coefficient: super::txiq_word(gain, phase),
-        gain,
-        phase,
+        correction: cover.correction,
         attenuation,
     })
 }
@@ -798,7 +776,8 @@ pub(crate) fn tx_iq_init<
         record,
     )?;
     *place = PhyTxIqInitOutcome {
-        coefficient: [initial.coefficient, loopback.coefficient],
+        correction: initial.correction,
+        loopback: loopback.correction,
         external_dcode,
         temperature,
     };

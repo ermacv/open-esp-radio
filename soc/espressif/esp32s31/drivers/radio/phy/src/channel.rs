@@ -204,7 +204,7 @@ pub(crate) const fn wifi_tx_gain_request(
 
 /// The Wi-Fi gain image of `frequency` from the TX chain's places, at
 /// `base`: [`wifi_tx_gain_request`]'s gains, the TX DC's power
-/// detector rows as its seed, TX IQ's first word as its configuration.
+/// detector rows as its seed, TX IQ's correction as its configuration.
 pub(crate) fn wifi_tx_gain_image(
     tx: &crate::tx::chain::TxResults,
     frequency: TableFrequency,
@@ -213,7 +213,7 @@ pub(crate) fn wifi_tx_gain_image(
     gain::Image {
         seed: tx.dc().power_detector_rows(),
         gains: calculate_wifi_tx_gain(wifi_tx_gain_request(tx, frequency, base)),
-        config: tx.iq().coefficient[0],
+        config: tx.iq().correction,
     }
 }
 

@@ -7,7 +7,7 @@ use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    PhyTxDcPwdetSearchRequest, Unwatched,
+    PhyTxDcPwdetSearchRequest, TransmitDcPoints, Unwatched,
     record::{PhyRecord, WaitSite},
     tx_dc_pwdet_search,
 };
@@ -36,7 +36,11 @@ pub const PAIR: Pair<Detector> = Pair {
     arguments,
     structures: Some(Structures {
         given: |_| {
-            let codes: Vec<u8> = START.iter().flat_map(|code| code.to_le_bytes()).collect();
+            let codes: Vec<u8> = START
+                .codes()
+                .iter()
+                .flat_map(|code| code.to_le_bytes())
+                .collect();
             vec![super::structure(CODES, &[(0, &codes)])]
         },
         left: |_| Vec::new(),
@@ -57,7 +61,7 @@ pub const PAIR: Pair<Detector> = Pair {
 };
 
 /// The codes the search begins from, the registration's.
-const START: [u16; 4] = [256; 4];
+const START: TransmitDcPoints = TransmitDcPoints::MIDDLE;
 
 /// Where the vendor's codes lie.
 const CODES: Address<Image> = Address::new(0xfffd_1000);

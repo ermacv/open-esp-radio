@@ -10,15 +10,16 @@ use super::transmit::{
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
 use crate::journal_runs::{self as runs, same, settle, vendor_force, work_mode};
 use crate::rx::iq::{
-    PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest,
-    PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest,
-    rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration,
-    rx_iq_total_power,
+    PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
+    PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest, rx_iq_cover,
+    rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
 };
 use crate::{
     analog::pbus::{PbusPath, PbusPoint, Selector},
+    calibration::iq::{IqCorrection, IqStep},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
+    rx::dc_offset::SearchedReceiveDcPair,
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
@@ -325,7 +326,7 @@ const ONE_PASS: Search = Search {
 };
 
 /// The loopback TX-IQ word: the gain 20 over the phase 53.
-const LOOPBACK: u16 = 0x0a35;
+const LOOPBACK: IqCorrection = IqCorrection::new(20, 53);
 
 /// The vendor's search (`phy_set_rx_gain_cal_iq_new(0, …)`) as `search`
 /// says: each pass's seven gain forces; on the first, the D-codes' bytes
@@ -482,7 +483,7 @@ fn rooted<A: Answers>(
     capacitance: u8,
     search: Search,
     ready: crate::wait::Seen,
-) -> (Result<u16, PhyFault>, PhyRecord) {
+) -> (Result<IqCorrection, PhyFault>, PhyRecord) {
     same(
         make,
         |counter, hardware, record| rx_iq_init::<_, _>(counter, hardware, &parameters, record),
@@ -544,14 +545,18 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
 fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
     let at = |words| estimating(0, Signal::Constant(words));
     for (script, ready, expected) in [
-        (at(A), true, Ok([3, 2])),
+        (at(A), true, Ok(IqStep { gain: 3, phase: 2 })),
         // At exponent 14 each word is `>> 12`: the low twelve bits of
         // 0x3fff go, and I against Q is 3 against 1, not 0x3fff against
         // 0x1000.
-        (at([0x3fff, 0, 0, 0x1000]), true, Ok([0, 0])),
+        (
+            at([0x3fff, 0, 0, 0x1000]),
+            true,
+            Ok(IqStep { gain: 0, phase: 0 }),
+        ),
         // The gain's quotient is `(512 × 128 - 1) × 0x200 / 512²` = 127,
         // the largest byte: halved and rounded, 64.
-        (at(words(320, 1)), true, Ok([64, 1])),
+        (at(words(320, 1)), true, Ok(IqStep { gain: 64, phase: 1 })),
         (
             EstimatorScript {
                 ready: Readiness::Never,
@@ -617,7 +622,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
             },
         )
     };
-    let outcome = |gain, phase| (Ok(PhyRxIqCoverOutcome { gain, phase }), PhyRecord::CLEAN);
+    let outcome = |gain, phase| (Ok(IqCorrection::new(gain, phase)), PhyRecord::CLEAN);
     // The field holds the low fifteen bits: `1 << 15` writes zero. The
     // corrections are ratios of the words: every exponent's shift gives
     // the same.
@@ -661,7 +666,7 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x30),
         exponent: 14,
     };
-    for (ready, expected) in [(true, Ok([6, -4])), (false, Err(PhyFault))] {
+    for (ready, expected) in [(true, Ok(IqCorrection::new(6, -4))), (false, Err(PhyFault))] {
         let (result, record) = same(
             || {
                 models(EstimatorScript {
@@ -691,8 +696,8 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
             },
         );
         assert_eq!(
-            result.map(|outcome| (outcome.request, outcome.coefficient)),
-            expected.map(|coefficient| (request, coefficient)),
+            result.map(|outcome| (outcome.request, outcome.correction)),
+            expected.map(|correction| (request, correction)),
             "{ready}"
         );
         assert_eq!(
@@ -800,10 +805,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
             ran,
             (
                 Ok(PhyRxIqDataOutcome {
-                    coefficient: (u16::from(gain.cast_unsigned()) << 8)
-                        | u16::from(phase.cast_unsigned()),
-                    gain,
-                    phase,
+                    correction: IqCorrection::new(gain, phase),
                     attempts,
                     converged: if converged {
                         crate::rx::gain_calibration::Convergence::Converged
@@ -823,7 +825,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
 fn searched(
     script: EstimatorScript,
     dcode: [u8; 2],
-    loopback: u16,
+    loopback: IqCorrection,
     search: Search,
 ) -> (Result<PhyRxIqGainOutcome, PhyFault>, PhyRecord) {
     same(
@@ -851,10 +853,10 @@ fn searched(
 }
 
 /// The search's outcome over [`ONE_PASS`]'s data at `attenuation` and
-/// `baseband`, its DC offset's configuration `dco`.
-fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
+/// `baseband`, its DC offset's codes `dc`.
+fn found(attenuation: u8, baseband: u8, dc: SearchedReceiveDcPair) -> PhyRxIqGainOutcome {
     PhyRxIqGainOutcome {
-        coefficient: 0x06fc,
+        correction: IqCorrection::new(6, -4),
         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
             attenuation.cast_signed(),
         ),
@@ -863,7 +865,7 @@ fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
         } else {
             crate::rx::iq::LoopbackGain::Raised
         },
-        dco_configuration: dco,
+        dc,
         rf_attempts: 2,
     }
 }
@@ -878,7 +880,7 @@ fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
 /// coefficient; the data follows at the search's attenuation.
 #[test]
 fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
-    const DCO: [u32; 2] = [0x0100_0100, 0];
+    const DCO: SearchedReceiveDcPair = SearchedReceiveDcPair::UNSET;
     for (accumulator, passes, last, attenuation, baseband) in [
         // 0xfff: below twice, the attenuation lowered after each.
         (
@@ -934,26 +936,22 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
     );
 }
 
-/// `phy_set_lb_txiq_new`: the loopback word's two fields written as they
-/// are, the gain then the phase, before the first tone, with no analog
-/// bus read anywhere in the search.
+/// `phy_set_lb_txiq_new`: the loopback's correction written as it is, the
+/// gain then the phase, before the first tone, with no analog bus read
+/// anywhere in the search.
 #[test]
-fn the_gain_search_writes_the_loopback_word_and_reads_no_d_code() {
-    for (word, loopback) in [
-        (LOOPBACK, (20, 53)),
-        // 0x3b is -5, 0x45 is -59.
-        ((0x3b << 7) | 0x45, (-5, -59)),
-    ] {
+fn the_gain_search_writes_the_loopback_s_correction_and_reads_no_d_code() {
+    for loopback in [(20, 53), (-5, -59)] {
         let (result, record) = searched(
             estimating(0x0008_0000, Signal::Constant(A)),
             [0x21, 0x1e],
-            word,
+            IqCorrection::new(loopback.0, loopback.1),
             Search {
                 loopback,
                 ..ONE_PASS
             },
         );
-        assert!(result.is_ok(), "{word:#x}");
+        assert!(result.is_ok(), "{loopback:?}");
         assert_eq!(record, PhyRecord::CLEAN);
     }
 }
@@ -1025,7 +1023,8 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
         ONE_PASS,
         crate::wait::Seen::Ready,
     );
-    assert_eq!(result, Ok(0x037c));
+    // The vendor's 0x06fc converted.
+    assert_eq!(result.map(IqCorrection::word), Ok(0x037c));
     assert_eq!(record, PhyRecord::CLEAN);
 }
 

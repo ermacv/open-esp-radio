@@ -11,7 +11,11 @@
 //! An estimate that never reads ready disables the estimator all the same
 //! and answers [`crate::fault::PhyFault`].
 
-use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+use crate::{
+    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
+    calibration::iq::{IqCorrection, IqStep},
+    rx::dc_offset::SearchedReceiveDcPair,
+};
 
 mod procedure;
 pub(crate) use procedure::rx_iq_init;
@@ -30,7 +34,7 @@ pub struct PhyRxIqMismatchSnapshot {
 }
 
 /// Exact signed arithmetic from ROM `phy_rxiq_get_mis`.
-pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2] {
+pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
     let shift = u32::from(exponent.wrapping_sub(2) & 0x1f);
     let sum_i = snapshot.sum_i >> shift;
     let difference_i = snapshot.difference_i >> shift;
@@ -65,61 +69,15 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
         crate::division::divide_i64(phase_numerator, denominator),
     ));
     // A byte plus one cannot wrap in 16 bits.
-    [
-        crate::calibration::math::low_i8(i32::from(gain).wrapping_add(1) >> 1),
-        crate::calibration::math::low_i8(i32::from(phase).wrapping_add(1) >> 1),
-    ]
-}
-
-/// The loopback TX-IQ word (the vendor's `LB_TXIQ`, `phy_param+230`)
-/// decoded as ROM `phy_get_iq_value` decodes it: the gain its six-bit
-/// signed field at bit 7, the phase its seven-bit signed field at bit 0.
-pub(crate) fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
-    let gain = oer_portable_values_bounded::bits::U8::<6>::field_u16::<7>(value)
-        .get()
-        .cast_signed();
-    let gain = if gain & 0x20 != 0 {
-        gain.wrapping_sub(0x40)
-    } else {
-        gain
-    };
-    let phase = oer_portable_values_bounded::bits::U8::<7>::field_u16::<0>(value)
-        .get()
-        .cast_signed();
-    let phase = if phase & 0x40 != 0 {
-        phase.wrapping_sub(0x80_u8.cast_signed())
-    } else {
-        phase
-    };
-    [gain, phase]
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxIqCoefficientKind {
-    Gain,
-    Phase,
-}
-
-const fn bounded_rxiq_coefficient(value: i8, kind: PhyRxIqCoefficientKind) -> i8 {
-    match kind {
-        PhyRxIqCoefficientKind::Gain => {
-            crate::calibration::math::saturate_i8(value as i32, 31, -31)
-        }
-        PhyRxIqCoefficientKind::Phase => {
-            crate::calibration::math::saturate_i8(value as i32, 63, -63)
-        }
+    IqStep {
+        gain: crate::calibration::math::low_i8(i32::from(gain).wrapping_add(1) >> 1),
+        phase: crate::calibration::math::low_i8(i32::from(phase).wrapping_add(1) >> 1),
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqCoverRequest {
     pub exponent: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqCoverOutcome {
-    pub gain: i8,
-    pub phase: i8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -132,7 +90,7 @@ pub struct PhyRxIqRfCalibrationRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationOutcome {
     pub request: PhyRxIqRfCalibrationRequest,
-    pub coefficient: [i8; 2],
+    pub correction: IqCorrection,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -143,9 +101,7 @@ pub struct PhyRxIqDataRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqDataOutcome {
-    pub coefficient: u16,
-    pub gain: i8,
-    pub phase: i8,
+    pub correction: IqCorrection,
     pub attempts: u8,
     pub converged: crate::rx::gain_calibration::Convergence,
 }
@@ -153,18 +109,18 @@ pub struct PhyRxIqDataOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainParameters {
     pub channel_6_dcode: [u8; 2],
-    /// The loopback TX-IQ word the search writes before its first tone:
+    /// The loopback's TX IQ correction that the search writes before its first tone:
     /// the vendor's `LB_TXIQ` (`phy_param+230`), what TX-IQ's loopback
     /// calibration stored.
-    pub loopback_tx_iq: u16,
+    pub loopback_tx_iq: IqCorrection,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainOutcome {
-    pub coefficient: u16,
+    pub correction: IqCorrection,
     pub attenuation: crate::tx::calibration::ToneAttenuation,
     pub baseband_gain: LoopbackGain,
-    pub dco_configuration: [u32; 2],
+    pub dc: SearchedReceiveDcPair,
     pub rf_attempts: u8,
 }
 
@@ -216,7 +172,7 @@ pub struct PhyRxIqInitParameters {
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
     /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
-    pub loopback_tx_iq: u16,
+    pub loopback_tx_iq: IqCorrection,
 }
 
 /// The five PBUS paths `phy_rxiq_cal_init`'s end forces off, in order.
@@ -227,10 +183,6 @@ const ROOT_TX_OFF: [ForceTest; 5] = [
     ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
 ];
-
-const fn convert_rxiq_coefficient(value: u16) -> u16 {
-    ((value >> 1) & 0x1f80) | (value & 0x007f)
-}
 
 #[cfg(test)]
 mod tests;

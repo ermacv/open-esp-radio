@@ -608,11 +608,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/drivers/radio/phy/src/lib.rs",
-        1,
-        "762/7",
-    ),
-    (
         "soc/espressif/family/platform/executor/src/lib.rs",
         1,
         "764/4",

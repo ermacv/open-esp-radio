@@ -86,7 +86,7 @@ fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
 const IDLE: PbusScript = PbusScript::Idle(HostIdle::AtFirstRead);
 
 const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
-    dco: [0x101, 0x0ff, 0x102, 0x0fe],
+    dco: crate::TransmitDcPoints::of([0x101, 0x0ff, 0x102, 0x0fe]),
 };
 
 const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
@@ -225,7 +225,7 @@ fn vendor_exit<A: Answers>(
 fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath, u16); 15] {
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-    let [a, b, c, d] = environment.dco;
+    let [a, b, c, d] = environment.dco.codes();
     [
         (Rfrx, First, 0x80),
         (Rfrx, Second, 0),
@@ -378,9 +378,12 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
 fn sample_of(power: i16) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            crate::tx::calibration::phy_tx_power_db(sample, LOW_REFERENCE_CODES)
-                .quarters()
-                .get()
+            crate::tx::calibration::phy_tx_power_db(
+                crate::tx::sar::SarCode::new(sample),
+                crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
+            )
+            .quarters()
+            .get()
                 == power
         })
         .expect("a sample of that power")
