@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
     PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxHeld, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
 use oer_protocols_ieee80211_core_upper_mac::protection::{
@@ -246,6 +246,10 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
         port.settle(|queue, sent| ended(queue, seen(at, sent)))
+    }
+
+    fn held(&self) -> TxHeld<1> {
+        self.port.held()
     }
 
     fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {
