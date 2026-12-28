@@ -13,6 +13,7 @@
 //! only from externally delivered readiness/timer completions.
 
 use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_values_bounded::{Index, bits::U16};
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyAccess,
     types::{PhyEstimatorMeasurement, PhyEstimatorStart},
@@ -41,9 +42,62 @@ pub enum PhyDcIqEstimateMode {
     Baseband,
 }
 
+/// How long the estimator gathers: the fifteen bits of its control.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_iq_est_enable` keeps the low fifteen bits of its argument.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Window(U16<15>);
+
+impl Window {
+    /// The window `BITS`, checked where it is built.
+    pub const fn constant<const BITS: u16>() -> Self {
+        Self(U16::constant::<BITS>())
+    }
+
+    /// What a DC offset's sums are divided by.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_dc_iq_est` divides by its window plus one.
+    const fn divisor(self) -> i32 {
+        (self.0.get() as i32).wrapping_add(1)
+    }
+}
+
+/// A window of a power of two, which a signal's four words are scaled by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BinaryWindow(Index<15>);
+
+impl BinaryWindow {
+    /// The window of two to the power `EXPONENT`: from 2, below which the words' shift has no
+    /// place, to 14, the control's highest bit.
+    pub const fn constant<const EXPONENT: usize>() -> Self {
+        const {
+            if EXPONENT < 2 {
+                panic!("the words are shifted by the exponent less two");
+            }
+        }
+        Self(Index::constant::<EXPONENT>())
+    }
+
+    /// The estimator's window.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_rxiq_get_mis` and `phy_get_rx_sig_pwr` pass one shifted
+    /// left by the exponent.
+    pub(crate) const fn window(self) -> Window {
+        // At most 1 << 14: the fifteen bits hold it.
+        Window(U16::<15>::field::<0>(
+            1_u16.wrapping_shl(self.0.to_u8() as u32),
+        ))
+    }
+
+    /// A signal word on the window's scale: shifted down by the exponent less two.
+    pub(crate) const fn scaled(self, word: i32) -> i32 {
+        word.wrapping_shr((self.0.to_u8() as u32).wrapping_sub(2))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcIqEstimateRequest {
-    pub control: u16,
+    pub window: Window,
     pub mode: PhyDcIqEstimateMode,
 }
 
@@ -101,13 +155,6 @@ pub struct PhyDcIqEstimateOutcome {
 pub enum PhyDcIqEnable {
     Start(PhyEstimatorStart),
     Measurement(PhyEstimatorMeasurement),
-}
-
-pub(crate) fn configure_target(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    control: u16,
-) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::configure(registers, control);
 }
 
 pub(crate) fn set_enable_target(
@@ -194,14 +241,14 @@ pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
 }
 
 /// The estimator's start, as the vendor's `phy_iq_est_enable` begins it:
-/// the control word, the start's enable, its 1 µs, the measurement's
+/// its window, the start's enable, its 1 µs, the measurement's
 /// enable. The readiness poll ([`await_ready`]) follows.
 pub(crate) fn enable<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    control: u16,
+    window: Window,
 ) {
-    configure_target(registers, control);
+    oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::configure(registers, window.0);
     set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Enabled));
     crate::wait::short_settle(counter, ENABLE_SETTLE);
     set_enable_target(
@@ -240,7 +287,7 @@ pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
-    enable::<K>(counter, registers, request.control);
+    enable::<K>(counter, registers, request.window);
     let readiness = await_ready::<K>(counter, registers);
     let accumulators =
         (readiness.ready == crate::wait::Seen::Ready).then(|| read_accumulators_target(registers));
@@ -395,8 +442,7 @@ pub fn calculate_dc_iq_estimate(
         PhyDcIqEstimateMode::Radio => 6,
         PhyDcIqEstimateMode::Baseband => 4,
     };
-    // The ROM divides by the control plus one, with `div`.
-    let divisor = i32::from(request.control).wrapping_add(1);
+    let divisor = request.window.divisor();
     let i = crate::division::divide_i32(snapshot.i >> shift, divisor);
     let q = crate::division::divide_i32(snapshot.q >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));

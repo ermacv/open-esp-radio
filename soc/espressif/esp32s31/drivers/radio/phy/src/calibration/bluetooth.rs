@@ -87,7 +87,7 @@ pub(crate) const fn begin_bluetooth_tx_gain(request: BluetoothTxGainRequest) -> 
     Generator {
         target: (request.base.get().wrapping_sub(TX_GAIN_ATTENUATION) as i16)
             .wrapping_sub(request.adjustment.get() as i16),
-        interpolation: request.curve.channel_6,
+        interpolation: request.curve.channel_6.get(),
         table_index: GainPosition::FIRST,
     }
 }

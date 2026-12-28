@@ -306,7 +306,7 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
     ));
     on_journal(&mut log, |hardware, counter| {
         assert_eq!(force_test(hardware, first, settle(counter)), Ok(()));
-        super::port(hardware).set_debug_mode(true);
+        super::port(hardware).enable_debug_mode();
         assert_eq!(force_test(hardware, second, settle(counter)), Ok(()));
     });
     assert_eq!(
@@ -319,7 +319,7 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
     let mut log = JournalLog::new(devices(PbusScript::StuckFrom(0), WifiBaseband::Enabled));
     on_journal(&mut log, |hardware, _| {
         super::ops::publish_command(&mut phy_blocks_mut(hardware).phy_pbus, first);
-        super::port(hardware).set_debug_mode(false);
+        super::port(hardware).disable_debug_mode();
     });
     let pbus = &log.answers().fe.pbus;
     assert_eq!(
@@ -620,8 +620,13 @@ fn the_port_sets_the_work_and_debug_modes_and_reads_the_baseband_s_enable() {
             WifiBaseband::Enabled,
             |hardware, _| {
                 let mut port = super::port(hardware);
-                port.set_work_mode(enabled);
-                port.set_debug_mode(enabled);
+                if enabled {
+                    port.enable_work_mode();
+                    port.enable_debug_mode();
+                } else {
+                    port.disable_work_mode();
+                    port.disable_debug_mode();
+                }
             },
             |hardware, _| {
                 let pbus = &mut phy_blocks_mut(hardware).phy_pbus;

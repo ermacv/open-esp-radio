@@ -41,12 +41,12 @@ fn an_equal_gain_base_requires_no_update() {
     };
     let decision = decide_tx_power_tracking(same, crate::tracking::decision::Branch::Run);
     assert_eq!(decision.gain_base, GainBase::new(3));
-    assert!(!decision.update_required);
+    assert_eq!(decision.publish, crate::tracking::decision::Branch::Keep);
 
     // From the published 1, the same recomputation is an update.
     let decision = decide_tx_power_tracking(PARAMETERS, crate::tracking::decision::Branch::Run);
     assert_eq!(decision.gain_base, GainBase::new(3));
-    assert!(decision.update_required);
+    assert_eq!(decision.publish, crate::tracking::decision::Branch::Run);
 }
 
 #[test]

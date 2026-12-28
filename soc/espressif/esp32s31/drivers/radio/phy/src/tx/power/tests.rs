@@ -158,7 +158,11 @@ fn a_first_point_within_its_mode_s_range_shifts_nothing() {
         (bluetooth, 22, 0),
         (bluetooth, 23, 13),
     ] {
-        assert_eq!(shift_of(mode, first), shift, "{mode:?} {first}");
+        assert_eq!(
+            shift_of(mode, CurvePoint::new(first)).get(),
+            shift,
+            "{mode:?} {first}"
+        );
     }
 }
 
@@ -166,7 +170,11 @@ fn a_first_point_within_its_mode_s_range_shifts_nothing() {
 #[test]
 fn the_shift_is_held_within_forty() {
     for (first, shift) in [(52, 40), (53, 40), (-28, -40), (-29, -40)] {
-        assert_eq!(shift_of(PhyTxPowerMode::Wifi, first), shift, "{first}");
+        assert_eq!(
+            shift_of(PhyTxPowerMode::Wifi, CurvePoint::new(first)).get(),
+            shift,
+            "{first}"
+        );
     }
 }
 
