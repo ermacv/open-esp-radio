@@ -57,7 +57,7 @@ crosses the link.
 | ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`RadioAccess::mac_local_time`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet; the port compares two readings of it, a frame's and a key's removal (`MacTime`) |
 | A settle's counter (`SettleTime`) | the counter a driver's settles are counted on: on a chip the hart's cycles, at the adopted rate | `oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan`, a poll's length; it has no instants | none: a poll's time and a wait's do not add |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: by the instant of its zero, which its start answers (`TsfIs::Running` of `oer-protocols-ieee80211-contracts-lower-mac`); a station's: none in the code |
-| FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
+| FTM, one of each side | the counter that a side takes an exchange's times on | `FtmInstant` and `FtmSpan` of `FtmResponderClock` or `FtmInitiatorClock`, picoseconds modulo 2^48 | the answering side's span to ours, as if both ran at one rate: `FtmExchange::round_trip` of `oer-protocols-ieee80211-core-roles-sta`, the one place |
 
 ## Rules
 

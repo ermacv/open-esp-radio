@@ -694,18 +694,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/ftm.rs::FtmPartialResult.pending",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.last_measurement",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.pending",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.background",
         "758/17",
     ),

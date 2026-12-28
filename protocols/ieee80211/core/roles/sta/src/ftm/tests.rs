@@ -1,994 +1,886 @@
 use super::*;
+
+use MpduOutcome::{Acknowledged, Unacknowledged};
+use oer_portable_values_bounded::bits::{U8, U64};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::ftm::{
-    FTM_MEASUREMENT_PREFIX_LEN, FTM_PARAMETERS_ELEMENT_LEN, FtmMeasurementFields,
-    encode_measurement,
+    BurstsExponent, FtmErrorExponent, FtmWireError, PartialTsf, encode_measurement,
 };
 
-#[test]
-fn equal_numeric_generations_never_route_a_completion_into_another_requester() {
-    let make = |peer| {
-        let session = FtmRequester::<1>::new(config(2, 1))
-            .start(peer, Instant::from_micros(0))
-            .unwrap();
-        let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(0))
-        else {
-            panic!()
-        };
-        transmission
-    };
-    let first = make(individual(1));
-    let second = make(individual(2));
-    assert_eq!(first.session_generation(), second.session_generation());
-    assert_eq!(
-        first.transmission_generation(),
-        second.transmission_generation()
-    );
-    assert_eq!(first.body(), second.body());
-    let (session, _) = first.complete(
-        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-        Instant::from_micros(10),
-    );
-    assert_eq!(session.operation().peer(), individual(1));
-    let (second_terminal, _) = second.reject_hardware_admission();
-    let (_, FtmOutcome::Failed { partial, reason }) = second_terminal.into_parts() else {
-        panic!()
-    };
-    assert_eq!(partial.operation.peer(), individual(2));
-    assert_eq!(reason, FtmSessionFailure::HardwareAdmissionRejected);
-    assert_eq!(session.next_deadline(), Some(Instant::from_micros(1_010)));
+const PEER: u8 = 7;
+
+/// Two attempts; an answer within 1 000, a session of 10 000.
+const VALUES: FtmPolicyValues = FtmPolicyValues {
+    burst_duration: Some(FtmBurstDuration::Millis8),
+    min_delta: Some(delta(2)),
+    ftms_per_burst: FtmsPerBurst::constant::<4>(),
+    format: FtmRequestFormat::HtMixed20Mhz,
+    response_timeout: NonZeroDuration::constant::<1_000>(),
+    retry_interval: NonZeroDuration::constant::<100>(),
+    session_timeout: NonZeroDuration::constant::<10_000>(),
+    request_attempts: NonZeroU8::new(2).unwrap(),
+};
+
+const GRANTED: FtmAllocation = FtmAllocation {
+    bursts: BurstsExponent::SINGLE,
+    burst_duration: FtmBurstDuration::Millis8,
+    min_delta: Some(delta(2)),
+    first_burst: PartialTsf::from_field(10),
+    asap_capable: FtmAsapCapability::Capable,
+    asap: FtmAsap::AsSoonAsPossible,
+    ftms_per_burst: FtmsPerBurst::constant::<4>(),
+    format_and_bandwidth: FtmFormatAndBandwidth::HtMixed20Mhz,
+    burst_period: BurstPeriod::NONE,
+};
+
+type Requester<'r> = FtmRequester<'r, 3>;
+
+const fn delta(units: u8) -> MinDeltaFtm {
+    MinDeltaFtm::new(NonZeroU8::new(units).unwrap())
 }
 
-#[test]
-fn cancellation_failure_and_timeout_return_samples_and_unmatched_local_timing() {
-    for ending in 0..3 {
-        let peer = individual(7);
-        let mut session = start_published(FtmRequester::<3>::new(config(4, 1)), peer);
-        let initial = initial_body(1, 4);
-        session
-            .on_measurement(
-                peer,
-                FtmMeasurement::decode_body(&initial).unwrap(),
-                Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-                Instant::from_micros(30),
-            )
-            .unwrap();
-        let follow_up = follow_up_body(2, 1, 80, 160);
-        let pending = FtmLocalExchangeTiming::new(2, ps(200), ps(220)).unwrap();
-        session
-            .on_measurement(
-                peer,
-                FtmMeasurement::decode_body(&follow_up).unwrap(),
-                Some(pending),
-                Instant::from_micros(40),
-            )
-            .unwrap();
-        let terminal = match ending {
-            0 => session.cancel(),
-            1 => {
-                let invalid = follow_up_body(4, 2, 180, 260);
-                assert_eq!(
-                    session.on_measurement(
-                        peer,
-                        FtmMeasurement::decode_body(&invalid).unwrap(),
-                        Some(FtmLocalExchangeTiming::new(4, ps(300), ps(320)).unwrap()),
-                        Instant::from_micros(50)
-                    ),
-                    Err(FtmRequesterError::DialogTokenOutOfSequence {
-                        expected: DialogToken::new(3),
-                        actual: DialogToken::new(4)
-                    })
-                );
-                session.cancel()
-            }
-            _ => {
-                let deadline = session.next_deadline().unwrap();
-                let FtmRequesterService::Finished(terminal) = session.service(deadline) else {
-                    panic!("deadline produces terminal")
-                };
-                terminal
-            }
-        };
-        let (requester, outcome) = terminal.into_parts();
-        let partial = match (ending, outcome) {
-            (0, FtmOutcome::Cancelled(partial))
-            | (
-                1,
-                FtmOutcome::Failed {
-                    reason: FtmSessionFailure::ProtocolViolation,
-                    partial,
-                },
-            )
-            | (
-                2,
-                FtmOutcome::Failed {
-                    reason: FtmSessionFailure::SessionTimedOut,
-                    partial,
-                },
-            ) => partial,
-            _ => panic!("exact cancellation/failure reason must survive"),
-        };
-        assert_eq!(partial.operation.peer(), peer);
-        assert_eq!(partial.sample_count(), 1);
-        assert_eq!(partial.pending, Some(pending));
-        let sample = partial.sample(0).unwrap();
-        assert_eq!(sample.dialog_token, DialogToken::new(1));
-        let next = requester
-            .start(individual(8), Instant::from_micros(20_000))
-            .unwrap();
-        assert_eq!(next.operation().session_generation(), 2);
-        assert_eq!(partial.sample(0), Some(sample));
-    }
+fn frames(count: u8) -> FtmsPerBurst {
+    FtmsPerBurst::new(U8::new(count).unwrap()).unwrap()
 }
 
-#[test]
-fn cancel_after_rx_completed_delivers_the_unconsumed_result() {
-    let peer = individual(9);
-    let mut session = start_published(FtmRequester::<1>::new(config(2, 1)), peer);
-    let initial = initial_body(1, 2);
-    session
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            Instant::from_micros(30),
-        )
-        .unwrap();
-    let final_body = follow_up_body(0, 1, 80, 160);
-    assert_eq!(
-        session.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&final_body).unwrap(),
-            None,
-            Instant::from_micros(40)
-        ),
-        Ok(FtmMeasurementDisposition::Complete { samples: 1 })
-    );
-    let (requester, FtmOutcome::Complete(result)) = session.cancel().into_parts() else {
-        panic!("cancellation must not erase a pending result")
-    };
-    assert_eq!(result.sample_count(), 1);
-    assert_eq!(result.sample(0).unwrap().dialog_token, DialogToken::new(1));
-    assert!(
-        requester
-            .start(individual(10), Instant::from_micros(50))
-            .is_ok()
-    );
-}
-
-fn ps(value: u64) -> FtmTimestampPs {
-    FtmTimestampPs::new(value).unwrap()
-}
-
-fn request_parameters(count: u8) -> FtmRequestParameters {
-    FtmRequestParameters::new(
-        0,
-        FtmBurstDuration::Millis8,
-        oer_protocols_ieee80211_wire::ftm::MinDeltaFtm::new(2),
-        None,
-        oer_protocols_ieee80211_wire::ftm::FtmAsap::AsSoonAsPossible,
-        count,
-        FtmFormatAndBandwidth::HtMixed20Mhz,
-        oer_protocols_ieee80211_wire::ftm::BurstPeriod::new(0),
-    )
-    .unwrap()
-}
-
-fn config(count: u8, attempts: u8) -> FtmRequesterConfig {
-    FtmRequesterConfig::new(
-        request_parameters(count),
-        NonZeroDuration::constant::<1_000>(),
-        NonZeroDuration::constant::<100>(),
-        NonZeroDuration::constant::<10_000>(),
-        NonZeroU8::new(attempts).unwrap(),
-    )
-    .unwrap()
-}
-
-fn response(count: u8) -> FtmResponseParameters {
-    FtmResponseParameters {
-        status: FtmResponseStatus::Success,
-        number_of_bursts_exponent: 0,
-        burst_duration: FtmBurstDuration::Millis8,
-        min_delta_ftm: oer_protocols_ieee80211_wire::ftm::MinDeltaFtm::new(2),
-        partial_tsf_timer: 10,
-        asap_capable: FtmAsapCapability::Capable,
-        asap: FtmAsap::AsSoonAsPossible,
-        ftms_per_burst: count,
-        format_and_bandwidth: FtmFormatAndBandwidth::HtMixed20Mhz,
-        burst_period: oer_protocols_ieee80211_wire::ftm::BurstPeriod::new(0),
-    }
-}
-
-fn measurement_body<const N: usize>(
-    fields: FtmMeasurementFields,
-    parameters: Option<FtmResponseParameters>,
-) -> [u8; N] {
-    let mut body = [0_u8; N];
-    let element = parameters.map(|parameters| parameters.encode_element().unwrap());
-    let information_elements = element.as_ref().map_or(&[][..], |element| &element[..]);
-    assert_eq!(
-        encode_measurement(fields, information_elements, &mut body).map(|body| body.len()),
-        Ok(N)
-    );
-    body
-}
-
-fn initial_body(
-    token: u8,
-    count: u8,
-) -> [u8; FTM_MEASUREMENT_PREFIX_LEN + FTM_PARAMETERS_ELEMENT_LEN] {
-    measurement_body(
-        FtmMeasurementFields {
-            dialog_token: DialogToken::new(token),
-            follow_up_dialog_token: DialogToken::new(0),
-            tod: FtmTimestampPs::ZERO,
-            toa: FtmTimestampPs::ZERO,
-            tod_error: FtmTodError {
-                max_error_exponent: 0,
-                not_continuous: false,
-            },
-            toa_error: FtmToaError {
-                max_error_exponent: 0,
-            },
-        },
-        Some(response(count)),
-    )
-}
-
-fn follow_up_body(
-    dialog_token: u8,
-    follow_up_dialog_token: u8,
-    t1: u64,
-    t4: u64,
-) -> [u8; FTM_MEASUREMENT_PREFIX_LEN] {
-    measurement_body(
-        FtmMeasurementFields {
-            dialog_token: DialogToken::new(dialog_token),
-            follow_up_dialog_token: DialogToken::new(follow_up_dialog_token),
-            tod: ps(t1),
-            toa: ps(t4),
-            tod_error: FtmTodError {
-                max_error_exponent: 2,
-                not_continuous: false,
-            },
-            toa_error: FtmToaError {
-                max_error_exponent: 3,
-            },
-        },
-        None,
-    )
-}
-
-fn start_published<const N: usize>(
-    requester: FtmRequester<N>,
-    peer: IndividualAddress,
-) -> FtmSession<N> {
-    let session = requester.start(peer, Instant::from_micros(10)).unwrap();
-    let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(10))
-    else {
-        panic!("request must be ready")
-    };
-    assert_eq!(transmission.body()[..3], [4, 32, 1]);
-    transmission
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-            Instant::from_micros(20),
-        )
-        .0
-}
-
-fn finish<const N: usize>(session: FtmSession<N>) -> (FtmRequester<N>, FtmSessionResult<N>) {
-    let FtmRequesterService::Finished(terminal) = session.service(Instant::from_micros(50)) else {
-        panic!("measurement already completed")
-    };
-    let (requester, FtmOutcome::Complete(result)) = terminal.into_parts() else {
-        panic!("complete result")
-    };
-    (requester, result)
-}
-
-fn failure<const N: usize>(session: FtmSession<N>) -> FtmSessionFailure {
-    let (_, FtmOutcome::Failed { reason, .. }) = session.cancel().into_parts() else {
-        panic!("session already failed")
-    };
-    reason
-}
-
-#[test]
-fn config_rejects_unbounded_or_scheduled_profiles() {
-    let multiple = FtmRequestParameters::new(
-        1,
-        FtmBurstDuration::Millis8,
-        oer_protocols_ieee80211_wire::ftm::MinDeltaFtm::new(2),
-        None,
-        oer_protocols_ieee80211_wire::ftm::FtmAsap::AsSoonAsPossible,
-        4,
-        FtmFormatAndBandwidth::HtMixed20Mhz,
-        oer_protocols_ieee80211_wire::ftm::BurstPeriod::new(1),
-    )
-    .unwrap();
-    assert_eq!(
-        FtmRequesterConfig::new(
-            multiple,
-            NonZeroDuration::constant::<1>(),
-            NonZeroDuration::constant::<1>(),
-            NonZeroDuration::constant::<1>(),
-            NonZeroU8::MIN
-        ),
-        Err(FtmRequesterConfigError::MultipleBurstsUnsupported)
-    );
-    let unbounded = FtmRequestParameters::new(
-        0,
-        FtmBurstDuration::Millis8,
-        oer_protocols_ieee80211_wire::ftm::MinDeltaFtm::new(2),
-        None,
-        oer_protocols_ieee80211_wire::ftm::FtmAsap::AsSoonAsPossible,
-        0,
-        FtmFormatAndBandwidth::HtMixed20Mhz,
-        oer_protocols_ieee80211_wire::ftm::BurstPeriod::new(0),
-    )
-    .unwrap();
-    assert_eq!(
-        FtmRequesterConfig::new(
-            unbounded,
-            NonZeroDuration::constant::<1>(),
-            NonZeroDuration::constant::<1>(),
-            NonZeroDuration::constant::<1>(),
-            NonZeroU8::MIN
-        ),
-        Err(FtmRequesterConfigError::NoMeasurementCountPreferenceUnsupported)
-    );
-}
-
-#[test]
-fn request_retries_transfer_the_only_session_owner() {
-    let session = FtmRequester::<2>::new(config(2, 2))
-        .start(individual(1), Instant::from_micros(0))
-        .unwrap();
-    let refused = session.refuse_request(71);
-    assert_eq!(refused.request, 71);
-    assert_eq!(
-        refused.wait,
-        FtmWaitSource::SessionTerminal(session.operation())
-    );
-    let FtmRequesterService::Transmit(first) = session.service(Instant::from_micros(0)) else {
-        panic!()
-    };
-    let first_generation = first.transmission_generation();
-    let (session, event) = first.complete(
-        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Unacknowledged,
-        Instant::from_micros(10),
-    );
-    assert_eq!(
-        event,
-        FtmRequesterEvent::RequestRetryScheduled {
-            retry_at: Instant::from_micros(110)
-        }
-    );
-    let FtmRequesterService::Wait(session) = session.service(Instant::from_micros(109)) else {
-        panic!("retry must wait")
-    };
-    let FtmRequesterService::Transmit(second) = session.service(Instant::from_micros(110)) else {
-        panic!("retry due")
-    };
-    assert_ne!(first_generation, second.transmission_generation());
-    let (session, _) = second.complete(
-        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-        Instant::from_micros(111),
-    );
-    assert_eq!(session.next_deadline(), Some(Instant::from_micros(1_111)));
-}
-
-/// A deadline past the end of time is that end, and the diagnostic numbers wrap: neither refuses.
-#[test]
-fn the_ends_of_the_clock_and_of_the_numbers_refuse_nothing() {
-    let end = Instant::from_micros(u64::MAX);
-    let mut requester = FtmRequester::<1>::new(config(2, 2));
-    requester.session_generation = u32::MAX;
-    requester.transmission_generation = u32::MAX;
-    let session = requester.start(individual(1), end).unwrap();
-    assert_eq!(session.operation().session_generation(), 0);
-    let FtmRequesterService::Transmit(transmission) = session.service(end) else {
-        panic!("the request is due");
-    };
-    assert_eq!(transmission.transmission_generation(), 0);
-    let (session, event) = transmission.complete(MpduOutcome::Acknowledged, end);
-    assert_eq!(
-        event,
-        FtmRequesterEvent::RequestPublished {
-            response_deadline: end,
-            session_deadline: end,
-        }
-    );
-    assert_eq!(session.next_deadline(), Some(end));
-}
-
-#[test]
-fn three_ftm_frames_deliver_two_owned_samples_without_claiming_distance() {
-    let peer = individual(0x22);
-    let mut requester = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-
-    let initial = initial_body(1, 3);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(1_100), ps(1_200)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        ),
-        Ok(FtmMeasurementDisposition::InitialAccepted {
-            dialog_token: DialogToken::new(1),
-            allocated_ftms_per_burst: 3,
-            maximum_samples: 2,
-        })
-    );
-
-    let follow_up = follow_up_body(2, 1, 1_000, 1_400);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&follow_up).unwrap(),
-            Some(FtmLocalExchangeTiming::new(2, ps(1_500), ps(1_600)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        ),
-        Ok(FtmMeasurementDisposition::SampleAccepted {
-            dialog_token: DialogToken::new(1),
-            sample_index: 0,
-        })
-    );
-    let terminal = follow_up_body(0, 2, 1_400, 1_800);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&terminal).unwrap(),
-            None,
-            oer_portable_time_values::Instant::from_micros(50),
-        ),
-        Ok(FtmMeasurementDisposition::Complete { samples: 2 })
-    );
-
-    let (_requester, result) = finish(requester);
-    assert_eq!(result.peer, peer);
-    assert_eq!(result.sample_count(), 2);
-    assert_eq!(
-        result.sample(0).unwrap().raw_interval_difference(),
-        Ok(FtmRawIntervalDifferencePs {
-            responder_round_trip_ps: 400,
-            initiator_turnaround_ps: 100,
-            difference_ps: 300,
-        })
-    );
-    assert_eq!(
-        result.sample(1).unwrap().raw_interval_difference(),
-        Ok(FtmRawIntervalDifferencePs {
-            responder_round_trip_ps: 400,
-            initiator_turnaround_ps: 100,
-            difference_ps: 300,
-        })
-    );
-    let next = _requester.start(peer, Instant::from_micros(60)).unwrap();
-    let (_, FtmOutcome::Cancelled(empty)) = next.cancel().into_parts() else {
-        panic!("the next session has no measurement")
-    };
-    assert_eq!(empty.sample_count(), 0);
-    assert!(empty.sample(0).is_none());
-    assert_eq!(result.sample_count(), 2);
-    assert_eq!(result.sample(0).unwrap().dialog_token, DialogToken::new(1));
-    assert_eq!(result.sample(1).unwrap().dialog_token, DialogToken::new(2));
-    assert!(result.sample(2).is_none());
-}
-
-#[test]
-fn ftm_retransmission_deduplicates_follow_up_but_owns_new_token() {
-    let peer = individual(3);
-    let mut requester = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    let initial = initial_body(1, 3);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        )
-        .unwrap();
-    let measured = follow_up_body(2, 1, 80, 160);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&measured).unwrap(),
-            Some(FtmLocalExchangeTiming::new(2, ps(200), ps(220)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        )
-        .unwrap();
-    let retry = follow_up_body(3, 1, 80, 160);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&retry).unwrap(),
-            Some(FtmLocalExchangeTiming::new(3, ps(300), ps(320)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(50),
-        ),
-        Ok(FtmMeasurementDisposition::DuplicateSample {
-            dialog_token: DialogToken::new(1)
-        })
-    );
-    let terminal = follow_up_body(0, 3, 280, 360);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&terminal).unwrap(),
-            None,
-            oer_portable_time_values::Instant::from_micros(60),
-        )
-        .unwrap();
-    let (_requester, result) = finish(requester);
-    assert_eq!(result.sample_count(), 2);
-    assert!(result.sample(0).is_some());
-    assert_eq!(result.sample(1).unwrap().dialog_token, DialogToken::new(3));
-}
-
-#[test]
-fn abandoned_retransmission_token_cannot_be_reused() {
-    let peer = individual(4);
-    let mut requester = start_published(FtmRequester::<3>::new(config(4, 1)), peer);
-    let initial = initial_body(1, 4);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        )
-        .unwrap();
-    let measured = follow_up_body(2, 1, 80, 160);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&measured).unwrap(),
-            Some(FtmLocalExchangeTiming::new(2, ps(200), ps(220)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        )
-        .unwrap();
-    let retry = follow_up_body(3, 1, 80, 160);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&retry).unwrap(),
-            Some(FtmLocalExchangeTiming::new(3, ps(300), ps(320)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(50),
-        )
-        .unwrap();
-    let reused = follow_up_body(2, 3, 280, 360);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&reused).unwrap(),
-            Some(FtmLocalExchangeTiming::new(2, ps(400), ps(420)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(60),
-        ),
-        Err(FtmRequesterError::DialogTokenReused)
-    );
-    assert_eq!(failure(requester), FtmSessionFailure::ProtocolViolation);
-}
-
-#[test]
-fn capacity_and_hardware_admission_fail_before_publication() {
-    let requester = FtmRequester::<1>::new(config(2, 1));
-    let session = requester
-        .start(individual(1), Instant::from_micros(0))
-        .unwrap();
-    assert_eq!(session.operation().session_generation(), 1);
-    assert!(matches!(
-        session.service(Instant::from_micros(0)),
-        FtmRequesterService::Transmit(_)
-    ));
-    let too_small = FtmRequester::<1>::new(config(3, 1));
-    let refusal = too_small
-        .start(individual(1), Instant::from_micros(0))
-        .err()
-        .unwrap();
-    assert_eq!(
-        refusal.error,
-        FtmRequesterError::CapacityTooSmall {
-            required_samples: 2,
-            capacity: 1
-        }
-    );
-    assert_eq!(refusal.owner.config(), config(3, 1));
-    let session = FtmRequester::<2>::new(config(3, 1))
-        .start(individual(1), Instant::from_micros(0))
-        .unwrap();
-    let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(0))
-    else {
-        panic!()
-    };
-    let (terminal, event) = transmission.reject_hardware_admission();
-    assert_eq!(
-        event,
-        FtmRequesterEvent::Failed(FtmSessionFailure::HardwareAdmissionRejected)
-    );
-    let (requester, FtmOutcome::Failed { reason, partial }) = terminal.into_parts() else {
-        panic!()
-    };
-    assert_eq!(reason, FtmSessionFailure::HardwareAdmissionRejected);
-    assert_eq!(partial.sample_count(), 0);
-    assert!(
-        requester
-            .start(individual(2), Instant::from_micros(0))
-            .is_ok()
-    );
-}
-
-#[test]
-fn one_ftm_frame_is_a_terminal_initial_with_zero_samples() {
-    let peer = individual(5);
-    let mut requester = start_published(FtmRequester::<0>::new(config(1, 1)), peer);
-    let terminal_initial = initial_body(0, 1);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&terminal_initial).unwrap(),
-            None,
-            oer_portable_time_values::Instant::from_micros(30),
-        ),
-        Ok(FtmMeasurementDisposition::Complete { samples: 0 })
-    );
-    let (_requester, result) = finish(requester);
-    assert_eq!(result.negotiated.ftms_per_burst, 1);
-    assert_eq!(result.sample_count(), 0);
-
-    let mut nonterminal = start_published(FtmRequester::<0>::new(config(1, 1)), peer);
-    let invalid = initial_body(1, 1);
-    assert_eq!(
-        nonterminal.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&invalid).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        ),
-        Err(FtmRequesterError::TooManyMeasurements)
-    );
-    assert_eq!(nonterminal.owner.samples.len(), 0);
-}
-
-#[test]
-fn initial_retransmission_replaces_timing_and_tokens_wrap_consecutively() {
-    let peer = individual(6);
-    let mut requester = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    let initial = initial_body(254, 3);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(254, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        )
-        .unwrap();
-
-    let retransmission = initial_body(255, 3);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&retransmission).unwrap(),
-            Some(FtmLocalExchangeTiming::new(255, ps(200), ps(220)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        ),
-        Ok(FtmMeasurementDisposition::InitialRetransmissionAccepted {
-            abandoned_dialog_token: DialogToken::new(254),
-            dialog_token: DialogToken::new(255),
-        })
-    );
-
-    let follow_up = follow_up_body(1, 255, 180, 260);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&follow_up).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(300), ps(320)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(50),
-        ),
-        Ok(FtmMeasurementDisposition::SampleAccepted {
-            dialog_token: DialogToken::new(255),
-            sample_index: 0,
-        })
-    );
-    let terminal = follow_up_body(0, 1, 280, 360);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&terminal).unwrap(),
-            None,
-            oer_portable_time_values::Instant::from_micros(60),
-        )
-        .unwrap();
-    let (_requester, result) = finish(requester);
-    assert_eq!(result.sample_count(), 2);
-    assert_eq!(
-        result.sample(0).unwrap().dialog_token,
-        DialogToken::new(255)
-    );
-    assert_eq!(result.sample(0).unwrap().initiator_arrival_t2_ps, ps(200));
-}
-
-#[test]
-fn nonconsecutive_dialog_token_fails_before_sample_mutation() {
-    let peer = individual(7);
-    let mut requester = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    let initial = initial_body(1, 3);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        )
-        .unwrap();
-    let skipped = follow_up_body(3, 1, 80, 160);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&skipped).unwrap(),
-            Some(FtmLocalExchangeTiming::new(3, ps(200), ps(220)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        ),
-        Err(FtmRequesterError::DialogTokenOutOfSequence {
-            expected: DialogToken::new(2),
-            actual: DialogToken::new(3),
-        })
-    );
-    assert_eq!(requester.owner.samples.len(), 0);
-    assert_eq!(failure(requester), FtmSessionFailure::ProtocolViolation);
-}
-
-#[test]
-fn initial_retransmission_must_preserve_the_negotiated_body() {
-    let peer = individual(8);
-    let mut requester = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    let initial = initial_body(1, 3);
-    requester
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(30),
-        )
-        .unwrap();
-
-    let changed = initial_body(2, 2);
-    assert_eq!(
-        requester.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&changed).unwrap(),
-            Some(FtmLocalExchangeTiming::new(2, ps(200), ps(220)).unwrap()),
-            oer_portable_time_values::Instant::from_micros(40),
-        ),
-        Err(FtmRequesterError::InitialRetransmissionMismatch)
-    );
-    assert_eq!(requester.owner.samples.len(), 0);
-    assert_eq!(failure(requester), FtmSessionFailure::ProtocolViolation);
-}
-
-#[test]
-fn timestamp_wrap_is_bounded_to_half_range() {
-    let exchange = FtmRawExchange {
-        dialog_token: DialogToken::new(1),
-        responder_departure_t1_ps: ps(FTM_TIMESTAMP_MASK - 9),
-        responder_ack_arrival_t4_ps: ps(20),
-        initiator_arrival_t2_ps: ps(100),
-        initiator_ack_departure_t3_ps: ps(110),
-        tod_error: FtmTodError {
-            max_error_exponent: 1,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 1,
-        },
-    };
-    assert_eq!(
-        exchange.raw_interval_difference(),
-        Ok(FtmRawIntervalDifferencePs {
-            responder_round_trip_ps: 30,
-            initiator_turnaround_ps: 10,
-            difference_ps: 20,
-        })
-    );
-    let ambiguous = FtmRawExchange {
-        responder_ack_arrival_t4_ps: ps(FTM_TIMESTAMP_HALF_RANGE),
-        responder_departure_t1_ps: ps(0),
-        ..exchange
-    };
-    assert_eq!(
-        ambiguous.raw_interval_difference(),
-        Err(FtmTimestampArithmeticError::AmbiguousResponderWrap)
-    );
-}
-
-#[test]
-fn local_timing_proves_a_nonzero_token_through_the_bitmap_boundary() {
-    assert_eq!(
-        FtmLocalExchangeTiming::new(0, ps(100), ps(120)),
-        Err(FtmRequesterError::ZeroLocalDialogToken),
-    );
-    let mut tokens = TokenSet::EMPTY;
-    for token in [1, 31, 32, 254, 255] {
-        let timing = FtmLocalExchangeTiming::new(token, ps(100), ps(120)).unwrap();
-        assert_eq!(timing.dialog_token.get(), token);
-        assert!(!tokens.contains(DialogToken::new(token)));
-        tokens.insert(timing.dialog_token);
-        assert!(tokens.contains(DialogToken::new(token)));
-    }
-    assert!(!tokens.contains(DialogToken::new(0)));
-}
-
-fn individual(octet: u8) -> IndividualAddress {
+fn peer(octet: u8) -> IndividualAddress {
     IndividualAddress::new(Eui48::new([2, octet, octet, octet, octet, octet])).unwrap()
 }
 
-/// A frame of two zero tokens ends the session with the samples it has.
-#[test]
-fn a_frame_of_two_zero_tokens_is_the_terminal_one() {
-    let peer = individual(11);
-    let mut session = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    session
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial_body(1, 3)).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            Instant::from_micros(30),
-        )
-        .unwrap();
-    let mut terminal = [0; FTM_MEASUREMENT_PREFIX_LEN];
-    terminal[..2].copy_from_slice(&[4, 33]);
-    assert_eq!(
-        session.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&terminal).unwrap(),
-            None,
-            Instant::from_micros(40),
-        ),
-        Ok(FtmMeasurementDisposition::Complete { samples: 0 })
-    );
+fn at(micros: u64) -> Instant {
+    Instant::from_micros(micros)
 }
 
-/// A repeated initial frame names a token: one of zero is none.
-#[test]
-fn an_initial_retransmission_of_no_token_is_refused() {
-    let peer = individual(12);
-    let mut session = start_published(FtmRequester::<2>::new(config(3, 1)), peer);
-    session
-        .on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial_body(1, 3)).unwrap(),
-            Some(FtmLocalExchangeTiming::new(1, ps(100), ps(120)).unwrap()),
-            Instant::from_micros(30),
-        )
-        .unwrap();
-    assert_eq!(
-        session.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&initial_body(0, 3)).unwrap(),
-            None,
-            Instant::from_micros(40),
-        ),
-        Err(FtmRequesterError::InitialRetransmissionMismatch)
-    );
+fn ps<C>(picoseconds: u64) -> FtmInstant<C> {
+    FtmInstant::new(U64::new(picoseconds).unwrap())
 }
 
-/// A negotiation the requester did not ask for ends the session as a
-/// protocol violation; one within the request is admitted.
-#[test]
-fn a_negotiation_outside_the_request_is_a_protocol_violation() {
-    use oer_protocols_ieee80211_wire::ftm::{BurstPeriod, MinDeltaFtm};
-    let peer = individual(5);
-    let initial = |parameters: FtmResponseParameters| {
-        measurement_body::<{ FTM_MEASUREMENT_PREFIX_LEN + FTM_PARAMETERS_ELEMENT_LEN }>(
-            FtmMeasurementFields {
-                dialog_token: DialogToken::new(0),
-                follow_up_dialog_token: DialogToken::new(0),
-                tod: FtmTimestampPs::ZERO,
-                toa: FtmTimestampPs::ZERO,
-                tod_error: FtmTodError {
-                    max_error_exponent: 0,
-                    not_continuous: false,
-                },
-                toa_error: FtmToaError {
-                    max_error_exponent: 0,
-                },
-            },
-            Some(parameters),
-        )
-    };
-    let outcome = |parameters: FtmResponseParameters, count: u8| {
-        let mut session = start_published(FtmRequester::<1>::new(config(count, 1)), peer);
-        let body = initial(parameters);
-        let disposition = session.on_measurement(
-            peer,
-            FtmMeasurement::decode_body(&body).unwrap(),
-            None,
-            Instant::from_micros(30),
-        );
-        (disposition, session)
-    };
-    let admitted = [
-        response(1),
-        FtmResponseParameters {
-            min_delta_ftm: MinDeltaFtm::new(3),
-            ..response(1)
-        },
-        FtmResponseParameters {
-            burst_duration: FtmBurstDuration::Millis4,
-            ..response(1)
-        },
-        FtmResponseParameters {
-            ftms_per_burst: 2,
-            ..response(1)
-        },
-    ];
-    for (parameters, count) in admitted.into_iter().zip([1, 1, 1, 2]) {
-        let (disposition, _) = outcome(parameters, count);
-        assert!(disposition.is_ok(), "{parameters:?}: {disposition:?}");
+fn token(value: u8) -> FtmDialogToken {
+    FtmDialogToken::new(NonZeroU8::new(value).unwrap())
+}
+
+/// Our times of the frame `token`: it is held for 100 ps.
+fn local(token: u8) -> FtmLocalTimes {
+    let arrival = 1_000 * u64::from(token);
+    FtmLocalTimes {
+        arrival: ps(arrival),
+        ack_departure: ps(arrival + 100),
     }
-    let refused = [
+}
+
+/// The peer's times of the frame `token`: its Ack came after 400 ps.
+fn follow_up(token: u8) -> FtmFollowUp {
+    let departure = 5_000 * u64::from(token);
+    FtmFollowUp {
+        token: self::token(token),
+        departure: ps(departure),
+        departure_error: FtmErrorExponent::new(U8::constant::<2>()),
+        time_base: FtmTimeBase::Continuous,
+        ack_arrival: Some(ps(departure + 400)),
+        ack_arrival_error: FtmErrorExponent::new(U8::constant::<3>()),
+    }
+}
+
+fn policy(values: FtmPolicyValues) -> FtmPolicy<3> {
+    FtmPolicy::new(values).unwrap()
+}
+
+/// Runs `act` on a requester of these values.
+fn of(values: FtmPolicyValues, act: impl for<'r> FnOnce(Requester<'r>)) {
+    let mut room = FtmRoom::EMPTY;
+    act(FtmRequester::new(&mut room, policy(values)));
+}
+
+fn requester(act: impl for<'r> FnOnce(Requester<'r>)) {
+    of(VALUES, act);
+}
+
+fn starts(of: &mut Requester<'_>, whom: u8, now: u64) {
+    let FtmPlace::Idle(idle) = of.place() else {
+        panic!("no session runs");
+    };
+    idle.start(peer(whom), at(now));
+}
+
+fn request<'r>(of: &mut Requester<'r>, now: u64) -> FtmTransmission<'r> {
+    match of.service(at(now)) {
+        FtmService::Transmit(request) => request,
+        other => panic!("the request is due: {other:?}"),
+    }
+}
+
+fn rests(of: &mut Requester<'_>, now: u64) -> bool {
+    matches!(of.service(at(now)), FtmService::Idle)
+}
+
+/// The request to [`PEER`] was delivered at 10.
+fn asked(of: &mut Requester<'_>) {
+    starts(of, PEER, 10);
+    let sent = request(of, 10);
+    let published = of.complete(sent, Acknowledged, at(10));
+    assert!(matches!(published, Some(FtmEvent::RequestPublished { .. })));
+}
+
+/// A frame of the peer at 20, over the air: its tokens, and the answer it carries.
+fn hears_from(
+    of: &mut Requester<'_>,
+    from: u8,
+    (token, follow_up): (u8, Option<FtmFollowUp>),
+    response: Option<FtmResponse>,
+) -> FtmHeard {
+    let mut body = [0; 32];
+    let element = response.map(FtmResponse::encode_element);
+    let prefix = encode_measurement(NonZeroU8::new(token).map(FtmDialogToken::new), follow_up);
+    let whole = prefix.iter().chain(element.iter().flatten());
+    let length = whole.clone().count();
+    for (to, from) in body.iter_mut().zip(whole) {
+        *to = *from;
+    }
+    let measurement = FtmMeasurement::decode_body(&body[..length]).unwrap();
+    of.on_measurement(peer(from), &measurement, local(token), at(20))
+}
+
+fn first(of: &mut Requester<'_>, token: u8, granted: FtmAllocation) -> FtmHeard {
+    hears_from(of, PEER, (token, None), Some(FtmResponse::Granted(granted)))
+}
+
+/// The frame `token` with the times of the frame `follows`.
+fn next(of: &mut Requester<'_>, token: u8, follows: u8) -> FtmHeard {
+    hears_from(of, PEER, (token, Some(follow_up(follows))), None)
+}
+
+/// How the session with [`PEER`] ended, and the tokens of its exchanges.
+fn ended(of: &mut Requester<'_>) -> (FtmEnd, std::vec::Vec<u8>) {
+    let FtmPlace::Ended(ended) = of.place() else {
+        panic!("the session ended");
+    };
+    assert_eq!(ended.peer(), peer(PEER));
+    let tokens = ended.exchanges().iter();
+    let tokens = tokens.map(|exchange| exchange.peer.token.value().get());
+    (ended.end(), tokens.collect())
+}
+
+fn violated(of: &mut Requester<'_>) -> FtmViolation {
+    match ended(of).0 {
+        FtmEnd::Failed(FtmFailure::Violation(violation)) => violation,
+        other => panic!("a violation: {other:?}"),
+    }
+}
+
+#[test]
+fn a_policy_has_room_for_its_exchanges_and_time_for_an_answer() {
+    assert_eq!(FtmPolicy::<3>::new(VALUES).err(), None);
+    assert_eq!(
+        FtmPolicy::<2>::new(VALUES).err(),
+        Some(FtmPolicyError::NoRoom { exchanges: 3 })
+    );
+    let equal = FtmPolicyValues {
+        response_timeout: VALUES.session_timeout,
+        ..VALUES
+    };
+    assert_eq!(FtmPolicy::<3>::new(equal).err(), None);
+    let shorter = FtmPolicyValues {
+        session_timeout: NonZeroDuration::constant::<999>(),
+        ..VALUES
+    };
+    assert_eq!(
+        FtmPolicy::<3>::new(shorter).err(),
+        Some(FtmPolicyError::SessionShorterThanResponse)
+    );
+}
+
+/// The request names what the policy prefers, a single burst and at once.
+#[test]
+fn a_request_asks_for_the_policys_session() {
+    use oer_protocols_ieee80211_wire::ftm::FtmRequest;
+    for (format, field) in [
+        (FtmRequestFormat::Any, None),
         (
-            FtmResponseParameters {
-                number_of_bursts_exponent: 1,
-                burst_period: BurstPeriod::new(1),
-                ..response(1)
-            },
-            1,
+            FtmRequestFormat::NonHt20Mhz,
+            Some(FtmFormatAndBandwidth::NonHt20Mhz),
         ),
         (
-            FtmResponseParameters {
-                asap: FtmAsap::AtPartialTsf,
-                ..response(1)
-            },
-            1,
+            FtmRequestFormat::HtMixed20Mhz,
+            Some(FtmFormatAndBandwidth::HtMixed20Mhz),
         ),
-        (
-            FtmResponseParameters {
-                asap_capable: FtmAsapCapability::Incapable,
-                ..response(1)
-            },
-            1,
-        ),
-        (response(2), 1),
-        (
-            FtmResponseParameters {
-                min_delta_ftm: MinDeltaFtm::new(1),
-                ..response(1)
-            },
-            1,
-        ),
-        (
-            FtmResponseParameters {
-                burst_duration: FtmBurstDuration::Millis16,
-                ..response(1)
-            },
-            1,
-        ),
-        (
-            FtmResponseParameters {
-                format_and_bandwidth: FtmFormatAndBandwidth::NonHt20Mhz,
-                ..response(1)
-            },
-            1,
-        ),
-        (
-            FtmResponseParameters {
-                format_and_bandwidth: FtmFormatAndBandwidth::Vht20Mhz,
-                ..response(1)
-            },
-            1,
-        ),
-    ];
-    for (parameters, count) in refused {
-        let (disposition, session) = outcome(parameters, count);
+    ] {
+        of(FtmPolicyValues { format, ..VALUES }, |mut of| {
+            starts(&mut of, PEER, 0);
+            let sent = request(&mut of, 0);
+            let read = FtmRequest::decode_body(sent.body()).unwrap();
+            assert_eq!(
+                read.parameters,
+                Some(FtmRequestParameters {
+                    bursts: Some(RequestedBursts::SINGLE),
+                    burst_duration: VALUES.burst_duration,
+                    min_delta: VALUES.min_delta,
+                    first_burst: None,
+                    asap: FtmAsap::AsSoonAsPossible,
+                    ftms_per_burst: Some(VALUES.ftms_per_burst),
+                    format_and_bandwidth: field,
+                    burst_period: BurstPeriod::NONE,
+                })
+            );
+        });
+    }
+}
+
+/// A request goes at its time, again in the policy's time, and as often as the policy says.
+#[test]
+fn a_request_goes_as_often_as_the_policy_says() {
+    requester(|mut of| {
+        starts(&mut of, PEER, 50);
+        assert_eq!(of.next_deadline(), Some(at(50)));
+        assert!(rests(&mut of, 49));
+        let sent = request(&mut of, 50);
+        assert!(
+            rests(&mut of, 90_000) && of.next_deadline().is_none(),
+            "it is out"
+        );
+        let again = FtmEvent::RequestRetryScheduled { retry_at: at(160) };
+        assert_eq!(of.complete(sent, Unacknowledged, at(60)), Some(again));
+        assert!(rests(&mut of, 159));
+        let sent = request(&mut of, 160);
         assert_eq!(
-            disposition,
-            Err(FtmRequesterError::UnsupportedNegotiation),
-            "{parameters:?}"
+            of.complete(sent, Unacknowledged, at(170)),
+            Some(FtmEvent::Ended)
         );
-        assert_eq!(failure(session), FtmSessionFailure::ProtocolViolation);
+        let end = FtmEnd::Failed(FtmFailure::RequestNotDelivered);
+        assert_eq!(ended(&mut of), (end, [].into()));
+    });
+}
+
+/// The peer's answer is waited for until its time and no longer: then the request goes again, or was
+/// the last.
+#[test]
+fn a_request_without_an_answer_goes_again() {
+    requester(|mut of| {
+        starts(&mut of, PEER, 0);
+        let sent = request(&mut of, 0);
+        assert_eq!(
+            of.complete(sent, Acknowledged, at(10)),
+            Some(FtmEvent::RequestPublished {
+                response_deadline: at(1_010),
+                session_deadline: at(10_010),
+            })
+        );
+        assert_eq!(of.next_deadline(), Some(at(1_010)));
+        assert!(rests(&mut of, 1_009));
+        assert!(matches!(
+            of.service(at(1_010)),
+            FtmService::Event(FtmEvent::RequestRetryScheduled { retry_at }) if retry_at == at(1_110)
+        ));
+        let sent = request(&mut of, 1_110);
+        let _ = of.complete(sent, Acknowledged, at(1_110));
+        assert!(matches!(
+            of.service(at(2_110)),
+            FtmService::Event(FtmEvent::Ended)
+        ));
+        assert_eq!(ended(&mut of).0, FtmEnd::Failed(FtmFailure::NoResponse));
+    });
+}
+
+/// A deadline past the end of time is that end.
+#[test]
+fn the_end_of_the_clock_refuses_nothing() {
+    requester(|mut of| {
+        starts(&mut of, PEER, u64::MAX);
+        let sent = request(&mut of, u64::MAX);
+        assert_eq!(
+            of.complete(sent, Acknowledged, at(u64::MAX)),
+            Some(FtmEvent::RequestPublished {
+                response_deadline: at(u64::MAX),
+                session_deadline: at(u64::MAX),
+            })
+        );
+    });
+}
+
+/// Four frames give three exchanges, each with our times of the frame that the next one follows.
+#[test]
+fn a_session_gives_the_exchanges_that_were_granted() {
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Granted);
+        assert_eq!(of.next_deadline(), Some(at(10_010)));
+        assert_eq!(next(&mut of, 2, 1), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 3, 2), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 0, 3), FtmHeard::Ended);
+        assert_eq!(
+            ended(&mut of),
+            (FtmEnd::Complete(GRANTED), [1, 2, 3].into())
+        );
+        let FtmPlace::Ended(done) = of.place() else {
+            panic!("until it is read");
+        };
+        let exchange = done.exchanges()[1];
+        assert_eq!((exchange.peer, exchange.local), (follow_up(2), local(2)));
+        assert_eq!(
+            exchange.round_trip().unwrap().flight,
+            FtmSpan::from_picoseconds(300)
+        );
+        done.read();
+        assert!(matches!(of.place(), FtmPlace::Idle(_)));
+        // The next session begins with none.
+        asked(&mut of);
+        assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Granted);
+        assert_eq!(hears_from(&mut of, PEER, (0, None), None), FtmHeard::Ended);
+        assert_eq!(ended(&mut of), (FtmEnd::Complete(GRANTED), [].into()));
+    });
+}
+
+/// One granted frame is the last one, and gives no exchange. One more is too many.
+#[test]
+fn a_session_of_one_frame_has_no_exchange() {
+    let one = FtmAllocation {
+        ftms_per_burst: frames(1),
+        ..GRANTED
+    };
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(first(&mut of, 0, one), FtmHeard::Ended);
+        assert_eq!(ended(&mut of), (FtmEnd::Complete(one), [].into()));
+    });
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(first(&mut of, 1, one), FtmHeard::Ended);
+        assert_eq!(violated(&mut of), FtmViolation::TooManyFrames);
+    });
+}
+
+/// The last exchange is in the last frame: a frame that has it and a token too is one too many, and so
+/// is an exchange behind it.
+#[test]
+fn more_frames_than_granted_end_the_session() {
+    requester(|mut of| {
+        asked(&mut of);
+        let two = FtmAllocation {
+            ftms_per_burst: frames(2),
+            ..GRANTED
+        };
+        let _ = first(&mut of, 1, two);
+        assert_eq!(next(&mut of, 2, 1), FtmHeard::Ended);
+        assert_eq!(violated(&mut of), FtmViolation::TooManyFrames);
+        assert_eq!(ended(&mut of).1, []);
+    });
+}
+
+/// The peer missed our Ack and sends the frame again with the next token: the same times are no
+/// second exchange, and the frame's own times are those of the new one.
+#[test]
+fn a_frame_sent_again_gives_no_second_exchange() {
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(first(&mut of, 254, GRANTED), FtmHeard::Granted);
+        assert_eq!(first(&mut of, 255, GRANTED), FtmHeard::Granted);
+        assert_eq!(next(&mut of, 1, 255), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 2, 255), FtmHeard::Repeated);
+        assert_eq!(next(&mut of, 0, 2), FtmHeard::Ended);
+        assert_eq!(ended(&mut of), (FtmEnd::Complete(GRANTED), [255, 2].into()));
+        let FtmPlace::Ended(done) = of.place() else {
+            panic!("until it is read");
+        };
+        let locals = done.exchanges().iter().map(|exchange| exchange.local);
+        assert!(locals.eq([local(255), local(2)]));
+    });
+}
+
+/// The very same frame changes nothing. One of its token that says anything else is no copy of it.
+#[test]
+fn the_same_frame_twice_is_a_duplicate() {
+    requester(|mut of| {
+        asked(&mut of);
+        let _ = first(&mut of, 1, GRANTED);
+        assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Duplicate);
+        let _ = next(&mut of, 2, 1);
+        assert_eq!(next(&mut of, 2, 1), FtmHeard::Duplicate);
+        assert_eq!(next(&mut of, 2, 2), FtmHeard::Ended);
+        let expected = token(3);
+        let actual = token(2);
+        assert_eq!(
+            violated(&mut of),
+            FtmViolation::TokenOutOfSequence { expected, actual }
+        );
+        assert_eq!(ended(&mut of).1, [1]);
+    });
+}
+
+/// A frame of an exchange that is over, or of none, changes nothing.
+#[test]
+fn a_frame_that_follows_neither_of_the_last_two_is_stale() {
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(next(&mut of, 2, 1), FtmHeard::Stale, "no session began");
+        let _ = first(&mut of, 1, GRANTED);
+        assert_eq!(hears_from(&mut of, PEER, (2, None), None), FtmHeard::Stale);
+        let _ = next(&mut of, 2, 1);
+        assert_eq!(next(&mut of, 3, 9), FtmHeard::Stale);
+        for changed in [
+            FtmFollowUp {
+                departure: ps(1),
+                ..follow_up(1)
+            },
+            FtmFollowUp {
+                departure_error: FtmErrorExponent::new(U8::ZERO),
+                ..follow_up(1)
+            },
+            FtmFollowUp {
+                time_base: FtmTimeBase::Broken,
+                ..follow_up(1)
+            },
+            FtmFollowUp {
+                ack_arrival: None,
+                ..follow_up(1)
+            },
+            FtmFollowUp {
+                ack_arrival_error: FtmErrorExponent::new(U8::ZERO),
+                ..follow_up(1)
+            },
+        ] {
+            let heard = hears_from(&mut of, PEER, (3, Some(changed)), None);
+            assert_eq!(heard, FtmHeard::Stale, "{changed:?}");
+        }
+        assert_eq!(next(&mut of, 0, 1), FtmHeard::Stale, "that one is over");
+        assert_eq!(next(&mut of, 3, 2), FtmHeard::Exchange);
+    });
+}
+
+#[test]
+fn a_token_that_is_not_the_next_ends_the_session() {
+    requester(|mut of| {
+        asked(&mut of);
+        let _ = first(&mut of, 1, GRANTED);
+        assert_eq!(next(&mut of, 3, 1), FtmHeard::Ended);
+        let (expected, actual) = (token(2), token(3));
+        assert_eq!(
+            violated(&mut of),
+            FtmViolation::TokenOutOfSequence { expected, actual }
+        );
+        assert_eq!(ended(&mut of).1, []);
+    });
+}
+
+/// The answer comes again only as it was, in a frame that has a token and follows none, and before an
+/// exchange.
+#[test]
+fn an_answer_comes_again_only_as_it_was() {
+    let answer = Some(FtmResponse::Granted(GRANTED));
+    let other = Some(FtmResponse::Granted(FtmAllocation {
+        ftms_per_burst: frames(3),
+        ..GRANTED
+    }));
+    for (behind, tokens, response) in [
+        (false, (2, None), other),
+        (false, (2, None), Some(FtmResponse::Incapable)),
+        (false, (0, None), answer),
+        (false, (2, Some(follow_up(1))), answer),
+        (true, (3, None), answer),
+    ] {
+        requester(|mut of| {
+            asked(&mut of);
+            let _ = first(&mut of, 1, GRANTED);
+            if behind {
+                let _ = next(&mut of, 2, 1);
+            }
+            let heard = hears_from(&mut of, PEER, tokens, response);
+            assert_eq!(heard, FtmHeard::Ended, "{tokens:?}");
+            assert_eq!(violated(&mut of), FtmViolation::OtherResponse);
+        });
     }
+}
+
+/// A peer that refuses ends the session with its reason, and one that says nothing of it too.
+#[test]
+fn a_refusal_ends_the_session() {
+    let after = RetryAfter::new(U8::constant::<9>());
+    for (response, failure) in [
+        (Some(FtmResponse::Incapable), FtmFailure::PeerIncapable),
+        (
+            Some(FtmResponse::Failed(after)),
+            FtmFailure::PeerFailed(after),
+        ),
+        (None, FtmFailure::Violation(FtmViolation::NoResponse)),
+    ] {
+        requester(|mut of| {
+            asked(&mut of);
+            assert_eq!(
+                hears_from(&mut of, PEER, (1, None), response),
+                FtmHeard::Ended
+            );
+            assert_eq!(ended(&mut of).0, FtmEnd::Failed(failure));
+        });
+    }
+}
+
+/// What the peer grants lies within what was asked for. Without a preference any of it does.
+#[test]
+fn a_grant_lies_within_the_request() {
+    use FtmFormatAndBandwidth::{HtMixed20Mhz, HtMixed40Mhz, NonHt20Mhz};
+    let shorter = FtmAllocation {
+        burst_duration: FtmBurstDuration::Millis4,
+        min_delta: Some(delta(3)),
+        ftms_per_burst: frames(2),
+        ..GRANTED
+    };
+    let no_preference = FtmPolicyValues {
+        burst_duration: None,
+        min_delta: None,
+        format: FtmRequestFormat::Any,
+        ..VALUES
+    };
+    let with = |change: fn(&mut FtmAllocation)| {
+        let mut granted = GRANTED;
+        change(&mut granted);
+        granted
+    };
+    for (granted, asked_for, any) in [
+        (GRANTED, true, true),
+        (shorter, true, true),
+        (with(|of| of.min_delta = Some(delta(1))), false, true),
+        (with(|of| of.min_delta = None), false, true),
+        (
+            with(|of| of.burst_duration = FtmBurstDuration::Millis16),
+            false,
+            true,
+        ),
+        (with(|of| of.format_and_bandwidth = NonHt20Mhz), false, true),
+        (
+            with(|of| of.format_and_bandwidth = HtMixed20Mhz),
+            true,
+            true,
+        ),
+        (
+            with(|of| of.format_and_bandwidth = HtMixed40Mhz),
+            false,
+            false,
+        ),
+        (with(|of| of.ftms_per_burst = frames(5)), false, false),
+        (with(|of| of.asap = FtmAsap::AtPartialTsf), false, false),
+        (
+            with(|of| of.asap_capable = FtmAsapCapability::Incapable),
+            false,
+            false,
+        ),
+        (
+            with(|of| of.bursts = BurstsExponent::new(U8::constant::<1>())),
+            false,
+            false,
+        ),
+        (
+            with(|of| of.first_burst = PartialTsf::from_field(u16::MAX)),
+            true,
+            true,
+        ),
+    ] {
+        for (values, admitted) in [(VALUES, asked_for), (no_preference, any)] {
+            of(values, |mut of| {
+                asked(&mut of);
+                let heard = first(&mut of, 1, granted);
+                if admitted {
+                    assert_eq!(heard, FtmHeard::Granted, "{granted:?}");
+                } else {
+                    assert_eq!(heard, FtmHeard::Ended, "{granted:?}");
+                    assert_eq!(violated(&mut of), FtmViolation::OtherSession);
+                }
+            });
+        }
+    }
+    let non_ht = FtmPolicyValues {
+        format: FtmRequestFormat::NonHt20Mhz,
+        ..VALUES
+    };
+    for (format_and_bandwidth, heard) in [
+        (NonHt20Mhz, FtmHeard::Granted),
+        (HtMixed20Mhz, FtmHeard::Ended),
+    ] {
+        of(non_ht, |mut of| {
+            asked(&mut of);
+            let granted = FtmAllocation {
+                format_and_bandwidth,
+                ..GRANTED
+            };
+            assert_eq!(first(&mut of, 1, granted), heard);
+        });
+    }
+}
+
+/// A session that its peer does not end is over at its time, by the clock and by a frame alike, and
+/// keeps its exchanges.
+#[test]
+fn a_session_ends_at_its_time() {
+    for by_a_frame in [false, true] {
+        requester(|mut of| {
+            asked(&mut of);
+            let _ = first(&mut of, 1, GRANTED);
+            let _ = next(&mut of, 2, 1);
+            assert!(rests(&mut of, 10_009));
+            if by_a_frame {
+                let body = encode_measurement(Some(token(3)), Some(follow_up(2)));
+                let frame = FtmMeasurement::decode_body(&body).unwrap();
+                let heard = of.on_measurement(peer(PEER), &frame, local(3), at(10_010));
+                assert_eq!(heard, FtmHeard::Ended);
+            } else {
+                assert!(matches!(
+                    of.service(at(10_010)),
+                    FtmService::Event(FtmEvent::Ended)
+                ));
+            }
+            let end = FtmEnd::Failed(FtmFailure::TimedOut);
+            assert_eq!(ended(&mut of), (end, [1].into()));
+            assert!(rests(&mut of, 90_000) && of.next_deadline().is_none());
+        });
+    }
+}
+
+/// Another station's frame is none of the session's, and one that comes to no session changes nothing.
+#[test]
+fn a_frame_is_of_its_peer_and_of_a_session_that_waits() {
+    let answer = Some(FtmResponse::Granted(GRANTED));
+    requester(|mut of| {
+        let stale = |of: &mut Requester<'_>| {
+            assert_eq!(first(of, 1, GRANTED), FtmHeard::Stale);
+        };
+        stale(&mut of);
+        starts(&mut of, PEER, 10);
+        stale(&mut of);
+        let sent = request(&mut of, 10);
+        let nothing = hears_from(&mut of, PEER, (1, None), None);
+        assert_eq!(nothing, FtmHeard::Stale, "it answers no request");
+        let _ = of.complete(sent, Acknowledged, at(10));
+        let foreign = hears_from(&mut of, PEER + 1, (1, None), answer);
+        assert_eq!(foreign, FtmHeard::Foreign);
+        assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Granted);
+        assert_eq!(hears_from(&mut of, PEER, (0, None), None), FtmHeard::Ended);
+        stale(&mut of);
+    });
+}
+
+fn cancels(of: &mut Requester<'_>) {
+    let FtmPlace::Runs(running) = of.place() else {
+        panic!("a session runs");
+    };
+    running.cancel();
+}
+
+/// A session that is cancelled ends at once with what it has, unless its request is out.
+#[test]
+fn a_cancelled_session_keeps_its_exchanges() {
+    for stage in 0..3 {
+        requester(|mut of| {
+            if stage == 0 {
+                starts(&mut of, PEER, 10);
+            } else {
+                asked(&mut of);
+            }
+            if stage == 2 {
+                let _ = first(&mut of, 1, GRANTED);
+                let _ = next(&mut of, 2, 1);
+            }
+            cancels(&mut of);
+            let exchanges = if stage == 2 { [1].into() } else { [].into() };
+            assert_eq!(ended(&mut of), (FtmEnd::Cancelled, exchanges));
+        });
+    }
+}
+
+/// A session is cancelled while its request is out: it is busy until that comes back, however it did,
+/// and no request goes behind it.
+#[test]
+fn a_cancelled_session_ends_with_its_request() {
+    for came in [Some(Acknowledged), Some(Unacknowledged), None] {
+        requester(|mut of| {
+            starts(&mut of, PEER, 0);
+            let sent = request(&mut of, 0);
+            cancels(&mut of);
+            assert!(matches!(of.place(), FtmPlace::Runs(_)));
+            assert!(rests(&mut of, 90_000));
+            match came {
+                Some(outcome) => {
+                    assert_eq!(of.complete(sent, outcome, at(0)), Some(FtmEvent::Ended));
+                }
+                None => assert_eq!(of.not_sent(sent), Some(FtmEvent::Ended)),
+            }
+            assert_eq!(ended(&mut of).0, FtmEnd::Cancelled);
+        });
+    }
+}
+
+/// The peer's frames may be read before the request comes back, the first one and those behind it. The
+/// session measures, whatever comes back, and is not asked for again.
+#[test]
+fn an_answer_may_come_before_its_request_is_back() {
+    for came in [Some(Acknowledged), Some(Unacknowledged), None] {
+        for ends in [false, true] {
+            requester(|mut of| {
+                starts(&mut of, PEER, 0);
+                let sent = request(&mut of, 0);
+                assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Granted);
+                assert_eq!(next(&mut of, 2, 1), FtmHeard::Exchange);
+                if ends {
+                    assert_eq!(next(&mut of, 0, 2), FtmHeard::Ended);
+                }
+                assert!(matches!(of.place(), FtmPlace::Runs(_)));
+                assert!(
+                    rests(&mut of, 90_000) && of.next_deadline().is_none(),
+                    "it is out"
+                );
+                let back = match came {
+                    Some(outcome) => of.complete(sent, outcome, at(30)),
+                    None => of.not_sent(sent),
+                };
+                if ends {
+                    assert_eq!(back, Some(FtmEvent::Ended));
+                } else {
+                    // Its time runs from the first frame, which was read at 20.
+                    let session_deadline = at(10_020);
+                    assert_eq!(back, Some(FtmEvent::Measures { session_deadline }));
+                    assert_eq!(of.next_deadline(), Some(session_deadline));
+                    assert_eq!(next(&mut of, 0, 2), FtmHeard::Ended);
+                }
+                assert_eq!(ended(&mut of), (FtmEnd::Complete(GRANTED), [1, 2].into()));
+            });
+        }
+    }
+}
+
+/// A session that is refused or cancelled behind an early answer ends with its request, once.
+#[test]
+fn an_answered_session_ends_with_its_request() {
+    for refused in [false, true] {
+        requester(|mut of| {
+            starts(&mut of, PEER, 0);
+            let sent = request(&mut of, 0);
+            let end = if refused {
+                let response = Some(FtmResponse::Incapable);
+                assert_eq!(
+                    hears_from(&mut of, PEER, (1, None), response),
+                    FtmHeard::Ended
+                );
+                cancels(&mut of);
+                FtmEnd::Failed(FtmFailure::PeerIncapable)
+            } else {
+                let _ = first(&mut of, 1, GRANTED);
+                cancels(&mut of);
+                FtmEnd::Cancelled
+            };
+            assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Stale);
+            assert_eq!(
+                of.complete(sent, Acknowledged, at(30)),
+                Some(FtmEvent::Ended)
+            );
+            assert_eq!(ended(&mut of).0, end);
+        });
+    }
+}
+
+#[test]
+fn a_request_that_the_hardware_refuses_ends_the_session() {
+    requester(|mut of| {
+        starts(&mut of, PEER, 0);
+        let sent = request(&mut of, 0);
+        assert_eq!(of.not_sent(sent), Some(FtmEvent::Ended));
+        let end = FtmEnd::Failed(FtmFailure::HardwareRefused);
+        assert_eq!(ended(&mut of).0, end);
+    });
+}
+
+/// A request of another requester changes no session that has none out.
+#[test]
+fn a_request_of_another_requester_changes_nothing() {
+    let (mut one, mut two) = (FtmRoom::EMPTY, FtmRoom::EMPTY);
+    let mut one: Requester<'_> = FtmRequester::new(&mut one, policy(VALUES));
+    let mut two: Requester<'_> = FtmRequester::new(&mut two, policy(VALUES));
+    asked(&mut two);
+    let deadline = two.next_deadline();
+    starts(&mut one, PEER, 0);
+    let sent = request(&mut one, 0);
+    assert_eq!(two.complete(sent, Unacknowledged, at(0)), None);
+    let sent = FtmTransmission {
+        body: [0; FTM_INITIAL_REQUEST_BODY_LEN],
+        of: PhantomData,
+    };
+    assert_eq!(two.not_sent(sent), None);
+    assert_eq!(two.next_deadline(), deadline);
+}
+
+/// The way is what the peer waited less what we held, over a wrap of either counter. Times that say no
+/// such thing say why.
+#[test]
+fn an_exchange_says_the_way_or_why_not() {
+    const ROUND: u64 = 1 << 48;
+    let exchange = |departure: u64, ack_arrival: u64, arrival: u64, ack_departure: u64| {
+        let peer = FtmFollowUp {
+            departure: ps(departure),
+            ack_arrival: Some(ps(ack_arrival)),
+            ..follow_up(1)
+        };
+        let local = FtmLocalTimes {
+            arrival: ps(arrival),
+            ack_departure: ps(ack_departure),
+        };
+        FtmExchange { peer, local }
+    };
+    let picoseconds = |of: FtmRoundTrip| {
+        (
+            of.peer.picoseconds(),
+            of.local.picoseconds(),
+            of.flight.picoseconds(),
+        )
+    };
+    for (exchange, expected) in [
+        (exchange(1_000, 1_400, 100, 200), Ok((400, 100, 300))),
+        (exchange(ROUND - 10, 20, 100, 110), Ok((30, 10, 20))),
+        (exchange(0, 30, ROUND - 5, 5), Ok((30, 10, 20))),
+        (exchange(0, 10, 0, 10), Ok((10, 10, 0))),
+        (exchange(0, 9, 0, 10), Err(FtmNoRoundTrip::Negative)),
+        (
+            exchange(1, 0, 0, 0),
+            Err(FtmNoRoundTrip::PeerTimesAreNoSpan),
+        ),
+        (
+            exchange(0, 9, 1, 0),
+            Err(FtmNoRoundTrip::LocalTimesAreNoSpan),
+        ),
+    ] {
+        assert_eq!(exchange.round_trip().map(picoseconds), expected);
+    }
+    let whole = exchange(0, 20, 0, 10);
+    let unmeasured = FtmExchange {
+        peer: FtmFollowUp {
+            ack_arrival: None,
+            ..whole.peer
+        },
+        ..whole
+    };
+    assert_eq!(unmeasured.round_trip(), Err(FtmNoRoundTrip::AckNotMeasured));
+    let broken = FtmExchange {
+        peer: FtmFollowUp {
+            time_base: FtmTimeBase::Broken,
+            ..whole.peer
+        },
+        ..whole
+    };
+    assert_eq!(broken.round_trip(), Err(FtmNoRoundTrip::PeerClockBroke));
+}
+
+/// An exchange whose Ack the peer did not measure is one of the session: it goes on, and the exchange
+/// says no way.
+#[test]
+fn an_unmeasured_ack_does_not_end_the_session() -> Result<(), FtmWireError> {
+    let mut body = encode_measurement(Some(token(2)), Some(follow_up(1)));
+    body[18] |= 0x20;
+    let unmeasured = FtmMeasurement::decode_body(&body)?;
+    requester(|mut of| {
+        asked(&mut of);
+        let _ = first(&mut of, 1, GRANTED);
+        let heard = of.on_measurement(peer(PEER), &unmeasured, local(2), at(20));
+        assert_eq!(heard, FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 0, 2), FtmHeard::Ended);
+        let FtmPlace::Ended(ended) = of.place() else {
+            panic!("it is complete");
+        };
+        let ways = ended.exchanges().iter().map(|of| of.round_trip().is_ok());
+        assert!(ways.eq([false, true]));
+    });
+    Ok(())
 }

@@ -1,9 +1,10 @@
 #![no_std]
-use oer_protocols_ieee80211_core_roles_sta::ftm::FtmRequestTransmission;
-pub fn body<const N: usize>(mut transmission: FtmRequestTransmission<N>) {
+use oer_protocols_ieee80211_core_roles_sta::ftm::FtmTransmission;
+
+pub fn body(mut _transmission: FtmTransmission<'_>) -> u8 {
     #[cfg(ui_reject)]
-    { transmission.body[0] = 0; } // ui-error: E0616
-    #[cfg(not(ui_reject))]
-    let _category = transmission.body()[0];
-    let _terminal = transmission.cancel();
+    {
+        _transmission.body[0] = 0; // ui-error: E0616
+    }
+    _transmission.body()[0]
 }
