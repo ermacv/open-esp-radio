@@ -31,7 +31,7 @@
 //! what is on the air, its latched facts and its counts. The engine's
 //! records `R` it carries and gives back; it never reads them.
 
-extern crate std;
+extern crate alloc;
 
 pub mod channels;
 
@@ -50,9 +50,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, Tx
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
-use std::collections::{BTreeMap, VecDeque};
-use std::rc::Rc;
-use std::vec::Vec;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+use alloc::vec::Vec;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::bits::{U8, U16};
@@ -649,7 +649,7 @@ impl InterfaceState {
     /// The state of an interface of `pairwise` places that holds nothing.
     fn empty(pairwise: usize) -> Self {
         Self {
-            pairwise: std::vec![None; pairwise],
+            pairwise: alloc::vec![None; pairwise],
             receive: None,
             groups: [None; MODEL_GROUPS],
             agreements: [None; MODEL_AGREEMENTS],
@@ -802,7 +802,7 @@ impl<Q> Lent<Q> {
         ModelRoom {
             serial,
             // The buffer as the last frame left it: the model's own octet.
-            octets: std::vec![LEFT_OCTET; MODEL_TX_BYTES],
+            octets: alloc::vec![LEFT_OCTET; MODEL_TX_BYTES],
             front,
         }
     }
@@ -1714,7 +1714,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// states: its phase, parts, slots, chains, queues' airs and
     /// levers. Its records and counts are history, not state,
     /// and are left out.
-    pub fn state_key(&self) -> std::string::String
+    pub fn state_key(&self) -> alloc::string::String
     where
         R: core::fmt::Debug,
         Q: core::fmt::Debug,
@@ -1726,10 +1726,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .0
             .iter()
             .filter(|(_, list)| !list.is_empty())
-            .map(|list| std::format!("{list:?}"))
+            .map(|list| alloc::format!("{list:?}"))
             .collect();
         lists.sort_unstable();
-        std::format!(
+        alloc::format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
             self.phase,
@@ -1757,7 +1757,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     /// The receive side's state: the ring's frames, each place's unit and
     /// whether it is lent, and the returns not yet taken.
-    fn receive_key(&self) -> std::string::String {
+    fn receive_key(&self) -> alloc::string::String {
         let places: Vec<Option<(&[u8], bool, bool)>> = self
             .places
             .iter()
@@ -1777,7 +1777,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .chain(&self.running)
             .map(|landed| (landed.bytes.as_slice(), self.crypto(landed), landed.lies))
             .collect();
-        std::format!(
+        alloc::format!(
             "{ring:?}|{}|{places:?}|{:?}",
             self.running.is_some(),
             self.returns.get()
