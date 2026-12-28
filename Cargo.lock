@@ -2821,6 +2821,7 @@ dependencies = [
  "oer-os-files",
  "oer-os-process",
  "rustix",
+ "serde",
  "serde_json",
 ]
 
@@ -2879,6 +2880,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-lab-phone"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-os-files",
+ "oer-os-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-lab-records"
 version = "0.1.0"
 dependencies = [
@@ -2921,6 +2934,7 @@ dependencies = [
  "oer-lab-board",
  "oer-lab-client",
  "oer-lab-model",
+ "oer-lab-phone",
  "oer-lab-records",
  "oer-lab-router",
  "oer-os-clock",

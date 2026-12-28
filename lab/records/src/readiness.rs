@@ -1,4 +1,4 @@
-//! Whether a stateful resource of the stand (a board, the router) can be
+//! Whether a stateful resource of the stand (a board, the router, the phone) can be
 //! granted. Only the service changes it: a grant puts it in use, the end of
 //! the lease starts its recovery, and only its driver's confirmation of an
 //! end state its kind declares makes it ready again. The end of a lease alone
@@ -10,7 +10,7 @@
 //! Whether a resource may be granted is apart from what it may put on the
 //! air ([`Emission`]): a ready resource rests in the end state its driver
 //! confirmed (a board's radio works only on its image's command; the router
-//! with its access point down); a resource in use radiates under its
+//! with its access point down; the phone with nothing of ours on it); a resource in use radiates under its
 //! lease's air claims; one recovering, or unavailable without a
 //! confirmation that it cannot radiate, may radiate unknown to the stand and
 //! closes the air to everyone else.
@@ -21,14 +21,18 @@ use crate::claims::Claim;
 
 /// The resource name of the lab router.
 pub const ROUTER: &str = "router";
+/// The resource name of the lab's phone.
+pub const PHONE: &str = "phone";
 
-/// The stateful resources that `stand` names: every board, and its router where it has one.
+/// The stateful resources that `stand` names: every board, and its router and its phone where it
+/// has them.
 pub fn resources(stand: &oer_lab_model::Stand) -> Vec<String> {
     stand
         .boards
         .iter()
         .map(|board| Claim::board(&board.mac).resource)
         .chain(stand.router.as_ref().map(|_| ROUTER.to_owned()))
+        .chain(stand.phone.as_ref().map(|_| PHONE.to_owned()))
         .collect()
 }
 

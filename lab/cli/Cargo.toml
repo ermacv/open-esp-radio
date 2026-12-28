@@ -24,6 +24,7 @@ oer-lab-records = { path = "../records" }
 oer-lab-fixture = { path = "../fixture" }
 oer-lab-client = { path = "../client" }
 rustix = { workspace = true, features = ["fs", "process"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

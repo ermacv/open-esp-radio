@@ -95,6 +95,7 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
         root,
         arbiter.stand_file().to_owned(),
         arbiter.journal(),
+        arbiter.directory().join("phone.json"),
     ));
     // Before `cargo stand init` wrote the stand file the stand has no
     // resource; `Request::Reload` reads it once it exists.
