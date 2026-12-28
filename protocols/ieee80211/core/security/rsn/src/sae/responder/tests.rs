@@ -221,7 +221,6 @@ impl Bench {
                 Exchange::Checking(_, Turn::Since(_)) => "waiting",
                 Exchange::Checking(_, Turn::Out) => "computing",
                 Exchange::Computing(..) => "computing",
-                Exchange::Abandoned => "abandoned",
                 Exchange::Committed { .. } => "committed",
                 Exchange::Accepted { .. } => "accepted",
                 Exchange::Refused(..) => "refused",
@@ -684,45 +683,39 @@ fn by_the_other_method_our_commit_is_computed_anew() {
     assert_eq!(bench.places(), ["waiting", "free"]);
 }
 
-/// Given up at each operation in turn: the place takes no other exchange
-/// until the completion comes, which says nothing.
+/// Given up at each operation in turn: its place is free at once, and the completion says nothing to the
+/// exchanges that began since. None of them has an operation out, for whoever asks has no right to yet.
 #[test]
-fn an_exchange_given_up_leaves_its_place_to_the_operation_that_is_out() {
+fn an_exchange_given_up_is_gone_and_its_completion_says_nothing() {
     for method in METHODS {
         let station = Station::new(1, method, PASSWORD);
-        let other = Station::new(2, SaePwe::HashToElement, PASSWORD);
-        let third = Station::new(3, SaePwe::HashToElement, PASSWORD);
+        let others = [2, 3].map(|of| Station::new(of, SaePwe::HashToElement, PASSWORD));
         for given_up in 0..sequence(method).len() {
-            {
-                let mut bench = Bench::new(PASSWORD);
-                bench.commit(&station);
-                for _ in 0..given_up {
-                    assert!(bench.step());
-                }
-                bench.replies();
-                let operation = bench.responder.operation(&bench.credential).unwrap();
-                let completion = bench.curve.run(operation);
-                assert!(bench.responder.computing());
-                // Its client's association gives nothing of it up.
-                bench.responder.associated(address(station.address));
-                assert_eq!(bench.places(), ["computing", "free"]);
-                bench.responder.stop();
-                assert_eq!(bench.places(), ["abandoned", "free"]);
-                assert!(bench.responder.computing(), "a network that stops waits");
-                // Another station waits in the other place, and a third one
-                // finds none.
-                assert_eq!(bench.commit(&other), "taken");
-                assert_eq!(bench.places(), ["abandoned", "waiting"]);
-                assert!(bench.responder.operation(&bench.credential).is_none());
-                assert_eq!(bench.commit(&third), "taken");
-                assert_eq!(bench.replies(), "3: commit 76");
-                bench.complete(completion);
-                assert_eq!(bench.places(), ["free", "waiting"]);
-                assert_eq!(bench.replies(), "");
-                assert_eq!(bench.responder.counts(), SaeCounts::default());
-                bench.compute();
-                assert_eq!(bench.places(), ["free", "committed"]);
+            let mut bench = Bench::new(PASSWORD);
+            bench.commit(&station);
+            for _ in 0..given_up {
+                assert!(bench.step());
             }
+            bench.replies();
+            let operation = bench.responder.operation(&bench.credential).unwrap();
+            let completion = bench.curve.run(operation);
+            assert!(bench.responder.computing());
+            // Its client's association gives nothing of it up.
+            bench.responder.associated(address(station.address));
+            assert_eq!(bench.places(), ["computing", "free"]);
+            bench.responder.stop();
+            assert_eq!(bench.places(), ["free", "free"]);
+            assert!(!bench.responder.computing());
+            for other in &others {
+                assert_eq!(bench.commit(other), "taken");
+            }
+            assert!(bench.responder.owes_operation());
+            bench.complete(completion);
+            assert_eq!(bench.places(), ["waiting", "waiting"]);
+            assert_eq!(bench.replies(), "");
+            assert_eq!(bench.responder.counts(), SaeCounts::default());
+            bench.compute();
+            assert_eq!(bench.places(), ["committed", "committed"]);
         }
     }
 }
@@ -1163,21 +1156,6 @@ fn a_proven_station_without_a_place_is_told_so_and_one_let_go_asks_again() {
     proven.no_place();
     assert_eq!(bench.replies(), "1: confirm 17");
     assert_eq!(bench.places(), ["free", "free"]);
-}
-
-/// An operation that outlives its network says nothing to the next one.
-#[test]
-fn an_operation_without_a_network_frees_its_place() {
-    let mut bench = Bench::new(PASSWORD);
-    bench.commit(&Station::new(1, SaePwe::HashToElement, PASSWORD));
-    let operation = bench.responder.operation(&bench.credential).unwrap();
-    let completion = bench.curve.run(operation);
-    bench.responder.stop();
-    assert_eq!(bench.places(), ["abandoned", "free"]);
-    bench.responder.discarded(completion);
-    assert_eq!(bench.places(), ["free", "free"]);
-    assert!(!bench.responder.computing());
-    assert_eq!(bench.responder.counts(), SaeCounts::default());
 }
 
 #[test]

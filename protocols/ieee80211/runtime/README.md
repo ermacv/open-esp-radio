@@ -71,7 +71,8 @@ by the reads that a turn begins with.
 radio's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
 until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
 application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
-station stands), and hands the curve's operations to their owner. **The lanes outlive an installation**: their places
+station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
+the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
 installation begins with the same ends and all the tickets; the radio's level makes it and lends the first block, for
 which the controller waits. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,

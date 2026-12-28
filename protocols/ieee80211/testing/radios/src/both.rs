@@ -30,7 +30,6 @@ use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointRefused, AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothDropped, Each, Of};
-use oer_protocols_ieee80211_core_controller::failing::IsDown;
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::station::{
     Connected, StationAsk, StationParts, StationPolicy, StationRefused, StationTold,
@@ -88,14 +87,14 @@ use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-use crate::curve::{Curve, Owner};
+use crate::curve::{Curve, Owner, Right};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     AGREEMENTS, Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted,
-    Shown, Stands, Told, Types, UNITS, WINDOW, at_once, configuration, did, keys_of, leaked, ms,
-    plays, port_on, profile, resources, station_asks, station_ends,
+    Shown, Stands, ToTakeDown, Told, Types, UNITS, WINDOW, at_once, configuration, did, keys_of,
+    leaked, ms, plays, port_on, profile, resources, station_asks, station_ends,
 };
 
 pub const CLIENTS: usize = 2;
@@ -152,7 +151,18 @@ type StationPart<'e, 'id> = Part<
 
 pub struct Lanes<'b, 'c, 'q, 'w>(core::marker::PhantomData<Tickets<'b, 'c, 'q, 'w>>);
 
+/// What the engines of both are asked, and what they answer, each with its asker's right.
+type Asked<'a> = Of<
+    (Operation<'a, StationAsker>, Right<StationAsker>),
+    (Operation<'a, ResponderAsker>, Right<ResponderAsker>),
+>;
+type Computed = Of<
+    (Completion<StationAsker>, Right<StationAsker>),
+    (Completion<ResponderAsker>, Right<ResponderAsker>),
+>;
+
 impl<'b, 'c, 'q, 'w> AccessPointTypes for Lanes<'b, 'c, 'q, 'w> {
+    type Curve = Right<ResponderAsker>;
     type Tickets = Tickets<'b, 'c, 'q, 'w>;
     type Block = ModelBlock;
 }
@@ -252,7 +262,7 @@ struct Application<'id, T, P> {
     log: Log,
     /// The engine of the station's role, and that of the access point's.
     curve: (Curve<StationAsker>, Curve<ResponderAsker>),
-    retired: Option<Retired<'id, T, P>>,
+    retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
 impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T>
@@ -264,7 +274,7 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, '
         &mut self.log
     }
     fn names(
-        controller: &mut Controller<'_, 'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T>,
+        controller: &mut Controller<'_, 'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T, ToTakeDown>,
         ours: bool,
         network: Network,
     ) {
@@ -356,6 +366,8 @@ pub fn own_refused<'id>(
 impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T, Infallible>
     for Application<'id, T, <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>
 {
+    type Down = ToTakeDown;
+
     fn command(&mut self) -> Option<Command<'id, Of<StationAsk<'id>, AccessPointAsk<'id>>>> {
         let command = match self.log.asks.front()? {
             Do::Connect => Of::Station(StationAsk::Connect(self.connect.take()?)),
@@ -427,34 +439,39 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
         self.log.tells(told);
     }
     fn dropped(&mut self, _: BothDropped<Infallible>) {}
-    fn compute(
-        &mut self,
-        operation: Of<Operation<'_, StationAsker>, Operation<'_, ResponderAsker>>,
-    ) {
-        self.log.computed = true;
+    fn compute(&mut self, asked: Asked<'_>) {
         let (station, access_point) = &mut self.curve;
-        match operation {
-            Of::Station(operation) => station.compute(operation),
-            Of::AccessPoint(operation) => access_point.compute(operation),
-        }
+        self.log.computed |= match asked {
+            Of::Station(asked) => station.compute(asked),
+            Of::AccessPoint(asked) => access_point.compute(asked),
+        };
     }
-    fn completion(&mut self) -> Option<Of<Completion<StationAsker>, Completion<ResponderAsker>>> {
+    fn completion(&mut self) -> Option<Computed> {
         let (station, access_point) = &mut self.curve;
+        if core::mem::take(&mut self.log.answers) {
+            station.goes_on();
+            access_point.goes_on();
+        }
         let station = station.completion().map(Of::Station);
         let came = station.or_else(|| access_point.completion().map(Of::AccessPoint));
         // The other's may be there still.
         self.log.computed = came.is_some();
         came
     }
-    fn take_down(&mut self) {
-        self.log.take_down();
+    fn take_down(&mut self, right: ToTakeDown) {
+        self.log.take_down(right);
     }
-    fn is_down(&mut self) -> Option<IsDown> {
+    fn is_down(&mut self) -> Option<ToTakeDown> {
         self.log.down.take()
     }
     fn retired(
         &mut self,
-        retired: Retired<'id, T, <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>,
+        retired: Retired<
+            'id,
+            T,
+            <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits,
+            ToTakeDown,
+        >,
     ) {
         home(&mut self.retired, retired);
         self.log.tells(Told::Retired);
@@ -679,6 +696,9 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                             let [one, network, own] = channels();
                                             let (mut room, mut ap_room) =
                                                 (MaybeUninit::uninit(), MaybeUninit::uninit());
+                                            let (station_engine, ask_station) = Curve::new(owner);
+                                            let (own_engine, ask_access_point) = Curve::new(owner);
+                                            let engines = (station_engine, own_engine);
                                             let (machine, credits) = Station::build(
                                                 &mut room,
                                                 configuration(
@@ -686,7 +706,12 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                     plan.silence,
                                                     plan.talks,
                                                 ),
-                                                resources(places, station.tickets, block),
+                                                resources(
+                                                    places,
+                                                    station.tickets,
+                                                    block,
+                                                    ask_station,
+                                                ),
                                                 GroupCapacity::<2>::new(),
                                             );
                                             let of_client = |word, query, watch| ClientPermits {
@@ -709,6 +734,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                     of_client(first, asks_first, watches_first),
                                                     of_client(second, asks_second, watches_second),
                                                 ],
+                                                curve: ask_access_point,
                                             };
                                             let access_point = AccessPoint::<
                                                 Lanes<'_, '_, '_, '_>,
@@ -741,12 +767,13 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                             let (mut controller, permissions) = Controller::<
                                                 Two<'_, '_, '_, '_, '_, '_, '_>,
                                                 _,
+                                                _,
                                             >::place(
                                                 &mut place,
                                                 arbiter,
                                                 roles,
                                                 RadioTickets::of(radio.tickets),
-                                                plan.radio,
+                                                (plan.radio, ToTakeDown),
                                             );
                                             let mut radio_up = radio::ControllerEnd {
                                                 commands: radio.send,
@@ -775,7 +802,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                 stop: Some(roles.access_point.stop),
                                                 shutdown: Some(shutdown),
                                                 log: Log::new(),
-                                                curve: (Curve::new(owner), Curve::new(owner)),
+                                                curve: engines,
                                                 retired: None,
                                             };
                                             controller

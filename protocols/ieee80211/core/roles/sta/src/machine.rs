@@ -227,6 +227,8 @@ pub trait StaTypes {
     type Ticket;
     /// The buffer that the port lent for the station's frames.
     type Block: FrameRoom;
+    /// The right to ask the curve's engine: spent by an operation, and back with its completion.
+    type Curve;
     /// The metadata the port gives a received frame: with its signal over the noise floor, from
     /// which the rates of a link start.
     type RxMeta: SignalMetadata;
@@ -334,8 +336,8 @@ pub enum StaAction<'a, 'id, T: StaTypes, C: InstanceChannel> {
     /// Give the engine this command ([`StaInput::Ended`] follows).
     Command(StationCommand<T::Ticket, T::Block, C::Caps>),
     /// Start an operation of the join's SAE exchange on the curve engine
-    /// ([`Station::computed`] follows). One is out at a time.
-    Compute(Operation<'a, StationAsker>),
+    /// ([`Station::computed`] follows). The right to ask goes with it: one is out at a time.
+    Compute(Operation<'a, StationAsker>, T::Curve),
     /// The station associated with `Peer`: the rates of its frames start
     /// from what the association made known, the handshake's EAPOL
     /// included. A [`StaNotice::Disconnected`] ends it.
@@ -739,7 +741,6 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     /// ([`StationCommand::He`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
     he: bool,
-    curve: CurveUse,
     past: Past,
 }
 
@@ -763,17 +764,6 @@ impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
         pmksa: MaybeUninit::uninit(),
         tx_agreements: MaybeUninit::uninit(),
     };
-}
-
-/// The operation of an SAE exchange that is no more. One of an exchange that
-/// lives is the exchange's to say ([`StaSaeAuthentication::computing`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CurveUse {
-    None,
-    /// The exchange was given up while its operation was on its way: the
-    /// completion still comes and says nothing, and no other operation is
-    /// asked for before it.
-    Abandoned,
 }
 
 /// Where the station's link with its access point is.
@@ -1011,17 +1001,6 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
                 None
             }
         }
-    }
-
-    /// Whether an operation of a join's SAE exchange is on its way.
-    fn computes(&self) -> bool {
-        matches!(
-            self,
-            Self::Join(Join {
-                step: JoinStep::Sae(authentication),
-                ..
-            }) if authentication.computing() == Some(SaeComputing::Out)
-        )
     }
 
     #[inline(never)]
@@ -2329,8 +2308,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// owes no configuration, key removal or frame to a port which stopped,
     /// and forgets its keys, an operation out included, its configuration
     /// and its HE association, so that the next run starts as the first.
-    /// An operation of the curve engine is not the port's: it is not waited
-    /// for, and its completion still comes ([`Self::computed`]), across the restart too.
+    /// An operation of the curve engine is not the port's: this does not wait
+    /// for it, and its completion says nothing. The permits do: they are given with the right that it
+    /// brings back ([`Self::computed`]).
     /// It keeps its profile for [`Self::restart`] and its terminal outputs
     /// for [`Self::poll_output`].
     pub fn finish(
@@ -2342,9 +2322,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             Some(notice) => FinalNotice::Owed(notice),
             None => FinalNotice::None,
         };
-        if self.state.computes() {
-            self.curve = CurveUse::Abandoned;
-        }
         self.state = State::Finished(notice);
         self.absence.give_back(arbiter);
         self.lease.give_back(arbiter);
@@ -2482,7 +2459,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: false,
-                    curve: CurveUse::None,
                     past: Past::NONE,
                 },
             ),
@@ -2758,17 +2734,19 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         }
     }
 
-    /// The operation of [`StaAction::Compute`] ended. It comes for every one, also after the join that
-    /// asked for it, a stop or a restart. Our Commit draws its numbers from `random`.
+    /// The operation of [`StaAction::Compute`] ended, and the `right` that it was asked with is back. It
+    /// comes for every one, also after the join that asked for it and after the end of a run. One that finds
+    /// no exchange with an operation out says nothing: an exchange that began since has none out, for it had
+    /// no right to ask. Our Commit draws its numbers from `random`.
     pub fn computed<R: RandomSource>(
         &mut self,
         now: Instant,
-        completion: Completion<StationAsker>,
+        (completion, right): (Completion<StationAsker>, T::Curve),
         random: &mut R,
         events: &mut impl EventSink<StaEvent>,
     ) {
+        self.courier.curve_ended(right);
         let Some((mut context, state)) = self.transition() else {
-            self.curve = CurveUse::None;
             return;
         };
         context.computed(state, now, completion, random);
@@ -2867,7 +2845,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     if let Some(command) = self.owe_agreement(now) {
                         return Some(StaAction::Command(command));
                     }
-                    return self.operation().map(StaAction::Compute);
+                    return self
+                        .operation()
+                        .map(|(operation, right)| StaAction::Compute(operation, right));
                 }
             }
         };
@@ -2906,29 +2886,23 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         Some(StaNotice::TransitionOver)
     }
 
-    /// The operation that the join's SAE exchange computes next, once: none while one is out, that of an
-    /// exchange given up before included.
-    fn operation(&mut self) -> Option<Operation<'_, StationAsker>> {
-        match (&mut self.state, self.curve) {
-            (
-                State::Join(Join {
-                    step: JoinStep::Sae(authentication),
-                    ..
-                }),
-                CurveUse::None,
-            ) => authentication.operation(),
-            (
-                State::Join(_)
-                | State::Idle
-                | State::Scan(_)
-                | State::Handshake(_)
-                | State::Connected(_)
-                | State::Leave(_)
-                | State::Report(_)
-                | State::Finished(_),
-                CurveUse::None | CurveUse::Abandoned,
-            ) => None,
+    /// The operation that the join's SAE exchange computes next, with the right to ask for it: none while
+    /// the right is out, with an operation of this exchange or of one before it.
+    fn operation(&mut self) -> Option<(Operation<'_, StationAsker>, T::Curve)> {
+        let State::Join(Join {
+            step: JoinStep::Sae(authentication),
+            ..
+        }) = &mut self.state
+        else {
+            return None;
+        };
+        if authentication.computing() != Some(SaeComputing::Owed) {
+            return None;
         }
+        let right = self.courier.curve()?;
+        // It owes one, so the right goes with it.
+        let operation = authentication.operation()?;
+        Some((operation, right))
     }
 
     /// When the station next needs a [`StaInput::Tick`], even without an
@@ -3070,7 +3044,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
-                curve: &mut self.curve,
                 past: &mut self.past,
             },
             &mut self.state,
@@ -3102,19 +3075,12 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     link: &'s mut LinkCustody<C::Caps>,
     /// Whether the port holds an HE association the station set.
     he: &'s mut bool,
-    /// Whether an operation outlived its exchange.
-    curve: &'s mut CurveUse,
     past: &'s mut Past,
 }
 
 impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id, T, C> {
-    /// Apply `change` to `state`, the one way a state gives way to another:
-    /// an operation of its exchange that is on its way is the station's from
-    /// then on.
+    /// Apply `change` to `state`, the one way a state gives way to another.
     fn change(&mut self, state: &mut State<T, C>, change: Change<T, C>) {
-        if !matches!(change, Change::Keep) && state.computes() {
-            *self.curve = CurveUse::Abandoned;
-        }
         if let Change::Join(_) = &change {
             self.past.last_join = LastJoin::NoLink;
         }
@@ -5821,8 +5787,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let event = authentication.completed(completion, random);
             let change = self.sae_event(join, event, now);
             self.change(state, change);
-        } else {
-            *self.curve = CurveUse::None;
         }
     }
 

@@ -8,7 +8,8 @@ lane. Its pump is [`runtime::controller`](../../runtime/README.md), which alone 
 
 ## The roles
 
-`Controller<R, T>` is over the roles `R`, a closed set (`Roles` is sealed), and the tickets `T` of the radio's lane. A role that a
+`Controller<R, T, D>` is over the roles `R`, a closed set (`Roles` is sealed), the tickets `T` of the radio's lane, and the
+right `D` to have all under the port taken down. A role that a
 radio has not is no field of its controller. `station::StationAlone` and `access_point::AccessPointAlone` have one role each, and
 `both::Both` is made of the two, so a role decides alike in either. What their machines say to the diagnostics is the set's own
 type (`Roles::Event`).
@@ -100,10 +101,12 @@ of a role's is for a network that is gone; a radio that does not work is not tri
 | a halt that was asked for | ended: the radio did what it was for |
 | the radio is off between two runs | as it was, however long |
 
-- **The taking down** is `Action::TakeDown`, once a failure and with no run there; `Controller::is_down` brings its end. The radio
-  is not asked to run before that end nor within the pause. Who does it is the composition: the controller knows no PHY.
+- **The taking down** is `Action::TakeDown`, once a failure and with no run there, with the right to ask for it; `Controller::is_down`
+  brings that back, which is its end: an owner answers when all is down, and one that is gone took all of it down as it went. The radio
+  is not asked to run before nor within the pause. Who does it is the composition: the controller knows no PHY.
 - **Behind the last failure the radio is off**: each role that is wanted is given up, by its Connect or Start that waits or as
   `Down`, with `RadioOff` and the failure for its cause, and all under the port is taken down.
 - **Off is no state.** The row is over and nobody wants the radio, so the next Connect or Start makes the whole start, without a
   pause and without a reset of the chip.
-- A shutdown asks for no taking down any more, and waits for the end of one that is out.
+- A shutdown asks for no taking down any more, and waits for the end of one that is out: the right goes back with what else the
+  controller retires with, and so does each role's right to ask the curve's engine.

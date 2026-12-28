@@ -657,11 +657,7 @@ impl<
         on: On,
         arbiter: &mut Arbiter<'id, BssChannel<K>, Path>,
         lent: Lent<'_, E, R>,
-    ) -> Step<
-        AccessPointOrder<T, K, CLIENTS>,
-        AccessPointTold<'id, CLIENTS>,
-        Operation<'_, ResponderAsker>,
-    > {
+    ) -> StepOf<'_, 'id, T, K, CLIENTS> {
         if let Some(told) = self.side.tells() {
             return Step::Tells(told);
         }
@@ -686,7 +682,9 @@ impl<
             }
             // The client's facts go to the engine with its link.
             Some(ApAction::Associated { .. }) => return Step::Again,
-            Some(ApAction::Compute(operation)) => return Step::Computes(operation),
+            Some(ApAction::Compute(operation, right)) => {
+                return Step::Computes((operation, right));
+            }
             Some(ApAction::Notify(notice)) => notice,
         };
         match side.noticed(now, on, notice, arbiter) {
@@ -695,6 +693,15 @@ impl<
         }
     }
 }
+
+/// What the curve engine is asked by an access point, with the right to ask it.
+type Asks<'a, T> = (
+    Operation<'a, ResponderAsker>,
+    <T as AccessPointTypes>::Curve,
+);
+/// A step of an access point's.
+type StepOf<'a, 'id, T, K, const CLIENTS: usize> =
+    Step<AccessPointOrder<T, K, CLIENTS>, AccessPointTold<'id, CLIENTS>, Asks<'a, T>>;
 
 impl<T: AccessPointTypes, K, M, Path, const CLIENTS: usize, const EXCHANGES: usize> Sealed
     for AccessPointAlone<'_, '_, T, K, M, Path, CLIENTS, EXCHANGES>
@@ -724,10 +731,10 @@ impl<
     type Unit<'u> = AccessPointUnit<'u, M>;
     type Dropped<S> = ApDrop;
     type Operation<'a>
-        = Operation<'a, ResponderAsker>
+        = Asks<'a, T>
     where
         Self: 'a;
-    type Completion = Completion<ResponderAsker>;
+    type Completion = (Completion<ResponderAsker>, T::Curve);
     /// What its machine drops it answers to who gave it, and it has nothing else to say.
     type Event = Infallible;
     type Permits = AccessPointLeft<T, K, CLIENTS>;
@@ -977,9 +984,10 @@ impl<
     M: SignalMetadata,
     Path: PoolPath,
     L,
+    D,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Controller<'_, 'id, AccessPointAlone<'_, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, L>
+> Controller<'_, 'id, AccessPointAlone<'_, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, L, D>
 {
     /// Name the network of the next start; its machine keeps a copy of `profile`.
     ///

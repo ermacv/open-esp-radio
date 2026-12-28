@@ -381,9 +381,10 @@ impl<
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
     L,
+    D,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Controller<'_, 'id, Both<'_, 'id, S, T, K, CLIENTS, EXCHANGES>, L>
+> Controller<'_, 'id, Both<'_, 'id, S, T, K, CLIENTS, EXCHANGES>, L, D>
 {
     /// Name the network that the station joins next.
     ///

@@ -11,6 +11,9 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Questio
 use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::exchange::{self, Answering, Asking, Exchange, LetGo};
 
+/// The right to ask the engine of the asker `A`, which its controller has.
+pub type Right<A> = Asking<'static, Question<A>, Completion<A>>;
+
 /// What becomes of the engine's owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Owner {
@@ -20,18 +23,17 @@ pub enum Owner {
     LetGoWith(usize),
     /// Its task is let go with that one, and is never run again.
     GoneFrom(usize),
+    /// It answers that one as the script says ([`Do::Answers`](crate::stand::Do::Answers)).
+    AnswersLate(usize),
+    /// It is gone with that one as the script says, and is never run again.
+    GoesLate(usize),
 }
 
-/// The asking end, in the state it is in.
-enum End<A: 'static> {
-    Free(Asking<'static, Question<A>, Completion<A>>),
-    InWork(exchange::Asked<'static, Question<A>, Completion<A>>),
-}
-
-/// The engine of the asker `A`: the asker's end, and its owner's task.
+/// The engine of the asker `A`: its owner's task, and the operation in work.
 pub(crate) struct Curve<A: 'static> {
-    /// Absent only inside a call, which gives the end away and puts it back.
-    end: Option<End<A>>,
+    work: Option<exchange::Asked<'static, Question<A>, Completion<A>>>,
+    /// The operation in work waits for the script.
+    waits: bool,
     /// The owner's end; none: it is gone.
     owner: Option<Answering<'static, Question<A>, Completion<A>>>,
     fate: Owner,
@@ -39,35 +41,56 @@ pub(crate) struct Curve<A: 'static> {
 }
 
 impl<A: 'static> Curve<A> {
-    pub fn new(fate: Owner) -> Self {
+    /// The engine, and the right to ask it.
+    pub fn new(fate: Owner) -> (Self, Right<A>) {
         let (asking, answering) = Box::leak(Box::new(Exchange::new())).split();
-        Self {
-            end: Some(End::Free(asking)),
+        let engine = Self {
+            work: None,
+            waits: false,
             owner: Some(answering),
             fate,
             asked: 0,
+        };
+        (engine, asking)
+    }
+
+    /// `operation` is asked by the `right`, and its owner's task has its turn: whether an answer is there.
+    pub fn compute(&mut self, (operation, right): (Operation<'_, A>, Right<A>)) -> bool {
+        let before = self.work.replace(right.ask(Question::of(operation)));
+        assert!(before.is_none(), "there is one right");
+        let number = self.asked;
+        self.asked += 1;
+        self.waits =
+            matches!(self.fate, Owner::AnswersLate(of) | Owner::GoesLate(of) if of == number);
+        if !self.waits {
+            self.serves(number);
+        }
+        !self.waits
+    }
+
+    /// The script lets the owner answer, or go.
+    pub fn goes_on(&mut self) {
+        if core::mem::take(&mut self.waits) {
+            self.serves(self.asked - 1);
         }
     }
 
-    /// `operation` is asked, and its owner's task has its turn.
-    pub fn compute(&mut self, operation: Operation<'_, A>) {
-        let Some(End::Free(end)) = self.end.take() else {
-            panic!("an asker has one operation out at a time");
-        };
-        self.end = Some(End::InWork(end.ask(Question::of(operation))));
-        let number = self.asked;
-        self.asked += 1;
+    fn serves(&mut self, number: usize) {
         let Some(owner) = &mut self.owner else {
             return;
         };
         let reply = owner.try_next().expect("it was asked");
         match self.fate {
             Owner::LetGoWith(which) if which == number => drop(reply),
-            Owner::GoneFrom(which) if which == number => {
+            Owner::GoneFrom(which) | Owner::GoesLate(which) if which == number => {
                 drop(reply);
                 self.owner = None;
             }
-            Owner::Lives | Owner::LetGoWith(_) | Owner::GoneFrom(_) => {
+            Owner::Lives
+            | Owner::LetGoWith(_)
+            | Owner::GoneFrom(_)
+            | Owner::AnswersLate(_)
+            | Owner::GoesLate(_) => {
                 reply.answer(|question| {
                     let ended = run(question.operation());
                     (question.answered(ended), ())
@@ -76,19 +99,15 @@ impl<A: 'static> Curve<A> {
         }
     }
 
-    /// What came of the operation in work, if one is.
-    pub fn completion(&mut self) -> Option<Completion<A>> {
-        let asked = match self.end.take()? {
-            End::InWork(asked) => asked,
-            free @ End::Free(_) => {
-                self.end = Some(free);
-                return None;
-            }
-        };
-        let Ok((came, end)) = asked.try_answered() else {
+    /// What came of the operation in work, if one is, with the right.
+    pub fn completion(&mut self) -> Option<(Completion<A>, Right<A>)> {
+        if self.waits {
+            return None;
+        }
+        let Ok((came, right)) = self.work.take()?.try_answered() else {
             panic!("its owner had its turn: the operation is answered or let go");
         };
-        self.end = Some(End::Free(end));
-        Some(came.unwrap_or_else(|LetGo(question)| question.stopped()))
+        let completion = came.unwrap_or_else(|LetGo(question)| question.stopped());
+        Some((completion, right))
     }
 }
