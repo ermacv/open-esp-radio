@@ -13,7 +13,7 @@
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    TxContender, TxEstimate, TxQueue, TxQueuePlace, VifRole,
+    TxContender, TxEstimate, TxQueue, TxQueuePlace, TxQueueSet, VifRole,
 };
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 
@@ -162,7 +162,89 @@ impl<const PEERS: usize> TxList<PEERS> {
     }
 }
 
+/// The lists of a port that hold something: the peers of each TID, and those of each interface's own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TxHeld<const PEERS: usize> {
+    /// Those of the peers' data.
+    pub data: QueueSet<PEERS>,
+    station: OwnLists,
+    access_point: OwnLists,
+}
+
+impl<const PEERS: usize> TxHeld<PEERS> {
+    /// The own lists of the interface of `role`.
+    pub(crate) const fn own(&self, role: VifRole) -> OwnLists {
+        match role {
+            VifRole::Station => self.station,
+            VifRole::AccessPoint => self.access_point,
+        }
+    }
+
+    const fn own_mut(&mut self, role: VifRole) -> &mut OwnLists {
+        match role {
+            VifRole::Station => &mut self.station,
+            VifRole::AccessPoint => &mut self.access_point,
+        }
+    }
+}
+
+impl<const PEERS: usize> TxQueueSet<TxList<PEERS>> for TxHeld<PEERS> {
+    const EMPTY: Self = Self {
+        data: QueueSet::EMPTY,
+        station: OwnLists::EMPTY,
+        access_point: OwnLists::EMPTY,
+    };
+
+    fn insert(&mut self, list: TxList<PEERS>) {
+        match list {
+            TxList::Data(queue) => self.data.insert(queue),
+            TxList::Own(role, list) => {
+                let own = self.own_mut(role);
+                own.0 |= OwnLists::bit(list);
+            }
+        }
+    }
+
+    fn remove(&mut self, list: TxList<PEERS>) {
+        match list {
+            TxList::Data(queue) => self.data.remove(queue),
+            TxList::Own(role, list) => {
+                let own = self.own_mut(role);
+                own.0 &= !OwnLists::bit(list);
+            }
+        }
+    }
+}
+
+/// A set of an interface's own lists: a bit for the place of each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OwnLists(u32);
+
+impl OwnLists {
+    const EMPTY: Self = Self(0);
+
+    fn bit(list: OwnList) -> u32 {
+        1_u32.wrapping_shl(u32::try_from(list.place()).unwrap_or(0))
+    }
+
+    pub(crate) fn has(self, list: OwnList) -> bool {
+        self.0 & Self::bit(list) != 0
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+const _: () = {
+    if OwnList::COUNT > u32::BITS as usize {
+        panic!("a bit for each own list of an interface");
+    }
+};
+
 impl<const PEERS: usize> TxQueue for TxList<PEERS> {
+    type Set = TxHeld<PEERS>;
+
     fn contender(self) -> TxContender {
         match self {
             Self::Data(queue) => TxContender::Category(queue.tid.access_category()),
@@ -223,6 +305,15 @@ impl<const PEERS: usize> QueueSet<PEERS> {
             .tid_index()
             .slot(&mut self.0)
             .remove(queue.peer.index());
+    }
+
+    /// The queues of both.
+    #[must_use]
+    pub(crate) fn both(mut self, other: &Self) -> Self {
+        for (peers, others) in self.0.iter_mut().zip(&other.0) {
+            *peers = peers.and(*others);
+        }
+        self
     }
 
     /// The set without the queues of `other`.

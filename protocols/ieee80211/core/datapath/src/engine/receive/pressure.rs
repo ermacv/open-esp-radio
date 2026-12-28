@@ -121,6 +121,9 @@ impl Line {
     }
 }
 
+/// The row of the clients' first data, whoever's.
+const FIRSTS: Line = Line::First(0);
+
 /// How many units of one client's first data are kept, and of all clients'.
 const FIRST: usize = 2;
 const FIRST_OF_ALL: usize = 4;
@@ -153,77 +156,167 @@ enum Slot<H> {
     Waits(Waiting<H>),
 }
 
-/// The slots of `N` that may wait, and how many do: a received frame and the pump's
-/// deadline ask that first, and look at no slot while none does.
+/// Those that wait in one line, or the clients' first data in one: linked in their turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Row<const N: usize> {
+    Empty,
+    Of { first: Index<N>, last: Index<N> },
+}
+
+/// The rows: a line's each, and that of the clients' first data.
+const ROWS: usize = 3;
+
+/// The slots of `N` that may wait, by their rows. A received frame and the pump's
+/// deadline look at the rows first, and at no slot while none waits.
 #[derive(Clone, Debug)]
 struct Slots<H, const N: usize> {
     at: [Slot<H>; N],
-    wait: usize,
+    /// Behind each that waits, the next of its row; none behind the last.
+    behind: [Option<Index<N>>; N],
+    rows: [Row<N>; ROWS],
 }
 
 impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     const fn new() -> Self {
         Self {
             at: [const { Slot::Free }; N],
-            wait: 0,
+            behind: [None; N],
+            rows: [Row::Empty; ROWS],
         }
     }
 
-    /// `waiting` waits, in its handle's slot.
+    /// The row of `line`.
+    fn row(line: Line) -> Index<ROWS> {
+        Index::residue(match line {
+            Line::Station => 0,
+            Line::AccessPoint => 1,
+            Line::First(_) => 2,
+        })
+    }
+
+    /// `waiting` waits, in its handle's slot, in its turn: behind all of its row that began before
+    /// it. One that begins is the last, and one that still waits the first.
     fn put(&mut self, waiting: Waiting<H>) {
-        let own = waiting.handle.slot();
+        let (own, turn) = (waiting.handle.slot(), waiting.turn);
+        let row = Self::row(waiting.line);
+        let mut before = None;
+        let mut next = match row.read(&self.rows) {
+            Row::Empty => None,
+            Row::Of { last, .. } if self.turn(last) < Some(turn) => {
+                before = Some(last);
+                None
+            }
+            Row::Of { first, .. } => Some(first),
+        };
+        while let Some(at) = next.filter(|at| self.turn(*at) < Some(turn)) {
+            before = Some(at);
+            next = at.read(&self.behind);
+        }
         *own.slot(&mut self.at) = Slot::Waits(waiting);
-        self.wait = self.wait.saturating_add(1);
+        *own.slot(&mut self.behind) = next;
+        if let Some(before) = before {
+            *before.slot(&mut self.behind) = Some(own);
+        }
+        let row = row.slot(&mut self.rows);
+        *row = match *row {
+            Row::Empty => Row::Of {
+                first: own,
+                last: own,
+            },
+            Row::Of { first, last } => Row::Of {
+                first: if before.is_none() { own } else { first },
+                last: if next.is_none() { own } else { last },
+            },
+        };
+    }
+
+    /// The turn of the one in the slot at `at`.
+    fn turn(&self, at: Index<N>) -> Option<u64> {
+        self.waits(at).map(|waiting| waiting.turn)
+    }
+
+    /// The one in the slot at `at`.
+    fn waits(&self, at: Index<N>) -> Option<&Waiting<H>> {
+        match at.entry(&self.at) {
+            Slot::Waits(waiting) => Some(waiting),
+            Slot::Free => None,
+        }
+    }
+
+    /// The slots of `row`, in their turns.
+    fn each(&self, row: Index<ROWS>) -> impl Iterator<Item = Index<N>> + '_ {
+        let mut next = match row.read(&self.rows) {
+            Row::Empty => None,
+            Row::Of { first, .. } => Some(first),
+        };
+        // At most all of them.
+        Index::<N>::every().map_while(move |_| {
+            let at = next?;
+            next = at.read(&self.behind);
+            Some(at)
+        })
     }
 
     /// When the first of them is over, each by `bound`.
     fn bound(&self, bound: impl Fn(&Waiting<H>) -> Option<Instant>) -> Option<Instant> {
-        if self.wait == 0 {
-            return None;
-        }
         self.iter().filter_map(bound).min()
     }
 
     fn iter(&self) -> impl Iterator<Item = &Waiting<H>> {
-        self.at.iter().filter_map(|slot| match slot {
-            Slot::Waits(waiting) => Some(waiting),
-            Slot::Free => None,
-        })
+        let rows = Index::<ROWS>::every();
+        rows.flat_map(|row| self.each(row))
+            .filter_map(|at| self.waits(at))
     }
 
     /// The one of `line` whose turn is first.
     fn first(&self, line: VifRole) -> Option<&Waiting<H>> {
-        if self.wait == 0 {
-            return None;
+        match Self::row(Line::of(line)).read(&self.rows) {
+            Row::Empty => None,
+            Row::Of { first, .. } => self.waits(first),
         }
-        self.iter()
-            .filter(|waiting| waiting.line == Line::of(line))
-            .min_by_key(|waiting| waiting.turn)
     }
 
     /// The one of `line` whose turn is first, taken out; `None`: none waits.
     fn pop(&mut self, line: VifRole) -> Option<Waiting<H>> {
-        let slot = self.first(line)?.handle.slot();
-        self.take(slot)
+        self.pop_where(Line::of(line), |_| true)
     }
 
-    /// One that `is`, taken out; `None`: none is.
-    fn pop_where(&mut self, is: impl Fn(&Waiting<H>) -> bool) -> Option<Waiting<H>> {
-        if self.wait == 0 {
-            return None;
+    /// The first in the row of `line` that `is`, taken out; `None`: none is.
+    fn pop_where(&mut self, line: Line, is: impl Fn(&Waiting<H>) -> bool) -> Option<Waiting<H>> {
+        let row = Self::row(line);
+        let mut before = None;
+        let at = self.each(row).find(|at| {
+            let found = self.waits(*at).is_some_and(&is);
+            if !found {
+                before = Some(*at);
+            }
+            found
+        })?;
+        let next = at.slot(&mut self.behind).take();
+        if let Some(before) = before {
+            *before.slot(&mut self.behind) = next;
         }
-        let slot = self.iter().find(|waiting| is(waiting))?.handle.slot();
-        self.take(slot)
-    }
-
-    /// The one in `slot`, taken out.
-    fn take(&mut self, slot: Index<N>) -> Option<Waiting<H>> {
-        let slot = slot.slot(&mut self.at);
-        self.wait = self.wait.saturating_sub(1);
-        match core::mem::replace(slot, Slot::Free) {
+        let row = row.slot(&mut self.rows);
+        if let Row::Of { first, last } = *row {
+            *row = match (before, next) {
+                (None, None) => Row::Empty,
+                (None, Some(next)) => Row::Of { first: next, last },
+                (Some(before), None) => Row::Of {
+                    first,
+                    last: before,
+                },
+                (Some(_), Some(_)) => Row::Of { first, last },
+            };
+        }
+        match core::mem::replace(at.slot(&mut self.at), Slot::Free) {
             Slot::Waits(waiting) => Some(waiting),
             Slot::Free => None,
         }
+    }
+
+    /// How many wait.
+    fn count(&self) -> usize {
+        self.iter().count()
     }
 }
 
@@ -304,7 +397,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     /// The units that wait.
     #[cfg(test)]
     pub(super) fn waiting(&self) -> usize {
-        self.units.wait + self.asides.wait
+        self.units.count() + self.asides.count()
     }
 
     /// The units the network holds.
@@ -383,7 +476,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         let goes = |waiting: &Waiting<U>| {
             waiting.line.is_first() && stands(&waiting.handle) == Stands::Goes
         };
-        while let Some(waiting) = self.units.pop_where(goes) {
+        while let Some(waiting) = self.units.pop_where(FIRSTS, goes) {
             self.units.put(Waiting {
                 line: Line::AccessPoint,
                 since: now,
@@ -397,26 +490,29 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
                 && (stands(&waiting.handle) == Stands::Ends
                     || until.is_some_and(|until| until <= now))
         };
-        self.units.pop_where(over).map(|waiting| waiting.handle)
+        self.units
+            .pop_where(FIRSTS, over)
+            .map(|waiting| waiting.handle)
     }
 
     /// The link of client `peer` ends, or its key goes: one of its first data; `None`: none is left.
     pub(super) fn first_data_of(&mut self, peer: u8) -> Option<U> {
         let line = Line::First(peer);
-        let ended = self.units.pop_where(|waiting| waiting.line == line)?;
+        let ended = self.units.pop_where(line, |waiting| waiting.line == line)?;
         Some(ended.handle)
     }
 
     /// One of what waits in `line`, its head first: an interface's go back as its data
     /// stops. `None` when none is left.
     pub(super) fn withdraw(&mut self, line: VifRole) -> Option<Kind<U, A>> {
-        let unit = self.units.pop_where(|waiting| waiting.line.role() == line);
+        let units = &mut self.units;
+        let unit = units
+            .pop(line)
+            .or_else(|| units.pop_where(FIRSTS, |waiting| waiting.line.role() == line));
         if let Some(unit) = unit {
             return Some(Kind::Unit(unit.handle));
         }
-        let aside = self
-            .asides
-            .pop_where(|waiting| waiting.line.role() == line)?;
+        let aside = self.asides.pop(line)?;
         Some(Kind::Aside(aside.handle))
     }
 
@@ -647,7 +743,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         let taken = outside
             .get()
             .saturating_add(usize::from(self.lent))
-            .saturating_add(self.units.wait);
+            .saturating_add(self.units.count());
         if taken.saturating_add(1) < staging {
             Place::Held
         } else {
