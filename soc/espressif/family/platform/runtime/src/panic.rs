@@ -6,7 +6,7 @@ use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
 use oer_portable_values_bounded::Length;
 use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
-use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
+use oer_soc_espressif_family_contracts_platform::{EndLog, Written};
 const INVALID_HART: u32 = 2;
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::fault_record::{Class, Head};
@@ -238,7 +238,7 @@ pub fn clear_previous(record: &PanicRecord) -> Result<(), Kept> {
 ///
 /// The record stays, for the reason that [`Kept`] names. A slot without a record is no error.
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_previous_fault<E: EarlyLog>(
+pub(crate) fn report_previous_fault<E: EndLog>(
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
 ) -> Result<(), Kept> {
@@ -258,7 +258,7 @@ const fn whole(line: Written) -> Result<(), Kept> {
 /// Print the record that lies in `slot` by `early`, with what the chip read after
 /// it, which `beside` prints, and clear it once every line of both was taken: a line that is
 /// refused keeps both.
-fn report_fault_early<E: EarlyLog>(
+fn report_fault_early<E: EndLog>(
     slot: &mut Record,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
@@ -272,7 +272,7 @@ fn report_fault_early<E: EarlyLog>(
 /// Say what a record holds, with the start it ended: one that is not the last is of an older
 /// one, whose record was never said whole. A panic is not said here: it is read by who says it
 /// ([`diagnostics`](crate::diagnostics)).
-fn report_end<E: EarlyLog>(
+fn report_end<E: EndLog>(
     view: View<'_>,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
@@ -493,6 +493,8 @@ fn message_head(message: &str) -> &[u8] {
 pub(crate) mod tests {
     use super::*;
     use crate::fault_record::Whole;
+    use oer_protocols_host_link_wire::CrashStack;
+    use oer_soc_espressif_family_contracts_platform::EarlyLog;
 
     /// The record of a panic of `hart` outside an interrupt, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {
@@ -522,6 +524,12 @@ pub(crate) mod tests {
 
     /// A console that takes each line as it is told.
     struct Lines<'a>(&'a dyn Fn() -> bool);
+
+    impl EndLog for Lines<'_> {
+        fn crash_stack(&mut self, _: &CrashStack<'_>) -> Written {
+            panic!("no exception ended a start here")
+        }
+    }
 
     impl EarlyLog for Lines<'_> {
         fn line(&mut self, _: &EarlyLine) -> Written {

@@ -62,7 +62,7 @@ mod transport;
 mod worker;
 
 pub use beside::REOPENED;
-pub use chain::{Chain, End as ChainEnd, Instructions, Kept, Step, Trapped};
+pub use chain::{Chain, End as ChainEnd, Instructions, Kept, Step, Trapped, calls};
 pub use console::{Came, Console, Noted};
 pub use error::{CallError, LinkError, NotSent};
 pub use functions::{Function, Functions, Holder, holder};

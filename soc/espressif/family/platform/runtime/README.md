@@ -55,7 +55,7 @@ without linking the runtime. The HAL split performs no startup effects.
 
 The image's callback is lent the hardware after watchdog arming, before the
 interrupt context. It reports raw causes for every hart and the image's retained
-records by the early console writer (`EarlyLog`), which lies in the hardware with its clock
+records by the early console writer (`EndLog`), which lies in the hardware with its clock
 (`Binding::early`) and passes through to the program. Each is a line of the host link whose text
 is in the program's ELF; what a panic said, and a reason's name, go as text, since the image that
 wrote them may be another ([`diagnostics`](src/diagnostics.rs)). HIL also keeps the reset-cause
@@ -179,7 +179,8 @@ previous-layout decoder.
 behind the record and before the other hart's stop, the first forty words from `sp` up that are
 addresses of the image's code, each with its place. They lie in a retained cell of their own,
 248 octets, under the number of their start and a sum, and stay there when the record is said and
-cleared: a host asks later. The chip does not know which of them are of a live frame; the host
+cleared: a host asks later. The next start says them behind the exception's line, in a frame of
+their own (`EndLog::crash_stack`), and clears the record behind both. The chip does not know which of them are of a live frame; the host
 tells the chain of calls by the image's ELF. No other word of the stack is kept, since a stack
 may hold a key; the record's registers may hold a part of one too, so a crash's report is no text
 to publish. The stack of a task is not read: it lies in the PSRAM, which this path may not touch.

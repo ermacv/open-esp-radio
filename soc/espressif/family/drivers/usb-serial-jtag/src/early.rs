@@ -20,7 +20,7 @@ use oer_ip_espressif_usb_serial_jtag_block::{Fifo, Handler, Placement};
 use oer_portable_values_counter::Reading;
 use oer_protocols_host_link_line::{EARLY_VALUES, EarlyLine};
 use oer_protocols_host_link_wire::{
-    Before, Head, Lane, Log, Lost, Sent, Stage, Stamp, Turn, framed, write_sent,
+    Before, CrashStack, Head, Lane, Log, Lost, Sent, Stage, Stamp, Turn, framed, write_sent,
 };
 use oer_soc_espressif_family_contracts_platform::{EarlyFrames, Written};
 
@@ -54,7 +54,7 @@ pub struct Parts<P: Placement, C> {
 
 /// Where the writer stands in the sequence of its start.
 pub struct Speaks {
-    /// The lines that did not go out and that nobody told of yet.
+    /// The lines that did not go out and that nobody told of yet, a stack counted as one.
     lost: u32,
     /// The number of the next frame.
     next: u16,
@@ -132,9 +132,11 @@ impl<P: Placement, W: Waits> crate::fifo::Fifo for Pushes<'_, P, W> {
     }
 }
 
-/// The octets of the longest frame that is made here: before a line's values stand its lane, its
+/// The octets of the longest frame of a line: before a line's values stand its lane, its
 /// time and its text's number.
-const PLACE: usize = framed(8 + EARLY_VALUES);
+const LINE_PLACE: usize = framed(8 + EARLY_VALUES);
+/// The octets of the longest frame of what an exception left on its stack.
+const CRASH_PLACE: usize = framed(CrashStack::MOST);
 
 /// How often a line is said.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,7 +157,23 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
         }
     }
 
-    fn say(&mut self, stage: Stage, at: Stamp, line: &EarlyLine, comes: Comes) -> Written {
+    /// Say what an exception left on its stack, within one wait for room: as a line is said.
+    pub fn crash_stack(&mut self, stage: Stage, stack: &CrashStack<'_>) -> Written {
+        self.say::<CRASH_PLACE>(stage, Sent::CrashStack(*stack), Comes::Once)
+    }
+
+    fn say_line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine, comes: Comes) -> Written {
+        let log = Log {
+            lane: Lane(0),
+            at,
+            text: line.text(),
+            values: line.values(),
+        };
+        self.say::<LINE_PLACE>(stage, Sent::Log(log), comes)
+    }
+
+    /// Say `sent`, whose frame is no longer than `PLACE`, behind what goes before it.
+    fn say<const PLACE: usize>(&mut self, stage: Stage, sent: Sent<'_>, comes: Comes) -> Written {
         let Speaks { lost, turn, .. } = self.speaks;
         let named = comes == Comes::AgainAndAgain || turn == Turn::First || lost > 0;
         let named = named.then_some(Sent::Stage(stage.in_turn(turn)));
@@ -163,15 +181,9 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
             lane: Lane(0),
             lines: lost,
         }));
-        let line = Sent::Log(Log {
-            lane: Lane(0),
-            at,
-            text: line.text(),
-            values: line.values(),
-        });
         let before = named.iter().chain(&told);
         let ahead = before.clone().count();
-        let whole = self.push(before.chain([&line]));
+        let whole = self.push::<PLACE>(before.chain([&sent]));
         self.speaks.turn = Turn::Again;
         if whole >= ahead {
             self.speaks.lost = 0;
@@ -188,7 +200,10 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
 
     /// Push `frames` as one record, and answer how many of them went out whole: none does behind
     /// one that did not. Each has used its number up.
-    fn push<'f>(&mut self, frames: impl Iterator<Item = &'f Sent<'f>> + Clone) -> usize {
+    fn push<'f, const PLACE: usize>(
+        &mut self,
+        frames: impl Iterator<Item = &'f Sent<'f>> + Clone,
+    ) -> usize {
         let Speaks { next, start, .. } = &mut self.speaks;
         let (first, start) = (*next, *start);
         *next = frames
@@ -203,7 +218,7 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
             .take_while(|(behind, sent)| {
                 let number = first.wrapping_add(*behind);
                 let mut place = [0; PLACE];
-                // The place holds the longest line.
+                // The place holds the longest that its caller says.
                 write_sent(&mut place, Head { start, number }, sent)
                     .is_ok_and(|frame| record.push(frame))
             })
@@ -236,11 +251,11 @@ impl<P: Placement, C: ClocksAndReset, W: Waits> Early<P, C, W> {
 
 impl<P: Placement, C: ClocksAndReset, W: Waits> EarlyFrames for Early<P, C, W> {
     fn line(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written {
-        self.say(stage, at, line, Comes::Once)
+        self.say_line(stage, at, line, Comes::Once)
     }
 
     fn last(&mut self, stage: Stage, at: Stamp, line: &EarlyLine) -> Written {
-        self.say(stage, at, line, Comes::AgainAndAgain)
+        self.say_line(stage, at, line, Comes::AgainAndAgain)
     }
 
     fn before(&self) -> Before {

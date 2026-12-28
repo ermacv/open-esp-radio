@@ -1,7 +1,7 @@
 //! Stage-two adoption, over the same driver API isolated verifiers use.
 use crate::{Adopted, BootError};
 use oer_soc_espressif_family_boot::adoption::{self as driver, Port};
-use oer_soc_espressif_family_contracts_platform::EarlyLog;
+use oer_soc_espressif_family_contracts_platform::EndLog;
 use oer_soc_espressif_family_interrupt_table::Controller;
 
 /// Chip composition of the driver's hardware output and the boot hart's
@@ -10,7 +10,7 @@ use oer_soc_espressif_family_interrupt_table::Controller;
 pub trait Binding {
     type Platform;
     /// The early console writer with its clock, both of which lie in the hardware.
-    type Early<'h>: EarlyLog;
+    type Early<'h>: EndLog;
     type Driver: Port;
     type Hardware;
     /// The boot hart's interrupt grant: its route bank and its own local

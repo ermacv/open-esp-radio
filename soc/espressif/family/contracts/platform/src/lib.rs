@@ -34,7 +34,7 @@
 #[cfg(chip_geometry)]
 use oer_portable_machine_mmio::SourceNumber;
 use oer_protocols_host_link_line::EarlyLine;
-use oer_protocols_host_link_wire::{Before, Stage, Stamp};
+use oer_protocols_host_link_wire::{Before, CrashStack, Stage, Stamp};
 
 #[cfg(chip_geometry)]
 use oer_portable_memory_placement::Single;
@@ -97,6 +97,12 @@ pub trait EarlyFrames {
 pub trait EarlyLog {
     /// Say `line` now.
     fn line(&mut self, line: &EarlyLine) -> Written;
+}
+
+/// The early writer of a program's start, which says how the last start ended.
+pub trait EndLog: EarlyLog {
+    /// Say what an exception left on its stack.
+    fn crash_stack(&mut self, stack: &CrashStack<'_>) -> Written;
 }
 
 /// One software interrupt line: one level bit that wakers raise from every

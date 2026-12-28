@@ -23,6 +23,7 @@ pub enum Kind {
     Event,
     Request,
     Credit,
+    CrashStack,
 }
 
 impl Kind {
@@ -37,6 +38,7 @@ impl Kind {
             Self::Event => U8::constant::<7>(),
             Self::Request => U8::constant::<8>(),
             Self::Credit => U8::constant::<9>(),
+            Self::CrashStack => U8::constant::<10>(),
         }
     }
 
@@ -51,6 +53,7 @@ impl Kind {
             7 => Self::Event,
             8 => Self::Request,
             9 => Self::Credit,
+            10 => Self::CrashStack,
             _ => return None,
         })
     }
@@ -319,6 +322,81 @@ pub struct Lost {
     pub lines: u32,
 }
 
+/// The most addresses of a [`CrashStack`]'s frame.
+pub const CRASH_ADDRESSES: usize = 40;
+
+/// The addresses of an image's code that an exception found on the stack of an interrupt, above
+/// `sp`: a host that has the image's ELF tells the chain of calls from them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CrashStack<'a> {
+    /// The number of the start that the exception ended.
+    pub start: u32,
+    /// The registers that it found.
+    pub mepc: u32,
+    pub ra: u32,
+    pub sp: u32,
+    /// From `sp` up, each with its first octet first.
+    addresses: &'a [u8],
+    /// The words between `sp` and each, as many as there are addresses.
+    words: &'a [u8],
+}
+
+impl<'a> CrashStack<'a> {
+    /// The octets of the longest one.
+    pub const MOST: usize = 16 + CRASH_ADDRESSES * 6;
+
+    /// Of the start `start`, whose exception found `mepc`, `ra` and `sp`. What is over the most,
+    /// or has no partner in the other list, is left out.
+    pub fn new(
+        start: u32,
+        [mepc, ra, sp]: [u32; 3],
+        addresses: &'a [[u8; 4]],
+        words: &'a [[u8; 2]],
+    ) -> Self {
+        let count = addresses.len().min(words.len()).min(CRASH_ADDRESSES);
+        Self {
+            start,
+            mepc,
+            ra,
+            sp,
+            addresses: addresses.get(..count).unwrap_or(addresses).as_flattened(),
+            words: words.get(..count).unwrap_or(words).as_flattened(),
+        }
+    }
+
+    /// The words between `sp` and each address, and the address, from `sp` up.
+    pub fn found(&self) -> impl Iterator<Item = (u16, u32)> + 'a {
+        let (mut words, mut addresses) = (Reader::new(self.words), Reader::new(self.addresses));
+        core::iter::from_fn(move || {
+            let words = WordsField::from_bytes(words.read().ok()?).words();
+            Some((
+                words,
+                AddressField::from_bytes(addresses.read().ok()?).address(),
+            ))
+        })
+    }
+
+    fn read(from: &mut Reader<'a>) -> Result<Self, Error> {
+        let field = CrashField::from_bytes(from.read()?);
+        let rest = rest(from)?;
+        let count = rest.len() / 6;
+        if !rest.len().is_multiple_of(6) || count > CRASH_ADDRESSES {
+            return Err(Error::LengthOverflow);
+        }
+        let (addresses, words) = rest
+            .split_at_checked(count.saturating_mul(4))
+            .ok_or(Error::LengthOverflow)?;
+        Ok(Self {
+            start: field.start(),
+            mepc: field.mepc(),
+            ra: field.ra(),
+            sp: field.sp(),
+            addresses,
+            words,
+        })
+    }
+}
+
 /// What answers a request. Of what the payload is, the host knows by the request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Answer<'a> {
@@ -405,6 +483,7 @@ pub enum Sent<'a> {
     Log(Log<'a>),
     Lost(Lost),
     Event(Event<'a>),
+    CrashStack(CrashStack<'a>),
 }
 
 /// What a host says.
@@ -459,6 +538,30 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
+    /// `README.md`, "CrashStack": what stands before the addresses.
+    struct CrashField[16] (little) {
+        start, with_start: {u32} = 0..32;
+        mepc, with_mepc: {u32} = 32..64;
+        ra, with_ra: {u32} = 64..96;
+        sp, with_sp: {u32} = 96..128;
+    }
+}
+
+oer_portable_values_wire::bitfield! {
+    /// `README.md`, "CrashStack": one address.
+    struct AddressField[4] (little) {
+        address, with_address: {u32} = 0..32;
+    }
+}
+
+oer_portable_values_wire::bitfield! {
+    /// `README.md`, "CrashStack": the words between `sp` and one address.
+    struct WordsField[2] (little) {
+        words, with_words: {u16} = 0..16;
+    }
+}
+
+oer_portable_values_wire::bitfield! {
     /// `README.md`, "Lost".
     struct LostField[5] (little) {
         lane, with_lane: {u8} = 0..8;
@@ -507,6 +610,7 @@ impl<'a> Sent<'a> {
             Self::Log(_) => Kind::Log,
             Self::Lost(_) => Kind::Lost,
             Self::Event(_) => Kind::Event,
+            Self::CrashStack(_) => Kind::CrashStack,
         }
     }
 
@@ -538,6 +642,18 @@ impl<'a> Sent<'a> {
                     .to_bytes(),
             ),
             Self::Event(event) => numbered(to, event.request.0, event.payload),
+            Self::CrashStack(stack) => {
+                to.push(
+                    &CrashField::from_bytes([0; 16])
+                        .with_start(stack.start)
+                        .with_mepc(stack.mepc)
+                        .with_ra(stack.ra)
+                        .with_sp(stack.sp)
+                        .to_bytes(),
+                );
+                to.push(stack.addresses);
+                to.push(stack.words);
+            }
         }
     }
 
@@ -561,6 +677,7 @@ impl<'a> Sent<'a> {
                     payload,
                 })
             }),
+            Kind::CrashStack => CrashStack::read(&mut from).map(Self::CrashStack),
             Kind::Request | Kind::Credit => return Err(BodyError::Kind(kind)),
         };
         whole(kind, &from, sent)
@@ -612,6 +729,7 @@ impl<'a> Asked<'a> {
             | Kind::Refusal
             | Kind::Log
             | Kind::Lost
+            | Kind::CrashStack
             | Kind::Event => return Err(BodyError::Kind(kind)),
         };
         whole(kind, &from, asked)

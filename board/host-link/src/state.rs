@@ -249,7 +249,7 @@ impl State {
             ),
             Sent::Refusal(refusal) => (refusal.request, Said::Refusal(refusal.reason)),
             // They are shown and answer nothing.
-            Sent::Stage(_) | Sent::Log(_) | Sent::Lost(_) => return,
+            Sent::Stage(_) | Sent::Log(_) | Sent::Lost(_) | Sent::CrashStack(_) => return,
             Sent::Event(event) => {
                 self.event(event.request, event.payload);
                 return;
