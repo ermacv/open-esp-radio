@@ -36,7 +36,7 @@ fn the_standard_default_is_the_records_of_table_9_155() {
 #[test]
 fn parses_all_four_access_categories_and_complete_txop() {
     let parameters = parse_wmm_parameter_element(&STANDARD_PARAMETER_ELEMENT).unwrap();
-    assert_eq!(parameters.parameter_set_count, 5);
+    assert_eq!(parameters.parameter_set_count.get(), 5);
     assert_eq!(parameters.uapsd, super::Uapsd::Supported);
 
     let best_effort = parameters.access_category(WmmAccessCategory::BestEffort);

@@ -1,8 +1,6 @@
 const TEST_HT_CAPABILITIES: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::new(
     crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-    0x03,
-    0xff,
-    0x01,
+    crate::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 
 use super::*;
@@ -20,7 +18,7 @@ fn ht_operation_carries_the_current_protection_byte() {
     );
     assert_eq!(element[4], 0x07);
     assert_eq!(
-        HtProtectionMode::from_field(element[4]),
+        crate::protection::HtProtectionInformation::from_bytes([element[4]]).mode(),
         HtProtectionMode::NonHtMixed
     );
 }
@@ -42,7 +40,7 @@ fn ht20_records_are_complete_and_bounded() {
         ht_peer_capabilities(&capability),
         Some(HtPeerCapabilities {
             capability_info: HtCapabilityInfo::from_bytes([0x2c, 0x10]),
-            ampdu_parameters: 0x03,
+            ampdu_parameters: HtAmpduParameters::from_bytes([0x03]),
             rx_ht_duplicate_mcs32: false,
         })
     );
@@ -84,20 +82,18 @@ fn named_codes_build_a_disabled_sm_power_save_and_the_longest_aggregate() {
         .to_bytes();
     let below = crate::channel::Channel::ghz2_4(13, ChannelWidth::Mhz40Below).unwrap();
     let capability = ht_capability_ie(
-        HtLocalCapabilities::new(HtCapabilityInfo::from_bytes(info), ampdu, 0xff, 1),
+        HtLocalCapabilities::new(
+            HtCapabilityInfo::from_bytes(info),
+            HtAmpduParameters::from_bytes([ampdu]),
+        ),
         below,
     );
     // Width, both short guard intervals and SM power save disabled.
     assert_eq!(u16::from_le_bytes([capability[2], capability[3]]), 0x006e);
     let peer = ht_peer_capabilities(&capability).unwrap();
+    assert_eq!(peer.ampdu_parameters().max_ampdu_length().get(), 65_535);
     assert_eq!(
-        HtAmpduParameters::from_bytes([peer.ampdu_parameters()])
-            .max_ampdu_length()
-            .get(),
-        65_535
-    );
-    assert_eq!(
-        HtAmpduParameters::from_bytes([peer.ampdu_parameters()]).spacing(),
+        peer.ampdu_parameters().spacing(),
         MinimumMpduStartSpacing::Us4
     );
     assert!(peer.supports_short_guard_interval(ChannelWidth::Mhz40Below));
@@ -149,9 +145,7 @@ fn peer_specific_capability_uses_vendor_ampdu_negotiation() {
     // A local spacing larger than the peer's is kept: 8 us over 4 us.
     let spaced = crate::ht::HtLocalCapabilities::new(
         crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-        0x1b,
-        0xff,
-        0x01,
+        crate::ht::HtAmpduParameters::from_bytes([0x1b]),
     );
     assert_eq!(
         ht_capability_ie_for_peer(spaced, channel, Some(peer))[4],
@@ -174,9 +168,7 @@ fn local_profile_cannot_override_channel_geometry() {
                 | (supplied_geometry & 4) << 4;
             let profile = HtLocalCapabilities::new(
                 HtCapabilityInfo::from_bytes((0x100c | geometry_bits).to_le_bytes()),
-                0x03,
-                0xff,
-                0x01,
+                HtAmpduParameters::from_bytes([0x03]),
             );
             assert_eq!(ht_capability_ie(profile, channel), expected);
         }
@@ -277,7 +269,10 @@ fn the_bits_of_the_2_4_ghz_band_are_not_said_at_5_ghz() {
         .with_dsss_cck_40(true)
         .with_forty_mhz_intolerant(true);
     let says = |channel| {
-        let element = ht_capability_ie(HtLocalCapabilities::new(info, 3, 0xff, 1), channel);
+        let element = ht_capability_ie(
+            HtLocalCapabilities::new(info, HtAmpduParameters::from_bytes([3])),
+            channel,
+        );
         let info = HtCapabilityInfo::from_bytes([element[2], element[3]]);
         (info.dsss_cck_40(), info.forty_mhz_intolerant())
     };

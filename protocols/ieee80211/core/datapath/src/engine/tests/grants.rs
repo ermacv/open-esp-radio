@@ -317,7 +317,11 @@ fn a_grant_names_every_priority_that_goes_its_way() {
             record.admission_control_mandatory = category == WmmAccessCategory::Video;
             record
         });
-        let set = WmmParameterSet::new(0, standard.uapsd, records);
+        let set = WmmParameterSet::new(
+            oer_portable_values_bounded::bits::U8::constant::<0>(),
+            standard.uapsd,
+            records,
+        );
         to.bss.edca = SupportedEdca::new(EdcaParameterSet::from_wmm(set)).unwrap();
         {
             let mut data = station_flowing(&mut *engine);

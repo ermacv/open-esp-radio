@@ -66,7 +66,7 @@ fn carries_the_wmm_parameter_element_of_the_beacon() {
         observation.edca,
         crate::extensions::wmm::parse_wmm_parameter_element(&wmm)
     );
-    assert_eq!(observation.edca.unwrap().parameter_set_count, 7);
+    assert_eq!(observation.edca.unwrap().parameter_set_count.get(), 7);
 
     // A WMM Information element is not a parameter set.
     let information = beacon(&[221, 7, 0x00, 0x50, 0xf2, 0x02, 0, 1, 0x07]);
@@ -127,7 +127,13 @@ fn decodes_erp_ht_and_he_protection_fields() {
             class: OperatingClassSaid::Nothing,
         }
     );
-    assert!(parsed.erp.unwrap().information().eq([0x07]));
+    assert!(
+        parsed
+            .erp
+            .unwrap()
+            .information()
+            .eq([crate::protection::ErpInformation::from_bytes([0x07])])
+    );
 
     // The codes that name no time: 1023 ends the rule, and 0 says nothing.
     for (field, said) in [(1023_u16, TxopRtsSaid::Off), (0, TxopRtsSaid::Unchanged)] {
@@ -216,7 +222,13 @@ fn a_beacon_hands_every_erp_element_over_unchosen() {
         ];
         let frame = beacon(&elements);
         let parsed = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(1), Band::Ghz2_4).unwrap();
-        assert!(parsed.erp.unwrap().information().eq(order));
+        assert!(
+            parsed
+                .erp
+                .unwrap()
+                .information()
+                .eq(order.map(|octet| crate::protection::ErpInformation::from_bytes([octet])))
+        );
     }
     // A damaged ERP element spoils the ERP view, not the beacon.
     let frame = beacon(&[

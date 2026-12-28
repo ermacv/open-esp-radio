@@ -89,7 +89,6 @@ use oer_protocols_ieee80211_wire::data::{
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::ht::HtAmpduParameters;
 use oer_protocols_ieee80211_wire::management::{
     AssociationId, AuthenticationTransaction, ReasonCodeField,
 };
@@ -1633,7 +1632,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     ht: match make.facts.format {
                         ClientFormat::NonHt => None,
                         ClientFormat::Ht(ht) => {
-                            let ampdu = HtAmpduParameters::from_bytes([ht.ampdu_parameters()]);
+                            let ampdu = ht.ampdu_parameters();
                             Some(HtLimits {
                                 spacing: ampdu.spacing(),
                                 max_length: ampdu.max_ampdu_length(),

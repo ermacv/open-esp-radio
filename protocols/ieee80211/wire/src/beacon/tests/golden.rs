@@ -3,8 +3,8 @@
 //! Supported Operating Classes and no Extended Capabilities element: they are taken out of what is compared.
 
 use super::*;
-use crate::ap::profile::{Advertisement, WmmParameters};
-use crate::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
+use crate::ap::profile::Advertisement;
+use crate::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet};
 use oer_portable_values_bounded::bits::U8;
 
 /// A WPA2 beacon, but for its Sequence Number, at a DTIM beacon of a period of two, for the
@@ -83,7 +83,7 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
     let advertisement = Advertisement::new(
         TEST_ADVERTISEMENT.legacy_rates,
         TEST_ADVERTISEMENT.ht,
-        WmmParameters::new(4, Uapsd::NotSupported, [set; 4]).unwrap(),
+        WmmParameterSet::new(U8::constant::<4>(), Uapsd::NotSupported, [set; 4]),
         crate::management::CapabilityInformation::from_bytes([0x21, 0x04]),
     )
     .unwrap();

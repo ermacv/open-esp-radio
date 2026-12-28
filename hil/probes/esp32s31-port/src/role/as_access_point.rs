@@ -21,14 +21,14 @@ use oer_protocols_ieee80211_core_datapath::{
     plane::ClientLink,
 };
 use oer_protocols_ieee80211_wire::{
-    ap::profile::{Advertisement, ApChannel, LegacyRates, WmmParameters},
+    ap::profile::{Advertisement, ApChannel, LegacyRates},
     beacon::DtimPeriod,
     ccmp::GroupKeyId,
     channel::Channel,
     country::BssCountry,
     data::{DataLinkEnds, PeerQos},
-    extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters},
-    ht::{HtCapabilityInfo, HtLocalCapabilities},
+    extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet},
+    ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities},
     management::CapabilityInformation,
     phy::LegacyRate,
     security::BssSecurityElements,
@@ -98,9 +98,12 @@ fn link<'r, 'e, 'p, 'id>(
 /// What the network advertises. Nobody joins by it: the host tells each board its peers.
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
     LegacyRates::DSSS_BASIC,
-    HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 0x03, 0xff, 0x01),
-    match WmmParameters::new(
-        4,
+    HtLocalCapabilities::new(
+        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtAmpduParameters::from_bytes([0x03]),
+    ),
+    WmmParameterSet::new(
+        U8::constant::<4>(),
         Uapsd::NotSupported,
         [WmmAcParameters {
             admission_control_mandatory: false,
@@ -109,10 +112,7 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
             ecw_max: U8::constant::<10>(),
             txop_limit: TxopLimit::new(0),
         }; 4],
-    ) {
-        Some(parameters) => parameters,
-        None => panic!("the parameters fit their fields"),
-    },
+    ),
     CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(advertisement) => advertisement,

@@ -1730,9 +1730,7 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
                 attempts: tx.policy().member_attempts().get(),
             }),
             ht: associated.format.ht().map(|ht| {
-                let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
-                    ht.ampdu_parameters(),
-                ]);
+                let parameters = ht.ampdu_parameters();
                 oer_protocols_ieee80211_core_datapath::plane::HtLimits {
                     spacing: parameters.spacing(),
                     max_length: parameters.max_ampdu_length(),

@@ -10,15 +10,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
 use oer_protocols_ieee80211_testing_model::BeaconQueue;
-use oer_protocols_ieee80211_wire::ap::profile::{
-    Advertisement, ApChannel, LegacyRates, WmmParameters,
-};
+use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, ApChannel, LegacyRates};
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel::{Band, Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::country::BssCountry;
-use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
-use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
+use oer_protocols_ieee80211_wire::extensions::wmm::{
+    TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet,
+};
+use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
@@ -43,10 +43,11 @@ const ADVERTISEMENT: Advertisement = {
         ecw_max: U8::constant::<10>(),
         txop_limit: TxopLimit::new(0),
     };
-    let Some(wmm) = WmmParameters::new(4, Uapsd::NotSupported, [access; 4]) else {
-        panic!("the parameters fit their fields");
-    };
-    let ht = HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 3, 0xff, 1);
+    let wmm = WmmParameterSet::new(U8::constant::<4>(), Uapsd::NotSupported, [access; 4]);
+    let ht = HtLocalCapabilities::new(
+        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtAmpduParameters::from_bytes([3]),
+    );
     let rates = LegacyRates::DSSS_BASIC;
     let said = CapabilityInformation::from_bytes([0x21, 0x04]);
     match Advertisement::new(rates, ht, wmm, said) {

@@ -15,17 +15,15 @@
 
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_wire::{
-    ap::profile::{Advertisement, LegacyRates, WmmParameters},
-    extensions::wmm::{TxopLimit, WmmAcParameters},
+    ap::profile::{Advertisement, LegacyRates},
+    extensions::wmm::{TxopLimit, WmmAcParameters, WmmParameterSet},
     ht::HtLocalCapabilities,
 };
 
 /// The HT capabilities the access point announces.
 pub const HT_CAPABILITIES: HtLocalCapabilities = HtLocalCapabilities::new(
     oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-    0x03,
-    0xff,
-    0x01,
+    oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 
 /// One access category's parameters.
@@ -46,8 +44,8 @@ const fn ac(
 
 /// The access point's advertisement.
 pub const ADVERTISEMENT: Advertisement = {
-    let Some(wmm) = WmmParameters::new(
-        4,
+    let wmm = WmmParameterSet::new(
+        U8::constant::<4>(),
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [
             ac(
@@ -75,9 +73,7 @@ pub const ADVERTISEMENT: Advertisement = {
                 TxopLimit::new(47),
             ),
         ],
-    ) else {
-        panic!("the WMM parameters fit their fields");
-    };
+    );
     let Some(advertisement) = Advertisement::new(
         LegacyRates::DSSS_BASIC,
         HT_CAPABILITIES,

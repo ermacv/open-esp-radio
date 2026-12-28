@@ -9,12 +9,9 @@ use oer_portable_values_bounded::Set;
 
 use crate::{
     channel::{Band, Channel},
-    extensions::wmm::{
-        WMM_NIBBLE_MAX, WMM_PARAMETER_ELEMENT_LEN, WmmAcParameters, encode_wmm_parameter_element,
-    },
+    extensions::wmm::WmmParameterSet,
     ht::HtLocalCapabilities,
     phy::LegacyRate,
-    qos::WmmAccessCategory,
     rates::{AdvertisedRate, SupportedRate},
     security::LinkProtection,
 };
@@ -165,50 +162,12 @@ const fn lowest_basic(
     lowest
 }
 
-/// Advertised WMM access parameters in standard ACI order: BE, BK, VI, VO.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WmmParameters {
-    parameter_set_count: u8,
-    uapsd: crate::extensions::wmm::Uapsd,
-    access_categories: [WmmAcParameters; 4],
-}
-
-impl WmmParameters {
-    /// The parameters, when the parameter-set count fits its four bits.
-    /// AC records retain their own field-width proofs.
-    pub const fn new(
-        parameter_set_count: u8,
-        uapsd: crate::extensions::wmm::Uapsd,
-        access_categories: [WmmAcParameters; 4],
-    ) -> Option<Self> {
-        if parameter_set_count > WMM_NIBBLE_MAX {
-            return None;
-        }
-        Some(Self {
-            parameter_set_count,
-            uapsd,
-            access_categories,
-        })
-    }
-
-    /// The advertised parameters of `category`, which the access point's
-    /// own transmissions also follow.
-    pub const fn access_category(self, category: WmmAccessCategory) -> WmmAcParameters {
-        *category.select(&self.access_categories)
-    }
-
-    /// Encode a complete vendor-specific WMM Parameter Element.
-    pub const fn element(self) -> [u8; WMM_PARAMETER_ELEMENT_LEN] {
-        encode_wmm_parameter_element(self.parameter_set_count, self.uapsd, self.access_categories)
-    }
-}
-
 /// One coherent local advertisement used by AP discovery and association.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Advertisement {
     pub legacy_rates: LegacyRates,
     pub ht: HtLocalCapabilities,
-    pub wmm: WmmParameters,
+    pub wmm: WmmParameterSet,
     capability_information: crate::management::CapabilityInformation,
 }
 
@@ -217,7 +176,7 @@ impl Advertisement {
     pub const fn new(
         legacy_rates: LegacyRates,
         ht: HtLocalCapabilities,
-        wmm: WmmParameters,
+        wmm: WmmParameterSet,
         capability_information: crate::management::CapabilityInformation,
     ) -> Option<Self> {
         // Privacy belongs to the security mode: `None` when it is set.

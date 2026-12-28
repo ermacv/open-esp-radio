@@ -4,9 +4,11 @@ use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Band, BssChannel, Channel, Ieee80211Capabilities,
 };
-use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, LegacyRates, WmmParameters};
-use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
-use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
+use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, LegacyRates};
+use oer_protocols_ieee80211_wire::extensions::wmm::{
+    TxopLimit, Uapsd, WmmAcParameters, WmmParameterSet,
+};
+use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::rates::{
     AdvertisedRate::{Basic, Other},
@@ -23,14 +25,13 @@ const fn advertisement(rates: LegacyRates) -> Option<Advertisement> {
         ecw_max: U8::constant::<10>(),
         txop_limit: TxopLimit::new(0),
     };
-    let ht = HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1);
-    match WmmParameters::new(4, Uapsd::NotSupported, [access; 4]) {
-        Some(wmm) => {
-            let said = CapabilityInformation::from_bytes([1, 0]);
-            Advertisement::new(rates, ht, wmm, said)
-        }
-        None => None,
-    }
+    let ht = HtLocalCapabilities::new(
+        HtCapabilityInfo::from_bytes([0, 0]),
+        HtAmpduParameters::from_bytes([3]),
+    );
+    let wmm = WmmParameterSet::new(U8::constant::<4>(), Uapsd::NotSupported, [access; 4]);
+    let said = CapabilityInformation::from_bytes([1, 0]);
+    Advertisement::new(rates, ht, wmm, said)
 }
 
 /// `channel` of an instance with an access point, whose advertisement is one of its band; `None` where

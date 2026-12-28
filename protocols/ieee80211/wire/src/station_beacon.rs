@@ -18,7 +18,7 @@ use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::channel_switch::{OperatingClass, OperatingClassSaid};
 use crate::he::TxopRtsSaid;
 use crate::ht::HtOperationInfo;
-use crate::protection::{ErpElements, ErpElementsError, HtProtectionMode};
+use crate::protection::{ErpElements, ErpElementsError, HtProtectionInformation, HtProtectionMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaBeaconError {
@@ -95,7 +95,7 @@ impl HtOperationSaid {
     pub(crate) const fn of(operation: u8, protection: u8) -> Self {
         Self::Operates {
             width: HtOperationInfo::from_bytes([operation]).width(),
-            protection: HtProtectionMode::from_field(protection),
+            protection: HtProtectionInformation::from_bytes([protection]).mode(),
         }
     }
 }

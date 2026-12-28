@@ -15,9 +15,7 @@ fn ht_capability() -> [u8; 28] {
     ht_capability_ie(
         HtLocalCapabilities::new(
             oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x00, 0x00]),
-            0,
-            0xff,
-            1,
+            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0]),
         ),
         Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap(),
     )
@@ -1264,7 +1262,10 @@ fn the_width_and_the_protection_follow_every_beacon() {
     let info = oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0; 2])
         .with_dsss_cck_40(true);
     let capability = ht_capability_ie(
-        HtLocalCapabilities::new(info, 0, 0xff, 1),
+        HtLocalCapabilities::new(
+            info,
+            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0]),
+        ),
         channel(ChannelWidth::Mhz40Above),
     );
     let (wide, narrow) = (ChannelWidth::Mhz40Above, ChannelWidth::Mhz20);
@@ -1290,7 +1291,9 @@ fn the_width_and_the_protection_follow_every_beacon() {
         assert_eq!(joined.widest, Widest::Mhz20);
         told(&mut world);
         let none = ErpProtection::NONE;
-        let erp = ErpProtection::from_information(Some(0x03));
+        let erp = ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+        );
         let below = ChannelWidth::Mhz40Below;
         let [above, twenty] = [83, 81];
         for (turn, (elements, class, widest, ht, erp)) in [

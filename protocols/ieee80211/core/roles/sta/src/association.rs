@@ -283,9 +283,10 @@ pub fn erp_protection(
 ) -> oer_protocols_ieee80211_wire::protection::ErpProtection {
     use oer_protocols_ieee80211_wire::protection::ErpProtection;
     match elements {
-        Ok(elements) => ErpProtection::from_information(
-            elements.information().reduce(|merged, next| merged | next),
-        ),
+        Ok(elements) => elements
+            .information()
+            .map(ErpProtection::new)
+            .fold(ErpProtection::NONE, ErpProtection::or),
         Err(_) => ErpProtection::new(
             oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
                 .with_use_protection(true)
@@ -439,7 +440,6 @@ impl StaAssociatedPeer {
         use oer_protocols_ieee80211_wire::{
             extensions::wmm::WmmParameterSet,
             he::{parse_he_capabilities, parse_he_operation, parse_he_peer_state},
-            ht::HtAmpduParameters,
             protection::HtProtectionMode,
         };
         if response.status_code != StatusCode::SUCCESS {
@@ -475,7 +475,7 @@ impl StaAssociatedPeer {
                 let association = oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
                     &state,
                     response.association_id,
-                    HtAmpduParameters::from_bytes([peer.ampdu_parameters()]).spacing(),
+                    peer.ampdu_parameters().spacing(),
                 )
                 .map_err(StaAssociatedPeerError::HeAssociation)?;
                 PeerFormat::He {

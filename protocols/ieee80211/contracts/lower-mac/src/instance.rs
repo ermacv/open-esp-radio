@@ -22,14 +22,14 @@
 //! # use oer_protocols_ieee80211_wire::ht::*;
 //! # const ADVERTISEMENT: Advertisement = Advertisement::new(
 //! #     LegacyRates::DSSS_BASIC,
-//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
-//! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
+//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), HtAmpduParameters::from_bytes([3])),
+//! #     WmmParameterSet::new(oer_portable_values_bounded::bits::U8::constant::<0>(), Uapsd::NotSupported, [WmmAcParameters {
 //! #         admission_control_mandatory: false,
 //! #         aifsn: oer_portable_values_bounded::bits::U8::constant::<3>(),
 //! #         ecw_min: oer_portable_values_bounded::bits::U8::constant::<4>(),
 //! #         ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
 //! #         txop_limit: TxopLimit::new(0),
-//! #     }; 4]).unwrap(),
+//! #     }; 4]),
 //! #     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([1, 0]),
 //! # ).unwrap();
 //! # struct Chip;
@@ -127,14 +127,14 @@
 //! # use oer_protocols_ieee80211_wire::ht::*;
 //! # const ADVERTISEMENT: Advertisement = Advertisement::new(
 //! #     LegacyRates::DSSS_BASIC,
-//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
-//! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
+//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), HtAmpduParameters::from_bytes([3])),
+//! #     WmmParameterSet::new(oer_portable_values_bounded::bits::U8::constant::<0>(), Uapsd::NotSupported, [WmmAcParameters {
 //! #         admission_control_mandatory: false,
 //! #         aifsn: oer_portable_values_bounded::bits::U8::constant::<3>(),
 //! #         ecw_min: oer_portable_values_bounded::bits::U8::constant::<4>(),
 //! #         ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
 //! #         txop_limit: TxopLimit::new(0),
-//! #     }; 4]).unwrap(),
+//! #     }; 4]),
 //! #     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([1, 0]),
 //! # ).unwrap();
 //! # struct Chip;

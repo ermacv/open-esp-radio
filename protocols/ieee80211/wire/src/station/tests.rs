@@ -519,7 +519,7 @@ fn association_response_retains_complete_wmm_parameters() {
     let response =
         parse_association_response(&frame, Eui48::new(LOCAL), Eui48::new(BSSID)).unwrap();
     let parameters = response.wmm_parameters.unwrap();
-    assert_eq!(parameters.parameter_set_count, 3);
+    assert_eq!(parameters.parameter_set_count.get(), 3);
     assert_eq!(
         parameters
             .access_category(crate::qos::WmmAccessCategory::Video)

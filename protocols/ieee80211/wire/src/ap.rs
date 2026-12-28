@@ -788,7 +788,8 @@ impl ApAssociationResponse<'_> {
             | ApAssociationAnswer::Refused(ApAssociationRefusal::Status(_)) => None,
         };
         let rates = &self.advertisement.legacy_rates;
-        let erp = [ElementId::ERP.value(), 1, self.protection.erp_information()];
+        let [information] = self.protection.erp_information().to_bytes();
+        let erp = [ElementId::ERP.value(), 1, information];
         let wmm = self.advertisement.wmm.element();
         crate::encoding::FrameParts([
             header.as_slice(),

@@ -90,7 +90,9 @@ const CCK11_SHORT: LegacyRate = LegacyRate::Cck11M(DsssPreamble::Short);
 #[test]
 fn erp_protection_sends_cts_to_self_at_a_dsss_rate_for_every_receiver() {
     let policy = policy(
-        ErpProtection::from_information(Some(0x03)),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+        ),
         HtProtectionMode::None,
         basic(DSSS_BASIC),
     );
@@ -110,7 +112,9 @@ fn erp_protection_sends_cts_to_self_at_a_dsss_rate_for_every_receiver() {
 #[test]
 fn barker_preamble_mode_keeps_dsss_control_frames_long() {
     let barker = policy(
-        ErpProtection::from_information(Some(0x06)),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x06]),
+        ),
         HtProtectionMode::None,
         basic(DSSS_BASIC),
     );
@@ -349,7 +353,9 @@ fn a_txop_as_long_as_the_networks_threshold_begins_with_an_rts() {
     // What the other rules ask of a shorter one stays, and an RTS that they ask waits for no time.
     let erp = with_threshold(
         BssProtection {
-            erp: ErpProtection::from_information(Some(0x03)),
+            erp: ErpProtection::new(
+                oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+            ),
             ..bss
         },
         64,
@@ -405,7 +411,9 @@ fn a_threshold_that_names_no_time_leaves_the_rule_of_the_length() {
 #[test]
 fn nothing_wider_than_20_mhz_goes_behind_a_dsss_or_cck_frame() {
     let wide = ht(7, PpduBandwidth::Mhz40);
-    let erp = ErpProtection::from_information(Some(0x03));
+    let erp = ErpProtection::new(
+        oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+    );
     let one = TxReceiver::Individual;
     for (erp, mode, rates, widest) in [
         (
