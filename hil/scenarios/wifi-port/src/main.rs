@@ -29,7 +29,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -81,6 +81,10 @@ const CASES: [Case; 18] = [
     Case {
         name: "aggregates",
         run: aggregates,
+    },
+    Case {
+        name: "gate-aggregates",
+        run: gate_aggregates,
     },
     Case {
         name: "move-on-a-busy-channel",
@@ -986,6 +990,15 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// A station and its access point agree on blocks of frames in both ways and send at HT MCS 7, sealed;
 /// then again behind a new key at both, under the same agreements.
 fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    aggregates_of(cx, FRAMES)
+}
+
+/// A measure: the same of boards of the feature `gate`.
+fn gate_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    aggregates_of(cx, 2_000)
+}
+
+fn aggregates_of(cx: &mut Cx<'_>, frames: u16) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     boot(cx)?;
     let ap = start(cx, AP)?.access_point;
@@ -1012,17 +1025,24 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("aggregates: {role}: {set:?}"))?;
     }
-    for (first, name) in [(0, "first-key"), (FRAMES, "second-key")] {
+    let mut ends = Ok(());
+    for (first, name) in [(0, "first-key"), (frames, "second-key")] {
         if first > 0 {
             for role in [AP, station] {
                 renew(cx, role, 0, Key::Second)?;
             }
         }
         for (from, to) in [(station, AP), (AP, station)] {
-            aggregated(cx, (from, to), first, &format!("aggregates-{name}"))?;
+            let end = aggregated(
+                cx,
+                (from, to),
+                (first, frames),
+                &format!("aggregates-{name}"),
+            );
+            ends = ends.and(end);
         }
     }
-    Ok(())
+    ends
 }
 
 /// [`FRAMES`] frames of `from` to `to`, numbered from `first`, some of them in aggregates: each that a
@@ -1030,7 +1050,7 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn aggregated(
     cx: &mut Cx<'_>,
     (from, to): (&str, &str),
-    first: u16,
+    (first, frames): (u16, u16),
     name: &str,
 ) -> Result<(), Failure> {
     take(cx, to)?;
@@ -1038,7 +1058,7 @@ fn aggregated(
     let send = Send {
         to: 0,
         first,
-        frames: FRAMES,
+        frames,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
@@ -1059,10 +1079,10 @@ fn aggregated(
         settled.otherwise == 0
             && settled.aggregates > 0
             && settled.longest > 1
-            && (settled.acknowledged..=FRAMES).contains(&of.whole)
-            && settled.acknowledged >= const { FRAMES / 2 }
-            && settled.acknowledged.saturating_add(settled.lost) >= FRAMES
-            && begins(&settled, FRAMES, &of, first)
+            && (settled.acknowledged..=frames).contains(&of.whole)
+            && settled.acknowledged >= frames / 2
+            && settled.acknowledged.saturating_add(settled.lost) >= frames
+            && begins(&settled, frames, &of, first)
             && (of.mismatched, of.behind) == (0, 0)
             && others.iter().all(|of| *of == FromPeer::default())
             && (received.earlier_key, received.refused) == (0, 0)

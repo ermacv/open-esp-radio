@@ -591,7 +591,22 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
+        use core::sync::atomic::Ordering::Relaxed;
+        use oer_protocols_ieee80211_core_datapath::engine::{DID, WAKES};
+        let woke = usize::from(came.port.tx.is_raised())
+            | usize::from(came.port.rx.is_raised()) << 1
+            | usize::from(came.network.sends.is_raised()) << 2
+            | usize::from(came.network.receives.is_raised()) << 3
+            | usize::from(self.owed == oer_protocols_ieee80211_core_datapath::engine::Rest::Round)
+                << 4;
+        let before = DID.load(Relaxed);
         self.owed = part(22, || data::turn(self.engine, self.owed, came, &mut turn));
+        if let Some([ran, idle]) = WAKES.get(woke) {
+            ran.fetch_add(1, Relaxed);
+            if DID.load(Relaxed) == before {
+                idle.fetch_add(1, Relaxed);
+            }
+        }
         self.lines.pass(ends());
     }
 
@@ -1023,6 +1038,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             });
         Received {
             steps,
+            wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
+                .each_ref()
+                .map(|of| {
+                    of.each_ref()
+                        .map(|of| of.swap(0, core::sync::atomic::Ordering::Relaxed))
+                }),
             probe_responses,
             beacons,
             taken_back: self.taken_back(),

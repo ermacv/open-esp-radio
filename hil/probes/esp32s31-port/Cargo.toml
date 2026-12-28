@@ -16,6 +16,8 @@ access-point = []
 both = []
 # A measure: a section grants four buffers.
 budget-four = []
+# A measure: two chains of 32 full frames and the engine's own buffers, at 40 MHz.
+gate = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"

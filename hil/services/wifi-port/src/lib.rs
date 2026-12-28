@@ -17,6 +17,18 @@ use serde::{Deserialize, Serialize};
 
 /// The octets of a frame's payload, behind its Ethernet header: its number and a pattern of it.
 pub const PAYLOAD: usize = 200;
+/// The octets of a payload of the row that is like the gate's: its number, then the pattern.
+pub const FULL: usize = 1_500;
+/// That payload with number zero.
+pub static FULL_FRAME: [u8; FULL] = {
+    let mut octets = [0; FULL];
+    let mut at = 2;
+    while at < FULL {
+        octets[at] = (at % 251) as u8;
+        at += 1;
+    }
+    octets
+};
 /// The EtherType of the frames: the local experimental one.
 pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 /// The Key ID of every group key: one on both sides of a radio that is both.
@@ -28,7 +40,7 @@ pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
 pub const BEACON_MICROS: u32 = BEACON_UNITS as u32 * 1_024;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
-pub const MOST_FRAMES: u16 = 200;
+pub const MOST_FRAMES: u16 = 2_000;
 /// The clients that an access point has places for.
 pub const CLIENTS: usize = 4;
 /// The most peers a board has: a radio that is both has its own access point besides, which is its
@@ -731,6 +743,8 @@ impl Beacons {
 pub struct Received {
     /// A measure: of each step of a pass the thousands of cycles and of instructions, and its runs.
     pub steps: [[u32; 3]; 32],
+    /// A measure: the passes by what woke them, and those that did nothing.
+    pub wakes: [[u32; 2]; 32],
     /// Of each peer, by its number.
     pub from: [FromPeer; PEERS],
     /// To the group, of the station's access point.

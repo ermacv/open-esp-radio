@@ -381,9 +381,14 @@ impl RateControl for Steadily {
     }
 }
 
-/// MCS 7 at 20 MHz.
+const WIDE: PpduBandwidth = if cfg!(feature = "gate") {
+    PpduBandwidth::Mhz40
+} else {
+    PpduBandwidth::Mhz20
+};
+/// MCS 7.
 const HT: HtRate = match HtMcs::new(7) {
-    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
+    Some(mcs) => match HtRate::new(mcs, WIDE, HtGuardInterval::Normal) {
         Some(rate) => rate,
         None => panic!("HT has 20 MHz"),
     },

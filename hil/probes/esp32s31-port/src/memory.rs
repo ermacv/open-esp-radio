@@ -63,11 +63,11 @@ use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
 /// MPDU a buffer.
 pub(crate) const RING: usize = 32;
-pub(crate) const STAGING: usize = 21;
+pub(crate) const STAGING: usize = if cfg!(feature = "gate") { 37 } else { 21 };
 /// The receive side's buffers.
-const RECEIVED: usize = 56;
+const RECEIVED: usize = if cfg!(feature = "gate") { 72 } else { 56 };
 /// The transmit side's.
-pub(crate) const BUFFERS: usize = 8;
+pub(crate) const BUFFERS: usize = if cfg!(feature = "gate") { 72 } else { 8 };
 /// The octets of all of them.
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
 const _: () = {
@@ -103,9 +103,16 @@ const _: () = {
     }
 };
 
+#[cfg(not(feature = "gate"))]
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+}
+#[cfg(feature = "gate")]
+oer_portable_memory_dma::arena! {
+    /// The port's buffers, of both sides.
+    pub(crate) PortBuffers: window DmaWindow, count 144, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -165,7 +172,11 @@ pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            ht: Width::Mhz20.set(),
+            ht: if cfg!(feature = "gate") {
+                CAPS.formats.ht
+            } else {
+                Width::Mhz20.set()
+            },
             ..CAPS.formats
         },
         rates: RateSupport {
@@ -173,7 +184,7 @@ impl Ieee80211Capabilities for Caps {
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<BUFFERS>(),
+            max_subframes: ChainLength::constant::<{ if BUFFERS > 32 { 32 } else { BUFFERS } }>(),
             formats: PhyFormat::Ht.set(),
             ..CAPS.ampdu
         },

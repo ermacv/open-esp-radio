@@ -682,6 +682,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         // The ring is read in every round, whatever waits.
         let mut staged: usize = 0;
         while let Some(unit) = part(28, || section.round.staged()) {
+            crate::engine::did();
             staged = staged.saturating_add(1);
             // It comes taken, and is released unless it is kept.
             match data {

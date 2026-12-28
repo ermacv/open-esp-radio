@@ -1481,6 +1481,7 @@ where
     ) -> Answered {
         let mut answered = Answered::Nothing;
         while let Some(answer) = turn.network.answer() {
+            did();
             let (peer, priorities, room, said) = answer.into_parts();
             let Said::Written { payload, more } = said else {
                 turn.port.unused(room);
@@ -1991,6 +1992,7 @@ where
                 turn.network
                     .grant(Grant::new(queue.peer(), priorities, room));
                 done = Granting::Granted;
+                did();
             }
         }
         done
@@ -2049,26 +2051,28 @@ where
         });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
-        let data = publish_chosen(
-            turn.port,
-            &going,
-            |among| first_of(first, among, queues),
-            |port, queue| {
-                let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given.has(queue) => Form::Given,
-                    // The poll ended in this pass, with the frame given up.
-                    Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
-                    Goes::All => Form::Fits,
-                    Goes::Next | Goes::Again(_) | Goes::First => {
-                        let replies = parts.reply_waits(queue.peer());
-                        Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
-                    }
-                };
-                part(18, || {
-                    parts.attempt(port, &gate, queue, form, &mut starting, events)
-                })
-            },
-        );
+        let data = part(17, || {
+            publish_chosen(
+                turn.port,
+                &going,
+                |among| first_of(first, among, queues),
+                |port, queue| {
+                    let form = match parts.goes(queue.peer()) {
+                        Goes::Nothing if given.has(queue) => Form::Given,
+                        // The poll ended in this pass, with the frame given up.
+                        Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                        Goes::All => Form::Fits,
+                        Goes::Next | Goes::Again(_) | Goes::First => {
+                            let replies = parts.reply_waits(queue.peer());
+                            Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
+                        }
+                    };
+                    part(18, || {
+                        parts.attempt(port, &gate, queue, form, &mut starting, events)
+                    })
+                },
+            )
+        });
         if data == Publishing::Went {
             for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
                 if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
@@ -2099,6 +2103,7 @@ where
             match ended {
                 None => break,
                 Some(Settled::Data(ended)) => {
+                    did();
                     self.queues.charge(ended.queue, ended.cost);
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
@@ -3858,6 +3863,16 @@ where
         self.0.part_mut().key_now()
     }
 }
+
+/// A measure: the things that the engine did: a chain settled, an answer taken, a grant, a chain out, a unit.
+pub static DID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn did() {
+    DID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+/// A measure: the passes by what woke them, and those of them that did nothing. By bits: a chain ended, the
+/// ring has work, the network sends, the network receives, a round was owed.
+pub static WAKES: [[core::sync::atomic::AtomicU32; 2]; 32] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 32];
 
 /// A measure: of each step the cycles, the instructions, and how often it ran.
 pub static STEPS: [[core::sync::atomic::AtomicU32; 3]; 32] =
