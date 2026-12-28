@@ -633,13 +633,20 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
         {
             return Looked::ForAnother;
         }
+        self.probed(view, own);
+        Looked::ForANetwork
+    }
+
+    /// Note who asked for the network by the Probe Request `view`: apart from the data's path.
+    #[cold]
+    #[inline(never)]
+    fn probed<M>(&mut self, view: &Received<'_, M>, own: IndividualAddress) {
         if let BssIs::Runs(bss) = &mut self.bss
             && let Some(ApManagementRequest::Probe { peer, ssid }) =
                 parse_ap_management_request(&bss.facts.says.advertisement, view.bytes, own.get())
         {
             bss.looked_for(peer, ssid);
         }
-        Looked::ForANetwork
     }
 
     /// When the next beacon of `part`, the interface, is due, or its switch: none while the radio is

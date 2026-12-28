@@ -2951,9 +2951,24 @@ impl<
                 )?,
             ))
         });
-        let Some((peer, owed)) = next else {
-            return;
-        };
+        if let Some((peer, owed)) = next {
+            self.write_owed(port, peer, owed, now);
+        }
+    }
+
+    /// Write `owed` for `peer`: rare beside the looks that find nothing owed, and apart from their
+    /// path.
+    #[cold]
+    #[inline(never)]
+    fn write_owed<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        peer: PeerOf<I, COUNT>,
+        owed: Owed,
+        now: Instant,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
         let query = self.query(peer);
         let key = peer.index().slot(&mut self.keys);
         let key = (key.at(), key.transmit());
