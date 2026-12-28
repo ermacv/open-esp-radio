@@ -6,8 +6,12 @@ of the services that image must serve, and gives its cases in groups, each
 for a build (`Group::any`, or `Group::for_role(role, features, cases)`: the
 role's image built with exactly those features); `main` then:
 
-1. builds each role's image through the image pipeline, before it waits for
-   the stand, with the features the run names for it in Cargo's words
+1. finds each role's board and the way to it ([`lab/access`](../../../lab/access/README.md)): directly, on a computer
+   without a laboratory or with `--direct`, or through the LAB service. A scenario of one board that needs neither the
+   air nor equipment runs on either. Another is refused here on the direct way, before the build, and says what it
+   lacks: "this needs a laboratory: 2 boards at once, the air, its router";
+2. builds each role's image through the image pipeline, before it waits for
+   the board, with the features the run names for it in Cargo's words
    (`--no-default-features`, `--features <role>=<feature>`, repeated or
    comma-separated; a bare `--features <feature>` for a scenario of one
    device, refused by name for one of several; a role the scenario does not
@@ -17,26 +21,25 @@ role's image built with exactly those features); `main` then:
    An image that breaks a check goes on no board: the run ends here and names the check,
    unless the command has `--diagnostic`, which is for probes alone
    ([`cargo fw`](../../../tools/fw/README.md));
-2. leases the board (`--board`, or the one board of the image's chip with
-   the `dut` role) from the LAB service
-   ([lab/service](../../../lab/service/README.md)), which runs every
-   operation on it; the air, shared, only for a scenario whose cases turn a
+3. holds the board (`--board`, or the one board of the image's chip, in a laboratory the one with
+   the `dut` role); through the LAB service
+   ([lab/service](../../../lab/service/README.md)) by a lease, under which the service runs every
+   operation on it; then the air, shared, only for a scenario whose cases turn a
    radio on (`Scenario::using_air`), exclusively for one whose cases measure
    it (`Scenario::using_air_exclusively`); of the stand's other equipment
    what the groups of the run's cases name (`Group::leasing`), all in one
    lease: a resource (`Need::Exclusive`), which is refused before the build
    where the stand file does not name it, or the channel that the
    cases use (`Need::Air`), by which another program's capture finds them;
-3. has the service write the image unless the board's receipt says it runs
+4. writes the image unless the board's receipt says it runs
    it; the service records the write in the board journal;
-4. opens the board's console with a reset and starts the link on it: the
-   service streams the console through a local socket the link reads as its
+5. opens the board's console with a reset and starts the link on it, through a local socket that the link reads as its
    serial line;
-5. checks that the running image is the built one (Hello's `image_crc32`
+6. checks that the running image is the built one (Hello's `image_crc32`
    against the bundle's runtime CRC-32, also after a reboot) and that its key
    pages hold every required key: a build without a service the scenario
    requires (a measuring build without the fault service) is refused there;
-6. runs the cases of the groups this run's build is for: a group for another
+7. runs the cases of the groups this run's build is for: a group for another
    build is not in the run, neither run nor named in the results; a run whose
    build no group is for is refused before the build, the groups' builds
    named, and a case name is the scenario's once, in one group (`--case`
@@ -53,12 +56,11 @@ role's image built with exactly those features); `main` then:
    image's ELF files in the same folder; `broken_checks`: each check of the linked image
    that it did not pass and that did not refuse it) and `diagnostic`, whether the command had the
    flag. The run's last line names the flag and those checks too;
-7. checks the device at the end of the cases: one that runs the built image
+8. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The
-   harness climbs no reset ladder: the board's hardware end is the LAB
-   service's. A cancelled program judges nothing;
-8. releases the link, then finishes the lease: the service resets the board
+   harness climbs no reset ladder. A cancelled program judges nothing;
+9. releases the link, then lets the board go; the image runs on. A lease is finished: the service resets the board
    into its image and answers with what it left unavailable, which keeps a passing scenario from
    passing (`cleanup:` names it). On an error, a cancellation or a stage of
    opening that failed the lease is released without that answer.
@@ -70,6 +72,7 @@ A case talks to the device through `Cx`:
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
 | `operate` | An operation of the LAB service beside the case (`Operating`), under the run's lease: `ready` waits until it says that it is, `end` stops it and gives its file, the count of its octets and its result, each wait with the limit that the case names. Dropping it asks for its stop alone. A thread writes its octets to `<case>-<name>` of the run's folder as they come; one that is lost or not written stops the operation and fails it, and the case is incomplete. The runner awaits the end of every operation before the next case begins, up to a minute, and keeps its file and result as the measurement `operation/<name>`; one that runs still ends the run |
+| `power_cycle` | A new boot behind a cut of the board's supply, by its hub's port. On the direct way no hub is known, so the case is incomplete, and says to unplug the board and plug it in |
 | `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 | `follow_restart_unread` | As `follow_restart`, with nobody at the console for the time given: the device starts as on a charger, and each line of its bootstrap waits for a reader |
 
@@ -125,7 +128,7 @@ hart that hangs or locks stands until the board is reset. Then it prints the cle
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The files it writes
-are the run's folder: the results file of step 6, those of the operations
+are the run's folder: the results file of step 7, those of the operations
 beside it, and each image's two ELF files (`<role>-runtime.elf`,
 `<role>-bootstrap.elf`), copied right after the build, since another build may
 write over them while the run waits for its board; the profile and the

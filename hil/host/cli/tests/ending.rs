@@ -130,8 +130,12 @@ fn the_tool(parent: Parent) -> ExitCode {
     let Ok(mut scenario) = role_program("scenario") else {
         return ExitCode::FAILURE;
     };
-    oer_hil_host_cli::owned(parent, &mut scenario, oer_lab_client::grace::ENDS_A_SESSION)
-        .map_or(ExitCode::FAILURE, |ran| ran.code)
+    oer_hil_host_cli::owned(
+        parent,
+        &mut scenario,
+        oer_lab_access::laboratory::ENDS_A_SESSION,
+    )
+    .map_or(ExitCode::FAILURE, |ran| ran.code)
 }
 
 /// The scenario: a descendant of its own, both marked, then it parks.

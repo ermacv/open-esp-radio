@@ -48,11 +48,11 @@ fn typed() -> String {
 }
 
 /// Which way this command goes to a board, chosen as it begins.
-pub fn way(parent: oer_os_process::Parent, root: &Path, asked: Asked) -> Result<Way<'_>> {
+pub fn way(parent: oer_os_process::Parent, root: &Path, asked: Asked) -> Result<Way> {
     Way::choose(
         Program {
             parent,
-            root,
+            root: root.to_owned(),
             name: "fw",
             command: typed(),
         },
@@ -68,7 +68,7 @@ fn write_image(
     image: &str,
     bundle: &ImageBundle,
     board: &Board,
-    held: &mut access::Held<'_>,
+    held: &access::Held,
 ) -> Result<()> {
     eprintln!("fw: writing {image} to {}", board.name());
     for segment in held.write(image, bundle)?.segments {
@@ -82,7 +82,7 @@ fn write_image(
 
 /// What `held`'s console gives, followed over the resets that take its USB away; opened first as `start` says.
 fn follow(
-    held: &mut access::Held<'_>,
+    held: &access::Held,
     start: Start,
 ) -> Result<Followed<Stops, impl FnMut() -> Opened<Stops>>> {
     let first = held.console(start)?;
@@ -144,7 +144,7 @@ fn timestamp(time: SystemTime) -> String {
 
 pub fn run(
     parent: oer_os_process::Parent,
-    (way, named): (&Way<'_>, Option<&str>),
+    (way, named): (&Way, Option<&str>),
     root: &Path,
     image: &str,
     timeout: Duration,
@@ -155,8 +155,8 @@ pub fn run(
     // Before the board is held: a broken check ends the command here.
     let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
     let told = told(broken, image, Some(&report));
-    let mut held_board = way.hold(&board)?;
-    write_image(image, &bundle, &board, &mut held_board)?;
+    let held_board = way.hold(&board)?;
+    write_image(image, &bundle, &board, &held_board)?;
     if oer_build_image_build::console::of_image(parent, root, image)?
         == oer_build_image_build::console::Console::Hil
     {
@@ -173,7 +173,7 @@ pub fn run(
         functions: &tables.functions,
     };
     let mut reader = Monitor::new(None);
-    let mut console = follow(&mut held_board, Start::Resets)?;
+    let mut console = follow(&held_board, Start::Resets)?;
     eprintln!(
         "fw: {} reset into {image}; reading its console for {}s",
         board.name(),
@@ -248,7 +248,7 @@ fn told(
 
 /// Let `held` go after its work answered `code`: an end that did not go well is told beside the work's result, and
 /// the code is the work's unless the work passed.
-fn let_go(held: access::Held<'_>, code: ExitCode) -> ExitCode {
+fn let_go(held: access::Held, code: ExitCode) -> ExitCode {
     let (code, report) = held.end(code);
     if let Some(report) = report {
         eprintln!("fw: {report}");
@@ -299,7 +299,7 @@ fn print_notes(link: &oer_board_host_link::Link, held: &Held<'_, '_>) {
 fn hil_run(
     image: &str,
     board: &Board,
-    mut held_board: access::Held<'_>,
+    held_board: access::Held,
     bundle: &ImageBundle,
     timeout: Duration,
 ) -> Result<ExitCode> {
@@ -315,7 +315,7 @@ fn hil_run(
         looked: &tables.looked,
         functions: &tables.functions,
     };
-    let mut open = |start| -> Result<oer_board_host_link::Link> {
+    let open = |start| -> Result<oer_board_host_link::Link> {
         let line = line(held_board.console(start)?)?;
         Ok(oer_board_host_link::Link::start(
             Box::new(line),
@@ -389,12 +389,7 @@ pub struct Watched {
 /// `watched` names, or until the command is stopped. What a bounded watch heard is kept.
 ///
 /// It passes where the text came, or none was asked for.
-pub fn monitor(
-    way: &Way<'_>,
-    root: &Path,
-    named: Option<&str>,
-    watched: &Watched,
-) -> Result<ExitCode> {
+pub fn monitor(way: &Way, root: &Path, named: Option<&str>, watched: &Watched) -> Result<ExitCode> {
     let (uses, start) = match watched.start {
         true => (CHANGES, Start::Resets),
         false => (Uses::Watches, Start::Joins),
@@ -408,8 +403,8 @@ pub fn monitor(
         functions: &tables.functions,
     };
 
-    let mut held_board = way.hold(&board)?;
-    let mut console = follow(&mut held_board, start)?;
+    let held_board = way.hold(&board)?;
+    let mut console = follow(&held_board, start)?;
     eprintln!("fw: console of {}", board.name());
     let bounded = watched.within.is_some() || watched.until.is_some();
     let mut kept = match bounded {
@@ -482,16 +477,16 @@ fn is_last(line: &str, until: Option<&str>) -> bool {
     until.is_some_and(|until| line.contains(until))
 }
 
-pub fn list_boards(way: &Way<'_>) -> Result<()> {
+pub fn list_boards(way: &Way) -> Result<()> {
     println!("{}", access::table(&way.boards()?));
     Ok(())
 }
 
 /// Start the image of a board again.
-pub fn reset(way: &Way<'_>, named: Option<&str>) -> Result<ExitCode> {
+pub fn reset(way: &Way, named: Option<&str>) -> Result<ExitCode> {
     let board = way.board(named, CHANGES)?;
-    let mut held = way.hold(&board)?;
-    let said = held.reset()?;
+    let held = way.hold(&board)?;
+    let said = held.reset(access::Reset::Rts)?;
     println!(
         "fw: {} reset into its image: {}",
         board.name(),
@@ -529,7 +524,7 @@ pub fn build(
 /// `cargo fw flash IMAGE`: the image is written and started, and runs on behind the command.
 pub fn flash_image(
     parent: oer_os_process::Parent,
-    (way, named): (&Way<'_>, Option<&str>),
+    (way, named): (&Way, Option<&str>),
     root: &Path,
     image_name: &str,
     broken: WhenBroken,
@@ -555,8 +550,8 @@ pub fn flash_image(
             (bundle, Some(report))
         }
     };
-    let mut held = way.hold(&board)?;
-    write_image(image_name, &bundle, &board, &mut held)?;
+    let held = way.hold(&board)?;
+    write_image(image_name, &bundle, &board, &held)?;
     let code = let_go(held, ExitCode::SUCCESS);
     eprintln!(
         "fw: wrote {image_name}{}",

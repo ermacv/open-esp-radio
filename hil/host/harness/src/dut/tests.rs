@@ -24,7 +24,7 @@ fn defaults() -> oer_build_image_bundle::BuildChoice {
 
 #[test]
 fn a_reset_counts_only_when_another_boot_answers() {
-    let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
+    let board = FakeBoard::new(vec![unmoved(rts(true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -46,7 +46,7 @@ fn a_reset_counts_only_when_another_boot_answers() {
 
 #[test]
 fn a_reset_into_a_new_boot_of_the_image_continues_on_it() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
@@ -55,7 +55,7 @@ fn a_reset_into_a_new_boot_of_the_image_continues_on_it() {
 
 #[test]
 fn a_failed_reset_keeps_the_boot_a_later_reset_must_leave() {
-    let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
+    let board = FakeBoard::new(vec![unmoved(rts(true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -77,7 +77,7 @@ fn a_failed_reset_keeps_the_boot_a_later_reset_must_leave() {
 
 #[test]
 fn a_boot_seen_without_its_hello_is_the_one_a_later_reset_must_leave() {
-    let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
+    let board = FakeBoard::new(vec![unmoved(rts(true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -99,7 +99,7 @@ fn a_boot_seen_without_its_hello_is_the_one_a_later_reset_must_leave() {
 
 #[test]
 fn a_restart_of_the_device_continues_on_its_new_boot_without_a_board_reset() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -118,7 +118,7 @@ fn a_restart_of_the_device_continues_on_its_new_boot_without_a_board_reset() {
 /// hears the new boot before anybody follows it.
 #[test]
 fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
     device.hello(crate::fakes::hello());
@@ -140,7 +140,7 @@ fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
 /// console stayed, so what the start says in between is heard on it.
 #[test]
 fn what_a_start_says_before_its_hello_is_heard_by_who_follows_the_restart() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
     device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -169,7 +169,7 @@ fn what_a_start_says_before_its_hello_is_heard_by_who_follows_the_restart() {
 /// later reset has to leave is the one heard last, and not the one the case was on.
 #[test]
 fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
     device.hello(crate::fakes::hello());
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -183,7 +183,7 @@ fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
 
 #[test]
 fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -208,7 +208,7 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
 /// from USB for a while; the console opened again answers the new boot.
 #[test]
 fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -230,7 +230,7 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
 /// no return.
 #[test]
 fn a_console_that_comes_back_continues_on_the_same_boot_alone() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
@@ -258,7 +258,7 @@ fn a_console_that_comes_back_continues_on_the_same_boot_alone() {
 /// makes: the console opened with it closes, and the board is away for a while.
 #[test]
 fn an_opening_whose_console_closes_goes_on_with_the_boot_after_it() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     // The link of the opening itself, and the first one after it.
     board.closing_links.set(2);
@@ -293,7 +293,7 @@ fn an_opening_whose_console_closes_goes_on_with_the_boot_after_it() {
 /// until the new boot answers.
 #[test]
 fn a_power_cycle_continues_on_the_boot_after_it() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     let before = link.boot(RECONNECT.hello).unwrap().boot_id;
@@ -307,7 +307,7 @@ fn a_power_cycle_continues_on_the_boot_after_it() {
 /// the last cause.
 #[test]
 fn a_restart_no_console_answers_is_refused_at_the_bound() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(3));
@@ -363,7 +363,7 @@ fn images() -> Vec<oer_board_host_link::Functions> {
 
 #[test]
 fn what_the_link_before_a_restart_counted_is_kept() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = link_with_an_unasked_message();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
@@ -383,7 +383,7 @@ fn what_the_link_before_a_restart_counted_is_kept() {
 /// prints them after it all the same.
 #[test]
 fn the_lines_a_case_reads_are_the_runner_s_too() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
     device.write(b"a line of the start\n");
@@ -408,7 +408,7 @@ fn the_lines_a_case_reads_are_the_runner_s_too() {
 /// record names each hart's pc by the image's function.
 #[test]
 fn a_boot_that_says_no_hello_is_examined_before_anything_resets_it() {
-    let board = FakeBoard::new(vec![rts(true, false)]);
+    let board = FakeBoard::new(vec![rts(false)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     let images = images();
@@ -444,7 +444,7 @@ fn a_boot_that_says_no_hello_is_examined_before_anything_resets_it() {
 /// record keeps its link counters (what it wrote and dropped).
 #[test]
 fn a_board_that_answers_a_console_opened_anew_is_alive_and_tells_its_link_counters() {
-    let board = FakeBoard::new(vec![rts(true, true)]);
+    let board = FakeBoard::new(vec![rts(true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);

@@ -10,7 +10,7 @@ use std::{
 };
 
 use oer_board_device::{
-    Receipt, console, device, discovery, flash,
+    Receipt, console, device, discovery, examine, flash,
     hold::{Files, Hold, Holds, NotHeld},
     image::{self, Start, Store, Transport},
     port::{Port, retrying},
@@ -22,7 +22,7 @@ use oer_build_image_bundle::ImageBundle;
 use oer_lab_model::Stand;
 
 use crate::{
-    Result,
+    Program, Result,
     console::{Console, of_port},
     select::{Listed, Uses},
     taken,
@@ -75,10 +75,14 @@ fn stand() -> Result<Option<Stand>> {
     }
 }
 
-/// A board that this process holds.
+/// A board that this process holds. The kernel lets it go with this value, or with the process.
 pub(crate) struct Direct {
-    hold: Hold,
+    _hold: Hold,
     mac: DeviceId,
+    /// Its chip, once anything asked for it.
+    chip: Option<String>,
+    /// Under whom OpenOCD starts.
+    parent: oer_os_process::Parent,
     /// What the command was, for the receipt.
     command: String,
     root: PathBuf,
@@ -102,18 +106,20 @@ pub(crate) fn held(
 }
 
 impl Direct {
-    /// `board`, called `name`, held for `command`; its ROM is asked for its chip where nobody knows it and `uses`
+    /// `board`, called `name`, held for `program`'s command; its ROM is asked for its chip where nobody knows it and `uses`
     /// asks for one.
     pub(crate) fn hold(
         (name, board): (&str, &Listed),
         uses: Uses,
-        command: &str,
-        root: &Path,
+        program: &Program,
     ) -> Result<Self> {
-        let direct = Self {
-            hold: held(&Files::open()?, name, &board.mac, command)?,
+        let root = program.root.as_path();
+        let mut direct = Self {
+            _hold: held(&Files::open()?, name, &board.mac, &program.command)?,
             mac: board.mac.clone(),
-            command: command.to_owned(),
+            chip: board.chip.clone(),
+            parent: program.parent,
+            command: program.command.clone(),
             root: root.to_owned(),
         };
         if let (Uses::Changes(_), None) = (uses, &board.chip) {
@@ -126,6 +132,7 @@ impl Direct {
             if !uses.takes(Some(&chip)) {
                 return Err(format!("board {name}: {}", uses.refuses(&chip)).into());
             }
+            direct.chip = Some(chip);
         }
         Ok(direct)
     }
@@ -198,9 +205,20 @@ impl Direct {
         }
     }
 
-    /// Let it go: its image runs on.
-    pub(crate) fn end(self) -> std::result::Result<(), String> {
-        self.hold.release()
+    /// Write `bundle` unless the board's receipt says that it runs it: whether it was written.
+    pub(crate) fn carry(&self, image: &str, bundle: &ImageBundle) -> Result<bool> {
+        let store = Store::open(Arc::new(oer_os_files::Host))?;
+        if image::carries(&store, &self.mac, bundle)?.is_some() {
+            return Ok(false);
+        }
+        self.write(image, bundle).map(|_| true)
+    }
+
+    /// Look at it by its JTAG, without a reset: the record of [`examine::BoardExamination`].
+    pub(crate) fn examine(&self) -> Result<serde_json::Value> {
+        let chip = self.chip.as_deref().ok_or("its chip is not known")?;
+        let words = examine::Words::of_chip(&self.root, chip)?;
+        Ok(examine::examine(self.parent, chip, &self.mac, &words)?.record())
     }
 }
 

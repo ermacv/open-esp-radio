@@ -12,7 +12,7 @@
 
 use std::{io::Write, path::PathBuf, sync::Arc, time::Duration};
 
-use oer_lab_client::{client::Event, protocol::Operation};
+use oer_lab_access::laboratory::{Event, Operation};
 use oer_os_clock::{Mailbox, Received, Sender, Unread, WaitClock, mailbox, span};
 use oer_portable_time_values::Instant;
 

@@ -6,15 +6,14 @@ use oer_board_device::Receipt;
 use oer_board_identity::DeviceId;
 use oer_build_image_bundle::ImageBundle;
 use oer_lab_client::{
-    client::{Client, Ended},
+    client::Client,
     protocol::{LEASE_ENV, LeaseRequest, Operation},
 };
-use oer_lab_model::{Stand, rom::ResetPath};
+use oer_lab_model::{BoardRole, Stand};
 use oer_lab_records::{claims::Claim, journal::ImageIdentity, readiness::Readiness};
 
 use crate::{
-    Program, Result,
-    console::{Console, of_service},
+    Beside, Program, Result,
     select::{Listed, Uses, select},
 };
 
@@ -24,7 +23,7 @@ fn stand() -> Result<Stand> {
 }
 
 /// The attached boards as the service finds them, by the names and the chips of the stand file.
-pub(crate) fn boards(program: &Program<'_>) -> Result<Vec<Listed>> {
+pub(crate) fn boards(program: &Program) -> Result<Vec<Listed>> {
     let stand = stand()?;
     let mut client = Client::open(program.parent, &program.command)?;
     // Inside a lease its boards are this command's own.
@@ -56,7 +55,7 @@ pub(crate) fn boards(program: &Program<'_>) -> Result<Vec<Listed>> {
 
 /// The board that `named` names in the stand file, on USB or not: the service may bring it back. Any other name,
 /// and none, is looked for among the attached ones.
-pub(crate) fn board(program: &Program<'_>, named: Option<&str>, uses: Uses) -> Result<Listed> {
+pub(crate) fn board(program: &Program, named: Option<&str>, uses: Uses) -> Result<Listed> {
     let stand = stand()?;
     let Some(entry) = named.and_then(|name| stand.board(name)) else {
         return Ok(select(&boards(program)?, named, uses)?);
@@ -64,6 +63,43 @@ pub(crate) fn board(program: &Program<'_>, named: Option<&str>, uses: Uses) -> R
     if !uses.takes(Some(&entry.chip)) {
         return Err(format!("board {}: {}", entry.id, uses.refuses(&entry.chip)).into());
     }
+    listed(entry)
+}
+
+/// The one attached or named board that may be a scenario's device under test: `named`, or the only board of `chips`
+/// that the stand file gives that role.
+pub(crate) fn device(
+    program: &Program,
+    named: Option<&str>,
+    chips: &'static [&'static str],
+) -> Result<Listed> {
+    match named {
+        Some(_) => board(program, named, Uses::Changes(chips)),
+        None => Ok(listed(under_test(&stand()?, chips)?)?),
+    }
+}
+
+fn under_test<'s>(
+    stand: &'s Stand,
+    chips: &[&str],
+) -> std::result::Result<&'s oer_lab_model::Board, String> {
+    let mut fit = stand
+        .boards
+        .iter()
+        .filter(|board| chips.contains(&board.chip.as_str()) && board.has_role(BoardRole::Dut));
+    let chips = chips.join(" or ");
+    match (fit.next(), fit.next()) {
+        (Some(board), None) => Ok(board),
+        (None, _) => Err(format!(
+            "the stand file has no {chips} board with the dut role"
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "the stand file has several {chips} boards with the dut role; name one with --board"
+        )),
+    }
+}
+
+fn listed(entry: &oer_lab_model::Board) -> Result<Listed> {
     Ok(Listed {
         id: Some(entry.id.clone()),
         mac: entry.device_id()?,
@@ -73,92 +109,100 @@ pub(crate) fn board(program: &Program<'_>, named: Option<&str>, uses: Uses) -> R
     })
 }
 
-/// A board that the service lent to this command.
-pub(crate) struct Lent {
-    client: Client,
-    mac: DeviceId,
+/// Whether the laboratory has all that a session takes, and an owner to lend it to: before anything is built.
+pub(crate) fn has(beside: &Beside) -> Result<()> {
+    let resources = oer_lab_records::readiness::resources(&stand()?);
+    missing(&resources, beside)?;
+    oer_lab_client::owner::from_environment()?;
+    Ok(())
 }
 
-impl Lent {
-    /// Lease `board`: a command waits for its turn, and is told for whom.
-    pub(crate) fn hold(program: &Program<'_>, board: &Listed) -> Result<Self> {
-        let mut client = Client::open(program.parent, &program.command)?;
-        client.acquire(
-            LeaseRequest {
-                owner: oer_lab_client::owner::from_environment()?.to_string(),
-                work: program.command.clone(),
-                scenarios: Vec::new(),
-                run: None,
-                // An image's radio works only on its command: the board alone.
-                claims: vec![Claim::board(board.mac.as_str())],
-                maintenance: None,
-                divisible: false,
+fn missing(resources: &[String], beside: &Beside) -> std::result::Result<(), String> {
+    match beside
+        .equipment
+        .iter()
+        .find(|name| !resources.iter().any(|resource| resource == *name))
+    {
+        Some(name) => Err(format!(
+            "the stand file names no `{name}`, which the run's cases need"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// One lease of `boards` and of what `beside` names: a command waits for its turn, and is told for whom.
+pub(crate) fn lease(program: &Program, boards: &[&DeviceId], beside: &Beside) -> Result<Client> {
+    let mut client = Client::open(program.parent, &program.command)?;
+    let claims = claims(boards, beside);
+    oer_lab_client::client::prepare(program.parent, &claims)?;
+    client.acquire(
+        LeaseRequest {
+            owner: oer_lab_client::owner::from_environment()?.to_string(),
+            work: program.command.clone(),
+            scenarios: beside.scenario.map(str::to_owned).into_iter().collect(),
+            run: None,
+            claims,
+            maintenance: None,
+            divisible: false,
+        },
+        &mut |message| eprintln!("{}: {message}", program.name),
+    )?;
+    Ok(client)
+}
+
+/// The boards first: an image's radio works only on its command, so the air is claimed by who says that it uses it.
+fn claims(boards: &[&DeviceId], beside: &Beside) -> Vec<Claim> {
+    boards
+        .iter()
+        .map(|board| Claim::board(board.as_str()))
+        .chain(beside.claims.iter().cloned())
+        .collect()
+}
+
+/// Write `bundle` into `board` by the service, which records its receipt, journals the write and starts the image;
+/// with `skips`, unless the board runs it: its answer.
+pub(crate) fn write(
+    program: &Program,
+    client: &mut Client,
+    board: &DeviceId,
+    (image, bundle, skips): (&str, &ImageBundle, bool),
+) -> Result<Written> {
+    let git = |arguments: &[&str]| {
+        oer_build_repository_checkout::git::text(program.parent, &program.root, arguments).ok()
+    };
+    let mut answer = client.run(
+        Operation::Flash {
+            board: board.to_string(),
+            bundle: bundle.directory().display().to_string(),
+            image: ImageIdentity {
+                name: image.to_owned(),
+                sha256: String::new(),
+                commit: git(&["rev-parse", "HEAD"]),
+                dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
+                origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
-            &mut |message| eprintln!("{}: {message}", program.name),
-        )?;
-        Ok(Self {
-            client,
-            mac: board.mac.clone(),
-        })
-    }
+            owner: oer_lab_client::owner::from_environment()?.to_string(),
+            skip_carried: skips,
+        },
+        &mut std::io::sink(),
+        None,
+    )?;
+    let written = answer.get("written") != Some(&serde_json::Value::Bool(false));
+    let receipt = answer
+        .get_mut("receipt")
+        .map(serde_json::Value::take)
+        .ok_or("the service returned no receipt")?;
+    Ok(Written {
+        receipt: serde_json::from_value(receipt)?,
+        written,
+    })
+}
 
-    /// The service records the board's receipt, journals the write and starts the image.
-    pub(crate) fn write(
-        &mut self,
-        program: &Program<'_>,
-        image: &str,
-        bundle: &ImageBundle,
-    ) -> Result<Receipt> {
-        let git = |arguments: &[&str]| {
-            oer_build_repository_checkout::git::text(program.parent, program.root, arguments).ok()
-        };
-        let mut written = self.client.run(
-            Operation::Flash {
-                board: self.mac.to_string(),
-                bundle: bundle.directory().display().to_string(),
-                image: ImageIdentity {
-                    name: image.to_owned(),
-                    sha256: String::new(),
-                    commit: git(&["rev-parse", "HEAD"]),
-                    dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
-                    origin: program.command.clone(),
-                },
-                owner: oer_lab_client::owner::from_environment()?.to_string(),
-                skip_carried: false,
-            },
-            &mut std::io::sink(),
-            None,
-        )?;
-        let receipt = written
-            .get_mut("receipt")
-            .map(serde_json::Value::take)
-            .ok_or("the service returned no receipt")?;
-        Ok(serde_json::from_value(receipt)?)
-    }
-
-    pub(crate) fn console(&mut self, resets: bool) -> std::result::Result<Console, String> {
-        let board = self.mac.to_string();
-        let reset = resets;
-        self.client
-            .start(Operation::Console { board, reset })
-            .map(of_service)
-    }
-
-    pub(crate) fn reset(&mut self) -> Result<Option<String>> {
-        let said = self.client.run(
-            Operation::Reset {
-                board: self.mac.to_string(),
-                path: Some(ResetPath::Rts),
-            },
-            &mut std::io::sink(),
-            None,
-        )?;
-        Ok(serde_json::from_value(said)?)
-    }
-
-    pub(crate) fn end(mut self) -> Ended {
-        self.client.release()
-    }
+/// What a write came to.
+pub(crate) struct Written {
+    pub(crate) receipt: Receipt,
+    /// Not so where the board ran it already.
+    pub(crate) written: bool,
 }
 
 /// Whether the service answers: what came of one hello.
@@ -187,4 +231,83 @@ pub(crate) fn laboratory() -> Result<crate::choice::Laboratory> {
 fn home() -> Result<std::path::PathBuf> {
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     Ok(Path::new(&home).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_lab_records::claims::AIR;
+
+    /// A stand with `duts` boards that may be the device under test.
+    fn stand_with(duts: usize) -> Stand {
+        let mut text = String::from(
+            "schema = 2\n[stand]\nid = \"t\"\nair = \"exclusive\"\n[[hub]]\nid = \"h\"\nusb2 = \"1-1\"\n",
+        );
+        for index in 0..duts {
+            text.push_str(&format!(
+                "[[board]]\nid = \"dut-{index}\"\nusb-serial = \"02:00:00:00:25:6{index}\"\n\
+                 chip = \"esp32s31\"\nradios = [\"wifi-2g4\"]\nroles = [\"dut\", \"peer\"]\n\
+                 port = {{ hub = \"h\", port = {port} }}\nreset = [\"jtag\"]\n",
+                port = index + 1,
+            ));
+        }
+        Stand::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn the_only_board_of_the_role_is_the_device_and_of_several_none_is() {
+        let one = stand_with(1);
+        assert_eq!(under_test(&one, &["esp32s31"]).unwrap().id, "dut-0");
+        assert!(
+            under_test(&one, &["esp32c5"])
+                .unwrap_err()
+                .contains("no esp32c5")
+        );
+        let refused = under_test(&stand_with(2), &["esp32s31"]).unwrap_err();
+        assert!(refused.contains("name one with --board"), "{refused}");
+    }
+
+    fn beside(claims: Vec<Claim>, equipment: Vec<&'static str>) -> Beside {
+        Beside {
+            scenario: Some("pair"),
+            equipment,
+            claims,
+        }
+    }
+
+    #[test]
+    fn a_lease_has_the_boards_and_what_stands_beside_them_and_nothing_else() {
+        let [a, b] =
+            ["02:00:00:00:00:01", "02:00:00:00:00:02"].map(|mac| DeviceId::parse(mac).unwrap());
+        assert_eq!(
+            claims(&[&a], &Beside::default()),
+            [Claim::board(a.as_str())]
+        );
+        assert_eq!(
+            claims(
+                &[&a, &b],
+                &beside(
+                    vec![Claim::exclusive("router"), Claim::exclusive(AIR)],
+                    vec!["router"]
+                )
+            ),
+            [
+                Claim::board(a.as_str()),
+                Claim::board(b.as_str()),
+                Claim::exclusive("router"),
+                Claim::exclusive(AIR)
+            ]
+        );
+    }
+
+    #[test]
+    fn equipment_that_the_stand_file_does_not_name_is_refused() {
+        let resources = ["phone".to_owned()];
+        assert_eq!(
+            missing(&resources, &beside(Vec::new(), vec!["phone"])),
+            Ok(())
+        );
+        let refused = missing(&resources, &beside(Vec::new(), vec!["phone", "router"]));
+        assert!(refused.unwrap_err().contains("names no `router`"));
+    }
 }

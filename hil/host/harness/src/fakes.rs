@@ -16,8 +16,7 @@ use std::{
 };
 
 use oer_board_host_link::{Link, test_support::Device};
-use oer_lab_client::{client::Event, protocol::Operation};
-use oer_lab_model::rom::{RecoveryStep, Rung};
+use oer_lab_access::laboratory::{Event, Operation};
 use oer_os_clock::WaitClock;
 use oer_portable_time_values::Instant;
 use oer_protocols_host_link_wire::{
@@ -29,7 +28,6 @@ use crate::finish::Board;
 use crate::operate::{Equipment, Started};
 
 pub(crate) const IMAGE: u32 = 0x5eed_0002;
-pub(crate) const ROM_LINE: &str = "rst:0x17 (CHIP_USB_UART_RESET),boot:0x5f (SPI_FAST_FLASH_BOOT)";
 
 /// The link counters a fake device answers `base::GetLinkHealth` with.
 pub(crate) const LINK_HEALTH: LinkHealth = LinkHealth {
@@ -89,16 +87,14 @@ pub(crate) fn answer(mut device: Device, behavior: Behavior) {
     }
 }
 
-/// One rung of the fake board: whether it restarts the device, and whether
-/// the ROM and the image answer after it.
+/// A reset of the fake board: whether it restarts the device, and whether
+/// the image answers after it.
 pub(crate) struct Step {
-    pub step: RecoveryStep,
     pub restarts: bool,
-    pub rom: bool,
     pub image: bool,
 }
 
-/// A board whose ladder is `steps`.
+/// A board that is reset by the first of `steps`.
 pub(crate) struct FakeBoard {
     pub steps: Vec<Step>,
     pub image_up: Cell<bool>,
@@ -143,22 +139,6 @@ impl FakeBoard {
     }
 }
 
-struct FakeRung<'a>(&'a FakeBoard, &'a Step);
-
-impl Rung for FakeRung<'_> {
-    fn step(&self) -> RecoveryStep {
-        self.1.step
-    }
-    fn reset(&self) -> oer_lab_model::Result<Option<String>> {
-        self.0.resets.set(self.0.resets.get() + 1);
-        if self.1.restarts {
-            self.0.boots.set(self.0.boots.get() + 1);
-            self.0.image_up.set(self.1.image);
-        }
-        Ok(self.1.rom.then(|| ROM_LINE.to_owned()))
-    }
-}
-
 impl Board for FakeBoard {
     fn examine(&self) -> Result<serde_json::Value, String> {
         self.examined.set(self.examined.get() + 1);
@@ -172,11 +152,13 @@ impl Board for FakeBoard {
     }
 
     fn reset(&self) -> Result<(), String> {
-        let step = self.steps.first().ok_or("no rung")?;
-        FakeRung(self, step)
-            .reset()
-            .map(drop)
-            .map_err(|error| error.to_string())
+        let step = self.steps.first().ok_or("no reset")?;
+        self.resets.set(self.resets.get() + 1);
+        if step.restarts {
+            self.boots.set(self.boots.get() + 1);
+            self.image_up.set(step.image);
+        }
+        Ok(())
     }
     fn power_cycle(&self) -> Result<(), String> {
         self.reset()
@@ -211,11 +193,9 @@ impl Board for FakeBoard {
     }
 }
 
-pub(crate) fn rts(rom: bool, image: bool) -> Step {
+pub(crate) fn rts(image: bool) -> Step {
     Step {
-        step: RecoveryStep::RtsReset,
         restarts: true,
-        rom,
         image,
     }
 }

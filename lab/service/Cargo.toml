@@ -33,7 +33,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 oer-board-device = { path = "../../board/device", features = ["test-support"] }
-oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family/contracts/layout" }
 oer-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-lab-client = { path = "../client", features = ["testing"] }
 oer-os-files = { path = "../../os/files", features = ["test-support"] }

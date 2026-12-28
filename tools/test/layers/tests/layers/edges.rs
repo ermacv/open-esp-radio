@@ -653,6 +653,8 @@ fn board_may_take(path: &str) -> bool {
     path.starts_with("portable/")
         // What a board's program says to its host.
         || path.starts_with("protocols/host-link/")
+        // What a boot leaves in the chip's memory for whoever looks at it.
+        || path == "soc/espressif/family/contracts/layout"
         || (on_the_developers_machine(path)
             && !path.starts_with("lab/")
             && !path.starts_with("hil/host/"))
@@ -702,20 +704,22 @@ const BUILD_ON_A_CHIP: [&str; 2] = [
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
 ];
 
-/// `cargo fw` works on anybody's board, and knows of a laboratory by the way to a board alone: what a lease, a claim
-/// or an owner is stays behind it.
+/// `cargo fw` and the harness of the scenarios work on anybody's board, and know of a laboratory by the way to a board
+/// alone: what a lease, a claim's queue or an owner is stays behind it.
 #[test]
-fn the_firmware_tool_knows_of_the_laboratory_by_the_way_to_a_board_alone() {
+fn who_works_on_a_board_knows_of_the_laboratory_by_the_way_to_it_alone() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
-    let found = root_breaches(
-        "tools/fw",
-        |path| !path.starts_with("lab/") || path == "lab/access",
-        &packages(&root),
-        &workspace["workspace"],
-        &workspace_package_paths(),
-    );
-    assert!(found.is_empty(), "{found:?}");
+    for program in ["tools/fw", "hil/host/"] {
+        let found = root_breaches(
+            program,
+            |path| !path.starts_with("lab/") || path == "lab/access",
+            &packages(&root),
+            &workspace["workspace"],
+            &workspace_package_paths(),
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
 }
 
 /// How an image comes of facts and code needs no board, no laboratory and no

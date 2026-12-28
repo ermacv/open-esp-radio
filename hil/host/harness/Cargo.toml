@@ -20,10 +20,8 @@ oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 oer-build-image-build = { path = "../../../build/image/build" }
 oer-build-image-bundle = { path = "../../../build/image/bundle" }
 oer-build-image-report = { path = "../../../build/image/report" }
-oer-lab-model = { path = "../../../lab/model" }
-oer-lab-records = { path = "../../../lab/records" }
+oer-lab-access = { path = "../../../lab/access" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
-oer-lab-client = { path = "../../../lab/client" }
 oer-os-clock = { path = "../../../os/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-os-files = { path = "../../../os/files" }
