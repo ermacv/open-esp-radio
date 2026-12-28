@@ -165,13 +165,12 @@ pub struct RsnPlainKeyData<const N: usize = RSN_PLAIN_KEY_DATA_CAPACITY> {
 }
 
 impl<const N: usize> RsnPlainKeyData<N> {
-    /// Message 3's key data: the authenticator's RSN element and RSNXE
-    /// exactly as it advertises them, the GTK KDE and, when management
+    /// Message 3's key data: `elements`, the authenticator's RSN element, its RSNXE and those that
+    /// override them, exactly as it advertises them, the GTK KDE and, when management
     /// frames are protected, the IGTK KDE, and what `transition` says, padded as IEEE 802.11 12.7.2
     /// requires.
     pub fn build(
-        rsne: &[u8],
-        rsnxe: &[u8],
+        elements: [&[u8]; 3],
         gtk: &RsnGtk,
         igtk: Option<&RsnIgtk>,
         transition: PersonalTransition,
@@ -180,8 +179,9 @@ impl<const N: usize> RsnPlainKeyData<N> {
         let mut data = Self {
             bytes: heapless::Vec::new(),
         };
-        data.push(rsne)?;
-        data.push(rsnxe)?;
+        for element in elements {
+            data.push(element)?;
+        }
         data.push(
             &GtkKde {
                 info: GtkKdeInfo::new(gtk.key_id),

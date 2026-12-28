@@ -53,23 +53,26 @@ fn meeting(station: Network, access_point: Network) -> (Shown, Shown) {
 
 #[test]
 fn a_station_of_each_mode_meets_an_access_point_of_each() {
-    use Network::{Wpa2, Wpa2AndWpa3, Wpa3};
+    use FrameProtection::{Protected, Unprotected};
+    use Network::{Overridden, Wpa2, Wpa2AndWpa3, Wpa3};
+    let sae = Some((Akm::Sae, Protected));
     for (station, access_point, by) in [
-        (Wpa2, Wpa2, Some(Akm::Psk)),
-        (Wpa2, Wpa2AndWpa3, Some(Akm::PskSha256)),
+        (Wpa2, Wpa2, Some((Akm::Psk, Protected))),
+        (Wpa2, Wpa2AndWpa3, Some((Akm::PskSha256, Protected))),
+        // Its RSN element is that of a network of old.
+        (Wpa2, Overridden, Some((Akm::Psk, Unprotected))),
         (Wpa2, Wpa3, None),
-        (Wpa2AndWpa3, Wpa2, Some(Akm::Psk)),
-        (Wpa2AndWpa3, Wpa2AndWpa3, Some(Akm::Sae)),
-        (Wpa2AndWpa3, Wpa3, Some(Akm::Sae)),
+        (Wpa2AndWpa3, Wpa2, Some((Akm::Psk, Protected))),
+        (Wpa2AndWpa3, Wpa2AndWpa3, sae),
+        (Wpa2AndWpa3, Overridden, sae),
+        (Wpa2AndWpa3, Wpa3, sae),
         (Wpa3, Wpa2, None),
-        (Wpa3, Wpa2AndWpa3, Some(Akm::Sae)),
-        (Wpa3, Wpa3, Some(Akm::Sae)),
+        (Wpa3, Wpa2AndWpa3, sae),
+        (Wpa3, Overridden, sae),
+        (Wpa3, Wpa3, sae),
     ] {
         let (joins, serves) = meeting(station, access_point);
-        let link = by.map(|akm| LinkSecurity::Rsn {
-            akm,
-            management: FrameProtection::Protected,
-        });
+        let link = by.map(|(akm, management)| LinkSecurity::Rsn { akm, management });
         let why = format!(
             "{station:?} {access_point:?} {:?} {:?}",
             joins.told, serves.told

@@ -26,7 +26,7 @@ use crate::{
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, ht_capability_ie, ht_operation_ie},
     management::{AP_PLACES, AssociationId, MAX_SSID_LEN},
     protection::ApBssProtection,
-    security::{BssSecurityElements, RSNE_CAPACITY, RSNXE_CAPACITY},
+    security::{BssSecurityElements, OVERRIDING_CAPACITY, RSNE_CAPACITY, RSNXE_CAPACITY},
     sequence::SequenceNumber,
     ssid::Ssid,
     station_beacon::BufferedTraffic,
@@ -65,7 +65,8 @@ pub const AP_PROBE_RESPONSE_CAPACITY: usize = FIXED_LEN
     + HT_CAPABILITY_IE_LEN
     + HT_OPERATION_IE_LEN
     + EXTENDED_CHANNEL_SWITCHING.len()
-    + RSNXE_CAPACITY;
+    + RSNXE_CAPACITY
+    + OVERRIDING_CAPACITY;
 
 /// The longest beacon: a probe response and the TIM.
 pub const AP_BEACON_CAPACITY: usize = AP_PROBE_RESPONSE_CAPACITY + 2 + TIM_BODY_CAPACITY;
@@ -384,7 +385,7 @@ impl ApBss<'_> {
     /// that the longest of it fits `output`.
     ///
     /// The elements go in the order of their frame's table, the vendor's own,
-    /// WMM's, last. The Secondary Channel Offset is in neither table: it goes
+    /// WMM's and those of RSN overriding, last. The Secondary Channel Offset is in neither table: it goes
     /// with the Channel Switch Announcement it belongs to.
     ///
     /// An access point of HT, of any width, has operating classes (IEEE Std 802.11-2024, 11.15.3.1),
@@ -438,6 +439,7 @@ impl ApBss<'_> {
             &EXTENDED_CHANNEL_SWITCHING,
             self.security.rsnxe(),
             &self.advertisement.wmm.element(),
+            self.security.overriding(),
         ])
         .fit(output)
     }

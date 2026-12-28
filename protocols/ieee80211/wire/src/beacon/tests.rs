@@ -476,11 +476,15 @@ fn the_class_goes_with_the_channel() {
 fn the_longest_beacon_fills_its_capacity() {
     const RSNE: [u8; RSNE_CAPACITY] = [48; RSNE_CAPACITY];
     const RSNXE: [u8; RSNXE_CAPACITY] = [244; RSNXE_CAPACITY];
+    const OVERRIDING: [u8; OVERRIDING_CAPACITY] = [221; OVERRIDING_CAPACITY];
     let ssid = Ssid::new(&[b'a'; MAX_SSID_LEN]).unwrap();
     let longest = ApBss {
         ssid: &ssid,
         country: &crate::country::tests::LONGEST_OF_2_4_GHZ,
-        security: BssSecurityElements::new(&RSNE, &RSNXE).unwrap(),
+        security: BssSecurityElements::new(&RSNE, &RSNXE)
+            .unwrap()
+            .overridden(&OVERRIDING)
+            .unwrap(),
         switch: Some(ChannelSwitch::to(
             Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap(),
             ChannelSwitchMode::Continue,
@@ -505,8 +509,9 @@ fn the_longest_beacon_fills_its_capacity() {
         .get(),
         6
     );
-    static LONG: [u8; RSNE_CAPACITY + 1] = [0; RSNE_CAPACITY + 1];
-    assert_eq!(BssSecurityElements::new(&LONG, &[]), None);
+    static LONG: [u8; OVERRIDING_CAPACITY + 1] = [0; OVERRIDING_CAPACITY + 1];
+    assert_eq!(BssSecurityElements::new(&LONG[..=RSNE_CAPACITY], &[]), None);
+    assert_eq!(BssSecurityElements::OPEN.overridden(&LONG), None);
     assert_eq!(
         BssSecurityElements::new(&[], &LONG[..=RSNXE_CAPACITY]),
         None

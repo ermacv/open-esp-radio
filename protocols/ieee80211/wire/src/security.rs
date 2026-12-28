@@ -166,13 +166,18 @@ pub const RSNE_CAPACITY: usize = rsn::RSN_TRANSITION_ELEMENT_LEN;
 /// The longest RSNXE a BSS advertises here: two octets of capabilities.
 pub const RSNXE_CAPACITY: usize = 4;
 
-/// The RSN element and RSNXE a BSS advertises; both are empty for an Open
+/// The longest elements by which a BSS overrides them here: an RSNE Override and an RSNXE Override.
+pub const OVERRIDING_CAPACITY: usize =
+    overriding::RSNE_OVERRIDE_LEN + overriding::RSNXE_OVERRIDE_LEN;
+
+/// The RSN element and RSNXE a BSS advertises, and what overrides them; the two are empty for an Open
 /// BSS. They are at most [`RSNE_CAPACITY`] and [`RSNXE_CAPACITY`] octets, so
 /// every frame that carries them has its room by its build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BssSecurityElements {
     rsne: &'static [u8],
     rsnxe: &'static [u8],
+    overriding: &'static [u8],
 }
 
 impl BssSecurityElements {
@@ -180,6 +185,7 @@ impl BssSecurityElements {
     pub const OPEN: Self = Self {
         rsne: &[],
         rsnxe: &[],
+        overriding: &[],
     };
 
     /// The elements `rsne` and `rsnxe`; `None` when one is too long.
@@ -187,7 +193,25 @@ impl BssSecurityElements {
         if rsne.len() > RSNE_CAPACITY || rsnxe.len() > RSNXE_CAPACITY {
             return None;
         }
-        Some(Self { rsne, rsnxe })
+        Some(Self {
+            rsne,
+            rsnxe,
+            overriding: &[],
+        })
+    }
+
+    /// The same with the elements `overriding` that override them, one behind another; `None` when they
+    /// are too long.
+    pub const fn overridden(self, overriding: &'static [u8]) -> Option<Self> {
+        if overriding.len() > OVERRIDING_CAPACITY {
+            return None;
+        }
+        Some(Self { overriding, ..self })
+    }
+
+    /// The elements that override the RSN element and the RSNXE: vendor's elements, the last of a frame.
+    pub const fn overriding(&self) -> &'static [u8] {
+        self.overriding
     }
 
     /// The RSN element.

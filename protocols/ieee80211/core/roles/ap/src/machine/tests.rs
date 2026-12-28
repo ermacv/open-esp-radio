@@ -7,6 +7,7 @@ use std::string::{String, ToString};
 use std::vec::Vec;
 use std::{format, vec};
 
+use crate::security_policy::RsnOverriding;
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_crypto_software_aes::SoftwareAes128;
@@ -38,6 +39,7 @@ use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::sae::SaeOfferedCommit;
+use oer_protocols_ieee80211_wire::security::overriding::{RsnVariant, SNONCE_COOKIE};
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
@@ -378,6 +380,17 @@ fn both() -> ApSecurity {
         pmk: Pmk::from_bytes(PMK),
         credential: credential(),
         transition: PersonalTransition::Unsaid,
+        overriding: RsnOverriding::Without,
+    }
+}
+
+/// The same, SAE in an element beside the RSN element.
+fn overridden() -> ApSecurity {
+    ApSecurity::Wpa2AndWpa3 {
+        pmk: Pmk::from_bytes(PMK),
+        credential: credential(),
+        transition: PersonalTransition::Unsaid,
+        overriding: RsnOverriding::With,
     }
 }
 
@@ -886,6 +899,8 @@ struct Client {
     pmk: Pmk,
     rsn: Vec<u8>,
     rsnxe: Vec<u8>,
+    /// Which element of the access point's it names.
+    selection: Option<RsnVariant>,
     /// The other elements of its request.
     more: Vec<u8>,
     akm: Akm,
@@ -909,6 +924,7 @@ impl Client {
             pmk: Pmk::from_bytes(PMK),
             rsn: RSN.to_vec(),
             rsnxe: Vec::new(),
+            selection: None,
             more: Vec::new(),
             akm: Akm::Psk,
             exchanges: 0,
@@ -945,6 +961,17 @@ impl Client {
         client.rsn[19] = 6;
         client.akm = Akm::PskSha256;
         client
+    }
+
+    /// The same client, which reads the elements that override and names `variant`.
+    fn naming(self, variant: RsnVariant) -> Self {
+        let mut nonce = self.nonce;
+        nonce[26..].copy_from_slice(&SNONCE_COOKIE);
+        Self {
+            nonce,
+            selection: Some(variant),
+            ..self
+        }
     }
 
     /// Whether its element says that it is able to protect its management frames.
@@ -1109,7 +1136,9 @@ impl Client {
     }
 
     fn association(&mut self) -> Vec<u8> {
-        let more = [&self.rsn[..], &self.rsnxe, &self.more].concat();
+        let selection = self.selection.map(RsnVariant::selection);
+        let selection = selection.as_ref().map_or(&[][..], |element| element);
+        let more = [&self.rsn[..], &self.rsnxe, &self.more, selection].concat();
         self.association_with(&Self::elements(&more))
     }
 
@@ -1142,6 +1171,10 @@ impl Client {
     /// Message 2 naming `rsn` as its association's element.
     fn message2_naming(&self, rsn: &[u8]) -> Vec<u8> {
         let ies = OwnedAssociationSecurityIes::<128>::try_copy(rsn, &self.rsnxe).unwrap();
+        let ies = match self.selection {
+            None => ies,
+            Some(variant) => ies.selecting(variant).unwrap(),
+        };
         self.eapol(
             RsnTxFrame::message2_with_security_ies(
                 self.akm,

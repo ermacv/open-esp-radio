@@ -38,6 +38,8 @@ pub enum Network {
     Wpa2,
     /// Both, of a radio of ours alone.
     Wpa2AndWpa3,
+    /// Both, SAE in an element that overrides the RSN element.
+    Overridden,
     /// Both, whose access point says that the network's transition is over.
     TransitionOver,
     /// WPA3, of a radio of ours alone: this network has none.
