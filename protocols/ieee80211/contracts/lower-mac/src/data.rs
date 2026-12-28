@@ -62,8 +62,15 @@ pub struct Facts {
     /// ([`TxPort::settle`](crate::transmit::TxPort::settle)) finds no ended chain.
     pub tx: Signal,
     /// The receive side has work for a round ([`Round`](crate::Round)). It stands while a unit
-    /// lies before the rounds and a staging place is free for it, and while a lent unit that
-    /// came home was taken by no round.
+    /// lies before the rounds and a staging place is free for it.
+    ///
+    /// A lent unit that came home raises it only where somebody waits for it, until a round took
+    /// it: no staging place is free, and a ring that stands for want of a buffer waits for one too;
+    /// or no radio runs, whose memory is waited for whole and has no other word
+    /// ([`RadioPort::poll_units_home`]). One that nobody waits for raises nothing, and the next
+    /// round takes it.
+    ///
+    /// [`RadioPort::poll_units_home`]: crate::RadioPort::poll_units_home
     pub rx: Signal,
     /// The port needs a stop: one indication with no payload. It stands until its answer: the
     /// stop is asked ([`RadioPort::stop`]), not ended, or the start in which it rose failed

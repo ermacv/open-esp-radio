@@ -286,6 +286,14 @@ macro_rules! pass {
     }};
 }
 
+/// The next round, whatever brings it: it takes the loans that came home, for which none is made.
+macro_rules! next_round {
+    ($engine:expr, $radio:expr, $port:expr) => {{
+        let mut turn = turn!($radio, $port);
+        let _ = $engine.received(&mut turn);
+    }};
+}
+
 /// The link of a station to its access point, open.
 fn link(qos: PeerQos) -> StationLink<ModelCaps> {
     StationLink {
@@ -703,6 +711,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                 assert_eq!(service.pool().held(copies), 0);
             }
             assert_eq!(model.buffers_free().get(), free);
+            next_round!(engine, radio, model);
             assert_eq!(model.places_held(), 0);
         });
     });
@@ -931,6 +940,7 @@ fn a_unit_of_several_goes_home_behind_its_last() {
             assert_eq!(shown.0, number);
             pass!(engine, radio, model, &mut cx);
         }
+        next_round!(engine, radio, model);
         assert_eq!(model.places_held(), 0);
         assert!(take(port).is_none());
     });

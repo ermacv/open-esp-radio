@@ -2458,13 +2458,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> P
                 .iter()
                 .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
         let lies = !silent(Anomaly::WalkerLast) && !self.ring.is_empty() && self.free_places() > 0;
+        // A loan that came home is waited for by a unit without a place, and by whoever waits for all
+        // of a stopped radio's.
+        let waited = self.free_places() == 0 || self.phase == Phase::Stopped;
         let signal = |stands| match stands {
             true => Signal::Raised,
             false => Signal::Quiet,
         };
         let facts = Facts {
             tx: signal(ended),
-            rx: signal(lies || !self.returns.get().is_empty()),
+            rx: signal(lies || waited && !self.returns.get().is_empty()),
             needs_stop: signal(self.parts.has(Part::NeedsStop)),
         };
         if !self.has(Fault::FactsOnce) {
