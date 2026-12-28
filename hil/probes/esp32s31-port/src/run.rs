@@ -44,7 +44,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ends::{Beside, Ends, Granted, Net, PRIORITY, priority_of};
+use crate::ends::{Ends, Granted, Net, PRIORITY, priority_of};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
@@ -90,6 +90,7 @@ pub(crate) async fn serve(
         air,
         fragments,
         net,
+        ends,
         key,
         words,
     } = memory;
@@ -138,13 +139,13 @@ pub(crate) async fn serve(
         waits,
         fragments,
     };
-    let mut beside = Beside::new(*identity, (net, key), words);
+    let ends = Ends::place(ends.lay(), *identity, (net, key), words);
     let mut commands = work;
     let mut released: u32 = 0;
     loop {
-        let (reply, left) = {
+        let reply = {
             let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
-            let (ground, air, over) = (&mut *ground, &mut *air, &mut over);
+            let (ground, air, over, ends) = (&mut *ground, &mut *air, &mut over, &mut *ends);
             pinned!(
                 run = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
                     let Install {
@@ -164,7 +165,7 @@ pub(crate) async fn serve(
                         run = engine_over(
                             &mut port,
                             (data, gate, stopped, right),
-                            (ground, beside),
+                            (ground, ends),
                             commands,
                             over
                         )
@@ -174,7 +175,6 @@ pub(crate) async fn serve(
             );
             run.await
         };
-        beside = left;
         released = released.saturating_add(1);
         commands = reply.answer(Answer::Reinstalled(Reinstalled::Released { released }));
     }
@@ -201,7 +201,7 @@ pub(crate) fn channel(channel: Ghz2_4Channel) -> Option<SupportedChannel<Caps>> 
 }
 
 /// The engine in its room over the `port`, for the installation's life: its release, with the host's
-/// word that asked for it and what outlives the installation.
+/// word that asked for it.
 async fn engine_over<'id, 'w>(
     port: &mut ProbePort<'_, '_, 'id>,
     (data, gate, stopped, right): (
@@ -210,10 +210,10 @@ async fn engine_over<'id, 'w>(
         RadioStopped<'id>,
         StopRight<'id>,
     ),
-    (ground, beside): (&mut Ground<ENGINE_OCTETS>, Beside),
+    (ground, ends): (&mut Ground<ENGINE_OCTETS>, &mut Ends),
     work: &'w mut Work,
     over: &mut Over<'_>,
-) -> (Released<'id>, (Asked<'w>, Beside)) {
+) -> (Released<'id>, Asked<'w>) {
     let Over {
         identity,
         channel,
@@ -224,35 +224,33 @@ async fn engine_over<'id, 'w>(
     } = over;
     let Some(mut engine) = role::place(
         (ground.lay(), fragments),
-        (identity, beside.rates),
+        (identity, ends.rates),
         data,
         gate,
     ) else {
         // The factory's addresses are two stations'.
         failed(work).await
     };
+    ends.anew(*identity);
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(*identity, beside),
+        ends,
         identity: *identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
         lines,
     };
     let timer = RadioTimer::new(waits, *cycles);
-    let (released, reply) = {
-        pinned!(run = live(&mut radio, (stopped, right), work, *channel, &timer));
-        run.await
-    };
-    (released, (reply, radio.ends.left()))
+    pinned!(run = live(&mut radio, (stopped, right), work, *channel, &timer));
+    run.await
 }
 
 /// The port and the engine, each in its place, and what is lent to a section.
 struct Radio<'a, 'r, 'e, 'p, 'id> {
     port: &'a mut ProbePort<'e, 'p, 'id>,
     engine: &'a mut Engine<'r, 'e, 'p, 'id>,
-    ends: Ends,
+    ends: &'a mut Ends,
     identity: Identity,
     /// Whether the engine's intake owes a round.
     owed: Owed,
@@ -647,7 +645,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     const fn on(&mut self, now: Instant) -> On<'_, 'r, 'e, 'p, 'id> {
         On {
             engine: self.engine,
-            ends: &mut self.ends,
+            ends: self.ends,
             port: self.port,
             now,
         }
