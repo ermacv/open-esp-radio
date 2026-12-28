@@ -138,11 +138,13 @@ pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
 /// **Their order.** The network marks what waits for a link behind the mark that it read the
 /// link, and the radio takes them the other way round. So with a mark of a new link it has the
 /// news that this link was read.
-pub struct Marks {
+pub struct Marks<const PEERS: usize> {
     waits: [Latch<Peers>; PRIORITIES],
     read: Latch<Peers>,
     /// The network gives no more places to copy into.
     closed: Latch<Said>,
+    /// The links as the network's end read them, which alone has them.
+    links: [Option<Link>; PEERS],
 }
 
 /// Whether a mark that one side makes once was made.
@@ -182,7 +184,7 @@ pub(crate) struct Marking {
     pub(crate) closed: LatchRaise<Said>,
 }
 
-impl Marks {
+impl<const PEERS: usize> Marks<PEERS> {
     /// None is made.
     #[must_use]
     pub const fn new() -> Self {
@@ -190,10 +192,12 @@ impl Marks {
             waits: [const { Latch::new() }; PRIORITIES],
             read: Latch::new(),
             closed: Latch::new(),
+            links: [None; PEERS],
         }
     }
 
-    fn split(&'static mut self) -> (Marked, Marking) {
+    fn split(&'static mut self) -> (Marked, Marking, &'static mut [Option<Link>; PEERS]) {
+        self.links.fill(None);
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
         let (raise_closed, closed) = self.closed.split();
@@ -208,11 +212,12 @@ impl Marks {
                 read: raise_read,
                 closed: raise_closed,
             },
+            &mut self.links,
         )
     }
 }
 
-impl Default for Marks {
+impl<const PEERS: usize> Default for Marks<PEERS> {
     fn default() -> Self {
         Self::new()
     }
@@ -246,8 +251,6 @@ pub struct Lanes<
     empty: WakingSpscQueue<C, COPIES, M, Unheard>,
     /// Tells the radio of the marks.
     marked: N,
-    /// The links as the network's end read them, which alone has them: it is large, and stays here.
-    links: [Option<Link>; PEERS],
 }
 
 /// The places of the two ends, the radio's and the network's, for as long as the lanes are lent.
@@ -334,7 +337,6 @@ impl<
             written: WakingSpscQueue::with_notifies(Unheard, Unheard),
             empty: WakingSpscQueue::with_notifies(home, Unheard),
             marked,
-            links: [None; PEERS],
         }
     }
 
@@ -342,7 +344,7 @@ impl<
     /// task is the reference.
     pub fn split<'p>(
         &'p mut self,
-        marks: &'static mut Marks,
+        marks: &'static mut Marks<PEERS>,
         (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
         interface: Interface,
     ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M> {
@@ -352,9 +354,8 @@ impl<
         let (give_places, places) = self.places.split();
         let (write, written) = self.written.split();
         let (give_empty, empty) = self.empty.split();
-        let (marked, marking) = marks.split();
+        let (marked, marking, links) = marks.split();
         let tells = &self.marked;
-        self.links.fill(None);
         (
             Radio::place(
                 radio,
@@ -367,7 +368,7 @@ impl<
                 (receive, units, written, empty),
                 (answer, give_places),
                 (marking, tells),
-                (interface, &mut self.links),
+                (interface, links),
             ),
         )
     }
