@@ -151,12 +151,13 @@ fn the_compilers_panic_of_a_finished_async_function_counts_as_any_other() {
         roots: vec![root(&image, "CPU0", true)],
         names: &image.names,
     };
+    let contract = contract(&[]);
     assert_eq!(
-        report.counts(&Contract::default()),
+        report.counts(&contract),
         BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
     );
     assert_eq!(
-        report.warnings(&Contract::default()).len(),
+        report.warnings(&contract).len(),
         3,
         "both layers and the hardware's contexts are over a budget of zero"
     );

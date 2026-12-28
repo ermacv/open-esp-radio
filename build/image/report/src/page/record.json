@@ -3586,7 +3586,48 @@
        "by_layer": []
       }
      ],
-     "sites": []
+     "sites": [
+      {
+       "class": "soc",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "site": 1342266610,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "soc",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "site": 1342266648,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "soc",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "site": 1342276754,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "soc",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "site": 1342276770,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      }
+     ]
     }
    },
    {
