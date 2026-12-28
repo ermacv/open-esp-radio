@@ -17,7 +17,11 @@ use crate::tx::{
 /// Basis: complete rev0 ROM `phy_bt_index_to_bb` at `0x2f82_6b1a`, size
 /// `0x1c`: indices one and two encode 0x80 and 0x100, every other zero; its
 /// callers pass the three indices.
-pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [0, 0x80, 0x100];
+pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [
+    BasebandGain::Zero.word(),
+    BasebandGain::Half.word(),
+    BasebandGain::Full.word(),
+];
 
 // ESP32-S31 BT/154 gain profile from `phy_bt_get_tx_tab_new` in esp-phy-lib
 // 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a SHA-256
