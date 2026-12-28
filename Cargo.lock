@@ -3238,6 +3238,7 @@ dependencies = [
  "bytemuck",
  "loom",
  "oer-portable-memory-placement",
+ "oer-portable-memory-waker",
  "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
 ]

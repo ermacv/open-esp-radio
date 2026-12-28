@@ -31,7 +31,6 @@ pub struct Port;
 impl Home for Port {
     type Brand = Rx;
     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
-    fn came() {}
 }
 
 /// An arena lends out of its own place.

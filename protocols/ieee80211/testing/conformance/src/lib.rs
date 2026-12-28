@@ -2228,6 +2228,15 @@ pub fn a_run_hands_nothing_of_the_last_ones<'id, H, const G: usize, const A: usi
     let _released = retire_whole(harness, rights);
 }
 
+/// What the port says of its receive side to its task, which was asked nothing before.
+fn waits_for_receives<'id, H, L: Layout>(harness: &mut H) -> Signal
+where
+    H: Harness<'id, L>,
+{
+    let task = Caller::new(harness);
+    task.facts(harness).rx
+}
+
 /// What the port says of its receive side.
 fn receive_fact<'id, H, L: Layout>(harness: &mut H) -> Signal
 where
@@ -2790,11 +2799,12 @@ pub fn a_loan_that_frees_the_only_place_is_told<'id, H, const G: usize, const A:
         let _ = round.close();
     }
     assert_eq!(
-        receive_fact(harness),
+        waits_for_receives(harness),
         Signal::Quiet,
         "all are the network's"
     );
     drop(lent.pop());
+    assert!(harness.asked() == Asked::ToRun, "who waits is asked to run");
     for _ in 0..2 {
         assert_eq!(
             receive_fact(harness),
@@ -2807,6 +2817,28 @@ pub fn a_loan_that_frees_the_only_place_is_told<'id, H, const G: usize, const A:
     let _ = round.close();
     assert_eq!(receive_fact(harness), Signal::Quiet, "a round took it");
     drop(lent);
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
+/// **A loan that nobody waits for asks nobody to run**, while a place is free and nothing lies before the
+/// rounds: the next round takes it.
+pub fn a_loan_that_nobody_waits_for_asks_nobody<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    harness.land(&data_mpdu(20));
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = round.staged().expect("a place is free");
+    let lent = round.lend(lendable(unit));
+    let _ = round.close();
+    assert_eq!(waits_for_receives(harness), Signal::Quiet, "nothing waits");
+    drop(lent);
+    assert!(harness.asked() == Asked::Nothing, "nobody waits for it");
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
 }
@@ -2835,8 +2867,13 @@ pub fn a_ring_that_stands_goes_on_as_a_loan_comes_home<'id, H, const G: usize, c
         harness.land(&data_mpdu(20));
     }
     for _ in 0..units {
-        assert_eq!(receive_fact(harness), Signal::Quiet, "no place is free");
+        assert_eq!(
+            waits_for_receives(harness),
+            Signal::Quiet,
+            "no place is free"
+        );
         drop(lent.remove(0));
+        assert!(harness.asked() == Asked::ToRun, "who waits is asked to run");
         assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
         let mut round = Round::open(harness.port(), NOW);
         let unit = round.staged().expect("the next of the ring");
@@ -2859,7 +2896,7 @@ pub fn a_loan_that_a_stop_waits_for_is_told<'id, H, const G: usize, const A: usi
     let running = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     let mut lent = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..3 {
         harness.land(&data_mpdu(20));
         let mut round = Round::open(harness.port(), NOW);
         let unit = round.staged().expect("a place is free");
@@ -2867,13 +2904,22 @@ pub fn a_loan_that_a_stop_waits_for_is_told<'id, H, const G: usize, const A: usi
         let _ = round.close();
     }
     stop(harness, &mut rights, running);
-    assert!(harness.port().poll_units_home(&mut cx()).is_pending());
+    let task = Caller::new(harness);
+    assert!(harness.port().poll_units_home(&mut task.cx()).is_pending());
+    // Who asks for the memory alone waits by that.
+    drop(lent.pop());
+    assert!(
+        harness.asked() == Asked::ToRun,
+        "who asked for the memory is asked to run"
+    );
+    assert!(harness.port().poll_units_home(&mut task.cx()).is_pending());
     while let Some(one) = lent.pop() {
-        assert_eq!(receive_fact(harness), Signal::Quiet, "nothing came");
+        assert_eq!(waits_for_receives(harness), Signal::Quiet, "nothing came");
         drop(one);
+        assert!(harness.asked() == Asked::ToRun, "who waits is asked to run");
         assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
         assert_eq!(
-            harness.port().poll_units_home(&mut cx()).is_ready(),
+            harness.port().poll_units_home(&mut task.cx()).is_ready(),
             lent.is_empty(),
             "the memory is home with the last"
         );

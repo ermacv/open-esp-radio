@@ -792,7 +792,12 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     }
 
     /// Its loans and its rooms come home by a pend of the port's line.
-    fn poll_units_home(&mut self, _cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
+    fn poll_units_home(&mut self, cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
+        if let Some(units) = self.units_home() {
+            return Poll::Ready(units);
+        }
+        self.parts.rx.waits_home(cx);
+        // What came before it was written there told nobody.
         self.units_home().map_or(Poll::Pending, Poll::Ready)
     }
 

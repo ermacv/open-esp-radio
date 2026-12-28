@@ -15,10 +15,14 @@
 //! Registration wakes its own task when it finds a wake in progress. A consumer that
 //! interrupted its producer in the middle of that wake would wake itself without end,
 //! and the producer would never go on. So a consumer that may interrupt the one that
-//! tells it stores no waker: a level's task is told by a pend of its line.
+//! tells it stores no waker here: a level's task is told by a pend of its line, or, where it
+//! waits only now and then and many give back, by a [`Waiter`].
 
 #[doc(hidden)]
 pub mod cell;
+mod waiter;
+
+pub use waiter::Waiter;
 
 use core::fmt;
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};

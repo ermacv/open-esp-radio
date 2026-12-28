@@ -14,10 +14,11 @@ description = "Memory the hardware reads or writes: its typed addresses, the vol
 test-support = ["oer-portable-memory-placement/test-support"]
 # Runs the model checks of the handles at rest:
 # `cargo test -p oer-portable-memory-dma --features loom --release at_rest`.
-loom = ["dep:loom"]
+loom = ["dep:loom", "oer-portable-memory-waker/loom"]
 
 [dependencies]
 oer-portable-memory-placement = { path = "../placement" }
+oer-portable-memory-waker = { path = "../waker" }
 oer-portable-values-bounded = { path = "../../values/bounded" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["const_zeroed", "derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 loom = { version = "0.7", optional = true }

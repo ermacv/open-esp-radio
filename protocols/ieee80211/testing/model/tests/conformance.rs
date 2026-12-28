@@ -557,6 +557,22 @@ fn a_ring_that_stands_goes_on_as_a_loan_comes_home() {
 }
 
 #[test]
+fn a_loan_that_nobody_waits_for_asks_nobody() {
+    installed(|mut model, rights| {
+        suite::a_loan_that_nobody_waits_for_asks_nobody(&mut model, rights);
+    });
+}
+
+#[test]
+#[should_panic(expected = "who asked for the memory is asked to run")]
+fn a_loan_that_a_stop_waits_for_fails_when_loans_wake_nobody() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::LoansWakeNobody);
+        suite::a_loan_that_a_stop_waits_for_is_told(&mut model, rights);
+    });
+}
+
+#[test]
 fn a_loan_that_a_stop_waits_for_is_told() {
     installed(|mut model, rights| suite::a_loan_that_a_stop_waits_for_is_told(&mut model, rights));
 }

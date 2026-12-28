@@ -56,7 +56,6 @@ macro_rules! home {
                 static SET: HandleSet<$brand> = HandleSet::new();
                 oer_portable_memory_placement::UncachedRef::host(&SET)
             };
-            fn came() {}
         }
     };
 }
