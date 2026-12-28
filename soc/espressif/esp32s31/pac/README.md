@@ -43,10 +43,9 @@ over it is the HAL's, each vendor step with its `SOURCE:`.
 
 Radio words have separate parts for modem clocks/resets, PHY Wi-Fi baseband,
 modem power mapping, Bluetooth LP timer clocks, coexistence LP clocks, RTC
-slow-clock selection and PHY PWDET circuit mode. The coexistence policy
-owns timers 0–4 through `CoexPolicyTimers`; `PhyGrantProtectTimer` owns only
-timer 5. Partial arrays expose fixed-index accessors and their policy
-operations name individual elements, so no operation spans both owners.
+slow-clock selection and PHY PWDET circuit mode. The timers of the coexistence
+divide among their users in the block's unit (`ip/espressif/coex`), and the
+policy gives an owner to three of its divisions.
 
 There are no handwritten register modules. The HAL's `root::Root::take`
 wraps this one claim; `into_bootstrap` and `into_runtime` compose the

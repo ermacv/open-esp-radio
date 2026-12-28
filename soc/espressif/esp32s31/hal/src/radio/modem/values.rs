@@ -6,20 +6,20 @@
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CoexTimerClientValue(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_1_WIDTH },
+        { oer_ip_espressif_coex_block::registers::configuration::PARAMETER_1_WIDTH },
     >,
 );
-impl From<oer_soc_espressif_esp32s31_pac::coex::configuration::Parameter1>
+impl From<oer_ip_espressif_coex_block::registers::configuration::Parameter1>
     for CoexTimerClientValue
 {
     /// A named client of the timer bank's configuration.
-    fn from(client: oer_soc_espressif_esp32s31_pac::coex::configuration::Parameter1) -> Self {
+    fn from(client: oer_ip_espressif_coex_block::registers::configuration::Parameter1) -> Self {
         Self(client.into())
     }
 }
 impl CoexTimerClientValue {
     pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_1_MAX;
+    pub const MAX: u32 = oer_ip_espressif_coex_block::registers::configuration::PARAMETER_1_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -38,7 +38,7 @@ impl CoexTimerClientValue {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_1_WIDTH },
+        { oer_ip_espressif_coex_block::registers::configuration::PARAMETER_1_WIDTH },
     > {
         self.0
     }
@@ -49,12 +49,12 @@ impl CoexTimerClientValue {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CoexTimerPtiValue(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_2_WIDTH },
+        { oer_ip_espressif_coex_block::registers::configuration::PARAMETER_2_WIDTH },
     >,
 );
 impl CoexTimerPtiValue {
     pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_2_MAX;
+    pub const MAX: u32 = oer_ip_espressif_coex_block::registers::configuration::PARAMETER_2_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -73,7 +73,7 @@ impl CoexTimerPtiValue {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::coex::configuration::PARAMETER_2_WIDTH },
+        { oer_ip_espressif_coex_block::registers::configuration::PARAMETER_2_WIDTH },
     > {
         self.0
     }

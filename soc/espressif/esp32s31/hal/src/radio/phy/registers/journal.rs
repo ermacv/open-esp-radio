@@ -205,10 +205,9 @@ fn domain<'l, A: Answers, M: Copy>(
     registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
 ) -> Result<crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>, HostTooSmall> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
-        phy_grant_protect_timer: pac::coex::PhyGrantProtectTimer::new(Block::hooked(
-            log,
-            memories.coex,
-        )?),
+        phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect::new(
+            Block::hooked(log, memories.coex)?,
+        ),
     };
     let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {
         shared_radio_init_control: modules::wifi_mac::RadioInit::new(Block::hooked(

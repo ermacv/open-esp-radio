@@ -1,5 +1,5 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The registers of the coexistence block. No vendor header describes its words: each is known
+# from the vendor's binaries.
 
 [type]
 name = "COEX"

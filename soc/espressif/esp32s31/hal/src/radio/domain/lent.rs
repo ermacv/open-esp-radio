@@ -105,7 +105,7 @@ impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
 /// from the domain.
 pub struct PhyLoan<'a, P: RadioPlacement = ChipPlacement> {
     hardware: PhyHardware<'a, P>,
-    grant_timer: &'a mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<P::Coex>,
+    grant_timer: &'a mut oer_ip_espressif_coex_block::registers::GrantProtect<P::Coex>,
 }
 
 impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
