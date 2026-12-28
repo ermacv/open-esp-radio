@@ -312,6 +312,7 @@ impl Relays {
             return Answer::Unused;
         };
         way.counts.copied = way.counts.copied.saturating_add(1);
+        oer_portable_machine_riscv::steps::event(2 + u32::from(from == Index::FIRST), 0);
         write(slot, (to, own), frame.payload, more)
     }
 
@@ -587,10 +588,7 @@ fn reads(
         if matches!(holding, Holding::Lendable) && !way.waiting.is_full() {
             Keep::Keep
         } else {
-            let of = 14 + usize::from(way.waiting.is_full());
-            if let Some(of) = oer_protocols_ieee80211_core_datapath::engine::WHY.get(of) {
-                of.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            }
+            oer_portable_machine_riscv::steps::event(4, 7);
             way.counts.dropped = way.counts.dropped.saturating_add(1);
             Keep::Drop
         }
@@ -605,6 +603,8 @@ fn reads(
                 // There was room as it was asked for.
                 let _full = way.waiting.push_back(held);
                 let deep = u16::try_from(way.waiting.len()).unwrap_or(u16::MAX);
+                let which = u32::from(from.octets()[5] & 1);
+                oer_portable_machine_riscv::steps::event(which, way.waiting.len());
                 way.counts.deepest = way.counts.deepest.max(deep);
             }
         }

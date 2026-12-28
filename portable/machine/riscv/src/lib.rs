@@ -313,6 +313,27 @@ pub mod steps {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
     pub static STEPS_OF_RING: [[AtomicU32; 2]; 16] =
         [const { [const { AtomicU32::new(0) }; 2] }; 16];
+    /// The last events of the relay's queue: the time in us, shifted by four, and what: 0 and 1 a
+    /// frame of that way came, 2 and 3 one was written, 4 and 5 one was dropped, 8 + n as deep.
+    static LAST: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    static AT: AtomicU32 = AtomicU32::new(0);
+    static DEEP: AtomicU32 = AtomicU32::new(0);
+    /// What `LAST` held as the queue was deepest.
+    pub static KEPT: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    pub fn event(what: u32, deep: usize) {
+        let at = AT.fetch_add(1, Relaxed) as usize % 32;
+        if let Some(of) = LAST.get(at) {
+            of.store((crate::cycle32().count() / 320) << 4 | what, Relaxed);
+        }
+        if deep >= 3 && deep as u32 > DEEP.load(Relaxed) {
+            DEEP.store(deep as u32, Relaxed);
+            for (n, kept) in KEPT.iter().enumerate() {
+                if let Some(of) = LAST.get((at + 1 + n) % 32) {
+                    kept.store(of.load(Relaxed), Relaxed);
+                }
+            }
+        }
+    }
     #[inline(always)]
     pub fn begin() -> (u32, u32) {
         (crate::cycle32().count(), crate::instret32())
