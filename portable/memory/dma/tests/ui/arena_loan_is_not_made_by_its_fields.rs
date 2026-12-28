@@ -1,5 +1,6 @@
 #![no_std]
 use oer_portable_memory_dma::arena::*;
+use oer_portable_memory_placement::{UncachedRef, UncachedShared};
 use oer_portable_memory_dma::{DmaWindow, placed::DmaStatic};
 use oer_portable_memory_placement::Program;
 
@@ -23,13 +24,13 @@ oer_portable_memory_dma::arena! {
 
 pub type RxArena = Arena<Rx, 256>;
 
-pub static SET: HandleSet<Rx> = HandleSet::new();
+pub static SET: UncachedShared<HandleSet<Rx>> = UncachedShared::placed(HandleSet::new());
 
 pub struct Port;
 
 impl Home for Port {
     type Brand = Rx;
-    const SET: &'static HandleSet<Rx> = &SET;
+    const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     fn came() {}
 }
 

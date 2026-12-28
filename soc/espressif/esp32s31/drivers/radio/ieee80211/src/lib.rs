@@ -399,7 +399,6 @@ impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>
     }
 
     /// The server's ends and the port's, `spares` at rest and `long` at home.
-    #[expect(clippy::type_complexity, reason = "the two sides' ends")]
     pub fn open<const LONGEST: usize>(
         state: Uncached<'static, Self>,
         long: [&'static mut [u8; L]; PLACES],
