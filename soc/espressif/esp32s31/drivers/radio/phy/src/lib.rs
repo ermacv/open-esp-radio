@@ -156,7 +156,7 @@ pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};
 pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
 pub use target_port::{
     execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
-    register_state,
+    power_off_rf, register_state,
 };
 pub use tx::calibration::{
     PhyTxCalibrationParameters, ToneAttenuation, TxCapacitance, TxCapacitances,

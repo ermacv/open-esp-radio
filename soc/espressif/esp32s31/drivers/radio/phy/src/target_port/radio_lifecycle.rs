@@ -29,13 +29,49 @@ pub fn observe_temperature_with_hal<
     Ok(())
 }
 
-/// `phy_close_rf`, whole, after its temperature's read, in the vendor's
-/// order: the frequency to the software (with its 2 µs), the AGC off, the
+/// `phy_xpd_rf_new`, whole, in the vendor's order: the AGC off, the
 /// baseband's RF control cleared, a settle of 1 µs, the RF close control on
 /// the bus, the RF circuits' power off and the PMU's immediate ties written
-/// zero (`phy_xpd_rf_new`), the front end's and the baseband's clocks
-/// closed, the BBPLL calibration enabled, then the two bias registers on the
-/// bus.
+/// zero, the front end's and the baseband's clocks closed
+/// (`phy_close_fe_bb_clk`, its tail call).
+///
+/// SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907; `cargo vendor-run pair xpd-rf` compares it.
+///
+/// # Errors
+///
+/// [`PhyFault`]: the bus write's wait ran out, `record` keeping its byte at
+/// [`crate::record::WaitSite::CloseI2c`]. The other writes run all the same,
+/// as the vendor's have no exit.
+pub fn power_off_rf<
+    C: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
+    counter: &C,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut crate::record::PhyRecord,
+) -> Result<(), PhyFault> {
+    use crate::analog::i2c::analog_i2c;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock};
+    agc::disable(registers);
+    clock::clear_rf_baseband_control(registers);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
+    let closed = crate::analog::i2c::write_byte(
+        counter,
+        registers,
+        routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
+        0x07,
+        record,
+        crate::record::WaitSite::CloseI2c,
+    );
+    power::power_off_rf_circuits(registers);
+    power::clear_immediate_clock_power(registers);
+    crate::hardware::close_phy_front_end_clocks(registers);
+    closed
+}
+
+/// `phy_close_rf`, whole, after its temperature's read, in the vendor's
+/// order: the frequency to the software (with its 2 µs), the RF circuits off
+/// ([`power_off_rf`]), the BBPLL calibration enabled, then the two bias
+/// registers on the bus.
 ///
 /// The vendor's close runs between two critical-section callbacks that the
 /// S31 library installs empty (SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF: its
@@ -57,24 +93,6 @@ pub fn execute_rf_close_with_hal<
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::analog_i2c;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock, i2c};
-    // Every write of the close runs, as the vendor's has no exit: a bus
-    // write whose wait ran out is kept in `record` and answered after the
-    // close's last write.
-    let mut first: Result<(), PhyFault> = Ok(());
-    let mut bus = |registers: &mut _, byte, value, record: &mut _| {
-        let written = crate::analog::i2c::write_byte(
-            counter,
-            registers,
-            byte,
-            value,
-            record,
-            crate::record::WaitSite::CloseI2c,
-        );
-        if written.is_err() && first.is_ok() {
-            first = Err(PhyFault);
-        }
-    };
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
         .set_hardware_control(
         oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable::Software,
@@ -82,35 +100,34 @@ pub fn execute_rf_close_with_hal<
     // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control word's
     // bit 31 set, then `ets_delay_us(2)` as its tail call.
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
-    agc::disable(registers);
-    clock::clear_rf_baseband_control(registers);
-    crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
-    bus(
-        registers,
-        routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
-        0x07,
-        record,
-    );
-    power::power_off_rf_circuits(registers);
-    power::clear_immediate_clock_power(registers);
-    crate::hardware::close_phy_front_end_clocks(registers);
-    i2c::configure_bbpll_calibration(
+    let circuits = power_off_rf(counter, registers, record);
+    let mut bus = |registers: &mut _, byte, value| {
+        crate::analog::i2c::write_byte(
+            counter,
+            registers,
+            byte,
+            value,
+            record,
+            crate::record::WaitSite::CloseI2c,
+        )
+    };
+    oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
         registers,
         oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
     );
-    bus(
+    let first_bias = bus(
         registers,
         routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
         0x77,
-        record,
     );
-    bus(
+    let second_bias = bus(
         registers,
         routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
         0x77,
-        record,
     );
-    first
+    // Every write of the close has run, as the vendor's has no exit; the first
+    // that ran out is the answer.
+    circuits.and(first_bias).and(second_bias)
 }
 
 /// The wake's reset of the analog master: each busy host pulsed and polled
