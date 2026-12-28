@@ -57,7 +57,10 @@ const UNCACHED_FIXTURE: &str = "#![no_std]
 #[unsafe(no_mangle)]
 #[inline(never)]
 #[unsafe(link_section = \".uncached.text.fixture::walk\")]
-pub extern \"C\" fn walk(at: u32, wake: extern \"C\" fn()) -> u32 { wake(); step(at) ^ 1 }
+pub extern \"C\" fn walk(at: u32, wake: extern \"C\" fn()) -> u32 { tell(wake); step(at) ^ 1 }
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern \"C\" fn tell(wake: extern \"C\" fn()) { wake(); wake() }
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern \"C\" fn step(at: u32) -> u32 {
@@ -379,7 +382,7 @@ fn what_a_marked_function_reaches_is_linked_into_sram() {
 
     let placement = fixture.place(&code, &data, 4096).unwrap();
     let names: Vec<_> = placement.functions.iter().map(|f| &f.name).collect();
-    assert_eq!(names, ["step"]);
+    assert_eq!(names, ["step", "tell"]);
     assert_eq!(placement.objects.len(), 1, "{:?}", placement.objects);
     let second = link(input, &placement.strict(), &output);
     let placed = UncachedFixture::of(second, "esp32s31").unwrap();
@@ -391,9 +394,9 @@ fn what_a_marked_function_reaches_is_linked_into_sram() {
     assert_eq!(root.function, "walk");
     let reached: std::collections::BTreeSet<_> =
         root.code.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(reached, ["step", "walk"].into());
+    assert_eq!(reached, ["step", "tell", "walk"].into());
     assert_eq!(root.tables.len(), 1);
-    assert_eq!(root.indirect, ["walk"]);
+    assert_eq!(root.indirect, ["tell"]);
 }
 
 /// Data that the program writes are not moved behind their owner's back: the refusal names them

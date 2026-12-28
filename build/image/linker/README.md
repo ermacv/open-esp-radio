@@ -48,6 +48,22 @@ hardware-class or strict-data findings in staged images. The selector accounts f
 whole input sections and returns an error when they exceed the remaining SRAM;
 it never omits a handler to fit. Image budgets and limits are unchanged.
 
+**Code that must run without the cache though no handler reaches it** is a root of its own: a
+function whose input section is `.uncached.text.<module path>::<name>`, which its mark writes. The
+runtime's link gathers such functions in `.uncached.text`, in the SRAM. Every function that a root
+reaches by direct calls goes to the SRAM with the strict code, and so do the read-only data that this
+code names, the tables that the compiler makes of a `match` among them. No image switches it off, as it
+does a hot level. The link is refused, with the path of calls from the root, where
+
+- a function or a datum of the reach lies in no input section that can be moved;
+- the reach names data in cached memory that the program writes: their owner places them;
+- the SRAM has no room: the refusal says how many octets each root wants, and its largest function.
+
+An indirect call, the executor's waker among them, is not followed: what it enters is another's. A read
+through a pointer that the code is passed is not seen, so the data's owner gives them their place by
+type. `runtime-hot-reach.txt` has each root with its functions and tables, by octets, and names
+who makes an indirect call.
+
 The analysis-only first link places every used interrupt stack at the stack
 policy's `analysis_isr_stack_bytes` with zero guards: a placeholder to link
 and analyse with, no limit. The second link sizes each used hart's stack.
