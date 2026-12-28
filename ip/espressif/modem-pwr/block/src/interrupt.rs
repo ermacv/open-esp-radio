@@ -4,15 +4,11 @@
 //! acknowledgement. The MAC's own two banks are its unit's
 //! (`oer_ip_espressif_wifi_mac_block::events`).
 
-use oer_ip_espressif_modem_pwr_block::registers::{
+use crate::registers::{
     self as modem_pwr, InterruptEnable, InterruptEvents, dictionaries::EventEnable,
 };
-use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement, SourceNumber};
+use oer_portable_machine_mmio::{Fence, InterruptSource, Placement, SourceNumber};
 use oer_portable_values_bounded::{Set, bits::U32, members};
-
-use oer_soc_espressif_esp32s31_pac::instances;
-
-use crate::radio::ieee80211::registers::{Chip, MacPlacement};
 
 /// One sampled power-interrupt image with intentionally opaque bit semantics:
 /// the generated sample of `POWER_INTERRUPT_STATUS`.
@@ -73,7 +69,7 @@ pub type MacPowerInterruptObservation = Set<MacPowerInterruptCause>;
 /// Mask every WDEVPWR cause: the whole enable image zero, in one
 /// read-modify-write that sets every field.
 ///
-/// SOURCE: `BLOB_LIBPP_HAL_TSF_TIMER` (`mask_mac_power_interrupts`).
+/// SOURCE(esp32s31): `BLOB_LIBPP_HAL_TSF_TIMER` (`mask_mac_power_interrupts`).
 fn mask_mac_power_interrupts<P: Placement>(enable: &mut InterruptEnable<P>) {
     enable.modify_enable(|w| {
         w.set_tbtt_3(EventEnable::Disabled)
@@ -94,26 +90,23 @@ fn mask_mac_power_interrupts<P: Placement>(enable: &mut InterruptEnable<P>) {
 
 /// The WDEVPWR interrupt bank: its enable, status and clear words.
 ///
-/// The MAC's registers hold it and lend it while the MAC is open
-/// ([`RadioAccess::power_interrupts`](super::RadioAccess::power_interrupts)); no other owner of these
-/// words exists.
+/// No other owner of these words exists.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
-    enable: InterruptEnable<M::Power>,
-    events: InterruptEvents<M::Power>,
+pub struct MacPowerInterruptRegisters<P: Placement> {
+    enable: InterruptEnable<P>,
+    events: InterruptEvents<P>,
 }
 
-impl InterruptSource for MacPowerInterruptRegisters {
-    const SOURCE: SourceNumber =
-        <InterruptEvents<At<instances::ModemPwr>> as InterruptSource>::SOURCE;
+impl<P: Placement> InterruptSource for MacPowerInterruptRegisters<P>
+where
+    InterruptEvents<P>: InterruptSource,
+{
+    const SOURCE: SourceNumber = <InterruptEvents<P> as InterruptSource>::SOURCE;
 }
 
-impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
+impl<P: Placement> MacPowerInterruptRegisters<P> {
     /// Take the bank. This performs no MMIO.
-    pub(crate) const fn new(
-        enable: InterruptEnable<M::Power>,
-        events: InterruptEvents<M::Power>,
-    ) -> Self {
+    pub const fn new(enable: InterruptEnable<P>, events: InterruptEvents<P>) -> Self {
         Self { enable, events }
     }
 
@@ -124,7 +117,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// STATUS and output go low in the tested configurations.
     /// A STATUS sample taken after masking cannot acknowledge hidden pending;
     /// retain a positive sample or use [`Self::clear_standing_power_interrupts`].
-    /// SOURCE: HW8_S31_WIFI_TSF_MASK_20261026 (timer0/1);
+    /// SOURCE(esp32s31): HW8_S31_WIFI_TSF_MASK_20261026 (timer0/1);
     /// HW26_S31_LOCAL_TBTT_20261027 (TBTT0);
     /// HW26_S31_TSF_TIMERS23_20261027 (timer2/3).
     pub fn mask_all_power_interrupts(&mut self) {
@@ -137,7 +130,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// stored into the clear word. A cause that comes after the sample stays,
     /// masked, in RAW.
     ///
-    /// SOURCE: BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027 (the vendor's handler
+    /// SOURCE(esp32s31): BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027 (the vendor's handler
     /// stores its whole RAW sample into the clear word);
     /// HW8_S31_WIFI_TSF_MASK_20261026 (a kept sample clears under the mask).
     pub fn clear_standing_power_interrupts(&mut self) {
@@ -149,7 +142,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
 
     /// Enable the station TBTT event, then order the write.
     ///
-    /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_enable_sta_tbtt`
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_tsf.o]::hal_enable_sta_tbtt`
     /// enables the station TBTT event in the WDEVPWR enable word. One
     /// interrupt epoch serves every Wi-Fi role in turn, so the mask stays
     /// enabled and the station TBTT enable, which only a connected station
@@ -163,14 +156,14 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
 
     /// Sample the complete masked WDEVPWR event image.
     ///
-    /// SOURCE: complete `libpp[hal_tsf.o]::hal_pwr_interrupt_get_event`.
+    /// SOURCE(esp32s31): complete `libpp[hal_tsf.o]::hal_pwr_interrupt_get_event`.
     pub fn power_interrupt_status(&self) -> MacPowerInterruptSnapshot {
         MacPowerInterruptSnapshot(self.events.sample_mac_power_interrupt())
     }
 
     /// Acknowledge the complete sampled WDEVPWR event image.
     ///
-    /// SOURCE: complete `libpp[hal_tsf.o]::hal_pwr_interrupt_clr_event`
+    /// SOURCE(esp32s31): complete `libpp[hal_tsf.o]::hal_pwr_interrupt_clr_event`
     /// stores its argument to the clear word.
     pub fn acknowledge_power_interrupts(&mut self, snapshot: MacPowerInterruptSnapshot) {
         self.events.acknowledge_mac_power_interrupt(snapshot.0);

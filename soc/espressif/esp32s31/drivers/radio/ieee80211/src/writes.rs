@@ -21,6 +21,7 @@
 //! station's has 0 to 3 of the ordinary bank alone (`ampdu_alloc_rx_ba_index`). Ours gives the
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
+use oer_ip_espressif_modem_pwr_block::{MAC_TIME_RATE, MacTime};
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
     MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher,
@@ -41,10 +42,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
-    client::OpenMac,
-    registers::{MAC_TIME_RATE, MacPlacement, MacTime},
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{client::OpenMac, registers::MacPlacement};
 
 use crate::{staged::Asked, transmit::entries};
 

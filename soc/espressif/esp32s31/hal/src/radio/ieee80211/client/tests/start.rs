@@ -40,7 +40,8 @@ use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
 use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess};
-use crate::types::{PhyLowRate, SlowClockPeriod};
+use crate::types::PhyLowRate;
+use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 
 const SIZE: usize = 128;
 const RING: usize = 4;

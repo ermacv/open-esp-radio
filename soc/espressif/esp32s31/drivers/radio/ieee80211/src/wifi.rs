@@ -32,6 +32,7 @@ use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
 use crate::transmit::ResponseSnr;
+use oer_ip_espressif_modem_pwr_block::MacTime;
 use oer_ip_espressif_wifi_mac_block::{
     events::MacInterruptSeen,
     transmit::{TxInstallation, TxRoom},
@@ -62,7 +63,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
     init::{MacColdSources, MacColdStartConfig},
-    registers::{MacPlacement, MacTime},
+    registers::MacPlacement,
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     Block, Book, BuffersHome, Chain, Port as BookPort, Room,

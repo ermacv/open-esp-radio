@@ -43,6 +43,7 @@
 //! touches Wi-Fi registers only.
 
 use core::mem::MaybeUninit;
+use oer_ip_espressif_modem_pwr_block::{MacPowerInterruptRegisters, WifiPowerWords};
 use oer_ip_espressif_wifi_mac_block::{
     AtReset, Halted, Off, Open, Prepared, Ready, Starting, TxPowerTable, Unreset,
     receive::{RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled, WalkerStart},
@@ -52,9 +53,7 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, MacPowerInterruptRegisters, RadioAccess, WifiPowerWords, WifiRxDmaRegisters,
-};
+use crate::radio::ieee80211::registers::{Chip, MacPlacement, RadioAccess, WifiRxDmaRegisters};
 use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
 use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
 
@@ -448,7 +447,7 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
     }
 
     /// The WDEVPWR interrupt bank, lent: closed since Wi-Fi came up, but for what a run opens.
-    pub const fn power_interrupts(&mut self) -> &mut MacPowerInterruptRegisters<M> {
+    pub const fn power_interrupts(&mut self) -> &mut MacPowerInterruptRegisters<M::Power> {
         &mut self.power_interrupts
     }
 

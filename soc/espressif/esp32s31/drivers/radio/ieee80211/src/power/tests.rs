@@ -49,7 +49,8 @@ fn the_bank_opens_without_what_was_latched() {
         steps.extend(writes_of(log, || power.clear_standing_power_interrupts()));
         steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
         let from = log.accesses().len();
-        let open = Masked::take(power).publish(PowerEvents::StationTbtt);
+        let mut bank = PowerBank::of(&mut access);
+        let open = Masked::take(&mut bank).publish(PowerEvents::StationTbtt);
         assert_eq!(writes(log, from), steps);
         drop(open);
     });
@@ -61,8 +62,8 @@ fn the_bank_opens_without_what_was_latched() {
 fn an_opening_clears_what_it_sampled_after_the_mask() {
     over(0x5a5a_5a5a, |log, parts| {
         let MacParts { mut access, .. } = parts;
-        let power = access.power_interrupts();
-        let masked = Masked::take(power);
+        let mut bank = PowerBank::of(&mut access);
+        let masked = Masked::take(&mut bank);
         let from = log.accesses().len();
         let open = masked.publish(PowerEvents::StationTbtt);
         let made = log.accesses().split_off(from);

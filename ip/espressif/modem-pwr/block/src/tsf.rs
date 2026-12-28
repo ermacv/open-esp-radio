@@ -2,60 +2,19 @@
 
 use core::num::NonZeroU16;
 
-use oer_ip_espressif_modem_pwr_block::registers::{sta_tbtt_interval, sta_tsf_control::StaTsfMode};
+use crate::registers::{sta_tbtt_interval, sta_tsf_control::StaTsfMode};
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_time_values::{DomainDuration, DomainInstant};
 use oer_portable_values_bounded::bits::U32;
 
-use super::WifiPowerWords;
-
-/// The MAC's three timers as their words' owner knows them: the station's TSF, its TBTT and the
-/// access point's TSF.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Timers {
-    /// None runs: the MAC's core is not open.
-    Stopped,
-    /// Each runs or not, as the open MAC's users started it.
-    MayRun,
-}
-
-impl<P: Placement> WifiPowerWords<P> {
-    /// Its MAC's core opens: the timers may run from here.
-    pub(crate) const fn open_timers(&mut self) {
-        self.timers = Timers::MayRun;
-    }
-
-    /// Stop the three timers, whichever runs: the station's TBTT, its TSF, the access point's TSF.
-    ///
-    /// SOURCE: complete pinned `libpp.a[hal_tsf.o]`: `hal_disable_sta_tbtt`,
-    /// `hal_disable_sta_tsf`, `hal_disable_softap_tsf`.
-    pub(crate) fn stop_timers(&mut self) {
-        self.stop_station_tbtt();
-        self.stop_station_tsf();
-        self.stop_softap_tsf();
-        self.timers = Timers::Stopped;
-    }
-}
-
-/// The words of an open MAC let go take its timers down: the reset of the MAC's block does not reach
-/// them. Of a MAC that is not open, whose words may lie behind a closed clock, nothing is written.
-impl<P: Placement> Drop for WifiPowerWords<P> {
-    fn drop(&mut self) {
-        match self.timers {
-            Timers::MayRun => self.stop_timers(),
-            Timers::Stopped => {}
-        }
-    }
-}
+use crate::WifiPowerWords;
 
 /// The clock of the station's TSF: microseconds, set from its access point's Timestamp.
 ///
 /// The two TSFs are two clocks, and a reading of the one is none of the other's:
 ///
 /// ```compile_fail,E0308
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-///     AccessPointTsfInstant, StationTsfInstant,
-/// };
+/// use oer_ip_espressif_modem_pwr_block::{AccessPointTsfInstant, StationTsfInstant};
 ///
 /// fn station(at: StationTsfInstant) {}
 /// station(AccessPointTsfInstant::from_micros(0));
@@ -139,35 +98,31 @@ impl<P: Placement> WifiPowerWords<P> {
     /// owner, so no domain can change the selector within this transaction.
     /// No selected-register handle or callback escapes the method.
     ///
-    /// SOURCE: complete pinned `libpp[hal_mac.o]::hal_get_tsf_time`, with
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_mac.o]::hal_get_tsf_time`, with
     /// interface one, selects SoftAP, reads high then low, and releases the
     /// selector using a fresh control read. The reviewed field is published
     /// as SNAPSHOT_SOFTAP_TSF; the words are shared with the station snapshot.
     pub fn access_point_tsf(&mut self) -> AccessPointTsfInstant {
         let registers = &mut self.words;
         registers.modify_tsf_load_control(|w| {
-            w.set_snapshot_softap_tsf(
-                oer_ip_espressif_modem_pwr_block::registers::dictionaries::Snapshot::Selected,
-            );
+            w.set_snapshot_softap_tsf(crate::registers::dictionaries::Snapshot::Selected);
         });
         let high = registers.read_snapshot_high().value();
         let low = registers.read_snapshot_low().value();
         registers.modify_tsf_load_control(|w| {
-            w.set_snapshot_softap_tsf(
-                oer_ip_espressif_modem_pwr_block::registers::dictionaries::Snapshot::Unselected,
-            );
+            w.set_snapshot_softap_tsf(crate::registers::dictionaries::Snapshot::Unselected);
         });
         AccessPointTsfInstant::from_micros(u64::from(low) | (u64::from(high) << 32))
     }
 
     /// Return one coherent station TSF snapshot.
     ///
-    /// SOURCE: complete rev0 ROM `rom[]::hal_get_sta_tsf` at `0x2f82c15c` sets
+    /// SOURCE(esp32s31): complete rev0 ROM `rom[]::hal_get_sta_tsf` at `0x2f82c15c` sets
     /// CONTROL bit zero, reads the low word at `0x2010_d820`, reads the high
     /// word at `0x2010_d824`, then clears CONTROL bit zero. Both output
     /// pointers are present in this production specialization.
     pub fn station_tsf(&mut self) -> StationTsfInstant {
-        use oer_ip_espressif_modem_pwr_block::registers::dictionaries::Snapshot;
+        use crate::registers::dictionaries::Snapshot;
         let registers = &mut self.words;
         registers.modify_tsf_load_control(|w| {
             w.set_snapshot_station_tsf(Snapshot::Selected);
@@ -182,7 +137,7 @@ impl<P: Placement> WifiPowerWords<P> {
 
     /// Publish a station TSF value.
     ///
-    /// SOURCE: complete `libpp.a[hal_tsf.o]`: `hal_set_sta_tsf`
+    /// SOURCE(esp32s31): complete `libpp.a[hal_tsf.o]`: `hal_set_sta_tsf`
     /// writes the low word, writes the high word and then asserts bit four at
     /// `0x2010_d814` through a fresh-read RMW.
     pub fn set_station_tsf(&mut self, at: StationTsfInstant) {
@@ -202,7 +157,7 @@ impl<P: Placement> WifiPowerWords<P> {
 
     /// Enable the station TSF scheduler.
     ///
-    /// SOURCE: complete `libpp.a[hal_tsf.o]`: `hal_enable_sta_tsf`
+    /// SOURCE(esp32s31): complete `libpp.a[hal_tsf.o]`: `hal_enable_sta_tsf`
     /// performs two fresh-read RMWs at `0x2010_d858`: first it sets bits 27
     /// and 31, then it replaces bits 22:19 with one.
     pub fn enable_station_tsf(&mut self) {
@@ -218,7 +173,7 @@ impl<P: Placement> WifiPowerWords<P> {
 
     /// Stop the station TSF scheduler.
     ///
-    /// SOURCE: complete `libpp.a[hal_tsf.o]::hal_disable_sta_tsf`, the two
+    /// SOURCE(esp32s31): complete `libpp.a[hal_tsf.o]::hal_disable_sta_tsf`, the two
     /// fresh-read RMWs of [`Self::enable_station_tsf`] undone in its order:
     /// bits 31 and 27 at `0x2010_d858` cleared, then bits 22:19.
     pub fn stop_station_tsf(&mut self) {
@@ -234,7 +189,7 @@ impl<P: Placement> WifiPowerWords<P> {
 
     /// Program the station TBTT schedule and enable its interrupt.
     ///
-    /// SOURCE: complete pinned `libpp[pm.o]::pm_update_next_tbtt` disables
+    /// SOURCE(esp32s31): complete pinned `libpp[pm.o]::pm_update_next_tbtt` disables
     /// and re-enables the station TBTT, programs the schedule with
     /// `hal_set_sta_tbtt`, then clears the SoC wakeup request and sets bit
     /// zero at `0x2010_d810`. Complete `hal_tsf.o::hal_disable_sta_tbtt`
@@ -247,13 +202,11 @@ impl<P: Placement> WifiPowerWords<P> {
     pub fn start_station_tbtt(&mut self, schedule: StaTbttSchedule) {
         self.stop_station_tbtt();
         self.words.modify_sta_tsf_control(|w| {
-            w.set_sta_tbtt_enable(
-                oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running,
-            );
+            w.set_sta_tbtt_enable(crate::registers::dictionaries::Run::Running);
         });
 
         self.set_station_tbtt_interval(schedule.interval);
-        // SOURCE: the masked `publish_station_tbtt_target` transaction keeps
+        // SOURCE(esp32s31): the masked `publish_station_tbtt_target` transaction keeps
         // bits 31:26 and replaces TSF bits 35:10 (BLOB_LIBPP_HAL_TSF).
         self.words.modify_target(|w| {
             w.set_tsf_bits_35_10_window(schedule.first.as_micros());
@@ -275,21 +228,19 @@ impl<P: Placement> WifiPowerWords<P> {
 
     /// Stop the station TBTT.
     ///
-    /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_disable_sta_tbtt`
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_tsf.o]::hal_disable_sta_tbtt`
     /// clears bit 26 at `0x2010_d858`.
     pub fn stop_station_tbtt(&mut self) {
         let control = &mut self.words;
         control.modify_sta_tsf_control(|w| {
-            w.set_sta_tbtt_enable(
-                oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Stopped,
-            );
+            w.set_sta_tbtt_enable(crate::registers::dictionaries::Run::Stopped);
         });
         control.order(Fence::All);
     }
 
     /// Replace the station TBTT lead and the light-sleep wake lead beside it.
     ///
-    /// SOURCE: complete pinned `libpp[pm.o]::pm_update_params` calls
+    /// SOURCE(esp32s31): complete pinned `libpp[pm.o]::pm_update_params` calls
     /// `hal_set_sta_tbtt_ahead_time`, which replaces bits 15:0 at
     /// `0x2010_d858`, then `hal_set_sta_light_sleep_wake_ahead_time`, which
     /// replaces bits 31:16 at `0x2010_d840`.
@@ -306,7 +257,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// Replace the station TBTT interval, as the vendor does when the
     /// coexistence period changes.
     ///
-    /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_set_sta_tbtt_interval`
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_tsf.o]::hal_set_sta_tbtt_interval`
     /// replaces bits 25:0 at `0x2010_d85c` with the interval in microseconds
     /// shifted right by ten: the interval in time units.
     pub fn set_station_tbtt_interval(&mut self, interval: StaTbttInterval) {

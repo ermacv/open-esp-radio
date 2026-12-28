@@ -1,26 +1,21 @@
 //! The coexistence runtime leaves, against the generated accessors with literal
 //! values, over words of zeros and of ones.
 
-use oer_ip_espressif_wifi_mac_block::Pti;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
-use super::RxBeaconSpan;
-
-use crate::radio::ieee80211::registers::RadioAccess;
-use crate::radio::ieee80211::registers::journal::with_mac;
-use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+use super::{RxBeaconPriority, RxBeaconSpan};
+use crate::tests::{Owners, REGION, owners};
 
 type Log = JournalLog<AsWritten, Unmarked>;
-type Registers<'l> = RadioAccess<JournalPlacement<'l, AsWritten, Unmarked>>;
 
 /// `operation` makes the accesses `expected` makes, in its order.
-fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers<'_>)) {
+fn same(operation: impl Fn(&mut Owners<'_>), expected: impl Fn(&mut Owners<'_>)) {
     for fill in [0, u32::MAX] {
-        let over = |log: &mut Log, run: &dyn Fn(&mut Registers<'_>)| {
-            let memories = RadioMemories::new(log, fill);
-            with_mac(&*log, memories, run).expect("each memory holds its block's window");
+        let over = |log: &mut Log, run: &dyn Fn(&mut Owners<'_>)| {
+            let memory = log.block(REGION, fill);
+            run(&mut owners(log, memory));
         };
         let parted = compare_runs(
             || AsWritten,
@@ -33,12 +28,12 @@ fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers
 
 #[test]
 fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
-    let (first, second) = (Pti::new(5), Pti::new(9));
+    let (first, second) = (RxBeaconPriority::new(5), RxBeaconPriority::new(9));
     same(
         |registers| {
             registers
                 .power
-                .set_rx_beacon_pti(first.expect("a PTI"), second.expect("a PTI"));
+                .set_rx_beacon_pti(first.expect("a priority"), second.expect("a priority"));
         },
         |registers| {
             let runtime = &mut registers.power.words;

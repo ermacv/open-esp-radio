@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use oer_ip_espressif_modem_pwr_block::registers::{
+use crate::registers::{
     snapshot_high, snapshot_low, soc_wakeup_clear, sta_light_sleep_wake_ahead, sta_tbtt_interval,
     sta_tsf_control::{self, StaTsfMode},
     target, tsf_load_control, value_high, value_low, wakeup_signal_clear,
@@ -14,7 +14,7 @@ use super::{
     AccessPointTsfInstant, StaTbttInterval, StaTbttLead, StaTbttLeads, StaTbttSchedule,
     StationTsfInstant,
 };
-use crate::radio::ieee80211::registers::over::Registers;
+use crate::tests::Registers;
 
 fn interval(time_units: u16) -> StaTbttInterval {
     StaTbttInterval::of_time_units(time_units.try_into().unwrap())
@@ -47,20 +47,20 @@ fn a_station_tsf_is_loaded_low_word_high_word_then_strobe() {
     assert_eq!(
         words.changed(),
         BTreeSet::from([
-            ("modem_pwr", tsf_load_control::OFFSET),
-            ("modem_pwr", value_low::OFFSET),
-            ("modem_pwr", value_high::OFFSET),
+            tsf_load_control::OFFSET,
+            value_low::OFFSET,
+            value_high::OFFSET,
         ])
     );
-    assert_eq!(changes.get(1).map(|change| change.2), Some(0x5566_7788));
-    assert_eq!(changes.get(2).map(|change| change.2), Some(0x1122_3344));
+    assert_eq!(changes.get(1).map(|change| change.1), Some(0x5566_7788));
+    assert_eq!(changes.get(2).map(|change| change.1), Some(0x1122_3344));
     let registers = words.owners();
     let control = registers.power.words.read_tsf_load_control();
     assert!(control.load_station_tsf());
     assert!(!control.load_softap_tsf());
     assert_eq!(
         control.snapshot_station_tsf(),
-        oer_ip_espressif_modem_pwr_block::registers::dictionaries::Snapshot::Unselected
+        crate::registers::dictionaries::Snapshot::Unselected
     );
 }
 
@@ -91,17 +91,14 @@ fn snapshots_select_read_and_release_without_leaving_a_change() {
 fn the_station_tsf_scheduler_is_enabled_in_two_edges() {
     let words = Registers::filled(0);
     words.owners().power.enable_station_tsf();
-    assert_eq!(
-        words.changed(),
-        BTreeSet::from([("modem_pwr", sta_tsf_control::OFFSET)])
-    );
+    assert_eq!(words.changed(), BTreeSet::from([sta_tsf_control::OFFSET]));
     let registers = words.owners();
     let control = registers.power.words.read_sta_tsf_control();
     assert!(control.sta_tsf_enable_low() && control.sta_tsf_enable_high());
     assert_eq!(control.sta_tsf_mode_variant(), Some(StaTsfMode::Enabled));
     assert_eq!(
         control.sta_tbtt_enable(),
-        oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Stopped
+        crate::registers::dictionaries::Run::Stopped
     );
 }
 
@@ -111,10 +108,7 @@ fn the_station_tsf_scheduler_is_enabled_in_two_edges() {
 fn the_station_tsf_schedulers_stop_takes_back_its_enables_and_its_mode() {
     let words = Registers::filled(u32::MAX);
     words.owners().power.stop_station_tsf();
-    assert_eq!(
-        words.changed(),
-        BTreeSet::from([("modem_pwr", sta_tsf_control::OFFSET)])
-    );
+    assert_eq!(words.changed(), BTreeSet::from([sta_tsf_control::OFFSET]));
     {
         let registers = words.owners();
         let control = registers.power.words.read_sta_tsf_control();
@@ -122,7 +116,7 @@ fn the_station_tsf_schedulers_stop_takes_back_its_enables_and_its_mode() {
         assert_eq!(control.sta_tsf_mode_variant(), Some(StaTsfMode::Disabled));
         assert_eq!(
             control.sta_tbtt_enable(),
-            oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running
+            crate::registers::dictionaries::Run::Running
         );
     }
     // An enabled scheduler stopped is the word it was enabled in.
@@ -143,13 +137,13 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
     assert_eq!(
         words.changed(),
         BTreeSet::from([
-            ("modem_pwr", soc_wakeup_clear::OFFSET),
-            ("modem_pwr", sta_light_sleep_wake_ahead::OFFSET),
-            ("modem_pwr", sta_tsf_control::OFFSET),
-            ("modem_pwr", sta_tbtt_interval::OFFSET),
-            ("modem_pwr", target::OFFSET),
-            ("modem_pwr", tsf_load_control::OFFSET),
-            ("modem_pwr", wakeup_signal_clear::OFFSET),
+            soc_wakeup_clear::OFFSET,
+            sta_light_sleep_wake_ahead::OFFSET,
+            sta_tsf_control::OFFSET,
+            sta_tbtt_interval::OFFSET,
+            target::OFFSET,
+            tsf_load_control::OFFSET,
+            wakeup_signal_clear::OFFSET,
         ])
     );
     let registers = words.owners();
@@ -157,7 +151,7 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
     let control = rtc.read_sta_tsf_control();
     assert_eq!(
         control.sta_tbtt_enable(),
-        oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running
+        crate::registers::dictionaries::Run::Running
     );
     assert_eq!(control.sta_tbtt_ahead_time(), 0x1234);
     assert_eq!(rtc.read_sta_light_sleep_wake_ahead().time(), 0x0567);
@@ -184,15 +178,12 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
 fn stopping_the_tbtt_clears_only_its_enable() {
     let words = Registers::filled(u32::MAX);
     words.owners().power.stop_station_tbtt();
-    assert_eq!(
-        words.changed(),
-        BTreeSet::from([("modem_pwr", sta_tsf_control::OFFSET)])
-    );
+    assert_eq!(words.changed(), BTreeSet::from([sta_tsf_control::OFFSET]));
     let registers = words.owners();
     let control = registers.power.words.read_sta_tsf_control();
     assert_eq!(
         control.sta_tbtt_enable(),
-        oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Stopped
+        crate::registers::dictionaries::Run::Stopped
     );
     assert!(control.sta_tsf_enable_low() && control.sta_tsf_enable_high());
 }
@@ -213,7 +204,7 @@ fn the_tbtt_leads_and_interval_replace_their_fields() {
     assert_eq!(control.sta_tbtt_ahead_time(), 0x0102);
     assert_eq!(
         control.sta_tbtt_enable(),
-        oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running
+        crate::registers::dictionaries::Run::Running
     );
     let wake = rtc.read_sta_light_sleep_wake_ahead();
     assert_eq!(wake.time(), 0x0304);

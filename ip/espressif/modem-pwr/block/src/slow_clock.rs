@@ -3,13 +3,13 @@
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
 
-use super::WifiPowerWords;
+use crate::WifiPowerWords;
 use oer_portable_machine_mmio::Placement;
 
 /// The slow clock's period as the MAC's word holds it: microseconds with twelve fractional bits,
 /// in eighteen bits.
 ///
-/// SOURCE: ESP-IDF 4d59230d `components/esp_coex/esp32s31/esp_coex_adapter.c:121-127` (the
+/// SOURCE(esp32s31): ESP-IDF 4d59230d `components/esp_coex/esp32s31/esp_coex_adapter.c:121-127` (the
 /// calibration of nineteen fractional bits, less seven),
 /// `components/soc/esp32s31/include/soc/soc_caps.h:648` (`SOC_WIFI_LIGHT_SLEEP_CLK_WIDTH`, twelve).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,8 +38,8 @@ impl<P: Placement> WifiPowerWords<P> {
     /// two edges of `hal_init`'s direct tail. While the MAC's clock runs it moves no TSF
     /// (`HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226`).
     ///
-    /// SOURCE: complete pinned `libpp.a[hal_tsf.o]::hal_timer_update_by_rtc`.
-    pub(crate) fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_tsf.o]::hal_timer_update_by_rtc`.
+    pub fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
         let rtc = &mut self.words;
         rtc.modify_rtc_timer_update_control(|w| {
             w.set_lp_clock_sync_enable();
@@ -53,7 +53,7 @@ impl<P: Placement> WifiPowerWords<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::radio::ieee80211::registers::over::Registers;
+    use crate::tests::Registers;
 
     fn steps(hertz: u32) -> Option<u32> {
         let period = SlowClockPeriod::of(Hertz::new(hertz).expect("a rate"))?;
@@ -63,7 +63,7 @@ mod tests {
     /// The vendor's word of a clock that `counted` crystal cycles of 40 MHz measured over 1 024 of
     /// its own.
     ///
-    /// SOURCE: ESP-IDF 4d59230d `components/esp_hw_support/port/esp32s31/rtc_time.c:176-190`
+    /// SOURCE(esp32s31): ESP-IDF 4d59230d `components/esp_hw_support/port/esp32s31/rtc_time.c:176-190`
     /// (`rtc_clk_cal`), then the adapter's shift.
     fn vendor_s(counted: u64) -> u32 {
         let divider = 40 * 1024;

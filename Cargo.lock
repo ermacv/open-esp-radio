@@ -2663,7 +2663,11 @@ version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
 ]
 
 [[package]]
@@ -4029,6 +4033,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
