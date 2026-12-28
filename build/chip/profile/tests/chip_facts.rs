@@ -83,15 +83,6 @@ fn memory_mismatches(profile: &Facts, stage: &SecondStage, layout: &Layout) -> V
         .expect("a staged chip has [placement]");
     // A task stack is sized at link time, in the region the facts name.
     let memory = profile.memory.as_ref().expect("a staged chip has [memory]");
-    let stacks = memory
-        .region(memory.stacks.region())
-        .expect("the task stacks' region is mapped");
-    if stacks != region(layout.stacks) {
-        found.push(format!(
-            "task stacks: facts {stacks:x?}, LAYOUT {:x?}",
-            layout.stacks
-        ));
-    }
     for (index, rule) in placement
         .range
         .iter()
@@ -177,9 +168,8 @@ fn a_changed_memory_fact_on_either_side_is_reported() {
         let mut other = layout;
         other.sram = LayoutRegion::new(layout.sram.origin(), layout.sram.length() + 16)
             .expect("region fits");
-        other.stacks = other.sram;
         assert!(
-            memory_mismatches(&base, &base_stage, &other).len() >= 2,
+            !memory_mismatches(&base, &base_stage, &other).is_empty(),
             "{id}"
         );
     }

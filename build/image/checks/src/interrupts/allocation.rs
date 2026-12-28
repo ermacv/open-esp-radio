@@ -77,8 +77,11 @@ impl InterruptStacks {
         self.harts
             .iter()
             .map(|hart| {
-                let guard = match self.guard_bytes(hart.core) {
-                    Ok(guard) => guard,
+                let known = self
+                    .guard_bytes(hart.core)
+                    .and_then(|guard| Ok((guard, self.contract.isr_margin(hart.core)?)));
+                let (guard, margin_percent) = match known {
+                    Ok(known) => known,
                     Err(error) => {
                         return Allocation::Unknown {
                             core: hart.core,
@@ -108,10 +111,10 @@ impl InterruptStacks {
                     },
                     margin: self
                         .contract
-                        .isr_stack_with_margin(bytes)
+                        .isr_stack_with_margin(hart.core, bytes)
                         .ok()
                         .map(|total| total.saturating_sub(u64::from(bytes.get()))),
-                    margin_percent: self.contract.isr_margin_percent,
+                    margin_percent,
                     guard: guard.get(),
                     allocated: match self.allocated_bytes(hart.core) {
                         Ok(bytes) => Measured::Bytes(u64::from(bytes.get())),

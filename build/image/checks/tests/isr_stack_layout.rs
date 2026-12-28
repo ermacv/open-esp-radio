@@ -263,14 +263,21 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
             &root.join(base.stack_policy()),
         )
         .unwrap()
-        .for_image(&harts)
+        .for_image(
+            &harts
+                .iter()
+                .map(|&hart| oer_build_chip_profile::image_harts::ImageHart::plain(hart))
+                .collect::<Vec<_>>(),
+        )
         .unwrap();
-        let margin = policy.stack_margin_percent().unwrap();
         let profile = policy.runtime_profile(&base).unwrap();
         let contract = profile.facts.interrupts.clone().unwrap();
         let mut sizes = vec![0; contract.harts.len()];
         for &hart in &contract.harts {
             let bound = if hart == 0 { 16192 } else { 1008 };
+            let margin = policy
+                .margin_percent(hart, oer_build_chip_facts::stacks::Stack::Isr)
+                .unwrap();
             let usable = oer_build_chip_facts::isr_stack_with_margin(bound, margin).unwrap();
             sizes[hart as usize] = contract.isr_stack_allocation(hart, usable).unwrap().bytes;
         }

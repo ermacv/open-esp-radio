@@ -127,9 +127,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         &root.join(&analysis.stack_policy),
     )?
     .for_image(&analysis.harts)?
-    .with_image_stack_margin(analysis.stack_margin_percent)
-    .with_image_guards(analysis.isr_stack_guard, analysis.stack_guard)
-    .with_image_paint(crate::stacks::of_metadata(&metadata, package, &profile)?.paint);
+    .with_image_paint(crate::harts::paint(&metadata, package)?);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -270,17 +268,11 @@ fn analysis(
     profile: &oer_build_chip_profile::Profile,
     metadata: &serde_json::Value,
 ) -> Result<oer_build_image_checks::linker::strict::Spec> {
-    let stacks = crate::stacks::of_metadata(metadata, package, profile)?;
     Ok(oer_build_image_checks::linker::strict::Spec {
         root: root.to_owned(),
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
         harts: crate::harts::of_metadata(metadata, package, profile)?,
-        isr_stacks: stacks.isr_declared,
-        stacks: stacks.task_declared,
-        stack_margin_percent: stacks.margin_percent,
-        isr_stack_guard: stacks.isr_guard,
-        stack_guard: stacks.task_guard,
         hot: crate::hot::of_metadata(metadata, package)?,
         installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
         stack_reviews: crate::stack_reviews::of_metadata(metadata, package)?,
@@ -366,7 +358,7 @@ mod tests {
         )
         .unwrap();
         let metadata = serde_json::json!({"packages": [
-            {"name": "two-harts", "metadata": {"open-radio": {"harts": ["boot", 1]}}},
+            {"name": "two-harts", "metadata": {"open-radio": {"harts": {"boot": {}, "1": {}}}}},
             {"name": "boot-hart", "metadata": null},
         ]});
         let policy = |package: &str| {

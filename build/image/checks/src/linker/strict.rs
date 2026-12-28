@@ -36,30 +36,10 @@ pub struct Spec {
     pub root: PathBuf,
     pub chip: String,
     pub stack_policy: PathBuf,
-    /// The harts the image declares: they resolve the stack policy's launch
-    /// templates (`StackPolicy::for_image`).
+    /// The harts the image runs, with what it says of the stacks of each: they
+    /// resolve the stack policy (`StackPolicy::for_image`).
     #[serde(default)]
-    pub harts: Vec<u32>,
-    /// The interrupt-stack sizes the image declares for harts whose bound
-    /// is not proven (`[package.metadata.open-radio] isr-stack`).
-    #[serde(default)]
-    pub isr_stacks: Vec<super::isr_stacks::DeclaredIsrStack>,
-    /// The stack sizes the image declares for harts whose bound is
-    /// not proven (`[package.metadata.open-radio] stack`).
-    #[serde(default)]
-    pub stacks: Vec<super::stack::DeclaredMainStack>,
-    /// The margin above a proven stack bound the image chose
-    /// (`stack-margin-percent`); absent, the stack policy's.
-    #[serde(default)]
-    pub stack_margin_percent: Option<u32>,
-    /// Whether the image places its interrupt stacks' guards
-    /// (`isr-stack-guard`).
-    #[serde(default)]
-    pub isr_stack_guard: oer_build_chip_profile::policy::StackGuard,
-    /// Whether the image places its task stacks' guards
-    /// (`stack-guard`).
-    #[serde(default)]
-    pub stack_guard: oer_build_chip_profile::policy::StackGuard,
+    pub harts: Vec<oer_build_chip_profile::image_harts::ImageHart>,
     /// The highest hot level the image takes (`hot`); absent, none.
     #[serde(default)]
     pub hot: Option<super::hot::Level>,
@@ -98,9 +78,7 @@ impl Spec {
             &self.stack_policy,
             inputs,
         )?
-        .for_image(&self.harts)?
-        .with_image_stack_margin(self.stack_margin_percent)
-        .with_image_guards(self.isr_stack_guard, self.stack_guard);
+        .for_image(&self.harts)?;
         let profile = policy.runtime_profile(&profile)?;
         // Compiler facts are an input of the link: the list the wrapper
         // wrote beside this link's output names every crate's facts.
@@ -508,7 +486,11 @@ pub(super) fn analyze(
     inputs: &mut Inputs,
 ) -> Result<Placement> {
     let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
-        if !spec.stacks.is_empty() {
+        if spec.harts.iter().any(|hart| {
+            [hart.stack, hart.isr_stack]
+                .iter()
+                .any(|stack| stack.size.declared().is_some())
+        }) {
             return Err("the image declares stack sizes, but its chip has no memory map and interrupt contract".into());
         }
         return Ok(Placement::default());
@@ -545,7 +527,7 @@ pub(super) fn analyze(
         fs,
         directory,
         &stacks,
-        &spec.isr_stacks,
+        &policy.declared(oer_build_chip_facts::stacks::Stack::Isr),
         &audit.coverage.unreviewed_at,
     )?;
     let free = free_after_stacks(&stacks, placement.free_sram(), &isr_stacks)?;
@@ -563,8 +545,7 @@ pub(super) fn analyze(
         .into());
     }
     placement.isr_stacks = isr_stacks;
-    placement.stacks =
-        super::stack::report_and_select(fs, directory, &audit, &policy, &spec.stacks)?;
+    placement.stacks = super::stack::report_and_select(fs, directory, &audit, &policy)?;
     Ok(placement)
 }
 

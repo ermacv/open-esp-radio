@@ -175,8 +175,8 @@ bootstrap-stack bound and placement. The panic thresholds produce
 warnings under every enforcement policy. Missing or
 malformed panic-budget metadata is a configuration error.
 Unused-hart containment applies even when optional checks
-are reported or absent. `[package.metadata.open-radio] harts` (hart IDs or
-`"boot"`, the boot hart required; absent, the boot hart alone) names the harts
+are reported or absent. `[package.metadata.open-radio.harts]`
+([below](#the-harts-and-their-stacks)) names the harts
 an image runs: each declared secondary uses its stack policy's launch template
 (`StackPolicy::for_image`), and every undeclared template stays unused. The
 image linker's analysis specification carries the same set.
@@ -188,14 +188,11 @@ ESP-IDF catalog it builds where the build is not current, and bundles beside it.
 For app `build`, a `partial + ?` interrupt stack or an exceeded budget fails
 the build and CI. A task stack follows the interrupt stacks' rule of size: a
 proven bound sizes it with the margin, at link time by the image linker (see the [image linker](../linker/README.md)); a task stack whose
-bound is not proven takes the size the image declares, `stack = { boot
-= <bytes>, 1 = <bytes> }`, its unresolved sites listed in
+bound is not proven takes the size the image declares for it (`bytes`), its unresolved sites listed in
 `runtime-stack.txt`; neither, or a declaration beside a proof, fails the
 link. `runtime-stack.txt` names the source of each size. The stack check after
 the link refuses a declared stack smaller than the part of its need the analysis
-knows; the part it does not know is reported. The task stacks' guard is the image's
-choice, `stack-guard = "placed"` (the default) or `"declined"`. Any other
-value of these keys is an error. Every image asks the interrupt checks for
+knows; the part it does not know is reported. Every image asks the interrupt checks for
 `Required::Product`, which refuses strict code and an executor's tasks outside their
 places and a breach of the hardware class.
 
@@ -299,6 +296,29 @@ not built``) until the next build of that output writes it again.
 A catalog ESP-IDF build's bundle is made around its application and the
 bootloader and partition table of its own build, so a foreign application is
 flashed the same way.
+
+## The harts and their stacks
+
+An image declares each hart it runs in one table, by `boot` or the hart's number, and in the
+hart's value what it chooses for the hart's two stacks:
+
+```toml
+[package.metadata.open-radio.harts]
+boot = { stack = { region = "sram", margin-percent = 0 }, isr-stack = { guard = "declined" } }
+1 = { stack = { bytes = 8192 } }
+```
+
+| Key | In | What it says | Absent |
+| --- | --- | --- | --- |
+| `region` | `stack` | The region of the hart's task stack, `"sram"` or `"psram"` | The chip's (`[memory] stacks`) |
+| `margin-percent` | both | The margin above the stack's proven bound, zero included | The stack policy's |
+| `bytes` | both | The size above the guard of a stack whose bound is not proven, a multiple of 16; it stands in place of a margin | The bound sizes the stack |
+| `guard` | both | `"placed"` or `"declined"` | `"placed"` |
+
+A figure of one hart is read for no other. The table names the boot hart always; without the table
+the image runs the boot hart alone. An empty value takes the policy's and the chip's words. An
+interrupt stack has no `region`: it lies in the SRAM, below the hart's task stack, which the trap's
+entry tells it apart by. An unknown key or value fails the build.
 
 ## Boot chain
 
@@ -426,12 +446,11 @@ linker exports the physical guard as `__runtime_isr_stack_hart{hart}_guard_bytes
 the runtime arms its trigger from that absolute symbol.
 The IRQ stacks occupy a separate NOLOAD section at the start of internal
 SRAM, before ISR code. A guard is NAPOT-aligned at its stack bottom, and
-hart 0's stack is rounded to hart 1's guard. The guard is the image's choice:
-`isr-stack-guard = "declined"` under `[package.metadata.open-radio]`
-(`"placed"`, the default, otherwise) places no guard bytes, rounds no stack
-and compiles no arming code (the runtime's build script reads
-`OPEN_RADIO_ISR_STACK_GUARD`, which the pipeline sets from the key). Such an
-image loses the watch: an overflow of hart 0's stack runs below the SRAM's
+hart 0's stack is rounded to hart 1's guard. The guard is the image's choice, a hart's at a time:
+declined, it takes no bytes, rounds no stack
+and has no arming code (the runtime's build script reads
+`OPEN_RADIO_ISR_STACK_GUARDS`, one bit a hart, which the pipeline sets). Such a
+hart loses the watch: an overflow of hart 0's stack runs below the SRAM's
 start and one of hart 1's into the top of hart 0's stack, unreported; the
 guard table's line for each hart says so. There is no shared
 guard-size constant and no maximum. An image that names `oer-hil-agent` among its
@@ -439,11 +458,8 @@ dependencies has its stacks painted by its start (`OPEN_RADIO_STACK_PAINT`), for
 read how deep they went; no other pays for it. A stack with a proven bound takes
 `align16(ceil(bound * (100 + margin) / 100)) + guard`; the margin is the
 stack policy's `stack_margin_percent` (10) unless the image sets
-`stack-margin-percent` under `[package.metadata.open-radio]` (a whole
-number of per cent, zero included, one figure for both kinds of stack). A hart whose bound is not proven, in any
-build, a probe's included, takes the size its image declares,
-`isr-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
-harts named as `harts` names them), plus its guard; neither a proof nor a
+the stack's own. A hart whose bound is not proven, in any
+build, a probe's included, takes the size its image declares for it, plus its guard; neither a proof nor a
 declaration, or a declaration where the bound is proven, fails the build.
 
 An image that installs a trap entry of its own in place of the chip's, for

@@ -330,7 +330,7 @@ impl Image {
     /// The image has an interrupt contract and `policy` names no margin.
     pub fn hold_isr_stacks_to(&mut self, policy: &StackPolicy) -> Result<()> {
         if let Some(contract) = &mut self.contract {
-            contract.isr_margin_percent = policy.stack_margin_percent()?;
+            contract.isr_margins = policy.isr_margins()?;
         }
         Ok(())
     }
@@ -386,7 +386,7 @@ impl Image {
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
-                Contract::of(profile, policy.stack_margin_percent()?, link.stage)?
+                Contract::of(profile, policy.isr_margins()?, link.stage)?
             }
             _ => None,
         };

@@ -77,7 +77,6 @@ pub enum LinkRegion {
     Retained,
     Psram,
     FlashXip,
-    Stacks,
     /// The words the mask ROM keeps for the bootstrap (`[rom] stood`): a chip whose ROM
     /// keeps none has neither the region nor the outputs in it.
     RomStood,
@@ -140,7 +139,8 @@ pub enum Body {
     PayloadEnd,
     /// Each hart's interrupt stack.
     InterruptStacks,
-    /// Each hart's task stack.
+    /// The task stack of each hart whose region is the output's: an image where no hart's is
+    /// has no such output.
     TaskStacks,
     /// Up to the region's end.
     RegionEnd,

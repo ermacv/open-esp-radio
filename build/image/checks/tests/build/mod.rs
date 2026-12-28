@@ -120,8 +120,8 @@ pub fn runtime_link(
     let mut held_parts = Vec::new();
     for (name, text) in [
         ("module.x", scripts.module),
-        (parts::IMAGE, parts::image(facts, &rows, hot).unwrap()),
-        (parts::LINK, parts::link(facts, &rows, data).unwrap()),
+        (parts::IMAGE, parts::image(&rows, hot).unwrap()),
+        (parts::LINK, parts::link(&rows, data).unwrap()),
     ] {
         let include = format!("INCLUDE \"{name}\"\n");
         assert_eq!(entry.matches(&include).count(), 1, "{name}");

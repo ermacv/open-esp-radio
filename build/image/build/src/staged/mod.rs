@@ -17,7 +17,10 @@ use oer_build_chip_boot_chain::{
     partitions::{self, PartitionTable},
     second_stage::SecondStage,
 };
-use oer_build_chip_profile::policy::StackPolicy;
+use oer_build_chip_profile::{
+    image_harts::ImageHart,
+    policy::{StackPaint, StackPolicy},
+};
 use oer_build_image_bundle::{Content, ImageBundle, Staged, files};
 use oer_os_files::FileSystem;
 
@@ -39,8 +42,7 @@ pub(crate) struct CompileInput<'a> {
     policy: &'a StackPolicy,
     /// The chip's frame coverage reviews, rendered from its facts.
     reviews: &'a oer_build_image_checks::stack::CoveragePolicy,
-    harts: &'a [u32],
-    stacks: &'a crate::stacks::StackChoices,
+    harts: &'a [ImageHart],
     /// The trap entries the image installs in place of the chip's.
     installed: &'a [oer_build_image_checks::roots::InstalledTrap],
     /// The probe's functions that wait on a word behind the data cache on purpose.
@@ -97,8 +99,10 @@ pub(crate) fn link_steps(
 /// What the image's manifest declares for its build.
 pub(crate) struct Declared<'a> {
     pub(crate) instrumentation: &'a Instrumentation,
-    pub(crate) harts: &'a [u32],
-    pub(crate) stacks: &'a crate::stacks::StackChoices,
+    /// The harts it runs, with what it says of the stacks of each.
+    pub(crate) harts: &'a [ImageHart],
+    /// Whether its start paints them.
+    pub(crate) paint: StackPaint,
     /// The trap entries the image installs in place of the chip's.
     pub(crate) installed: &'a [oer_build_image_checks::roots::InstalledTrap],
     /// The probe's functions that wait on a word behind the data cache on purpose.
@@ -131,7 +135,7 @@ pub(crate) fn build<H: Hold>(
     let Declared {
         instrumentation,
         harts,
-        stacks,
+        paint,
         installed,
         cached_polls,
         reviews: own_reviews,
@@ -170,14 +174,11 @@ pub(crate) fn build<H: Hold>(
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
     let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
-    // The image's declared harts resolve the policy's launch templates.
-    // The image's own stack margin, where it sets one, and its choices of
-    // the guards.
+    // The image's declared harts resolve the policy's launch templates, each
+    // with what the image says of its stacks.
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
-        .with_image_stack_margin(stacks.margin_percent)
-        .with_image_guards(stacks.isr_guard, stacks.task_guard)
-        .with_image_paint(stacks.paint);
+        .with_image_paint(paint);
     let reviews =
         oer_build_image_checks::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
     let Compiled {
@@ -195,7 +196,6 @@ pub(crate) fn build<H: Hold>(
             policy: &policy,
             reviews: &reviews,
             harts,
-            stacks,
             installed,
             cached_polls,
             own_reviews,

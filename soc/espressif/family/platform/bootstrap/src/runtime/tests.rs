@@ -167,7 +167,6 @@ const LAYOUT: Layout = Layout {
     retained_reserved_tail: 0,
     boot_stage_word: 0x200c,
     analysis_stack_bytes: 16,
-    stacks: Region::new(0x5000_0000, 1024).expect("fixture region"),
     analysis_isr_stack_bytes: 16,
     harts: 1,
     boot_hart: 0,

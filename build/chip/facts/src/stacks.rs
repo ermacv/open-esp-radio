@@ -84,6 +84,7 @@ pub fn symbol(hart: impl Display, symbol: Symbol) -> String {
 /// hart.
 const HART: &str = "STACK_HART";
 const BYTES: &str = "_BYTES";
+const REGION: &str = "_REGION";
 /// The prefix of a size's environment variable.
 const ENVIRONMENT: &str = "OPEN_RADIO_";
 
@@ -98,18 +99,33 @@ pub fn size_environment(hart: impl Display, stack: Stack) -> String {
     format!("{ENVIRONMENT}{}", size_variable(hart, stack))
 }
 
-/// Whether `key` is the environment variable of some hart's stack size
-/// ([`size_environment`]).
-pub fn is_size_environment(key: &str) -> bool {
+/// The environment variable by which an image names the region of hart
+/// `hart`'s task stack to the link, by [`crate::RuntimeRegion::name`]; unset,
+/// it lies where the chip says (`[memory] stacks`).
+pub fn region_environment(hart: impl Display) -> String {
+    format!("{ENVIRONMENT}{HART}{hart}{REGION}")
+}
+
+/// Whether `key` is the environment variable of some hart's stack: its size
+/// ([`size_environment`]) or its region ([`region_environment`]).
+pub fn is_stack_environment(key: &str) -> bool {
     let Some(variable) = key.strip_prefix(ENVIRONMENT) else {
         return false;
     };
+    let hart = |hart: &str| !hart.is_empty() && hart.bytes().all(|c| c.is_ascii_digit());
+    if variable
+        .strip_prefix(HART)
+        .and_then(|rest| rest.strip_suffix(REGION))
+        .is_some_and(hart)
+    {
+        return true;
+    }
     Stack::ALL.into_iter().any(|stack| {
         variable
             .strip_prefix(stack.variable_word())
             .and_then(|rest| rest.strip_prefix(HART))
             .and_then(|rest| rest.strip_suffix(BYTES))
-            .is_some_and(|hart| !hart.is_empty() && hart.bytes().all(|c| c.is_ascii_digit()))
+            .is_some_and(hart)
     })
 }
 
@@ -176,12 +192,14 @@ mod tests {
 
     #[test]
     fn only_a_stack_s_size_is_a_size_environment() {
-        assert!(is_size_environment("OPEN_RADIO_STACK_HART1_BYTES"));
-        assert!(is_size_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_STACK_GUARD"));
-        assert!(!is_size_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_LAYOUT_SEED"));
+        assert!(is_stack_environment("OPEN_RADIO_STACK_HART1_BYTES"));
+        assert!(is_stack_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
+        assert!(is_stack_environment(&region_environment(1)));
+        assert!(!is_stack_environment("OPEN_RADIO_STACK_HART_REGION"));
+        assert!(!is_stack_environment("OPEN_RADIO_STACK_GUARDS"));
+        assert!(!is_stack_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
+        assert!(!is_stack_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
+        assert!(!is_stack_environment("OPEN_RADIO_LAYOUT_SEED"));
     }
 
     #[test]

@@ -19,24 +19,25 @@ max_future_own_bytes = 512
 # One rule of size for both kinds of runtime stack, a hart's task stack and
 # its interrupt stack: a proven bound sizes the stack,
 # `align16(ceil(bound * (100 + stack_margin_percent) / 100))` above its guard;
-# the image may set its own margin (`[package.metadata.open-radio]
-# stack-margin-percent`, zero included). An image whose bound for a stack is
-# not proven declares that stack's size itself (`stack`, `isr-stack`);
-# a declaration beside a proven bound is refused. What limits a stack is the
-# memory it is placed in.
+# the image may set a stack's own margin (`margin-percent`, zero included). An
+# image whose bound for a stack is not proven declares that stack's size itself
+# (`bytes`); a declaration beside a proven bound is refused. What limits a stack
+# is the memory it is placed in. The image says each of these of one stack of one
+# hart: `[package.metadata.open-radio.harts.<hart>]`, `stack` and `isr-stack`
+# (build/image/build/README.md, "The harts and their stacks").
 stack_margin_percent = 10
 # The guard below each used hart's interrupt stack, by hart: a NAPOT region
 # the runtime watches with debug trigger 2, a power of two of at least 16
 # bytes. Hart 0's stack is rounded up so that hart 1's guard above it is
-# aligned. An image declines the guard (`[package.metadata.open-radio]
-# isr-stack-guard = "declined"`): then no guard bytes, no rounding and no
+# aligned. An image declines a hart's guard (`isr-stack = { guard =
+# "declined" }`): then no guard bytes, no rounding and no
 # arming code; an overflow of hart 0's stack runs below the SRAM's start and
 # one of hart 1's into the top of hart 0's stack.
 isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }
 # The guard below each used hart's task stack, by hart: a NAPOT region the
 # runtime watches with debug trigger 0, a power of two of at least 16 bytes,
-# its start aligned to its size. An image declines it
-# (`[package.metadata.open-radio] stack-guard = "declined"`): then no
+# its start aligned to its size. An image declines a hart's
+# (`stack = { guard = "declined" }`): then no
 # guard bytes and no arming code, and an overflow runs into what lies below
 # the stack. Over a proven bound an overflow is not a case; the guard is
 # reported, never a gate.

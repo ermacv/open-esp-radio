@@ -702,11 +702,20 @@ region = "psram"
 requires = "constants"
 body = "payload-end"
 
-# Each hart's task stack, in the region `[memory] stacks` names.
+# Each hart's task stack, in the section of its region: the one the image names
+# for the hart, or the chip's (`[memory] stacks`).
+[[link.outputs]]
+image = "runtime"
+name = ".sram.stack"
+region = "sram"
+requires = "stack"
+bytes = "reserved"
+body = "task-stacks"
+
 [[link.outputs]]
 image = "runtime"
 name = ".stack"
-region = "stacks"
+region = "psram"
 requires = "stack"
 bytes = "reserved"
 body = "task-stacks"
