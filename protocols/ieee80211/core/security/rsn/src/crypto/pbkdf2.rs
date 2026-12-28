@@ -370,13 +370,13 @@ oer_portable_values_wire::bitfield! {
     /// message, and the message's length.
     /// SOURCE: FIPS 180-4, 5.1.1.
     struct LastBlock[64] (big) {
-        _a, with_a: {u32} = 0..32;
-        _b, with_b: {u32} = 32..64;
-        _c, with_c: {u32} = 64..96;
-        _d, with_d: {u32} = 96..128;
-        _e, with_e: {u32} = 128..160;
-        _end, with_end: bool = 160..161;
-        _bits, with_bits: {u64} = 448..512;
+        _a, with_a: {u32} = 480..512;
+        _b, with_b: {u32} = 448..480;
+        _c, with_c: {u32} = 416..448;
+        _d, with_d: {u32} = 384..416;
+        _e, with_e: {u32} = 352..384;
+        _end, with_end: bool = 351..352;
+        _bits, with_bits: {u64} = 0..64;
     }
 }
 
@@ -384,13 +384,13 @@ oer_portable_values_wire::bitfield! {
     /// The derived key's 32 octets, of the two blocks' words.
     /// SOURCE: RFC 8018, 5.2 (PBKDF2, step 4).
     struct Derived[32] (big) {
-        _a, with_a: {u32} = 0..32;
-        _b, with_b: {u32} = 32..64;
-        _c, with_c: {u32} = 64..96;
-        _d, with_d: {u32} = 96..128;
-        _e, with_e: {u32} = 128..160;
-        _f, with_f: {u32} = 160..192;
-        _g, with_g: {u32} = 192..224;
-        _h, with_h: {u32} = 224..256;
+        _a, with_a: {u32} = 224..256;
+        _b, with_b: {u32} = 192..224;
+        _c, with_c: {u32} = 160..192;
+        _d, with_d: {u32} = 128..160;
+        _e, with_e: {u32} = 96..128;
+        _f, with_f: {u32} = 64..96;
+        _g, with_g: {u32} = 32..64;
+        _h, with_h: {u32} = 0..32;
     }
 }
