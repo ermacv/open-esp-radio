@@ -6,7 +6,8 @@ mod cold;
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
 use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiRxDmaRegisters};
-use crate::types::{PhyLowRate, SlowClockPeriod};
+use crate::types::PhyLowRate;
+use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_mac_block::{
     Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, Starting,
 };

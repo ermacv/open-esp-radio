@@ -2,6 +2,7 @@
 //! port can vouch for it and how long it is ([`frame`]), and the port contract's
 //! evidence.
 
+use oer_ip_espressif_modem_pwr_block::MacTime;
 use oer_ip_espressif_wifi_mac_block::MacLegacyRate;
 use oer_ip_espressif_wifi_mac_block::receive::FRAME_AT;
 use oer_ip_espressif_wifi_mac_receive_order::FrameBytes;
@@ -19,7 +20,6 @@ use oer_protocols_ieee80211_wire::{
 use oer_soc_espressif_esp32s31_hal::layouts::{
     WifiRxControlPrefix, WifiRxControlTail, wifi_rx_control_prefix::bb_format::BbFormat,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTime;
 
 use crate::transmit::program::of_legacy;
 

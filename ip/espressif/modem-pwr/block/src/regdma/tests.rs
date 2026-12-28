@@ -1,6 +1,6 @@
 //! The no-power-save REGDMA link over the journal of register accesses.
 
-use crate::radio::ieee80211::registers::over::Registers;
+use crate::tests::Registers;
 
 #[test]
 fn regdma_link_selects_the_no_power_save_link() {

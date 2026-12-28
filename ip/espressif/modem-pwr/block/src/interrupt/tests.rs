@@ -1,9 +1,9 @@
 //! The operations of the MAC's bank in the modem's power block, over the journal of register accesses.
 
-use oer_ip_espressif_modem_pwr_block::registers::{clear, enable, raw};
+use crate::registers::{clear, enable, raw};
 use oer_portable_machine_model::offset;
 
-use crate::radio::ieee80211::registers::over::Registers;
+use crate::tests::Registers;
 
 #[test]
 fn the_power_bank_enables_the_station_tbtt_alone() {
@@ -12,7 +12,7 @@ fn the_power_bank_enables_the_station_tbtt_alone() {
         .owners()
         .power_interrupts
         .enable_station_tbtt_interrupt();
-    assert_eq!(words.changes(), [("modem_pwr", enable::OFFSET, 1 << 3)]);
+    assert_eq!(words.changes(), [(enable::OFFSET, 1 << 3)]);
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn masking_the_power_bank_writes_the_zero_enable_and_clears_nothing() {
         registers.power_interrupts.mask_all_power_interrupts();
     }
     // Its enable word, now zero; no clear word is stored.
-    assert_eq!(words.changes(), [("modem_pwr", enable::OFFSET, 0)]);
+    assert_eq!(words.changes(), [(enable::OFFSET, 0)]);
 }
 
 /// What stands in RAW is stored into the clear word, no lane more; STATUS,
@@ -40,10 +40,7 @@ fn clearing_power_masks_the_bank_and_acknowledges_what_stands_in_raw() {
         .clear_standing_power_interrupts();
     let mut changes = words.changes();
     changes.sort_unstable();
-    let mut expected = [
-        ("modem_pwr", enable::OFFSET, 0),
-        ("modem_pwr", clear::OFFSET, STANDING),
-    ];
+    let mut expected = [(enable::OFFSET, 0), (clear::OFFSET, STANDING)];
     expected.sort_unstable();
     assert_eq!(changes, expected);
 }
@@ -67,7 +64,7 @@ fn an_empty_sample_acknowledges_nothing() {
 fn a_full_status_reads_every_cause() {
     let words = Registers::filled(u32::MAX);
     let registers = words.owners();
-    use super::MacPowerInterruptCause;
+    use crate::MacPowerInterruptCause;
     let power = registers
         .power_interrupts
         .power_interrupt_status()
