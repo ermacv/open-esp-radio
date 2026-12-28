@@ -127,6 +127,8 @@ the name of its texts with it, until the watchdog resets the chip, which nobody 
 the console later reads why. It leaves the next start the step that refused and the reason too
 (`stage_word::refuse`), both as numbers of texts beside the name of their table, and that one says
 them behind its first line: in words, or, where its own texts are another image's, by the numbers.
+That line is lost where the console closed with the reset, so the program has the same in how the
+last start ended (`last::end`).
 A bootstrap that enters the program leaves the program the name of its texts
 and the number of the next frame (`stage_word::said`), so that a start is one sequence.
 

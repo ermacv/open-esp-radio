@@ -62,8 +62,8 @@ pub fn start(stood: Stood) -> Found {
     }
     // The previous boot's word is read before this boot's first write.
     let previous = crate::stage_word::previous();
-    let refused = crate::stage_word::refused();
     let start = crate::stage_word::count(previous, stood);
+    let refused = crate::stage_word::last_refused();
     crate::stage_word::reached(BootStage::Start);
     Found {
         previous,

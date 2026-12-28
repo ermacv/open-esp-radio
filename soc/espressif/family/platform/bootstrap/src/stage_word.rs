@@ -96,11 +96,11 @@ pub fn previous() -> Previous {
     }
 }
 
-/// Why the start before this one refused; none where it did not. It is read before
-/// [`count`], which clears it.
-pub fn refused() -> Option<starts::Refused> {
+/// Why the start before this one refused; none where it did not. It is asked behind
+/// [`count`], by whose number the last one is known.
+pub fn last_refused() -> Option<starts::Refused> {
     let held = STARTS.try_lock()?;
-    oer_portable_machine_mmio::read_volatile(&*held).refused()
+    oer_portable_machine_mmio::read_volatile(&*held).last_refused()
 }
 
 /// Leave the next start the `step` that refuses this one and the `reason`, both of the
@@ -188,7 +188,7 @@ pub fn reached(stage: BootStage) {
 mod tests {
     use oer_protocols_host_link_line::text;
 
-    use super::{Previous, Table, asked, count, previous, reached, refuse, refused, starts};
+    use super::{Previous, Table, asked, count, last_refused, previous, reached, refuse, starts};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
@@ -248,15 +248,16 @@ mod tests {
         .map(|found| count(found, [0; 2]).map(super::Start::get));
         assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
         // In one test, since the words are one: a refusal is there for the next start alone.
-        assert_eq!(refused(), None);
+        assert_eq!(last_refused(), None);
         refuse(Table(7), text!("flash"), text!("flash-busy"));
+        count(Previous::Reached(BootStage::Brownout), [0; 2]);
         let why = starts::Refused {
             table: 7,
             step: text!("flash").number(),
             reason: text!("flash-busy").number(),
         };
-        assert_eq!(refused(), Some(why));
-        count(Previous::Reached(BootStage::Brownout), [0; 2]);
-        assert_eq!(refused(), None);
+        assert_eq!(last_refused(), Some(why));
+        count(Previous::Reached(BootStage::RuntimeEntered), [0; 2]);
+        assert_eq!(last_refused(), None);
     }
 }
