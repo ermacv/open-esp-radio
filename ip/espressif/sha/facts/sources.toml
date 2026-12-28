@@ -1,0 +1,10 @@
+# The SHA accelerator's own facts: the vendor's headers, its driver interface
+# and the reference manual.
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SHA_REG_H"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml: components/soc/esp32s31/register/soc/sha_reg.h (sha256 1fb9e3dd828c61991b24ee98aacf5bd0a2c4605d4d786188f703bfbf11ca24ca) and sha_struct.h (sha256 739e6cbe80f77733aebff413b37322321e014ab0cb54ce2f17540a6c6006d049); components/esp_hal_security/esp32s31/include/hal/sha_ll.h (sha256 0172064ba93382510c53dcc9fb5ad81b53af764bef2653f7b831d18dac22203f). Register offsets, fields, reset values, the memories' places and sizes, and the stores of the Typical mode: whole words of the block and of the state as they lie in memory, first word first. No time of a block is specified."
+
+[[sources]]
+id = "TRM_S31_V02_SHA"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), chapter 17 pp.529-543: the hashes by MODE (table 17.3-2); START takes the mode's initial state, CONTINUE the one in H (17.4.2.1); BUSY 0 is the end of a block; the block is the CPU's to write while the one before is hashed (17.4.2.1, note 1); between two blocks MODE and H are read out and written back for another message (interleaving); the state's first word lies in H0 (table 17.4-4); FREE, 1 by default, lets the RSA_DS and HMAC blocks reset a current operation and take the accelerator, 0 prevents it (17.3, notice); the interrupt is the DMA mode's alone (17.5). No time of a block is specified."

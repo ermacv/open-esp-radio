@@ -1,8 +1,8 @@
 //! The accelerators' one owner: each command's calculation, timed.
 
 use oer_hil_services_ecc_facts::{
-    Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, LONGEST, Look,
-    Looked, Number, Operands, Operate, Operated, Work,
+    Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, Hash, Hashed,
+    LONGEST, Look, Looked, Number, Operands, Operate, Operated, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::interrupt_free;
@@ -21,6 +21,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
     Calculation, Done, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory, ModBase,
     SecurityMode, VerificationResult, WorkMode,
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaPolled;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_platform_executor::Executor;
@@ -53,6 +54,8 @@ pub(crate) type Served = Ecc<EccPlacement, EccRight<EccDone, 0>>;
 pub(crate) struct Bench<'t> {
     curve: Curve,
     aes: AesPolled,
+    sha: ShaPolled,
+    surroundings: EccSurroundings,
     fuses: Fuses,
     clocks: CryptoClocks,
     before: Clocks,
@@ -81,6 +84,7 @@ pub(crate) struct Crypto {
     pub(crate) memories: EccMemories,
     pub(crate) surroundings: EccSurroundings,
     pub(crate) aes: AesPolled,
+    pub(crate) sha: ShaPolled,
     pub(crate) clocks: CryptoClocks,
 }
 
@@ -212,6 +216,8 @@ impl<'t> Bench<'t> {
                 per_micro,
             },
             aes: crypto.aes,
+            sha: crypto.sha,
+            surroundings,
             fuses: Fuses {
                 constant_time: fuses.ecc_force_const_time(),
                 level: fuses.sec_dpa_level(),
@@ -389,9 +395,56 @@ impl<'t> Bench<'t> {
         }
     }
 
+    /// The message by the SHA accelerator, whose clock has the level's protection meanwhile.
+    pub(crate) fn hash(&mut self, request: &Hash) -> Hashed {
+        let clock = Clock {
+            cycles: self.curve.cycles,
+            longest: cycles_of(self.curve.per_micro, LONGEST_BLOCK),
+        };
+        let mut on = self.clocks.on(source(request.source));
+        let _level = Leveled::at(&mut self.surroundings, request.level);
+        crate::hashes::hash(self.sha.accelerator(), &on.lend().sha, clock, request)
+    }
+
     pub(crate) fn sample(&self) -> Reading<HartCycles> {
         self.curve.cycles.sample()
     }
+}
+
+/// The protection level of the crypto blocks' clock for as long as this lives.
+struct Leveled<'d>(&'d mut EccSurroundings);
+
+impl<'d> Leveled<'d> {
+    fn at(words: &'d mut EccSurroundings, level: u8) -> Self {
+        // A level past the field's is its highest.
+        let level = U32::new(u32::from(level)).unwrap_or(U32::constant::<3>());
+        words.divider.modify_dpa_ctrl0(|word| {
+            word.set_reg_sec_dpa_level(level);
+        });
+        words.divider.modify_dpa_ctrl0(|word| {
+            word.set_reg_sec_dpa_cfg_sel();
+        });
+        Self(words)
+    }
+}
+
+impl Drop for Leveled<'_> {
+    /// The level back to the reset's.
+    fn drop(&mut self) {
+        self.0.divider.modify_dpa_ctrl0(|word| {
+            word.clear_reg_sec_dpa_cfg_sel();
+        });
+        self.0.divider.modify_dpa_ctrl0(|word| {
+            word.set_reg_sec_dpa_level(U32::constant::<0>());
+        });
+    }
+}
+
+/// The time that a poll is measured by and ended.
+#[derive(Clone, Copy)]
+pub(crate) struct Clock {
+    pub(crate) cycles: CycleCounter,
+    pub(crate) longest: Ticks<HartCycles>,
 }
 
 /// The cycles of `span`, of which `per_micro` make a microsecond.

@@ -2,7 +2,7 @@
 //! `esp32s31-ecc-facts`. Every number the image answers is a measure of the
 //! results file.
 //!
-//! A case fails when a result differs from the host's own curve or AES, when
+//! A case fails when a result differs from the host's own curve, AES or hashes, when
 //! a calculation does not end, and when a product after an operation that was
 //! let go is wrong. The borders pass when answered: their table is the result.
 #![forbid(unsafe_code)]
@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
-    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Encrypt, Encrypted,
-    End, Find, Found, Look, Looked, Number, Operands, Operate, Operated, Operation, Parity, Point,
-    Request, SoftwareWork, Source, Work,
+    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compress, Compute, Computed, Encrypt,
+    Encrypted, End, Find, Found, Hash, HashKind, Hashed, Look, Looked, Number, Operands, Operate,
+    Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 14] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -73,6 +73,14 @@ const CASES: [Case; 12] = [
     Case {
         name: "aes",
         run: aes,
+    },
+    Case {
+        name: "hashes",
+        run: hashes,
+    },
+    Case {
+        name: "hashes-in-software",
+        run: hashes_in_software,
     },
 ];
 
@@ -919,6 +927,83 @@ fn aes(cx: &mut Cx<'_>) -> Result<(), Failure> {
             ),
             other => return Err(Failure::Fail(format!("aes from {name}: {other:?}"))),
         }
+    }
+    Ok(())
+}
+
+const HASHES: [(HashKind, &str); 2] = [(HashKind::Sha1, "sha1"), (HashKind::Sha256, "sha256")];
+
+/// A message of [`RUNS`] equal blocks by each hash, from both sources at each protection level of
+/// their clock, a block of the other hash between every two.
+fn hashes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (source, from) in SOURCES {
+        for level in 0..=3 {
+            for (kind, name) in HASHES {
+                let (block, between) = (draw.message(), draw.message());
+                let other = match kind {
+                    HashKind::Sha1 => HashKind::Sha256,
+                    HashKind::Sha256 => HashKind::Sha1,
+                };
+                let asked = Hash {
+                    source,
+                    level,
+                    kind,
+                    blocks: RUNS,
+                    block,
+                    between,
+                };
+                let cell = format!("{name}/{from}/level-{level}");
+                match cx.call(asked, ANSWER)? {
+                    Hashed::Ended(end)
+                        if end.state.starts_with(&reference::hashed(kind, block, RUNS))
+                            && end
+                                .between
+                                .starts_with(&reference::hashed(other, between, 1)) =>
+                    {
+                        cx.measure(
+                            format!("hash/{cell}"),
+                            json!({
+                                "blocks": RUNS,
+                                "first": end.first,
+                                "next": [end.next.least, end.next.most],
+                                "whole": [end.whole.least, end.whole.most],
+                                "seen-busy": end.seen_busy,
+                                "erased-state-and-block": end.erased,
+                            }),
+                        );
+                    }
+                    answer => return Err(Failure::Fail(format!("{cell}: {answer:x?}"))),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The same by the crates on the hart.
+fn hashes_in_software(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (kind, name) in HASHES {
+        let block = draw.message();
+        let told = cx.call(
+            Compress {
+                kind,
+                blocks: RUNS,
+                block,
+            },
+            ANSWER,
+        )?;
+        if !told
+            .state
+            .starts_with(&reference::hashed(kind, block, RUNS))
+        {
+            return Err(Failure::Fail(format!("{name}: {told:x?}")));
+        }
+        cx.measure(
+            format!("hash/{name}/software"),
+            json!({ "blocks": RUNS, "cycles": [told.cycles.least, told.cycles.most] }),
+        );
     }
     Ok(())
 }

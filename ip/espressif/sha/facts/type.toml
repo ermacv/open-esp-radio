@@ -1,0 +1,275 @@
+# The SHA accelerator's registers: the vendor's header, its driver interface
+# and the reference manual. What it cites is in sources.toml.
+
+[type]
+name = "SHA"
+sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"]
+description = "The SHA accelerator. In its Typical mode the CPU loads one block of a message and the hash's state, starts it and reads the state back; in the other a DMA channel feeds it."
+
+[[interrupt-outputs]]
+name = "DONE"
+description = "The end of a calculation over a DMA transfer. The Typical mode raises none."
+sources = ["TRM_S31_V02_SHA"]
+
+[review]
+sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[registers]]
+name = "MODE"
+offset = 0x0
+reset = { value = 0x2 }
+reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "MODE"
+write-values-only = true
+bits = "3:0"
+class = "plain"
+description = "The hash."
+values = [
+    { name = "SHA1", value = 0, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA224", value = 1, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA256", value = 2, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA384", value = 3, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA512", value = 4, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA512_224", value = 5, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA512_256", value = 6, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SHA512_T", value = 7, sources = ["TRM_S31_V02_SHA"] },
+    { name = "SM3", value = 14, description = "The eFuse DIS_SM_CRYPT takes it away.", sources = ["TRM_S31_V02_SHA"] },
+]
+
+[[registers]]
+name = "T_STRING"
+offset = 0x4
+reset = { value = 0x0 }
+
+[[registers.fields]]
+name = "T_STRING"
+bits = "31:0"
+class = "plain"
+description = "The text of t, for SHA-512/t."
+
+[[registers]]
+name = "T_LENGTH"
+offset = 0x8
+description = "The manual's drawing gives the field six bits; its text says seven, as the header."
+reset = { value = 0x0 }
+reserved = { mask = 0xffffff80, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "T_LENGTH"
+bits = "6:0"
+class = "plain"
+description = "The bits of that text's message."
+
+[[registers]]
+name = "DMA_BLOCK_NUM"
+offset = 0xc
+reset = { value = 0x0 }
+reserved = { mask = 0xffff0000, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DMA_BLOCK_NUM"
+bits = "15:0"
+class = "plain"
+description = "The message blocks of a transfer. The manual gives it six bits and at most 63 blocks."
+
+[[registers]]
+name = "START"
+offset = 0x10
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "START"
+bits = "0"
+class = "write-trigger"
+description = "Hash the block from the mode's own initial state."
+
+[[registers]]
+name = "CONTINUE"
+offset = 0x14
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "CONTINUE"
+bits = "0"
+class = "write-trigger"
+description = "Hash the block from the state in H."
+
+[[registers]]
+name = "BUSY"
+offset = 0x18
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "STATE"
+bits = "0"
+class = "read-only"
+description = "Whether it calculates."
+values = [
+    { name = "IDLE", value = 0, sources = ["TRM_S31_V02_SHA"] },
+    { name = "BUSY", value = 1, sources = ["TRM_S31_V02_SHA"] },
+]
+
+[[registers]]
+name = "DMA_START"
+offset = 0x1c
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DMA_START"
+bits = "0"
+class = "write-trigger"
+
+[[registers]]
+name = "DMA_CONTINUE"
+offset = 0x20
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DMA_CONTINUE"
+bits = "0"
+class = "write-trigger"
+
+[[registers]]
+name = "INT_CLEAR"
+offset = 0x24
+description = "CLEAR_IRQ in the header."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "INT_CLEAR"
+bits = "0"
+class = "write-trigger"
+
+[[registers]]
+name = "INT_ENA"
+offset = 0x28
+description = "IRQ_ENA in the header."
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "INT_ENA"
+bits = "0"
+class = "plain"
+description = "Whether the end of a calculation over a DMA transfer raises the interrupt."
+values = [
+    { name = "DISABLED", value = 0, description = "The interrupt is disabled.", sources = ["TRM_S31_V02_SHA"] },
+    { name = "ENABLED", value = 1, description = "The interrupt is enabled.", sources = ["TRM_S31_V02_SHA"] },
+]
+
+[[registers]]
+name = "DATE"
+offset = 0x2c
+reset = { value = 0x20250623 }
+reserved = { mask = 0xc0000000, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DATE"
+bits = "29:0"
+class = "plain"
+
+[[registers]]
+name = "DMA_RX_RESET"
+offset = 0x30
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DMA_RX_RESET"
+bits = "0"
+class = "write-trigger"
+
+[[registers]]
+name = "DMA_TX_RESET"
+offset = 0x34
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "DMA_TX_RESET"
+bits = "0"
+class = "write-trigger"
+
+[[registers]]
+name = "FREE"
+offset = 0x38
+reset = { value = 0x1 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H", "TRM_S31_V02_SHA"] }
+
+[[registers.fields]]
+name = "FREE"
+bits = "0"
+class = "plain"
+description = "The RSA_DS and HMAC blocks take a free accelerator also in the middle of a calculation, by its reset."
+values = [
+    { name = "HELD", value = 0, description = "Neither takes it.", sources = ["TRM_S31_V02_SHA"] },
+    { name = "FREE", value = 1, description = "Either may take it.", sources = ["TRM_S31_V02_SHA"] },
+]
+
+[[registers]]
+name = "SHA3_SHAKE_LENGTH"
+offset = 0x3c
+reset = { value = 0x32 }
+reserved = { mask = 0xffe00000, sources = ["ESP_IDF_4D80C1B2_S31_SHA_REG_H"] }
+
+[[registers.fields]]
+name = "SHA3_SHAKE_LENGTH"
+bits = "20:0"
+class = "plain"
+description = "The words of a SHAKE's output. The header has it; the manual names neither it nor SHA-3."
+
+[[registers]]
+name = "H%s"
+offset = 0x40
+dim = { count = 16, stride = 4 }
+description = "The hash's state, its first word first; a word holds the state's octets in the order of their addresses."
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "M%s"
+offset = 0x80
+dim = { count = 32, stride = 4 }
+description = "The message's block, in the same order."
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "SHA3_H%s"
+offset = 0x100
+dim = { count = 50, stride = 4 }
+description = "The state of SHA-3 and SHAKE, by the header alone."
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+
+[[registers]]
+name = "SHA3_M%s"
+offset = 0x200
+dim = { count = 50, stride = 4 }
+description = "Their message, by the header alone."
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"

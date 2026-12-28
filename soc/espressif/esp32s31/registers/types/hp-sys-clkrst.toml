@@ -846,12 +846,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_SHA_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_SHA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "7"
 class = "plain"
 description = "need_des"

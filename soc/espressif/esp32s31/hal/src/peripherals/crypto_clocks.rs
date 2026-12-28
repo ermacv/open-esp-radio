@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::At;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     AesClock, ClockGate, CryptoClockWords, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews,
-    EccClock, Reference240, Reset,
+    EccClock, Reference240, Reset, ShaClock,
 };
 use oer_soc_espressif_esp32s31_pac::instances;
 

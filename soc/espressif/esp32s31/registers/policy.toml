@@ -2803,8 +2803,8 @@ name = "CryptoClock"
 instance = "HP_SYS_CLKRST"
 registers = ["CRYPTO_CTRL0"]
 lent = true
-description = "Lent to AES's and to ECC's driver, which are up at once in one context: it is not for an interrupt handler, another level or the other hart."
-sources = ["ESP_IDF_4D80C1B2_S31_AES", "ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"]
+description = "Lent to AES's, to ECC's and to SHA's driver, which are up at once in one context: it is not for an interrupt handler, another level or the other hart."
+sources = ["ESP_IDF_4D80C1B2_S31_AES", "ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "ESP_IDF_4D80C1B2_S31_SHA"]
 [[partitions.parts]]
 name = "Reference240"
 instance = "HP_SYS_CLKRST"
@@ -2850,6 +2850,19 @@ division = "Engine"
 [[partitions.parts]]
 name = "AesInterrupt"
 instance = "AES"
+division = "Interrupt"
+
+[[partitions]]
+name = "ShaPeripherals"
+member = "sha"
+description = "The SHA accelerator in its Typical mode: the driver's words and its interrupt's (ip/espressif/sha). The owner polls, keeps the interrupt unbound and INT_ENA disabled."
+[[partitions.parts]]
+name = "ShaEngine"
+instance = "SHA"
+division = "Engine"
+[[partitions.parts]]
+name = "ShaInterrupt"
+instance = "SHA"
 division = "Interrupt"
 
 [[partitions]]

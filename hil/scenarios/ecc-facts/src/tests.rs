@@ -185,3 +185,40 @@ fn the_compared_operands_are_numbers_of_the_field() {
         assert!(below(&px) && below(&py), "{name}");
     }
 }
+
+/// The one block of "abc". SOURCE: NIST's examples of FIPS 180-4 for SHA-1 and SHA-256.
+#[test]
+fn the_reference_s_hashes_are_the_standard_s_examples() {
+    let mut block = [0; 16];
+    block[0] = u32::from_le_bytes(*b"abc\x80");
+    block[15] = 24_u32.swap_bytes();
+    let digest = |kind| -> Vec<u32> {
+        reference::hashed(kind, block, 1)
+            .into_iter()
+            .map(u32::swap_bytes)
+            .collect()
+    };
+    assert_eq!(
+        digest(HashKind::Sha1),
+        [
+            0xa999_3e36,
+            0x4706_816a,
+            0xba3e_2571,
+            0x7850_c26c,
+            0x9cd0_d89d
+        ]
+    );
+    assert_eq!(
+        digest(HashKind::Sha256),
+        [
+            0xba78_16bf,
+            0x8f01_cfea,
+            0x4141_40de,
+            0x5dae_2223,
+            0xb003_61a3,
+            0x9617_7a9c,
+            0xb410_ff61,
+            0xf200_15ad
+        ]
+    );
+}

@@ -19,8 +19,8 @@
 //! }
 //! ```
 //!
-//! [`CryptoClocksOn::lend`] gives [`AesClock`] and [`EccClock`], one for each
-//! driver. Neither has the other's operations, and while one lives the group
+//! [`CryptoClocksOn::lend`] gives [`AesClock`], [`EccClock`] and [`ShaClock`], one for each
+//! driver. None has another's operations, and while one lives the group
 //! is not switched off:
 //!
 //! ```compile_fail,E0505
@@ -32,7 +32,7 @@
 //! }
 //! ```
 //!
-//! Both are up at once in one context, as each writes the one word by a
+//! They are up at once in one context, as each writes the one word by a
 //! read-modify-write: a view goes to no other task, level or hart.
 //!
 //! ```compile_fail,E0277
@@ -70,6 +70,8 @@ use crate::shares::{Share, holder, node};
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockAes as AesLine;
 /// The line of ECC's gate and reset, lent with [`EccClock`].
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockEcc as EccLine;
+/// The line of SHA's gate and reset, lent with [`ShaClock`].
+pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockSha as ShaLine;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0, ref_240m_ctrl0},
@@ -168,12 +170,13 @@ impl<P: Placement> CryptoClocks<P> {
     /// it is the source, the functional and the bus clock's common gates, then
     /// the source, each in a store of its own; and release the resets that
     /// hold several blocks: the group's, which holds all, DS's, which holds
-    /// AES, and ECDSA's, which holds ECC.
+    /// AES and SHA, ECDSA's, which holds ECC and SHA, and HMAC's, which holds SHA.
     ///
     /// **A departure.** The vendor releases them with each block's own reset:
     /// the group's and DS's at each AES key (`aes_ll_reset_register`,
     /// `aes_ll.h:49-57`), the group's and ECDSA's at each ECC reset
-    /// (`ecc_ll_reset_register`, `ecc_ll.h:50-58`). They are the group's and no
+    /// (`ecc_ll_reset_register`, `ecc_ll.h:50-58`), all four at each of SHA's
+    /// (`sha_ll_reset_register`). They are the group's and no
     /// block's, and nobody asserts them, so its owner releases them once.
     /// Shown by the four cases of `cargo hil run aes`.
     ///
@@ -203,6 +206,7 @@ impl<P: Placement> CryptoClocks<P> {
         word.modify_crypto_ctrl0(|w| {
             w.clear_reg_crypto_rst_en();
             w.clear_reg_crypto_ds_rst_en();
+            w.clear_reg_crypto_hmac_rst_en();
             w.clear_reg_crypto_ecdsa_rst_en();
         });
         CryptoClocksOn {
@@ -213,7 +217,7 @@ impl<P: Placement> CryptoClocks<P> {
 }
 
 impl<P: Placement> CryptoClocksOn<'_, P> {
-    /// Lend AES and ECC their gates and resets.
+    /// Lend AES, ECC and SHA their gates and resets.
     pub fn lend(&mut self) -> CryptoViews<'_, P> {
         let views = self.group.words.word.lend();
         CryptoViews {
@@ -222,6 +226,7 @@ impl<P: Placement> CryptoClocksOn<'_, P> {
                 view: views.ecc,
                 source: self.source,
             },
+            sha: ShaClock(views.sha),
         }
     }
 }
@@ -249,6 +254,7 @@ impl<P: Placement> Drop for CryptoClocksOn<'_, P> {
 pub struct CryptoViews<'a, P: Placement = At<instances::HpSysClkrst>> {
     pub aes: AesClock<'a, P>,
     pub ecc: EccClock<'a, P>,
+    pub sha: ShaClock<'a, P>,
 }
 
 /// AES's gate and reset, on the crypto clocks that are on.
@@ -325,5 +331,36 @@ impl<'a, P: Placement> EccClock<'a, P> {
     /// Close ECC's gate.
     pub fn close(&self) {
         self.view.set_block_clock(ClockGate::Disabled);
+    }
+}
+
+/// SHA's gate and reset, on the crypto clocks that are on.
+pub struct ShaClock<'a, P: Placement = At<instances::HpSysClkrst>>(ShaLine<'a, P>);
+
+impl<'a, P: Placement> ShaClock<'a, P> {
+    /// The line that holds SHA in its reset, for the block's driver.
+    pub const fn reset_line(&self) -> &ShaLine<'a, P> {
+        &self.0
+    }
+
+    /// Open SHA's gate and run it from its reset, set and released.
+    ///
+    /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_SHA`
+    /// (`_sha_ll_enable_bus_clock`, `sha_ll_reset_register`), but the parents'
+    /// resets, which [`CryptoClocks::on`] releases.
+    pub fn run_from_reset(&self) {
+        self.0.set_block_clock(ClockGate::Enabled);
+        self.reset();
+    }
+
+    /// SHA's reset set and released, its gate open.
+    pub fn reset(&self) {
+        self.0.set_block_reset(Reset::Asserted);
+        self.0.set_block_reset(Reset::Released);
+    }
+
+    /// Close SHA's gate.
+    pub fn close(&self) {
+        self.0.set_block_clock(ClockGate::Disabled);
     }
 }
