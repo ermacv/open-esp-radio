@@ -114,7 +114,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 };
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::action::ActionCategory;
@@ -123,7 +123,7 @@ use oer_protocols_ieee80211_wire::channel::{Band, Channel, Ghz2_4Primary};
 use oer_protocols_ieee80211_wire::channel_switch::{
     ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
-use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence, HtSaid, HtWidth};
+use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
@@ -4585,11 +4585,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         if let (Ok(_), Some(says)) = (&beacon, &coexistence) {
             let link = connected.peer.associated.format.mode();
-            let own = match link.ht_capability(self.config.association) {
-                Some(element) => said_width(element),
-                None => HtWidth::Mhz20,
-            };
-            connected.overlaps.beacon(now, says, (stands, own));
+            connected
+                .overlaps
+                .beacon(now, says, (stands, link.ht_width()));
         }
         if let Ok(beacon) = beacon {
             connected.peer.associated.beacons = beacon.observation.interval;
@@ -5305,7 +5303,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             ProbeTo::Everybody => connected.channel.active().map(Asks::Everybody),
         };
         let until = now.saturating_add(policy.probe.get());
-        let link = connected.peer.associated.format.mode();
+        let link = connected.peer.associated.format;
         let purpose = TxPurpose::Connected(Sending::LinkProbe);
         let probed = match asks.map(|asks| self.encode_probe(asks, Some(link), until, purpose)) {
             Some(Ok(transmit)) => {
@@ -5707,7 +5705,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             ActionProgress::Wait => {}
             progress => return Ok(progress),
         }
-        let link = connected.peer.associated.format.mode();
+        let link = connected.peer.associated.format;
         let bssid = connected.bssid;
         let home = connected.channel;
         let protection = connected
@@ -5825,11 +5823,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         Ok(owed.into())
     }
 
-    /// A Probe Request of the background scan of a station in the mode `link`, marked in flight.
+    /// A Probe Request of the background scan of a station whose link is `link`, marked in flight.
     fn probe(
         &mut self,
         transmission: &mut Transmission,
-        (channel, whose, link): (C, Whose, PhyMode),
+        (channel, whose, link): (C, Whose, PeerFormat),
         until: Instant,
     ) -> Result<Probed<T, C>, StaDisconnectReason> {
         // Where the domain lets one only listen, the visit does.
@@ -6105,7 +6103,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 match runtime.poll(now, &self.config.policy.association) {
                     StaAssociationPoll::Transmit(_) => {
                         let capabilities = self.config.association;
-                        let phy = join.phy.elements(capabilities);
+                        let phy = join
+                            .phy
+                            .elements(capabilities, join.channel.channel().band());
                         let operates = self.operates(join.channel.channel());
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
@@ -6353,11 +6353,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// A Probe Request that asks `asks`, whose answers are listened for until `until`, of a station in the
-    /// mode `link`, or of one that has no network yet.
+    /// format and width of `link` with its access point, or of one that has no network yet.
     fn encode_probe(
         &mut self,
         asks: Asks<C::Caps>,
-        link: Option<PhyMode>,
+        link: Option<PeerFormat>,
         until: Instant,
         purpose: TxPurpose,
     ) -> Result<Command<T, C::Caps>, NotGiven> {
@@ -6383,8 +6383,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let operates = self.operates(on);
         // Of a station that has a network, as its association said: that does not change while it lasts
         // (IEEE Std 802.11-2024, 11.15.4.2).
-        let mode = link.unwrap_or_else(|| self.profile.phy.unassociated(self.config.wide_channels));
-        let ht_capability = mode.ht_capability(self.config.association);
+        let (mode, peer) = match link {
+            Some(link) => (link.mode(), link.ht().copied()),
+            None => {
+                let phy = self.profile.phy;
+                (phy.unassociated(self.config.wide_channels), None)
+            }
+        };
+        let ht_capability = mode.ht_capability(self.config.association.ht, on.band(), peer);
         let (to, order) = match asks {
             Asks::Everybody(channel) | Asks::EveryNetwork(channel) => {
                 let rate = before_link(channel.channel()).ok_or(NotGiven::NoRate)?;
@@ -6411,7 +6417,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 ssid,
                 supported_rates: &rates,
                 operates,
-                ht_capability,
+                ht_capability: ht_capability.as_ref(),
             }
             .encode(output)
             .ok()
@@ -6688,14 +6694,6 @@ fn leave_disabled<T: StaTypes, C: InstanceChannel>(_connected: &Connected<T, C>)
     Change::Leave {
         reason: StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged),
         step: LeaveStep::Disabled,
-    }
-}
-
-/// The width that a station says in its HT Capabilities `element`.
-fn said_width(element: &[u8]) -> HtWidth {
-    match BssCoexistence::read(element).map(|says| says.ht) {
-        Some(HtSaid::Has { able, .. }) => able,
-        Some(HtSaid::Nothing) | None => HtWidth::Mhz20,
     }
 }
 
