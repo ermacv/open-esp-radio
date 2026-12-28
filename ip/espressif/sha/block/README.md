@@ -20,6 +20,8 @@ come from its own facts.
 - **The gate and the reset**, bound by role in the chip's register model. What
   else holds or feeds the block there, a parent's reset, a common gate, a
   source of the clock, is the chip's.
+- **What it runs on**, one `Supply` for the driver (`../driver`): the instance's place, its gate and
+  its reset line.
 - **The owners.** `Engine` is the driver's, with the interrupt's enable;
   `Interrupt`, the clear, is the driver's and the handler's (`shared`). An owner that polls keeps `Interrupt` unbound: the interrupt tells
   the end of a transfer by DMA, and the Typical mode raises none.
