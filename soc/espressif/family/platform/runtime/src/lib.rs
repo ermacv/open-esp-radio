@@ -220,7 +220,9 @@ impl<P> Entered<P> {
         early: &mut E,
         beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
     ) -> Result<Adopted<C, T>, BootError> {
-        panic::report_previous_fault(early, beside);
+        // This start comes up whether or not the last one's end was said: a record that stays, for
+        // whichever reason, is the next start's to say, with the number of the start it ended.
+        let _kept = panic::report_previous_fault(early, beside);
         let controller = controller(interrupts, self.admission.hart().on_hart());
         stacks::install_interrupt_stack(&mut self.admission)?;
         let router =

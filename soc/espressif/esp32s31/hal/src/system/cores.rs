@@ -70,7 +70,7 @@ mod launch;
 mod tests;
 
 pub use launch::LaunchPermit;
-pub use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
+pub use oer_soc_espressif_family_contracts_platform::{RomClock, SecondaryEntry};
 
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;
@@ -427,6 +427,8 @@ fn stop_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placemen
 pub struct AwaitWatchdog {
     /// Why the words could not be held.
     pub reason: StopError,
+    /// Whether UART0's clock was restored for the boot ROM.
+    pub rom_clock: RomClock,
 }
 
 /// Reset the chip from `fatal`'s path, as the boot ROM expects it: UART0's
@@ -443,17 +445,19 @@ pub struct AwaitWatchdog {
     reason = "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog`"
 )]
 pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
-    let reset = match fatal.hart {
-        Ok(hart) => {
-            restore_uart0_with(&UART0_CLOCK, hart);
-            reset_with(&CORE_CONTROL, hart)
-        }
+    let (rom_clock, reset) = match fatal.hart {
+        Ok(hart) => (
+            restore_uart0_with(&UART0_CLOCK, hart),
+            reset_with(&CORE_CONTROL, hart),
+        ),
         Err(Fault::InvalidHart { raw }) => {
             // HW_PANIC_SOURCE: invalid-hart
             // An invalid identity grants no keyed hart authority. Seal free owners
             // permanently; a lent/held owner is never taken over.
-            let _clock = UART0_CLOCK.seal(|clock| clock.restore_uart0_clock());
-            reset_sealed_with(&CORE_CONTROL, raw)
+            (
+                restore_uart0_sealed_with(&UART0_CLOCK),
+                reset_sealed_with(&CORE_CONTROL, raw),
+            )
         }
     };
     match reset {
@@ -467,18 +471,29 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
             )]
             core::hint::spin_loop();
         },
-        Err(reason) => AwaitWatchdog { reason },
+        Err(reason) => AwaitWatchdog { reason, rom_clock },
     }
 }
 
-/// Restore UART0's clock for the boot ROM if `hart` holds the word; whether
-/// it did.
+/// Restore UART0's clock for the boot ROM if `hart` holds the word.
 fn restore_uart0_with<P: Placement, G>(
     cell: &ClaimCell<Uart0ClockRegisters<P>, G>,
     hart: Hart,
-) -> bool {
-    cell.hold(key(hart), |clock| clock.restore_uart0_clock())
-        .is_ok()
+) -> RomClock {
+    match cell.hold(key(hart), |clock| clock.restore_uart0_clock()) {
+        Ok(Held { value: (), .. }) => RomClock::Restored,
+        Err(Claim::Empty | Claim::Lent | Claim::Kept) => RomClock::NotRestored,
+    }
+}
+
+/// The same for a path without a hart's key, which seals the word if it is free.
+fn restore_uart0_sealed_with<P: Placement, G>(
+    cell: &ClaimCell<Uart0ClockRegisters<P>, G>,
+) -> RomClock {
+    match cell.seal(|clock| clock.restore_uart0_clock()) {
+        Ok(()) => RomClock::Restored,
+        Err(Claim::Empty | Claim::Lent | Claim::Kept) => RomClock::NotRestored,
+    }
 }
 
 /// Prepare and trigger the reset holding the words, or say why they

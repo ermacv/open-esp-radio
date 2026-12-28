@@ -218,7 +218,9 @@ fn say_the_last(mut early: early::Booting<'_>, causes: ResetCauses, stood: &[Sto
     reset_causes::say(causes, &mut early);
     stood::say(stood, |line| early.line(line).is_whole());
     if let Some(record) = panic::peek_previous() {
-        diagnostics::say_previous_panic(&mut early, &record);
+        // The start goes on whether or not the last one's panic was said: a record that stays is the
+        // next start's to say.
+        let _kept = diagnostics::say_previous_panic(&mut early, &record);
     }
 }
 

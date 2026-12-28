@@ -184,7 +184,8 @@ ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole
 (`oer_soc_espressif_family_contracts_platform::Written::Whole`: the FIFO took every byte and sending
 started, the host's receipt is not observed). A dropped, refused or partly
-written report keeps the record for a later boot.
+written report keeps the record for a later boot, and answers so (`panic::Kept`): who reports
+says why the start goes on.
 The HIL console serves the panic and the exception the boot read before its
 report printed and cleared them. Output refusal retains diagnostic bytes. A new boot's
 first terminal may replace an unreported older record. Retention is best effort;
@@ -253,8 +254,9 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
   failure in it can prevent the record; it shows neither that DMA is quiet nor that the
   stopped hart's bus transactions have drained. One compare-and-swap elects the fatal
   hart, so two failing harts never stall each other.
-- A core-control owner that is not available answers `AwaitWatchdog`: the hart waits for a
-  watchdog that is already armed and takes over nothing.
+- A core-control owner that is not available answers `AwaitWatchdog`, which says why, and whether
+  the boot ROM's clock was restored: the hart waits for a watchdog that is already armed and
+  takes over nothing.
 - An architectural ID outside the facts' harts is `InvalidHart { raw }`, never another
   hart. The path records the raw ID, seals the free control owners and requests the
   reset; it takes no lent or held owner.
