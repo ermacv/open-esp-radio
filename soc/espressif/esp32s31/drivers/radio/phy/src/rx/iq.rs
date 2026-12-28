@@ -17,7 +17,8 @@ mod procedure;
 pub(crate) use procedure::rx_iq_init;
 #[cfg(test)]
 pub(crate) use procedure::{
-    rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
+    TotalPower, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_mismatch, rx_iq_rf_calibration,
+    rx_iq_total_power,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,7 +125,7 @@ pub struct PhyRxIqCoverOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationRequest {
     pub selector: crate::hardware::ToneSelector,
-    pub attenuation: u8,
+    pub attenuation: crate::tx::calibration::ToneAttenuation,
     pub exponent: u8,
 }
 
@@ -137,7 +138,7 @@ pub struct PhyRxIqRfCalibrationOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqDataRequest {
     pub selector: crate::hardware::ToneSelector,
-    pub attenuation: u8,
+    pub attenuation: crate::tx::calibration::ToneAttenuation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,7 +162,7 @@ pub struct PhyRxIqGainParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainOutcome {
     pub coefficient: u16,
-    pub attenuation: u8,
+    pub attenuation: crate::tx::calibration::ToneAttenuation,
     pub baseband_gain: u8,
     pub dco_configuration: [u32; 2],
     pub rf_attempts: u8,

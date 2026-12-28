@@ -8,7 +8,10 @@
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{analog::pbus::ForceTest, calibration::estimator::PhyDcIqEstimateOutcome};
+use crate::{
+    analog::pbus::ForceTest,
+    calibration::estimator::{PhyDcIqEstimateOutcome, WholeDb},
+};
 
 pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
 
@@ -42,15 +45,37 @@ pub struct PhyRxDcMinimumRequest {
     pub rx_saturation: crate::rx::saturation::RxSaturation,
     /// Estimate the caller's output slot holds before the search. ROM
     /// `phy_rxdc_est_min` writes that slot only for an admitted estimate, so a
-    /// search that admits none returns these I/Q values with the exhausted
-    /// power sentinel.
-    pub previous: PhyDcIqEstimate,
+    /// search that admits none returns these I/Q values with
+    /// [`LeastPower::NoneQuiet`].
+    pub previous: PhyRxDcLeast,
+}
+
+/// The least power that a search kept. The order is its meaning: a search that kept none is louder
+/// than any estimate.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_rxdc_est_min` holds two numbers for the second: 100 while it has
+/// admitted no estimate (+0x1c), and 0x38, which it stores where the search ends without a quiet
+/// one (+0x7a). No estimate reaches 100 (87 at the most,
+/// [`phy_linear_to_db`](crate::calibration::estimator::phy_linear_to_db)'s greatest answer), and
+/// the readers of the second ask whether it is at least 45 and whether it is below 46.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum LeastPower {
+    Of(WholeDb),
+    NoneQuiet,
+}
+
+/// What a search leaves its caller: the offset it kept last, and the least power.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhyRxDcLeast {
+    pub i: i32,
+    pub q: i32,
+    pub power: LeastPower,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumOutcome {
     pub request: PhyRxDcMinimumRequest,
-    pub estimate: PhyDcIqEstimate,
+    pub estimate: PhyRxDcLeast,
     pub attempts: u8,
     /// Rust-owned replacement for the cumulative diagnostic halfword at
     /// `phy_param[0x1ac]`.
@@ -60,8 +85,7 @@ pub struct PhyRxDcMinimumOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PhyRxDcMinimumPolicyState {
     pub(super) attempts: u8,
-    pub(super) best: PhyDcIqEstimate,
-    pub(super) minimum_power: i32,
+    pub(super) best: PhyRxDcLeast,
     pub(super) readiness_activity_edges: u16,
 }
 
@@ -72,11 +96,13 @@ pub(super) enum PhyRxDcMinimumDecision {
 }
 
 impl PhyRxDcMinimumPolicyState {
-    pub(super) const fn new(previous: PhyDcIqEstimate) -> Self {
+    pub(super) const fn new(previous: PhyRxDcLeast) -> Self {
         Self {
             attempts: 0,
-            best: previous,
-            minimum_power: 100,
+            best: PhyRxDcLeast {
+                power: LeastPower::NoneQuiet,
+                ..previous
+            },
             readiness_activity_edges: 0,
         }
     }
@@ -92,28 +118,30 @@ impl PhyRxDcMinimumPolicyState {
 
         // `phy_iq_est_enable` clears `phy_param[0x1ac]` before every child
         // estimate, so admission considers this attempt's activity only.
-        if outcome.estimate.power < self.minimum_power
+        let PhyDcIqEstimate { i, q, power } = outcome.estimate;
+        let power = LeastPower::Of(power);
+        if power < self.best.power
             && (outcome.readiness_activity_edges == 0
                 || matches!(
                     request.rx_saturation,
                     crate::rx::saturation::RxSaturation::Detected
                 ))
         {
-            self.best = outcome.estimate;
-            self.minimum_power = outcome.estimate.power;
+            self.best = PhyRxDcLeast { i, q, power };
         }
 
         // At most the attempts' limit: no wrap.
         self.attempts = self.attempts.wrapping_add(1);
-        let complete = self.minimum_power < 36 || (self.attempts >= 3 && self.minimum_power < 48);
+        let below = |limit| self.best.power < LeastPower::Of(WholeDb::new(limit));
+        let complete = below(36) || (self.attempts >= 3 && below(48));
         if !complete && self.attempts < RX_DC_MINIMUM_MAX_ATTEMPTS {
             return PhyRxDcMinimumDecision::Continue;
         }
 
         let mut estimate = self.best;
         if !complete {
-            // ROM overwrites output word two with this terminal sentinel.
-            estimate.power = 0x38;
+            // ROM overwrites output word two, whatever it kept.
+            estimate.power = LeastPower::NoneQuiet;
         }
         PhyRxDcMinimumDecision::Complete(PhyRxDcMinimumOutcome {
             request,
@@ -303,7 +331,7 @@ fn rx_dco_rounds<
     let mut previous = PhyDcIqEstimate {
         i: 0,
         q: 0,
-        power: 0,
+        power: WholeDb::new(0),
     };
     let mut iteration = 0_u8;
     loop {
@@ -378,7 +406,7 @@ fn rx_dco_rounds<
 /// `phy_rxdc_est_min`. Up to eight DC/IQ estimates; an estimate below the power found so far is kept when no
 /// activity was seen or saturation was detected; the search ends below 36,
 /// or below 48 after three attempts, else after eight with the vendor's
-/// sentinel power.
+/// [`LeastPower::NoneQuiet`].
 ///
 /// # Errors
 ///

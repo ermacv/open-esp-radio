@@ -327,7 +327,7 @@ impl<
         crate::hardware::stop_phy_calibration_tone(
             self.registers,
             crate::hardware::ToneSelector::Calibration,
-            0x78,
+            crate::tx::calibration::ToneAttenuation::MOST,
         );
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
@@ -389,7 +389,7 @@ pub(crate) fn tx_dc_pwdet<
             crate::hardware::start_phy_calibration_tone(
                 registers,
                 crate::hardware::ToneSelector::TxDcPowerDetector,
-                0x78,
+                crate::tx::calibration::ToneAttenuation::MOST,
             );
             crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
             for command in (0..11).map(tx_on) {

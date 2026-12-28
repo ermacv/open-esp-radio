@@ -26,6 +26,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     scope::{Level, within},
+    tx::calibration::ToneAttenuation,
     tx::iq::{PhyTxIqCoefficientKind, tx_iq_loopback},
     wait::WaitTally,
 };
@@ -91,6 +92,16 @@ where
     })
 }
 
+/// The receiver's linear power over an estimate, as the vendor keeps it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct TotalPower(i32);
+
+impl TotalPower {
+    pub(crate) const fn new(power: i32) -> Self {
+        Self(power)
+    }
+}
+
 /// The total power's estimate, `>> 7` as the vendor keeps it.
 ///
 /// # Errors
@@ -102,14 +113,17 @@ pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
     control: u16,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<i32, PhyFault> {
+) -> Result<TotalPower, PhyFault> {
     rx_iq_estimate::<K, _, _>(
         counter,
         registers,
         control,
         |registers| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_total_power(registers)
-                >> 7
+            TotalPower::new(
+                oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_total_power(
+                    registers,
+                ) >> 7,
+            )
         },
         record,
         site,
@@ -209,7 +223,7 @@ pub(crate) fn rx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
 struct SearchTone<'a, R> {
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    attenuation: u8,
+    attenuation: ToneAttenuation,
 }
 
 impl<R> SearchTone<'_, R> {
@@ -245,7 +259,7 @@ struct RfTone<'a, R> {
     registers: &'a mut R,
     record: &'a mut PhyRecord,
     selector: crate::hardware::ToneSelector,
-    attenuation: u8,
+    attenuation: ToneAttenuation,
 }
 
 impl<R> RfTone<'_, R> {
@@ -405,9 +419,15 @@ pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
 
 /// The search's power inside the window the data is taken in. SOURCE:
 /// libphy `phy_set_rx_gain_cal_iq_new`.
-const fn power_in_window(power: i32) -> bool {
-    power > 0x0fff && power <= 0x2_0000
+fn power_in_window(power: TotalPower) -> bool {
+    power > TotalPower::new(0x0fff) && power <= WINDOW_TOP
 }
+
+/// The window's end: a power above it asks for less gain or more attenuation.
+const WINDOW_TOP: TotalPower = TotalPower::new(0x2_0000);
+
+/// What the search moves the attenuation by.
+const ATTENUATION_STEP: ToneAttenuation = ToneAttenuation::from_quarters(0x18);
 
 /// `phy_set_rx_gain_cal_iq_new(0, …)`, whole: the loopback's seven gain
 /// forces, channel six's D-codes when both are known, the loopback TX-IQ
@@ -433,7 +453,7 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
 ) -> Result<PhyRxIqGainOutcome, PhyFault> {
     let site = WaitSite::RxIqGain;
-    let mut attenuation = 0x30_u8;
+    let mut attenuation = ToneAttenuation::from_quarters(0x30);
     let mut baseband_gain = 0x20_u8;
     let mut dco_configuration = [0x0100_0100, 0];
     // The set-up, once: the loopback's gains, channel six's D-codes when
@@ -504,14 +524,14 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
         if power_in_window(power) {
             break;
         }
-        if power > 0x2_0000 {
+        if power > WINDOW_TOP {
             if baseband_gain != 0 {
                 baseband_gain = 0;
             } else {
-                attenuation = attenuation.saturating_add(0x18).min(0x78);
+                attenuation = attenuation.raised(ATTENUATION_STEP);
             }
         } else {
-            attenuation = attenuation.saturating_sub(0x18);
+            attenuation = attenuation.lowered(ATTENUATION_STEP);
         }
         for index in 0..7 {
             crate::analog::pbus::force(

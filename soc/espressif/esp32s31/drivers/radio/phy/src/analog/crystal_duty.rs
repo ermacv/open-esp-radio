@@ -12,6 +12,7 @@ use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     analog::rfpll::RfpllFrequencyRequest,
     fault::PhyFault,
+    rx::signal_power::SignalPower,
 };
 
 /// The candidates a pass searches.
@@ -24,7 +25,7 @@ const SIGNAL_POWER_SHIFT: u8 = 12;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutySearchOutcome {
     pub best_candidate: u8,
-    pub best_filtered_power: i64,
+    pub best_filtered_power: SignalPower,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,7 +74,7 @@ const fn restore_pbus_transaction(index: u8) -> ForceTest {
 pub struct XtalDutyPassOutcome {
     pub frequency: crate::analog::rfpll::SynthesizerFrequency,
     pub best_candidate: u8,
-    pub best_filtered_power: i64,
+    pub best_filtered_power: SignalPower,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -270,7 +271,7 @@ fn candidate_power<
     candidate: u8,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<i64, PhyFault> {
+) -> Result<SignalPower, PhyFault> {
     crate::analog::i2c::write_byte(counter, registers, DUTY, candidate, record, site)?;
     crate::wait::short_settle(counter, CANDIDATE_SETTLE);
     let mut measure = |registers: &mut _| {
@@ -281,6 +282,7 @@ fn candidate_power<
             record,
             site,
         )
+        .map(SignalPower::get)
     };
     let mut samples = [0_i64; INITIAL_SAMPLE_COUNT as usize];
     for sample in &mut samples {
@@ -306,7 +308,7 @@ fn candidate_power<
         };
         filtered = filtered.wrapping_add(kept);
     }
-    Ok(filtered / SAMPLE_DIVISOR)
+    Ok(SignalPower::new(filtered / SAMPLE_DIVISOR))
 }
 
 /// The pass's set-up as a level run by [`crate::scope::within`]: the tone
@@ -365,7 +367,7 @@ impl<
         crate::hardware::start_phy_calibration_tone(
             self.registers,
             crate::hardware::ToneSelector::Calibration,
-            0,
+            crate::tx::calibration::ToneAttenuation::ZERO,
         );
         pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
@@ -391,7 +393,7 @@ impl<
         crate::hardware::stop_phy_calibration_tone(
             self.registers,
             crate::hardware::ToneSelector::Calibration,
-            0x28,
+            crate::tx::calibration::ToneAttenuation::from_quarters(0x28),
         );
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);

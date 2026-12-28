@@ -104,8 +104,10 @@ mod power_attenuation {
     fn request(initial_attenuation: u8) -> PhyPowerAttenuationRequest {
         PhyPowerAttenuationRequest {
             tone_selector: crate::hardware::ToneSelector::Calibration,
-            initial_attenuation,
-            target_power: 0,
+            initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                initial_attenuation.cast_signed(),
+            ),
+            target_power: crate::calibration::estimator::QuarterDb::new(0),
             reference_codes: LOW_REFERENCE_CODES,
         }
     }
@@ -165,7 +167,9 @@ mod power_attenuation {
 
     fn ended(attenuation: u8, iterations: u8) -> Result<PhyPowerAttenuationOutcome, PhyFault> {
         Ok(PhyPowerAttenuationOutcome {
-            attenuation,
+            attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                attenuation.cast_signed(),
+            ),
             iterations,
         })
     }
@@ -313,7 +317,9 @@ mod tx_cap {
     fn request() -> PhyTxCapSearchRequest {
         PhyTxCapSearchRequest {
             tone_selector: crate::hardware::ToneSelector::Calibration,
-            attenuation: ATTENUATION,
+            attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                ATTENUATION.cast_signed(),
+            ),
         }
     }
 
@@ -457,8 +463,9 @@ mod tx_cap {
                         PhyPowerAttenuationRequest {
                             tone_selector: crate::hardware::ToneSelector::Calibration,
                             // SOURCE: `phy_param[24]`, 0x50.
-                            initial_attenuation: 0x50,
-                            target_power: 0x28,
+                            initial_attenuation:
+                                crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
+                            target_power: crate::calibration::estimator::QuarterDb::new(0x28),
                             reference_codes: LOW_REFERENCE_CODES,
                         },
                         &mut record,
@@ -468,7 +475,7 @@ mod tx_cap {
                         Err(_) => break,
                     }
                 }
-                if !vendor_search(counter, hardware, attenuation, clear, best) {
+                if !vendor_search(counter, hardware, attenuation.byte(), clear, best) {
                     break;
                 }
             }
@@ -517,7 +524,7 @@ mod tx_cap {
             (
                 Ok(PhyTxCapOutcome {
                     capacitance: [7, 13, 7, 13, 7, 13],
-                    attenuation: 0x50,
+                    attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                 }),
                 PhyRecord::CLEAN
             ),
@@ -533,7 +540,7 @@ mod tx_cap {
         let attenuation = |power| {
             capacitance_over(at_power(power))
                 .0
-                .map(|outcome| outcome.attenuation)
+                .map(|outcome| outcome.attenuation.quarters())
         };
         for power in [0x25, 0x2b] {
             assert_eq!(attenuation(power), Ok(0x50), "{power}");

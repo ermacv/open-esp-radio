@@ -378,7 +378,10 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
 fn sample_of(power: i16) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            crate::tx::calibration::phy_tx_power_db(sample, LOW_REFERENCE_CODES) >> 2 == power
+            crate::tx::calibration::phy_tx_power_db(sample, LOW_REFERENCE_CODES)
+                .quarters()
+                .get()
+                == power
         })
         .expect("a sample of that power")
 }

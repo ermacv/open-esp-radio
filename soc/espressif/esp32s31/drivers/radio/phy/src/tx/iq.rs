@@ -14,7 +14,7 @@
 
 use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
-    tx::calibration::PhyTxCalibrationParameters,
+    tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation},
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::temperature_sensor::{Range, Temperature},
@@ -48,17 +48,32 @@ pub(crate) const fn txiq_word(gain: i8, phase: i8) -> u16 {
     ((gain.cast_unsigned() as u16 & 0x3f) << 7) | (phase.cast_unsigned() as u16 & 0x7f)
 }
 
+/// The linear power of a polarity's tone over the reference's, shifted left by ten: the sum of
+/// `phy_txtone_linear_pwr`'s passes, the vendor's halfword.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct MismatchRatio(i16);
+
+impl MismatchRatio {
+    pub const fn new(shifted: i16) -> Self {
+        Self(shifted)
+    }
+
+    pub const fn get(self) -> i16 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqMisPowerRequest {
     pub polarity: TxIqMismatchPolarity,
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqMisPowerOutcome {
-    pub power: [i16; 2],
+    pub power: [MismatchRatio; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,7 +84,7 @@ pub enum PhyTxIqCoefficientKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverRequest {
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
@@ -91,7 +106,7 @@ pub enum PhyTxIqCalibrationVariant {
 pub struct PhyTxIqCalibrationRequest {
     pub variant: PhyTxIqCalibrationVariant,
     pub environment: PhyTxCalibrationParameters,
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
     pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
@@ -101,7 +116,7 @@ pub struct PhyTxIqCalibrationOutcome {
     pub coefficient: u16,
     pub gain: i8,
     pub phase: i8,
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
 }
 
 const fn loopback_gain_transaction(index: u8) -> ForceTest {
@@ -124,7 +139,7 @@ pub struct PhyTxIqInitParameters {
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
     pub channel_6_dcode: [u8; 2],
-    pub initial_attenuation: i8,
+    pub initial_attenuation: ToneAttenuation,
     pub reference_codes: [i16; 2],
 }
 

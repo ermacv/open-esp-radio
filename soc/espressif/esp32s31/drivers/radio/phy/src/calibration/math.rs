@@ -59,11 +59,5 @@ pub const fn saturate_i16(value: i32, upper: i16, lower: i16) -> i16 {
     low_i16(saturate_signed(value, upper as i32, lower as i32))
 }
 
-/// [`saturate_signed`] into an unsigned byte between two unsigned byte
-/// bounds, as [`saturate_i8`].
-pub const fn saturate_u8(value: i32, upper: u8, lower: u8) -> u8 {
-    low_u8(saturate_signed(value, upper as i32, lower as i32))
-}
-
 #[cfg(test)]
 mod tests;

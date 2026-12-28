@@ -22,7 +22,8 @@ const EXIT_PBUS_COUNT: u8 = 7;
 const INITIAL_DCO: u16 = 0x100;
 pub(crate) const MAX_DCO: u16 = 0x1ff;
 const TONE_SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::TxDc;
-const TONE_STEP: u8 = 120;
+const TONE_ATTENUATION: crate::tx::calibration::ToneAttenuation =
+    crate::tx::calibration::ToneAttenuation::MOST;
 const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 
 type GainPosition = oer_portable_values_bounded::Index<{ PHY_TX_DC_GAIN_COUNT as usize }>;
@@ -404,7 +405,11 @@ impl<
         // `phy_start_tx_tone_step`, not the archive `_new` replacement. The
         // original leaf deliberately leaves DAC scale and TX-gain
         // compensation disabled while the comparator search is active.
-        crate::hardware::configure_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
+        crate::hardware::configure_phy_power_control_tone(
+            self.registers,
+            TONE_SELECTOR,
+            TONE_ATTENUATION,
+        );
         Ok(())
     }
 
@@ -413,7 +418,11 @@ impl<
         // `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the selectors and
         // paths, 5 µs, then the stop control, the TX gain compensation and
         // the DAC scale.
-        crate::hardware::disarm_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
+        crate::hardware::disarm_phy_power_control_tone(
+            self.registers,
+            TONE_SELECTOR,
+            TONE_ATTENUATION,
+        );
         crate::wait::short_settle(self.counter, TONE_STOP_SETTLE);
         crate::hardware::release_phy_power_control_tone(self.registers);
         Ok(())

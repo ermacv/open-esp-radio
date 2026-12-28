@@ -91,7 +91,7 @@ pub(crate) fn pwdet<
                     crate::hardware::configure_phy_power_control_tone(
                         registers,
                         crate::hardware::ToneSelector::Calibration,
-                        0x50,
+                        crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                     );
                     let [first, second, last] = REFERENCE_CONTROLS;
                     let mut reference_codes = [0_i16; 2];

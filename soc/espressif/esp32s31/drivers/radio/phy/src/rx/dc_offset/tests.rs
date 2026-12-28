@@ -14,16 +14,16 @@ const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
     control: 0x0fa0,
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
     rx_saturation: crate::rx::saturation::RxSaturation::Clear,
-    previous: PhyDcIqEstimate {
+    previous: PhyRxDcLeast {
         i: 0,
         q: 0,
-        power: 0,
+        power: LeastPower::Of(WholeDb::new(0)),
     },
 };
 
 fn minimum_outcome(
     attempt: u8,
-    power: i32,
+    power: i16,
     readiness_activity_edges: u16,
 ) -> PhyDcIqEstimateOutcome {
     PhyDcIqEstimateOutcome {
@@ -34,7 +34,7 @@ fn minimum_outcome(
         estimate: PhyDcIqEstimate {
             i: i32::from(attempt),
             q: -i32::from(attempt),
-            power,
+            power: WholeDb::new(power),
         },
         readiness_activity_edges,
     }
@@ -49,7 +49,7 @@ fn minimum_accepts_a_first_low_power_or_a_third_mid_power_estimate() {
         panic!("low power must complete")
     };
     assert_eq!(outcome.attempts, 1);
-    assert_eq!(outcome.estimate.power, 35);
+    assert_eq!(outcome.estimate.power, LeastPower::Of(WholeDb::new(35)));
     let mut policy = PhyRxDcMinimumPolicyState::new(MINIMUM_REQUEST.previous);
     assert!(matches!(
         policy.accept(MINIMUM_REQUEST, minimum_outcome(0, 40, 0)),
@@ -65,14 +65,14 @@ fn minimum_accepts_a_first_low_power_or_a_third_mid_power_estimate() {
         panic!("third mid power must complete")
     };
     assert_eq!(outcome.attempts, 3);
-    assert_eq!(outcome.estimate.power, 40);
+    assert_eq!(outcome.estimate.power, LeastPower::Of(WholeDb::new(40)));
 }
 #[test]
 fn rejected_searches_preserve_the_previous_slot_and_exhaust_after_eight() {
-    let previous = PhyDcIqEstimate {
+    let previous = PhyRxDcLeast {
         i: 17,
         q: -9,
-        power: 3,
+        power: LeastPower::Of(WholeDb::new(3)),
     };
     let request = PhyRxDcMinimumRequest {
         previous,
@@ -91,10 +91,10 @@ fn rejected_searches_preserve_the_previous_slot_and_exhaust_after_eight() {
             assert_eq!(outcome.readiness_activity_edges, 8);
             assert_eq!(
                 outcome.estimate,
-                PhyDcIqEstimate {
+                PhyRxDcLeast {
                     i: 17,
                     q: -9,
-                    power: 0x38
+                    power: LeastPower::NoneQuiet
                 }
             );
         }
@@ -115,10 +115,10 @@ fn a_clean_attempt_after_activity_is_admitted_and_saturation_can_admit_activity(
     assert_eq!(outcome.attempts, 2);
     assert_eq!(
         outcome.estimate,
-        PhyDcIqEstimate {
+        PhyRxDcLeast {
             i: 1,
             q: -1,
-            power: 35
+            power: LeastPower::Of(WholeDb::new(35))
         }
     );
     assert_eq!(outcome.readiness_activity_edges, 1);

@@ -12,6 +12,7 @@ pub use quality::PhyRxGainDcQuality;
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::{calibration::estimator::WholeDb, rx::dc_offset::LeastPower};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationStage {
@@ -105,8 +106,8 @@ pub const fn rx_dc_calibration_correction(delta: i32, threshold: i32, shift: u8)
 pub(super) struct PhyRxDcCalibrationPolicyState {
     pub(super) current: [u16; 2],
     pub(super) iteration: u8,
-    pub(super) low: crate::calibration::estimator::PhyDcIqEstimate,
-    pub(super) measurement: crate::calibration::estimator::PhyDcIqEstimate,
+    pub(super) low: crate::rx::dc_offset::PhyRxDcLeast,
+    pub(super) measurement: crate::rx::dc_offset::PhyRxDcLeast,
     pub(super) readiness_activity_edges: u16,
 }
 
@@ -124,15 +125,15 @@ impl PhyRxDcCalibrationPolicyState {
         Self {
             current: initial,
             iteration: 0,
-            low: crate::calibration::estimator::PhyDcIqEstimate {
+            low: crate::rx::dc_offset::PhyRxDcLeast {
                 i: 0,
                 q: 0,
-                power: 0,
+                power: LeastPower::Of(WholeDb::new(0)),
             },
-            measurement: crate::calibration::estimator::PhyDcIqEstimate {
+            measurement: crate::rx::dc_offset::PhyRxDcLeast {
                 i: 0,
                 q: 0,
-                power: 0,
+                power: LeastPower::Of(WholeDb::new(0)),
             },
             readiness_activity_edges: 0,
         }
@@ -144,7 +145,7 @@ impl PhyRxDcCalibrationPolicyState {
         population: u8,
         threshold: i32,
         level: DcLevel,
-        estimate: crate::calibration::estimator::PhyDcIqEstimate,
+        estimate: crate::rx::dc_offset::PhyRxDcLeast,
         readiness_activity_edges: u16,
     ) -> Round {
         self.readiness_activity_edges = self
@@ -178,7 +179,7 @@ impl PhyRxDcCalibrationPolicyState {
         let mut correction_i = rx_dc_calibration_correction(delta_i, threshold, shift);
         let mut correction_q = rx_dc_calibration_correction(delta_q, threshold, shift);
         if request.stage == PhyRxDcCalibrationStage::Baseband {
-            if power >= 45 {
+            if power >= LeastPower::Of(WholeDb::new(45)) {
                 correction_i = 0;
                 correction_q = 0;
             }
@@ -190,7 +191,7 @@ impl PhyRxDcCalibrationPolicyState {
 
         let converged = delta_i.wrapping_abs() <= threshold
             && delta_q.wrapping_abs() <= threshold
-            && power < 46;
+            && power < LeastPower::Of(WholeDb::new(46));
         // ROM `phy_pbus_rx_dco_cal_1step_new` stores the codes it forces at
         // the start of each iteration into its caller's output and returns
         // that output, so the correction of the final unconverged iteration

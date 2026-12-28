@@ -252,7 +252,7 @@ pub struct PhyWifiCalibration {
     pub tx_power_curve: [i8; 3],
     pub tx_power_corrections: [i8; 3],
     pub tx_power_adjustment: i8,
-    pub calibrated_attenuation: u8,
+    pub calibrated_attenuation: crate::ToneAttenuation,
     pub tx_iq_config: u16,
     pub tx_iq_coefficient: u16,
     /// RX IQ's coefficient, converted.

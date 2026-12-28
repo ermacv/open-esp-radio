@@ -19,18 +19,19 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 
 use super::{
-    PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
+    MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
     PhyTxIqCoefficientKind, PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome,
     PhyTxIqInitParameters, PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
     loopback_gain_transaction, txiq_coefficient,
 };
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
+    calibration::estimator::QuarterDb,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
     tx::{
-        calibration::PhyPowerAttenuationRequest,
+        calibration::{PhyPowerAttenuationRequest, ToneAttenuation},
         power_detector::sar_signal_reference,
         sar::{ReadyPoll, ToneArm},
     },
@@ -56,14 +57,17 @@ const LOOPBACK_GAIN_FORCES: u8 = 7;
 
 /// The power a calibration's attenuation search aims at. SOURCE: libphy
 /// `phy_rfcal_txiq`'s call of `phy_get_power_atten`.
-const TARGET_POWER: i16 = 0x40;
+const TARGET_POWER: QuarterDb = QuarterDb::new(0x40);
 
 /// The tone selector of both phases. SOURCE: libphy `phy_txiq_cal_init`.
 const SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::Calibration;
 
 /// The second phase's attenuation below the first's. SOURCE: libphy
 /// `phy_txiq_cal_init`.
-const LOOPBACK_ATTENUATION_STEP: u8 = 0x28;
+const LOOPBACK_ATTENUATION_STEP: ToneAttenuation = ToneAttenuation::from_quarters(0x28);
+
+/// The gain's mismatch attenuation below the phase's. SOURCE: rev0 ROM `phy_txiq_cover`.
+const GAIN_ATTENUATION_STEP: ToneAttenuation = ToneAttenuation::from_quarters(12);
 
 /// The frequency both phases calibrate at: 2 437 MHz, a frequency of the
 /// table. SOURCE: libphy `phy_txiq_cal_init`'s
@@ -105,7 +109,7 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
     arm: ToneArm,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<i16, PhyFault> {
+) -> Result<MismatchRatio, PhyFault> {
     let mut power = 0_i16;
     for _ in 0..LINEAR_POWER_PASSES {
         let sample = crate::tx::sar::tone_sar::<K>(
@@ -130,7 +134,7 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
         );
         power = power.wrapping_add(ratio);
     }
-    Ok(power)
+    Ok(MismatchRatio::new(power))
 }
 
 /// `phy_txiq_get_mis_pwr`, whole: for each polarity its configuration, its
@@ -152,7 +156,7 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     // polarity, then its sample.
     registers.configure_txiq_mismatch_power_first(
         request.polarity,
-        request.attenuation,
+        request.attenuation.byte(),
         request.selector.word(),
     );
     crate::wait::short_settle(counter, POLARITY_SETTLE);
@@ -182,7 +186,8 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
 
 /// The gain's correction from the inverted polarity's mismatch powers.
 /// SOURCE: libphy `phy_txiq_cover`, the minimum's zero read as one.
-fn gain_delta([first, second]: [i16; 2]) -> i8 {
+fn gain_delta(power: [MismatchRatio; 2]) -> i8 {
+    let [first, second] = power.map(MismatchRatio::get);
     // Two 16-bit powers' difference times 0x800 lies within 28 bits.
     let delta = i32::from(second)
         .wrapping_sub(i32::from(first))
@@ -198,7 +203,8 @@ fn gain_delta([first, second]: [i16; 2]) -> i8 {
 
 /// The phase's correction from the normal polarity's mismatch powers.
 /// SOURCE: libphy `phy_txiq_cover`, the 16-bit sum's zero read as one.
-fn phase_delta([first, second]: [i16; 2]) -> i8 {
+fn phase_delta(power: [MismatchRatio; 2]) -> i8 {
+    let [first, second] = power.map(MismatchRatio::get);
     // Two 16-bit powers' difference times 0x1000 lies within 29 bits.
     let delta = i32::from(first)
         .wrapping_sub(i32::from(second))
@@ -258,7 +264,7 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
             registers,
             mismatch(
                 TxIqMismatchPolarity::Inverted,
-                request.attenuation.saturating_sub(12),
+                request.attenuation.lowered(GAIN_ATTENUATION_STEP),
             ),
             record,
             site,
@@ -740,8 +746,7 @@ pub(crate) fn tx_iq_init<
 ) -> Result<super::TxIqWritten<'a>, PhyFault> {
     use crate::analog::i2c::write_byte;
     let site = WaitSite::TxIqField;
-    let attenuation =
-        crate::calibration::math::saturate_u8(i32::from(parameters.initial_attenuation), 0x78, 0);
+    let attenuation = parameters.initial_attenuation.bounded();
     crate::analog::rfpll::set_table_frequency::<K>(
         counter,
         registers,
@@ -788,7 +793,7 @@ pub(crate) fn tx_iq_init<
         registers,
         phase(
             PhyTxIqCalibrationVariant::Loopback,
-            attenuation.saturating_sub(LOOPBACK_ATTENUATION_STEP),
+            attenuation.lowered(LOOPBACK_ATTENUATION_STEP),
         ),
         record,
     )?;
@@ -802,6 +807,7 @@ pub(crate) fn tx_iq_init<
 
 #[cfg(test)]
 mod tests {
+    use super::super::MismatchRatio;
     use super::{gain_delta, phase_delta};
 
     /// `phy_txiq_cover`'s corrections from a mismatch power's pair: the
@@ -834,7 +840,10 @@ mod tests {
             ([20000, 16000], -16, -35),
         ] {
             assert_eq!(
-                (gain_delta(pair), phase_delta(pair)),
+                (
+                    gain_delta(pair.map(MismatchRatio::new)),
+                    phase_delta(pair.map(MismatchRatio::new))
+                ),
                 (gain, phase),
                 "{pair:?}"
             );

@@ -168,7 +168,7 @@ const DCO: [u16; 4] = [0x101, 0x0ff, 0x102, 0x0fe];
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
     capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
-    initial_attenuation: 40,
+    initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
     reference_codes: REFERENCE_CODES,
 };
 

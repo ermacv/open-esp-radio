@@ -13,8 +13,9 @@ use crate::{
         i2c::{Address, analog_i2c},
         rfpll::{TableFrequency, table_frequency},
     },
+    calibration::estimator::{QuarterDb, SixteenthDb},
     fault::PhyFault,
-    tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
+    tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation, phy_tx_power_db},
 };
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
@@ -306,9 +307,11 @@ const CHANNEL_SIX: TableFrequency = table_frequency!(6);
 type PointChannel = Index<{ CHANNEL_FREQUENCIES.len() }>;
 const POWER_CONTROL_MAX_ITERATIONS: u8 = 10;
 
-const fn average_measured_power(first: i16, second: i16) -> i16 {
-    let average = first.wrapping_add(second).wrapping_add(4) >> 3;
-    if average < 0 { 0 } else { average }
+/// The mean of two measured powers in quarters of a decibel, rounded to the nearest and not below
+/// zero, as `phy_rfcal_pwrctrl` takes it (+0xec..+0xfe).
+const fn average_measured_power(first: SixteenthDb, second: SixteenthDb) -> QuarterDb {
+    let average = first.get().wrapping_add(second.get()).wrapping_add(4) >> 3;
+    QuarterDb::new(if average < 0 { 0 } else { average })
 }
 
 /// Channel six's TX capacitance written, whole, as vendor
@@ -338,17 +341,18 @@ pub(crate) fn bluetooth_tx_cap<
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointRequest {
-    pub target: i16,
+    pub target: QuarterDb,
     pub tone_selector: crate::hardware::ToneSelector,
-    pub base_attenuation: i16,
-    pub initial_serial_error: i16,
+    pub base_attenuation: ToneAttenuation,
+    /// What the point's first tone asks for.
+    pub initial_attenuation: ToneAttenuation,
     pub reference_codes: [i16; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointOutcome {
     pub correction: i8,
-    pub attenuation: u8,
+    pub attenuation: ToneAttenuation,
     pub iterations: u8,
 }
 
@@ -356,7 +360,7 @@ pub struct PhyPowerControlPointOutcome {
 pub struct PhyTxPowerParameters {
     pub environment: PhyTxCalibrationParameters,
     pub capacitance: [u8; 6],
-    pub initial_attenuation: u8,
+    pub initial_attenuation: ToneAttenuation,
     /// Existing SAR reference codes. Wi-Fi replaces these during its
     /// reference phase; Bluetooth consumes the values established earlier in
     /// the shared cold-calibration graph.
@@ -370,7 +374,7 @@ pub struct PhyTxPowerOutcome {
     pub power_curve: [i8; 3],
     pub point_corrections: [i8; 3],
     pub power_adjustment: i8,
-    pub final_attenuation: u8,
+    pub final_attenuation: ToneAttenuation,
 }
 
 impl PhyTxPowerOutcome {
@@ -383,12 +387,6 @@ impl PhyTxPowerOutcome {
         power_adjustment: 0,
         final_attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
     };
-
-    /// The final attenuation as the TX IQ's initialization reads it: the
-    /// byte read signed, which its saturation then holds to 0 to 0x78.
-    pub(crate) const fn iq_initial_attenuation(&self) -> i8 {
-        self.final_attenuation.cast_signed()
-    }
 }
 
 /// The proof that [`tx_power`] wrote its place; a reader borrows the
@@ -441,11 +439,11 @@ impl PhyTxPowerMode {
         }
     }
 
-    const fn base_attenuation(self) -> i16 {
-        match self {
+    const fn base_attenuation(self) -> ToneAttenuation {
+        ToneAttenuation::from_quarters(match self {
             Self::Wifi => 52,
             Self::Bluetooth => 8,
-        }
+        })
     }
 
     const fn tone_selector(self) -> crate::hardware::ToneSelector {
@@ -489,14 +487,17 @@ const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
 /// The TX capacitance's byte, written whole.
 const TX_CAP_BYTE: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
 
+/// The most that a point asks for.
+const MOST_REQUESTED: ToneAttenuation = ToneAttenuation::from_quarters(100);
+
 /// The attenuation a point asks for: its base and its serial error,
-/// within 0 to 100.
-const fn requested_attenuation(base_attenuation: i16, serial_error: i16) -> u8 {
-    crate::calibration::math::saturate_u8(
-        base_attenuation.wrapping_add(serial_error) as i32,
-        100,
+/// within 0 to [`MOST_REQUESTED`].
+const fn requested_attenuation(base: ToneAttenuation, serial_error: i16) -> ToneAttenuation {
+    ToneAttenuation::from_quarters(crate::calibration::math::saturate_i8(
+        (base.quarters() as i16).wrapping_add(serial_error) as i32,
+        MOST_REQUESTED.quarters(),
         0,
-    )
+    ))
 }
 
 /// One point of `phy_rfcal_pwrctrl`, whole: up to ten iterations of the
@@ -523,7 +524,8 @@ pub(crate) fn power_control_point<
     // `phy_param[0x1aa] = 1` around all three point searches: the point's
     // conversions clear the arm after ready.
     let arm = crate::tx::sar::ToneArm::Cleared;
-    let mut serial_error = request.initial_serial_error;
+    let base = i16::from(request.base_attenuation.quarters());
+    let mut serial_error = i16::from(request.initial_attenuation.quarters()).wrapping_sub(base);
     let mut previous_error = 2_i16;
     let mut iteration = 0_u8;
     loop {
@@ -533,7 +535,7 @@ pub(crate) fn power_control_point<
             request.tone_selector,
             requested,
         );
-        let mut powers = [0_i16; 2];
+        let mut powers = [SixteenthDb::new(0); 2];
         for power in &mut powers {
             let sample = crate::tx::sar::tone_sar::<K>(
                 counter,
@@ -548,18 +550,23 @@ pub(crate) fn power_control_point<
         }
         let [first, second] = powers;
         let error = crate::calibration::math::saturate_i16(
-            i32::from(average_measured_power(first, second).wrapping_sub(request.target)),
+            i32::from(
+                average_measured_power(first, second)
+                    .above(request.target)
+                    .get(),
+            ),
             24,
             -24,
         );
         let converged = (error == 0 && iteration != 0) || (error == -1 && previous_error == 1);
-        let hit_limit = (requested == 0 && error < 0) || (requested == 100 && error > 0);
+        let hit_limit = (requested == ToneAttenuation::ZERO && error < 0)
+            || (requested == MOST_REQUESTED && error > 0);
         if converged || hit_limit || iteration.wrapping_add(1) == POWER_CONTROL_MAX_ITERATIONS {
             crate::hardware::stop_phy_power_detector_tone(registers);
             // Complete ROM `phy_rfcal_pwrctrl` saturates only values below
             // -24. Wi-Fi's baseline 52 naturally caps the positive side at
             // 48, while Bluetooth's baseline 8 legitimately reaches 92.
-            let raw = i16::from(requested).wrapping_sub(request.base_attenuation);
+            let raw = i16::from(requested.quarters()).wrapping_sub(base);
             return Ok(PhyPowerControlPointOutcome {
                 // The ROM's byte store of the correction, -24 at least.
                 correction: crate::calibration::math::low_i8(i32::from(raw.max(-24))),
@@ -582,7 +589,7 @@ struct Points {
     reference_codes: [i16; 2],
     power_curve: [i8; 3],
     point_corrections: [i8; 3],
-    attenuation: u8,
+    attenuation: ToneAttenuation,
 }
 
 /// `phy_tx_pwctrl_init`, whole: `phy_tx_pwctrl_init_cal_new` in `mode`,
@@ -760,10 +767,10 @@ fn calibrate<
             counter,
             registers,
             PhyPowerControlPointRequest {
-                target: 56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT)),
+                target: QuarterDb::new(56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT))),
                 tone_selector: mode.tone_selector(),
                 base_attenuation,
-                initial_serial_error: i16::from(points.attenuation).wrapping_sub(base_attenuation),
+                initial_attenuation: points.attenuation,
                 reference_codes: points.reference_codes,
             },
             record,
@@ -776,12 +783,9 @@ fn calibrate<
             outcome.correction
         };
         *this.slot(&mut points.power_curve) = point;
-        // The ROM's byte stores of the base and of the sum.
-        points.attenuation = point
-            .wrapping_add(crate::calibration::math::low_i8(i32::from(
-                base_attenuation,
-            )))
-            .cast_unsigned();
+        // The ROM's byte store of the sum.
+        points.attenuation =
+            ToneAttenuation::from_quarters(point.wrapping_add(base_attenuation.quarters()));
         channel = this.next();
     }
     Ok(points)
@@ -802,7 +806,7 @@ fn reference_codes<
     crate::hardware::configure_phy_power_control_tone(
         registers,
         crate::hardware::ToneSelector::Calibration,
-        0x50,
+        ToneAttenuation::from_quarters(0x50),
     );
     let mut codes = [0_i16; 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {

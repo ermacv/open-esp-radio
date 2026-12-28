@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
 fn sample_of_level(level: i16, codes: [i16; 2]) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            let db = crate::tx::calibration::phy_tx_power_db(sample, codes);
+            let db = crate::tx::calibration::phy_tx_power_db(sample, codes).get();
             (db.wrapping_mul(2).wrapping_add(4) >> 3).max(0) == level
         })
         .expect("a sample of that level")
@@ -28,12 +28,14 @@ mod power_control_point {
     /// to 30 can be read.
     const TARGET: i16 = 26;
 
-    fn request(base: i16, serial: i16) -> PhyPowerControlPointRequest {
+    fn request(base: i8, serial: i8) -> PhyPowerControlPointRequest {
         PhyPowerControlPointRequest {
-            target: TARGET,
+            target: crate::calibration::estimator::QuarterDb::new(TARGET),
             tone_selector: crate::hardware::ToneSelector::Calibration,
-            base_attenuation: base,
-            initial_serial_error: serial,
+            base_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(base),
+            initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                base + serial,
+            ),
             reference_codes: LOW_REFERENCE_CODES,
         }
     }
@@ -43,8 +45,8 @@ mod power_control_point {
     /// (`phy_tx_pwctrl_init_cal_new` forces `phy_param[0x1aa]` to 1): its
     /// outcome.
     fn point(
-        base: i16,
-        serial: i16,
+        base: i8,
+        serial: i8,
         errors: &[i16],
         tones: &[u8],
     ) -> Result<PhyPowerControlPointOutcome, PhyFault> {
@@ -82,14 +84,15 @@ mod power_control_point {
     }
 
     fn ended(
-        base: i16,
+        base: i8,
         attenuation: u8,
         iterations: u8,
     ) -> Result<PhyPowerControlPointOutcome, PhyFault> {
         Ok(PhyPowerControlPointOutcome {
-            correction: i8::try_from((i16::from(attenuation) - base).max(-24))
-                .expect("a correction"),
-            attenuation,
+            correction: (attenuation.cast_signed() - base).max(-24),
+            attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
+                attenuation.cast_signed(),
+            ),
             iterations,
         })
     }
@@ -156,11 +159,35 @@ mod power_control_point {
         assert_eq!(point(90, 10, &[0], &[100, 100]), ended(90, 100, 2));
     }
 
-    /// The serial error is ROM's i16: a base of 100 and a serial error of
-    /// 130 ask for 100, held, not a wrapped byte.
+    /// A start below zero is held at 0 for the tone alone: the error moves it from where it stood.
+    /// No calibration gives one ([`crate::tx::calibration::ToneAttenuation`]); what the vendor makes
+    /// of it was read off a run.
+    ///
+    /// SOURCE(esp32s31): `phy_tx_pwctrl_init_cal_new` from `phy_param[24]` = 255 and 236 over a
+    /// silent detector, each error held at 24: 0, 17, 35, 53, 71, 89, 100 and 0, 0, 16, 34, 52, 70,
+    /// 88, 100.
     #[test]
-    fn the_serial_error_is_sixteen_bits_wide() {
-        assert_eq!(point(100, 130, &[0], &[100, 100]), ended(100, 100, 2));
+    fn a_start_below_zero_is_read_with_its_sign() {
+        assert_eq!(
+            point(20, -21, &[-26], &[0]),
+            ended(20, 0, 1),
+            "no less than none"
+        );
+        let hot = &[24][..];
+        assert_eq!(
+            point(20, -21, hot, &[0, 17, 35, 53, 71, 89, 100]),
+            ended(20, 100, 7)
+        );
+        assert_eq!(
+            point(20, -40, hot, &[0, 0, 16, 34, 52, 70, 88, 100]),
+            ended(20, 100, 8)
+        );
+    }
+
+    /// A point asks for 100 at the most, however much stands before it.
+    #[test]
+    fn an_attenuation_above_a_hundred_asks_for_a_hundred() {
+        assert_eq!(point(100, 20, &[0], &[100, 100]), ended(100, 100, 2));
     }
 
     /// Ten iterations at most; the correction is held at -24 from below.
@@ -214,7 +241,7 @@ mod tx_power {
         PhyTxPowerParameters {
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
-            initial_attenuation: 40,
+            initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
             reference_codes: REFERENCE_CODES,
         }
     }
@@ -419,7 +446,7 @@ mod tx_power {
                 power_curve: [12, 14, 14],
                 point_corrections: [-12, -12, -10],
                 power_adjustment: 32,
-                final_attenuation: 42,
+                final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             }),
         );
     }
@@ -441,7 +468,7 @@ mod tx_power {
                 power_curve: [10, 12, 12],
                 point_corrections: [32, 32, 34],
                 power_adjustment: 78,
-                final_attenuation: 42,
+                final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             })
         );
     }

@@ -423,7 +423,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiCalibratedAttenuation,
-        [u32::from(wifi.calibrated_attenuation)],
+        [u32::from(wifi.calibrated_attenuation.byte())],
     );
     words(
         readings,
