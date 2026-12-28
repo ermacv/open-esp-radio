@@ -56,8 +56,7 @@ every way out (`scope::within`), are the vendor's: the BBPLL calibration
 memory's base. No wait leaves through the timer: the force's settles are
 1 µs each. A compact generator keeps only arithmetic state, never a whole
 image. Wi-Fi's middle gain table holds three values (0, 0x80, 0x100), each
-a seed row both pinned profiles select (`tx::gain::BasebandGain`); a row of
-the 32-bit output is none of them, so the publication cannot meet one.
+with its row of the seed (`tx::gain::BasebandGain`).
 
 Full cold registration belongs to
 [the registration](../target_port/registration.rs), not the periodic
