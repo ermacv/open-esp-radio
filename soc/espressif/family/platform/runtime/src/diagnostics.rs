@@ -4,6 +4,7 @@
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 
+use crate::fault_record::HartId;
 use crate::panic::{FILE_BYTES, Kept, MESSAGE_BYTES, PanicRecord};
 use crate::starts::Start;
 
@@ -64,8 +65,13 @@ fn panicked(early: &mut impl EarlyLog, record: &PanicRecord) -> Written {
 
 /// Why hart `hart` left reset, as its raw code. What a retained record tells may be of an older
 /// start and is no proof of it.
-pub fn reset_cause(hart: u8, raw: u32) -> EarlyLine {
-    early_line!(Info, "hart {} left reset by cause {}", hart, Hex(raw))
+pub fn reset_cause(hart: HartId, raw: u32) -> EarlyLine {
+    early_line!(
+        Info,
+        "hart {} left reset by cause {}",
+        hart.octet(),
+        Hex(raw)
+    )
 }
 
 #[cfg(test)]
