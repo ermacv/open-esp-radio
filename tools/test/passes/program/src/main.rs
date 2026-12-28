@@ -1,4 +1,4 @@
-//! Passes of the data engine over the model of a port, for `oer-tools-test-pass-count`, which
+//! Passes of the data engine over the model of a port, for `oer-tools-test-passes-count`, which
 //! runs each of [`cases::CASES`] on the evaluator and counts between two marks. Nothing of it runs
 //! on a chip.
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]

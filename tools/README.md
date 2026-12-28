@@ -14,8 +14,9 @@ says of a tool holds for all of them.
 ```text
 tools/
   fw/         `cargo fw`: build, check and compare an image, write it to a board, run it
-  test/       the layer test (names, roots, unsafe boundary) and the runner of the
-              compile-fail cases
+  test/       the layer test (names, roots, unsafe boundary), the runner of the
+              compile-fail cases, and `cargo passes`: what a pass of the data engine
+              costs in instructions
   lint/       `cargo lint`: Clippy over the three lists: all code and all tests, all code
               without its tests, an image's code alone
   vendor/     the ROM and library copies, provenance and the PHY archive audit; cli/ is

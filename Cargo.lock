@@ -4767,17 +4767,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-tools-test-pass-count"
+name = "oer-tools-test-passes-count"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "oer-analysis-elf",
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-execute",
+ "oer-build-chip-profile",
+ "oer-build-image-build",
+ "oer-build-repository-checkout",
+ "oer-build-repository-toolchain",
+ "oer-os-command-line",
+ "oer-os-files",
+ "oer-os-process",
  "oer-portable-values-address-space",
 ]
 
 [[package]]
-name = "oer-tools-test-pass-program"
+name = "oer-tools-test-passes-program"
 version = "0.1.0"
 dependencies = [
  "emballoc",

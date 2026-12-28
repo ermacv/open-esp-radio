@@ -1,5 +1,5 @@
 [package]
-name = "oer-tools-test-pass-program"
+name = "oer-tools-test-passes-program"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish = false
 description = "Passes of the data engine over the model of a port, built for the chip's processor to be counted in instructions"
 
 [[bin]]
-name = "oer-tools-test-pass-program"
+name = "oer-tools-test-passes-program"
 path = "src/main.rs"
 test = false
 bench = false
@@ -20,7 +20,7 @@ oer-portable-memory-placement = { path = "../../../../portable/memory/placement"
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
-oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac", features = ["test-support"] }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-core-datapath = { path = "../../../../protocols/ieee80211/core/datapath" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../../../protocols/ieee80211/core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-runtime = { path = "../../../../protocols/ieee80211/runtime" }

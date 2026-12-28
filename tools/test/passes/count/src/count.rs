@@ -1,0 +1,384 @@
+//! A case run on the evaluator, and each instruction between its marks laid to what it is of.
+//!
+//! An instruction is of the innermost function around it that is no library's: of those inlined
+//! at it, by the program's debug information, and of its callers', which a shadow of the stack
+//! knows. If the engine wrote that function, the engine is charged; if the model of the port or
+//! the network of the case did, it is not. A step has every instruction that it or anything under
+//! it runs.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use oer_analysis_riscv_decode::Width;
+use oer_analysis_riscv_execute::{
+    A, Attempt, Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs,
+    Stop, Stored, Watch, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei,
+};
+
+use crate::Result;
+use crate::image::{self, At, Image};
+use crate::names::{Writer, path, short, writer};
+
+const RUNS: Runs = Runs::base()
+    .with(M)
+    .with(A)
+    .with(C)
+    .with(Zba)
+    .with(Zbb)
+    .with(Zbs)
+    .with(Zcb)
+    .with(Zcmp)
+    .with(Zicsr)
+    .with(Zifencei);
+
+/// Where a case returns to: no segment holds it.
+const SENTINEL: u32 = 0xffff_fff0;
+/// Far above what any case runs: the program stays in a loop.
+const MOST: u64 = 500_000_000;
+/// The octets of a line of the code's cache.
+///
+/// SOURCE: `soc/espressif/esp32s31/facts`, the L1 instruction cache's line.
+const LINE: u32 = 64;
+
+/// The engine's steps that the report tells, by the names of their functions: those that the
+/// board's counters stood around (`research/757-6` of the notes). They lie in each other:
+/// `intake` holds those from `answers` to `publish`, `grants` asks too, `publish` has the attempts.
+pub(crate) const STEPS: [&str; 14] = [
+    "receive_round",
+    "settled",
+    "advance_places",
+    "intake",
+    "answers",
+    "raises",
+    "asking",
+    "level",
+    "grants",
+    "write_own",
+    "publish",
+    "publish_own",
+    "publish_chosen",
+    "attempt",
+];
+
+/// The steps an instruction lies in, a bit each by its place in [`STEPS`].
+type InSteps = u32;
+
+/// What one function had.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Of {
+    pub(crate) instructions: u64,
+    /// The lines of code it ran through between two marks, summed over the goes.
+    pub(crate) lines: u64,
+    /// Its size in the image; zero of a function that is told as it was written.
+    pub(crate) octets: u64,
+}
+
+/// A counted case.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Case {
+    pub(crate) name: String,
+    /// The goes counted, each from a mark to a mark, and the frames of them all.
+    pub(crate) goes: u64,
+    pub(crate) frames: u64,
+    pub(crate) engine: Of,
+    /// The instructions of the model's port and of the case's network.
+    pub(crate) around: u64,
+    pub(crate) steps: [u64; STEPS.len()],
+    /// The engine's functions as the image has them, with what is inlined in each.
+    pub(crate) placed: BTreeMap<String, Of>,
+    /// The engine's functions as they were written, wherever they are inlined.
+    pub(crate) written: BTreeMap<String, Of>,
+}
+
+/// What an address of the program is.
+#[derive(Clone)]
+struct Place {
+    /// The function of the image that holds it.
+    placed: Rc<str>,
+    octets: u32,
+    /// The innermost function around it that is no library's, if one is inlined there.
+    written: Option<(Rc<str>, Writer)>,
+    steps: InSteps,
+}
+
+/// A caller that waits for its callee.
+struct Caller {
+    /// Where its callee returns to.
+    back: u32,
+    steps: InSteps,
+    written: Option<(Rc<str>, Writer)>,
+}
+
+/// What the evaluator's bus saw at the last instruction.
+#[derive(Default)]
+struct Seen {
+    /// A transfer: its target, and the return address then.
+    called: Cell<Option<(u32, u32)>>,
+    marked: Cell<Option<u32>>,
+}
+
+struct Port<'a> {
+    mark: u32,
+    seen: &'a Seen,
+}
+
+impl Bus for Port<'_> {
+    fn load(&mut self, _: At, _: Width, _: At, _: Repeat) -> Loaded {
+        Loaded::NotMine
+    }
+
+    fn store(&mut self, _: At, _: Width, _: u32, _: At) -> Stored {
+        Stored::NotMine
+    }
+
+    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
+        let back = registers.get(Reg::RA).unwrap_or(0);
+        self.seen.called.set(Some((target.get(), back)));
+        if target.get() == self.mark {
+            self.seen.marked.set(registers.get(Reg::A0));
+        }
+        Called::NotTaken
+    }
+}
+
+/// The lines each function ran through in this go.
+#[derive(Default)]
+struct Lines(BTreeMap<Rc<str>, BTreeSet<u32>>);
+
+impl Lines {
+    fn ran(&mut self, function: &Rc<str>, line: u32) {
+        match self.0.get_mut(function) {
+            Some(lines) => {
+                lines.insert(line);
+            }
+            None => {
+                self.0.insert(function.clone(), BTreeSet::from([line]));
+            }
+        }
+    }
+
+    /// The go is over: its lines are added to `to`.
+    fn over(&mut self, to: &mut BTreeMap<String, Of>) {
+        for (function, lines) in core::mem::take(&mut self.0) {
+            let of = to.entry(function.to_string()).or_default();
+            of.lines = of.lines.saturating_add(lines.len() as u64);
+        }
+    }
+}
+
+struct Counting<'a> {
+    image: &'a Image,
+    seen: &'a Seen,
+    places: BTreeMap<u32, Place>,
+    callers: Vec<Caller>,
+    /// The instruction that ran last.
+    last: u32,
+    /// Between a mark that begins and one that ends.
+    counts: bool,
+    case: Case,
+    lines: BTreeSet<u32>,
+    placed: Lines,
+    written: Lines,
+}
+
+impl Counting<'_> {
+    fn place(&mut self, pc: u32) -> Place {
+        if let Some(place) = self.places.get(&pc) {
+            return place.clone();
+        }
+        let function = self
+            .image
+            .function(pc)
+            .and_then(|at| self.image.functions.get(at));
+        let name = function.map_or("?", |function| function.name.as_str());
+        let mut around: Vec<String> = self
+            .image
+            .symbolizer
+            .frames(At::new(pc))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|frame| frame.function)
+            .map(|name| path(&name))
+            .collect();
+        if around.is_empty() {
+            around.push(path(name));
+        }
+        let mut place = Place {
+            placed: short(&path(name)).into(),
+            octets: function.map_or(0, |function| function.octets),
+            written: None,
+            steps: 0,
+        };
+        for path in &around {
+            let by = writer(path);
+            if by == Writer::Language {
+                continue;
+            }
+            let name = short(path);
+            if by == Writer::Engine {
+                place.steps |= steps_named(&name);
+            }
+            place.written.get_or_insert_with(|| (name.into(), by));
+        }
+        self.places.insert(pc, place.clone());
+        place
+    }
+
+    /// The callers of the instruction at `pc`, which runs behind [`Self::last`].
+    fn follow(&mut self, pc: u32) {
+        if let Some((target, back)) = self.seen.called.take()
+            && target == pc
+            // A call: the return address lies right behind it. A jump keeps its caller's.
+            && back.wrapping_sub(self.last) <= 4
+            && back != self.last
+        {
+            let from = self.place(self.last);
+            let above = self.callers.last();
+            let caller = Caller {
+                back,
+                steps: from.steps | above.map_or(0, |caller| caller.steps),
+                written: from
+                    .written
+                    .or_else(|| above.and_then(|caller| caller.written.clone())),
+            };
+            self.callers.push(caller);
+        }
+        while self.callers.last().is_some_and(|caller| caller.back == pc) {
+            self.callers.pop();
+        }
+    }
+}
+
+/// The steps that the function `name` is.
+fn steps_named(name: &str) -> InSteps {
+    let last = name.rsplit("::").next().unwrap_or("");
+    STEPS
+        .iter()
+        .zip(0_u32..)
+        .filter(|(step, _)| **step == last)
+        .fold(0, |steps, (_, bit)| steps | 1 << bit)
+}
+
+impl Watch for Counting<'_> {
+    fn runs(&mut self, pc: At, _: u32) {
+        let pc = pc.get();
+        self.follow(pc);
+        self.last = pc;
+        if !self.counts {
+            return;
+        }
+        let place = self.place(pc);
+        let above = self.callers.last();
+        let steps = place.steps | above.map_or(0, |caller| caller.steps);
+        let written = place
+            .written
+            .or_else(|| above.and_then(|caller| caller.written.clone()));
+        let Some((written, Writer::Engine)) = written else {
+            self.case.around = self.case.around.saturating_add(1);
+            return;
+        };
+        let line = pc / LINE;
+        self.lines.insert(line);
+        self.placed.ran(&place.placed, line);
+        self.written.ran(&written, line);
+        let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
+        one(&mut self.case.engine);
+        let placed = self
+            .case
+            .placed
+            .entry(place.placed.to_string())
+            .or_default();
+        one(placed);
+        placed.octets = place.octets.into();
+        one(self.case.written.entry(written.to_string()).or_default());
+        for (step, bit) in self.case.steps.iter_mut().zip(0_u32..) {
+            if steps >> bit & 1 != 0 {
+                *step = step.saturating_add(1);
+            }
+        }
+    }
+
+    fn touches(&mut self, _: Attempt, _: At, _: u32) {}
+}
+
+/// The file and the line of the call that returns to `back`, unless a library made it.
+fn written_at(image: &Image, back: u32) -> Option<String> {
+    let frames = image
+        .symbolizer
+        .frames(At::new(back.wrapping_sub(2)))
+        .ok()?;
+    frames.into_iter().find_map(|frame| {
+        let by = writer(&path(frame.function.as_deref()?));
+        let file = frame.file.filter(|_| by != Writer::Language)?;
+        Some(format!("{file}:{}", frame.line.unwrap_or(0)))
+    })
+}
+
+/// `case` of `image`, run and counted.
+pub(crate) fn count(image: &Image, case: &image::Case) -> Result<Case> {
+    let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
+    let mut machine = Machine::new(memory, case.entry, At::new(SENTINEL), RUNS)
+        .map_err(|error| format!("{error:?}"))?;
+    for register in Reg::every() {
+        if register != Reg::RA {
+            machine.registers_mut().set(register, 0);
+        }
+    }
+    machine.registers_mut().set(Reg::SP, image.stack());
+    let seen = Seen::default();
+    let mut port = Port {
+        mark: image.mark,
+        seen: &seen,
+    };
+    let mut counting = Counting {
+        image,
+        seen: &seen,
+        places: BTreeMap::new(),
+        callers: Vec::new(),
+        last: 0,
+        counts: false,
+        case: Case {
+            name: case.name.clone(),
+            ..Case::default()
+        },
+        lines: BTreeSet::new(),
+        placed: Lines::default(),
+        written: Lines::default(),
+    };
+    for _ in 0..MOST {
+        match machine.run_watched(&mut port, &mut counting, 1) {
+            End::Stopped {
+                stop: Stop::Budget, ..
+            } => {}
+            End::Returned { .. } => return Ok(counting.case),
+            End::Stopped { pc, stop, .. } => {
+                return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
+            }
+        }
+        if machine.pc().get() == image.fails {
+            let places = counting
+                .callers
+                .iter()
+                .rev()
+                .filter_map(|caller| written_at(image, caller.back));
+            let places: Vec<String> = places.take(6).collect();
+            return Err(format!("{} fails: {}", case.name, places.join(", from ")).into());
+        }
+        match seen.marked.take() {
+            Some(1) => counting.counts = true,
+            Some(_) => {
+                counting.counts = false;
+                let of = &mut counting.case;
+                of.goes = of.goes.saturating_add(1);
+                of.frames = of.frames.saturating_add(case.together.into());
+                let lines = core::mem::take(&mut counting.lines).len() as u64;
+                of.engine.lines = of.engine.lines.saturating_add(lines);
+                counting.placed.over(&mut of.placed);
+                counting.written.over(&mut of.written);
+            }
+            None => {}
+        }
+    }
+    Err(format!("{} does not end", case.name).into())
+}

@@ -1,0 +1,177 @@
+//! The program's ELF as the evaluator takes it: its memory, its functions, and its cases.
+
+use oer_analysis_elf::dwarf::Symbolizer;
+use oer_analysis_elf::{Executable, ProgramHeaderKind, SymbolKind};
+use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_portable_values_address_space::{Address, Image as Space};
+
+use crate::Result;
+
+pub(crate) type At = Address<Space>;
+
+/// Where the stack of a case lies: behind every address of the program's.
+const STACK: u32 = 0x8000_0000;
+/// It holds the case's own places too.
+const STACK_BYTES: u32 = 0x40_0000;
+
+pub(crate) struct Function {
+    pub(crate) name: String,
+    pub(crate) begins: u32,
+    pub(crate) octets: u32,
+}
+
+/// One case: its function, and how many frames lie between two of its marks.
+pub(crate) struct Case {
+    pub(crate) name: String,
+    pub(crate) entry: At,
+    pub(crate) together: u32,
+}
+
+/// What a segment may be used for.
+#[derive(Clone, Copy)]
+enum Use {
+    Runs,
+    Reads,
+    Writes,
+}
+
+pub(crate) struct Image {
+    pub(crate) functions: Vec<Function>,
+    pub(crate) cases: Vec<Case>,
+    /// The function whose argument says where the count begins and ends.
+    pub(crate) mark: u32,
+    /// Where the program goes when a case fails, and stays.
+    pub(crate) fails: u32,
+    pub(crate) symbolizer: Symbolizer,
+    segments: Vec<(At, Use, Vec<u8>)>,
+}
+
+fn address(of: u64) -> Result<u32> {
+    Ok(u32::try_from(of)?)
+}
+
+impl Image {
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self> {
+        let elf = Executable::read(bytes)?;
+        let mut functions = Vec::new();
+        for symbol in elf.symbols() {
+            if symbol.kind == SymbolKind::Text && symbol.size != 0 {
+                functions.push(Function {
+                    name: symbol.demangled(),
+                    begins: address(symbol.address)?,
+                    octets: address(symbol.size)?,
+                });
+            }
+        }
+        functions.sort_by_key(|function| function.begins);
+        functions.dedup_by_key(|function| function.begins);
+        let begins = |name: &str| {
+            functions
+                .iter()
+                .find(|function| function.name.ends_with(name))
+                .map(|function| function.begins)
+                .ok_or_else(|| format!("the program has no function {name}"))
+        };
+        let mark = begins("::cases::mark")?;
+        let fails = begins("::rust_begin_unwind")?;
+
+        let mut segments = Vec::new();
+        for header in elf.program_headers() {
+            if header.kind != ProgramHeaderKind::Load || header.memory_size == 0 {
+                continue;
+            }
+            let mut octets = elf
+                .segments()
+                .find(|segment| segment.address == header.address)
+                .map(|segment| segment.data.to_vec())
+                .unwrap_or_default();
+            octets.truncate(usize::try_from(header.file_size)?);
+            octets.resize(usize::try_from(header.memory_size)?, 0);
+            let used = if header.executable() {
+                Use::Runs
+            } else if header.writable() {
+                Use::Writes
+            } else {
+                Use::Reads
+            };
+            segments.push((At::new(address(header.address)?), used, octets));
+        }
+
+        // A table of words of the program's, by its name.
+        let table = |name: &str| -> Result<Vec<u32>> {
+            let missing = || format!("the program has no table {name}");
+            let symbol = elf
+                .symbols()
+                .find(|symbol| symbol.demangled().ends_with(name))
+                .ok_or_else(missing)?;
+            let length = usize::try_from(symbol.size)?;
+            let octets = elf
+                .segments()
+                .find_map(|segment| segment.bytes(symbol.address, length))
+                .ok_or_else(missing)?;
+            let (words, _) = octets.as_chunks::<4>();
+            Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
+        };
+        let mut cases = Vec::new();
+        for (entry, together) in table("::cases::CASES")?
+            .into_iter()
+            .zip(table("::cases::FRAMES")?)
+        {
+            let function = functions
+                .iter()
+                .find(|function| function.begins == entry)
+                .ok_or("a case is no function of the program")?;
+            let name = function.name.rsplit("::").next().unwrap_or("");
+            cases.push(Case {
+                name: name.replace('_', " "),
+                entry: At::new(entry),
+                together,
+            });
+        }
+        Ok(Self {
+            functions,
+            cases,
+            mark,
+            fails,
+            symbolizer: Symbolizer::new(bytes)?,
+            segments,
+        })
+    }
+
+    /// The function that `pc` lies in, by its place among them.
+    pub(crate) fn function(&self, pc: u32) -> Option<usize> {
+        let behind = self
+            .functions
+            .partition_point(|function| function.begins <= pc);
+        let at = behind.checked_sub(1)?;
+        let function = self.functions.get(at)?;
+        (pc.wrapping_sub(function.begins) < function.octets).then_some(at)
+    }
+
+    /// The program's memory as it begins, with a stack.
+    pub(crate) fn memory(&self) -> Vec<Segment> {
+        let mut segments: Vec<Segment> = self
+            .segments
+            .iter()
+            .map(|(at, used, octets)| {
+                let octets = octets.clone();
+                Segment::new(
+                    *at,
+                    match used {
+                        Use::Runs => Contents::Code(octets),
+                        Use::Reads => Contents::ReadOnly(octets),
+                        Use::Writes => Contents::Data(octets),
+                    },
+                )
+            })
+            .collect();
+        let stack = Contents::Data(vec![0; STACK_BYTES as usize]);
+        segments.push(Segment::new(At::new(STACK), stack));
+        segments
+    }
+
+    /// The stack's top.
+    pub(crate) const fn stack(&self) -> u32 {
+        STACK + STACK_BYTES - 16
+    }
+}
