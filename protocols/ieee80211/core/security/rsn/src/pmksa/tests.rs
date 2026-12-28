@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_engine::{Done, software};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{address::Bssid, management::MAX_SSID_LEN};
 
@@ -204,8 +205,15 @@ fn an_owned_cache_outlives_connections_without_shared_state() {
         );
         // An RSN element, as an association names it.
         const RSN: [u8; 4] = [0x30, 2, 1, 0];
-        let binding = cached.pmk().bind_association_security_ies(&RSN);
-        assert!(binding.matches(&Pmk::from_bytes([7; 32]), &RSN));
+        let binding = cached
+            .pmk()
+            .bind_association_security_ies(&RSN, &mut software())
+            .done();
+        assert!(
+            binding
+                .matches(&Pmk::from_bytes([7; 32]), &RSN, &mut software())
+                .done()
+        );
     }
     cache.remove(bssid);
     assert!(cache.resume(bssid, b"lab").is_none());

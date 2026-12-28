@@ -9,6 +9,7 @@
 //! role's.
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, SaeOfferedCommit};
@@ -18,7 +19,7 @@ use super::computation::{
     Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
     SaeCredential, SaeFailure,
 };
-use super::{Likeness, SaeError, SaeKeys, likeness};
+use super::{Likeness, SaeError, SaeKeys, SaeUnread, likeness};
 
 /// The asker of a station's operations.
 pub struct StationAsker(());
@@ -53,14 +54,23 @@ pub struct SaeCommitting {
 impl SaeCommitting {
     /// The Commit of the station `local` to the access point `peer`, by the
     /// password element of `method`.
-    pub fn new(credential: &SaeCredential, method: SaePwe, local: Eui48, peer: Eui48) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// The hash engine stopped: the exchange does not begin.
+    pub fn new<E: Engines>(
+        credential: &SaeCredential,
+        method: SaePwe,
+        (local, peer): (Eui48, Eui48),
+        engines: &mut E,
+    ) -> Result<Self, SaeFailure> {
+        Ok(Self {
             local,
             peer,
-            part: OwnPart::Element(ElementPart::new(method, credential, local, peer)),
+            part: OwnPart::Element(ElementPart::new(method, credential, local, peer, engines)?),
             asking: Asking::Owed,
             asker: StationAsker(()),
-        }
+        })
     }
 
     pub fn computing(&self) -> SaeComputing {
@@ -82,11 +92,11 @@ impl SaeCommitting {
     /// # Errors
     ///
     /// The exchange is over.
-    pub fn completed<R: RandomSource>(
+    pub fn completed<E: Engines, R: RandomSource>(
         self,
         completion: Completion<StationAsker>,
         credential: &SaeCredential,
-        random: &mut R,
+        lent: (&mut E, &mut R),
     ) -> Result<Progress<Self, SaeCommitted>, SaeFailure> {
         let Self {
             local,
@@ -96,7 +106,7 @@ impl SaeCommitting {
             ..
         } = self;
         Ok(
-            match part.completed(completion, credential, local, peer, random)? {
+            match part.completed(completion, credential, (local, peer), lent)? {
                 Progress::Next(part) => Progress::Next(Self {
                     local,
                     peer,
@@ -126,22 +136,27 @@ impl SaeCommitted {
         &self.own.values
     }
 
-    /// Look at the access point's Commit; nothing is computed.
+    /// Look at the access point's Commit; nothing is computed but the salt of a long list
+    /// of rejected groups.
     ///
     /// # Errors
     ///
     /// It is the station's own, sent back ([`SaeError::Reflection`]), which
     /// answers nothing. Else the exchange fails: one of its two values is the station's own
-    /// ([`SaeError::HalfReflected`]), or a number is out of its range.
-    pub fn offered(&self, peer: SaeOfferedCommit<'_>) -> Result<SaeClaim, SaeError> {
+    /// ([`SaeError::HalfReflected`]), or a number is out of its range, or the engine stopped.
+    pub fn offered<E: Engines>(
+        &self,
+        peer: SaeOfferedCommit<'_>,
+        engines: &mut E,
+    ) -> Result<SaeClaim, SaeUnread> {
         match likeness(&peer.values, &self.own.values) {
             Likeness::Another => {}
-            Likeness::Same => return Err(SaeError::Reflection),
-            Likeness::Half => return Err(SaeError::HalfReflected),
+            Likeness::Same => return Err(SaeError::Reflection.into()),
+            Likeness::Half => return Err(SaeError::HalfReflected.into()),
         }
         // The access point salts the keyseed with the groups that it names, and the station, which names none, with
         // the same (IEEE Std 802.11-2024, 12.4.5.4).
-        Claimed::new(peer.values, peer.rejected_groups).map(SaeClaim)
+        Claimed::new(peer.values, peer.rejected_groups, engines).map(SaeClaim)
     }
 
     /// Compute the keys with the access point's Commit.
@@ -195,9 +210,10 @@ impl SaeKeying {
     /// # Errors
     ///
     /// The exchange is over.
-    pub fn completed(
+    pub fn completed<E: Engines>(
         self,
         completion: Completion<StationAsker>,
+        engines: &mut E,
     ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
         let Self {
             own, step, asker, ..
@@ -210,6 +226,7 @@ impl SaeKeying {
                     own: &own,
                     peer: &peer,
                 },
+                engines,
             )? {
                 Progress::Next(part) => Step::Keys(peer, part),
                 Progress::Done(keys) => return Ok(Progress::Done(keys)),

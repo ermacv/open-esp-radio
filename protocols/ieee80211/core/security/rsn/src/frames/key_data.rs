@@ -9,6 +9,7 @@ use super::{
 use crate::announced::{AnnouncedParameters, RsnParametersDigest};
 use crate::bip::BipPacketNumber;
 use oer_portable_crypto_contracts_engine::Aes128Key;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
@@ -233,12 +234,32 @@ enum KeyDataContext<'a> {
 /// elements and KDEs it does not understand (IEEE Std 802.11-2024, 12.7.2).
 /// One such KDE comes in every Message 3 of an access point with beacon
 /// protection, the BIGTK's (12.7.6.4).
-pub fn parse_gtk_key_data(
+///
+/// # Errors
+///
+/// It is refused, or the engine stopped as what the access point announced was compared.
+pub fn parse_gtk_key_data<E: Engines>(
     bytes: &[u8],
     announced: AnnouncedParameters<'_>,
     group_management: Option<GroupManagementCipher>,
-) -> Result<RsnGroupKeys, RsnFrameError> {
+    engines: &mut E,
+) -> Result<RsnGroupKeys, KeyDataUnread<E::Stop>> {
+    if let AnnouncedParameters::Overridden { digest, .. } = &announced {
+        let said = KeyDataElements::new(bytes).filter_map(Result::ok);
+        if RsnParametersDigest::of(said, engines).map_err(KeyDataUnread::Engine)? != *digest {
+            return Err(KeyDataUnread::Frame(RsnFrameError::OverriddenMismatch));
+        }
+    }
     parse_key_data(bytes, KeyDataContext::Message3(announced), group_management)
+        .map_err(KeyDataUnread::Frame)
+}
+
+/// Why the key data of a Message 3 gives no keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyDataUnread<S> {
+    Frame(RsnFrameError),
+    /// The engine stopped: whether it has what the access point announced is not known.
+    Engine(S),
 }
 
 /// Parse the decrypted key-data body of a connected-state Group Message 1.
@@ -264,12 +285,6 @@ fn parse_key_data(
     let mut igtk = None;
     let mut transition = PersonalTransition::Unsaid;
 
-    if let KeyDataContext::Message3(AnnouncedParameters::Overridden { digest, .. }) = &context {
-        let said = KeyDataElements::new(bytes).filter_map(Result::ok);
-        if RsnParametersDigest::of(said) != *digest {
-            return Err(RsnFrameError::OverriddenMismatch);
-        }
-    }
     for element in KeyDataElements::new(bytes) {
         let element = element.map_err(|_| RsnFrameError::MalformedKeyData)?;
         let Some(&first) = element.first() else {

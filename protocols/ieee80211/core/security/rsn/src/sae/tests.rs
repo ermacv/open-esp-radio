@@ -3,6 +3,7 @@ use super::whole::{
     peer_element, point, sswu,
 };
 use super::*;
+use crate::test_engine::{Done, software};
 use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeOfferedCommit};
 use p256::{
     FieldElement, ProjectivePoint,
@@ -125,18 +126,24 @@ fn both_peers_derive_one_pmk_and_verify_each_confirm() {
         assert_eq!(station.pmk.as_bytes(), access_point.pmk.as_bytes());
         assert_eq!(station.pmkid, access_point.pmkid);
         assert_eq!(
-            access_point.verify_peer_confirm(&station.own_confirm(1)),
+            access_point.verify_peer_confirm(
+                &station.own_confirm(1, &mut software()).done(),
+                &mut software()
+            ),
             Ok(1)
         );
         assert_eq!(
-            station.verify_peer_confirm(&access_point.own_confirm(7)),
+            station.verify_peer_confirm(
+                &access_point.own_confirm(7, &mut software()).done(),
+                &mut software()
+            ),
             Ok(7)
         );
-        let mut forged = station.own_confirm(1);
+        let mut forged = station.own_confirm(1, &mut software()).done();
         forged[5] ^= 1;
         assert_eq!(
-            access_point.verify_peer_confirm(&forged),
-            Err(SaeError::ConfirmMismatch)
+            access_point.verify_peer_confirm(&forged, &mut software()),
+            Err(SaeUnread::Refused(SaeError::ConfirmMismatch))
         );
     }
 }
@@ -164,8 +171,11 @@ fn a_wrong_password_fails_the_confirm() {
     let station_keys = station.process(access_point.values()).unwrap();
     let access_point_keys = access_point.process(station.values()).unwrap();
     assert_eq!(
-        access_point_keys.verify_peer_confirm(&station_keys.own_confirm(1)),
-        Err(SaeError::ConfirmMismatch)
+        access_point_keys.verify_peer_confirm(
+            &station_keys.own_confirm(1, &mut software()).done(),
+            &mut software()
+        ),
+        Err(SaeUnread::Refused(SaeError::ConfirmMismatch))
     );
 }
 

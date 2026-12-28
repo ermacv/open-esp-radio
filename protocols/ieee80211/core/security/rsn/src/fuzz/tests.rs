@@ -17,6 +17,7 @@ use std::vec::Vec;
 
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 
+use crate::test_engine::{Done, software};
 use super::*;
 use crate::bip::BipPacketNumber;
 use crate::{
@@ -30,21 +31,12 @@ use crate::{
     },
     sae::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, WholeError},
 };
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::sae::{SaeOfferedCommit, anti_clogging_token};
 
 /// The captured Message 3's PTK and its decrypted key data.
 fn message3() -> (crate::Ptk, Vec<u8>) {
     let frame = EapolKeyFrame::parse(&MESSAGE3).unwrap();
-    let pmk = {
-        let mut derivation =
-            crate::PmkDerivation::new(b"open-esp-radio-m3", b"oer-m3-784").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
+    let pmk = { crate::test_engine::password_key(b"open-esp-radio-m3", b"oer-m3-784") };
     let ptk = pmk.derive_ptk(
         Akm::PskSha256,
         PtkContext {
@@ -52,8 +44,7 @@ fn message3() -> (crate::Ptk, Vec<u8>) {
             supplicant_address: Eui48::new([0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c]),
             authenticator_nonce: frame.nonce(),
             supplicant_nonce: SNONCE,
-        },
-    );
+        }, &mut software()).done();
     let plain = crate::test_unwrap_bytes(ptk.kek(), frame.key_data()).unwrap();
     let plain = Vec::from(plain.as_slice());
     (ptk, plain)
@@ -76,7 +67,7 @@ fn eapol(count: usize) {
                 frame.key_identifier(),
                 frame.key_data(),
             );
-            let _ = frame.check_mic(&ptk, &mut SoftwareAes128);
+            let _ = frame.check_mic(&ptk, &mut software());
         }
     });
 }
@@ -96,8 +87,8 @@ fn key_data(count: usize) {
     let (_, plain) = message3();
     inputs(&[&plain], count, 200, |bytes| {
         for protection in [None, BIP] {
-            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, protection));
-            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[0xf4, 1, 0x20] }, protection));
+            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, protection, &mut software()));
+            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[0xf4, 1, 0x20] }, protection, &mut software()));
             drop(parse_group_gtk_key_data(bytes, protection));
         }
     });
@@ -173,12 +164,12 @@ fn bip(count: usize) {
     frame[0] = 0xc0;
     frame[4] = 0xff;
     transmitter
-        .protect(&mut SoftwareAes128, &mut frame)
+        .protect(&mut software(), &mut frame)
         .unwrap();
     let seed = frame.to_vec();
     inputs(&[&seed], count, 120, |bytes| {
         let mut receiver = BipReceiver::new(&igtk);
-        let _ = receiver.verify(&mut SoftwareAes128, bytes);
+        let _ = receiver.verify(&mut software(), bytes);
     });
 }
 
@@ -210,7 +201,7 @@ fn ccmp(count: usize) {
         for spp in [Spp::NotNegotiated, Spp::Negotiated] {
             copy.clear();
             copy.extend_from_slice(bytes);
-            let _ = CcmpAssociation::new(spp).open(&mut SoftwareAes128, &key, &mut copy);
+            let _ = CcmpAssociation::new(spp).open(&mut software(), &key, &mut copy);
         }
     });
 }
@@ -301,7 +292,7 @@ fn sae_exchange(count: usize) {
     let (own, peer) = sae_peers();
     let keys = own.process(peer.values()).unwrap();
     let peer_keys = peer.process(own.values()).unwrap();
-    let confirm = peer_keys.own_confirm(1);
+    let confirm = peer_keys.own_confirm(1, &mut software()).done();
     let mut commit = [0; 98];
     let length = peer
         .values()
@@ -313,7 +304,7 @@ fn sae_exchange(count: usize) {
         .unwrap()
         .len();
     inputs(&[&confirm, &commit[..length]], count, 120, |bytes| {
-        let _ = keys.verify_peer_confirm(bytes);
+        let _ = keys.verify_peer_confirm(bytes, &mut software());
         if let Ok(commit) = SaeOfferedCommit::parse(
             bytes,
             oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
@@ -340,7 +331,7 @@ fn the_seeds_are_real_frames() {
     // the parsers' depths rather than stopping at the first check.
     assert!(EapolKeyFrame::parse(&MESSAGE3).is_ok());
     let (_, plain) = message3();
-    assert!(parse_gtk_key_data(&plain, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, BIP).is_ok());
+    assert!(parse_gtk_key_data(&plain, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, BIP, &mut software()).is_ok());
     assert!(validate_rsn_element(&RSN_IE).is_ok());
     let _ = GroupKeyId::new(1);
 }

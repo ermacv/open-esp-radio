@@ -24,6 +24,9 @@ the one in the place of the answer, and writes the state behind it into that pla
 returned by value. The end of the run erases what it left in the engine. Words hold octets, the
 first the least significant.
 
+`engines::Engines` is the set of both that a step of a protocol is lent, with one `Stop`: a step has one
+end for a stop, whichever engine it was. `Pair` is the set of two engines.
+
 `curve` is the other form of an operation: a request and its completion, for
 the operations on P-256, which take longer than a step may hold its
 task. An `Operation` lends its operands for the start and carries `Asked`, the

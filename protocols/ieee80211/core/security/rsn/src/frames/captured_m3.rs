@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::announced::AnnouncedParameters;
+use crate::test_engine::{Done, software};
 use oer_protocols_ieee802_wire::Eui48;
 
 /// The negotiated group management cipher of an association that protects
@@ -19,7 +20,6 @@ use oer_protocols_ieee802_wire::Eui48;
 const BIP: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher> =
     Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128);
 use crate::{Akm, EapolKeyFrame, EapolKeyMessage, PtkContext};
-use oer_portable_crypto_software_aes::SoftwareAes128;
 
 pub(crate) const MESSAGE3: [u8; 187] = [
     0x02, 0x03, 0x00, 0xb7, 0x02, 0x13, 0xcb, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -56,25 +56,20 @@ const GTK: [u8; 16] = [
 fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
     let frame = EapolKeyFrame::parse(&MESSAGE3).unwrap();
     assert_eq!(frame.message(), EapolKeyMessage::PairwiseMessage3);
-    let pmk = {
-        let mut derivation =
-            crate::PmkDerivation::new(b"open-esp-radio-m3", b"oer-m3-784").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(
-        Akm::PskSha256,
-        PtkContext {
-            authenticator_address: Eui48::new([0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4]),
-            supplicant_address: Eui48::new([0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c]),
-            authenticator_nonce: frame.nonce(),
-            supplicant_nonce: SNONCE,
-        },
-    );
-    assert!(frame.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+    let pmk = { crate::test_engine::password_key(b"open-esp-radio-m3", b"oer-m3-784") };
+    let ptk = pmk
+        .derive_ptk(
+            Akm::PskSha256,
+            PtkContext {
+                authenticator_address: Eui48::new([0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4]),
+                supplicant_address: Eui48::new([0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c]),
+                authenticator_nonce: frame.nonce(),
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done();
+    assert!(frame.check_mic(&ptk, &mut software()).is_ok());
     let plain = crate::test_unwrap_bytes(ptk.kek(), frame.key_data()).unwrap();
     let keys = parse_gtk_key_data(
         plain.as_slice(),
@@ -83,6 +78,7 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
             rsnxe: &[],
         },
         BIP,
+        &mut software(),
     )
     .unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
@@ -104,6 +100,7 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
                 rsnxe: &[],
             },
             BIP,
+            &mut software(),
         )
         .unwrap();
         let install = crate::keys::RsnKeyInstall::group(&keys.gtk, frame.key_receive_sequence());

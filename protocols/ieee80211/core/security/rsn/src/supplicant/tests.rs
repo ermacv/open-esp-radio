@@ -4,12 +4,11 @@ use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 use super::*;
 use crate::frames::RsnTxFrame;
-use crate::test_engine::{Packet, Refusing};
+use crate::test_engine::{Done, Packet, refusing, software};
 use crate::{
     frames::{RsnGtk, RsnPlainKeyData},
     keys::RsnKeyKind,
 };
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RSN_KEY_DATA_CAPACITY;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
@@ -53,16 +52,11 @@ fn process(
     frame: Packet,
     pmk: &Pmk,
 ) -> Result<RsnStaEapol<Infallible>, RsnStaError<Infallible>> {
-    handshake.on_eapol(frame.key_frame(), pmk, &mut SoftwareAes128)
+    handshake.on_eapol(frame.key_frame(), pmk, &mut software())
 }
 
 fn test_pmk() -> Pmk {
-    let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-    loop {
-        if let Some(pmk) = derivation.step() {
-            break pmk;
-        }
-    }
+    crate::test_engine::password_key(b"password", b"ssid")
 }
 
 fn handshake() -> RsnStaHandshake {
@@ -106,7 +100,7 @@ fn owned(frame: &RsnTxFrame<512>) -> Packet {
 
 /// `message`, written and signed.
 fn written(message: &crate::frames::RsnSigned<'_>) -> RsnTxFrame<512> {
-    RsnTxFrame::written(Eui48::new(AP), message, &mut SoftwareAes128).unwrap()
+    RsnTxFrame::written(Eui48::new(AP), message, &mut software()).unwrap()
 }
 
 fn context() -> PtkContext {
@@ -129,7 +123,7 @@ fn encrypted_message3(ptk: &Ptk, key_rsc: [u8; 8], plain_key_data: &[u8]) -> Pac
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     owned(&frame)
 }
@@ -145,7 +139,7 @@ fn group_message1(
     connected: &mut RsnConnectedSupplicant,
     frame: Packet,
 ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<Infallible>> {
-    connected.on_group_message1(frame.key_frame(), &mut SoftwareAes128)
+    connected.on_group_message1(frame.key_frame(), &mut software())
 }
 
 fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
@@ -158,7 +152,7 @@ fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
         &[0x55; 24],
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let completed_message3 = RsnCompletedMessage3::capture(message3.key_frame().unwrap());
     let (key_confirmation, key_encryption) = ptk.connected_keys();
@@ -225,7 +219,9 @@ fn group_kde(key_id: u8, key: u8) -> [u8; 24] {
 #[test]
 fn resolves_m1_through_typed_install_and_authenticated_m4() {
     let pmk = test_pmk();
-    let expected_ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let expected_ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let mut handshake = handshake();
 
     let message1 = RsnTxFrame::<512>::message1(
@@ -243,7 +239,7 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     let key = message2.key_frame().unwrap();
     assert_eq!(key.replay_counter().get(), 1);
     assert_eq!(key.key_data(), &RSN);
-    assert!(key.check_mic(&expected_ptk, &mut SoftwareAes128).is_ok());
+    assert!(key.check_mic(&expected_ptk, &mut software()).is_ok());
 
     let plain = message3_plain();
     let rsc = [7, 6, 5, 4, 3, 2, 0, 0];
@@ -277,7 +273,7 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
         message4
             .key_frame()
             .unwrap()
-            .check_mic(&expected_ptk, &mut SoftwareAes128)
+            .check_mic(&expected_ptk, &mut software())
             .is_ok()
     );
     assert_eq!(connected.supplicant.replay_counter().get(), 2);
@@ -321,7 +317,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
     });
     for used in [duplicate.clone(), bad_mic, changed, older] {
         // The engine that refuses shows that no MIC is computed.
-        let refused = connected.on_message3(used.key_frame(), &mut Refusing);
+        let refused = connected.on_message3(used.key_frame(), &mut refusing(usize::MAX));
         assert!(matches!(
             refused,
             Err(RsnConnectedSupplicantError::StaleReplayCounter)
@@ -331,7 +327,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
         bytes[9..17].copy_from_slice(&3_u64.to_be_bytes());
     });
     let Ok(RsnConnectedMessage3::Again(request)) =
-        connected.on_message3(counted.key_frame(), &mut SoftwareAes128)
+        connected.on_message3(counted.key_frame(), &mut software())
     else {
         panic!("the authenticator says it again")
     };
@@ -339,7 +335,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
     let key = message4.key_frame().unwrap();
     assert_eq!(key.message(), crate::EapolKeyMessage::PairwiseMessage4);
     assert_eq!(key.replay_counter().get(), 3);
-    assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+    assert!(key.check_mic(&ptk, &mut software()).is_ok());
 }
 
 #[test]
@@ -350,7 +346,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[0] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_protocol.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(wrong_protocol.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::ProtocolVersionMismatch)
     ));
 
@@ -359,7 +355,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&((key_info & !0x0007) | 1).to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_descriptor.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(wrong_descriptor.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::UnsupportedDescriptorVersion)
     ));
 
@@ -368,7 +364,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&key_info.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_flags.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(wrong_flags.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::UnsupportedMessage)
     ));
 
@@ -376,7 +372,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[9..17].copy_from_slice(&1_u64.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_replay.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(wrong_replay.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::StaleReplayCounter)
     ));
 
@@ -384,23 +380,21 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[17] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_anonce.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(wrong_anonce.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::AuthenticatorNonceMismatch)
     ));
 }
 
 #[test]
 fn an_older_request_answered_late_does_not_move_the_frontier_back() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+    let pmk = { crate::test_engine::password_key(b"password", b"ssid") };
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
     let frame = |counter| {
         RsnTxFrame::<512>::group_message1(
             crate::Akm::Psk,
@@ -410,7 +404,7 @@ fn an_older_request_answered_late_does_not_move_the_frontier_back() {
             group_key_data(&ptk).as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap()
     };
     let older = group_message1(&mut connected, owned(&frame(3))).unwrap();
@@ -431,15 +425,10 @@ fn an_older_request_answered_late_does_not_move_the_frontier_back() {
 
 #[test]
 fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let pmk = { crate::test_engine::password_key(b"password", b"ssid") };
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let frame = RsnTxFrame::<512>::group_message1(
         crate::Akm::Psk,
         Eui48::new(LOCAL),
@@ -448,9 +437,12 @@ fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
         group_key_data(&ptk).as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
     let request = group_message1(&mut connected, owned(&frame)).unwrap();
     assert_eq!(request.replay_counter().get(), 3);
     assert_eq!(
@@ -467,7 +459,7 @@ fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
         response
             .key_frame()
             .unwrap()
-            .check_mic(&ptk, &mut SoftwareAes128)
+            .check_mic(&ptk, &mut software())
             .is_ok()
     );
     assert_eq!(connected.replay_counter().get(), 3);
@@ -486,15 +478,10 @@ fn a_group_message1_installs_once_and_a_copy_of_it_draws_no_answer() {
 
 #[test]
 fn connected_group_rekey_rejects_bad_mic_and_stale_replay() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let pmk = { crate::test_engine::password_key(b"password", b"ssid") };
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let valid = RsnTxFrame::<512>::group_message1(
         crate::Akm::Psk,
         Eui48::new(LOCAL),
@@ -503,13 +490,16 @@ fn connected_group_rekey_rejects_bad_mic_and_stale_replay() {
         group_key_data(&ptk).as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let mut bytes = [0; 512];
     bytes[..valid.as_bytes().len()].copy_from_slice(valid.as_bytes());
     bytes[81] ^= 1;
     let invalid = Packet::of(&bytes[..valid.as_bytes().len()]);
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
     assert!(matches!(
         group_message1(&mut connected, invalid),
         Err(RsnConnectedSupplicantError::InvalidMic)
@@ -523,7 +513,7 @@ fn connected_group_rekey_rejects_bad_mic_and_stale_replay() {
         group_key_data(&ptk).as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     assert!(matches!(
         group_message1(&mut connected, owned(&stale)),
@@ -560,7 +550,9 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
 /// A handshake past Message 1 and the encrypted Message 3 it now awaits.
 fn awaiting_encrypted_message3() -> (RsnStaHandshake, Packet, Pmk, Ptk) {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let mut handshake = handshake();
     let message1 = RsnTxFrame::<512>::message1(
         crate::Akm::Psk,
@@ -593,7 +585,7 @@ fn a_recorded_message3_installs_nothing_behind_the_first() {
     assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
     let refused = |handshake: &mut RsnStaHandshake, packet: Packet| {
         // The engine that refuses shows that no MIC is computed.
-        let refused = handshake.on_eapol(packet.key_frame(), &pmk, &mut Refusing);
+        let refused = handshake.on_eapol(packet.key_frame(), &pmk, &mut refusing(usize::MAX));
         assert!(matches!(
             refused,
             Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
@@ -648,7 +640,7 @@ fn failed_message3_key_data_unwrap_ends_the_handshake_with_the_engine_error() {
     // Under PSK the MIC is HMAC-SHA1 and takes no engine: only the unwrap
     // meets the refusal.
     assert!(matches!(
-        handshake.on_eapol(message3.key_frame(), &pmk, &mut Refusing),
+        handshake.on_eapol(message3.key_frame(), &pmk, &mut refusing(usize::MAX)),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyUnwrap(REFUSED)))
     ));
 }
@@ -666,11 +658,11 @@ fn message3_key_data_beyond_the_bound_ends_the_handshake() {
         &long,
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let message3 = Packet::of(message3.as_bytes());
     assert!(matches!(
-        handshake.on_eapol(message3.key_frame(), &pmk, &mut SoftwareAes128),
+        handshake.on_eapol(message3.key_frame(), &pmk, &mut software()),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyDataTooLong))
     ));
 }
@@ -691,7 +683,9 @@ fn message3_key_data_that_does_not_parse_ends_the_handshake() {
 #[test]
 fn key_data_that_is_none_uses_its_counter() {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let frame = |counter, key_data: &[u8]| {
         let frame = RsnTxFrame::<1024>::group_message1(
             crate::Akm::Psk,
@@ -700,7 +694,7 @@ fn key_data_that_is_none_uses_its_counter() {
             [9; 8],
             key_data,
         );
-        let frame = frame.unwrap().authenticate(&ptk, &mut SoftwareAes128);
+        let frame = frame.unwrap().authenticate(&ptk, &mut software());
         Packet::of(frame.unwrap().as_bytes())
     };
     let whole = group_key_data(&ptk);
@@ -721,7 +715,10 @@ fn key_data_that_is_none_uses_its_counter() {
         }),
     ];
     for (key_data, is) in cases {
-        let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+        let mut connected = connected(
+            pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+                .done(),
+        );
         let why = group_message1(&mut connected, frame(3, key_data)).err();
         assert!(why.as_ref().is_some_and(is), "{why:?}");
         assert_eq!(connected.replay_counter().get(), 3);
@@ -734,9 +731,14 @@ fn key_data_that_is_none_uses_its_counter() {
         assert_eq!(connected.replay_counter().get(), 4);
     }
     // An engine that refuses the unwrap is no other case: under PSK the MIC takes no engine.
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
-    let refused =
-        connected.on_group_message1(frame(3, whole.as_bytes()).key_frame(), &mut Refusing);
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
+    let refused = connected.on_group_message1(
+        frame(3, whole.as_bytes()).key_frame(),
+        &mut refusing(usize::MAX),
+    );
     assert!(matches!(
         refused,
         Err(RsnConnectedSupplicantError::KeyUnwrap(REFUSED))
@@ -752,7 +754,7 @@ fn a_forged_key_message_moves_no_counter() {
         bytes[9..17].copy_from_slice(&u64::MAX.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(forged.key_frame(), &mut SoftwareAes128),
+        connected.on_message3(forged.key_frame(), &mut software()),
         Err(RsnConnectedSupplicantError::InvalidMic)
     ));
     assert_eq!(connected.replay_counter().get(), 2);
@@ -775,7 +777,7 @@ fn software_wrap(
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
     oer_portable_crypto_modes::rfc3394::wrap(
-        &mut oer_portable_crypto_software_aes::SoftwareAes128,
+        &mut software().aes,
         &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(kek),
         buffer,
     )?;
@@ -800,7 +802,9 @@ fn unsigned_message1(counter: u64, nonce: oer_protocols_ieee80211_wire::eapol::N
 #[test]
 fn a_forged_message1_keeps_nothing_out() {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let stranger = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
     let forged = [(u64::MAX, stranger), (u64::MAX, ANONCE), (0, stranger)];
     for forged in forged {
@@ -831,7 +835,7 @@ fn a_forged_message1_keeps_nothing_out() {
             );
             let message4 = written(&connected.supplicant.answer(connected.keys.group.response()));
             let message4 = message4.key_frame().unwrap();
-            assert!(message4.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+            assert!(message4.check_mic(&ptk, &mut software()).is_ok());
             assert_eq!(connected.supplicant.replay_counter().get(), 2);
         }
     }
@@ -867,18 +871,21 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
     assert_eq!(lower.key_frame().unwrap().replay_counter().get(), 4);
     let newer_nonce = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
     let restart = answer(&mut handshake, message1(6, newer_nonce));
-    let newer_ptk = pmk.derive_ptk(
-        crate::Akm::Psk,
-        PtkContext {
-            authenticator_nonce: newer_nonce,
-            ..context()
-        },
-    );
+    let newer_ptk = pmk
+        .derive_ptk(
+            crate::Akm::Psk,
+            PtkContext {
+                authenticator_nonce: newer_nonce,
+                ..context()
+            },
+            &mut software(),
+        )
+        .done();
     assert!(
         restart
             .key_frame()
             .unwrap()
-            .check_mic(&newer_ptk, &mut SoftwareAes128)
+            .check_mic(&newer_ptk, &mut software())
             .is_ok()
     );
     // A Message 3 without the MIC of its own ANonce's key changes nothing.
@@ -898,7 +905,9 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
 #[test]
 fn message3_comes_behind_a_message1_and_is_taken_by_its_mic() {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let mut fresh = handshake();
     assert!(matches!(
         process(
@@ -932,7 +941,9 @@ fn a_refused_message4_mic_ends_the_handshake() {
     let mut rsn = RSN;
     rsn[19] = 6; // PSK-SHA256
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::PskSha256, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::PskSha256, context(), &mut software())
+        .done();
     let association = RsnStaAssociation {
         akm: crate::Akm::PskSha256,
         own_elements: &rsn,
@@ -971,7 +982,7 @@ fn a_refused_message4_mic_ends_the_handshake() {
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let RsnStaEapol::Connected(connected) =
         process(&mut handshake, owned(&message3), &pmk).unwrap()
@@ -980,7 +991,7 @@ fn a_refused_message4_mic_ends_the_handshake() {
     };
     let message4 = connected.supplicant.answer(connected.keys.group.response());
     assert_eq!(
-        message4.write(&mut [0; 512], &mut Refusing),
+        message4.write(&mut [0; 512], &mut refusing(usize::MAX)),
         Err(crate::frames::RsnUnwritten::Engine(
             oer_portable_crypto_contracts_engine::block::EngineStopped
         ))
@@ -992,7 +1003,9 @@ fn a_refused_message4_mic_ends_the_handshake() {
 #[test]
 fn a_newer_group_message1_after_an_installed_one_installs() {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
     let frame = |counter, key| {
         RsnTxFrame::<512>::group_message1(
             crate::Akm::Psk,
@@ -1004,10 +1017,13 @@ fn a_newer_group_message1_after_an_installed_one_installs() {
                 .as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap()
     };
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
     let first = group_message1(&mut connected, owned(&frame(3, 0x6a))).unwrap();
     drop(first);
     let second = group_message1(&mut connected, owned(&frame(4, 0x6b))).unwrap();
@@ -1043,18 +1059,21 @@ fn a_message1_with_another_anonce_under_the_same_counter_restarts() {
         Ok(RsnStaEapol::Answer)
     ));
     let restart = written(&handshake.owed().unwrap().message());
-    let newer_ptk = pmk.derive_ptk(
-        crate::Akm::Psk,
-        PtkContext {
-            authenticator_nonce: newer_nonce,
-            ..context()
-        },
-    );
+    let newer_ptk = pmk
+        .derive_ptk(
+            crate::Akm::Psk,
+            PtkContext {
+                authenticator_nonce: newer_nonce,
+                ..context()
+            },
+            &mut software(),
+        )
+        .done();
     assert!(
         restart
             .key_frame()
             .unwrap()
-            .check_mic(&newer_ptk, &mut SoftwareAes128)
+            .check_mic(&newer_ptk, &mut software())
             .is_ok()
     );
 }
@@ -1064,8 +1083,13 @@ fn a_message1_with_another_anonce_under_the_same_counter_restarts() {
 #[test]
 fn a_group_message1_at_the_message3_frontier_is_stale() {
     let pmk = test_pmk();
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
-    let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context(), &mut software())
+        .done();
+    let mut connected = connected(
+        pmk.derive_ptk(crate::Akm::Psk, context(), &mut software())
+            .done(),
+    );
     assert_eq!(connected.replay_counter().get(), 2);
     let frame = RsnTxFrame::<512>::group_message1(
         crate::Akm::Psk,
@@ -1075,11 +1099,11 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
         group_key_data(&ptk).as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     assert_eq!(
         connected
-            .on_group_message1(owned(&frame).key_frame(), &mut SoftwareAes128)
+            .on_group_message1(owned(&frame).key_frame(), &mut software())
             .err(),
         Some(RsnConnectedSupplicantError::StaleReplayCounter)
     );
@@ -1089,7 +1113,7 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
     let broken = Packet::of(&broken);
     assert_eq!(
         connected
-            .on_group_message1(broken.key_frame(), &mut SoftwareAes128)
+            .on_group_message1(broken.key_frame(), &mut software())
             .err(),
         Some(RsnConnectedSupplicantError::StaleReplayCounter)
     );

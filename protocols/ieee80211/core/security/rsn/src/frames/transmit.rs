@@ -3,7 +3,7 @@
 
 use super::{Akm, Kck, KeyInformation, RSN_GTK_LEN, RSN_MIC_LEN};
 use crate::AkmKeys;
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_protocols_ieee80211_wire::eapol::{
     EapolEncodeError, EapolKeyFields, EapolKeyFixedFields, EapolLength, EapolProtocolVersion,
     Nonce, ReplayCounter, set_key_mic,
@@ -164,7 +164,7 @@ pub(crate) fn group_message2(akm: Akm, replay_counter: ReplayCounter) -> EapolKe
 pub enum RsnUnwritten<S> {
     /// The place has no room for it, or its key data fits no message.
     Encode(EapolEncodeError),
-    /// The AES engine refused its MIC.
+    /// The engine of its MIC stopped.
     Engine(S),
 }
 
@@ -183,31 +183,31 @@ pub struct RsnSigned<'k> {
 }
 
 impl RsnSigned<'_> {
-    /// Write the message into the front of `place` and sign it there, on `engine` where its suite
-    /// needs one: the message.
+    /// Write the message into the front of `place` and sign it there, on the engine of its
+    /// suite: the message.
     ///
     /// # Errors
     ///
     /// The place has no room for it, or the engine refused.
-    pub fn write<'p, E: Aes128Engine>(
+    pub fn write<'p, E: Engines>(
         &self,
         place: &'p mut [u8],
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<&'p mut [u8], RsnUnwritten<E::Stop>> {
         let packet = self.fields.encode(place)?;
-        sign(packet, self.akm, self.kck, engine).map_err(RsnUnwritten::Engine)?;
+        sign(packet, self.akm, self.kck, engines).map_err(RsnUnwritten::Engine)?;
         Ok(packet)
     }
 }
 
 /// Sign `packet`, whose Key MIC is zero, under `kck` of the suite `akm`.
-pub(super) fn sign<E: Aes128Engine>(
+pub(super) fn sign<E: Engines>(
     packet: &mut [u8],
     akm: Akm,
     kck: &Kck,
-    engine: &mut E,
+    engines: &mut E,
 ) -> Result<(), E::Stop> {
-    let mic: [u8; RSN_MIC_LEN] = akm.mic(kck, engine, [&*packet])?;
+    let mic: [u8; RSN_MIC_LEN] = akm.mic(kck, engines, [&*packet])?;
     set_key_mic(packet, &mic);
     Ok(())
 }

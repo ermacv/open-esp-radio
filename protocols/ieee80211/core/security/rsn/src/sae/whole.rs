@@ -2,7 +2,9 @@
 //! tests that shares no step of the product's computation, and so a second
 //! opinion on it.
 
+use crate::test_engine::{Done, software};
 use core::ops::{Mul, Neg};
+use oer_portable_crypto_software_hash::SoftwareHash;
 
 use oer_portable_crypto_contracts_engine::curve;
 use oer_protocols_ieee802_wire::Eui48;
@@ -145,14 +147,16 @@ impl SaePasswordElement {
         let mut x_bytes = [0_u8; SAE_PRIME_LEN];
         let mut seed_odd = Choice::from(0);
         for counter in 1..=MAXIMUM_PWE_ITERATIONS {
-            let mut seed = hmac_sha256(&key, &[password, &[counter]]);
+            let mut seed = hmac_sha256(&key, &[password, &[counter]], &mut SoftwareHash).done();
             let mut value = [0_u8; SAE_PRIME_LEN];
             kdf_sha256(
                 &seed,
                 b"SAE Hunting and Pecking",
                 &prime,
                 core::array::from_mut(&mut value),
-            );
+                &mut SoftwareHash,
+            )
+            .done();
             let candidate = FieldElement::from_bytes(&FieldBytes::from(value));
             let on_curve = candidate.is_some()
                 & candidate
@@ -238,7 +242,12 @@ impl SaePasswordToken {
         identifier: Option<&[u8]>,
         mut map: impl FnMut(&FieldElement) -> CtOption<ProjectivePoint>,
     ) -> Result<Self, WholeError> {
-        let mut seed = hmac_sha256(ssid, &[password, identifier.unwrap_or(&[])]);
+        let mut seed = hmac_sha256(
+            ssid,
+            &[password, identifier.unwrap_or(&[])],
+            &mut SoftwareHash,
+        )
+        .done();
         let mut element = |label: &[u8]| {
             let mut value = [0_u8; H2E_PWD_VALUE_LEN];
             hkdf_expand(&seed, label, &mut value);
@@ -258,7 +267,7 @@ impl SaePasswordToken {
     /// PWE = val * PT, val = H(0^32, MAX(addresses) || MIN(addresses))
     /// mod (r - 1) + 1.
     pub fn password_element(&self, local: Eui48, peer: Eui48) -> SaePasswordElement {
-        let hash = hmac_sha256(&[0; 32], &[&max_min(local, peer)]);
+        let hash = hmac_sha256(&[0; 32], &[&max_min(local, peer)], &mut SoftwareHash).done();
 
         let value = U256::from_be_bytes(hash)
             .rem(&ORDER_MINUS_ONE)
@@ -419,11 +428,11 @@ impl SaeCommit {
         let keys = SaeKeys::derive(
             &salt,
             &k,
-            &engine_scalar(self.own_scalar),
-            &engine_scalar(peer_scalar),
-            self.own,
-            peer,
-        );
+            (&engine_scalar(self.own_scalar), &engine_scalar(peer_scalar)),
+            (self.own, peer),
+            &mut software(),
+        )
+        .done();
         k.zeroize();
         Ok(keys)
     }

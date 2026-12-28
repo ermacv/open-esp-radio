@@ -9,6 +9,8 @@ use super::super::token::tests::{Curve, derive};
 use super::super::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken};
 use super::super::{SAE_PRIME_LEN, SaePassword};
 use super::*;
+use crate::sae::computation::StoppedEngine;
+use crate::test_engine::{Done, software};
 
 const SSID: &[u8] = b"byteme";
 const PASSWORD: &[u8] = b"mekmitasdigoat";
@@ -51,10 +53,14 @@ fn own_step(
 
 fn committed(method: SaePwe, curve: &mut Curve) -> Result<SaeCommitted, SaeFailure> {
     let credential = credential();
-    let mut committing = SaeCommitting::new(&credential, method, STATION, AP);
+    let mut committing = SaeCommitting::new(&credential, method, (STATION, AP), &mut software())?;
     loop {
         let completion = own_step(&mut committing, &credential, curve);
-        match committing.completed(completion, &credential, &mut Random(Some(0x20)))? {
+        match committing.completed(
+            completion,
+            &credential,
+            (&mut software(), &mut Random(Some(0x20))),
+        )? {
             Progress::Next(next) => committing = next,
             Progress::Done(committed) => return Ok(committed),
         }
@@ -73,7 +79,7 @@ fn key_step(keying: &mut SaeKeying, curve: &mut Curve) -> Completion<StationAske
 fn keyed(mut keying: SaeKeying, curve: &mut Curve) -> Result<SaeKeys, SaeFailure> {
     loop {
         let completion = key_step(&mut keying, curve);
-        match keying.completed(completion)? {
+        match keying.completed(completion, &mut software())? {
             Progress::Next(next) => keying = next,
             Progress::Done(keys) => return Ok(keys),
         }
@@ -115,11 +121,17 @@ fn the_groups_that_an_access_point_names_are_the_keyseeds_salt() {
             values: peer.values(),
             rejected_groups: groups,
         };
-        let claim = committed.offered(named).unwrap();
+        let claim = committed.offered(named, &mut software()).unwrap();
         let keys = keyed(committed.keying(claim), &mut Curve::new(None)).unwrap();
         let theirs = peer.process_behind(ours, groups).unwrap();
         assert_eq!(keys.pmk().as_bytes(), theirs.pmk().as_bytes());
-        assert_eq!(keys.verify_peer_confirm(&theirs.own_confirm(1)), Ok(1));
+        assert_eq!(
+            keys.verify_peer_confirm(
+                &theirs.own_confirm(1, &mut software()).done(),
+                &mut software()
+            ),
+            Ok(1)
+        );
         let zeros = peer.process(ours).unwrap();
         assert_ne!(keys.pmk().as_bytes(), zeros.pmk().as_bytes());
     }
@@ -147,14 +159,28 @@ fn a_station_shares_its_keys_with_an_access_point_of_whole_points() {
         assert_eq!(curve.asked, own);
         let peer = access_point(method);
         let theirs = peer.process(*committed.values()).unwrap();
-        let claim = committed.offered(answer(peer.values())).unwrap();
+        let claim = committed
+            .offered(answer(peer.values()), &mut software())
+            .unwrap();
         let mut curve = Curve::new(None);
         let ours = keyed(committed.keying(claim), &mut curve).unwrap();
         assert_eq!(curve.asked, keys);
         assert_eq!(ours.pmk().as_bytes(), theirs.pmk().as_bytes());
         assert_eq!(ours.pmkid(), theirs.pmkid());
-        assert_eq!(theirs.verify_peer_confirm(&ours.own_confirm(1)), Ok(1));
-        assert_eq!(ours.verify_peer_confirm(&theirs.own_confirm(1)), Ok(1));
+        assert_eq!(
+            theirs.verify_peer_confirm(
+                &ours.own_confirm(1, &mut software()).done(),
+                &mut software()
+            ),
+            Ok(1)
+        );
+        assert_eq!(
+            ours.verify_peer_confirm(
+                &theirs.own_confirm(1, &mut software()).done(),
+                &mut software()
+            ),
+            Ok(1)
+        );
     }
 }
 
@@ -166,19 +192,19 @@ fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
             let mut curve = Curve::new(Some(stop));
             assert_eq!(
                 committed(method, &mut curve).err(),
-                Some(SaeFailure::EngineStopped)
+                Some(SaeFailure::EngineStopped(StoppedEngine::Curve))
             );
             assert_eq!(curve.asked, own[..=stop]);
         }
         for stop in 0..keys.len() {
             let committed = committed(method, &mut Curve::new(None)).unwrap();
             let claim = committed
-                .offered(answer(access_point(method).values()))
+                .offered(answer(access_point(method).values()), &mut software())
                 .unwrap();
             let mut curve = Curve::new(Some(stop));
             assert_eq!(
                 keyed(committed.keying(claim), &mut curve).err(),
-                Some(SaeFailure::EngineStopped)
+                Some(SaeFailure::EngineStopped(StoppedEngine::Curve))
             );
             assert_eq!(curve.asked, keys[..=stop]);
         }
@@ -190,8 +216,10 @@ fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
 fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
     let committed = committed(SaePwe::HashToElement, &mut Curve::new(None)).unwrap();
     assert_eq!(
-        committed.offered(answer(*committed.values())).err(),
-        Some(SaeError::Reflection)
+        committed
+            .offered(answer(*committed.values()), &mut software())
+            .err(),
+        Some(SaeUnread::Refused(SaeError::Reflection))
     );
     let good = access_point(SaePwe::HashToElement).values();
     let own = *committed.values();
@@ -205,41 +233,47 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
             ..good
         },
     ] {
-        let refused = committed.offered(answer(half)).err();
-        assert_eq!(refused, Some(SaeError::HalfReflected));
+        let refused = committed.offered(answer(half), &mut software()).err();
+        assert_eq!(refused, Some(SaeUnread::Refused(SaeError::HalfReflected)));
     }
     for scalar in [[0; SAE_PRIME_LEN], [0xff; SAE_PRIME_LEN]] {
         assert_eq!(
             committed
-                .offered(answer(SaeCommitValues { scalar, ..good }))
+                .offered(answer(SaeCommitValues { scalar, ..good }), &mut software())
                 .err(),
-            Some(SaeError::InvalidScalar)
+            Some(SaeUnread::Refused(SaeError::InvalidScalar))
         );
     }
     let mut one = [0; SAE_PRIME_LEN];
     one[SAE_PRIME_LEN - 1] = 1;
     assert_eq!(
         committed
-            .offered(answer(SaeCommitValues {
-                scalar: one,
-                ..good
-            }))
+            .offered(
+                answer(SaeCommitValues {
+                    scalar: one,
+                    ..good
+                }),
+                &mut software()
+            )
             .err(),
-        Some(SaeError::InvalidScalar)
+        Some(SaeUnread::Refused(SaeError::InvalidScalar))
     );
     assert_eq!(
         committed
-            .offered(answer(SaeCommitValues {
-                element: [0xff; SAE_ELEMENT_LEN],
-                ..good
-            }))
+            .offered(
+                answer(SaeCommitValues {
+                    element: [0xff; SAE_ELEMENT_LEN],
+                    ..good
+                }),
+                &mut software()
+            )
             .err(),
-        Some(SaeError::InvalidElement)
+        Some(SaeUnread::Refused(SaeError::InvalidElement))
     );
     // A point off the curve costs one check.
     let mut off = good;
     off.element[SAE_ELEMENT_LEN - 1] ^= 1;
-    let claim = committed.offered(answer(off)).unwrap();
+    let claim = committed.offered(answer(off), &mut software()).unwrap();
     let mut curve = Curve::new(None);
     assert_eq!(
         keyed(committed.keying(claim), &mut curve).err(),
@@ -251,11 +285,21 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
 #[test]
 fn a_source_without_numbers_makes_no_commit() {
     let credential = credential();
-    let mut committing = SaeCommitting::new(&credential, SaePwe::HashToElement, STATION, AP);
+    let mut committing = SaeCommitting::new(
+        &credential,
+        SaePwe::HashToElement,
+        (STATION, AP),
+        &mut software(),
+    )
+    .unwrap();
     let completion = Curve::new(None).run(committing.operation(&credential).unwrap());
     assert_eq!(
         committing
-            .completed(completion, &credential, &mut Random(None))
+            .completed(
+                completion,
+                &credential,
+                (&mut software(), &mut Random(None))
+            )
             .err(),
         Some(SaeFailure::NoRandom)
     );

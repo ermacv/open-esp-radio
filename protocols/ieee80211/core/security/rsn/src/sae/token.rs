@@ -10,10 +10,11 @@
 use oer_portable_crypto_contracts_engine::curve::{
     Add, Completion, MAP_LEN, Map, Operation, Point, Request, Step as Asks,
 };
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use zeroize::Zeroizing;
 
 use super::SaePassword;
-use super::computation::{Asking, SaeFailure};
+use super::computation::{Asking, SaeFailure, hash_stopped};
 use super::numbers::token_values;
 
 /// A network's password token.
@@ -105,16 +106,27 @@ pub enum SaeTokenProgress {
 impl SaeTokenDerivation {
     /// Begin the token of the network `ssid` with `password` and, if it has
     /// one, its password identifier.
-    pub fn new(ssid: &[u8], password: &SaePassword, identifier: Option<&[u8]>) -> Self {
-        let [value, second] = token_values(ssid, password.as_bytes(), identifier).map(Value);
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// The hash engine stopped: another may be begun.
+    pub fn new<E: Engines>(
+        ssid: &[u8],
+        password: &SaePassword,
+        identifier: Option<&[u8]>,
+        engines: &mut E,
+    ) -> Result<Self, SaeFailure> {
+        let [value, second] = token_values(ssid, password.as_bytes(), identifier, engines)
+            .map_err(hash_stopped)?
+            .map(Value);
+        Ok(Self {
             asker: TokenAsker(()),
             step: Step::First {
                 value,
                 second,
                 asking: Asking::Owed,
             },
-        }
+        })
     }
 
     /// The next operation; `None` while one is on its way and after the end.

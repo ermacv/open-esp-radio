@@ -2,7 +2,7 @@
 //! one machine, the counterpart of [`crate::supplicant`].
 //!
 //! [`RsnApHandshake`] is a sum by phase whose steps run the handshake's
-//! cryptography in place, over the engine each step is lent: the PTK's
+//! cryptography in place, over the engines each step is lent: the PTK's
 //! derivation from the association's PMK, Message 2's and Message 4's MIC,
 //! the binding of the station's exact Association security IEs, and the wrap
 //! and MIC of Message 3. The PMK is lent to the step too: the machine keeps
@@ -21,7 +21,7 @@ use crate::{
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_modes::rfc3394::{self, KeyWrapError};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
@@ -80,7 +80,7 @@ pub enum RsnApError<S> {
     /// The frame was refused on admission: unsupported, stale or otherwise
     /// unauthenticated peer input, local to that peer.
     Rejected(RsnStateError),
-    /// The AES engine stopped.
+    /// An engine stopped.
     Engine(S),
 }
 
@@ -88,7 +88,7 @@ pub enum RsnApError<S> {
 /// awaited.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnApUnbuilt<S> {
-    /// The AES engine stopped: the message may be built again later.
+    /// An engine stopped: the message may be built again later.
     Engine(S),
     /// The key data cannot be wrapped, or its place has no room for the message: no later build
     /// differs.
@@ -282,11 +282,11 @@ impl RsnApHandshake {
     ///
     /// The frame was refused on admission or the engine stopped; the
     /// handshake is as it was.
-    pub fn on_eapol<E: Aes128Engine>(
+    pub fn on_eapol<E: Engines>(
         &mut self,
         pmk: &Pmk,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
         if key.key_info().descriptor_version() != self.akm().key_descriptor_version() {
             return Err(RsnApError::Rejected(
@@ -294,17 +294,17 @@ impl RsnApHandshake {
             ));
         }
         match key.message() {
-            EapolKeyMessage::PairwiseMessage2 => self.on_message2(pmk, key, engine),
-            EapolKeyMessage::PairwiseMessage4 => self.on_message4(key, engine),
+            EapolKeyMessage::PairwiseMessage2 => self.on_message2(pmk, key, engines),
+            EapolKeyMessage::PairwiseMessage4 => self.on_message4(key, engines),
             _ => Err(RsnApError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
 
-    fn on_message2<E: Aes128Engine>(
+    fn on_message2<E: Engines>(
         &mut self,
         pmk: &Pmk,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
         let Phase::Unkeyed { binding } = &self.phase else {
             // Its replay counter and SNonce are public and authenticate no
@@ -319,16 +319,19 @@ impl RsnApHandshake {
         if supplicant_nonce.is_zero() {
             return Err(RsnApError::Rejected(RsnStateError::ZeroNonce));
         }
-        let ptk = pmk.derive_ptk(
-            self.akm(),
-            PtkContext {
-                authenticator_address: self.authenticator,
-                supplicant_address: self.supplicant,
-                authenticator_nonce: self.authenticator_nonce,
-                supplicant_nonce,
-            },
-        );
-        match key.check_mic(&ptk, engine) {
+        let ptk = pmk
+            .derive_ptk(
+                self.akm(),
+                PtkContext {
+                    authenticator_address: self.authenticator,
+                    supplicant_address: self.supplicant,
+                    authenticator_nonce: self.authenticator_nonce,
+                    supplicant_nonce,
+                },
+                engines,
+            )
+            .map_err(RsnApError::Engine)?;
+        match key.check_mic(&ptk, engines) {
             Ok(()) => {}
             // A spoofed Message 2 is ignored; the peer may send it again.
             Err(MicFailure::Mismatch) => return Ok(RsnApEapol::None),
@@ -337,7 +340,10 @@ impl RsnApHandshake {
         // The association commitment is an authenticated semantic binding:
         // attacker-controlled Key Data decides nothing until this exact
         // Message 2 has passed its PTK-derived MIC.
-        if !binding.matches(pmk, key.key_data()) {
+        if !binding
+            .matches(pmk, key.key_data(), engines)
+            .map_err(RsnApError::Engine)?
+        {
             return Ok(RsnApEapol::SecurityIesMismatch);
         }
         self.awaited = AwaitedAnswers::NONE;
@@ -352,10 +358,10 @@ impl RsnApHandshake {
         Ok(RsnApEapol::Keyed)
     }
 
-    fn on_message4<E: Aes128Engine>(
+    fn on_message4<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
         let Phase::Keyed { ptk, .. } = &self.phase else {
             return Err(RsnApError::Rejected(RsnStateError::UnexpectedMessage));
@@ -363,7 +369,7 @@ impl RsnApHandshake {
         if !self.awaited.contains(key.replay_counter()) {
             return Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch));
         }
-        match key.check_mic(ptk, engine) {
+        match key.check_mic(ptk, engines) {
             Ok(()) => Ok(RsnApEapol::Authorized),
             // A forged Message 4 is ignored; a valid repeat still authorizes.
             Err(MicFailure::Mismatch) => Ok(RsnApEapol::None),
@@ -429,18 +435,18 @@ impl Message3<'_> {
     }
 
     /// Write it into the front of `place` under the next replay counter: `material`'s key data
-    /// wrapped under the KEK and the message's MIC, both on `engine`. A Message 4 may
+    /// wrapped under the KEK and the message's MIC, both on `engines`. A Message 4 may
     /// answer it or any earlier one of the window.
     ///
     /// # Errors
     ///
     /// It was not built: its counter stays spent and is not awaited, and an
     /// earlier Message 3 stays so.
-    pub fn write<'p, const K: usize, E: Aes128Engine>(
+    pub fn write<'p, const K: usize, E: Engines>(
         self,
         material: &Message3Material<'_, K>,
         place: &'p mut [u8],
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<&'p mut [u8], RsnApUnbuilt<E::Stop>> {
         let Self {
             akm,
@@ -456,7 +462,7 @@ impl Message3<'_> {
         let wrapped = buffer
             .plaintext(material.key_data.as_bytes())
             .map_err(|_| RsnApUnbuilt::KeyData)?;
-        rfc3394::wrap(engine, ptk.kek().aes_key(), wrapped)?;
+        rfc3394::wrap(engines.aes(), ptk.kek().aes_key(), wrapped)?;
         let message = RsnSigned {
             fields: message3(
                 akm,
@@ -468,7 +474,7 @@ impl Message3<'_> {
             akm: ptk.akm(),
             kck: ptk.kck(),
         }
-        .write(place, engine)?;
+        .write(place, engines)?;
         awaited.record(counter);
         Ok(message)
     }

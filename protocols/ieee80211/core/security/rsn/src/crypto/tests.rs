@@ -1,18 +1,11 @@
 use super::*;
+use crate::test_engine::{Done, software};
 use crate::{EapolKeyFrame, EapolKeyMessage, frames};
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::eapol::EAPOL_KEY_PACKET_LEN;
 
 #[test]
 fn derives_known_ieee_pmk() {
-    let pmk = {
-        let mut derivation = crate::PmkDerivation::new(b"password", b"IEEE").unwrap();
-        loop {
-            if let Some(pmk) = derivation.step() {
-                break pmk;
-            }
-        }
-    };
+    let pmk = { crate::test_engine::password_key(b"password", b"IEEE") };
     assert_eq!(
         pmk.0,
         [
@@ -28,13 +21,23 @@ fn association_security_binding_commits_to_every_byte_and_the_pmk() {
     let pmk = Pmk::from_bytes([0x11; 32]);
     let other_pmk = Pmk::from_bytes([0x22; 32]);
     let association_security_ies = [0x30, 2, 1, 0, 0xf4, 1, 0x20];
-    let binding = pmk.bind_association_security_ies(&association_security_ies);
+    let binding = pmk
+        .bind_association_security_ies(&association_security_ies, &mut software())
+        .done();
 
-    assert!(binding.matches(&pmk, &association_security_ies));
+    assert!(
+        binding
+            .matches(&pmk, &association_security_ies, &mut software())
+            .done()
+    );
     let mut changed = association_security_ies;
     changed[6] ^= 1;
-    assert!(!binding.matches(&pmk, &changed));
-    assert!(!binding.matches(&other_pmk, &association_security_ies));
+    assert!(!binding.matches(&pmk, &changed, &mut software()).done());
+    assert!(
+        !binding
+            .matches(&other_pmk, &association_security_ies, &mut software())
+            .done()
+    );
 }
 
 /// What a station adds to its Message 2 and we do not understand is passed over (IEEE Std
@@ -47,8 +50,14 @@ fn association_security_binding_passes_over_other_key_data() {
     const KDE: [u8; 9] = [0xdd, 7, 0x00, 0x0f, 0xac, 13, 1, 6, 0];
     const OTHER: [u8; 3] = [0xf3, 1, 9];
     let pmk = Pmk::from_bytes([0x11; 32]);
-    let binding = pmk.bind_association_security_ies(&[&RSN[..], &RSNXE].concat());
-    let matches = |elements: &[&[u8]]| binding.matches(&pmk, &elements.concat());
+    let binding = pmk
+        .bind_association_security_ies(&[&RSN[..], &RSNXE].concat(), &mut software())
+        .done();
+    let matches = |elements: &[&[u8]]| {
+        binding
+            .matches(&pmk, &elements.concat(), &mut software())
+            .done()
+    };
 
     assert!(matches(&[&RSN, &KDE, &RSNXE]));
     assert!(matches(&[&OTHER, &RSN, &RSNXE, &KDE]));
@@ -68,7 +77,9 @@ fn association_security_binding_uses_its_domain_label() {
     // Expected value computed independently: HMAC-SHA1(PMK, label || u64be(len) || IEs)[..16].
     let pmk = Pmk::from_bytes([0x11; 32]);
     let association_security_ies = [0x30, 2, 1, 0, 0xf4, 1, 0x20];
-    let binding = pmk.bind_association_security_ies(&association_security_ies);
+    let binding = pmk
+        .bind_association_security_ies(&association_security_ies, &mut software())
+        .done();
 
     assert_eq!(
         RSN_ASSOCIATION_SECURITY_BINDING_LABEL,
@@ -96,7 +107,9 @@ fn derives_known_ptk_and_builds_message_2() {
             |index| index as u8 + 64,
         )),
     };
-    let ptk = pmk.derive_ptk(crate::Akm::Psk, context);
+    let ptk = pmk
+        .derive_ptk(crate::Akm::Psk, context, &mut software())
+        .done();
     assert_eq!(
         [
             *ptk.kck().as_bytes(),
@@ -124,7 +137,7 @@ fn derives_known_ptk_and_builds_message_2() {
         &security_ies,
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let parsed = EapolKeyFrame::parse(message.as_bytes()).unwrap();
     assert_eq!(parsed.message(), EapolKeyMessage::PairwiseMessage2);
@@ -139,7 +152,7 @@ fn derives_known_ptk_and_builds_message_2() {
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(8),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     let parsed4 = EapolKeyFrame::parse(message4.as_bytes()).unwrap();
     assert_eq!(
@@ -148,7 +161,7 @@ fn derives_known_ptk_and_builds_message_2() {
     );
     assert_eq!(parsed4.message(), EapolKeyMessage::PairwiseMessage4);
     assert_eq!(parsed4.replay_counter().get(), 8);
-    assert!(parsed4.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+    assert!(parsed4.check_mic(&ptk, &mut software()).is_ok());
 
     let mut changed = [0; EAPOL_KEY_PACKET_LEN];
     changed.copy_from_slice(message4.as_bytes());
@@ -156,7 +169,7 @@ fn derives_known_ptk_and_builds_message_2() {
     assert_eq!(
         EapolKeyFrame::parse(&changed)
             .unwrap()
-            .check_mic(&ptk, &mut SoftwareAes128),
+            .check_mic(&ptk, &mut software()),
         Err(crate::MicFailure::Mismatch)
     );
 }
@@ -171,8 +184,12 @@ fn a_ptk_and_its_connected_keys_erase_every_key_they_hold() {
         authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([6; 32]),
         supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]),
     };
-    let ptk = Pmk([1; 32]).derive_ptk(crate::Akm::Psk, context);
-    let mut erased = Pmk([1; 32]).derive_ptk(crate::Akm::Psk, context);
+    let ptk = Pmk([1; 32])
+        .derive_ptk(crate::Akm::Psk, context, &mut software())
+        .done();
+    let mut erased = Pmk([1; 32])
+        .derive_ptk(crate::Akm::Psk, context, &mut software())
+        .done();
     erased.zeroize();
     assert_eq!(erased.kck().as_bytes(), &[0; 16]);
     assert_eq!(erased.kek().as_bytes(), &[0; 16]);
