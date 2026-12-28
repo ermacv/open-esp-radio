@@ -1026,7 +1026,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             low(net[3]),
             low(ends()),
         ];
-        beacons.late_sum = queue.unwrap_or(u32::MAX) | gate;
+        let _unused = (queue, gate);
+        beacons.late_sum = self.engine.why(self.port, 0);
+        let other = self.engine.why(self.port, 1);
+        beacons.kbps = Some((other, 0));
         Received {
             probe_responses,
             beacons,

@@ -1329,6 +1329,41 @@ where
         (self.receive.waiting(), self.parts.retained().get())
     }
 
+    /// Why nothing is granted to peer `peer`: a measure.
+    pub fn why(&self, port: &P, peer: u8) -> u32 {
+        let Some(peer) = Peer::new(peer) else {
+            return 1 << 31;
+        };
+        let queue = QueueId::new(peer, WmmUserPriority::UP0);
+        let going = self.going(port);
+        let now = self.going_now(port);
+        let bit = |is: bool, at: u32| u32::from(is) << at;
+        let mut among = QueueSet::EMPTY;
+        among.insert(queue);
+        let goes = match self.parts.goes(peer) {
+            Goes::Nothing => 0_u32,
+            Goes::Ahead => 1,
+            Goes::Reply => 2,
+            Goes::All => 3,
+            Goes::First => 4,
+            Goes::Next => 5,
+            Goes::Again(_) => 6,
+        };
+        bit(self.queues.waits().has(queue), 0)
+            | bit(self.parts.link_of(peer).is_some(), 1)
+            | bit(self.parts.tid(peer, WmmUserPriority::UP0).is_some(), 2)
+            | bit(going.has(queue), 3)
+            | bit(now.has(queue), 4)
+            | bit(self.parts.grantees(&among).has(queue), 5)
+            | bit(self.grantable(port, &now, queue).is_some(), 6)
+            | bit(spares(port, self.parts.kept_back()), 7)
+            | bit(self.data == Data::Flowing, 8)
+            | (goes << 12)
+            | (u32::try_from(port.buffers_free().get()).unwrap_or(15) << 16)
+            | (u32::try_from(port.rooms_out().get()).unwrap_or(15) << 20)
+            | (u32::try_from(self.parts.kept_back()).unwrap_or(15) << 24)
+    }
+
     /// The network has MSDUs.
     pub fn offered<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
