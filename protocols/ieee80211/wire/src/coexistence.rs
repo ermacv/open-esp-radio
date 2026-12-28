@@ -16,6 +16,7 @@ use crate::channel::Ghz2_4Primary;
 use crate::channel_switch::{ExtendedCapabilities, OperatingClass, OperatingClassSaid};
 use crate::element::{Element, ElementId};
 use crate::ht::{HT_CAPABILITY_IE_LEN, HtCapabilityInfo};
+use crate::station_beacon::FIXED_BEACON_LENGTH;
 use crate::tsf::TimeUnits;
 
 oer_portable_values_wire::bitfield! {
@@ -154,6 +155,11 @@ pub struct BssCoexistence {
 }
 
 impl BssCoexistence {
+    /// Of the MPDU of a Beacon or a Probe Response without HT Control; `None` as [`Self::read`] says.
+    pub fn of_beacon(mpdu: &[u8]) -> Option<Self> {
+        Self::read(mpdu.get(FIXED_BEACON_LENGTH..)?)
+    }
+
     /// Of the information elements `elements`; `None` where they are cut short, or where the HT
     /// Capabilities are of another length: a BSS is not known then to have none.
     pub fn read(elements: &[u8]) -> Option<Self> {

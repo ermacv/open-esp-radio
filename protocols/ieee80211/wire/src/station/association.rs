@@ -9,8 +9,8 @@ use super::{
 };
 use crate::address::OwnAddress;
 use crate::channel_switch::{
-    EXTENDED_CHANNEL_SWITCHING, ExtendedCapabilities, OperatingClass, OperatingClassSaid,
-    SupportedOperatingClasses,
+    OperatingClass, OperatingClassSaid, SupportedOperatingClasses, station_extended_capabilities,
+    with_station_capabilities,
 };
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{HtPeerCapabilities, ht_peer_capabilities};
@@ -328,10 +328,11 @@ impl AssociationRequest<'_> {
         // (IEEE Std 802.11-2024, Table 9-64).
         let extended = capabilities
             .he_extended
-            .map(with_extended_channel_switching);
+            .map(|element| with_station_capabilities(element, ht_capability));
+        let alone = station_extended_capabilities(ht_capability);
         let (before_wmm, behind_wmm): (&[u8], &[u8]) = match (he_capability, &extended) {
-            (None, _) => (&EXTENDED_CHANNEL_SWITCHING, &[]),
-            (Some(_), None) => (&[], &EXTENDED_CHANNEL_SWITCHING),
+            (None, _) => (&alone, &[]),
+            (Some(_), None) => (&[], &alone),
             (Some(_), Some(extended)) => (&[], extended),
         };
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
@@ -372,17 +373,6 @@ impl AssociationRequest<'_> {
             AssociationRequestError::Frame(StationFrameError::OutputTooSmall { required })
         })
     }
-}
-
-/// `element`, which says too that the station follows an extended channel switch.
-fn with_extended_channel_switching(
-    mut element: [u8; EXTENDED_CAPABILITIES_LEN],
-) -> [u8; EXTENDED_CAPABILITIES_LEN] {
-    let [_, _, first, ..] = &mut element;
-    [*first] = ExtendedCapabilities::from_bytes([*first])
-        .with_extended_channel_switching(true)
-        .to_bytes();
-    element
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -12,7 +12,7 @@ use crate::management::AidField;
 use oer_protocols_ieee802_wire::Eui48;
 
 const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
-const FIXED_BEACON_LENGTH: usize = 36;
+pub(crate) const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::channel_switch::{OperatingClass, OperatingClassSaid};
