@@ -11,6 +11,8 @@
 //!
 //! [`hash`] is a compression in the same form: lent for a run of blocks.
 //!
+//! [`engines`] is the set of both that a step is lent, with one stop.
+//!
 //! [`curve`] is the other form: an operation on P-256 takes longer than a
 //! step may hold its task, so it is a request and its completion.
 //!
@@ -22,6 +24,7 @@ extern crate std;
 
 pub mod block;
 pub mod curve;
+pub mod engines;
 pub mod hash;
 pub mod random;
 

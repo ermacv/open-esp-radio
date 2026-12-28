@@ -17,7 +17,7 @@
 //! matched again. Nothing here encodes a frame or holds one: a frame is made
 //! when it goes.
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
@@ -1277,11 +1277,11 @@ impl Place {
     /// # Errors
     ///
     /// The client is as it was.
-    pub fn on_eapol<'k, E: Aes128Engine>(
+    pub fn on_eapol<'k, E: Engines>(
         &mut self,
         pmk: impl FnOnce(Akm) -> Option<&'k Pmk>,
         frame: EapolKeyFrame<'_>,
-        aes: &mut E,
+        engines: &mut E,
         now: Instant,
         policy: &ApPolicyValues,
     ) -> Result<(), EapolRefused> {
@@ -1291,7 +1291,7 @@ impl Place {
             return Err(EapolRefused::State);
         };
         let pmk = pmk(client.handshake.akm()).ok_or(EapolRefused::State)?;
-        match client.handshake.on_eapol(pmk, frame, aes) {
+        match client.handshake.on_eapol(pmk, frame, engines) {
             Ok(RsnApEapol::Keyed) => {
                 client.step = Exchanging::Send(Attempt::constant::<0>());
             }

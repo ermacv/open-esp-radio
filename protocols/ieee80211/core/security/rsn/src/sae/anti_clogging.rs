@@ -27,6 +27,8 @@
 
 use zeroize::Zeroizing;
 
+use oer_portable_crypto_contracts_engine::engines::Engines;
+
 use super::{ConstantTimeEq, Eui48, Zeroize, ZeroizeOnDrop, hmac_sha256};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_time_values::{Instant, NonZeroDuration};
@@ -55,9 +57,14 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
-/// A token is not the one its station was given, or no longer good.
+/// Why a token proves nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SaeTokenRefused;
+pub enum SaeTokenRefused<S> {
+    /// It is not the one its station was given, or no longer good.
+    Wrong,
+    /// The engine stopped: it is not known.
+    Engine(S),
+}
 
 /// The key of one run's tokens.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -76,24 +83,34 @@ impl SaeTokenKey {
     }
 
     /// The token a Commit of `station` is asked to carry at `now`.
-    pub fn issue(
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: there is none.
+    pub fn issue<E: Engines>(
         &self,
         station: Eui48,
         now: Instant,
         period: SaeTokenPeriod,
-    ) -> [u8; SAE_ANTI_CLOGGING_TOKEN_LEN] {
-        self.token(station, period.number(now))
+        engines: &mut E,
+    ) -> Result<[u8; SAE_ANTI_CLOGGING_TOKEN_LEN], E::Stop> {
+        self.token(station, period.number(now), engines)
     }
 
-    fn token(&self, station: Eui48, number: u64) -> [u8; SAE_ANTI_CLOGGING_TOKEN_LEN] {
+    fn token<E: Engines>(
+        &self,
+        station: Eui48,
+        number: u64,
+        engines: &mut E,
+    ) -> Result<[u8; SAE_ANTI_CLOGGING_TOKEN_LEN], E::Stop> {
         let number = PeriodField::from_bytes([0; 8])
             .with_number(number)
             .to_bytes();
-        let mut token = hmac_sha256(&self.0, &[station.as_octets(), &number]);
+        let mut token = hmac_sha256(&self.0, &[station.as_octets(), &number], engines.hash())?;
         for (target, source) in token.iter_mut().zip(number) {
             *target = source;
         }
-        token
+        Ok(token)
     }
 
     /// Take `token`, which `station` echoed at `now`.
@@ -101,24 +118,28 @@ impl SaeTokenKey {
     /// # Errors
     ///
     /// It was not given to `station` under this key, or not in this period or
-    /// the last one.
-    pub fn check(
+    /// the last one, or the engine stopped.
+    pub fn check<E: Engines>(
         &self,
         station: Eui48,
         token: &[u8],
         now: Instant,
         period: SaeTokenPeriod,
-    ) -> Result<(), SaeTokenRefused> {
+        engines: &mut E,
+    ) -> Result<(), SaeTokenRefused<E::Stop>> {
         let number = token
             .first_chunk()
             .map(|field| PeriodField::from_bytes(*field).number())
             .filter(|number| matches!(period.number(now).checked_sub(*number), Some(0 | 1)))
-            .ok_or(SaeTokenRefused)?;
+            .ok_or(SaeTokenRefused::Wrong)?;
+        let given = self
+            .token(station, number, engines)
+            .map_err(SaeTokenRefused::Engine)?;
         // Slices of two lengths are not equal.
-        if self.token(station, number).as_slice().ct_eq(token).into() {
+        if given.as_slice().ct_eq(token).into() {
             Ok(())
         } else {
-            Err(SaeTokenRefused)
+            Err(SaeTokenRefused::Wrong)
         }
     }
 }
@@ -132,6 +153,7 @@ impl core::fmt::Debug for SaeTokenKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_engine::{Unstopped, software};
 
     const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 7]);
     const PERIOD: SaeTokenPeriod = SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>());
@@ -159,7 +181,9 @@ mod tests {
     fn a_token_is_good_in_its_period_and_the_next_one() {
         let key = key(0x42);
         // Issued at the last moment of the third period.
-        let token = key.issue(STATION, at(3 * MINUTE - 1), PERIOD);
+        let token = key
+            .issue(STATION, at(3 * MINUTE - 1), PERIOD, &mut software())
+            .done();
         assert_eq!(token[..8], [0, 0, 0, 0, 0, 0, 0, 2]);
         for (now, expected) in [
             // Its period began before it was given: a station cannot have it
@@ -168,61 +192,74 @@ mod tests {
             (3 * MINUTE - 1, Ok(())),
             (3 * MINUTE, Ok(())),
             (4 * MINUTE - 1, Ok(())),
-            (4 * MINUTE, Err(SaeTokenRefused)),
-            (u64::MAX, Err(SaeTokenRefused)),
+            (4 * MINUTE, Err(SaeTokenRefused::Wrong)),
+            (u64::MAX, Err(SaeTokenRefused::Wrong)),
             // One of a later period is nobody's.
-            (2 * MINUTE - 1, Err(SaeTokenRefused)),
+            (2 * MINUTE - 1, Err(SaeTokenRefused::Wrong)),
         ] {
             // It is no state: it may be used again.
             for _ in 0..2 {
-                assert_eq!(key.check(STATION, &token, at(now), PERIOD), expected);
+                assert_eq!(
+                    key.check(STATION, &token, at(now), PERIOD, &mut software()),
+                    expected
+                );
             }
         }
     }
 
     #[test]
     fn a_token_is_its_station_s_and_its_key_s_and_each_octet_counts() {
-        let token = key(0x42).issue(STATION, at(MINUTE), PERIOD);
+        let token = key(0x42)
+            .issue(STATION, at(MINUTE), PERIOD, &mut software())
+            .done();
         let check = |key: &SaeTokenKey, station, token: &[u8]| {
-            key.check(station, token, at(MINUTE), PERIOD)
+            key.check(station, token, at(MINUTE), PERIOD, &mut software())
         };
         let key_of_run = key(0x42);
         assert_eq!(check(&key_of_run, STATION, &token), Ok(()));
         assert_eq!(
             check(&key_of_run, Eui48::new([2, 0, 0, 0, 0, 8]), &token),
-            Err(SaeTokenRefused)
+            Err(SaeTokenRefused::Wrong)
         );
-        assert_eq!(check(&key(0x43), STATION, &token), Err(SaeTokenRefused));
+        assert_eq!(
+            check(&key(0x43), STATION, &token),
+            Err(SaeTokenRefused::Wrong)
+        );
         for octet in 0..token.len() {
             let mut forged = token;
             forged[octet] ^= 1;
             assert_eq!(
                 check(&key_of_run, STATION, &forged),
-                Err(SaeTokenRefused),
+                Err(SaeTokenRefused::Wrong),
                 "{octet}"
             );
         }
         for length in 0..token.len() {
             assert_eq!(
                 check(&key_of_run, STATION, &token[..length]),
-                Err(SaeTokenRefused)
+                Err(SaeTokenRefused::Wrong)
             );
         }
         let mut longer = token.to_vec();
         longer.push(0);
-        assert_eq!(check(&key_of_run, STATION, &longer), Err(SaeTokenRefused));
+        assert_eq!(
+            check(&key_of_run, STATION, &longer),
+            Err(SaeTokenRefused::Wrong)
+        );
     }
 
     /// The number is under the MAC: it cannot be moved to the present.
     #[test]
     fn an_old_token_with_the_present_number_is_refused() {
         let key = key(0x42);
-        let mut token = key.issue(STATION, at(0), PERIOD);
-        let present = key.issue(STATION, at(9 * MINUTE), PERIOD);
+        let mut token = key.issue(STATION, at(0), PERIOD, &mut software()).done();
+        let present = key
+            .issue(STATION, at(9 * MINUTE), PERIOD, &mut software())
+            .done();
         token[..8].copy_from_slice(&present[..8]);
         assert_eq!(
-            key.check(STATION, &token, at(9 * MINUTE), PERIOD),
-            Err(SaeTokenRefused)
+            key.check(STATION, &token, at(9 * MINUTE), PERIOD, &mut software()),
+            Err(SaeTokenRefused::Wrong)
         );
     }
 

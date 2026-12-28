@@ -15,7 +15,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
@@ -40,9 +40,9 @@ use failing::{Failing, RadioFailure, RadioPolicy, Verdict};
 use permission::{Permission, kind};
 use radio::{Heard, Radio};
 
-/// What a role's machine is lent for a step: the AES engine and the source of random octets.
+/// What a role's machine is lent for a step: the engines and the source of random octets.
 pub struct Lent<'l, E, R> {
-    pub aes: &'l mut E,
+    pub engines: &'l mut E,
     pub random: &'l mut R,
 }
 
@@ -123,7 +123,7 @@ pub trait Roles<'id>: Sealed {
     type Ended;
     /// A received frame of theirs, lent by their lane.
     type Unit<'u>;
-    /// Why one was dropped, an AES engine that stopped with `S` among the reasons.
+    /// Why one was dropped, an engine that stopped with `S` among the reasons.
     type Dropped<S>;
     /// What the curve engine is asked, with the right to ask it, and what it answers, with that right again:
     /// nobody asks while it is out.
@@ -158,7 +158,7 @@ pub trait Roles<'id>: Sealed {
         events: &mut impl EventSink<Self::Event>,
     ) -> Arbitrated<PortChannel<Self::Channel>>;
     #[doc(hidden)]
-    fn receive<E: Aes128Engine, R: RandomSource>(
+    fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         unit: Self::Unit<'_>,
@@ -166,11 +166,11 @@ pub trait Roles<'id>: Sealed {
         events: &mut impl EventSink<Self::Event>,
     ) -> Result<(), Self::Dropped<E::Stop>>;
     #[doc(hidden)]
-    fn computed<R: RandomSource>(
+    fn computed<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         completion: Self::Completion,
-        random: &mut R,
+        lent: Lent<'_, E, R>,
         events: &mut impl EventSink<Self::Event>,
     );
     /// Act on the deadlines that are over.
@@ -195,7 +195,7 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn wants(&self) -> Wants<Self::Channel>;
     #[doc(hidden)]
-    fn step<E: Aes128Engine, R: RandomSource>(
+    fn step<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         on: On,
@@ -441,7 +441,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     /// # Errors
     ///
     /// Why it was dropped, for the diagnostics: the controller changed by what of it was read.
-    pub fn receive<E: Aes128Engine, N: RandomSource>(
+    pub fn receive<E: Engines, N: RandomSource>(
         &mut self,
         now: Instant,
         unit: R::Unit<'_>,
@@ -452,14 +452,14 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     }
 
     /// Take the answer of the curve engine.
-    pub fn computed<N: RandomSource>(
+    pub fn computed<E: Engines, N: RandomSource>(
         &mut self,
         now: Instant,
         completion: R::Completion,
-        random: &mut N,
+        lent: Lent<'_, E, N>,
         events: &mut impl EventSink<R::Event>,
     ) {
-        self.roles.computed(now, completion, random, events);
+        self.roles.computed(now, completion, lent, events);
     }
 
     /// Act on the deadlines that are over at `now`.
@@ -481,7 +481,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     }
 
     /// The next step at `now`; `None` when nothing is left until an input or [`Self::deadline`].
-    pub fn step<E: Aes128Engine, N: RandomSource>(
+    pub fn step<E: Engines, N: RandomSource>(
         &mut self,
         now: Instant,
         lent: Lent<'_, E, N>,

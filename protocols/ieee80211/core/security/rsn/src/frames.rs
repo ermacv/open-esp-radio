@@ -51,7 +51,7 @@ mod transmit;
 mod tx_frame;
 
 pub use key_data::{
-    Igtk, RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data,
+    Igtk, KeyDataUnread, RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data,
     parse_gtk_key_data,
 };
 pub use security_ies::OwnedAssociationSecurityIes;

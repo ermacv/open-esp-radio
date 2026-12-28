@@ -14,8 +14,8 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Question};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver};
@@ -499,7 +499,7 @@ pub struct Program<'p, X: Composed, const UNITS: usize> {
 
 /// What each turn is lent for the program's life.
 pub struct Lent<'t, E, G, V, W> {
-    pub aes: &'t mut E,
+    pub engines: &'t mut E,
     pub random: &'t mut G,
     /// What the station's machine reports.
     pub events: &'t mut V,
@@ -534,7 +534,7 @@ pub fn serve<
 ) -> impl Future<Output = Infallible>
 where
     X: Composed,
-    E: Aes128Engine,
+    E: Engines,
     G: RandomSource,
     V: EventSink<StaEvent>,
     W: EventSink<StaRxError<E::Stop>>,
@@ -562,7 +562,8 @@ where
                 let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
                 let (curve, under) = (&mut curve, &mut under);
                 let (config, policies) = (&config, policies);
-                let (aes, random, events) = (&mut *lent.aes, &mut *lent.random, &mut *lent.events);
+                let (engines, random, events) =
+                    (&mut *lent.engines, &mut *lent.random, &mut *lent.events);
                 let drops = &mut *lent.drops;
                 let arbiter: &mut Ground<ARBITER> = &mut *grounds.arbiter;
                 let machine: &mut Ground<MACHINE> = &mut *grounds.machine;
@@ -652,7 +653,7 @@ where
                                     cx,
                                 };
                                 let mut beside = Beside {
-                                    aes,
+                                    engines,
                                     random,
                                     events,
                                     now: timer.now(),

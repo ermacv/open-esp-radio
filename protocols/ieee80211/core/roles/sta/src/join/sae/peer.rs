@@ -1,6 +1,7 @@
 //! The other side of the station's SAE for its tests: an access point with
 //! `security/rsn`'s responder, and the curve engine beside both.
 
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use std::vec::Vec;
 
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
@@ -61,7 +62,7 @@ impl RandomSource for Draws {
 /// The credential of `password` on the network `ssid`.
 pub(crate) fn credential(ssid: &[u8], password: &[u8]) -> SaeCredential {
     let password = SaePassword::new(password).unwrap();
-    let mut derivation = SaeTokenDerivation::new(ssid, &password, None);
+    let mut derivation = SaeTokenDerivation::new(ssid, &password, None, &mut software()).unwrap();
     loop {
         let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
@@ -87,12 +88,13 @@ impl Eager {
         body: &[u8],
     ) -> Self {
         let (local, station) = (Eui48::new(local), Eui48::new(station));
-        let mut committing = SaeCommitting::new(credential, pwe, local, station);
+        let mut committing =
+            SaeCommitting::new(credential, pwe, (local, station), &mut software()).unwrap();
         let committed = loop {
             let completion =
                 oer_portable_crypto_software_curve::run(committing.operation(credential).unwrap());
             match committing
-                .completed(completion, credential, &mut Draws(0x40))
+                .completed(completion, credential, (&mut software(), &mut Draws(0x40)))
                 .unwrap()
             {
                 Progress::Next(next) => committing = next,
@@ -106,19 +108,19 @@ impl Eager {
             .unwrap()
             .len();
         let claim = committed
-            .offered(SaeOfferedCommit::parse(body, pwe).unwrap())
+            .offered(SaeOfferedCommit::parse(body, pwe).unwrap(), &mut software())
             .unwrap();
         let mut keying = committed.keying(claim);
         let keys = loop {
             let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
-            match keying.completed(completion).unwrap() {
+            match keying.completed(completion, &mut software()).unwrap() {
                 Progress::Next(next) => keying = next,
                 Progress::Done(keys) => break keys,
             }
         };
         Self {
             commit: commit[..length].to_vec(),
-            confirm: keys.own_confirm(1).to_vec(),
+            confirm: keys.own_confirm(1, &mut software()).done().to_vec(),
         }
     }
 }
@@ -163,6 +165,7 @@ impl AccessPoint {
                     body,
                 },
                 &self.tokens,
+                &mut software(),
             ),
             SaeReceived::Taken
         ));
@@ -174,6 +177,7 @@ impl AccessPoint {
                 Instant::EPOCH,
                 SaeLent {
                     credential: &self.credential,
+                    engines: &mut software(),
                     random: &mut random,
                 },
             );
@@ -196,6 +200,7 @@ impl AccessPoint {
                 body,
             },
             &self.tokens,
+            &mut software(),
         ) else {
             panic!("the station's Confirm verifies");
         };

@@ -65,8 +65,8 @@ pub use akm::RSN_MIC_LEN;
 pub(crate) use crypto::RsnKeyConfirmationKey;
 pub use crypto::{
     AssociationSecurityBinding, Kck, Kek, PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN,
-    PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN, Pmk, PmkDerivation, PskDerivationError, Ptk,
-    PtkContext, RSN_KCK_LEN, RSN_KEK_LEN, RSN_PTK_LEN,
+    PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN, Pmk, PmkDerivation, PmkProgress, PskDerivationError,
+    Ptk, PtkContext, RSN_KCK_LEN, RSN_KEK_LEN, RSN_PTK_LEN, RoundsATurn,
 };
 pub use eapol::{EapolKeyFrame, EapolKeyMessage, MicFailure};
 pub(crate) use oer_protocols_ieee80211_wire::security::rsn::Akm;

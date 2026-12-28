@@ -3,7 +3,10 @@
 use crate::boundary::below_the_boundary;
 use crate::edges::forbidden_edges;
 use crate::roles::{Role, role};
-use crate::tree::{Member, normal_dependencies, packages, read_toml, root, workspace_members};
+use crate::tree::{
+    Member, normal_dependencies, packages, read_toml, root, workspace_dependency_graph,
+    workspace_members,
+};
 use crate::units::beside_the_soc;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -115,21 +118,8 @@ pub(crate) fn forbidden_paths(
 
 #[test]
 fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
-    let root = root();
-    let workspace = read_toml(&root.join("Cargo.toml"));
-    let packages = packages(&root);
-    let graph = packages
-        .values()
-        .map(|manifest| {
-            (
-                manifest["package"]["name"]
-                    .as_str()
-                    .expect("package name")
-                    .to_owned(),
-                normal_dependencies(manifest, &workspace["workspace"]),
-            )
-        })
-        .collect();
+    let packages = packages(&root());
+    let graph = workspace_dependency_graph();
     let violations = packages
         .iter()
         .filter(|(_, manifest)| sans_io(manifest))
@@ -146,6 +136,25 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
         "forbidden normal dependencies:\n{}",
         violations.join("\n")
     );
+}
+
+/// A protocol computes by the engines it is lent and names none: which one hashes, encrypts or
+/// multiplies is the composition's word. What its tests lend is not its product's.
+#[test]
+fn no_protocol_reaches_a_software_engine_of_its_own() {
+    let graph = workspace_dependency_graph();
+    let violations = packages(&root())
+        .iter()
+        .filter(|(path, _)| path.starts_with("protocols/") && !path.contains("/testing/"))
+        .flat_map(|(_, manifest)| {
+            forbidden_paths(
+                &graph,
+                manifest["package"]["name"].as_str().expect("name"),
+                |name| name.starts_with("oer-portable-crypto-software-"),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
 }
 
 #[test]

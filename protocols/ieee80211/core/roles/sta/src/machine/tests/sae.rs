@@ -1,6 +1,8 @@
 use super::*;
 use crate::join::sae::peer::{AccessPoint, Curve, Eager, credential};
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::StoppedEngine;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_wire::sae::SaeOfferedCommit;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::security::rsn::{Akm, RsnElement};
@@ -166,18 +168,21 @@ fn handshake_message3(
     )
     .unwrap();
     world.receive(at(now + 1), &eapol_frame(message1.as_bytes()));
-    let ptk = pmk.derive_ptk(
-        akm,
-        PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(LOCAL),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    );
+    let ptk = pmk
+        .derive_ptk(
+            akm,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done();
     let message2 = EapolKeyFrame::parse(&world.frames.last().unwrap()[32..]).unwrap();
     assert!(
-        message2.check_mic(&ptk, &mut SoftwareAes128).is_ok(),
+        message2.check_mic(&ptk, &mut software()).is_ok(),
         "wire M2 must use the authenticated PMK"
     );
     let mut plain = advertisement[55..].to_vec();
@@ -203,7 +208,7 @@ fn handshake_message3(
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     (ptk, message3)
 }
@@ -226,9 +231,9 @@ fn a_refused_message4_mic_ends_the_handshake_and_installs_nothing() {
         world
             .deliver(at(34), &eapol_frame(message3.as_bytes()), meta())
             .unwrap();
-        world.aes.refuse = true;
+        world.engines.aes.refuse = true;
         world.run(at(36));
-        world.aes.refuse = false;
+        world.engines.aes.refuse = false;
         world.run(at(37));
         assert!(!world.station.is_connected());
         assert_eq!(world.eapol.len(), eapol, "no Message 4 goes");
@@ -534,15 +539,19 @@ fn the_message3_of_a_renewal_says_it_too() {
         .unwrap();
         let message1 = protected_received(eapol_frame(message1.as_bytes()), 3);
         world.receive_verified(at(40), &message1);
-        let ptk = keys.pmk.derive_ptk(
-            Akm::Sae,
-            PtkContext {
-                authenticator_address: Eui48::new(BSSID),
-                supplicant_address: Eui48::new(LOCAL),
-                authenticator_nonce: NEW_ANONCE,
-                supplicant_nonce: SNONCE,
-            },
-        );
+        let ptk = keys
+            .pmk
+            .derive_ptk(
+                Akm::Sae,
+                PtkContext {
+                    authenticator_address: Eui48::new(BSSID),
+                    supplicant_address: Eui48::new(LOCAL),
+                    authenticator_nonce: NEW_ANONCE,
+                    supplicant_nonce: SNONCE,
+                },
+                &mut software(),
+            )
+            .done();
         let mut plain = [&beacon[55..], &OVER].concat();
         plain.extend_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
         plain.extend_from_slice(&[0x99; 16]);
@@ -560,7 +569,7 @@ fn the_message3_of_a_renewal_says_it_too() {
             wrapped.as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.receive_verified(
             at(41),
@@ -772,7 +781,7 @@ fn a_stopped_curve_engine_ends_one_attempt_and_nothing_else() {
             }
             assert!(
                 world.seen.contains(&Seen::Notify(StaNotice::Disconnected(
-                    StaDisconnectReason::Sae(StaSaeFailure::EngineStopped)
+                    StaDisconnectReason::Sae(StaSaeFailure::EngineStopped(StoppedEngine::Curve))
                 ))),
                 "{stop}"
             );

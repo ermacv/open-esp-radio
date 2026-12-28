@@ -1,6 +1,7 @@
 //! Full negotiated PMF exchanges: a frame to the station alone as the port gives it, opened behind
 //! its CCMP header, and one to the group with independent CMAC wire vectors.
 use super::*;
+use oer_protocols_ieee80211_testing_model::engines::software;
 
 const SA_QUERY: oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers =
     crate::policy::tests::VALUES.sa_query;
@@ -131,7 +132,7 @@ fn message3(ptk: &Ptk, counter: u64) -> Vec<u8> {
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     eapol_frame(m3.as_bytes())
 }
@@ -154,7 +155,7 @@ fn rekey(ptk: &Ptk, counter: u64, gtk: u8, igtk: u8) -> Vec<u8> {
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     protected_received(eapol_frame(message.as_bytes()), counter)
 }
@@ -219,12 +220,12 @@ fn a_refused_engine_drops_a_group_disconnect_without_advancing_its_replay_state(
     installed(|mint| {
         let (mut world, _, _) = connected(mint);
         let valid = wire(GROUP_DEAUTH);
-        let loads = world.aes.loads;
-        world.aes.refuse = true;
+        let loads = world.engines.aes.loads;
+        world.engines.aes.refuse = true;
         world.receive_verified(at(40), &valid);
         assert!(world.station.is_connected(), "a refused BIP key");
-        assert_eq!(world.aes.loads, loads + 1);
-        world.aes.refuse = false;
+        assert_eq!(world.engines.aes.loads, loads + 1);
+        world.engines.aes.refuse = false;
         world.receive(at(50), &valid);
         assert!(
             !world.station.is_connected(),
@@ -434,7 +435,7 @@ fn a_sealed_disconnect_is_the_link_s_only_by_every_address() {
         };
         ManagementProtection::new()
             .receive(
-                &mut SoftwareAes128,
+                &mut software().aes,
                 Integrity::DecryptedAndVerified,
                 heard,
                 OwnAddress::new(individual(LOCAL)),

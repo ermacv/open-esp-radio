@@ -405,6 +405,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         })
     }
 
+    /// Whether the right to ask the curve's engine is here: no operation is on its way.
+    pub(super) fn may_compute(&self) -> bool {
+        self.permits().is_some_and(|has| has.curve.is_home())
+    }
+
     /// The right to ask the curve's engine; `None` while an operation is on its way.
     pub(super) fn curve(&mut self) -> Option<T::Curve> {
         self.permits_mut()?.curve.take(())

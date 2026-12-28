@@ -5,7 +5,8 @@
 use super::*;
 use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association_response};
 use core::mem::MaybeUninit;
-use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_crypto_contracts_engine::block::Aes128Engine as _;
+use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_time_values::NonZeroDuration;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
@@ -27,6 +28,7 @@ use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Agreed, AgreementAsk, Idleness, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
+use oer_protocols_ieee80211_testing_model::engines::{HashRuns, Unstopped, software};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
@@ -575,7 +577,7 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The packet numbers the link drew for the station's protected frames.
     packet_numbers: Vec<u64>,
     curve: CurveEngine,
-    aes: CountingBlocks,
+    engines: Pair<CountingBlocks, HashRuns>,
     random: Draws,
 }
 
@@ -808,9 +810,12 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         let (station, command_credits) = build(config, resources);
         World {
             station,
-            aes: CountingBlocks {
-                loads: 0,
-                refuse: false,
+            engines: Pair {
+                aes: CountingBlocks {
+                    loads: 0,
+                    refuse: false,
+                },
+                hash: HashRuns(usize::MAX),
             },
             random: Draws {
                 draws: 0,
@@ -936,7 +941,7 @@ macro_rules! poll {
                 $now,
                 $world.arbiter,
                 StaLent {
-                    aes: &mut $world.aes,
+                    engines: &mut $world.engines,
                     random: &mut $world.random,
                 },
                 &mut $world.losses,
@@ -1382,7 +1387,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 now,
                 self.arbiter,
                 StaLent {
-                    aes: &mut self.aes,
+                    engines: &mut self.engines,
                     random: &mut self.random,
                 },
                 &mut self.losses,
@@ -1395,7 +1400,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                             self.station.computed(
                                 now,
                                 (completion, right),
-                                &mut self.random,
+                                StaLent {
+                                    engines: &mut self.engines,
+                                    random: &mut self.random,
+                                },
                                 &mut self.losses,
                             );
                         }
@@ -1546,7 +1554,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
 
     /// The key-data unwraps the station ran, in its steps.
     fn unwraps(&self) -> usize {
-        self.aes.loads
+        self.engines.aes.loads
     }
 
     /// The port stops: the key operations and the configuration out end
@@ -1591,7 +1599,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             frame,
             Measured(meta),
             StaLent {
-                aes: &mut self.aes,
+                engines: &mut self.engines,
                 random: &mut self.random,
             },
             &mut self.losses,
@@ -1600,8 +1608,15 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
 
     /// The operation that was out ended.
     fn computed(&mut self, now: Instant, completion: Computed) {
-        self.station
-            .computed(now, completion, &mut self.random, &mut self.losses);
+        self.station.computed(
+            now,
+            completion,
+            StaLent {
+                engines: &mut self.engines,
+                random: &mut self.random,
+            },
+            &mut self.losses,
+        );
     }
 
     fn end_transmissions(&mut self, now: Instant) {
@@ -2895,15 +2910,18 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
 
             // Message 3, with the access point's RSN element and the GTK in its
             // key data: the station installs both keys, then sends Message 4.
-            let ptk = Pmk::from_bytes(PMK).derive_ptk(
-                Akm::Psk,
-                PtkContext {
-                    authenticator_address: Eui48::new(BSSID),
-                    supplicant_address: Eui48::new(LOCAL),
-                    authenticator_nonce: ANONCE,
-                    supplicant_nonce: SNONCE,
-                },
-            );
+            let ptk = Pmk::from_bytes(PMK)
+                .derive_ptk(
+                    Akm::Psk,
+                    PtkContext {
+                        authenticator_address: Eui48::new(BSSID),
+                        supplicant_address: Eui48::new(LOCAL),
+                        authenticator_nonce: ANONCE,
+                        supplicant_nonce: SNONCE,
+                    },
+                    &mut software(),
+                )
+                .done();
             let mut plain = std::vec::Vec::new();
             plain.extend_from_slice(&RSN);
             // The GTK KDE of key 1.
@@ -2920,7 +2938,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                 wrapped.as_bytes(),
             )
             .unwrap()
-            .authenticate(&ptk, &mut SoftwareAes128)
+            .authenticate(&ptk, &mut software())
             .unwrap();
             world.receive(at(33), &eapol_frame(message3.as_bytes()));
             let seen = world.take();
@@ -3007,15 +3025,18 @@ fn wpa2_associated_by<'id, const G: usize>(
     .unwrap();
     world.receive(at(32), &eapol_frame(message1.as_bytes()));
     world.take();
-    let ptk = Pmk::from_bytes(PMK).derive_ptk(
-        Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(LOCAL),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    );
+    let ptk = Pmk::from_bytes(PMK)
+        .derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done();
     (world, ptk)
 }
 
@@ -3056,7 +3077,7 @@ fn wpa2_connected_by<'id, const G: usize>(
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(&ptk, &mut SoftwareAes128)
+    .authenticate(&ptk, &mut software())
     .unwrap();
     world.receive(at(33), &eapol_frame(message3.as_bytes()));
     assert!(world.station.is_connected());
@@ -3159,7 +3180,7 @@ fn m4_refused_before_admission_never_completes_the_handshake() {
             wrapped.as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.outcomes.push_back(FrameEnd::NotSent(Unsent::NoLink));
         world.receive(at(33), &eapol_frame(message3.as_bytes()));
@@ -3209,7 +3230,7 @@ fn a_wpa2_gtk_kde_with_id_zero_uses_a_group_slot() {
             wrapped.as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.receive(at(33), &eapol_frame(message3.as_bytes()));
         assert!(world.station.is_connected());
@@ -3246,7 +3267,7 @@ fn group_message1(
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     protected_received(eapol_frame(message.as_bytes()), replay)
 }
@@ -3420,7 +3441,7 @@ fn a_message_3_whose_key_data_does_not_unwrap_deauthenticates() {
             &[0x55; 24],
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.receive(at(33), &eapol_frame(message3.as_bytes()));
         assert_eq!(world.deauthentications, [ReasonCode::UNSPECIFIED]);
@@ -3450,7 +3471,7 @@ fn a_first_message_3_with_other_elements_deauthenticates_by_its_code() {
             wrapped.as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.receive(at(33), &eapol_frame(message3.as_bytes()));
         assert_eq!(
@@ -4009,15 +4030,18 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 world.end_transmissions(at(32));
             }
             if point >= 3 {
-                let ptk = Pmk::from_bytes(PMK).derive_ptk(
-                    Akm::Psk,
-                    PtkContext {
-                        authenticator_address: Eui48::new(BSSID),
-                        supplicant_address: Eui48::new(LOCAL),
-                        authenticator_nonce: ANONCE,
-                        supplicant_nonce: SNONCE,
-                    },
-                );
+                let ptk = Pmk::from_bytes(PMK)
+                    .derive_ptk(
+                        Akm::Psk,
+                        PtkContext {
+                            authenticator_address: Eui48::new(BSSID),
+                            supplicant_address: Eui48::new(LOCAL),
+                            authenticator_nonce: ANONCE,
+                            supplicant_nonce: SNONCE,
+                        },
+                        &mut software(),
+                    )
+                    .done();
                 let mut plain = RSN.to_vec();
                 plain.extend_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
                 plain.extend_from_slice(&[0x99; 16]);
@@ -4032,7 +4056,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                     wrapped.as_bytes(),
                 )
                 .unwrap()
-                .authenticate(&ptk, &mut SoftwareAes128)
+                .authenticate(&ptk, &mut software())
                 .unwrap();
                 let _ = world.deliver(at(33), &eapol_frame(message3.as_bytes()), meta());
             }
@@ -4083,15 +4107,18 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
 /// A key that signs a message no test reads.
 fn any_ptk() -> oer_protocols_ieee80211_core_security_rsn::Ptk {
     use oer_protocols_ieee80211_core_security_rsn::PtkContext;
-    Pmk::from_bytes(PMK).derive_ptk(
-        oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(BSSID),
-            supplicant_address: Eui48::new(LOCAL),
-            authenticator_nonce: Nonce::new([1; 32]),
-            supplicant_nonce: Nonce::new([2; 32]),
-        },
-    )
+    Pmk::from_bytes(PMK)
+        .derive_ptk(
+            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(BSSID),
+                supplicant_address: Eui48::new(LOCAL),
+                authenticator_nonce: Nonce::new([1; 32]),
+                supplicant_nonce: Nonce::new([2; 32]),
+            },
+            &mut software(),
+        )
+        .done()
 }
 
 /// Each of the station's frames waits for the one block, whatever the frame that has it is for, and
@@ -4138,7 +4165,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                             ),
                             GOING,
                             TxPurpose::HandshakeResponse,
-                            &mut world.aes,
+                            &mut world.engines,
                         )
                         .ok(),
                     4 => context
@@ -4352,7 +4379,7 @@ fn message3_from(
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     eapol_frame(message.as_bytes())
 }
@@ -4734,7 +4761,7 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
             wrapped.as_bytes(),
         )
         .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
+        .authenticate(&ptk, &mut software())
         .unwrap();
         world.receive(at(33), &eapol_frame(m3.as_bytes()));
         assert!(
@@ -4801,7 +4828,7 @@ fn each_receive_rule_names_the_associations_spp() {
                 wrapped.as_bytes(),
             )
             .unwrap()
-            .authenticate(&ptk, &mut SoftwareAes128)
+            .authenticate(&ptk, &mut software())
             .unwrap();
             world.receive(at(33), &eapol_frame(message3.as_bytes()));
             assert_eq!(
@@ -5001,7 +5028,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
                 (EapolProtection::Pairwise, &message4),
                 GOING,
                 TxPurpose::Connected(Sending::GroupResponse),
-                &mut world.aes,
+                &mut world.engines,
             );
             let Ok(StationCommand::Frame(_, frame)) = given else {
                 panic!("EAPOL has a category");
@@ -5013,7 +5040,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         let purpose = TxPurpose::HandshakeResponse;
         let bss = (the_bssid(), PeerQos::Qos);
         let open = (EapolProtection::Open, &message4);
-        let given = context.encode_eapol(bss, voice, open, GOING, purpose, &mut world.aes);
+        let given = context.encode_eapol(bss, voice, open, GOING, purpose, &mut world.engines);
         let Ok(StationCommand::Frame(_, went)) = given else {
             panic!("EAPOL has a category");
         };
@@ -5029,7 +5056,7 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
                 open,
                 GOING,
                 purpose,
-                &mut world.aes
+                &mut world.engines
             ),
             Err(EapolUnsent::NoAdmittedAccessCategory)
         ));

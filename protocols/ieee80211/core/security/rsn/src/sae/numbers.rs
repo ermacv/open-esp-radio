@@ -6,10 +6,10 @@
 
 use oer_portable_crypto_contracts_engine::{
     curve::{self, MAP_LEN, Parity},
+    engines::Engines,
     hash::{HashEngine, Sha256},
 };
 use oer_portable_crypto_modes::{hkdf, hmac};
-use oer_portable_crypto_software_hash::SoftwareHash;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Eui48, SAE_PRIME_LEN, hmac_sha256, kdf_sha256, max_min};
@@ -33,32 +33,34 @@ pub(super) fn commit_scalar(
 
 /// The scalar val of `PWE = val * PT`: H(0^32, MAX(addresses) ||
 /// MIN(addresses)) mod (r - 1) + 1.
-pub(super) fn token_multiplier(local: Eui48, peer: Eui48) -> curve::Scalar {
-    curve::Scalar::of_hash(&hmac_sha256(&[0; 32], &[&max_min(local, peer)]))
+pub(super) fn token_multiplier<E: Engines>(
+    local: Eui48,
+    peer: Eui48,
+    engines: &mut E,
+) -> Result<curve::Scalar, E::Stop> {
+    let hash = hmac_sha256(&[0; 32], &[&max_min(local, peer)], engines.hash())?;
+    Ok(curve::Scalar::of_hash(&hash))
 }
 
 /// The two values of the hash-to-element method's password token, which are
 /// mapped to points: HKDF of the network's name and password.
-pub(super) fn token_values(
+pub(super) fn token_values<E: Engines>(
     ssid: &[u8],
     password: &[u8],
     identifier: Option<&[u8]>,
-) -> [Zeroizing<[u8; MAP_LEN]>; 2] {
-    let Ok(values) = HashEngine::<Sha256>::with_run(&mut SoftwareHash, |run| {
+    engines: &mut E,
+) -> Result<[Zeroizing<[u8; MAP_LEN]>; 2], E::Stop> {
+    let mut first = Zeroizing::new([0; MAP_LEN]);
+    let mut second = Zeroizing::new([0; MAP_LEN]);
+    HashEngine::<Sha256>::with_run(engines.hash(), |run| {
         let mut seed = hmac::Key::<Sha256>::default();
         let input = [password, identifier.unwrap_or(&[])];
-        let Ok(()) = hkdf::extract(run, ssid, input, &mut seed);
-        [
-            &b"SAE Hash to Element u1 P1"[..],
-            b"SAE Hash to Element u2 P2",
-        ]
-        .map(|label| {
-            let mut value = Zeroizing::new([0; MAP_LEN]);
-            let Ok(()) = hkdf::expand(run, &seed, label, &mut value);
-            value
-        })
-    });
-    values
+        hkdf::extract(run, ssid, input, &mut seed)?;
+        hkdf::expand(run, &seed, b"SAE Hash to Element u1 P1", &mut first)?;
+        hkdf::expand(run, &seed, b"SAE Hash to Element u2 P2", &mut second)
+    })
+    .flatten()?;
+    Ok([first, second])
 }
 
 /// One round of hunting and pecking: a candidate x coordinate, which is one
@@ -70,14 +72,20 @@ pub(super) struct Round {
 
 impl Round {
     /// The round `counter` of `password` between the addresses `key`.
-    pub fn new(key: &[u8; 12], password: &[u8], counter: u8) -> Self {
-        let mut seed = hmac_sha256(key, &[password, &[counter]]);
+    pub fn new<E: Engines>(
+        key: &[u8; 12],
+        password: &[u8],
+        counter: u8,
+        engines: &mut E,
+    ) -> Result<Self, E::Stop> {
+        let mut seed = hmac_sha256(key, &[password, &[counter]], engines.hash())?;
         let mut x = Zeroizing::new([0; SAE_PRIME_LEN]);
-        kdf_sha256(
+        let expanded = kdf_sha256(
             &seed,
             b"SAE Hunting and Pecking",
             &curve::PRIME,
             core::array::from_mut(&mut *x),
+            engines.hash(),
         );
         let round = Self {
             x,
@@ -85,7 +93,8 @@ impl Round {
             y: Parity::of(&seed),
         };
         seed.zeroize();
-        round
+        expanded?;
+        Ok(round)
     }
 }
 

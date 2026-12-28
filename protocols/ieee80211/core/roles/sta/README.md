@@ -111,9 +111,10 @@ started, and `Station::computed` brings its completion. **The right to ask goes 
 and comes back with its completion** (`StaTypes::Curve`, one of the station's permits): so nobody asks twice,
 and a completion that finds no exchange with an operation out is of one that is no more. It says nothing. The exchange holds a copy of
 the credential while its Commit is computed, so neither asks for the profile. Our Commit takes 2
-operations by hash to element and 42 by hunting and pecking, the keys 4. An
-engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which
-is no word about the password, and nothing is asked again.
+operations by hash to element and 42 by hunting and pecking, the keys 4. The exchange begins with a
+hash, so in the first step that is lent the engines (`begin`, in `poll_action`). An
+engine that stops, the curve's or the hashes', ends that attempt with `StaSaeFailure::EngineStopped`, which
+names it and is no word about the password, and nothing is asked again.
 
 An access point may send its Confirm with its Commit, or while the station
 computes the keys. The last such Confirm is kept and read once our own went; a
@@ -574,17 +575,19 @@ the station has already is not installed again.
 The station keeps the association's PMK for this (`ConnectedRsn::pmk`) and asks
 for no renewal itself.
 
-Every AES operation of the station runs in the step over the synchronous
-AES-128 engine that the step is lent (`StaLent`, beside the source of its nonces): the key-data unwrap
+Every AES operation and every hash of the station runs in the step over the synchronous
+engines that the step is lent (`StaLent`, beside the source of its nonces): the key-data unwrap
 (RFC 3394, `oer-portable-crypto-modes`'s `rfc3394::unwrap`), in the step that
 takes the message, in a handshake and in a connected station alike;
-the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE; and the BIP of
+the EAPOL-Key MIC, an HMAC or an AES-CMAC by the suite; the pairwise key's derivation; the numbers and
+keys of SAE; the digest of a scanned access point's overriding elements; and the BIP of
 received management frames to the group. Those to the station alone the port opened and the data
 engine engine counted. A refusal of a MIC drops such a frame like one
 that does not verify and leaves its replay state unchanged. The machine stays sans-IO: it names
 no hardware type, and a composition may supply a software block or a chip's
 accelerator behind the same trait. An engine's refusal fails the unwrap like
-key data that fails its integrity check. No unwrap is in flight across
+key data that fails its integrity check. A Message 1 whose key was not derived is as one that did not
+come, and a beacon that was not digested leaves the scan's table as it was (`StaRxError::Engine`). No unwrap is in flight across
 inputs.
 
 The installed-key phase before connection uses the same group-only exchange,

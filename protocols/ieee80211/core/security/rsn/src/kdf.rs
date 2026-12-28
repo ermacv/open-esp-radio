@@ -1,19 +1,19 @@
 //! IEEE Std 802.11-2024 12.7.1.6.2 SHA-256 KDF.
 use oer_portable_crypto_contracts_engine::hash::{HashEngine, Sha256};
 use oer_portable_crypto_modes::{hash, hmac};
-use oer_portable_crypto_software_hash::SoftwareHash;
 use zeroize::Zeroize;
 
 /// The KDF of `key` over `label` and `context` into `output`, written in
 /// order across its `M` blocks of `B` octets: the keys one derivation splits
 /// into (a block each), or one block of a single output
-/// (`core::array::from_mut`).
-pub(crate) fn kdf_sha256<const B: usize, const M: usize>(
+/// (`core::array::from_mut`). A stop of `engine` leaves `output` erased.
+pub(crate) fn kdf_sha256<H: HashEngine<Sha256>, const B: usize, const M: usize>(
     key: &[u8],
     label: &[u8],
     context: &[u8],
     output: &mut [[u8; B]; M],
-) {
+    engine: &mut H,
+) -> Result<(), H::Stop> {
     // The output's Length in bits, counted at build: eight a octet.
     let bits = const {
         let mut bits: u16 = 0;
@@ -30,29 +30,36 @@ pub(crate) fn kdf_sha256<const B: usize, const M: usize>(
         }
         bits
     };
-    let Ok(()) = HashEngine::<Sha256>::with_run(&mut SoftwareHash, |run| {
-        let mut keyed = hmac::Key::<Sha256>::default();
-        let Ok(()) = keyed.set(run, key);
-        let mut code = [0; 8];
-        let mut remaining = output.as_flattened_mut().iter_mut();
-        for counter in 1_u16..=u16::MAX {
-            if remaining.len() == 0 {
-                break;
+    let mut code = [0; 8];
+    let derived = engine
+        .with_run(|run| {
+            let mut keyed = hmac::Key::<Sha256>::default();
+            keyed.set(run, key)?;
+            let mut remaining = output.as_flattened_mut().iter_mut();
+            for counter in 1_u16..=u16::MAX {
+                if remaining.len() == 0 {
+                    break;
+                }
+                keyed.tag(
+                    run,
+                    [
+                        &KdfField::of(counter).to_bytes()[..],
+                        label,
+                        context,
+                        &KdfField::of(bits).to_bytes(),
+                    ],
+                    &mut code,
+                )?;
+                hash::octets(&code, &mut remaining);
             }
-            let Ok(()) = keyed.tag(
-                run,
-                [
-                    &KdfField::of(counter).to_bytes()[..],
-                    label,
-                    context,
-                    &KdfField::of(bits).to_bytes(),
-                ],
-                &mut code,
-            );
-            hash::octets(&code, &mut remaining);
-        }
-        code.zeroize();
-    });
+            Ok(())
+        })
+        .flatten();
+    code.zeroize();
+    if derived.is_err() {
+        output.zeroize();
+    }
+    derived
 }
 
 oer_portable_values_wire::bitfield! {

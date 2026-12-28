@@ -1,12 +1,11 @@
 use super::*;
 use crate::announced::AnnouncedParameters;
 use crate::frames::{OwnedAssociationSecurityIes, RsnTxFrame};
-use crate::test_engine::Packet;
+use crate::test_engine::{Packet, Unstopped, refusing, software};
 use crate::{
     EapolKeyMessage,
     frames::{RsnGtk, parse_gtk_key_data},
 };
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::{
     ccmp::{CcmpPacketNumber, GroupKeyId},
@@ -33,15 +32,18 @@ fn pmk() -> Pmk {
 }
 
 fn ptk() -> Ptk {
-    pmk().derive_ptk(
-        Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(AP),
-            supplicant_address: Eui48::new(PEER),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    )
+    pmk()
+        .derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(AP),
+                supplicant_address: Eui48::new(PEER),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done()
 }
 
 fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> Packet {
@@ -58,7 +60,7 @@ fn message2_with(rsn: &[u8], ptk: &Ptk, replay: u64, secure: crate::frames::Secu
         &OwnedAssociationSecurityIes::<64>::try_copy(rsn, &[]).unwrap(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     Packet::of(frame.as_bytes())
 }
@@ -74,7 +76,7 @@ fn signed_message4(replay: u64) -> Packet {
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
     )
     .unwrap()
-    .authenticate(&ptk(), &mut SoftwareAes128)
+    .authenticate(&ptk(), &mut software())
     .unwrap();
     Packet::of(answer.as_bytes())
 }
@@ -109,7 +111,9 @@ fn started(association_rsn: &[u8]) -> RsnApHandshake {
         Eui48::new(AP),
         Eui48::new(PEER),
         FreshNonce::of(ANONCE).unwrap(),
-        pmk().bind_association_security_ies(association_rsn),
+        pmk()
+            .bind_association_security_ies(association_rsn, &mut software())
+            .done(),
     )
 }
 
@@ -134,25 +138,25 @@ fn keyed_message(handshake: &mut RsnApHandshake) -> Message3<'_> {
     }
 }
 
-/// Write the handshake's Message 3 in `N` octets on `engine`.
-fn build_message3<const N: usize, E: Aes128Engine>(
+/// Write the handshake's Message 3 in `N` octets on `engines`.
+fn build_message3<const N: usize, E: Engines>(
     handshake: &mut RsnApHandshake,
     packet_number: u64,
-    engine: &mut E,
+    engines: &mut E,
 ) -> Result<Packet, RsnApUnbuilt<E::Stop>> {
     let key_data = key_data();
     let mut place = [0; N];
     let octets = &*keyed_message(handshake).write(
         &material(&key_data, packet_number),
         &mut place,
-        engine,
+        engines,
     )?;
     Ok(Packet::of(octets))
 }
 
 /// Build Message 3: its replay counter.
 fn send_message3(handshake: &mut RsnApHandshake) -> u64 {
-    build_message3::<512, _>(handshake, 0, &mut SoftwareAes128)
+    build_message3::<512, _>(handshake, 0, &mut software())
         .unwrap()
         .key_frame()
         .replay_counter()
@@ -163,7 +167,7 @@ fn receive(
     handshake: &mut RsnApHandshake,
     frame: &Packet,
 ) -> Result<RsnApEapol, RsnApError<core::convert::Infallible>> {
-    handshake.on_eapol(&pmk(), frame.key_frame(), &mut SoftwareAes128)
+    handshake.on_eapol(&pmk(), frame.key_frame(), &mut software())
 }
 
 /// A handshake whose Message 1 was built.
@@ -216,8 +220,7 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
         (REPLAY + 1, 0x0605_0403_0201, [1, 2, 3, 4, 5, 6, 0, 0]),
         (REPLAY + 2, 0x0605_0403_0209, [9, 2, 3, 4, 5, 6, 0, 0]),
     ] {
-        let message3 =
-            build_message3::<512, _>(&mut handshake, number, &mut SoftwareAes128).unwrap();
+        let message3 = build_message3::<512, _>(&mut handshake, number, &mut software()).unwrap();
         let key = message3.key_frame();
         assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage3);
         assert_eq!(key.replay_counter().get(), counter);
@@ -225,7 +228,7 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
             key.key_receive_sequence(),
             CcmpPacketNumber::from_receive_sequence(sequence)
         );
-        assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+        assert!(key.check_mic(&ptk, &mut software()).is_ok());
         plain.push(crate::test_unwrap_bytes(ptk.kek(), key.key_data()).unwrap());
     }
     assert!(
@@ -235,7 +238,8 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
                 rsn_ie: &AP_RSN,
                 rsnxe: &[]
             },
-            None
+            None,
+            &mut software()
         )
         .is_ok()
     );
@@ -277,13 +281,31 @@ fn a_verified_message2_with_other_security_ies_ends_the_handshake() {
     assert!(handshake.ptk().is_none());
 }
 
-/// Under PSK the MICs are HMAC-SHA1 and take no engine, so only the wrap
-/// meets the engine's stop: Message 3 may be built again.
+/// A stop at the PTK, at the MIC or at the commitment of a Message 2: the handshake is as it was, and the
+/// message is taken when it comes again.
+#[test]
+fn a_stop_at_any_hash_of_a_message2_changes_nothing() {
+    for runs in 0..3 {
+        let mut handshake = handshake(&STATION_RSN);
+        let message2 = message2(&STATION_RSN, &ptk());
+        assert_eq!(
+            handshake.on_eapol(&pmk(), message2.key_frame(), &mut refusing(runs)),
+            Err(RsnApError::Engine(
+                oer_portable_crypto_contracts_engine::block::EngineStopped
+            )),
+            "behind {runs}"
+        );
+        assert!(handshake.ptk().is_none());
+        assert_eq!(receive(&mut handshake, &message2), Ok(RsnApEapol::Keyed));
+    }
+}
+
+/// The wrap of a Message 3 meets the stop of AES: it may be built again.
 #[test]
 fn a_stopped_engine_builds_no_message3_and_the_next_build_does() {
     let mut handshake = awaiting_message4();
     assert!(matches!(
-        build_message3::<512, _>(&mut handshake, 0, &mut crate::test_engine::Refusing),
+        build_message3::<512, _>(&mut handshake, 0, &mut refusing(usize::MAX)),
         Err(RsnApUnbuilt::Engine(_))
     ));
     assert_eq!(send_message3(&mut handshake), REPLAY + 3);
@@ -296,15 +318,18 @@ fn a_stopped_engine_builds_no_message3_and_the_next_build_does() {
 #[test]
 fn a_message2_under_another_pmk_keys_nothing() {
     let mut handshake = handshake(&STATION_RSN);
-    let other = Pmk::from_bytes([0x44; 32]).derive_ptk(
-        Akm::Psk,
-        PtkContext {
-            authenticator_address: Eui48::new(AP),
-            supplicant_address: Eui48::new(PEER),
-            authenticator_nonce: ANONCE,
-            supplicant_nonce: SNONCE,
-        },
-    );
+    let other = Pmk::from_bytes([0x44; 32])
+        .derive_ptk(
+            Akm::Psk,
+            PtkContext {
+                authenticator_address: Eui48::new(AP),
+                supplicant_address: Eui48::new(PEER),
+                authenticator_nonce: ANONCE,
+                supplicant_nonce: SNONCE,
+            },
+            &mut software(),
+        )
+        .done();
     assert_eq!(
         receive(&mut handshake, &message2(&STATION_RSN, &other)),
         Ok(RsnApEapol::None)
@@ -340,7 +365,7 @@ fn a_message3_that_failed_to_build_is_not_awaited_and_its_counter_stays_spent() 
     let mut handshake = awaiting_message4();
     // 128 octets hold Message 1 but not Message 3.
     assert_eq!(
-        build_message3::<128, _>(&mut handshake, 0, &mut SoftwareAes128).err(),
+        build_message3::<128, _>(&mut handshake, 0, &mut software()).err(),
         Some(RsnApUnbuilt::KeyData)
     );
     assert_eq!(receive(&mut handshake, &signed_message4(REPLAY + 2)), STALE);
@@ -389,7 +414,9 @@ fn message1_of_an_sae_association_carries_its_pmkid() {
             Eui48::new(AP),
             Eui48::new(PEER),
             FreshNonce::of(ANONCE).unwrap(),
-            pmk().bind_association_security_ies(&STATION_RSN),
+            pmk()
+                .bind_association_security_ies(&STATION_RSN, &mut software())
+                .done(),
         );
         let mut last = std::vec::Vec::new();
         for _ in 0..2 {

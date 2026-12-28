@@ -1,8 +1,7 @@
 //! What an access point said of its RSN parameters before a handshake, which its Message 3 has to repeat.
 
-use oer_portable_crypto_contracts_engine::hash::Sha256;
+use oer_portable_crypto_contracts_engine::{engines::Engines, hash::Sha256};
 use oer_portable_crypto_modes::hash;
-use oer_portable_crypto_software_hash::SoftwareHash;
 use oer_protocols_ieee80211_wire::security::overriding::{RsnParameters, RsnVariant};
 
 /// A digest of every element by which an access point with RSN overriding says its RSN parameters.
@@ -20,17 +19,25 @@ pub struct RsnParametersDigest([u8; 16]);
 
 impl RsnParametersDigest {
     /// Of those among `elements`, each complete, whatever their order there.
-    pub fn of<'e>(elements: impl Iterator<Item = &'e [u8]> + Clone) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: what the elements say is not known, and is not to be taken for
+    /// nothing.
+    pub fn of<'e, E: Engines>(
+        elements: impl Iterator<Item = &'e [u8]> + Clone,
+        engines: &mut E,
+    ) -> Result<Self, E::Stop> {
         let ordered = RsnParameters::ALL.into_iter().flat_map(|wanted| {
             elements.clone().filter(move |element| {
                 RsnParameters::read(element).is_some_and(|(is, _)| is == wanted)
             })
         });
         let mut digest = [0; 8];
-        let Ok(()) = hash::digest::<Sha256, _>(&mut SoftwareHash, ordered, &mut digest);
+        hash::digest::<Sha256, _>(engines.hash(), ordered, &mut digest)?;
         let mut first = [0; 16];
         hash::octets(&digest, &mut first);
-        Self(first)
+        Ok(Self(first))
     }
 }
 
@@ -51,7 +58,8 @@ pub enum AnnouncedParameters<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::{RsnFrameError, parse_gtk_key_data};
+    use crate::frames::{KeyDataUnread, RsnFrameError, parse_gtk_key_data};
+    use crate::test_engine::{Unstopped, refusing, software};
     use std::vec::Vec;
 
     const RSN: [u8; 22] = [
@@ -67,7 +75,23 @@ mod tests {
     ];
 
     fn digest(elements: &[&[u8]]) -> RsnParametersDigest {
-        RsnParametersDigest::of(elements.iter().copied())
+        RsnParametersDigest::of(elements.iter().copied(), &mut software()).done()
+    }
+
+    /// What was not computed is neither equal nor another: a Message 3 is not told to have other
+    /// parameters than its access point's beacon.
+    #[test]
+    fn a_stop_at_the_digest_is_no_mismatch() {
+        let announced = AnnouncedParameters::Overridden {
+            digest: digest(&[&RSN, &OVERRIDE]),
+            taken: RsnVariant::RsneOverride,
+        };
+        let said = [&RSN[..], &OVERRIDE, &GTK].concat();
+        assert!(matches!(
+            parse_gtk_key_data(&said, announced, None, &mut refusing(0)),
+            Err(KeyDataUnread::Engine(_))
+        ));
+        assert!(parse_gtk_key_data(&said, announced, None, &mut software()).is_ok());
     }
 
     #[test]
@@ -95,7 +119,8 @@ mod tests {
     fn message3_says_what_the_beacon_said_and_no_more() {
         let message3 = |elements: &[&[u8]], announced| {
             let data: Vec<u8> = elements.iter().copied().flatten().copied().collect();
-            parse_gtk_key_data(&data, announced, None).map(|keys| keys.gtk.key_id().get())
+            parse_gtk_key_data(&data, announced, None, &mut software())
+                .map(|keys| keys.gtk.key_id().get())
         };
         let plain = AnnouncedParameters::Plain {
             rsn_ie: &RSN,
@@ -110,7 +135,7 @@ mod tests {
         // Somebody took the stronger element out of the beacon.
         assert_eq!(
             message3(&[&RSN, &OVERRIDE, &GTK], plain),
-            Err(RsnFrameError::UnexpectedOverride)
+            Err(KeyDataUnread::Frame(RsnFrameError::UnexpectedOverride))
         );
         // It was put in there, or changed.
         for said in [
@@ -120,7 +145,7 @@ mod tests {
         ] {
             assert_eq!(
                 message3(said, overridden),
-                Err(RsnFrameError::OverriddenMismatch)
+                Err(KeyDataUnread::Frame(RsnFrameError::OverriddenMismatch))
             );
         }
     }

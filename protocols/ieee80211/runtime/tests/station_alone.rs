@@ -9,10 +9,10 @@ use core::mem::MaybeUninit;
 use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
+use oer_protocols_ieee80211_testing_model::engines::software;
 use std::sync::Arc;
 use std::task::Wake;
 
-use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{
     AtomicWaker, Circulating, Circulation, Grant, WakingSpscQueue, WakingSpscSender,
@@ -587,7 +587,7 @@ fn station_of<T: Once>(
                     &policies,
                 ),
                 Lent {
-                    aes: &mut SoftwareAes128,
+                    engines: &mut software(),
                     random: &mut Draws::Same,
                     events: &mut (),
                     drops: &mut (),

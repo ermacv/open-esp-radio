@@ -14,7 +14,6 @@ test-support = []
 [dependencies]
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes" }
-oer-portable-crypto-software-hash = { path = "../../../../../portable/crypto/software/hash" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-values-wire = { path = "../../../../../portable/values/wire" }
 heapless = { version = "0.9.3", features = ["zeroize"] }
@@ -32,6 +31,8 @@ subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]
+oer-protocols-ieee80211-testing-model = { path = "../../../testing/model" }
+oer-portable-crypto-software-hash = { path = "../../../../../portable/crypto/software/hash" }
 oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes", features = ["test-support"] }
 oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }

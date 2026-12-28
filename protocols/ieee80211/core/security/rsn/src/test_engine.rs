@@ -1,37 +1,20 @@
-//! A test engine that refuses every key, as a failed hardware engine would.
+//! What the tests of this core compute by.
 
-use oer_portable_crypto_contracts_engine::{
-    Aes128Key,
-    block::{Aes128Engine, Block, BlockEngine, EngineStopped},
+pub(crate) use oer_protocols_ieee80211_testing_model::engines::{
+    HashRuns, Refusing, Unstopped, refusing, software,
 };
 
-/// An engine that refuses every key.
-pub(crate) struct Refusing;
-
-impl Aes128Engine for Refusing {
-    type Stop = EngineStopped;
-    type Keyed<'a> = NeverKeyed;
-
-    fn with_key<'a, T>(
-        &'a mut self,
-        _key: &Aes128Key,
-        _body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
-    ) -> Result<T, EngineStopped> {
-        Err(EngineStopped)
-    }
-}
-
-/// The keyed half of [`Refusing`]; it is never created.
-pub(crate) struct NeverKeyed;
-
-impl BlockEngine for NeverKeyed {
-    type Stop = EngineStopped;
-
-    fn encrypt(&mut self, _block: &mut Block) -> Result<(), EngineStopped> {
-        Err(EngineStopped)
-    }
-    fn decrypt(&mut self, _block: &mut Block) -> Result<(), EngineStopped> {
-        Err(EngineStopped)
+/// The key of `password` for the network `ssid`, by the software.
+pub(crate) fn password_key(password: &[u8], ssid: &[u8]) -> crate::Pmk {
+    const TURN: crate::RoundsATurn =
+        crate::RoundsATurn::new(core::num::NonZeroU16::new(4096).unwrap());
+    let mut derivation = crate::PmkDerivation::new(password, ssid, &mut software()).unwrap();
+    loop {
+        match derivation.step(TURN, &mut software()).done() {
+            crate::PmkProgress::Going => {}
+            crate::PmkProgress::Derived(pmk) => return pmk,
+            crate::PmkProgress::Over => panic!("it gives its key first"),
+        }
     }
 }
 

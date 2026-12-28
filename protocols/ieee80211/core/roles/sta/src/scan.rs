@@ -1,6 +1,7 @@
 //! Station-owned BSS observations and candidate selection.
 
 use core::mem::MaybeUninit;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
@@ -66,7 +67,16 @@ impl Overriding {
     /// and alone, and the RSNXE Override wherever there is one (Wi-Fi Alliance, WPA3 Specification 4.0,
     /// 15.2.2). An element that is there twice, or that no record has room for, is not taken; the digest has it, so
     /// the access point's Message 3 is compared with it all the same.
-    fn read(frame: &ScanFrame<'_>, record: &mut ScanRecord, policy: StaSecurityPolicy) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped as they were digested: what the access point says is not known.
+    fn read<E: Engines>(
+        frame: &ScanFrame<'_>,
+        record: &mut ScanRecord,
+        policy: StaSecurityPolicy,
+        engines: &mut E,
+    ) -> Result<Self, E::Stop> {
         let elements = || frame.elements().map(|element| element.bytes);
         let said = |wanted| {
             let mut each = elements()
@@ -82,7 +92,7 @@ impl Overriding {
             .filter_map(RsnParameters::read)
             .any(|(is, _)| is.overrides())
         {
-            return Self::Nothing;
+            return Ok(Self::Nothing);
         }
         if let Some(said) = said(RsnParameters::RsnxeOverride)
             && record.override_rsnxe(said).is_err()
@@ -104,10 +114,10 @@ impl Overriding {
             *record = own;
             RsnVariant::Rsne
         });
-        Self::By {
+        Ok(Self::By {
             taken: variant,
-            digest: RsnParametersDigest::of(elements()),
-        }
+            digest: RsnParametersDigest::of(elements(), engines)?,
+        })
     }
 }
 
@@ -171,14 +181,20 @@ impl<'r, const N: usize> ScanTable<'r, N> {
 
     /// Parse and merge one beacon/probe response by BSSID, received on
     /// `receive_channel`. Of an access point with RSN overriding the element that `policy` takes is kept.
-    pub fn observe_management(
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped as its overriding elements were digested. The table is as it was: an access
+    /// point is not taken for one without them.
+    pub fn observe_management<E: Engines>(
         &mut self,
         frame: &[u8],
         receive_channel: Channel,
         rssi: Option<Dbm>,
         policy: StaSecurityPolicy,
-    ) -> ScanObservation {
-        self.observe(frame, (receive_channel, rssi), policy, |_| true)
+        engines: &mut E,
+    ) -> Result<ScanObservation, E::Stop> {
+        self.observe(frame, (receive_channel, rssi), policy, |_| true, engines)
     }
 
     /// As [`Self::observe_management`], but a BSS the table does not hold
@@ -187,27 +203,37 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     /// A held BSS is still updated by any of its frames, so a hidden
     /// network's empty-SSID beacon refreshes the record its probe response
     /// made.
-    pub fn observe_network(
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::observe_management`].
+    pub fn observe_network<E: Engines>(
         &mut self,
         frame: &[u8],
         receive_channel: Channel,
         rssi: Option<Dbm>,
         (ssid, policy): (&[u8], StaSecurityPolicy),
-    ) -> ScanObservation {
-        self.observe(frame, (receive_channel, rssi), policy, |record| {
-            record.ssid_bytes() == ssid
-        })
+        engines: &mut E,
+    ) -> Result<ScanObservation, E::Stop> {
+        self.observe(
+            frame,
+            (receive_channel, rssi),
+            policy,
+            |record| record.ssid_bytes() == ssid,
+            engines,
+        )
     }
 
-    fn observe(
+    fn observe<E: Engines>(
         &mut self,
         frame: &[u8],
         (receive_channel, rssi): (Channel, Option<Dbm>),
         policy: StaSecurityPolicy,
         admit: impl FnOnce(&ScanRecord) -> bool,
-    ) -> ScanObservation {
+        engines: &mut E,
+    ) -> Result<ScanObservation, E::Stop> {
         let Some(frame) = ScanFrame::parse(frame) else {
-            return ScanObservation::Ignored;
+            return Ok(ScanObservation::Ignored);
         };
         let heard = self.free.insert(BssObservation {
             record: ScanRecord::new(frame.bssid(), frame.beacon_interval()),
@@ -217,13 +243,13 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             rssi,
         });
         frame.decode(&mut heard.record, receive_channel.band());
-        heard.overriding = Overriding::read(&frame, &mut heard.record, policy);
+        heard.overriding = Overriding::read(&frame, &mut heard.record, policy, engines)?;
         // A frame without a DS Parameter Set names no channel: the BSS is
         // taken to be where the frame was heard. One that names no channel of the band is nowhere.
         match heard.record.ds_channel {
             None => {}
             Some(Ok(channel)) => heard.channel = channel,
-            Some(Err(_)) => return ScanObservation::Ignored,
+            Some(Err(_)) => return Ok(ScanObservation::Ignored),
         }
 
         for cell in self.cells.iter_mut().take(self.length.get()) {
@@ -258,28 +284,28 @@ impl<'r, const N: usize> ScanTable<'r, N> {
                 // whole, or their damage asks for protection. The next
                 // complete frame sets it anew.
                 if known.rssi == heard.rssi && known.erp == heard.erp {
-                    return ScanObservation::Duplicate;
+                    return Ok(ScanObservation::Duplicate);
                 }
                 let BssObservation { rssi, erp, .. } = known;
                 (*rssi, *erp) = (heard.rssi, heard.erp);
-                return ScanObservation::Updated;
+                return Ok(ScanObservation::Updated);
             }
             if known == heard {
-                return ScanObservation::Duplicate;
+                return Ok(ScanObservation::Duplicate);
             }
             core::mem::swap(cell, &mut self.free);
-            return ScanObservation::Updated;
+            return Ok(ScanObservation::Updated);
         }
 
         if !admit(&heard.record) {
-            return ScanObservation::Ignored;
+            return Ok(ScanObservation::Ignored);
         }
         let Some(vacant) = self.cells.get_mut(self.length.get()) else {
-            return ScanObservation::Dropped;
+            return Ok(ScanObservation::Dropped);
         };
         core::mem::swap(vacant, &mut self.free);
         self.length = self.length.increment();
-        ScanObservation::Inserted
+        Ok(ScanObservation::Inserted)
     }
 }
 

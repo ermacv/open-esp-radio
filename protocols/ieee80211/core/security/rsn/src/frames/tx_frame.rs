@@ -5,7 +5,7 @@ use super::transmit::{
 };
 use super::{OwnedAssociationSecurityIes, RSN_TX_EAPOL_CAPACITY};
 use crate::{Akm, EapolKeyFrame, Ptk};
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
@@ -109,13 +109,13 @@ impl<const N: usize> RsnTxFrame<N> {
     }
 
     /// The octets that `message` writes, and whom they are for.
-    pub fn written<E: Aes128Engine>(
+    pub fn written<E: Engines>(
         peer: Eui48,
         message: &RsnSigned<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<Self, RsnUnwritten<E::Stop>> {
         let mut bytes = [0; N];
-        let length = Length::clamped(message.write(&mut bytes, engine)?.len());
+        let length = Length::clamped(message.write(&mut bytes, engines)?.len());
         Ok(Self {
             peer,
             bytes,
@@ -137,14 +137,10 @@ impl<const N: usize> RsnTxFrame<N> {
     }
 
     /// Sign it under the confirmation key of `ptk`, which signs one that was signed again.
-    pub fn authenticate<E: Aes128Engine>(
-        mut self,
-        ptk: &Ptk,
-        engine: &mut E,
-    ) -> Result<Self, E::Stop> {
+    pub fn authenticate<E: Engines>(mut self, ptk: &Ptk, engines: &mut E) -> Result<Self, E::Stop> {
         let packet = self.length.prefix_mut(&mut self.bytes);
         set_key_mic(packet, &[0; 16]);
-        sign(packet, ptk.akm(), ptk.kck(), engine)?;
+        sign(packet, ptk.akm(), ptk.kck(), engines)?;
         Ok(self)
     }
 }

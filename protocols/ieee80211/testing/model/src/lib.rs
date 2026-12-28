@@ -34,6 +34,7 @@
 extern crate alloc;
 
 pub mod channels;
+pub mod engines;
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;

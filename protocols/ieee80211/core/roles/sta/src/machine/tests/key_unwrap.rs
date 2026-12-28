@@ -2,6 +2,7 @@
 //! ticket, no action, no wait.
 
 use super::*;
+use oer_protocols_ieee80211_testing_model::engines::software;
 
 /// Message 3 with group key 1 and replay counter `counter`.
 fn message3(ptk: &oer_protocols_ieee80211_core_security_rsn::Ptk, counter: u64) -> Vec<u8> {
@@ -22,7 +23,7 @@ fn message3(ptk: &oer_protocols_ieee80211_core_security_rsn::Ptk, counter: u64) 
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     eapol_frame(message3.as_bytes())
 }
@@ -64,7 +65,7 @@ fn group_message1_at(
         &wrapped,
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     protected_received(eapol_frame(message.as_bytes()), pn)
 }
@@ -105,13 +106,13 @@ fn brings_no_key(refuses: bool, first: KeyData) {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
         let frames = world.frames.len();
         let keys = world.groups();
-        world.aes.refuse = refuses;
+        world.engines.aes.refuse = refuses;
         let none = world.deliver(
             at(50),
             &group_message1_at(&ptk, 3, 2, 3, first),
             verified_meta(),
         );
-        world.aes.refuse = false;
+        world.engines.aes.refuse = false;
         assert!(matches!(
             none,
             Err(StaRxError::Security(

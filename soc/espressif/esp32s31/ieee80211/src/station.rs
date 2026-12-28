@@ -6,8 +6,8 @@ use core::mem::MaybeUninit;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_ip_espressif_wifi_mac_block::receive::RxRingParts;
 use oer_ip_espressif_wifi_mac_block::transmit::TxRoom;
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine as CurveEngine, Question};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_memory_hand_over::{AtomicWaker, Grant};
@@ -446,11 +446,11 @@ impl<T: Table> Session<T> {
 }
 
 impl<T: Table> Controller<T> {
-    /// The radio's controller, which its task awaits for good, over the image's AES engine and its source of
+    /// The radio's controller, which its task awaits for good, over the image's engines and its source of
     /// random octets.
     pub fn run(
         self,
-        aes: &mut impl Aes128Engine,
+        engines: &mut impl Engines,
         random: &mut impl RandomSource,
         timer: &impl Timer,
     ) -> impl Future<Output = ()> {
@@ -475,7 +475,7 @@ impl<T: Table> Controller<T> {
                     grounds,
                     (|| settings.config(&identity), &policies),
                     Lending {
-                        aes,
+                        engines,
                         random,
                         events,
                         drops,

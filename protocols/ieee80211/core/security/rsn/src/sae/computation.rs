@@ -18,6 +18,7 @@ use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{
     self, Add, Candidate, Check, Completion, Decompress, Multiply, Operation, Point, Request, Step,
 };
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::{RandomSource, draw};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
@@ -25,7 +26,7 @@ use super::numbers::{Round, above_one, commit_scalar, token_multiplier};
 use super::token::SaeNetworkToken;
 use super::{
     Eui48, KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN,
-    SaeCommitValues, SaeError, SaeKeys, SaePassword, Zeroize, max_min,
+    SaeCommitValues, SaeError, SaeKeys, SaePassword, SaeUnread, Zeroize, max_min,
 };
 
 /// How often the two random numbers of a Commit are drawn before the source
@@ -58,8 +59,8 @@ impl SaeCredential {
 /// Why a computation ended without its result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SaeFailure {
-    /// The curve engine stopped: neither peer's fault.
-    EngineStopped,
+    /// An engine stopped: neither peer's fault.
+    EngineStopped(StoppedEngine),
     /// The peer's element is no point of the curve.
     PointOffCurve,
     /// The peer's element makes the shared secret infinity.
@@ -70,10 +71,23 @@ pub enum SaeFailure {
     NoRandom,
 }
 
+/// The engine that stopped under a computation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoppedEngine {
+    Curve,
+    Hash,
+}
+
 impl From<EngineStopped> for SaeFailure {
+    /// The curve's: its answer is this or the operation's.
     fn from(EngineStopped: EngineStopped) -> Self {
-        Self::EngineStopped
+        Self::EngineStopped(StoppedEngine::Curve)
     }
+}
+
+/// The end of a computation whose hash was not computed, whatever the engine calls its stop.
+pub(super) fn hash_stopped<S>(_: S) -> SaeFailure {
+    SaeFailure::EngineStopped(StoppedEngine::Hash)
 }
 
 /// Whether an operation was handed out.
@@ -131,15 +145,21 @@ impl Claimed {
     ///
     /// # Errors
     ///
-    /// The scalar is outside 1 < scalar < r, or a coordinate is from p on.
-    pub fn new(values: SaeCommitValues, rejected: &[u8]) -> Result<Self, SaeError> {
+    /// The scalar is outside 1 < scalar < r, or a coordinate is from p on, or the engine
+    /// stopped.
+    pub fn new<E: Engines>(
+        values: SaeCommitValues,
+        rejected: &[u8],
+        engines: &mut E,
+    ) -> Result<Self, SaeUnread> {
         let (x, y) = oer_protocols_ieee80211_wire::sae::element_coordinates(&values.element)
             .and_then(|(x, y)| Some((curve::FieldElement::new(x)?, curve::FieldElement::new(y)?)))
             .ok_or(SaeError::InvalidElement)?;
         Ok(Self {
             scalar: above_one(&values.scalar).ok_or(SaeError::InvalidScalar)?,
             element: Coordinates { x, y },
-            salt: KeyseedSalt::of_rejected(rejected),
+            salt: KeyseedSalt::of_rejected(rejected, engines)
+                .map_err(|_| SaeUnread::EngineStopped)?,
         })
     }
 
@@ -220,21 +240,28 @@ impl Step for Hunt {
 }
 
 impl Hunt {
-    fn round(key: &[u8; 12], password: &SaePassword, counter: u8, found: Candidate) -> Self {
-        Self {
+    fn round<E: Engines>(
+        key: &[u8; 12],
+        password: &SaePassword,
+        counter: u8,
+        found: Candidate,
+        engines: &mut E,
+    ) -> Result<Self, SaeFailure> {
+        Ok(Self {
             counter,
-            round: Round::new(key, password.as_bytes(), counter),
+            round: Round::new(key, password.as_bytes(), counter, engines).map_err(hash_stopped)?,
             found,
-        }
+        })
     }
 
     /// The round's x has the point `candidate`, or none: the next round, the
     /// password element, or none within the method's limit.
-    fn completed(
+    fn completed<E: Engines>(
         self,
         candidate: &Candidate,
         key: &[u8; 12],
         password: &SaePassword,
+        engines: &mut E,
     ) -> Result<Progress<ElementPart, Point>, SaeFailure> {
         let Self {
             counter, mut found, ..
@@ -248,7 +275,7 @@ impl Hunt {
         }
         match counter.checked_add(1) {
             Some(next) if next <= MAXIMUM_PWE_ITERATIONS => Ok(Progress::Next(
-                ElementPart::Hunting(Self::round(key, password, next, found)),
+                ElementPart::Hunting(Self::round(key, password, next, found, engines)?),
             )),
             Some(_) | None => Err(SaeFailure::NoPasswordElement),
         }
@@ -256,16 +283,30 @@ impl Hunt {
 }
 
 impl ElementPart {
-    pub fn new(method: SaePwe, credential: &SaeCredential, local: Eui48, peer: Eui48) -> Self {
-        match method {
-            SaePwe::HashToElement => Self::Token(TokenTimes(token_multiplier(local, peer))),
+    /// The first operation of `method`.
+    ///
+    /// # Errors
+    ///
+    /// The hash engine stopped.
+    pub fn new<E: Engines>(
+        method: SaePwe,
+        credential: &SaeCredential,
+        local: Eui48,
+        peer: Eui48,
+        engines: &mut E,
+    ) -> Result<Self, SaeFailure> {
+        Ok(match method {
+            SaePwe::HashToElement => Self::Token(TokenTimes(
+                token_multiplier(local, peer, engines).map_err(hash_stopped)?,
+            )),
             SaePwe::HuntingAndPecking => Self::Hunting(Hunt::round(
                 &max_min(local, peer),
                 &credential.password,
                 1,
                 Candidate::NONE,
-            )),
-        }
+                engines,
+            )?),
+        })
     }
 
     fn operation<'a, A>(&'a self, by: &A, credential: &'a SaeCredential) -> Operation<'a, A> {
@@ -275,18 +316,23 @@ impl ElementPart {
         }
     }
 
-    fn completed<A>(
+    fn completed<A, E: Engines>(
         self,
         completion: Completion<A>,
         credential: &SaeCredential,
-        local: Eui48,
-        peer: Eui48,
+        (local, peer): (Eui48, Eui48),
+        engines: &mut E,
     ) -> Result<Progress<Self, Point>, SaeFailure> {
         match self {
             Self::Token(times) => Ok(Progress::Done(completion.answer(&times)?)),
             Self::Hunting(hunt) => {
                 let candidate = completion.answer(&hunt)?;
-                hunt.completed(&candidate, &max_min(local, peer), &credential.password)
+                hunt.completed(
+                    &candidate,
+                    &max_min(local, peer),
+                    &credential.password,
+                    engines,
+                )
             }
         }
     }
@@ -333,17 +379,16 @@ impl OwnPart {
 
     /// Its operation ended. The random numbers are drawn once the password
     /// element is there.
-    pub fn completed<A, R: RandomSource>(
+    pub fn completed<A, E: Engines, R: RandomSource>(
         self,
         completion: Completion<A>,
         credential: &SaeCredential,
-        local: Eui48,
-        peer: Eui48,
-        random: &mut R,
+        between: (Eui48, Eui48),
+        (engines, random): (&mut E, &mut R),
     ) -> Result<Progress<Self, OwnCommit>, SaeFailure> {
         match self {
             Self::Element(element) => Ok(Progress::Next(
-                match element.completed(completion, credential, local, peer)? {
+                match element.completed(completion, credential, between, engines)? {
                     Progress::Next(element) => Self::Element(element),
                     Progress::Done(pwe) => Self::masked(pwe, random)?,
                 },
@@ -452,10 +497,11 @@ impl KeysPart {
         }
     }
 
-    pub fn completed<A>(
+    pub fn completed<A, E: Engines>(
         self,
         completion: Completion<A>,
         Commits { own, peer }: Commits<'_>,
+        engines: &mut E,
     ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
         Ok(match self {
             Self::Product(step) => {
@@ -466,14 +512,16 @@ impl KeysPart {
                     .answer(&step)?
                     .ok_or(SaeFailure::InfiniteSecret)?,
             ))),
-            Self::Secret(step) => Progress::Done(SaeKeys::derive(
-                &peer.salt,
-                completion.answer(&step)?.x().octets(),
-                &own.scalar,
-                &peer.scalar,
-                own.values,
-                commit_values(&peer.scalar, &peer.point),
-            )),
+            Self::Secret(step) => Progress::Done(
+                SaeKeys::derive(
+                    &peer.salt,
+                    completion.answer(&step)?.x().octets(),
+                    (&own.scalar, &peer.scalar),
+                    (own.values, commit_values(&peer.scalar, &peer.point)),
+                    engines,
+                )
+                .map_err(hash_stopped)?,
+            ),
         })
     }
 }

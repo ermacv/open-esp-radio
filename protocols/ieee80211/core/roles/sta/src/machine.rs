@@ -78,8 +78,8 @@ use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, ScanOutcome, StaEvent};
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -383,6 +383,9 @@ enum Ends {
 pub enum StaRxError<S> {
     Frame(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason),
     Security(RsnConnectedSupplicantError<S>),
+    /// An engine stopped as a scanned access point's parameters were digested: the scan keeps what it had
+    /// of it, and takes the next of its frames.
+    Engine(S),
 }
 
 impl<S> From<oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason> for StaRxError<S> {
@@ -522,15 +525,15 @@ impl StaDisconnectReason {
 /// The BSSs a scan keeps at most.
 const SCAN_CAPACITY: usize = 16;
 
-/// What a step of the station is lent: the AES engine of every AES operation in it (the EAPOL-Key data
-/// unwrap of RFC 3394, the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE, the BIP of management frames to
-/// the group), and the source of its nonces.
+/// What a step of the station is lent: the engines by which it computes, AES-128's and the hashes', and
+/// the source of its nonces.
 ///
-/// A key or a block that the engine refuses fails the operation as a handled error: an unwrap like
-/// corrupted key data, a received management frame like one that does not verify. A draw that the source
-/// refuses ends what needed it ([`StaDisconnectReason::NoRandom`]).
+/// An engine that stops fails the operation as a handled error: an unwrap like corrupted key data, a
+/// received management frame like one that does not verify, an SAE exchange by the engine
+/// ([`StaSaeFailure::EngineStopped`]). A draw that the source refuses ends what needed it
+/// ([`StaDisconnectReason::NoRandom`]).
 pub struct StaLent<'l, E, R> {
-    pub aes: &'l mut E,
+    pub engines: &'l mut E,
     pub random: &'l mut R,
 }
 
@@ -1764,7 +1767,7 @@ impl ConnectedRsn {
     }
 
     #[inline(never)]
-    fn receive_eapol<E: Aes128Engine, R: RandomSource>(
+    fn receive_eapol<E: Engines, R: RandomSource>(
         &mut self,
         eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
@@ -1778,14 +1781,15 @@ impl ConnectedRsn {
             (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
                 let nonce = SupplicantNonce::draw(lent.random)
                     .map_err(|RandomRefused| EapolRefused::ends(StaDisconnectReason::NoRandom))?;
-                self.supplicant.on_message1(eapol, &self.pmk, nonce)?;
+                self.supplicant
+                    .on_message1(eapol, &self.pmk, nonce, lent.engines)?;
                 // A Message 4 still to be sent again is of a handshake the
                 // access point has left.
                 self.pairwise = PairwiseResponse::Message2;
                 return Ok(());
             }
             (EapolKeyMessage::PairwiseMessage3, _) => {
-                match self.supplicant.on_message3(eapol, lent.aes)? {
+                match self.supplicant.on_message3(eapol, lent.engines)? {
                     RsnConnectedMessage3::Renewed(keys) => self.renewed(keys, (now, message3)),
                     RsnConnectedMessage3::Again(keys) => {
                         self.message3_again(Arrived { keys, protection });
@@ -1793,7 +1797,7 @@ impl ConnectedRsn {
                 }
             }
             (EapolKeyMessage::GroupMessage1, EapolProtection::Pairwise) => {
-                let keys = self.supplicant.on_group_message1(eapol, lent.aes)?;
+                let keys = self.supplicant.on_group_message1(eapol, lent.engines)?;
                 self.waiting.group(Arrived { keys, protection });
             }
             _ => return Err(RsnConnectedSupplicantError::UnsupportedMessage.into()),
@@ -1916,9 +1920,10 @@ const fn end_code<S>(end: &RsnStaEnd<S>) -> ReasonCode {
             | RsnFrameError::UnexpectedOverride
             | RsnFrameError::OverriddenMismatch,
         ) => ReasonCode::HANDSHAKE_ELEMENT_MISMATCH,
-        RsnStaEnd::KeyDataTooLong | RsnStaEnd::KeyUnwrap(_) | RsnStaEnd::KeyData(_) => {
-            ReasonCode::UNSPECIFIED
-        }
+        RsnStaEnd::KeyDataTooLong
+        | RsnStaEnd::KeyUnwrap(_)
+        | RsnStaEnd::KeyData(_)
+        | RsnStaEnd::Engine(_) => ReasonCode::UNSPECIFIED,
     }
 }
 
@@ -2737,19 +2742,19 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// The operation of [`StaAction::Compute`] ended, and the `right` that it was asked with is back. It
     /// comes for every one, also after the join that asked for it and after the end of a run. One that finds
     /// no exchange with an operation out says nothing: an exchange that began since has none out, for it had
-    /// no right to ask. Our Commit draws its numbers from `random`.
-    pub fn computed<R: RandomSource>(
+    /// no right to ask. Our Commit draws its numbers from what is `lent`, and its keys are hashed there.
+    pub fn computed<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         (completion, right): (Completion<StationAsker>, T::Curve),
-        random: &mut R,
+        lent: StaLent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
     ) {
         self.courier.curve_ended(right);
         let Some((mut context, state)) = self.transition() else {
             return;
         };
-        context.computed(state, now, completion, random);
+        context.computed(state, now, completion, lent);
         context.report_step(state, now, events);
         self.complete_commands();
     }
@@ -2764,7 +2769,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     ///
     /// The frame is neither, or the station's RSN refused it.
     #[inline(never)]
-    pub fn receive<E: Aes128Engine, R: RandomSource>(
+    pub fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         frame: &[u8],
@@ -2800,7 +2805,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// either Connected or the first handshake action.
     #[must_use = "perform the returned action before waiting for another input"]
     #[inline(never)]
-    pub fn poll_action<E: Aes128Engine, R: RandomSource>(
+    pub fn poll_action<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
@@ -2896,13 +2901,12 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         else {
             return None;
         };
-        if authentication.computing() != Some(SaeComputing::Owed) {
+        if !self.courier.may_compute() {
             return None;
         }
-        let right = self.courier.curve()?;
-        // It owes one, so the right goes with it.
         let operation = authentication.operation()?;
-        Some((operation, right))
+        // It is here, so it goes with the operation.
+        Some((operation, self.courier.curve()?))
     }
 
     /// When the station next needs a [`StaInput::Tick`], even without an
@@ -4093,7 +4097,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     #[inline(never)]
-    fn receive_frame<E: Aes128Engine, R: RandomSource>(
+    fn receive_frame<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
@@ -4105,8 +4109,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
         let header = match crate::receive::classify(frame)? {
             Received::Management(management) => {
-                self.received_management(state, now, management, meta, lent, events);
-                return Ok(());
+                return self
+                    .received_management(state, now, management, meta, lent, events)
+                    .map_err(StaRxError::Engine);
             }
             Received::Data(header) => header,
         };
@@ -4145,7 +4150,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// Take one EAPOL packet of the access point's.
-    fn receive_eapol<E: Aes128Engine, R: RandomSource>(
+    fn receive_eapol<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
@@ -4156,7 +4161,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
         let change = match &mut *state {
             State::Handshake(handshake) => {
-                self.handshake_eapol(handshake, now, packet, protection, lent.aes)
+                self.handshake_eapol(handshake, now, packet, protection, lent.engines)
             }
             State::Connected(connected) => {
                 let Some(rsn) = connected.rsn.as_mut() else {
@@ -4185,7 +4190,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// Take a received frame.
     #[inline(never)]
-    fn received_management<E: Aes128Engine, R: RandomSource>(
+    fn received_management<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
@@ -4193,7 +4198,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         meta: T::RxMeta,
         lent: &mut StaLent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
-    ) {
+    ) -> Result<(), E::Stop> {
         let frame = management.frame();
         let change = match &mut *state {
             State::Scan(scan)
@@ -4211,8 +4216,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     crate::events::Addressing::Overheard
                 };
                 let policy = self.policy();
-                let observation =
-                    observe_scan(&mut (*self.scan), management, &meta, Some(ssid), policy);
+                let observation = observe_scan(
+                    &mut (*self.scan),
+                    management,
+                    &meta,
+                    (Some(ssid), policy),
+                    lent.engines,
+                )?;
                 report_scan(events, observation);
                 report(events, || StaEvent::ScanHeard {
                     at: now,
@@ -4225,7 +4235,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let bssid = join.access_point.bssid;
                 match &mut join.step {
                     JoinStep::Sae(authentication) => {
-                        let event = authentication.observe_management_frame(frame, now);
+                        let event =
+                            authentication.observe_management_frame(frame, now, lent.engines);
                         self.sae_event(join, event, now)
                     }
                     JoinStep::Authenticate(authentication, _) => {
@@ -4276,7 +4287,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
             State::Connected(connected) => {
-                self.connected_received(connected, now, management, &meta, lent, events)
+                self.connected_received(connected, now, management, &meta, lent, events)?
             }
             State::Idle
             | State::Scan(_)
@@ -4285,11 +4296,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             | State::Finished(_) => Change::Keep,
         };
         self.change(state, change);
+        Ok(())
     }
 
     /// The connected state after a received frame.
     #[inline(never)]
-    fn connected_received<E: Aes128Engine, R: RandomSource>(
+    fn connected_received<E: Engines, R: RandomSource>(
         &mut self,
         connected: &mut Connected<T, C>,
         now: Instant,
@@ -4297,7 +4309,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         meta: &T::RxMeta,
         lent: &mut StaLent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Change<T, C> {
+    ) -> Result<Change<T, C>, E::Stop> {
         let frame = management.frame();
         let mut switch = None;
         let disconnect = match connected
@@ -4307,7 +4319,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         {
             Some(protection) => {
                 match protection.receive(
-                    lent.aes,
+                    lent.engines.aes(),
                     Integrity::of(meta.common().crypto),
                     management,
                     self.config.address,
@@ -4341,11 +4353,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             )
                             && let Err(reason) = protection.start_query(lent.random)
                         {
-                            return leave_connected(
+                            return Ok(leave_connected(
                                 connected,
                                 reason,
                                 Some(ReasonCode::UNSPECIFIED),
-                            );
+                            ));
                         }
                         None
                     }
@@ -4363,7 +4375,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         if let Some(reason_code) = disconnect {
             // The access point ended the link: no Deauthentication back.
-            return leave_connected(connected, StaDisconnectReason::Peer { reason_code }, None);
+            return Ok(leave_connected(
+                connected,
+                StaDisconnectReason::Peer { reason_code },
+                None,
+            ));
         }
         let step = connected
             .background
@@ -4386,20 +4402,26 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         );
         let coexistence = self.overlap_heard(connected, management, meta);
         if away && !scans {
-            return Change::Keep;
+            return Ok(Change::Keep);
         }
         if away || home {
             let policy = self.policy();
-            let observation = observe_scan(&mut (*self.scan), management, meta, None, policy);
+            let observation = observe_scan(
+                &mut (*self.scan),
+                management,
+                meta,
+                (None, policy),
+                lent.engines,
+            )?;
             report_scan(events, observation);
             if away {
-                return Change::Keep;
+                return Ok(Change::Keep);
             }
         }
         let stands = connected.channel.channel();
         // One that came before the port moved says nothing of where it is now.
         if !stands.carries(meta.common().channel) {
-            return Change::Keep;
+            return Ok(Change::Keep);
         }
         // An Action frame says it in its own right, by the interval of the beacons before it.
         let protection = management_frame_protection(connected);
@@ -4424,7 +4446,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let mode = ChannelSwitchMode::Continue;
                 connected.moves.announced(target, mode, now);
             }
-            return Change::Keep;
+            return Ok(Change::Keep);
         }
         // A Probe Response of its own says as much of it as a beacon.
         let answers = management.subtype() == ManagementSubtype::ProbeResponse
@@ -4467,7 +4489,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 connected.wake = Owing::Owed;
             }
         }
-        Change::Keep
+        Ok(Change::Keep)
     }
 
     /// Take what a frame says of 40 MHz around the station: another BSS's for the search, the network's own
@@ -4529,7 +4551,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The action `state` owes, and the state that awaits its end.
     #[inline(never)]
-    fn owe<E: Aes128Engine, R: RandomSource>(
+    fn owe<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
@@ -4630,15 +4652,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 };
                 (Change::Keep, owed.into())
             }
-            State::Join(join) => self.owe_join(join, now, arbiter, lent.random),
-            State::Handshake(handshake) => self.owe_handshake(handshake, lent.aes),
+            State::Join(join) => self.owe_join(join, now, arbiter, lent),
+            State::Handshake(handshake) => self.owe_handshake(handshake, lent.engines),
             State::Connected(connected) => {
                 let purpose = if !connected.stands() {
                     TxPurpose::HandshakeLast
                 } else {
                     TxPurpose::Connected(Sending::PairwiseResponse)
                 };
-                self.owe_connected(connected, now, arbiter, purpose, lent.aes)
+                self.owe_connected(connected, now, arbiter, purpose, lent.engines)
             }
             State::Leave(leave) => self.owe_leave(leave, now, arbiter),
             State::Idle | State::Finished(_) => (Change::Keep, ActionProgress::Wait),
@@ -4754,16 +4776,19 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The handshake's state after a received frame.
     #[inline(never)]
-    fn handshake_eapol<E: Aes128Engine>(
+    fn handshake_eapol<E: Engines>(
         &mut self,
         handshake: &mut Handshake<T, C>,
         now: Instant,
         eapol: EapolKeyFrame<'_>,
         protection: EapolProtection,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Change<T, C> {
+        let message = eapol.message();
         // Message 3's key data is unwrapped here, in the step that takes it.
-        let received = handshake.supplicant.on_eapol(eapol, &handshake.pmk, aes);
+        let received = handshake
+            .supplicant
+            .on_eapol(eapol, &handshake.pmk, engines);
         match received {
             Ok(RsnStaEapol::Answer) => {
                 // The first Message 1 begins the wait for Message 3. One that comes again, which
@@ -4784,16 +4809,20 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Ok(RsnStaEapol::End(end)) => leave_handshake(handshake, end_code(&end)),
             // A peer frame the handshake refuses changes nothing.
             Err(RsnStaError::Rejected(_)) => Change::Keep,
+            // Nothing came of a Message 1, and the access point says it again.
+            Err(RsnStaError::Engine(_)) if message == oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage::PairwiseMessage1 => {
+                Change::Keep
+            }
             Err(RsnStaError::Engine(_)) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
         }
     }
 
     /// The action the handshake owes.
     #[inline(never)]
-    fn owe_handshake<E: Aes128Engine>(
+    fn owe_handshake<E: Engines>(
         &mut self,
         handshake: &mut Handshake<T, C>,
-        aes: &mut E,
+        engines: &mut E,
     ) -> ActionStep<T, C> {
         let Some(owed) = handshake.supplicant.owed() else {
             return (Change::Keep, ActionProgress::Wait);
@@ -4804,7 +4833,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (EapolProtection::Open, &owed.message()),
             (handshake.rate, handshake.deadline.deadline()),
             TxPurpose::HandshakeResponse,
-            aes,
+            engines,
         );
         let unsent = match sent {
             Ok(transmit) => {
@@ -4885,14 +4914,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// until a moment. On a QoS BSS it is QoS Data of that priority, where it takes its
     /// TID's numbers as its data does (IEEE Std 802.11-2024, 10.2.3.2). Under the pairwise key it has
     /// the Protected bit and the CCMP header's room, which the engine fills.
-    fn encode_eapol<E: Aes128Engine>(
+    fn encode_eapol<E: Engines>(
         &mut self,
         (bssid, qos): (Bssid, PeerQos),
         admission: AcAdmission,
         (protection, message): (EapolProtection, &RsnSigned<'_>),
         (rate, until): (LegacyRate, Instant),
         purpose: TxPurpose,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Result<Command<T, C::Caps>, EapolUnsent> {
         use FrameProtection;
         use oer_protocols_ieee80211_wire::station::{StaOpenDataFrame, StaProtectedDataFrame};
@@ -4941,7 +4970,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             .ok()?
             .len();
-            match message.write(frame.get_mut(around..)?, aes) {
+            match message.write(frame.get_mut(around..)?, engines) {
                 Ok(message) => {
                     let length = around.checked_add(message.len())?;
                     frame.get_mut(..length)
@@ -4962,13 +4991,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The action the connected state owes.
     #[inline(never)]
-    fn owe_connected<E: Aes128Engine>(
+    fn owe_connected<E: Engines>(
         &mut self,
         connected: &mut Connected<T, C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
         pairwise_purpose: TxPurpose,
-        aes: &mut E,
+        engines: &mut E,
     ) -> ActionStep<T, C> {
         if let Standing::Tells = connected.standing {
             connected.standing = Standing::Reports;
@@ -5059,13 +5088,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Some(action) = self.owe_tx_block_ack(connected, now) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_pairwise_response(connected, until, pairwise_purpose, aes) {
+        if let Some(action) =
+            self.owe_pairwise_response(connected, until, pairwise_purpose, engines)
+        {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_rekey(connected, until, pairwise_purpose, aes) {
+        if let Some(action) = self.owe_rekey(connected, until, pairwise_purpose, engines) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_renewal(connected, until, aes) {
+        if let Some(action) = self.owe_renewal(connected, until, engines) {
             return owed(connected, action);
         }
         match self.owe_background(connected, now, arbiter) {
@@ -5247,12 +5278,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
     }
 
-    fn owe_pairwise_response<E: Aes128Engine>(
+    fn owe_pairwise_response<E: Engines>(
         &mut self,
         connected: &mut Connected<T, C>,
         until: Instant,
         purpose: TxPurpose,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
@@ -5273,7 +5304,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (protection, &message),
             (connected.rate, until),
             purpose,
-            aes,
+            engines,
         ) {
             Ok(answer) => {
                 rsn.pairwise = PairwiseResponse::AwaitSent;
@@ -5348,12 +5379,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     #[inline(never)]
-    fn owe_rekey<E: Aes128Engine>(
+    fn owe_rekey<E: Engines>(
         &mut self,
         connected: &mut Connected<T, C>,
         until: Instant,
         pairwise_purpose: TxPurpose,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let rsn = connected.rsn.as_mut()?;
         if matches!(rsn.rekey, Rekey::Install(..))
@@ -5383,7 +5414,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (response.protection, &message),
             (connected.rate, until),
             purpose,
-            aes,
+            engines,
         ) {
             Ok(answer) => {
                 connected.transmission = Transmission::Busy;
@@ -5405,11 +5436,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ///
     /// SOURCE: IEEE Std 802.11-2024, 12.7.6.4, e) to g).
     #[inline(never)]
-    fn owe_renewal<E: Aes128Engine>(
+    fn owe_renewal<E: Engines>(
         &mut self,
         connected: &mut Connected<T, C>,
         until: Instant,
-        aes: &mut E,
+        engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let rsn = connected.rsn.as_mut()?;
         let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut rsn.rekey else {
@@ -5431,7 +5462,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (EapolProtection::Pairwise, &message),
             (connected.rate, until),
             TxPurpose::Connected(Sending::RenewalMessage4),
-            aes,
+            engines,
         );
         match message {
             Ok(message) => {
@@ -5722,7 +5753,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The frame that the join's SAE exchange owes. Its operation is asked for behind it
     /// ([`Station::operation`]).
     #[inline(never)]
-    fn owe_sae(&mut self, join: &mut Join<T, C>, now: Instant) -> ActionStep<T, C> {
+    fn owe_sae<E: Engines>(
+        &mut self,
+        join: &mut Join<T, C>,
+        now: Instant,
+        engines: &mut E,
+    ) -> ActionStep<T, C> {
         let wait = (Change::Keep, ActionProgress::Wait);
         let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
         let bssid = join.access_point.bssid;
@@ -5732,8 +5768,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let StaSaeEvent::Failed(reason) = authentication.on_deadline(now) {
             return leave(StaDisconnectReason::Sae(reason));
         }
+        if let StaSaeEvent::Failed(reason) = authentication.begin(engines) {
+            return leave(StaDisconnectReason::Sae(reason));
+        }
         // The access point's Confirm may be here since before ours went.
-        match authentication.read_early() {
+        match authentication.read_early(engines) {
             StaSaeEvent::Going => {}
             event => return (self.sae_event(join, event, now), ActionProgress::Transition),
         }
@@ -5741,11 +5780,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if !self.courier.has_block() {
                 return wait;
             }
-            let transmission = match authentication.transmission(now, &self.config.policy.sae) {
-                Some(Ok(transmission)) => transmission,
-                Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
-                None => return wait,
-            };
+            let transmission =
+                match authentication.transmission(now, &self.config.policy.sae, engines) {
+                    Some(Ok(transmission)) => transmission,
+                    Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
+                    None => return wait,
+                };
             let source = self.config.address;
             let Some(rate) = before_link(join.channel.channel()) else {
                 return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
@@ -5773,33 +5813,33 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// The operation that was out ended: its exchange goes on, or the exchange
     /// is no more and the completion says nothing.
-    fn computed<R: RandomSource>(
+    fn computed<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<T, C>,
         now: Instant,
         completion: Completion<StationAsker>,
-        random: &mut R,
+        lent: StaLent<'_, E, R>,
     ) {
         if let State::Join(join) = state
             && let JoinStep::Sae(authentication) = &mut join.step
             && authentication.computing() == Some(SaeComputing::Out)
         {
-            let event = authentication.completed(completion, random);
+            let event = authentication.completed(completion, (lent.engines, lent.random));
             let change = self.sae_event(join, event, now);
             self.change(state, change);
         }
     }
 
     #[inline(never)]
-    fn owe_join<R: RandomSource>(
+    fn owe_join<E: Engines, R: RandomSource>(
         &mut self,
         join: &mut Join<T, C>,
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
-        random: &mut R,
+        lent: &mut StaLent<'_, E, R>,
     ) -> ActionStep<T, C> {
         if let JoinStep::Sae(_) = &join.step {
-            return self.owe_sae(join, now);
+            return self.owe_sae(join, now, lent.engines);
         }
         if match &join.step {
             JoinStep::NeedLease => true,
@@ -5994,7 +6034,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     command.map(Owed::Command)
                 }
                 AssociationOwes::Link => {
-                    let change = self.joined(join, now, random);
+                    let change = self.joined(join, now, lent.random);
                     return (change, ActionProgress::Transition);
                 }
             },
@@ -6588,7 +6628,7 @@ enum EapolUnsent {
     /// Admission control closes every access category: EAPOL has none to
     /// contend in. Nothing was reserved or numbered.
     NoAdmittedAccessCategory,
-    /// The AES engine refused the message's MIC: the handshake ends.
+    /// The engine of the message's MIC stopped: the handshake ends.
     Unsigned,
     NotGiven(NotGiven),
 }

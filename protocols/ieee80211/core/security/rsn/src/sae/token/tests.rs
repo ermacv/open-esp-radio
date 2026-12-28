@@ -4,6 +4,8 @@ use oer_portable_crypto_contracts_engine::block::EngineStopped;
 
 use super::super::whole::{SaePasswordToken, element_bytes, reduce_wide, sswu};
 use super::*;
+use crate::sae::computation::StoppedEngine;
+use crate::test_engine::software;
 
 /// An engine that stops at the operation `stop`, counted from zero, and
 /// keeps the kinds it was asked for.
@@ -58,7 +60,8 @@ pub(in super::super) fn derive(
     curve: &mut Curve,
 ) -> Result<SaeNetworkToken, SaeFailure> {
     let password = SaePassword::new(password).unwrap();
-    let mut derivation = SaeTokenDerivation::new(ssid, &password, identifier);
+    let mut derivation =
+        SaeTokenDerivation::new(ssid, &password, identifier, &mut software()).unwrap();
     loop {
         let completion = compute(&mut derivation, curve);
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion)? {
@@ -104,7 +107,7 @@ fn a_stop_at_any_operation_ends_the_derivation_and_another_one_begins_anew() {
         let mut curve = Curve::new(Some(stop));
         assert_eq!(
             derive(b"ssid", b"password", None, &mut curve).err(),
-            Some(SaeFailure::EngineStopped)
+            Some(SaeFailure::EngineStopped(StoppedEngine::Curve))
         );
         // Nothing is asked again after the stop.
         assert_eq!(curve.asked, SEQUENCE[..=stop]);
@@ -117,7 +120,8 @@ fn a_stop_at_any_operation_ends_the_derivation_and_another_one_begins_anew() {
 fn a_derivation_asks_nothing_after_its_end() {
     let password = SaePassword::new(b"password").unwrap();
     for stop in [None, Some(0), Some(1)] {
-        let mut derivation = SaeTokenDerivation::new(b"ssid", &password, None);
+        let mut derivation =
+            SaeTokenDerivation::new(b"ssid", &password, None, &mut software()).unwrap();
         let mut curve = Curve::new(stop);
         loop {
             let completion = compute(&mut derivation, &mut curve);
@@ -159,10 +163,12 @@ fn the_map_of_any_value_is_the_one_of_whole_points() {
 fn a_completion_that_nobody_waits_for_changes_nothing() {
     let password = SaePassword::new(b"password").unwrap();
     let foreign = || {
-        let mut other = SaeTokenDerivation::new(b"other", &password, None);
+        let mut other =
+            SaeTokenDerivation::new(b"other", &password, None, &mut software()).unwrap();
         oer_portable_crypto_software_curve::run(other.operation().unwrap())
     };
-    let mut derivation = SaeTokenDerivation::new(b"network", &password, None);
+    let mut derivation =
+        SaeTokenDerivation::new(b"network", &password, None, &mut software()).unwrap();
     let token = loop {
         // Nothing is asked yet: this answer is of nothing here.
         assert!(matches!(
@@ -180,7 +186,7 @@ fn a_completion_that_nobody_waits_for_changes_nothing() {
         Ok(SaeTokenProgress::Going)
     ));
     assert!(derivation.operation().is_none());
-    let mut alone = SaeTokenDerivation::new(b"network", &password, None);
+    let mut alone = SaeTokenDerivation::new(b"network", &password, None, &mut software()).unwrap();
     let expected = loop {
         let completion = oer_portable_crypto_software_curve::run(alone.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = alone.completed(completion).unwrap() {

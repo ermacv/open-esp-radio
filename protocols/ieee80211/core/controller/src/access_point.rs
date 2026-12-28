@@ -8,8 +8,8 @@
 use core::convert::Infallible;
 use core::marker::PhantomData;
 
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::EventSink;
@@ -651,7 +651,7 @@ impl<
     }
 
     /// [`Roles::step`], which knows of no station.
-    pub(crate) fn steps<E: Aes128Engine, R: RandomSource>(
+    pub(crate) fn steps<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         on: On,
@@ -661,12 +661,12 @@ impl<
         if let Some(told) = self.side.tells() {
             return Step::Tells(told);
         }
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         if self.asks(now, on, arbiter, random) {
             return Step::Again;
         }
         let Self { machine, side, .. } = self;
-        let notice = match machine.poll_action(now, aes) {
+        let notice = match machine.poll_action(now, engines) {
             None => return Step::Rests,
             Some(ApAction::Bss(command)) => {
                 return Step::Orders(AccessPointOrder::Bss(command));
@@ -838,19 +838,19 @@ impl<
         }
     }
 
-    fn receive<E: Aes128Engine, R: RandomSource>(
+    fn receive<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         unit: AccessPointUnit<'_, M>,
         lent: Lent<'_, E, R>,
         _: &mut impl EventSink<Infallible>,
     ) -> Result<(), ApDrop> {
-        let Lent { aes, random } = lent;
+        let Lent { engines, random } = lent;
         let received = match unit {
             AccessPointUnit::Frame { frame, meta } => {
                 let evidence = (Integrity::of(meta.common().crypto), meta.link_metric());
                 self.machine
-                    .receive(now, frame, evidence, ApLent { aes, random })
+                    .receive(now, frame, evidence, ApLent { engines, random })
             }
             AccessPointUnit::Stranger(address) => self.machine.stranger(address),
         };
@@ -860,14 +860,16 @@ impl<
         }
     }
 
-    fn computed<R: RandomSource>(
+    fn computed<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         completion: Self::Completion,
-        random: &mut R,
+        lent: Lent<'_, E, R>,
         _: &mut impl EventSink<Infallible>,
     ) {
-        self.machine.computed(completion, now, random);
+        let Lent { engines, random } = lent;
+        self.machine
+            .computed(completion, now, ApLent { engines, random });
     }
 
     fn due(&mut self, now: Instant, _: &mut impl EventSink<Infallible>) {
@@ -934,7 +936,7 @@ impl<
         }
     }
 
-    fn step<E: Aes128Engine, R: RandomSource>(
+    fn step<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
         on: On,

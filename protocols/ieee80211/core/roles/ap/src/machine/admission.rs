@@ -1,7 +1,7 @@
 //! Who is admitted: the place a newcomer takes, and the association a client
 //! may begin.
 
-use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_crypto_contracts_engine::{engines::Engines, random::RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
@@ -162,12 +162,13 @@ pub(super) enum Admitted<'a> {
 }
 
 impl Admitted<'_> {
-    /// The association's start, with a nonce of `random`.
-    pub(super) fn start<R: RandomSource>(
+    /// The association's start, with a nonce of `random` and the commitment that is hashed on
+    /// `engines`.
+    pub(super) fn start<E: Engines, R: RandomSource>(
         self,
         access_point: IndividualAddress,
         address: IndividualAddress,
-        random: &mut R,
+        (engines, random): (&mut E, &mut R),
     ) -> Result<Start, ApAssociationRefusal> {
         let Self::Rsn {
             suite,
@@ -184,13 +185,16 @@ impl Admitted<'_> {
         // `hostap_new_assoc_sta` (`WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA`).
         let lacking = ApAssociationRefusal::Status(StatusCode::DENIED_NO_MORE_STAS);
         let nonce = FreshNonce::draw(random).map_err(|_| lacking)?;
+        let binding = pmk
+            .bind_association_security_ies(ies.as_bytes(), engines)
+            .map_err(|_| lacking)?;
         Ok(Start::Rsn {
             handshake: RsnApHandshake::new(
                 suite,
                 access_point.get(),
                 address.get(),
                 nonce,
-                pmk.bind_association_security_ies(ies.as_bytes()),
+                binding,
             ),
             management,
         })

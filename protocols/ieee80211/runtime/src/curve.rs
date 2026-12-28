@@ -17,10 +17,11 @@ use core::future::poll_fn;
 use core::task::{Context, Poll};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Question};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, LetGo};
 use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
-use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeFailure;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::{SaeFailure, StoppedEngine};
 use oer_protocols_ieee80211_core_security_rsn::sae::token::{
     SaeNetworkToken, SaeTokenDerivation, SaeTokenProgress, TokenAsker,
 };
@@ -79,23 +80,26 @@ pub async fn serve<E: Engine, L: Askers>(engine: &mut E, askers: &mut L) -> ! {
     }
 }
 
-/// Derive the password token of the network `ssid` by the engine behind `asks`, which comes back for the
-/// next one.
+/// Derive the password token of the network `ssid`: its values are hashed on `engines`, and the curve is
+/// asked behind `asks`, which comes back for the next one.
 ///
 /// # Errors
 ///
-/// There is no token: the engine stopped, or its owner is gone, or the password names no point. Whether
+/// There is no token: an engine stopped, or the curve's owner is gone, or the password names no point. Whether
 /// it is begun again is the caller's.
-pub async fn derive<'e, N: QueueNotify, M: QueueNotify>(
+pub async fn derive<'e, E: Engines, N: QueueNotify, M: QueueNotify>(
     mut asks: Asks<'e, TokenAsker, N, M>,
     ssid: &[u8],
-    password: &SaePassword,
-    identifier: Option<&[u8]>,
+    (password, identifier): (&SaePassword, Option<&[u8]>),
+    engines: &mut E,
 ) -> (
     Result<SaeNetworkToken, SaeFailure>,
     Asks<'e, TokenAsker, N, M>,
 ) {
-    let mut derivation = SaeTokenDerivation::new(ssid, password, identifier);
+    let mut derivation = match SaeTokenDerivation::new(ssid, password, identifier, engines) {
+        Ok(derivation) => derivation,
+        Err(why) => return (Err(why), asks),
+    };
     // One that goes on owes an operation.
     while let Some(operation) = derivation.operation() {
         let (came, end) = asks.ask(Question::of(operation)).answered().await;
@@ -107,7 +111,7 @@ pub async fn derive<'e, N: QueueNotify, M: QueueNotify>(
             Err(why) => return (Err(why), asks),
         }
     }
-    (Err(SaeFailure::EngineStopped), asks)
+    (Err(SaeFailure::EngineStopped(StoppedEngine::Curve)), asks)
 }
 
 #[cfg(test)]

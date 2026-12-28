@@ -141,9 +141,9 @@ steps out on the port: `installation::drive` for the [installation
 machine](core/installation/README.md) and `data` (`wait` and `turn`) for the
 [data engine](core/datapath/README.md). It decides no protocol question and
 neither parses nor builds frames; it depends on neither `wire` nor
-`core/security/cipher`. The station unwraps RSN key data in its step over the
-synchronous AES-128 engine its composition supplies (`oer-portable-crypto-contracts-engine`'s
-`Aes128Engine`). The cores never wait. `cargo test -p oer-tools-test-layers` checks both,
+`core/security/cipher`. Each step that computes is lent the composition's synchronous engines, AES-128's
+and the hashes' (`oer-portable-crypto-contracts-engine`'s `Engines`), with one kind of stop, which ends the
+step as its typed end. The cores never wait. `cargo test -p oer-tools-test-layers` checks both,
 and that `core/security/cipher`, `contracts/lower-mac` and `testing/model` take only the layers below them.
 
 The [RSN crate](core/security/rsn/README.md) separates secret ownership and derivation

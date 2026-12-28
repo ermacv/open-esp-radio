@@ -4,6 +4,7 @@
 use super::table::{bring, check_on};
 use super::*;
 use FrameEnd::Delivered;
+use oer_protocols_ieee80211_testing_model::engines::software;
 
 /// A client by its number, and what is expected of it.
 type Kind<W> = (fn(u8) -> Client, W);
@@ -174,7 +175,7 @@ fn told(bench: &Bench<'_>, client: &Client) -> Vec<u8> {
     let frame = message(&bench.frame);
     let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
     oer_portable_crypto_modes::rfc3394::unwrap(
-        &mut SoftwareAes128,
+        &mut software().aes,
         &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(client.ptk().kek().as_bytes()),
         &mut wrapped,
     )

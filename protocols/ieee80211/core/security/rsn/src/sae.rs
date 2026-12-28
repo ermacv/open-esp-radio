@@ -39,7 +39,7 @@ pub mod token;
 #[cfg(test)]
 pub(crate) mod whole;
 
-use oer_portable_crypto_contracts_engine::curve;
+use oer_portable_crypto_contracts_engine::{curve, engines::Engines};
 
 /// Octets of the KCK and of the PMK of group 19.
 pub const SAE_KEY_LEN: usize = 32;
@@ -71,6 +71,20 @@ pub enum SaeError {
     InfiniteSecret,
     /// The peer's confirm does not verify.
     ConfirmMismatch,
+}
+
+/// Why the body of a peer's frame was not taken.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaeUnread {
+    Refused(SaeError),
+    /// The hash engine stopped: neither peer's fault, and nothing is known of the body.
+    EngineStopped,
+}
+
+impl From<SaeError> for SaeUnread {
+    fn from(error: SaeError) -> Self {
+        Self::Refused(error)
+    }
 }
 
 /// What a peer's Commit has of our own.
@@ -182,8 +196,12 @@ impl KeyseedSalt {
     /// of the rejected groups lists, or zeros without them); ESP-IDF
     /// `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
     /// `components/wpa_supplicant/src/common/sae.c` (`sae_derive_keys`).
-    fn of_rejected(groups: &[u8]) -> Self {
-        Self(crate::mac::sha256_key(groups))
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped as a list longer than a block was hashed.
+    fn of_rejected<E: Engines>(groups: &[u8], engines: &mut E) -> Result<Self, E::Stop> {
+        crate::mac::sha256_key(groups, engines.hash()).map(Self)
     }
 }
 
@@ -202,15 +220,14 @@ pub struct SaeKeys {
 impl SaeKeys {
     /// The keys of the shared secret `k`, an x coordinate. `salt` is the
     /// keyseed's: zeros, or the groups a peer rejected under H2E.
-    fn derive(
+    fn derive<E: Engines>(
         salt: &KeyseedSalt,
         k: &[u8; SAE_PRIME_LEN],
-        own_scalar: &curve::Scalar,
-        peer_scalar: &curve::Scalar,
-        own: SaeCommitValues,
-        peer: SaeCommitValues,
-    ) -> Self {
-        let mut keyseed = hmac_sha256(&salt.0, &[k]);
+        (own_scalar, peer_scalar): (&curve::Scalar, &curve::Scalar),
+        (own, peer): (SaeCommitValues, SaeCommitValues),
+        engines: &mut E,
+    ) -> Result<Self, E::Stop> {
+        let mut keyseed = hmac_sha256(&salt.0, &[k], engines.hash())?;
         let context = own_scalar.sum(peer_scalar);
         const {
             if !(2 * SAE_KEY_LEN == 64 && RSN_PMKID_LEN <= SAE_PRIME_LEN) {
@@ -218,8 +235,15 @@ impl SaeKeys {
             }
         }
         let mut keys = [[0_u8; SAE_KEY_LEN]; 2];
-        kdf_sha256(&keyseed, b"SAE KCK and PMK", &context, &mut keys);
+        let expanded = kdf_sha256(
+            &keyseed,
+            b"SAE KCK and PMK",
+            &context,
+            &mut keys,
+            engines.hash(),
+        );
         keyseed.zeroize();
+        expanded?;
         let [kck, pmk] = &keys;
         let mut derived = Self {
             kck: SaeKck(*kck),
@@ -232,7 +256,7 @@ impl SaeKeys {
             *target = *source;
         }
         keys.zeroize();
-        derived
+        Ok(derived)
     }
 
     #[cfg(test)]
@@ -246,12 +270,13 @@ impl SaeKeys {
         Pmkid::from_octets(self.pmkid)
     }
 
-    fn confirm(
+    fn confirm<E: Engines>(
         &self,
         send_confirm: u16,
         first: &SaeCommitValues,
         second: &SaeCommitValues,
-    ) -> [u8; 32] {
+        engines: &mut E,
+    ) -> Result<[u8; 32], E::Stop> {
         hmac_sha256(
             &self.kck.0,
             &[
@@ -261,29 +286,48 @@ impl SaeKeys {
                 &second.scalar,
                 &second.element,
             ],
+            engines.hash(),
         )
     }
 
     /// This station's confirm body.
-    pub fn own_confirm(&self, send_confirm: u16) -> [u8; SAE_CONFIRM_LEN] {
-        SaeConfirm {
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: there is none.
+    pub fn own_confirm<E: Engines>(
+        &self,
+        send_confirm: u16,
+        engines: &mut E,
+    ) -> Result<[u8; SAE_CONFIRM_LEN], E::Stop> {
+        Ok(SaeConfirm {
             send_confirm,
-            confirm: &self.confirm(send_confirm, &self.own, &self.peer),
+            confirm: &self.confirm(send_confirm, &self.own, &self.peer, engines)?,
         }
-        .encode()
+        .encode())
     }
 
     /// Verify the peer's confirm body and return its send-confirm.
-    pub fn verify_peer_confirm(&self, body: &[u8]) -> Result<u16, SaeError> {
+    ///
+    /// # Errors
+    ///
+    /// It is none, or does not verify, or the engine stopped and it is not known.
+    pub fn verify_peer_confirm<E: Engines>(
+        &self,
+        body: &[u8],
+        engines: &mut E,
+    ) -> Result<u16, SaeUnread> {
         let SaeConfirm {
             send_confirm,
             confirm,
-        } = SaeConfirm::parse(body)?;
-        let expected = self.confirm(send_confirm, &self.peer, &self.own);
+        } = SaeConfirm::parse(body).map_err(SaeError::from)?;
+        let expected = self
+            .confirm(send_confirm, &self.peer, &self.own, engines)
+            .map_err(|_| SaeUnread::EngineStopped)?;
         if bool::from(expected.ct_eq(confirm)) {
             Ok(send_confirm)
         } else {
-            Err(SaeError::ConfirmMismatch)
+            Err(SaeError::ConfirmMismatch.into())
         }
     }
 }

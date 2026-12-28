@@ -1,6 +1,7 @@
 use super::*;
 use crate::announced::AnnouncedParameters;
 use crate::bip::BipPacketNumber;
+use crate::test_engine::software;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
@@ -58,6 +59,7 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
             rsnxe: &[],
         },
         None,
+        &mut software(),
     )
     .map(|keys| keys.gtk)
     .unwrap();
@@ -93,6 +95,7 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
             rsnxe: &rsnxe,
         },
         BIP,
+        &mut software(),
     )
     .unwrap();
     assert_eq!(keys.gtk.key().as_bytes(), &[0x5a; 16]);
@@ -170,6 +173,7 @@ fn key_data_that_is_not_understood_is_passed_over() {
                 rsnxe: &rsnxe,
             },
             BIP,
+            &mut software(),
         )
     };
     for foreign in not_understood() {
@@ -199,19 +203,19 @@ fn key_data_that_is_not_understood_is_passed_over() {
         };
         assert_eq!(
             refused(&[rsn, rsnxe, &foreign, igtk]),
-            Some(RsnFrameError::MissingGtk)
+            Some(KeyDataUnread::Frame(RsnFrameError::MissingGtk))
         );
         assert_eq!(
             refused(&[rsn, rsnxe, gtk, &foreign]),
-            Some(RsnFrameError::MissingIgtk)
+            Some(KeyDataUnread::Frame(RsnFrameError::MissingIgtk))
         );
         assert_eq!(
             refused(&[rsn, rsnxe, gtk, &foreign, gtk, igtk]),
-            Some(RsnFrameError::DuplicateGtk)
+            Some(KeyDataUnread::Frame(RsnFrameError::DuplicateGtk))
         );
         assert_eq!(
             refused(&[rsn, &foreign, gtk, igtk]),
-            Some(RsnFrameError::MissingRsnxe)
+            Some(KeyDataUnread::Frame(RsnFrameError::MissingRsnxe))
         );
     }
 }
@@ -338,11 +342,12 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
                 rsn_ie: &other,
                 rsnxe: &[]
             },
-            None
+            None,
+            &mut software()
         )
         .map(|keys| keys.gtk)
         .err(),
-        Some(RsnFrameError::RsnIeMismatch)
+        Some(KeyDataUnread::Frame(RsnFrameError::RsnIeMismatch))
     );
 
     let mut duplicate = [0; 70];
@@ -356,11 +361,12 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            None
+            None,
+            &mut software()
         )
         .map(|keys| keys.gtk)
         .err(),
-        Some(RsnFrameError::DuplicateGtk)
+        Some(KeyDataUnread::Frame(RsnFrameError::DuplicateGtk))
     );
 }
 
@@ -389,6 +395,7 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
             rsnxe: &rsnxe,
         },
         None,
+        &mut software(),
     )
     .map(|keys| keys.gtk)
     .unwrap();
@@ -402,11 +409,12 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            None
+            None,
+            &mut software()
         )
         .map(|keys| keys.gtk)
         .err(),
-        Some(RsnFrameError::UnexpectedRsnxe)
+        Some(KeyDataUnread::Frame(RsnFrameError::UnexpectedRsnxe))
     );
     assert_eq!(
         parse_gtk_key_data(
@@ -415,11 +423,12 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
                 rsn_ie: &rsn,
                 rsnxe: &rsnxe
             },
-            None
+            None,
+            &mut software()
         )
         .map(|keys| keys.gtk)
         .err(),
-        Some(RsnFrameError::MissingRsnxe)
+        Some(KeyDataUnread::Frame(RsnFrameError::MissingRsnxe))
     );
 
     let changed = [ElementId::RSNX.value(), 2, 0x21, 0x00];
@@ -430,11 +439,12 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
                 rsn_ie: &rsn,
                 rsnxe: &changed
             },
-            None
+            None,
+            &mut software()
         )
         .map(|keys| keys.gtk)
         .err(),
-        Some(RsnFrameError::RsnxeMismatch)
+        Some(KeyDataUnread::Frame(RsnFrameError::RsnxeMismatch))
     );
 }
 
@@ -470,6 +480,7 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
             rsnxe: &[],
         },
         BIP,
+        &mut software(),
     )
     .unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
@@ -491,10 +502,11 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            None
+            None,
+            &mut software()
         )
         .err(),
-        Some(RsnFrameError::UnexpectedIgtk)
+        Some(KeyDataUnread::Frame(RsnFrameError::UnexpectedIgtk))
     );
     assert_eq!(
         parse_gtk_key_data(
@@ -503,10 +515,11 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            BIP
+            BIP,
+            &mut software()
         )
         .err(),
-        Some(RsnFrameError::MissingIgtk)
+        Some(KeyDataUnread::Frame(RsnFrameError::MissingIgtk))
     );
     let mut duplicate = with_igtk.clone();
     duplicate.extend_from_slice(&igtk_kde(5));
@@ -517,10 +530,11 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            BIP
+            BIP,
+            &mut software()
         )
         .err(),
-        Some(RsnFrameError::DuplicateIgtk)
+        Some(KeyDataUnread::Frame(RsnFrameError::DuplicateIgtk))
     );
     let mut wrong_id = std::vec::Vec::from(&data.as_bytes()[..&rsn.len() + 24]);
     wrong_id.extend_from_slice(&igtk_kde(1));
@@ -531,10 +545,11 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
                 rsn_ie: &rsn,
                 rsnxe: &[]
             },
-            BIP
+            BIP,
+            &mut software()
         )
         .err(),
-        Some(RsnFrameError::InvalidKeyId)
+        Some(KeyDataUnread::Frame(RsnFrameError::InvalidKeyId))
     );
 }
 
@@ -595,7 +610,7 @@ fn message3_says_that_the_transition_is_over() {
             rsn_ie: &rsn,
             rsnxe: &[],
         };
-        let keys = parse_gtk_key_data(data.as_bytes(), announced, None).unwrap();
+        let keys = parse_gtk_key_data(data.as_bytes(), announced, None, &mut software()).unwrap();
         assert_eq!(keys.transition, transition);
         assert_eq!(keys.gtk.key().as_bytes(), &[7; 16]);
         let keys = parse_group_gtk_key_data(data.as_bytes(), None).unwrap();

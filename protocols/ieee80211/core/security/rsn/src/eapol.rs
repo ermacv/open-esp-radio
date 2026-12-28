@@ -5,7 +5,7 @@
 use crate::AkmKeys;
 use crate::keys::KeyRsc;
 use crate::{Akm, Kck, Ptk, RsnKeyConfirmationKey};
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::eapol::{
     EapolKey, EapolLength, EapolParseError, KeyDataElements, KeyInformation,
@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::element::ElementId;
 pub enum MicFailure<S> {
     /// The MIC is not the frame's under the key: a peer's frame to refuse.
     Mismatch,
-    /// The AES engine stopped.
+    /// The engine of the suite stopped.
     Engine(S),
 }
 
@@ -144,31 +144,30 @@ impl<'a> EapolKeyFrame<'a> {
     }
 
     /// The MIC checked under the PTK's KCK: it verifies, or the failure.
-    /// An AES-CMAC suite runs on `engine`; its refusal is
-    /// [`MicFailure::Engine`].
-    pub fn check_mic<E: Aes128Engine>(
+    /// The stop of the suite's engine is [`MicFailure::Engine`].
+    pub fn check_mic<E: Engines>(
         self,
         ptk: &Ptk,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<(), MicFailure<E::Stop>> {
-        self.verify_mic_with_kck(ptk.akm(), ptk.kck(), engine)
+        self.verify_mic_with_kck(ptk.akm(), ptk.kck(), engines)
     }
 
-    pub(crate) fn verify_mic_with_confirmation_key<E: Aes128Engine>(
+    pub(crate) fn verify_mic_with_confirmation_key<E: Engines>(
         self,
         key: &RsnKeyConfirmationKey,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<(), MicFailure<E::Stop>> {
-        self.verify_mic_with_kck(key.akm(), key.kck(), engine)
+        self.verify_mic_with_kck(key.akm(), key.kck(), engines)
     }
 
-    fn verify_mic_with_kck<E: Aes128Engine>(
+    fn verify_mic_with_kck<E: Engines>(
         self,
         akm: Akm,
         kck: &Kck,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<(), MicFailure<E::Stop>> {
-        akm.verify_mic(kck, engine, self.0.mic_input(), self.0.mic())
+        akm.verify_mic(kck, engines, self.0.mic_input(), self.0.mic())
     }
 }
 

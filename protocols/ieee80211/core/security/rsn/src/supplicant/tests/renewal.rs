@@ -1,5 +1,6 @@
 //! The pairwise key renewed by a second four-way handshake.
 use super::*;
+use crate::test_engine::{Packet, Unstopped, software};
 
 const NEW_ANONCE: Nonce = Nonce::new([14; 32]);
 const NEW_SNONCE: Nonce = snonce(13);
@@ -12,7 +13,9 @@ fn ptk_of(authenticator_nonce: Nonce, supplicant_nonce: Nonce) -> Ptk {
         supplicant_nonce,
         ..context()
     };
-    test_pmk().derive_ptk(crate::Akm::Psk, context)
+    test_pmk()
+        .derive_ptk(crate::Akm::Psk, context, &mut software())
+        .done()
 }
 
 /// Message 1 of `nonce` under `replay`, its Secure bit as `secure`.
@@ -53,7 +56,7 @@ fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> Packet {
         wrapped.as_bytes(),
     )
     .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
+    .authenticate(ptk, &mut software())
     .unwrap();
     owned(&frame)
 }
@@ -67,7 +70,12 @@ fn begin(
     frame: &Packet,
     supplicant_nonce: Nonce,
 ) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
-    connected.on_message1(frame.key_frame(), &test_pmk(), drawn(supplicant_nonce))?;
+    connected.on_message1(
+        frame.key_frame(),
+        &test_pmk(),
+        drawn(supplicant_nonce),
+        &mut software(),
+    )?;
     Ok(written(&connected.message2().unwrap()))
 }
 
@@ -78,7 +86,7 @@ fn renew(
     frame: Packet,
 ) -> Result<Option<RsnPairwiseKeys>, RsnConnectedSupplicantError<Infallible>> {
     connected
-        .on_message3(frame.key_frame(), &mut SoftwareAes128)
+        .on_message3(frame.key_frame(), &mut software())
         .map(|message3| match message3 {
             RsnConnectedMessage3::Renewed(renewal) => Some(renewal),
             RsnConnectedMessage3::Again(_) => None,
@@ -108,7 +116,7 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
     assert_eq!(key.replay_counter(), ReplayCounter::new(3));
     assert_eq!(key.nonce(), NEW_SNONCE);
     let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
-    assert!(key.check_mic(&new, &mut SoftwareAes128).is_ok());
+    assert!(key.check_mic(&new, &mut software()).is_ok());
 
     let renewal = renew(&mut connected, message3(4, NEW_ANONCE, &new))
         .unwrap()
@@ -128,7 +136,7 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
     let message4 = message4.key_frame().unwrap();
     assert_eq!(message4.message(), crate::EapolKeyMessage::PairwiseMessage4);
     assert_eq!(message4.replay_counter(), ReplayCounter::new(4));
-    assert!(message4.check_mic(&new, &mut SoftwareAes128).is_ok());
+    assert!(message4.check_mic(&new, &mut software()).is_ok());
 
     // The same Message 3 again is dropped.
     let again = message3(4, NEW_ANONCE, &new);
@@ -147,7 +155,7 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
             data.as_bytes(),
         )
         .unwrap()
-        .authenticate(ptk, &mut SoftwareAes128)
+        .authenticate(ptk, &mut software())
         .unwrap();
         owned(&frame)
     };
@@ -169,13 +177,13 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
         bytes[9..17].copy_from_slice(&4_u64.to_be_bytes());
     });
     let Ok(RsnConnectedMessage3::Again(request)) =
-        connected.on_message3(again.key_frame(), &mut SoftwareAes128)
+        connected.on_message3(again.key_frame(), &mut software())
     else {
         panic!("the completed Message 3 is still the one completed");
     };
     let message4 = written(&connected.answer(request.response()));
     let key = message4.key_frame().unwrap();
-    assert!(key.check_mic(&old, &mut SoftwareAes128).is_ok());
+    assert!(key.check_mic(&old, &mut software()).is_ok());
 
     // Forged: under the PTK of another SNonce.
     let forged = message3(5, NEW_ANONCE, &ptk_of(NEW_ANONCE, OTHER));

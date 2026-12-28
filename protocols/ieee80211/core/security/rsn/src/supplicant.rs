@@ -4,12 +4,10 @@
 //!
 //! A step runs the handshake's cryptography in place: PTK derivation, MIC
 //! verification against the exact Association security IEs, the RFC 3394
-//! key-data unwrap. It never waits: the caller lends its synchronous AES-128
-//! engine ([`Aes128Engine`]) to every step that verifies or authenticates an
-//! EAPOL-Key MIC (AES-CMAC for PSK-SHA256 and SAE) or takes a Message 3's or
-//! Group Message 1's key data, so its caller handles only complete EAPOL
-//! frames, the engine and the keys that a step gives it to install. An
-//! engine refusal is the `Engine` error of the step.
+//! key-data unwrap. It never waits: the caller lends its synchronous engines
+//! ([`Engines`]) to every step that computes, so it handles only complete EAPOL
+//! frames, the engines and the keys that a step gives it to install. An
+//! engine's stop is the `Engine` end of the step.
 
 use crate::AkmKeys;
 use crate::MicFailure;
@@ -17,14 +15,15 @@ use crate::announced::{AnnouncedParameters, RsnParametersDigest};
 use crate::{
     Akm, EapolKeyFrame, Kek, Pmk, Ptk, PtkContext, RsnKeyConfirmationKey,
     frames::{
-        OwnedAssociationSecurityIes, RsnFrameError, RsnGroupKeys, RsnIgtk, RsnSigned, SecureBit,
-        group_message2, message2, message4, parse_group_gtk_key_data, parse_gtk_key_data,
+        KeyDataUnread, OwnedAssociationSecurityIes, RsnFrameError, RsnGroupKeys, RsnIgtk,
+        RsnSigned, SecureBit, group_message2, message2, message4, parse_group_gtk_key_data,
+        parse_gtk_key_data,
     },
     keys::RsnKeyInstall,
     nonce::SupplicantNonce,
     state::RsnStateError,
 };
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_modes::rfc3394::{self, KeyUnwrapError};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
@@ -100,7 +99,8 @@ pub enum RsnStaError<S> {
     /// The received EAPOL-Key frame was refused: unsupported, stale,
     /// forged or otherwise unauthenticated peer input.
     Rejected(RsnStateError),
-    /// The AES engine refused a MIC's key or block.
+    /// An engine stopped before anything changed: a MIC or a key was not
+    /// computed.
     Engine(S),
 }
 
@@ -115,6 +115,9 @@ pub enum RsnStaEnd<S> {
     KeyUnwrap(KeyUnwrapError<S>),
     /// The unwrapped key data did not parse.
     KeyData(RsnFrameError),
+    /// An engine stopped as the unwrapped key data was compared with what the access point
+    /// announced.
+    Engine(S),
 }
 
 /// What a verified Message 3 makes of a handshake, which keeps nothing of it.
@@ -150,17 +153,17 @@ pub enum RsnStaEapol<S> {
     End(RsnStaEnd<S>),
 }
 
-/// Unwrap `wrapped` under `kek` to completion over `engine`, in the step's
+/// Unwrap `wrapped` under `kek` to completion over `engines`, in the step's
 /// `buffer`: the plaintext key data, a slice of it.
-fn unwrap_key_data<'b, E: Aes128Engine>(
-    engine: &mut E,
+fn unwrap_key_data<'b, E: Engines>(
+    engines: &mut E,
     kek: &Kek,
     wrapped: &[u8],
     buffer: &'b mut RsnKeyData,
 ) -> Result<&'b [u8], KeyDataError<E::Stop>> {
     let wrapped = buffer.wrapped(wrapped).map_err(|_| KeyDataError::TooLong)?;
     let plaintext =
-        rfc3394::unwrap(engine, kek.aes_key(), wrapped).map_err(KeyDataError::Unwrap)?;
+        rfc3394::unwrap(engines.aes(), kek.aes_key(), wrapped).map_err(KeyDataError::Unwrap)?;
     Ok(plaintext)
 }
 
@@ -202,7 +205,7 @@ pub enum RsnConnectedSupplicantError<S> {
     KeyUnwrap(KeyUnwrapError<S>),
     /// The unwrapped key data did not parse.
     Frame(RsnFrameError),
-    /// The AES engine refused a MIC's key or block.
+    /// An engine stopped.
     Engine(S),
     /// A frame of the pairwise key's renewal is refused; the renewal is as it
     /// was.
@@ -218,6 +221,15 @@ impl<S> From<RsnStaError<S>> for RsnConnectedSupplicantError<S> {
         match error {
             RsnStaError::Rejected(error) => Self::Renewal(error),
             RsnStaError::Engine(error) => Self::Engine(error),
+        }
+    }
+}
+
+impl<S> From<KeyDataUnread<S>> for RsnConnectedSupplicantError<S> {
+    fn from(error: KeyDataUnread<S>) -> Self {
+        match error {
+            KeyDataUnread::Frame(error) => Self::Frame(error),
+            KeyDataUnread::Engine(stop) => Self::Engine(stop),
         }
     }
 }
@@ -385,12 +397,13 @@ impl RsnConnectedSupplicant {
     /// used, and one handshake has one SNonce until a valid Message 3) and 12.7.2, field d) (the
     /// last-seen counter does not move before a MIC is verified).
     #[inline(never)]
-    pub fn on_message1<S>(
+    pub fn on_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
         supplicant_nonce: SupplicantNonce,
-    ) -> Result<(), RsnConnectedSupplicantError<S>> {
+        engines: &mut E,
+    ) -> Result<(), RsnConnectedSupplicantError<E::Stop>> {
         let refused = |error| Err(RsnConnectedSupplicantError::Renewal(error));
         if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
             return refused(RsnStateError::UnsupportedDescriptorVersion);
@@ -418,7 +431,10 @@ impl RsnConnectedSupplicant {
             supplicant_nonce = *begun;
         }
         self.renewal = Renewal::Keyed {
-            keyed: self.association.keyed(key, supplicant_nonce, pmk),
+            keyed: self
+                .association
+                .keyed(key, supplicant_nonce, pmk, engines)
+                .map_err(RsnConnectedSupplicantError::Engine)?,
             supplicant_nonce,
         };
         Ok(())
@@ -461,10 +477,10 @@ impl RsnConnectedSupplicant {
     /// # Errors
     ///
     /// It is refused, or it is the authenticator's and brings no keys ([`Self::group_keys`]).
-    pub fn on_message3<E: Aes128Engine>(
+    pub fn on_message3<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnConnectedMessage3, RsnConnectedSupplicantError<E::Stop>> {
         if let Renewal::Keyed { keyed, .. } = &self.renewal
             && key.nonce() == keyed.authenticator_nonce
@@ -472,7 +488,7 @@ impl RsnConnectedSupplicant {
             if key.replay_counter() <= self.frontier {
                 return Err(RsnConnectedSupplicantError::StaleReplayCounter);
             }
-            let renewal = renewed(&self.association, key, keyed, engine)?;
+            let renewal = renewed(&self.association, key, keyed, engines)?;
             // From here on the supplicant authenticates and unwraps under the
             // new PTK, whose temporal key is yet to be installed.
             (self.key_confirmation, self.key_encryption) = keyed.ptk.connected_keys();
@@ -483,7 +499,7 @@ impl RsnConnectedSupplicant {
         }
         self.completed_message3
             .validate_fields(self.key_confirmation.akm(), key)?;
-        self.group_keys(KeysOf::Message3, key, engine)
+        self.group_keys(KeysOf::Message3, key, engines)
             .map(RsnConnectedMessage3::Again)
     }
 
@@ -493,10 +509,10 @@ impl RsnConnectedSupplicant {
     /// # Errors
     ///
     /// It is refused, or it is the authenticator's and brings no keys ([`Self::group_keys`]).
-    pub fn on_group_message1<E: Aes128Engine>(
+    pub fn on_group_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
         if key.key_info().descriptor_version()
             != self.key_confirmation.akm().key_descriptor_version()
@@ -506,10 +522,10 @@ impl RsnConnectedSupplicant {
         if key.message() != crate::EapolKeyMessage::GroupMessage1 {
             return Err(RsnConnectedSupplicantError::UnsupportedMessage);
         }
-        self.group_keys(KeysOf::GroupMessage1, key, engine)
+        self.group_keys(KeysOf::GroupMessage1, key, engines)
     }
 
-    /// Verify the message `key` and take its group keys, all in one step over `engine`.
+    /// Verify the message `key` and take its group keys, all in one step over `engines`.
     ///
     /// **The replay frontier is this message as its MIC verifies, whatever its key data is.** One whose key
     /// data does not unwrap or parse draws no answer and leaves nothing else behind, and does not come again
@@ -517,17 +533,17 @@ impl RsnConnectedSupplicant {
     ///
     /// SOURCE: IEEE Std 802.11-2024, 12.7.2, field d): a supplicant ignores a counter "smaller than or equal to
     /// any received in a valid message", and its own moves once the MIC is found valid.
-    fn group_keys<E: Aes128Engine>(
+    fn group_keys<E: Engines>(
         &mut self,
         of: KeysOf,
         key: EapolKeyFrame<'_>,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
         let replay_counter = key.replay_counter();
         if replay_counter <= self.frontier {
             return Err(RsnConnectedSupplicantError::StaleReplayCounter);
         }
-        key.verify_mic_with_confirmation_key(&self.key_confirmation, engine)
+        key.verify_mic_with_confirmation_key(&self.key_confirmation, engines)
             .map_err(|failure| match failure {
                 MicFailure::Mismatch => RsnConnectedSupplicantError::InvalidMic,
                 MicFailure::Engine(error) => RsnConnectedSupplicantError::Engine(error),
@@ -538,7 +554,7 @@ impl RsnConnectedSupplicant {
         }
         // The step's own place for the key data, lent to the unwrap.
         let mut buffer = RsnKeyData::new();
-        let plain = unwrap_key_data(engine, &self.key_encryption, key.key_data(), &mut buffer)
+        let plain = unwrap_key_data(engines, &self.key_encryption, key.key_data(), &mut buffer)
             .map_err(KeyDataError::into_connected)?;
         let (keys, response) = match of {
             KeysOf::Message3 => (
@@ -546,6 +562,7 @@ impl RsnConnectedSupplicant {
                     plain,
                     self.association.announced.get(),
                     self.association.group_management,
+                    engines,
                 )?,
                 RsnStaAnswer::Message4(replay_counter),
             ),
@@ -657,8 +674,14 @@ impl OwnedParameters {
 
 impl Association {
     /// What the Message 1 `key` begins.
-    fn keyed(&self, key: EapolKeyFrame<'_>, supplicant_nonce: Nonce, pmk: &Pmk) -> Keyed {
-        Keyed {
+    fn keyed<E: Engines>(
+        &self,
+        key: EapolKeyFrame<'_>,
+        supplicant_nonce: Nonce,
+        pmk: &Pmk,
+        engines: &mut E,
+    ) -> Result<Keyed, E::Stop> {
+        Ok(Keyed {
             ptk: pmk.derive_ptk(
                 self.akm,
                 PtkContext {
@@ -667,11 +690,12 @@ impl Association {
                     authenticator_nonce: key.nonce(),
                     supplicant_nonce,
                 },
-            ),
+                engines,
+            )?,
             authenticator_nonce: key.nonce(),
             message1_replay: key.replay_counter(),
             message1_secure: SecureBit::of(key.key_info()),
-        }
+        })
     }
 
     /// The Message 2 that answers the Message 1 of `keyed`.
@@ -690,16 +714,16 @@ impl Association {
     }
 
     /// Verify the Message 3 `key` against `keyed`, unwrap its key data and
-    /// parse it, all on `engine`. It changes nothing. Its caller compared its counter with the last
+    /// parse it, all on `engines`. It changes nothing. Its caller compared its counter with the last
     /// that was verified: the Message 1's proves nothing.
-    fn message3<E: Aes128Engine>(
+    fn message3<E: Engines>(
         &self,
         key: EapolKeyFrame<'_>,
         keyed: &Keyed,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnGroupKeys, Message3Refused<E::Stop>> {
         check_message3_fields(self.akm, key, &keyed.authenticator_nonce)?;
-        match key.check_mic(&keyed.ptk, engine) {
+        match key.check_mic(&keyed.ptk, engines) {
             Ok(()) => {}
             // A forged Message 3 is refused and stores nothing; the real one
             // may still come.
@@ -710,10 +734,16 @@ impl Association {
         }
         // The step's own place for the key data, lent to the unwrap.
         let mut buffer = RsnKeyData::new();
-        let plain = unwrap_key_data(engine, keyed.ptk.kek(), key.key_data(), &mut buffer)
+        let plain = unwrap_key_data(engines, keyed.ptk.kek(), key.key_data(), &mut buffer)
             .map_err(|error| Message3Refused::End(error.into_end()))?;
-        parse_gtk_key_data(plain, self.announced.get(), self.group_management)
-            .map_err(|error| Message3Refused::End(RsnStaEnd::KeyData(error)))
+        parse_gtk_key_data(plain, self.announced.get(), self.group_management, engines).map_err(
+            |error| {
+                Message3Refused::End(match error {
+                    KeyDataUnread::Frame(error) => RsnStaEnd::KeyData(error),
+                    KeyDataUnread::Engine(stop) => RsnStaEnd::Engine(stop),
+                })
+            },
+        )
     }
 }
 
@@ -734,7 +764,7 @@ pub struct RsnStaAssociation<'a> {
 
 /// One station's four-way handshake with the access point it associated
 /// with: a sum by phase whose steps run the handshake's cryptography in
-/// place, over the engine each step is lent.
+/// place, over the engines each step is lent.
 pub struct RsnStaHandshake {
     association: Association,
     supplicant_nonce: Nonce,
@@ -830,7 +860,7 @@ impl RsnStaHandshake {
     /// `pmk`.
     ///
     /// A Message 1 derives the PTK in the same step, and Message 2 is owed. A
-    /// Message 3 has its MIC verified and its key data unwrapped and parsed on `engine`, all
+    /// Message 3 has its MIC verified and its key data unwrapped and parsed on `engines`, all
     /// before it changes anything. A refusal changes nothing; key data that
     /// does not unwrap or parse ends the handshake.
     ///
@@ -847,11 +877,11 @@ impl RsnStaHandshake {
     /// handshake and the PTK computed from the nonce of the message that came.
     /// The owner's word, 2026-12-26.
     #[inline(never)]
-    pub fn on_eapol<E: Aes128Engine>(
+    pub fn on_eapol<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
             return Err(RsnStaError::Rejected(
@@ -859,8 +889,8 @@ impl RsnStaHandshake {
             ));
         }
         match key.message() {
-            crate::EapolKeyMessage::PairwiseMessage1 => self.on_message1(key, pmk),
-            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3(key, pmk, engine),
+            crate::EapolKeyMessage::PairwiseMessage1 => self.on_message1(key, pmk, engines),
+            crate::EapolKeyMessage::PairwiseMessage3 => self.on_message3(key, pmk, engines),
             _ => Err(RsnStaError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
@@ -886,11 +916,12 @@ impl RsnStaHandshake {
         }
     }
 
-    fn on_message1<S>(
+    fn on_message1<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
-    ) -> Result<RsnStaEapol<S>, RsnStaError<S>> {
+        engines: &mut E,
+    ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         if key.nonce().is_zero() {
             return Err(RsnStaError::Rejected(RsnStateError::ZeroNonce));
         }
@@ -904,7 +935,10 @@ impl RsnStaHandshake {
             }
             phase @ (Phase::AwaitingMessage1 | Phase::AwaitingMessage3 { .. }) => {
                 *phase = Phase::AwaitingMessage3 {
-                    keyed: self.association.keyed(key, self.supplicant_nonce, pmk),
+                    keyed: self
+                        .association
+                        .keyed(key, self.supplicant_nonce, pmk, engines)
+                        .map_err(RsnStaError::Engine)?,
                     message2: Say::Owed,
                 };
             }
@@ -913,11 +947,11 @@ impl RsnStaHandshake {
         Ok(RsnStaEapol::Answer)
     }
 
-    fn on_message3<E: Aes128Engine>(
+    fn on_message3<E: Engines>(
         &mut self,
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
-        engine: &mut E,
+        engines: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
         let Phase::AwaitingMessage3 { keyed, .. } = &self.phase else {
             return Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage));
@@ -927,9 +961,14 @@ impl RsnStaHandshake {
         }
         // Of another Message 1 than the last that was answered: its own ANonce gives its key.
         let of_another = (key.nonce() != keyed.authenticator_nonce)
-            .then(|| self.association.keyed(key, self.supplicant_nonce, pmk));
+            .then(|| {
+                self.association
+                    .keyed(key, self.supplicant_nonce, pmk, engines)
+            })
+            .transpose()
+            .map_err(RsnStaError::Engine)?;
         let keyed = of_another.as_ref().unwrap_or(keyed);
-        let answered = match self.association.message3(key, keyed, engine) {
+        let answered = match self.association.message3(key, keyed, engines) {
             Ok(group) => {
                 let (key_confirmation, key_encryption) = keyed.ptk.connected_keys();
                 RsnStaEapol::Connected(RsnStaConnected {
@@ -954,13 +993,13 @@ impl RsnStaHandshake {
 
 /// The keys and Message 4 of the Message 3 `key`, which ends the renewal
 /// `keyed` began.
-fn renewed<E: Aes128Engine>(
+fn renewed<E: Engines>(
     association: &Association,
     key: EapolKeyFrame<'_>,
     keyed: &Keyed,
-    engine: &mut E,
+    engines: &mut E,
 ) -> Result<RsnPairwiseKeys, RsnConnectedSupplicantError<E::Stop>> {
-    match association.message3(key, keyed, engine) {
+    match association.message3(key, keyed, engines) {
         Ok(group) => Ok(pairwise_keys(association, &keyed.ptk, key, group)),
         Err(Message3Refused::Refused(error)) => Err(error.into()),
         Err(Message3Refused::End(end)) => Err(RsnConnectedSupplicantError::RenewalEnded(end)),

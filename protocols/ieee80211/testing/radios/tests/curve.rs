@@ -8,6 +8,7 @@ use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy};
 use oer_protocols_ieee80211_core_controller::station::StationFailure;
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaeFailure;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::StoppedEngine;
 use oer_protocols_ieee80211_testing_radios::curve::Owner;
 use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End};
@@ -94,7 +95,9 @@ fn an_owner_let_go_with_an_operation_costs_one_attempt() {
 #[test]
 fn an_owner_that_is_gone_is_told_and_not_waited_for() {
     let (joins, serves) = meeting(Owner::GoneFrom(0), Owner::Lives);
-    let stopped = StationFailure::Station(StaDisconnectReason::Sae(StaSaeFailure::EngineStopped));
+    let stopped = StationFailure::Station(StaDisconnectReason::Sae(StaSaeFailure::EngineStopped(
+        StoppedEngine::Curve,
+    )));
     assert_eq!(joins.told, [Told::GivenUp(stopped), Told::Disconnected]);
     assert_eq!(serves.told, [Told::Own(Own::Serves(NETWORK_ON))]);
 

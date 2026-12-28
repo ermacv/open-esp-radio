@@ -38,7 +38,8 @@
 //!
 //! An operation that ends in a stop ends its exchange with status 1. Nothing
 //! is computed again by itself and nothing in software: the station repeats
-//! its Commit. A client that is associated keeps its association, which is
+//! its Commit. The same where the hashes behind an operation stop. A received frame whose hash was not
+//! computed is dropped ([`SaeDrop::Engine`]), and the exchange is as it was. A client that is associated keeps its association, which is
 //! not an exchange's.
 //!
 //! An exchange that is given up while its operation is on its way
@@ -56,6 +57,7 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Instant, NonZeroDuration};
@@ -75,7 +77,8 @@ use super::computation::{
     SaeCredential, SaeFailure,
 };
 use super::{
-    Eui48, Likeness, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys, likeness,
+    Eui48, Likeness, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys, SaeUnread,
+    likeness,
 };
 
 /// The Send-Confirm of this side's one Confirm of an exchange.
@@ -97,9 +100,10 @@ pub struct SaePolicy {
     pub token_period: SaeTokenPeriod,
 }
 
-/// What a step is lent: the network's credential and the random source.
-pub struct SaeLent<'l, R> {
+/// What a step is lent: the network's credential, the engines and the random source.
+pub struct SaeLent<'l, E, R> {
     pub credential: &'l SaeCredential,
+    pub engines: &'l mut E,
     pub random: &'l mut R,
 }
 
@@ -331,7 +335,7 @@ impl Refusal {
 /// nor a wrong point says anything of a password.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SaeCounts {
-    /// The curve engine stopped.
+    /// An engine stopped.
     pub engine_stops: u32,
     /// The station's element was no point, or one that makes no secret.
     pub bad_points: u32,
@@ -434,6 +438,8 @@ pub enum SaeDrop {
     State,
     /// A reply to another station is owed; the sender asks again.
     ReplyBusy,
+    /// The hash engine stopped: nothing is known of it, and its station repeats it.
+    Engine,
 }
 
 /// The place of `EXCHANGES` exchanges, lent to a [`SaeResponder`].
@@ -488,11 +494,12 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
 
     /// Take one received SAE Authentication `frame`, with the key of
     /// the run's tokens.
-    pub fn receive(
+    pub fn receive<E: Engines>(
         &mut self,
         now: Instant,
         frame: SaeFrame<'_>,
         tokens: &SaeTokenKey,
+        engines: &mut E,
     ) -> SaeReceived<'_> {
         let SaeFrame {
             peer,
@@ -502,14 +509,18 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             body,
         } = frame;
         match (transaction, status) {
-            (AuthenticationTransaction::SAE_COMMIT, StatusCode::SUCCESS) => {
-                self.receive_commit(now, peer, SaePwe::HuntingAndPecking, body, tokens)
-            }
+            (AuthenticationTransaction::SAE_COMMIT, StatusCode::SUCCESS) => self.receive_commit(
+                now,
+                peer,
+                SaePwe::HuntingAndPecking,
+                body,
+                (tokens, engines),
+            ),
             (AuthenticationTransaction::SAE_COMMIT, StatusCode::SAE_HASH_TO_ELEMENT) => {
-                self.receive_commit(now, peer, SaePwe::HashToElement, body, tokens)
+                self.receive_commit(now, peer, SaePwe::HashToElement, body, (tokens, engines))
             }
             (AuthenticationTransaction::SAE_CONFIRM, StatusCode::SUCCESS) => {
-                self.receive_confirm(now, (peer, heard), body)
+                self.receive_confirm(now, (peer, heard), body, engines)
             }
             _ => SaeReceived::Dropped(SaeDrop::NotServed),
         }
@@ -519,13 +530,13 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         Index::every().find(|place| place.entry(&self.exchanges).peer() == Some(peer))
     }
 
-    fn receive_commit(
+    fn receive_commit<E: Engines>(
         &mut self,
         now: Instant,
         peer: IndividualAddress,
         method: SaePwe,
         body: &[u8],
-        tokens: &SaeTokenKey,
+        (tokens, engines): (&SaeTokenKey, &mut E),
     ) -> SaeReceived<'_> {
         // DEPARTURE: IEEE Std 802.11-2024, 12.4.8.6.3 has a Commit whose validation fails discarded silently,
         // where 12.4.5.4 has the authentication rejected. Ours is refused with status 1, here and where the check
@@ -545,8 +556,10 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             }
             Err(SaeCommitRefusal::Unspecified) => return self.refusal.owe(unspecified),
         };
-        let Ok(commit) = Claimed::new(received.values, received.rejected_groups) else {
-            return self.refusal.owe(unspecified);
+        let commit = match Claimed::new(received.values, received.rejected_groups, engines) {
+            Ok(commit) => commit,
+            Err(SaeUnread::Refused(_)) => return self.refusal.owe(unspecified),
+            Err(SaeUnread::EngineStopped) => return SaeReceived::Dropped(SaeDrop::Engine),
         };
         let present = self.place_of(peer);
         // The station repeats its Commit because it did not hear ours: the
@@ -603,9 +616,10 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         };
         let period = self.policy.token_period;
         let proven = match received.token {
-            Some(token) => match tokens.check(peer.get(), token, now, period) {
+            Some(token) => match tokens.check(peer.get(), token, now, period, engines) {
                 Ok(()) => true,
-                Err(SaeTokenRefused) => return SaeReceived::Dropped(SaeDrop::Token),
+                Err(SaeTokenRefused::Wrong) => return SaeReceived::Dropped(SaeDrop::Token),
+                Err(SaeTokenRefused::Engine(_)) => return SaeReceived::Dropped(SaeDrop::Engine),
             },
             None => false,
         };
@@ -618,7 +632,9 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             .filter(|exchange| exchange.open())
             .count();
         if !known && !proven && (open >= usize::from(self.policy.open) || vacant.is_none()) {
-            let token = tokens.issue(peer.get(), now, period);
+            let Ok(token) = tokens.issue(peer.get(), now, period, engines) else {
+                return SaeReceived::Dropped(SaeDrop::Engine);
+            };
             return self.refusal.owe(SaeReply::refusal(
                 peer,
                 StatusCode::ANTI_CLOGGING_TOKEN_REQUIRED,
@@ -688,11 +704,12 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             .map(|(_, place)| place)
     }
 
-    fn receive_confirm(
+    fn receive_confirm<E: Engines>(
         &mut self,
         now: Instant,
         (peer, heard): (IndividualAddress, SequenceControl),
         body: &[u8],
+        engines: &mut E,
     ) -> SaeReceived<'_> {
         let Some(place) = self.place_of(peer) else {
             return SaeReceived::Dropped(SaeDrop::State);
@@ -714,7 +731,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 keys,
                 confirms,
                 ..
-            } => match Verified::of(*peer, *method, keys, body) {
+            } => match Verified::of(*peer, *method, keys, body, engines) {
                 Ok(verified) => {
                     let until = now.saturating_add(policy.kept.get());
                     SaeReceived::Proven(verified.proven(exchange, heard, until))
@@ -725,13 +742,14 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 // verifies; and two wrong passwords do not make every newcomer ask for a token.
                 // The place is kept no longer than the policy says, and with none free a newcomer needs
                 // a token all the same. The owner's word, 2026-12-24.
-                Err(SaeError::ConfirmMismatch) => {
+                Err(SaeUnread::Refused(SaeError::ConfirmMismatch)) => {
                     *confirms = Confirms::Wrong;
                     counts.wrong_confirms = counts.wrong_confirms.saturating_add(1);
                     refusal.owe(refused(StatusCode::CHALLENGE_FAILURE))
                 }
                 // A body that is no Confirm.
-                Err(_) => refusal.owe(refused(StatusCode::UNSPECIFIED_FAILURE)),
+                Err(SaeUnread::Refused(_)) => refusal.owe(refused(StatusCode::UNSPECIFIED_FAILURE)),
+                Err(SaeUnread::EngineStopped) => SaeReceived::Dropped(SaeDrop::Engine),
             },
             // DEPARTURE: the Confirm that was sent answers every later one,
             // which is not checked and changes nothing: a station repeats its
@@ -791,8 +809,13 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
     }
 
     /// Read the Confirm that came before the keys, now that they are there: the station that it proves.
-    /// One that does not verify is counted and says nothing.
-    pub fn read_early(&mut self, now: Instant) -> Option<SaeProven<'_>> {
+    /// One that does not verify is counted and says nothing, and so does one that a stopped engine did
+    /// not read: it is as if it had not come, and the station repeats it.
+    pub fn read_early<E: Engines>(
+        &mut self,
+        now: Instant,
+        engines: &mut E,
+    ) -> Option<SaeProven<'_>> {
         let place = Index::every().find(|place| {
             matches!(
                 place.entry(&self.exchanges),
@@ -818,13 +841,17 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         else {
             return None;
         };
-        match Verified::of(*peer, *method, keys, &body) {
+        match Verified::of(*peer, *method, keys, &body, engines) {
             Ok(verified) => {
                 let until = now.saturating_add(self.policy.kept.get());
                 Some(verified.proven(exchange, heard, until))
             }
-            Err(_) => {
+            Err(SaeUnread::Refused(_)) => {
                 self.counts.wrong_confirms = self.counts.wrong_confirms.saturating_add(1);
+                None
+            }
+            Err(SaeUnread::EngineStopped) => {
+                self.counts.engine_stops = self.counts.engine_stops.saturating_add(1);
                 None
             }
         }
@@ -960,17 +987,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             .min()
     }
 
-    /// Whether [`Self::operation`] hands one out.
-    pub fn owes_operation(&self) -> bool {
-        !self.computing()
-            && self.exchanges.iter().any(|exchange| {
-                matches!(
-                    exchange,
-                    Exchange::Checking(_, Turn::Since(_)) | Exchange::Computing(_, Asking::Owed)
-                )
-            })
-    }
-
     /// The next operation, `None` while one is on its way and while nobody
     /// waits. The exchange that computes goes on; without one, the Commit that
     /// waits longest begins. Whoever calls this has the right to ask the engine: the completion of an exchange
@@ -1012,11 +1028,11 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
 
     /// The operation on its way ended: that of an exchange which was given up says nothing. Behind it a
     /// Confirm that waited for the keys is read ([`Self::read_early`]).
-    pub fn completed<R: RandomSource>(
+    pub fn completed<E: Engines, R: RandomSource>(
         &mut self,
         completion: Completion<ResponderAsker>,
         now: Instant,
-        lent: SaeLent<'_, R>,
+        lent: SaeLent<'_, E, R>,
     ) {
         let until = now.saturating_add(self.policy.kept.get());
         let local = self.local.get();
@@ -1024,7 +1040,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             let peer = exchange.peer();
             let next = match core::mem::replace(exchange, Exchange::Free) {
                 Exchange::Checking(admitted, Turn::Out) => {
-                    admitted.completed(completion, local, lent.credential)
+                    admitted.completed(completion, local, lent.credential, lent.engines)
                 }
                 Exchange::Computing(computing, Asking::Out) => {
                     computing.completed(completion, local, until, lent)
@@ -1084,13 +1100,14 @@ struct Verified {
 
 impl Verified {
     /// Read the Confirm `body` of `peer` under the `keys` of both Commits.
-    fn of(
+    fn of<E: Engines>(
         peer: IndividualAddress,
         method: SaePwe,
         keys: &SaeKeys,
         body: &[u8],
-    ) -> Result<Self, SaeError> {
-        keys.verify_peer_confirm(body)?;
+        engines: &mut E,
+    ) -> Result<Self, SaeUnread> {
+        keys.verify_peer_confirm(body, engines)?;
         Ok(Self {
             accepted: SaeAccepted {
                 peer,
@@ -1099,7 +1116,9 @@ impl Verified {
                 pmkid: keys.pmkid(),
             },
             scalar: keys.peer.scalar,
-            confirm: keys.own_confirm(SEND_CONFIRM),
+            confirm: keys
+                .own_confirm(SEND_CONFIRM, engines)
+                .map_err(|_| SaeUnread::EngineStopped)?,
         })
     }
 
@@ -1129,7 +1148,7 @@ impl Verified {
 impl SaeCounts {
     const fn count(&mut self, failure: SaeFailure) {
         match failure {
-            SaeFailure::EngineStopped => {
+            SaeFailure::EngineStopped(_) => {
                 self.engine_stops = self.engine_stops.saturating_add(1);
             }
             SaeFailure::PointOffCurve | SaeFailure::InfiniteSecret => {
@@ -1144,11 +1163,12 @@ impl SaeCounts {
 impl Admitted {
     /// The check of its element ended: our Commit is next, or the keys when
     /// the station has it already.
-    fn completed(
+    fn completed<E: Engines>(
         self,
         completion: Completion<ResponderAsker>,
         local: Eui48,
         credential: &SaeCredential,
+        engines: &mut E,
     ) -> Result<Exchange, SaeFailure> {
         let Self {
             peer,
@@ -1171,7 +1191,13 @@ impl Admitted {
                     peer,
                     method,
                     commit,
-                    part: OwnPart::Element(ElementPart::new(method, credential, local, peer.get())),
+                    part: OwnPart::Element(ElementPart::new(
+                        method,
+                        credential,
+                        local,
+                        peer.get(),
+                        engines,
+                    )?),
                 },
             },
             Asking::Owed,
@@ -1182,12 +1208,12 @@ impl Admitted {
 impl Computing {
     /// Its operation ended: what the exchange is then. `until` bounds the
     /// wait for the Confirm.
-    fn completed<R: RandomSource>(
+    fn completed<E: Engines, R: RandomSource>(
         self,
         completion: Completion<ResponderAsker>,
         local: Eui48,
         until: Instant,
-        lent: SaeLent<'_, R>,
+        lent: SaeLent<'_, E, R>,
     ) -> Result<Exchange, SaeFailure> {
         let next = match self {
             Self::Own {
@@ -1196,7 +1222,12 @@ impl Computing {
                 commit,
                 part,
             } => {
-                match part.completed(completion, lent.credential, local, peer.get(), lent.random)? {
+                match part.completed(
+                    completion,
+                    lent.credential,
+                    (local, peer.get()),
+                    (lent.engines, lent.random),
+                )? {
                     Progress::Next(part) => Self::Own {
                         peer,
                         method,
@@ -1226,6 +1257,7 @@ impl Computing {
                     own: &own,
                     peer: &commit,
                 },
+                lent.engines,
             )? {
                 Progress::Next(part) => Self::Keys {
                     peer,

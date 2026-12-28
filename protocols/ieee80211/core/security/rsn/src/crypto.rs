@@ -1,7 +1,8 @@
 //! Zeroizing RSN master/transient keys, PSK derivation and commitments.
 
 use crate::AkmKeys;
-use oer_portable_crypto_contracts_engine::Aes128Key;
+use oer_portable_crypto_contracts_engine::{Aes128Key, engines::Engines};
+use oer_portable_crypto_modes::hmac::HmacVerifyError;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{
@@ -12,7 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::Akm;
 
 mod pbkdf2;
-pub use pbkdf2::PmkDerivation;
+pub use pbkdf2::{PmkDerivation, PmkProgress, RoundsATurn};
 
 oer_portable_values_wire::bitfield! {
     /// The binding's length of the association security IEs: a 64-bit
@@ -33,9 +34,11 @@ pub const RSN_KEK_LEN: usize = 16;
 const RSN_ASSOCIATION_SECURITY_BINDING_LABEL: &[u8] = b"open-esp-radio AP association security IEs";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PskDerivationError {
+pub enum PskDerivationError<S> {
     InvalidPassphraseLength,
     InvalidSsidLength,
+    /// The hash engine stopped: another derivation may be begun.
+    Engine(S),
 }
 
 /// Canonical addresses and nonces used by the WPA2 PRF-384.
@@ -66,9 +69,18 @@ impl AssociationSecurityBinding {
     /// What else a station puts there
     /// is passed over, as whoever reads Key Data ignores what it does not understand
     /// (IEEE Std 802.11-2024, 12.7.2).
-    pub fn matches(&self, pmk: &Pmk, key_data: &[u8]) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: it is not known.
+    pub fn matches<E: Engines>(
+        &self,
+        pmk: &Pmk,
+        key_data: &[u8],
+        engines: &mut E,
+    ) -> Result<bool, E::Stop> {
         if KeyDataElements::new(key_data).any(|element| element.is_err()) {
-            return false;
+            return Ok(false);
         }
         let length = security_ies(key_data).fold(0_u64, |octets, element| {
             octets.saturating_add(element.len() as u64)
@@ -76,7 +88,12 @@ impl AssociationSecurityBinding {
         let length = BindingLength::from_bytes([0; 8])
             .with_value(length)
             .to_bytes();
-        crate::mac::sha1_is(&pmk.0, bound(&length, security_ies(key_data)), &self.0)
+        let elements = bound(&length, security_ies(key_data));
+        match crate::mac::sha1_is(&pmk.0, elements, &self.0, engines.hash()) {
+            Ok(()) => Ok(true),
+            Err(HmacVerifyError::InvalidCode) => Ok(false),
+            Err(HmacVerifyError::Engine(stop)) => Err(stop),
+        }
     }
 }
 
@@ -127,7 +144,16 @@ impl Pmk {
     }
 
     /// Derive the pairwise transient key with the association's suite.
-    pub fn derive_ptk(&self, akm: Akm, context: PtkContext) -> Ptk {
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: there is no key.
+    pub fn derive_ptk<E: Engines>(
+        &self,
+        akm: Akm,
+        context: PtkContext,
+        engines: &mut E,
+    ) -> Result<Ptk, E::Stop> {
         const {
             if !(RSN_PTK_LEN == core::mem::size_of::<[[u8; 16]; 3]>()
                 && RSN_PTK_LEN == RSN_KCK_LEN + RSN_KEK_LEN + 16
@@ -159,7 +185,9 @@ impl Pmk {
         // Split the expansion into the KCK, KEK and TK owners, then erase
         // the temporary expansion and canonical context before returning.
         let mut expanded = [[0; 16]; 3];
-        akm.expand_ptk(self, &canonical, &mut expanded);
+        let derived = akm.expand_ptk(self, &canonical, &mut expanded, engines);
+        canonical.zeroize();
+        derived?;
         let [kck, kek, temporal_key] = &expanded;
         let ptk = Ptk {
             akm,
@@ -168,16 +196,20 @@ impl Pmk {
             temporal_key: Ccmp128Key::new(temporal_key),
         };
         expanded.zeroize();
-        canonical.zeroize();
-        ptk
+        Ok(ptk)
     }
 
     /// The commitment to an association's `association_security_ies`: its RSN element and,
     /// behind it, its RSNXE, if it has one.
-    pub fn bind_association_security_ies(
+    ///
+    /// # Errors
+    ///
+    /// The engine stopped: there is none.
+    pub fn bind_association_security_ies<E: Engines>(
         &self,
         association_security_ies: &[u8],
-    ) -> AssociationSecurityBinding {
+        engines: &mut E,
+    ) -> Result<AssociationSecurityBinding, E::Stop> {
         // `usize` is at most 64 bits on every target: the widening is lossless.
         let length = association_security_ies.len() as u64;
         let length = BindingLength::from_bytes([0; 8])
@@ -188,8 +220,9 @@ impl Pmk {
             &self.0,
             bound(&length, core::iter::once(association_security_ies)),
             &mut binding.0,
-        );
-        binding
+            engines.hash(),
+        )?;
+        Ok(binding)
     }
 }
 

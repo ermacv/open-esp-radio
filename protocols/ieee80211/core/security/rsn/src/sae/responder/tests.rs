@@ -16,6 +16,8 @@ use super::super::whole::{
     SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, engine_scalar,
 };
 use super::*;
+use crate::test_engine::{HashRuns, Refusing, Unstopped, refusing, software};
+use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_crypto_contracts_engine::random::RandomRefused;
 
 const SSID: &[u8] = b"byteme";
@@ -78,6 +80,8 @@ struct Bench {
     credential: SaeCredential,
     tokens: SaeTokenKey,
     curve: Curve,
+    /// What hashes: a test says after how many runs it stops.
+    engines: Pair<Refusing, HashRuns>,
     random: Random,
     now: u64,
 }
@@ -96,6 +100,7 @@ impl Bench {
             },
             tokens: SaeTokenKey::draw(&mut Random::Next(0x10)).unwrap(),
             curve: Curve::new(None),
+            engines: refusing(usize::MAX),
             random: Random::Next(0x20),
             now: 0,
         }
@@ -118,6 +123,7 @@ impl Bench {
                 body,
             },
             &self.tokens,
+            &mut self.engines,
         )
     }
 
@@ -178,6 +184,7 @@ impl Bench {
             at(self.now),
             SaeLent {
                 credential: &self.credential,
+                engines: &mut self.engines,
                 random: &mut self.random,
             },
         );
@@ -234,7 +241,9 @@ impl Bench {
         let ours = self.responder.reply().expect("our Commit is owed");
         assert_eq!(ours.status, method_status(station.method));
         let keys = station.keys(ours.body.as_bytes());
-        let SaeReceived::Proven(proven) = self.confirm(station, &keys.own_confirm(1)) else {
+        let SaeReceived::Proven(proven) =
+            self.confirm(station, &keys.own_confirm(1, &mut software()).done())
+        else {
             panic!("the station's Confirm verifies");
         };
         assert_eq!(proven.peer(), address(station.address));
@@ -245,7 +254,10 @@ impl Bench {
         assert_eq!(accepted.pmkid, keys.pmkid());
         let ours = self.responder.reply().expect("our Confirm is owed");
         assert_eq!(ours.transaction, AuthenticationTransaction::SAE_CONFIRM);
-        assert_eq!(keys.verify_peer_confirm(ours.body.as_bytes()), Ok(1));
+        assert_eq!(
+            keys.verify_peer_confirm(ours.body.as_bytes(), &mut software()),
+            Ok(1)
+        );
         assert!(self.responder.reply().is_none());
     }
 }
@@ -349,11 +361,18 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
     let mut curve = Curve::new(None);
     let asker = ResponderAsker(());
     let method = SaePwe::HuntingAndPecking;
-    let mut part = OwnPart::Element(ElementPart::new(method, &credential, local, peer));
+    let mut part = OwnPart::Element(
+        ElementPart::new(method, &credential, local, peer, &mut software()).unwrap(),
+    );
     let own = loop {
         let completion = curve.run(part.operation(&asker, &credential));
         match part
-            .completed(completion, &credential, local, peer, &mut random)
+            .completed(
+                completion,
+                &credential,
+                (local, peer),
+                (&mut software(), &mut random),
+            )
             .unwrap()
         {
             Progress::Next(next) => part = next,
@@ -368,6 +387,7 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
     let claimed = Claimed::new(
         SaeOfferedCommit::parse(&commit, method).unwrap().values,
         &[],
+        &mut software(),
     )
     .unwrap();
     let completion = curve.run(claimed.operation(&asker));
@@ -379,7 +399,10 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
     };
     let keys = loop {
         let completion = curve.run(part.operation(&asker, commits));
-        match part.completed(completion, commits).unwrap() {
+        match part
+            .completed(completion, commits, &mut software())
+            .unwrap()
+        {
             Progress::Next(next) => part = next,
             Progress::Done(keys) => break keys,
         }
@@ -427,6 +450,80 @@ fn a_stop_at_any_operation_ends_the_exchange_with_status_1_and_the_next_one_succ
     }
 }
 
+/// The hash engine that stops behind each of its runs in turn, from the station's Commit to our keys:
+/// the exchange ends as at a stop of the curve's, is counted, and the station's next Commit goes through.
+#[test]
+fn a_stop_of_the_hash_engine_ends_an_exchange_and_the_next_one_succeeds() {
+    for (method, hashed) in [(SaePwe::HashToElement, 3), (SaePwe::HuntingAndPecking, 82)] {
+        let station = Station::new(1, method, PASSWORD);
+        for runs in 0..hashed {
+            let mut bench = Bench::new(PASSWORD);
+            bench.engines.hash = HashRuns(runs);
+            assert_eq!(bench.commit(&station), "taken");
+            bench.compute();
+            assert_eq!(bench.replies(), "1: commit 1", "{method:?} behind {runs}");
+            assert_eq!(bench.places(), ["free", "free"]);
+            assert_eq!(bench.responder.counts().engine_stops, 1);
+            bench.engines.hash = HashRuns(usize::MAX);
+            bench.authenticate(&station);
+        }
+        let mut bench = Bench::new(PASSWORD);
+        bench.engines.hash = HashRuns(hashed);
+        assert_eq!(bench.commit(&station), "taken");
+        bench.compute();
+        assert_eq!(bench.places(), ["committed", "free"], "all its hashes");
+    }
+}
+
+/// A Confirm that was not read, or whose answer was not made, is dropped: nothing is answered or counted
+/// against the station, whose next one is accepted.
+#[test]
+fn a_stop_at_a_confirm_drops_it_alone() {
+    let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
+    let mut bench = Bench::new(PASSWORD);
+    bench.commit(&station);
+    bench.compute();
+    let ours = bench.responder.reply().unwrap();
+    let confirm = station
+        .keys(ours.body.as_bytes())
+        .own_confirm(1, &mut software())
+        .done();
+    for runs in [0, 1] {
+        bench.engines.hash = HashRuns(runs);
+        assert_eq!(bench.confirm_word(&station, &confirm), "Engine");
+        assert_eq!(bench.replies(), "");
+        assert_eq!(bench.places(), ["committed", "free"]);
+        assert_eq!(bench.responder.counts(), SaeCounts::default());
+    }
+    bench.engines.hash = HashRuns(usize::MAX);
+    assert_eq!(bench.confirm_word(&station, &confirm), "accepted");
+}
+
+/// Without an engine no token is made and none is proven: the Commit is dropped, and no place is
+/// taken.
+#[test]
+fn a_stop_at_a_token_drops_the_commit() {
+    let mut bench = Bench::new(PASSWORD);
+    for last in 1..=PLACES as u8 {
+        bench.commit(&Station::new(last, SaePwe::HashToElement, PASSWORD));
+    }
+    let places = bench.places();
+    let newcomer = Station::new(9, SaePwe::HashToElement, PASSWORD);
+    let token = bench
+        .tokens
+        .issue(
+            Eui48::new(newcomer.address),
+            at(bench.now),
+            bench.responder.policy.token_period,
+            &mut software(),
+        )
+        .done();
+    bench.engines.hash = HashRuns(0);
+    assert_eq!(bench.commit(&newcomer), "Engine", "none is issued");
+    assert_eq!(bench.commit_with(&newcomer, Some(&token)), "Engine");
+    assert_eq!((bench.places(), bench.replies()), (places, String::new()));
+}
+
 /// A station that did not hear our Commit repeats its own: ours goes again
 /// and nothing is computed, so its Confirm to the first one finds the keys.
 #[test]
@@ -446,7 +543,7 @@ fn a_repeated_commit_is_answered_by_the_same_one_and_nothing_is_computed() {
         bench.compute();
         assert!(bench.curve.asked.is_empty());
         let keys = station.keys(ours.body.as_bytes());
-        let received = bench.confirm_word(&station, &keys.own_confirm(1));
+        let received = bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done());
         assert_eq!(received, "accepted");
         // Our Confirm goes; the Commit is owed to nobody any more.
         assert_eq!(bench.replies(), "1: confirm 0");
@@ -477,7 +574,8 @@ fn another_commit_of_a_station_is_answered_by_the_same_one() {
                     assert_eq!(bench.curve.asked, REPEATED);
                     assert_eq!(bench.responder.reply(), Some(ours));
                     let keys = station.keys(ours.body.as_bytes());
-                    let received = bench.confirm_word(&station, &keys.own_confirm(1));
+                    let received =
+                        bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done());
                     assert_eq!(received, "accepted");
                 }
                 Some(stop) => {
@@ -534,19 +632,28 @@ fn a_confirm_that_comes_before_the_keys_is_read_with_them() {
         for operation in 0..REPEATED.len() {
             for out in [false, true] {
                 let (mut bench, station, keys) = begun_anew(method);
-                let confirm = keys.own_confirm(1);
-                assert!(bench.responder.read_early(at(0)).is_none());
+                let confirm = keys.own_confirm(1, &mut software()).done();
+                assert!(bench.responder.read_early(at(0), &mut software()).is_none());
                 hears_at(&mut bench, &station, &[(operation, out, &confirm)]);
-                let proven = bench.responder.read_early(at(0)).expect("it verifies");
+                let proven = bench
+                    .responder
+                    .read_early(at(0), &mut software())
+                    .expect("it verifies");
                 assert_eq!(proven.heard(), HEARD);
                 let accepted = proven.admitted();
                 assert_eq!(accepted.pmk.as_bytes(), keys.pmk().as_bytes());
                 // Our Confirm is all that the station waits for.
                 let ours = bench.responder.reply().unwrap();
                 assert_eq!(ours.transaction, AuthenticationTransaction::SAE_CONFIRM);
-                assert_eq!(keys.verify_peer_confirm(ours.body.as_bytes()), Ok(1));
+                assert_eq!(
+                    keys.verify_peer_confirm(ours.body.as_bytes(), &mut software()),
+                    Ok(1)
+                );
                 assert!(bench.responder.reply().is_none());
-                assert!(bench.responder.read_early(at(0)).is_none(), "once");
+                assert!(
+                    bench.responder.read_early(at(0), &mut software()).is_none(),
+                    "once"
+                );
             }
         }
     }
@@ -560,13 +667,13 @@ fn a_strangers_confirm_in_the_place_of_the_stations_ends_nothing() {
     let nothing = [0; SAE_CONFIRM_LEN];
     for method in METHODS {
         let (mut bench, station, keys) = begun_anew(method);
-        let own = keys.own_confirm(1);
+        let own = keys.own_confirm(1, &mut software()).done();
         hears_at(
             &mut bench,
             &station,
             &[(1, false, &own), (2, true, &nothing)],
         );
-        assert!(bench.responder.read_early(at(0)).is_none());
+        assert!(bench.responder.read_early(at(0), &mut software()).is_none());
         assert_eq!(bench.responder.counts().wrong_confirms, 1);
         let commit = format!("1: commit {}", method_status(method).value());
         assert_eq!(bench.replies(), commit);
@@ -579,19 +686,19 @@ fn a_strangers_confirm_in_the_place_of_the_stations_ends_nothing() {
             &station,
             &[(1, false, &own), (2, true, &nothing)],
         );
-        assert!(bench.responder.read_early(at(0)).is_none());
+        assert!(bench.responder.read_early(at(0), &mut software()).is_none());
         bench.now = POLICY.kept.get().as_micros();
         bench.responder.settle(at(bench.now));
         assert_eq!(bench.places(), ["free", "free"]);
 
         let (mut bench, station, keys) = begun_anew(method);
-        let own = keys.own_confirm(1);
+        let own = keys.own_confirm(1, &mut software()).done();
         hears_at(
             &mut bench,
             &station,
             &[(1, false, &nothing), (2, true, &own)],
         );
-        assert!(bench.responder.read_early(at(0)).is_some());
+        assert!(bench.responder.read_early(at(0), &mut software()).is_some());
     }
 }
 
@@ -599,7 +706,7 @@ fn a_strangers_confirm_in_the_place_of_the_stations_ends_nothing() {
 #[test]
 fn a_kept_confirm_is_of_its_pair_alone() {
     let (mut bench, station, keys) = begun_anew(SaePwe::HashToElement);
-    let confirm = keys.own_confirm(1);
+    let confirm = keys.own_confirm(1, &mut software()).done();
     assert_eq!(bench.confirm_word(&station, &confirm[..9]), "State");
     assert_eq!(bench.confirm_word(&station, &confirm), "taken");
     let again = Station {
@@ -608,7 +715,7 @@ fn a_kept_confirm_is_of_its_pair_alone() {
     };
     assert_eq!(bench.commit(&again), "taken");
     bench.compute();
-    assert!(bench.responder.read_early(at(0)).is_none());
+    assert!(bench.responder.read_early(at(0), &mut software()).is_none());
     assert_eq!(bench.responder.counts().wrong_confirms, 0);
 }
 
@@ -637,7 +744,7 @@ fn our_commit_waits_for_the_keys_and_a_confirm_at_any_point_harms_nothing() {
         let ours = bench.responder.reply().expect("our Commit goes now");
         let keys = station.keys(ours.body.as_bytes());
         assert_eq!(
-            bench.confirm_word(&station, &keys.own_confirm(1)),
+            bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done()),
             "accepted"
         );
         // Another one takes nearly all the time an exchange is kept.
@@ -649,7 +756,7 @@ fn our_commit_waits_for_the_keys_and_a_confirm_at_any_point_harms_nothing() {
         bench.responder.settle(at(bench.now));
         let keys = station.keys(ours.body.as_bytes());
         assert_eq!(
-            bench.confirm_word(&station, &keys.own_confirm(1)),
+            bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done()),
             "accepted"
         );
     }
@@ -709,7 +816,6 @@ fn an_exchange_given_up_is_gone_and_its_completion_says_nothing() {
             for other in &others {
                 assert_eq!(bench.commit(other), "taken");
             }
-            assert!(bench.responder.owes_operation());
             bench.complete(completion);
             assert_eq!(bench.places(), ["waiting", "waiting"]);
             assert_eq!(bench.replies(), "");
@@ -814,8 +920,12 @@ fn an_element_that_makes_the_secret_infinity_is_a_bad_point() {
     let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
     // The element -(scalar * PWE), by the engine itself.
     let asker = ResponderAsker(());
-    let multiplier =
-        super::super::numbers::token_multiplier(Eui48::new(AP), Eui48::new(station.address));
+    let multiplier = super::super::numbers::token_multiplier(
+        Eui48::new(AP),
+        Eui48::new(station.address),
+        &mut software(),
+    )
+    .done();
     let product = |scalar: &Scalar, point: &Point| {
         let times = Times(scalar, point);
         oer_portable_crypto_software_curve::run(times.ask((), &asker).into_operation())
@@ -877,12 +987,15 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         let keys = SaeKeys::derive(
             &super::super::KeyseedSalt(salt),
             &k,
-            &engine_scalar(station.commit.own_scalar),
-            &engine_scalar(scalar),
-            station.commit.values(),
-            theirs,
-        );
-        let received = bench.confirm_word(&station, &keys.own_confirm(1));
+            (
+                &engine_scalar(station.commit.own_scalar),
+                &engine_scalar(scalar),
+            ),
+            (station.commit.values(), theirs),
+            &mut software(),
+        )
+        .done();
+        let received = bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done());
         assert_eq!(received, "accepted", "{groups:?}");
         // Under zeros it would be another key.
         let other = station.keys(ours.body.as_bytes());
@@ -911,12 +1024,12 @@ fn a_confirm_counts_only_for_the_keys_that_are_there() {
     assert_eq!(bench.places(), ["committed", "free"]);
     let keys = station.keys(ours.body.as_bytes());
     assert_eq!(
-        bench.confirm_word(&station, &keys.own_confirm(7)),
+        bench.confirm_word(&station, &keys.own_confirm(7, &mut software()).done()),
         "accepted"
     );
     let first = bench.responder.reply().unwrap();
     // Ours answers any later one, unchecked, and accepts nobody again.
-    for later in [keys.own_confirm(8), nothing] {
+    for later in [keys.own_confirm(8, &mut software()).done(), nothing] {
         assert_eq!(bench.confirm_word(&station, &later), "taken");
         assert_eq!(bench.responder.reply(), Some(first));
     }
@@ -933,7 +1046,10 @@ fn a_station_with_another_password_fails_at_its_confirm() {
         bench.compute();
         let ours = bench.responder.reply().unwrap();
         let keys = station.keys(ours.body.as_bytes());
-        assert_eq!(bench.confirm_word(&station, &keys.own_confirm(1)), "taken");
+        assert_eq!(
+            bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done()),
+            "taken"
+        );
         assert_eq!(bench.replies(), "1: confirm 15");
         assert_eq!(
             bench.responder.counts(),
@@ -960,7 +1076,7 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
         "Reflected"
     );
     let keys = station.keys(ours.body.as_bytes());
-    bench.confirm_word(&station, &keys.own_confirm(1));
+    bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done());
     bench.replies();
     assert_eq!(bench.commit(&station), "taken");
     assert_eq!(bench.replies(), "1: commit 1");
@@ -1085,7 +1201,8 @@ fn a_flood_needs_tokens_and_takes_only_places_that_wait_for_a_confirm() {
         assert_eq!(bench.curve.asked, sequence(method));
         let ours = bench.responder.reply().unwrap();
         let keys = stations[2].keys(ours.body.as_bytes());
-        let received = bench.confirm_word(&stations[2], &keys.own_confirm(1));
+        let received =
+            bench.confirm_word(&stations[2], &keys.own_confirm(1, &mut software()).done());
         assert_eq!(received, "accepted");
     }
 }
@@ -1113,7 +1230,10 @@ fn a_wrong_confirm_leaves_the_exchange_and_the_open_ones_count_without_it() {
     bench.commit(&second);
     assert_eq!(bench.replies(), "");
     assert_eq!(bench.places(), ["committed", "waiting"]);
-    let confirm = first.keys(ours.body.as_bytes()).own_confirm(1);
+    let confirm = first
+        .keys(ours.body.as_bytes())
+        .own_confirm(1, &mut software())
+        .done();
     assert_eq!(bench.confirm_word(&first, &confirm), "accepted");
 }
 
@@ -1143,7 +1263,10 @@ fn a_proven_station_without_a_place_is_told_so_and_one_let_go_asks_again() {
     bench.commit(&station);
     bench.compute();
     let ours = bench.responder.reply().unwrap();
-    let confirm = station.keys(ours.body.as_bytes()).own_confirm(1);
+    let confirm = station
+        .keys(ours.body.as_bytes())
+        .own_confirm(1, &mut software())
+        .done();
     let SaeReceived::Proven(proven) = bench.confirm(&station, &confirm) else {
         panic!("the station's Confirm verifies");
     };
@@ -1194,7 +1317,7 @@ fn an_exchange_that_does_not_go_on_ends_in_time() {
     let ours = bench.responder.reply().unwrap();
     let keys = station.keys(ours.body.as_bytes());
     bench.now = 5_000;
-    bench.confirm_word(&station, &keys.own_confirm(1));
+    bench.confirm_word(&station, &keys.own_confirm(1, &mut software()).done());
     assert_eq!(bench.responder.deadline(), Some(at(5_000 + kept)));
     bench.responder.settle(at(4_999 + kept));
     assert_eq!(bench.places(), ["accepted", "free"]);
