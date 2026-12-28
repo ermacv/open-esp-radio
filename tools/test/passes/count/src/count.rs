@@ -38,7 +38,7 @@ const RUNS: Runs = Runs::base()
 /// Where a case returns to: no segment holds it.
 const SENTINEL: u32 = 0xffff_fff0;
 /// Far above what any case runs: the program stays in a loop.
-const MOST: u64 = 500_000_000;
+const MOST: u64 = 100_000_000;
 /// The octets of a line of the code's cache.
 ///
 /// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
@@ -371,7 +371,7 @@ pub(crate) fn count(
         MisalignedAccess::Fast => RUNS.with_misaligned(),
         MisalignedAccess::Avoided => RUNS,
     };
-    let entry = image.enters.map_or(case.entry, |(entry, _)| entry);
+    let entry = image.enters.map_or(case.entry, |enters| enters.at);
     let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
     let mut machine = Machine::new(memory, entry, At::new(SENTINEL), runs)
         .map_err(|error| format!("{error:?}"))?;
@@ -387,7 +387,7 @@ pub(crate) fn count(
             mark: image.mark,
             seen: &seen,
         }),
-        Some((_, chosen)) => Behind::Chip(Chip::new(image, (chosen, at), &seen)),
+        Some(enters) => Behind::Chip(Chip::new(image, (enters.chosen, at), &seen)),
     };
     let mut counting = Counting {
         image,
@@ -414,7 +414,13 @@ pub(crate) fn count(
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
             }
         }
-        if machine.pc().get() == image.fails {
+        if image
+            .enters
+            .is_some_and(|enters| enters.over == machine.pc().get())
+        {
+            return Ok(counting.case);
+        }
+        if Some(machine.pc().get()) == image.fails {
             let places = counting
                 .callers
                 .iter()
@@ -438,5 +444,5 @@ pub(crate) fn count(
             None => {}
         }
     }
-    Err(format!("{} does not end", case.name).into())
+    Err(format!("{} does not end: at {:?}", case.name, machine.pc()).into())
 }

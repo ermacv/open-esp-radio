@@ -39,15 +39,26 @@ enum Use {
     Writes,
 }
 
+/// How the program over the chip's port is run.
+#[derive(Clone, Copy)]
+pub(crate) struct Enters {
+    /// Its entry.
+    pub(crate) at: At,
+    /// The function whose answer is the case to run.
+    pub(crate) chosen: u32,
+    /// The function that a case ends in.
+    pub(crate) over: u32,
+}
+
 pub(crate) struct Image {
     pub(crate) functions: Vec<Function>,
     pub(crate) cases: Vec<Case>,
     /// The function whose argument says where the count begins and ends.
     pub(crate) mark: u32,
-    /// Of the program over the chip's port: its entry, and the function whose answer is the case to run.
-    pub(crate) enters: Option<(At, u32)>,
+    /// Of the program over the chip's port.
+    pub(crate) enters: Option<Enters>,
     /// Where the program goes when a case fails, and stays.
-    pub(crate) fails: u32,
+    pub(crate) fails: Option<u32>,
     pub(crate) symbolizer: Symbolizer,
     segments: Vec<(At, Use, Vec<u8>)>,
 }
@@ -79,10 +90,15 @@ impl Image {
                 .ok_or_else(|| format!("the program has no function {name}"))
         };
         let mark = begins("::cases::mark")?;
-        let fails = begins("::rust_begin_unwind")?;
+        // A program that cannot panic has none.
+        let fails = begins("::rust_begin_unwind").ok();
         let enters = match of {
             Of::Model => None,
-            Of::Chip => Some((At::new(begins("runtime_main")?), begins("::cases::chosen")?)),
+            Of::Chip => Some(Enters {
+                at: At::new(begins("runtime_main")?),
+                chosen: begins("::cases::chosen")?,
+                over: begins("::cases::over")?,
+            }),
         };
 
         let mut segments = Vec::new();

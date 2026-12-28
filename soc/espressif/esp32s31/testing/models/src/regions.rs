@@ -41,6 +41,7 @@ regions! {
     bt_bb,
     bus_monitor,
     cache,
+    clic,
     cnnt_sys,
     coex,
     ecc,
