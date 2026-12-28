@@ -40,10 +40,26 @@ pub enum PmkProgress {
 /// says; the caller schedules/yields between steps. The password is
 /// not kept: what is, the hash's states behind its two pads, is as secret. Drop (including async
 /// cancellation) clears them, intermediate blocks and partial PMK.
-#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct PmkDerivation {
-    state: Option<State>,
+    work: Work,
 }
+
+/// What there is of a derivation: all of it, or nothing.
+enum Work {
+    Derives(State),
+    /// The key was given, or the engine stopped.
+    Over,
+}
+
+impl Zeroize for PmkDerivation {
+    /// What is let go here erases itself ([`State`]).
+    fn zeroize(&mut self) {
+        self.work = Work::Over;
+    }
+}
+
+/// By [`State`]'s own drop.
+impl ZeroizeOnDrop for PmkDerivation {}
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct State {
@@ -116,7 +132,9 @@ impl PmkDerivation {
         HashEngine::<Sha1>::with_run(engines.hash(), |run| state.keyed.set(run, password))
             .flatten()
             .map_err(PskDerivationError::Engine)?;
-        Ok(Self { state: Some(state) })
+        Ok(Self {
+            work: Work::Derives(state),
+        })
     }
 
     /// Do `rounds` more, at most to the end of one of the key's two blocks, in one loan of the hash
@@ -130,7 +148,7 @@ impl PmkDerivation {
         rounds: RoundsATurn,
         engines: &mut E,
     ) -> Result<PmkProgress, E::Stop> {
-        let Some(state) = &mut self.state else {
+        let Work::Derives(state) = &mut self.work else {
             return Ok(PmkProgress::Over);
         };
         let progress = state.advance(rounds, engines);
@@ -199,6 +217,15 @@ mod tests {
 
     const fn rounds(rounds: u16) -> RoundsATurn {
         RoundsATurn::new(NonZeroU16::new(rounds).unwrap())
+    }
+
+    impl PmkDerivation {
+        fn pending(&mut self) -> &mut State {
+            let Work::Derives(state) = &mut self.work else {
+                panic!("it goes on");
+            };
+            state
+        }
     }
 
     /// The software engine with its loans and compressions counted.
@@ -282,7 +309,7 @@ mod tests {
             }
             assert_eq!(engines.hash.loans, 1 + turns);
             assert_eq!(engines.hash.compressions, 2 + 2 * 8192);
-            assert!(derive.state.is_none());
+            assert!(matches!(derive.work, Work::Over));
             assert!(matches!(
                 derive.step(rounds(turn), &mut engines),
                 Ok(PmkProgress::Over)
@@ -302,7 +329,7 @@ mod tests {
             let (password, ssid) = (&octets[..password], &octets[..ssid]);
             let mut state = PmkDerivation::new(password, ssid, &mut software()).unwrap();
             // One round of each block, the padding's every case in it.
-            let state = state.state.as_mut().unwrap();
+            let state = state.pending();
             state.round = Rounds(0..1);
             assert!(matches!(
                 state.advance(rounds(16), &mut software()).done(),
@@ -334,7 +361,7 @@ mod tests {
             }
             // Exercise the exact State::zeroize used by Drop, before its
             // storage is released; no access after drop is needed.
-            let state = derive.state.as_mut().unwrap();
+            let state = derive.pending();
             state.zeroize();
             assert!(state.keyed.is_erased());
             assert!(state.ssid.is_empty());
@@ -342,7 +369,7 @@ mod tests {
             assert_eq!(state.first, [0; 5]);
             assert_eq!((state.round.0.start, state.round.0.end), (0, 0));
             derive.zeroize();
-            assert!(derive.state.is_none());
+            assert!(matches!(derive.work, Work::Over));
         }
     }
 
@@ -366,7 +393,7 @@ mod tests {
                 derive.step(rounds(16), &mut engines),
                 Err(EngineStopped)
             ));
-            assert!(derive.state.is_none());
+            assert!(matches!(derive.work, Work::Over));
             assert!(matches!(
                 derive.step(rounds(16), &mut refusing(9)),
                 Ok(PmkProgress::Over)
