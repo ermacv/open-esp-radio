@@ -3,7 +3,7 @@
 //! values on a second journal, what it returned, and the model's rules.
 
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::bits::{U16, U32};
 use oer_soc_espressif_esp32s31_pac::fe::estimator_control::{MeasurementEnable, StartEnable};
 
 use super::{
@@ -87,11 +87,11 @@ fn same_accesses(
 fn the_configuration_writes_its_two_codes_then_the_control() {
     // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable` at
     // 0x2f82_89d4): the configuration's code 1, the control's code 2, then
-    // the low fifteen control bits, each a read-modify-write. Bit 15 of
-    // 0xc123 is not written.
+    // the low fifteen control bits, each a read-modify-write.
+
     same_accesses(
         EstimatorScript::QUIET,
-        |hardware| configure(hardware, 0xc123),
+        |hardware| configure(hardware, U16::constant::<0x4123>()),
         |hardware| {
             let estimator = &mut phy_blocks_mut(hardware).phy_iq_estimator_oracle;
             estimator.modify_estimator_config(|w| {
@@ -151,18 +151,18 @@ fn a_restore_writes_the_saved_codes_window_and_enables() {
     same_accesses(
         EstimatorScript::QUIET,
         |hardware| {
-            configure(hardware, 0x0123);
+            configure(hardware, U16::constant::<0x0123>());
             let saved = capture_configuration(hardware);
-            configure(hardware, 0x0456);
+            configure(hardware, U16::constant::<0x0456>());
             set_start_enabled(hardware, StartEnable::Enabled);
             restore_configuration(hardware, saved);
         },
         |hardware| {
-            configure(hardware, 0x0123);
+            configure(hardware, U16::constant::<0x0123>());
             let estimator = &mut phy_blocks_mut(hardware).phy_iq_estimator_oracle;
             let _config = estimator.read_estimator_config();
             let _control = estimator.read_estimator_control();
-            configure(hardware, 0x0456);
+            configure(hardware, U16::constant::<0x0456>());
             set_start_enabled(hardware, StartEnable::Enabled);
             let estimator = &mut phy_blocks_mut(hardware).phy_iq_estimator_oracle;
             estimator.modify_estimator_config(|w| {
