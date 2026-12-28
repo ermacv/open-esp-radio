@@ -15,7 +15,7 @@ fn at(micros: u64) -> Instant {
 }
 
 fn begin(now: u64, random: u32) -> RunningSaQuery {
-    RunningSaQuery::begin(at(now), random.to_le_bytes(), &NUMBERS).unwrap()
+    RunningSaQuery::begin(at(now), random.to_le_bytes(), &NUMBERS)
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn a_longer_time_has_more_requests_and_no_other_end() {
         timeout: Duration::from_secs(60),
         ..NUMBERS
     };
-    let mut query = RunningSaQuery::begin(at(0), [0; 4], &numbers).unwrap();
+    let mut query = RunningSaQuery::begin(at(0), [0; 4], &numbers);
     for expected in 1..300_u16 {
         assert_eq!(
             query.step(at(u64::from(expected) * 200_000), &numbers),
@@ -106,12 +106,9 @@ fn a_longer_time_has_more_requests_and_no_other_end() {
 }
 
 #[test]
-fn overflow_refuses_and_the_last_representable_window_finishes() {
+fn a_window_past_the_end_of_time_ends_with_it() {
     let boundary = u64::MAX - NUMBERS.timeout.as_micros();
-    assert_eq!(
-        RunningSaQuery::begin(at(boundary + 1), [9, 0, 0, 0], &NUMBERS),
-        Err(SaQueryDeadlineOverflow)
-    );
+    assert_eq!(begin(boundary + 1, 9).timeout(), at(u64::MAX));
     let mut query = begin(boundary, 9);
     assert_eq!(query.transaction(), transaction([9, 0]));
     for ordinal in 1..=5_u8 {

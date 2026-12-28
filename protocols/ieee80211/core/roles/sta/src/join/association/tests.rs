@@ -14,7 +14,7 @@ fn ms(millis: u64) -> Duration {
     Duration::from_micros(millis * 1_000)
 }
 
-fn begin(now: Instant) -> Result<StaAssociationRuntime, StaAssociationFailure> {
+fn begin(now: Instant) -> StaAssociationRuntime {
     StaAssociationRuntime::new(
         OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
@@ -43,7 +43,7 @@ fn continuing(event: StaAssociationEvent) {
 
 /// One whose first request went at zero.
 fn begun() -> StaAssociationRuntime {
-    let mut runtime = begin(at(0)).unwrap();
+    let mut runtime = begin(at(0));
     assert_eq!(transmit(&mut runtime, at(0)).ordinal, 1);
     runtime
 }
@@ -69,7 +69,7 @@ fn association_retry_schedule_is_finite_inside_vendor_deadline() {
 
 #[test]
 fn association_runtime_owns_epoch_schedule_and_timeout() {
-    let mut runtime = begin(at(0)).unwrap();
+    let mut runtime = begin(at(0));
     let mut attempts = std::vec::Vec::new();
     let mut timed_out_at = None;
 
@@ -103,7 +103,7 @@ fn association_runtime_owns_epoch_schedule_and_timeout() {
 
 #[test]
 fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
-    let mut runtime = begin(at(5)).unwrap();
+    let mut runtime = begin(at(5));
     assert_eq!(runtime.next_deadline(&POLICY), at(5));
     transmit(&mut runtime, at(5));
     assert_eq!(runtime.next_deadline(&POLICY), at(165));
@@ -219,28 +219,8 @@ fn a_long_or_unnamed_temporary_refusal_ends_the_association() {
 }
 
 #[test]
-fn association_and_comeback_require_the_complete_response_deadline() {
-    let last_start = Instant::from_micros(u64::MAX - POLICY.answer.as_micros());
-    let runtime = begin(last_start).unwrap();
-    assert_eq!(runtime.response_deadline(), Instant::from_micros(u64::MAX));
-    assert!(matches!(
-        begin(last_start.checked_add(Duration::from_micros(1)).unwrap()),
-        Err(StaAssociationFailure::DeadlineOverflow)
-    ));
-    // One case cannot fit the comeback itself; another fits the comeback,
-    // but cannot fit its new response epoch. Both end explicitly.
-    for now in [last_start, Instant::from_micros(u64::MAX - 6_000_000)] {
-        let mut runtime = begin(now).unwrap();
-        failed(
-            runtime.observe_management_frame(&refused_temporarily(5_000), now, &POLICY),
-            StaAssociationFailure::DeadlineOverflow,
-        );
-    }
-}
-
-#[test]
 fn disconnect_during_comeback_ends_it() {
-    let mut runtime = begin(at(0)).unwrap();
+    let mut runtime = begin(at(0));
     continuing(runtime.observe_management_frame(&refused_temporarily(100), at(1), &POLICY));
     failed(
         runtime.observe_management_frame(&deauthentication(8), at(2), &POLICY),
@@ -249,4 +229,20 @@ fn disconnect_during_comeback_ends_it() {
             reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::new(8),
         }),
     );
+}
+
+/// An epoch that would end past the end of time ends with it, the one behind a comeback too.
+#[test]
+fn an_epoch_past_the_end_of_time_ends_with_it() {
+    let end = Instant::from_micros(u64::MAX);
+    let now = Instant::from_micros(u64::MAX - 1_000);
+    let mut runtime = begin(now);
+    assert_eq!(runtime.response_deadline(), end);
+    continuing(runtime.observe_management_frame(&refused_temporarily(5_000), now, &POLICY));
+    assert_eq!(
+        runtime.next_deadline(&POLICY),
+        end,
+        "no request goes before"
+    );
+    assert_eq!(runtime.response_deadline(), end);
 }

@@ -42,7 +42,7 @@ use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
     RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu, Stay,
 };
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Instant, Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot,
     Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck, SupportedTid,
@@ -140,7 +140,6 @@ pub enum AgreementStop {
     Peer,
     Replaced,
     Timeout,
-    InvalidGap,
     /// Its peer's link ended, or the key its frames came under is removed.
     LinkEnded,
 }
@@ -394,7 +393,7 @@ pub struct RxBlockAckStorage<
     const FRAMES: usize,
     const WINDOW: usize,
 > {
-    gap_timeout: Duration,
+    gap_timeout: NonZeroDomainDuration<Monotonic>,
     share: BankShare,
     banks: [Occupied<'r, Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>>; BANKS],
     tables: Occupied<'r, Tables<T::Frame, PEERS, FRAMES>>,
@@ -524,7 +523,7 @@ impl<
     pub fn new(
         room: &'r mut RxBlockAckRoom<'id, I, T, PEERS, BANKS, FRAMES, WINDOW>,
         slots: [AgreementSlot<'id, I>; BANKS],
-        gap_timeout: Duration,
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
         share: BankShare,
     ) -> Self {
         let RxBlockAckRoom { banks, tables } = room;
@@ -911,7 +910,7 @@ impl<
         let Some((lane, moved)) = stopped else {
             return;
         };
-        if matches!(reason, AgreementStop::Timeout | AgreementStop::InvalidGap) {
+        if reason == AgreementStop::Timeout {
             // This end gave it up: its peer is told.
             *self.reply(lane) = Owed::Yet(Reply::Delba(Tears::GaveUp));
         }
@@ -1002,21 +1001,15 @@ impl<
                 continue;
             };
             let lane = active.lane();
-            let reason = if active.session.expired(now) {
-                AgreementStop::Timeout
-            } else {
+            if !active.session.expired(now) {
                 let frames = &mut self.tables.frames;
                 let session = &mut active.session;
-                match session.expire_gap(now, self.gap_timeout, deliver(frames)) {
-                    Ok(None) => continue,
-                    Ok(Some(moved)) => {
-                        report(events, || reordered(lane, ReorderCause::Timeout, &moved));
-                        continue;
-                    }
-                    Err(_) => AgreementStop::InvalidGap,
+                if let Some(moved) = session.expire_gap(now, self.gap_timeout, deliver(frames)) {
+                    report(events, || reordered(lane, ReorderCause::Timeout, &moved));
                 }
-            };
-            self.stop(index, reason, port, events);
+                continue;
+            }
+            self.stop(index, AgreementStop::Timeout, port, events);
             owed = RxReplyOwed::Owed;
         }
         owed
@@ -1062,7 +1055,7 @@ impl<
         // order, so none is looked for. Any other MPDU, or a refusal, is
         // judged for admission.
         if released(&self.tables.frames) == 0
-            && let Ok(Passage::AtOnce) = session.pass(now, arrival.sequence, self.gap_timeout)
+            && session.pass(now, arrival.sequence, self.gap_timeout) == Passage::AtOnce
         {
             report(events, || RxBlockAckEvent::Reordered {
                 lane,
@@ -1094,9 +1087,7 @@ impl<
             Ok(admitted) => admitted,
             Err(refusal) => {
                 let cause = match refusal {
-                    super::RxBlockAckError::Reorder(super::RxReorderError::DuplicateSequence(
-                        _,
-                    )) => ReorderCause::Duplicate,
+                    super::RxReorderError::DuplicateSequence(_) => ReorderCause::Duplicate,
                     _ => ReorderCause::Rejected,
                 };
                 report(events, || refused(cause));
@@ -1142,9 +1133,8 @@ impl<
             let lane = active.lane();
             let frames = &mut self.tables.frames;
             let session = &mut active.session;
-            if let Ok(moved) = session.give_up_hole(now, self.gap_timeout, deliver(frames)) {
-                report(events, || reordered(lane, ReorderCause::LastPlace, &moved));
-            }
+            let moved = session.give_up_hole(now, self.gap_timeout, deliver(frames));
+            report(events, || reordered(lane, ReorderCause::LastPlace, &moved));
         }
     }
 
@@ -1163,7 +1153,7 @@ impl<
             .iter_mut()
             .filter_map(|bank| active_mut(bank))
             .find(|active| active.lane() == lane)
-            && let Ok(Some(moved)) =
+            && let Some(moved) =
                 active
                     .session
                     .block_ack_request(now, sequence, self.gap_timeout, deliver(frames))

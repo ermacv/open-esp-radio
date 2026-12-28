@@ -989,7 +989,7 @@ fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
             let _ = peer.release(&mut around.turn());
         });
         // Past the gap: what the window still holds goes, once.
-        around.pass(POLICY.gap.as_micros());
+        around.pass(POLICY.gap.get().as_micros());
         let _ = engine.due(&mut around.turn());
         assert_eq!(tags(&around), [0, 2]);
         let _ = engine.due(&mut around.turn());
@@ -1011,7 +1011,7 @@ fn a_frame_the_reorder_releases_while_the_link_is_held_is_refused() {
         linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
         });
-        around.pass(POLICY.gap.as_micros());
+        around.pass(POLICY.gap.get().as_micros());
         let _ = engine.due(&mut around.turn());
         assert_eq!(refusals(&mut *engine).link_held, 1);
         linked(&mut *engine, |peer| {
@@ -1069,7 +1069,7 @@ fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
         let _ = engine.received(&mut around.turn());
         assert!(tags(&around).is_empty(), "101 waits behind the hole");
         around.port.land(&qos_data(100, 100), meta());
-        around.pass(POLICY.gap.as_micros());
+        around.pass(POLICY.gap.get().as_micros());
         assert!(engine.deadline().unwrap() <= Instant::from_micros(around.micros));
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [100, 101]);
@@ -1077,7 +1077,7 @@ fn a_frame_in_the_ring_closes_a_hole_whose_time_is_over() {
         // Without it the round gives the hole up.
         around.port.land(&qos_data(103, 103), meta());
         let _ = engine.received(&mut around.turn());
-        around.pass(POLICY.gap.as_micros());
+        around.pass(POLICY.gap.get().as_micros());
         let _ = engine.due(&mut around.turn());
         assert_eq!(tags(&around), [100, 101, 103]);
     });
@@ -2255,7 +2255,7 @@ fn a_late_frame_of_a_hole_given_up_moves_no_window() {
             .port
             .land(&ciphered(&qos_data(101, 2), 2), verified());
         let _ = engine.received(&mut around.turn());
-        around.pass(POLICY.gap.as_micros());
+        around.pass(POLICY.gap.get().as_micros());
         let _ = engine.due(&mut around.turn());
         assert_eq!(tags(&around), [2], "100 was given up");
         around
@@ -2340,7 +2340,7 @@ fn an_open_networks_window_begins_by_how_its_frame_came() {
             around.port.land(&qos_data(100, 1), came);
             let _ = engine.received(&mut around.turn());
             assert_eq!(tags(&around).len(), usize::from(goes), "{came:?}");
-            around.pass(POLICY.gap.as_micros());
+            around.pass(POLICY.gap.get().as_micros());
             let _ = engine.due(&mut around.turn());
             assert_eq!(tags(&around), [1]);
         });
@@ -3958,7 +3958,7 @@ fn the_deadline_is_of_what_stands_and_not_of_the_last_section() {
         around.port.land(&qos_data(1, 1), meta());
         let _ = engine.received(&mut around.turn());
         let gap = Instant::from_micros(around.micros)
-            .checked_add(POLICY.gap)
+            .checked_add(POLICY.gap.get())
             .unwrap();
         assert_eq!(engine.deadline(), Some(gap));
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);

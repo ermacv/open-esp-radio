@@ -58,15 +58,8 @@ frame the scan heard (`ScanHeard`), values of
 its caller's to count and is no event. How many frames or BSSs a scan heard, and
 that a new BSS found the table full (`ScanOutcome::Dropped`), are events only.
 
-Operation deadlines use checked monotonic arithmetic. Authentication,
-Association and handshake overflow end Connect with `DeadlineOverflow`.
-A background dwell overflow ends only its original scan request with
-`BackgroundScanEnd::DeadlineOverflow`; a delayed widened-receive terminal
-first restores member receive rules, then returns the scan terminal. The
-working channel, gate and primary lease remain available to the connection.
-If cleanup fails or a deadline required by the connection itself cannot be
-represented (including SA Query), the link ends with the concrete failure
-reason. An overflowing deadline is never replaced by `now` or a wrapped time.
+A deadline past the end of the monotonic clock is that end (`saturating_add`): 64 bits of
+microseconds outlast any image, so no operation is refused, and no link ends, for a clock.
 
 `machine::Station` accepts Open or personal credentials: an SAE credential (the
 password and its token for the network's name) and a PSK PMK, both derived

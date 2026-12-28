@@ -65,16 +65,12 @@ impl RsnStaResponseDeadline {
         self.wait
     }
 
-    /// Start waiting at `now` for no longer than `within`; `None` when the
-    /// deadline lies past the representable time.
-    pub const fn start(wait: RsnStaResponseWait, within: Duration, now: Instant) -> Option<Self> {
-        match now.checked_add(within) {
-            Some(deadline) => Some(Self {
-                wait,
-                started: now,
-                deadline,
-            }),
-            None => None,
+    /// Start waiting at `now` for no longer than `within`.
+    pub const fn start(wait: RsnStaResponseWait, within: Duration, now: Instant) -> Self {
+        Self {
+            wait,
+            started: now,
+            deadline: now.saturating_add(within),
         }
     }
 

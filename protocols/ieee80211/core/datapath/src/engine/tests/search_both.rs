@@ -729,7 +729,8 @@ mod ring {
                     }
                     // What waits for the network is older than any bound of it then, but for
                     // the network's own room: it is refused, late.
-                    self.around.micros = self.around.micros.max(first + POLICY.gap.as_micros());
+                    self.around.micros =
+                        self.around.micros.max(first + POLICY.gap.get().as_micros());
                     let _ = self.engine.due(&mut self.around.turn());
                 }
                 Move::Stop(side) => self.stop(side),
@@ -761,7 +762,7 @@ mod ring {
             // Its peers leave one behind another. What waits for a hole whose time is over as that begins goes
             // to the network as ever, of a peer that has not left yet.
             for tag in &self.got[before..] {
-                let over = |since: &u64| since + POLICY.gap.as_micros() <= self.around.micros;
+                let over = |since: &u64| since + POLICY.gap.get().as_micros() <= self.around.micros;
                 if Side::of(*tag) == side && !self.holes.get(&(tag / 10)).is_some_and(over) {
                     self.problems.push("R1 a stop delivered what waited");
                 }

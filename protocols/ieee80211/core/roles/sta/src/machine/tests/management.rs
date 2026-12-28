@@ -19,14 +19,14 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
         management.start_query(&mut random),
         Err(StaDisconnectReason::NoRandom)
     );
-    assert!(management.turn(at(50), &SA_QUERY).unwrap().is_none());
+    assert!(management.turn(at(50), &SA_QUERY).is_none());
     random.gives = Gives::Octets;
     for _ in 0..2 {
         management.start_query(&mut random).unwrap();
         assert_eq!(random.draws, 2);
     }
     let Some(oer_protocols_ieee80211_wire::management_protection::SaQuery::Request { transaction }) =
-        management.turn(at(50), &SA_QUERY).unwrap()
+        management.turn(at(50), &SA_QUERY)
     else {
         panic!("a new procedure owes its first request");
     };
@@ -164,41 +164,6 @@ fn assert_released(world: &mut World<'_>) {
     assert!(world.link.is_none());
     assert!(world.no_keys());
     assert!(world.submitted.is_empty());
-}
-
-#[test]
-fn sa_query_deadline_overflow_disconnects_once_and_returns_every_key_and_credit() {
-    installed(|mint| {
-        let (mut world, _, _) = connected(mint);
-        world.completed.clear();
-        world.frames.clear();
-        let late = Instant::from_micros(u64::MAX - 1);
-        world.receive(late, &plain_disconnect(0xc0, 6));
-        assert_released(&mut world);
-        assert_eq!(
-            world
-                .take()
-                .iter()
-                .filter(|event| matches!(
-                    event,
-                    Seen::Notify(StaNotice::Disconnected(
-                        StaDisconnectReason::DeadlineOverflow
-                    ))
-                ))
-                .count(),
-            1
-        );
-        assert!(
-            world.completed.is_empty(),
-            "a lifecycle exit is not a second Connect terminal"
-        );
-        assert!(
-            !world.frames.iter().any(|frame| frame[0] == 0xd0),
-            "no unschedulable SA Query is sent"
-        );
-        assert!(world.deadline().is_none());
-        assert!(poll!(world, late).is_none());
-    });
 }
 
 #[test]
@@ -616,14 +581,14 @@ fn an_sa_query_without_an_answer_says_so() {
             gives: Gives::Octets,
         };
         management.start_query(&mut random).unwrap();
-        management.turn(at(0), &SA_QUERY).unwrap().unwrap();
+        management.turn(at(0), &SA_QUERY).unwrap();
         management
     };
     for goes in [false, true] {
         let mut management = started();
         for now in (0..1_024).step_by(100) {
             assert!(management.advance(at(now), &SA_QUERY).is_ok());
-            if goes && let Some(request) = management.turn(at(0), &SA_QUERY).unwrap() {
+            if goes && let Some(request) = management.turn(at(0), &SA_QUERY) {
                 management.submitted(request);
             }
         }
@@ -631,7 +596,7 @@ fn an_sa_query_without_an_answer_says_so() {
         assert!(management.advance(at(1_024), &SA_QUERY).is_err());
     }
     let mut management = started();
-    let Some(SaQuery::Request { transaction }) = management.turn(at(0), &SA_QUERY).unwrap() else {
+    let Some(SaQuery::Request { transaction }) = management.turn(at(0), &SA_QUERY) else {
         panic!("its first Request is owed");
     };
     management.received_query(SaQuery::Response { transaction });
@@ -650,11 +615,11 @@ fn an_sa_query_asks_for_a_turn_only_where_it_can_use_one() {
         gives: Gives::Octets,
     };
     management.start_query(&mut random).unwrap();
-    management.turn(at(0), &SA_QUERY).unwrap().unwrap();
+    management.turn(at(0), &SA_QUERY).unwrap();
     let over = Some(at(1_024));
     // Its first Request waits.
     assert_eq!(management.deadline(SendRoom::Free), over);
-    let request = management.turn(at(0), &SA_QUERY).unwrap().unwrap();
+    let request = management.turn(at(0), &SA_QUERY).unwrap();
     management.submitted(request);
     assert_eq!(management.deadline(SendRoom::Blocked), over);
     let next = management.deadline(SendRoom::Free).unwrap();

@@ -559,7 +559,7 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
         (RsnStaResponseWait::Message1, Duration::from_secs(3)),
         (RsnStaResponseWait::Message3, Duration::from_secs(6)),
     ] {
-        let deadline = RsnStaResponseDeadline::start(wait, timeout, started).unwrap();
+        let deadline = RsnStaResponseDeadline::start(wait, timeout, started);
         let expiry = started.checked_add(timeout).unwrap();
         assert_eq!(deadline.deadline(), expiry);
         assert_eq!(
@@ -574,16 +574,6 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
             }
         );
     }
-}
-
-#[test]
-fn a_response_deadline_past_the_time_range_is_refused() {
-    let late = oer_portable_time_values::Instant::from_micros(u64::MAX);
-    let within = oer_portable_time_values::Duration::from_micros(1);
-    assert_eq!(
-        RsnStaResponseDeadline::start(RsnStaResponseWait::Message1, within, late),
-        None
-    );
 }
 
 /// A handshake past Message 1 and the encrypted Message 3 it now awaits.

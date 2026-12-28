@@ -373,36 +373,6 @@ fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
     over(&mut station);
 }
 
-#[test]
-fn deadline_overflow_refuses_before_issuing_a_frame() {
-    let mut station = Station::new(SaePwe::HashToElement);
-    let _going = station.compute();
-    assert_eq!(
-        station
-            .exchange
-            .transmission(Instant::from_micros(u64::MAX), &POLICY),
-        Some(Err(StaSaeFailure::DeadlineOverflow))
-    );
-    over(&mut station);
-}
-
-#[test]
-fn confirmation_deadline_overflow_keeps_no_live_exchange() {
-    let (mut station, sent) = start(
-        SaePwe::HashToElement,
-        Instant::from_micros(u64::MAX - 4_000_000),
-    );
-    let theirs = answer(&mut access_point(PASSWORD), &sent);
-    let late = Instant::from_micros(u64::MAX - 1_000_000);
-    let _going = station.hear(&theirs, late);
-    assert!(matches!(station.compute(), StaSaeEvent::Going));
-    assert_eq!(
-        station.exchange.transmission(late, &POLICY),
-        Some(Err(StaSaeFailure::DeadlineOverflow))
-    );
-    over(&mut station);
-}
-
 /// Where the access point's Confirm comes: before each of the keys' four
 /// operations, while each is out, and when ours is to go.
 const POINTS: usize = 9;

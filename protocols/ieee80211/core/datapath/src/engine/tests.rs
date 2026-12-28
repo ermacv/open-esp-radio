@@ -16,7 +16,7 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, NonZeroDomainDuration};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -110,7 +110,7 @@ pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     first: Duration::from_millis(60),
-    gap: Duration::from_millis(100),
+    gap: NonZeroDomainDuration::constant::<100_000>(),
     reassembly: REASSEMBLY,
 };
 

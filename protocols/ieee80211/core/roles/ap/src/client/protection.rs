@@ -264,13 +264,11 @@ impl Protection {
             Query::Unheard(_) => Duration::ZERO,
             Query::Idle => {
                 let mut first = [0; 4];
-                // Without a random number, or at the end of time, no query
-                // begins: the request that comes back asks for one again.
-                if let Ok(()) = random.fill(&mut first)
-                    && let Ok(query) = RunningSaQuery::begin(now, first, &policy.sa_query)
-                {
+                // Without a random number no query begins: the request that
+                // comes back asks for one again.
+                if let Ok(()) = random.fill(&mut first) {
                     self.query = Query::Running {
-                        query,
+                        query: RunningSaQuery::begin(now, first, &policy.sa_query),
                         since: now,
                         asking: Asking::First,
                         reached: Reached::No,

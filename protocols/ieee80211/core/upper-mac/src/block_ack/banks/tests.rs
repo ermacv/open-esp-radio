@@ -25,7 +25,7 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec::Vec;
 
-const GAP: Duration = Duration::from_micros(10_000);
+const GAP: NonZeroDomainDuration<Monotonic> = NonZeroDomainDuration::constant::<10_000>();
 /// More than any test asks: the share is the subject of its own test.
 const ALL: BankShare = BankShare::new(u8::MAX);
 
@@ -669,7 +669,7 @@ fn a_peers_holes_given_up_leave_its_agreements_running() {
     // Without a hole there is nothing to give up, and no gap runs.
     bench.store.give_up_holes(peer(0), &mut bench.events);
     assert_eq!(bench.ready(), []);
-    bench.at += GAP.as_micros();
+    bench.at += GAP.get().as_micros();
     assert_eq!(bench.tick(), [], "a gap owes nothing");
     assert_eq!(bench.ready(), [(1, 101)], "the other peer's gap alone");
 }
@@ -680,7 +680,7 @@ fn a_peers_holes_given_up_leave_its_agreements_running() {
 fn a_hole_after_those_given_up_waits_its_own_time() {
     let mut bench = Bench::<1, 8, 8>::new();
     bench.agreed(0, 0);
-    let half = GAP.as_micros() / 2;
+    let half = GAP.get().as_micros() / 2;
     assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
     bench.at += half;
     bench.store.give_up_holes(peer(0), &mut bench.events);
@@ -701,7 +701,7 @@ fn events_follow_the_reorders_decisions() {
     assert_eq!(bench.receive(1, 0, 101, Free), Went::Retained);
     assert_eq!(bench.receive(1, 0, 101, Free), Went::Back);
     assert_eq!(bench.receive(1, 0, 99, Free), Went::Back);
-    bench.at += GAP.as_micros();
+    bench.at += GAP.get().as_micros();
     assert_eq!(bench.tick(), [], "a gap owes nothing");
     assert_eq!(bench.ready(), [(1, 101)]);
     bench.end(1);
@@ -771,7 +771,7 @@ fn a_frame_that_may_not_stay_waits_behind_no_hole() {
     for number in [102, 106] {
         assert_eq!(bench.receive(0, 0, number, Free), Went::Retained);
     }
-    bench.at += GAP.as_micros() - 1;
+    bench.at += GAP.get().as_micros() - 1;
     assert_eq!(joined(&mut bench, 104), Went::PastHoles);
     assert_eq!(bench.ready(), [(0, 102), (0, 104)]);
     assert_eq!(bench.store.retained().get(), 1, "106, behind 105");
@@ -1061,7 +1061,7 @@ fn what_several_agreements_release_at_once_is_whole_and_in_order() {
             whole.push((of, number));
         }
     }
-    bench.at += GAP.as_micros();
+    bench.at += GAP.get().as_micros();
     assert_eq!(bench.tick(), [], "a gap owes nothing");
     assert_eq!(bench.ready(), whole);
 }
@@ -1201,7 +1201,7 @@ fn every_order_of_two_clients_frames_follows_the_rule() {
                         if let Some(lane) = lane
                             && lane
                                 .since
-                                .is_some_and(|since| since + GAP.as_micros() <= bench.at)
+                                .is_some_and(|since| since + GAP.get().as_micros() <= bench.at)
                         {
                             let way = lane.give_up(bench.at);
                             goes.extend(way.into_iter().map(|number| (of, number)));
