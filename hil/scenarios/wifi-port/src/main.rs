@@ -311,6 +311,10 @@ fn meet_as(cx: &mut Cx<'_>, ap: Protection, stations: Protection) -> Result<Addr
 
 /// Every board afresh.
 fn boot(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    // A measure: a profile lives as long as its boot, and each run here has one case.
+    if std::env::var_os("OER_KEEP_BOOT").is_some() {
+        return Ok(());
+    }
     for role in boards() {
         cx.device(role)?.reset()?;
     }
