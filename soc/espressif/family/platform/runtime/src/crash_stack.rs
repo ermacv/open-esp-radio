@@ -36,7 +36,7 @@ pub struct Found {
 #[repr(C)]
 pub struct CrashStack {
     /// The number of the start that ended; zero while they are written.
-    start: u32,
+    made_in: u32,
     /// From `sp` up; zero behind the last.
     addresses: [u32; ADDRESSES],
     /// The words between `sp` and each.
@@ -51,7 +51,7 @@ impl CrashStack {
     #[cfg(any(test, target_arch = "riscv32"))]
     #[optimize(size)]
     fn keep(&mut self, start: Start, stack: impl Iterator<Item = u32>, code: &[[u32; 2]]) {
-        self.start = 0;
+        self.made_in = 0;
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.addresses = [0; ADDRESSES];
         let mut places = self.addresses.iter_mut().zip(&mut self.words);
@@ -70,18 +70,18 @@ impl CrashStack {
             *address = word;
             *place = words;
         }
-        self.start = start.get();
+        self.made_in = start.get();
         self.check = self.sum();
     }
 
     fn sum(&self) -> u32 {
         let Self {
-            start,
+            made_in,
             addresses,
             words,
             check: _,
         } = self;
-        let sum = fold(SUM, bytemuck::bytes_of(start));
+        let sum = fold(SUM, bytemuck::bytes_of(made_in));
         let sum = fold(sum, bytemuck::cast_slice(addresses));
         fold(sum, bytemuck::cast_slice(words))
     }
@@ -89,7 +89,7 @@ impl CrashStack {
     /// The addresses of the start `last`, from `sp` up; none where these are of another one, or
     /// were cut off.
     fn of(&self, last: Start) -> Option<impl Iterator<Item = Found> + '_> {
-        (self.start == last.get() && self.check == self.sum()).then(|| {
+        (self.made_in == last.get() && self.check == self.sum()).then(|| {
             self.addresses
                 .iter()
                 .zip(&self.words)
@@ -191,10 +191,10 @@ mod tests {
         let (mut address, mut place, mut number, mut check) = (held, held, held, held);
         address.addresses[1] ^= 2;
         place.words[0] ^= 1;
-        number.start ^= 1;
+        number.made_in ^= 1;
         check.check ^= 1;
         for torn in [address, place, number, check] {
-            assert_eq!(of(&torn, torn.start), None, "{torn:?}");
+            assert_eq!(of(&torn, torn.made_in), None, "{torn:?}");
         }
         held.keep(start(8), [0x5001_0004].into_iter(), &CODE);
         assert_eq!((of(&held, 7), of(&held, 8)), (None, Some(1)));
