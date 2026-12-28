@@ -361,6 +361,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
             &[
                 pairs::mac_quiet::PAIR.vendor,
                 pairs::mac_interrupt::PAIR.vendor,
+                pairs::chain_started::PAIR.vendor,
                 pairs::chain_taken_back::WAITS.vendor,
                 pairs::tx_ended::SINGLE.vendor,
                 pairs::tx_errors::TX_ERROR.vendor,

@@ -1,5 +1,7 @@
 use super::*;
 use crate::channel::{Channel, ChannelWidth};
+use crate::rates::AdvertisedRate::{Basic, Other};
+use crate::rates::SupportedRate;
 use crate::sequence::seq;
 use oer_protocols_ieee802_wire::Eui48;
 
@@ -20,7 +22,12 @@ fn encodes_wildcard_probe_request() {
         bssid: Eui48::BROADCAST,
         sequence_number: seq(0x123),
         ssid: b"",
-        supported_rates: &[0x82, 0x84, 0x8b, 0x96],
+        supported_rates: &[
+            Basic(SupportedRate::Dsss1M),
+            Basic(SupportedRate::Dsss2M),
+            Basic(SupportedRate::Cck5M5),
+            Basic(SupportedRate::Cck11M),
+        ],
         operates: on_channel_6(),
         ht_capability: None,
     }
@@ -44,7 +51,18 @@ fn encodes_wildcard_probe_request() {
 #[test]
 fn encodes_directed_request_and_extended_rates() {
     let rates = [
-        0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6c,
+        Basic(SupportedRate::Dsss1M),
+        Basic(SupportedRate::Dsss2M),
+        Basic(SupportedRate::Cck5M5),
+        Basic(SupportedRate::Cck11M),
+        Other(SupportedRate::Ofdm6M),
+        Other(SupportedRate::Ofdm9M),
+        Other(SupportedRate::Ofdm12M),
+        Other(SupportedRate::Ofdm18M),
+        Other(SupportedRate::Ofdm24M),
+        Other(SupportedRate::Ofdm36M),
+        Other(SupportedRate::Ofdm48M),
+        Other(SupportedRate::Ofdm54M),
     ];
     let mut output = [0; 64];
     let length = ProbeRequest {
@@ -83,7 +101,7 @@ fn an_ht_stations_probe_says_so() {
         bssid: Eui48::BROADCAST,
         sequence_number: seq(0),
         ssid: b"",
-        supported_rates: &[0x82],
+        supported_rates: &[Basic(SupportedRate::Dsss1M)],
         operates: on_channel_6(),
         ht_capability: Some(&element),
     }
@@ -103,7 +121,12 @@ fn rejects_invalid_inputs_before_touching_output() {
         bssid: Eui48::BROADCAST,
         sequence_number: seq(0),
         ssid: b"",
-        supported_rates: &[0x82, 0x84, 0x8b, 0x96],
+        supported_rates: &[
+            Basic(SupportedRate::Dsss1M),
+            Basic(SupportedRate::Dsss2M),
+            Basic(SupportedRate::Cck5M5),
+            Basic(SupportedRate::Cck11M),
+        ],
         operates: on_channel_6(),
         ht_capability: None,
     }
@@ -119,7 +142,7 @@ fn rejects_invalid_inputs_before_touching_output() {
             bssid: Eui48::BROADCAST,
             sequence_number: seq(0),
             ssid: &[0; MAX_SSID_LEN + 1],
-            supported_rates: &[0x82],
+            supported_rates: &[Basic(SupportedRate::Dsss1M)],
             operates: on_channel_6(),
             ht_capability: None,
         }

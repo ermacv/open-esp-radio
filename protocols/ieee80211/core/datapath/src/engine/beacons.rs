@@ -174,7 +174,7 @@ impl<K> Bss<K> {
         BssProtection {
             erp: self.protection.erp,
             ht: self.protection.ht.mode,
-            basic_rates: BasicRates::from_rate_elements(rates.supported(), rates.extended()),
+            basic_rates: BasicRates::of_set(rates.basic()),
             short_preamble: says.advertisement.capabilities(security).short_preamble(),
             ..BssProtection::UNPROTECTED
         }

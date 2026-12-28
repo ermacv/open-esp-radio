@@ -6,20 +6,20 @@
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRate, MonitorInjectionRequest,
-    RxEvidence,
+    MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRequest, RxEvidence,
 };
 pub use oer_protocols_ieee80211_wire::monitor_injection::MonitorInjectionFrameError;
 use oer_protocols_ieee80211_wire::{
     frame::{AddressFields, FrameControlFields, FrameType},
     monitor_injection::MonitorInjectionMpdu,
+    phy::LegacyRate,
 };
 
 /// The injection request of retained no-FCS MPDU bytes, validated again as
 /// an injected MPDU before the port sees them.
 pub fn stored_injection_request(
     binding: MonitorInjectionChannelBinding,
-    rate: MonitorInjectionRate,
+    rate: LegacyRate,
     mpdu: &[u8],
 ) -> Result<MonitorInjectionRequest<'_>, MonitorInjectionFrameError> {
     MonitorInjectionMpdu::from_no_fcs(mpdu)

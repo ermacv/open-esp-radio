@@ -11,6 +11,27 @@ use oer_portable_time_values::Duration;
 
 use crate::ampdu::{PsduOctets, SubframeDistance};
 
+/// A data rate. Rates of all PPDU formats compare by it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DataRate(u32);
+
+impl DataRate {
+    /// `kbps` kb/s.
+    pub const fn from_kbps(kbps: u32) -> Self {
+        Self(kbps)
+    }
+
+    /// In kb/s, rounded down.
+    pub const fn kbps(self) -> u32 {
+        self.0
+    }
+
+    /// As wide as a duration's arithmetic asks.
+    const fn kbps_wide(self) -> u64 {
+        self.0 as u64
+    }
+}
+
 /// Preamble of a DSSS or CCK PPDU (IEEE 802.11-2024 16.2.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DsssPreamble {
@@ -39,30 +60,9 @@ pub enum LegacyRate {
 }
 
 impl LegacyRate {
-    /// The rate of `units` of 500 kbit/s, as a Supported Rates element counts
-    /// (IEEE Std 802.11-2024, 9.4.2.3), with `preamble` where it has a
-    /// choice; `None` for no rate of these.
-    pub const fn of_500_kbps(units: u8, preamble: DsssPreamble) -> Option<Self> {
-        Some(match units {
-            2 => Self::Dsss1M,
-            4 => Self::Dsss2M(preamble),
-            11 => Self::Cck5M5(preamble),
-            22 => Self::Cck11M(preamble),
-            12 => Self::Ofdm6M,
-            18 => Self::Ofdm9M,
-            24 => Self::Ofdm12M,
-            36 => Self::Ofdm18M,
-            48 => Self::Ofdm24M,
-            72 => Self::Ofdm36M,
-            96 => Self::Ofdm48M,
-            108 => Self::Ofdm54M,
-            _ => return None,
-        })
-    }
-
-    /// The data rate in kb/s.
-    pub const fn kbps(self) -> u32 {
-        match self {
+    /// The data rate.
+    pub const fn data_rate(self) -> DataRate {
+        DataRate(match self {
             Self::Dsss1M => 1_000,
             Self::Dsss2M(_) => 2_000,
             Self::Cck5M5(_) => 5_500,
@@ -75,7 +75,7 @@ impl LegacyRate {
             Self::Ofdm36M => 36_000,
             Self::Ofdm48M => 48_000,
             Self::Ofdm54M => 54_000,
-        }
+        })
     }
 
     /// Whether the rate is OFDM rather than DSSS or CCK.
@@ -161,6 +161,17 @@ pub struct HtRate {
     short_gi: bool,
 }
 
+/// What Tables 19-27 and 19-28 say of one HT rate.
+#[derive(Clone, Copy)]
+struct HtParameters {
+    /// The data rate with the 800 ns guard interval.
+    long_gi: DataRate,
+    /// The data rate with the 400 ns one.
+    short_gi: DataRate,
+    /// N_DBPS, exact.
+    bits_per_symbol: u32,
+}
+
 impl HtRate {
     /// An HT rate; `None` for a bandwidth HT does not have (80 or 160 MHz).
     pub const fn new(
@@ -191,12 +202,16 @@ impl HtRate {
         self.short_gi
     }
 
-    /// The data rate in kb/s: the one-stream rate of IEEE Std 802.11-2024
+    /// The data rate: the one-stream rate of IEEE Std 802.11-2024
     /// Tables 19-27 and 19-28, rounded to 100 kb/s as the tables print it,
     /// times the spatial streams.
-    pub const fn nominal_kbps(self) -> u32 {
-        let (long, short, _) = self.parameters();
-        if self.short_gi { short } else { long }
+    pub const fn data_rate(self) -> DataRate {
+        let parameters = self.parameters();
+        if self.short_gi {
+            parameters.short_gi
+        } else {
+            parameters.long_gi
+        }
     }
 
     /// The least octets from one MPDU's start to the next's in an A-MPDU at
@@ -207,7 +222,7 @@ impl HtRate {
         self,
         spacing: crate::ht::MinimumMpduStartSpacing,
     ) -> SubframeDistance {
-        let (_, _, bits_per_symbol) = self.parameters();
+        let bits_per_symbol = self.parameters().bits_per_symbol;
         // Bits a symbol of 3.6 or 4 us over quarters of a microsecond, as
         // octets, in lowest terms: a 32-bit core divides by a constant.
         let bits = bits_per_symbol.saturating_mul(spacing.time().count());
@@ -218,16 +233,15 @@ impl HtRate {
         })
     }
 
-    /// Tables 19-27/19-28: long/short GI rates and exact N_DBPS.
-    const fn parameters(self) -> (u32, u32, u32) {
+    const fn parameters(self) -> HtParameters {
         macro_rules! rate {
             ($long:literal, $short:literal, $streams:literal) => {
                 const {
-                    (
-                        $long * $streams,
-                        $short * $streams,
-                        $long * $streams * 4 / 1_000,
-                    )
+                    HtParameters {
+                        long_gi: DataRate($long * $streams),
+                        short_gi: DataRate($short * $streams),
+                        bits_per_symbol: $long * $streams * 4 / 1_000,
+                    }
                 }
             };
         }
@@ -381,7 +395,7 @@ pub struct HeRate {
 // 27.5.1. Each leaf is evaluated at compilation, not on received parameters.
 /// The largest HE nominal rate in kb/s fits a `u32`: the largest data
 /// subcarriers (1 960), bits per subcarrier (10), code-rate numerator (5)
-/// and streams (8), times the largest factor of [`HeRate::nominal_kbps`]
+/// and streams (8), times the largest factor of [`HeRate::data_rate`]
 /// (`1 250`), bound every product it divides.
 const HE_KBPS_FITS: () = {
     if 1_960_u64 * 10 * 5 * 8 * 1_250 > u32::MAX as u64 {
@@ -469,11 +483,11 @@ impl HeRate {
         self.dcm
     }
 
-    /// The data rate in kb/s, rounded down: data bits per OFDM symbol over
+    /// The data rate, rounded down to 1 kb/s: data bits per OFDM symbol over
     /// the 12.8 µs symbol plus guard interval (IEEE Std 802.11-2024
     /// 27.5.1), for the full-bandwidth resource unit; DCM halves the data
     /// subcarriers.
-    pub const fn nominal_kbps(self) -> u32 {
+    pub const fn data_rate(self) -> DataRate {
         let (numerator, _) = self.data_bits_per_symbol();
         let (_, rate) = self.modulation();
         // N_DBPS over the symbol's duration (12.8 us and the guard
@@ -528,7 +542,7 @@ impl HeRate {
         };
         // No product above saturates, by `HE_KBPS_FITS`.
         let () = HE_KBPS_FITS;
-        kbps
+        DataRate(kbps)
     }
 
     /// The bits per subcarrier and the code rate of the HE-MCS (IEEE Std
@@ -707,12 +721,12 @@ impl PhyRate {
         }
     }
 
-    /// The nominal data rate in kb/s.
-    pub const fn nominal_kbps(self) -> u32 {
+    /// The nominal data rate.
+    pub const fn data_rate(self) -> DataRate {
         match self {
-            Self::Legacy(rate) => rate.kbps(),
-            Self::Ht(rate) => rate.nominal_kbps(),
-            Self::He(rate) => rate.nominal_kbps(),
+            Self::Legacy(rate) => rate.data_rate(),
+            Self::Ht(rate) => rate.data_rate(),
+            Self::He(rate) => rate.data_rate(),
         }
     }
 
@@ -761,13 +775,14 @@ impl PhyRate {
                         .as_micros()
                         .checked_add(checked!(ceil_div(
                             checked!(psdu_bits.checked_mul(1_000)),
-                            rate.kbps() as u64
+                            rate.data_rate().kbps_wide()
                         )))
                 )
             }
             Self::Legacy(rate) => {
                 // N_DBPS: the rate times the 4 us symbol (17.4.3).
-                let bits_per_symbol = checked!((rate.kbps() as u64).checked_mul(4)) / 1_000;
+                let bits_per_symbol =
+                    checked!((rate.data_rate().kbps_wide()).checked_mul(4)) / 1_000;
                 let symbols = checked!(ceil_div(
                     checked!(checked!(16_u64.checked_add(psdu_bits)).checked_add(6)),
                     bits_per_symbol
@@ -780,10 +795,10 @@ impl PhyRate {
             Self::Ht(rate) => {
                 // N_DBPS uses long GI; short GI changes symbol time, not bits
                 // (IEEE Std 802.11-2024 19.4.3, Tables 19-27/19-28).
-                let bits_per_symbol = rate.parameters().2 as u64;
+                let bits_per_symbol = rate.parameters().bits_per_symbol as u64;
                 let preamble = ht_preamble(rate.mcs.spatial_streams()).as_micros();
                 // One BCC encoder per 300 Mb/s (19.4.3).
-                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
+                let encoders = checked!(ceil_div(rate.data_rate().kbps_wide(), 300_000));
                 let symbols = checked!(ceil_div(
                     checked!(
                         checked!(16_u64.checked_add(psdu_bits))
@@ -804,7 +819,7 @@ impl PhyRate {
             Self::He(rate) => {
                 let (numerator, denominator) = rate.data_bits_wide();
                 // BCC tail bound: one encoder per 600 Mb/s (802.11-2024 27.4.3).
-                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
+                let encoders = checked!(ceil_div(rate.data_rate().kbps_wide(), 600_000));
                 let bits = checked!(
                     checked!(16_u64.checked_add(psdu_bits))
                         .checked_add(checked!(6_u64.checked_mul(encoders)))
@@ -848,11 +863,12 @@ impl PhyRate {
         let psdu_bits = match self {
             Self::Legacy(rate) if !rate.is_ofdm() => {
                 let data = checked!(limit.checked_sub(dsss_preamble(rate).as_micros()));
-                checked!(data.checked_mul(rate.kbps() as u64)) / 1_000
+                checked!(data.checked_mul(rate.data_rate().kbps_wide())) / 1_000
             }
             Self::Legacy(rate) => {
                 let data = checked!(limit.checked_sub(20 + SIGNAL_EXTENSION));
-                let bits_per_symbol = checked!((rate.kbps() as u64).checked_mul(4)) / 1_000;
+                let bits_per_symbol =
+                    checked!((rate.data_rate().kbps_wide()).checked_mul(4)) / 1_000;
                 checked!(checked!((data / 4).checked_mul(bits_per_symbol)).checked_sub(16 + 6))
             }
             Self::Ht(rate) => {
@@ -866,11 +882,12 @@ impl PhyRate {
                 } else {
                     data / 4
                 };
-                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
+                let encoders = checked!(ceil_div(rate.data_rate().kbps_wide(), 300_000));
                 checked!(
-                    checked!(symbols.checked_mul(rate.parameters().2 as u64)).checked_sub(
-                        checked!(16_u64.checked_add(checked!(6_u64.checked_mul(encoders))))
-                    )
+                    checked!(symbols.checked_mul(rate.parameters().bits_per_symbol as u64))
+                        .checked_sub(checked!(
+                            16_u64.checked_add(checked!(6_u64.checked_mul(encoders)))
+                        ))
                 )
             }
             Self::He(rate) => {
@@ -880,7 +897,7 @@ impl PhyRate {
                     checked!(checked!(whole.checked_mul(1_000)).checked_sub(rate.preamble().get()));
                 let symbol = checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval().get()));
                 let symbols = checked!(data.checked_div(symbol));
-                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
+                let encoders = checked!(ceil_div(rate.data_rate().kbps_wide(), 600_000));
                 checked!(
                     checked!(checked!(symbols.checked_mul(numerator)).checked_div(denominator))
                         .checked_sub(checked!(

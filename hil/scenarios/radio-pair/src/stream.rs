@@ -14,6 +14,7 @@ use oer_hil_services_radio_pair::{
     SingleAir, Spacing, Stream, StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits,
     Streamed, UnitAir, UnitFormat, Width, Window, Windowed,
 };
+use oer_protocols_ieee80211_wire::signal::HeSuSigA1;
 
 use crate::figures::mac;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
@@ -669,41 +670,24 @@ pub(crate) fn he_count(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-oer_portable_values_wire::bitfield! {
-    /// HE-SIG-A1 of an HE SU PPDU, its first 26 bits, as the MAC captures
-    /// it; what lies above them the capture leaves zero.
-    ///
-    /// SOURCE: `WIFI_MAC.HE_SU_SIGNAL_A1`, whose fields the transmitting MAC
-    /// is given; `BLOB_LIBPP_DBG_DUMP_RX_PPDU`, which reads the captured
-    /// word's bits 25:23 as the transmitted one's.
-    struct HeSuSigA1[4] (little) {
-        he_su, with_he_su: bool = 0..1;
-        beam_change, with_beam_change: bool = 1..2;
-        uplink, with_uplink: bool = 2..3;
-        mcs, with_mcs: u8 = 3..7;
-        dcm, with_dcm: bool = 7..8;
-        color, with_color: u8 = 8..14;
-        reserved, with_reserved: bool = 14..15;
-        spatial_reuse, with_spatial_reuse: u8 = 15..19;
-        bandwidth, with_bandwidth: u8 = 19..21;
-        gi_ltf, with_gi_ltf: u8 = 21..23;
-        nsts, with_nsts: u8 = 23..26;
-    }
-}
-
-/// The HE-SIG-A1 a stream's HE PPDUs carry: an uplink HE SU PPDU of one
-/// stream at 20 MHz without DCM or spatial reuse, at `rate`, in a BSS of
+/// The HE-SIG-A1 a stream's HE PPDUs carry, its 26 bits as the MAC captures
+/// them, with zeros above: an uplink HE SU PPDU of one stream at 20 MHz
+/// without DCM or spatial reuse, at `rate`, in a BSS of
 /// `color`. `None` for a value its field does not hold.
+///
+/// SOURCE: `WIFI_MAC.HE_SU_SIGNAL_A1`, whose fields the transmitting MAC
+/// is given; `BLOB_LIBPP_DBG_DUMP_RX_PPDU`, which reads the captured
+/// word's bits 25:23 as the transmitted one's.
 fn sig_a1(rate: HeAir, color: u8) -> Option<u32> {
     let signal = HeSuSigA1::from_bytes([0; 4])
-        .with_he_su(true)
+        .with_format(true)
         .with_beam_change(true)
         .with_uplink(true)
         .with_reserved(true)
         .with_mcs(rate.mcs)
-        .and_then(|signal| signal.with_color(color))
+        .and_then(|signal| signal.with_bss_color(color))
         .and_then(|signal| {
-            signal.with_gi_ltf(match rate.guard {
+            signal.with_guard_interval_and_ltf(match rate.guard {
                 HeGuard::Ltf2xNs800 => 1,
                 HeGuard::Ltf2xNs1600 => 2,
                 HeGuard::Ltf4xNs3200 => 3,

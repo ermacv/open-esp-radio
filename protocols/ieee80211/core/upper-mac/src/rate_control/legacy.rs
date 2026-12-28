@@ -44,7 +44,7 @@ impl NegotiatedLegacyRates {
             .zip(<SupportedRate as Member>::ALL.iter().map(|row| row.rate()))
         {
             let chosen = constrain_in(set, first, rate);
-            *slot = (chosen.kbps() != rate.kbps()).then_some(chosen);
+            *slot = (chosen.data_rate() != rate.data_rate()).then_some(chosen);
         }
         Some(Self {
             set,
@@ -61,7 +61,7 @@ impl NegotiatedLegacyRates {
     /// Support is independent of the separately negotiated DSSS preamble.
     pub fn contains(self, rate: LegacyRate) -> bool {
         self.rates()
-            .any(|candidate| candidate.kbps() == rate.kbps())
+            .any(|candidate| candidate.data_rate() == rate.data_rate())
     }
 
     /// The slowest admitted rate: where every rate walk ends, as its last
@@ -81,10 +81,10 @@ impl NegotiatedLegacyRates {
     /// admitted rate if all exceed it. An already admitted rate keeps its
     /// selected preamble; another DSSS/CCK rate uses the long preamble.
     pub fn constrain(self, proposed: LegacyRate) -> LegacyRate {
-        let kbps = proposed.kbps();
+        let speed = proposed.data_rate();
         <SupportedRate as Member>::ALL
             .iter()
-            .position(|row| row.rate().kbps() == kbps)
+            .position(|row| row.rate().data_rate() == speed)
             .and_then(|index| self.constrained.get(index).copied())
             .map_or_else(
                 || constrain_in(self.set, self.first, proposed),
@@ -97,18 +97,18 @@ impl NegotiatedLegacyRates {
 /// all exceed it; `proposed` itself when admitted. One pass, each the first
 /// of equals.
 fn constrain_in(set: Set<SupportedRate>, first: LegacyRate, proposed: LegacyRate) -> LegacyRate {
-    let wanted = proposed.kbps();
+    let wanted = proposed.data_rate();
     let mut slowest = first;
     let mut fastest_below: Option<LegacyRate> = None;
     for rate in set.members().map(SupportedRate::rate) {
-        let kbps = rate.kbps();
-        if kbps == wanted {
+        let speed = rate.data_rate();
+        if speed == wanted {
             return proposed;
         }
-        if kbps < slowest.kbps() {
+        if speed < slowest.data_rate() {
             slowest = rate;
         }
-        if kbps < wanted && fastest_below.is_none_or(|best| kbps > best.kbps()) {
+        if speed < wanted && fastest_below.is_none_or(|best| speed > best.data_rate()) {
             fastest_below = Some(rate);
         }
     }
@@ -179,13 +179,16 @@ mod tests {
         if rates.contains(proposed) {
             return proposed;
         }
-        let slowest = rates
-            .rates()
-            .fold(rates.first, |a, b| if b.kbps() < a.kbps() { b } else { a });
+        let slowest = rates.rates().fold(rates.first, |a, b| {
+            if b.data_rate() < a.data_rate() { b } else { a }
+        });
         rates
             .rates()
-            .filter(|rate| rate.kbps() <= proposed.kbps())
-            .fold(slowest, |a, b| if b.kbps() > a.kbps() { b } else { a })
+            .filter(|rate| rate.data_rate() <= proposed.data_rate())
+            .fold(
+                slowest,
+                |a, b| if b.data_rate() > a.data_rate() { b } else { a },
+            )
     }
 
     #[test]

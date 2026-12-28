@@ -62,10 +62,7 @@ mod wpa3;
 
 /// An advertisement of one-stream HT with the ordinary legacy rates.
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
-    LegacyRates::new(
-        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
-        [0x6c, 0x12, 0x24, 0x48],
-    ),
+    LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(
         oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
         0x03,

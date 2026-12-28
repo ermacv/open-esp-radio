@@ -908,7 +908,7 @@ impl Controller {
                 if let Some(micros) = timestamp_of(frame.bytes) {
                     let kbps = match frame.meta.common().rate {
                         RxEvidence::HardwareObserved(rate)
-                        | RxEvidence::ProtocolValidated(rate) => Some(rate.nominal_kbps()),
+                        | RxEvidence::ProtocolValidated(rate) => Some(rate.data_rate().kbps()),
                         RxEvidence::Unavailable => None,
                     };
                     let over = frame.meta.link_metric().snr().db();

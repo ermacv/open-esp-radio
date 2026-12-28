@@ -418,7 +418,7 @@ impl ApBss<'_> {
                 ElementId::SUPPORTED_RATES.value(),
                 LegacyRates::SUPPORTED_LEN,
             ],
-            self.advertisement.legacy_rates.supported(),
+            &self.advertisement.legacy_rates.supported(),
             if ghz2_4 { &dsss } else { &[] },
             // The TIM goes here ([`Self::before_tim`]).
             self.country.as_bytes(),
@@ -428,7 +428,7 @@ impl ApBss<'_> {
                 ElementId::EXTENDED_SUPPORTED_RATES.value(),
                 LegacyRates::EXTENDED_LEN,
             ],
-            self.advertisement.legacy_rates.extended(),
+            &self.advertisement.legacy_rates.extended(),
             self.security.rsne(),
             extended,
             SupportedOperatingClasses::of(channel, self.country.classes()).as_bytes(),

@@ -39,6 +39,7 @@ use crate::ours::Counting;
 
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
+pub mod chain_started;
 pub mod chain_taken_back;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
@@ -1015,6 +1016,8 @@ pub enum Paired {
     /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
     /// of time, against ours.
     HeRtsThreshold,
+    /// `lmacTxFrame`, the start of a queue's chain, against ours.
+    ChainStarted,
     /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
     /// against our quiet.
     MacQuiet,
@@ -1082,7 +1085,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1099,6 +1102,7 @@ impl Paired {
         Self::HePacketPadding,
         Self::HeRtsThreshold,
         Self::MacQuiet,
+        Self::ChainStarted,
         Self::ChainTakenBack,
         Self::ChainOnAir,
         Self::SingleEnded,
@@ -1148,6 +1152,7 @@ impl Paired {
             Self::HePacketPadding => he_packet_padding::PAIR.name,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
+            Self::ChainStarted => chain_started::PAIR.name,
             Self::ChainTakenBack => chain_taken_back::WAITS.name,
             Self::ChainOnAir => chain_taken_back::ON_AIR.name,
             Self::SingleEnded => tx_ended::SINGLE.name,
@@ -1198,6 +1203,7 @@ impl Paired {
             Self::HePacketPadding => he_packet_padding::PAIR.vendor,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
+            Self::ChainStarted => chain_started::PAIR.vendor,
             Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
             Self::ChainOnAir => chain_taken_back::ON_AIR.vendor,
             Self::SingleEnded => tx_ended::SINGLE.vendor,
@@ -1250,6 +1256,7 @@ impl Paired {
             Self::HePacketPadding => he_packet_padding::PAIR.standing(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
+            Self::ChainStarted => chain_started::PAIR.standing(),
             Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.standing(),
             Self::SingleEnded => tx_ended::SINGLE.standing(),
@@ -1300,6 +1307,7 @@ impl Paired {
             Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
+            Self::ChainStarted => chain_started::PAIR.differences.len(),
             Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
             Self::ChainOnAir => chain_taken_back::ON_AIR.differences.len(),
             Self::SingleEnded => tx_ended::SINGLE.differences.len(),
@@ -1350,6 +1358,7 @@ impl Paired {
             Self::HePacketPadding => he_packet_padding::PAIR.start,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
+            Self::ChainStarted => chain_started::PAIR.start,
             Self::ChainTakenBack => chain_taken_back::WAITS.start,
             Self::ChainOnAir => chain_taken_back::ON_AIR.start,
             Self::SingleEnded => tx_ended::SINGLE.start,
@@ -1450,6 +1459,9 @@ impl Paired {
                 })
             }
             Self::MacQuiet => report(&mac_quiet::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::ChainStarted => report(&chain_started::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::ChainTakenBack => {

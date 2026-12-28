@@ -29,6 +29,7 @@ use oer_protocols_ieee80211_wire::{
     frame::FrameProtection,
     management::ProbeRequest,
     phy::LegacyRate,
+    rates::{AdvertisedRate, SupportedRate},
 };
 
 use super::{Engine, InterfaceNow, PlaceOf, WINDOW, link_rates, new_link};
@@ -92,7 +93,11 @@ fn link<'r, 'e, 'p, 'id>(
 }
 
 /// The rates that a Probe Request names, in units of 500 kb/s: the basic ones of 802.11g.
-const RATES: [u8; 3] = [0x0c, 0x18, 0x30];
+const RATES: [AdvertisedRate; 3] = [
+    AdvertisedRate::Other(SupportedRate::Ofdm6M),
+    AdvertisedRate::Other(SupportedRate::Ofdm12M),
+    AdvertisedRate::Other(SupportedRate::Ofdm24M),
+];
 /// How long a Probe Request may wait for the air.
 const PATIENCE: Duration = Duration::from_millis(100);
 

@@ -8,14 +8,12 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use super::{CCMP_HEADER_LEN, CcmpHeader, CcmpHeaderError};
+use super::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpHeaderError};
 use crate::frame::{DecodedHeader, QosControl};
 use crate::qos::Tid;
 use crate::security::Spp;
 use crate::sequence::SequenceControl;
 
-/// Length of the CCMP-128 MIC.
-pub const CCMP_MIC_LEN: usize = 8;
 /// Length of the CCM nonce.
 pub const CCMP_NONCE_LEN: usize = 13;
 

@@ -21,7 +21,7 @@
 //! # use oer_protocols_ieee80211_wire::extensions::wmm::*;
 //! # use oer_protocols_ieee80211_wire::ht::*;
 //! # const ADVERTISEMENT: Advertisement = Advertisement::new(
-//! #     LegacyRates::new([0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60], [0x6c, 0x12, 0x24, 0x48]),
+//! #     LegacyRates::DSSS_BASIC,
 //! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
 //! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
 //! #         admission_control_mandatory: false,
@@ -126,7 +126,7 @@
 //! # use oer_protocols_ieee80211_wire::extensions::wmm::*;
 //! # use oer_protocols_ieee80211_wire::ht::*;
 //! # const ADVERTISEMENT: Advertisement = Advertisement::new(
-//! #     LegacyRates::new([0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60], [0x6c, 0x12, 0x24, 0x48]),
+//! #     LegacyRates::DSSS_BASIC,
 //! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
 //! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
 //! #         admission_control_mandatory: false,

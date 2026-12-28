@@ -125,7 +125,7 @@ use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_ieee80211_wire::rates::SupportedRate;
+use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
 use {
     crate::{
         scan::{BssObservation, ScanRoom, ScanTable},
@@ -6189,11 +6189,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         until: Instant,
         purpose: TxPurpose,
     ) -> Result<Command<T, C::Caps>, NotGiven> {
-        let mut rates = heapless::Vec::<u8, { <SupportedRate as Member>::ALL.len() }>::new();
+        let mut rates =
+            heapless::Vec::<AdvertisedRate, { <SupportedRate as Member>::ALL.len() }>::new();
         rates.extend(self.config.supported_rates.members().map(|rate| {
-            let basic = self.config.basic_rates.contains(rate);
-            let [octet] = rate.field().with_basic(basic).to_bytes();
-            octet
+            if self.config.basic_rates.contains(rate) {
+                AdvertisedRate::Basic(rate)
+            } else {
+                AdvertisedRate::Other(rate)
+            }
         }));
         let address = self.config.address.get();
         let ssid = &self.profile.ssid;

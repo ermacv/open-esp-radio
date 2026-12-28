@@ -8,6 +8,8 @@ use crate::channel::{Channel, ChannelWidth, Ghz2_4Channel};
 use crate::channel_switch::{ChannelSwitchMode, OperatingClass, parse_channel_switch};
 use crate::ht::HtDuplicateMcs32;
 use crate::protection::{ErpProtection, HtOperationProtection, HtProtectionMode};
+use crate::rates::AdvertisedRate::{Basic, Other};
+use crate::rates::SupportedRate;
 use crate::scan::parse_management;
 use crate::security::test_elements;
 use crate::sequence::seq;
@@ -257,8 +259,22 @@ fn the_erp_and_ht_operation_elements_carry_the_protection() {
 /// and 24 Mbit/s basic.
 const OFDM_ADVERTISEMENT: Advertisement = Advertisement::new(
     LegacyRates::new(
-        [0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c],
-        [0x8c, 0x98, 0xb0, 0x6c],
+        [
+            Basic(SupportedRate::Ofdm6M),
+            Other(SupportedRate::Ofdm9M),
+            Basic(SupportedRate::Ofdm12M),
+            Other(SupportedRate::Ofdm18M),
+            Basic(SupportedRate::Ofdm24M),
+            Other(SupportedRate::Ofdm36M),
+            Other(SupportedRate::Ofdm48M),
+            Other(SupportedRate::Ofdm54M),
+        ],
+        [
+            Basic(SupportedRate::Ofdm6M),
+            Basic(SupportedRate::Ofdm12M),
+            Basic(SupportedRate::Ofdm24M),
+            Other(SupportedRate::Ofdm54M),
+        ],
     ),
     TEST_ADVERTISEMENT.ht,
     TEST_ADVERTISEMENT.wmm,
@@ -274,11 +290,17 @@ fn a_channel_belongs_to_an_advertisement_of_its_band() {
     assert_eq!(ApChannel::new(ghz5, &TEST_ADVERTISEMENT), None);
     let of = ApChannel::new(ghz5, &OFDM_ADVERTISEMENT).unwrap();
     assert_eq!((of.get(), of.rate()), (ghz5, LegacyRate::Ofdm6M));
+    let six = Basic(SupportedRate::Ofdm6M);
     // One DSSS rate among the extended ones is enough.
-    for rate in [0x82, 4, 11, 0x96] {
+    for rate in [
+        Basic(SupportedRate::Dsss1M),
+        Other(SupportedRate::Dsss2M),
+        Other(SupportedRate::Cck5M5),
+        Basic(SupportedRate::Cck11M),
+    ] {
         let mut advertisement = OFDM_ADVERTISEMENT;
-        advertisement.legacy_rates = LegacyRates::new([0x8c; 8], [0x8c, 0x8c, 0x8c, rate]);
-        assert_eq!(ApChannel::new(ghz5, &advertisement), None, "{rate}");
+        advertisement.legacy_rates = LegacyRates::new([six; 8], [six, six, six, rate]);
+        assert_eq!(ApChannel::new(ghz5, &advertisement), None, "{rate:?}");
     }
     for number in [1, 13, 14] {
         let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
@@ -287,9 +309,20 @@ fn a_channel_belongs_to_an_advertisement_of_its_band() {
         assert_eq!(rate(&OFDM_ADVERTISEMENT), Some(LegacyRate::Ofdm6M));
         // The lowest may be an extended one; no basic one is no channel.
         let mut advertisement = OFDM_ADVERTISEMENT;
-        advertisement.legacy_rates = LegacyRates::new([0xb0; 8], [0x0c, 0x98, 0x98, 0x98]);
+        advertisement.legacy_rates = LegacyRates::new(
+            [Basic(SupportedRate::Ofdm24M); 8],
+            [
+                Other(SupportedRate::Ofdm6M),
+                Basic(SupportedRate::Ofdm12M),
+                Basic(SupportedRate::Ofdm12M),
+                Basic(SupportedRate::Ofdm12M),
+            ],
+        );
         assert_eq!(rate(&advertisement), Some(LegacyRate::Ofdm12M));
-        advertisement.legacy_rates = LegacyRates::new([0x0c; 8], [0x18; 4]);
+        advertisement.legacy_rates = LegacyRates::new(
+            [Other(SupportedRate::Ofdm6M); 8],
+            [Other(SupportedRate::Ofdm12M); 4],
+        );
         assert_eq!(rate(&advertisement), None);
     }
 }
