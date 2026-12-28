@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, SensorSupply};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, SensorSupply};
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
@@ -105,31 +105,31 @@ impl WaitTally for WaitBook {
     }
 }
 
-/// The DAC the first temperature read of an operation found on the bus:
+/// The range that the first temperature read of an operation found on the bus:
 /// the first a tracking pass or a channel selection reports. The probe
 /// reads it after the registration and after each wake.
 #[derive(Default)]
-pub(crate) struct FirstDac(core::cell::Cell<Option<u8>>);
+pub(crate) struct FirstRange(core::cell::Cell<Option<Range>>);
 
-impl FirstDac {
-    /// The DAC the first read found, if a read ran.
-    pub(crate) fn get(&self) -> Option<u8> {
+impl FirstRange {
+    /// The range the first read found, if a read ran.
+    pub(crate) fn get(&self) -> Option<Range> {
         self.0.get()
     }
 
-    fn seen(&self, found: u8) {
+    fn seen(&self, found: Range) {
         if self.0.get().is_none() {
             self.0.set(Some(found));
         }
     }
 }
 
-impl PhyObserver for &FirstDac {
+impl PhyObserver for &FirstRange {
     fn temperature_completed(
         &mut self,
         outcome: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTemperatureOutcome,
     ) {
-        self.seen(outcome.sensor_range.dac());
+        self.seen(outcome.sensor_range);
     }
 }
 
@@ -329,27 +329,27 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     signed(
         readings,
         Item::CalibrationTemperature,
-        [i32::from(common.temperature)],
+        [i32::from(common.temperature.celsius())],
     );
     signed(
         readings,
         Item::CalibrationRfpllReferenceTemperature,
-        [i32::from(common.rfpll_reference_temperature)],
+        [i32::from(common.rfpll_reference_temperature.celsius())],
     );
     signed(
         readings,
         Item::CalibrationRxReferenceTemperature,
-        [i32::from(common.rxcal_reference_temperature)],
+        [i32::from(common.rxcal_reference_temperature.celsius())],
     );
     signed(
         readings,
         Item::CalibrationTxReferenceTemperature,
-        [i32::from(common.txcal_reference_temperature)],
+        [i32::from(common.txcal_reference_temperature.celsius())],
     );
     signed(
         readings,
         Item::CalibrationPowerReferenceTemperature,
-        [i32::from(common.power_reference_temperature)],
+        [i32::from(common.power_reference_temperature.celsius())],
     );
     words(
         readings,
@@ -448,7 +448,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     signed(
         readings,
         Item::WifiCalibrationTemperature,
-        [i32::from(wifi.calibration_temperature)],
+        [i32::from(wifi.calibration_temperature.celsius())],
     );
     words(
         readings,

@@ -19,9 +19,8 @@ use crate::{
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
-/// The pass's measurement: the sensor read once, the value and its window
-/// written into `state` (the record of what was measured and when, and the
-/// temperature the children read), given as the [`Measured`] the decision
+/// The pass's measurement: the sensor read once, the value written
+/// into `state` (the temperature the children read), given as the [`Measured`] the decision
 /// is made on. The vendor's last child of `phy_param_track_tot`, here before
 /// the pass.
 ///
@@ -35,27 +34,20 @@ pub fn measure<T, R, O>(
     observer: &mut O,
 ) -> Result<crate::tracking::decision::Measured, super::PhyFault>
 where
-    T: oer_portable_time_contracts_clock::Clock
-        + oer_portable_time_contracts_settle::SettleCounter
-        + crate::wait::WaitTally,
+    T: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
-    let started = oer_portable_time_contracts_clock::Clock::now(timer);
     let temperature = crate::analog::temperature::temperature(
         timer,
         registers,
         state.record_mut(),
         crate::record::WaitSite::TrackingTemperature,
     )?;
-    state.apply_observed_temperature_outcome(
-        temperature,
-        started,
-        oer_portable_time_contracts_clock::Clock::now(timer),
-    );
+    state.apply_temperature_outcome(temperature);
     observer.temperature_completed(temperature);
     Ok(crate::tracking::decision::Measured::new(
-        crate::tracking::temperature::Temperature::from_sensor_units(temperature.temperature),
+        temperature.temperature,
     ))
 }
 

@@ -9,7 +9,7 @@ use crate::image::Answer;
 use crate::own_run::micros_between;
 use crate::pair;
 use crate::phy::{
-    self, FirstDac, Phy, Place, PowerReadings, PowerRecord, SessionTimer, WaitBook, counted,
+    self, FirstRange, Phy, Place, PowerReadings, PowerRecord, SessionTimer, WaitBook, counted,
     power_words_into, taken_down_words_into,
 };
 use crate::radio::{POLICY, SessionParts};
@@ -39,7 +39,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{After, Asked, Policy, Run, Turned, With};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Code, SAR_I2C_RESET_SETTLE, SensorSupply,
+    Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
@@ -78,7 +78,7 @@ pub(crate) enum Told {
 #[derive(Clone, Copy)]
 pub(crate) struct TurnRead {
     pub(crate) rf: service::TurnedRf,
-    pub(crate) temperature_dac: Option<u8>,
+    pub(crate) range: Option<Range>,
     pub(crate) record: service::PhyRecord,
 }
 
@@ -95,20 +95,20 @@ pub(crate) struct TakenDown {
 pub(crate) type Inbox = lent::Asks<'static, 'static, Ask, Told>;
 type Reply<'e> = lent::Owes<'e, 'static, 'static, Ask, Told>;
 
-/// The observer of the session's passes: the DAC the first temperature read
+/// The observer of the session's passes: the range the first temperature read
 /// found, when the first read of the turn in work ended (a pass that recalibrates
 /// reads the temperature again), and the power detector's conversions.
 struct Passing {
     clock: SystemClock,
-    dac: FirstDac,
+    range: FirstRange,
     read: Cell<Option<Instant>>,
     conversions: Cell<service::Conversions>,
 }
 
 impl PhyObserver for &Passing {
     fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
-        let mut dac = &self.dac;
-        dac.temperature_completed(outcome);
+        let mut range = &self.range;
+        range.temperature_completed(outcome);
         if self.read.get().is_none() {
             self.read.set(Some(self.clock.now()));
         }
@@ -205,7 +205,7 @@ impl Kept<'_> {
                         policy.tracking_period = Duration::from_millis(millis);
                         if let service::PassThreshold::Zero = threshold {
                             policy.thresholds.calibration =
-                                oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::TemperatureShift::from_sensor_units(0);
+                                oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::TemperatureShift::from_degrees(0);
                         }
                         policy
                     }
@@ -260,7 +260,7 @@ impl Kept<'_> {
             Commit::NotRun => service::Branch::NotRun,
         };
         let pass = service::TrackingPass {
-            temperature: phy.state().temperature_observation().value,
+            temperature: phy.state().temperature().celsius(),
             rfpll: child(outcome.rfpll_corrected),
             wifi_i2c: child(outcome.wifi_i2c_changed),
             tx_power: if outcome.tx_power.wifi {
@@ -380,7 +380,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
         up,
         observer: Passing {
             clock,
-            dac: FirstDac::default(),
+            range: FirstRange::default(),
             read: Cell::new(None),
             conversions: Cell::default(),
         },
@@ -615,7 +615,7 @@ async fn run<'t, N: QueueNotify>(
     );
     let power_micros = between.map_or(0, |between| micros_between(between.went_down, timer.now()));
     let closed = matches!(on.over().rf(), Rf::Closed(_));
-    kept.observer.dac = FirstDac::default();
+    kept.observer.range = FirstRange::default();
     let began = timer.now();
     let begun = {
         let mut with = With {
@@ -670,7 +670,7 @@ async fn run<'t, N: QueueNotify>(
             Came::First(Turned::Channel(Ok(_cap))) => {
                 let phy = on.over();
                 kept.stored.record = *phy.state().record();
-                let temperature_dac = kept.observer.dac.get();
+                let range = kept.observer.range.get();
                 let record = phy::phy_record_of(&kept.stored.record);
                 if kept.stored.brought.is_none() {
                     kept.stored.fields.open(service::RestoreAt::Tuned, phy);
@@ -680,16 +680,12 @@ async fn run<'t, N: QueueNotify>(
                     kept.stored.brought = Some(service::BroughtUpPhy {
                         register_micros,
                         register_polls,
-                        temperature_dac,
+                        temperature_dac: range.map(Range::dac),
                         record,
                     });
                 }
                 if let Some(rf) = turning.take() {
-                    kept.stored.turned = Some(TurnRead {
-                        rf,
-                        temperature_dac,
-                        record,
-                    });
+                    kept.stored.turned = Some(TurnRead { rf, range, record });
                 }
             }
             Came::First(Turned::Tracked(Ok(outcome))) => {

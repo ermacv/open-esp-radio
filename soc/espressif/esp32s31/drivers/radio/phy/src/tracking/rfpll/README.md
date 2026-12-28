@@ -27,7 +27,7 @@ flowchart TD
 The vendor admits work when the absolute difference between the signed
 current and reference temperatures is **at least** the threshold. Debug bit
 zero selects the caller's byte-sized override; a zero override admits even an
-unchanged temperature. The default is 15 sensor units. The difference is
+unchanged temperature. The default is 15 degrees Celsius. The difference is
 evaluated without wrapping it back into a signed 16-bit temperature. A
 skipped invocation reaches no hardware and keeps the reference.
 

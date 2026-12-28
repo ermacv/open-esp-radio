@@ -13,23 +13,19 @@ use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 /// (nothing sampled or written) or a bus wait that ran out. The record
 /// keeps [`crate::record::WaitSite::CloseTemperature`].
 pub fn observe_temperature_with_hal<
-    K: oer_portable_time_contracts_clock::Clock
-        + oer_portable_time_contracts_settle::SettleCounter
-        + crate::wait::WaitTally
-        + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
-    clock: &K,
+    counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
-    let started = clock.now();
     let outcome = crate::analog::temperature::temperature(
-        clock,
+        counter,
         registers,
         state.record_mut(),
         crate::record::WaitSite::CloseTemperature,
     )?;
-    state.apply_observed_temperature_outcome(outcome, started, clock.now());
+    state.apply_temperature_outcome(outcome);
     Ok(())
 }
 

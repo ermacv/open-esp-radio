@@ -9,6 +9,8 @@
 //! - [`Sensor`] has the atoms. Their order is the owner's of the device that a chip makes of
 //!   it, with the clock, the reset and the analog side.
 //! - [`Range`] is the vendor's table: each range's number, its offset and its ends.
+//! - [`Temperature`] is a number of degrees Celsius, by whichever formula, and [`TemperatureShift`]
+//!   the distance of two.
 //! - [`Reader`] is the view of a powered sensor: its code, and the note of a range written.
 //! - [`Supply`] is what a chip gives for it: the clock, the reset and the analog side. The unit's
 //!   driver (`../driver/`) switches it on and off by that.
@@ -228,8 +230,8 @@ impl Range {
         }
     }
 
-    /// Whether it holds a temperature of `celsius` degrees, its ends included.
-    pub const fn holds(self, celsius: i16) -> bool {
+    /// Whether it holds `temperature`, its ends included.
+    pub const fn holds(self, temperature: Temperature) -> bool {
         let (low, high) = match self {
             Self::To125 => (50, 125),
             Self::To100 => (20, 100),
@@ -237,6 +239,40 @@ impl Range {
             Self::To50 => (-30, 50),
             Self::To20 => (-40, 20),
         };
+        let celsius = temperature.celsius();
         celsius >= low && celsius <= high
+    }
+}
+
+/// A temperature in whole degrees Celsius. How true it is of the die is the affair of who made it
+/// of a [`Code`]: the vendor has two formulas, and a correction of the part in its eFuse that
+/// neither holds.
+///
+/// SOURCE: ESP_IDF_B30AD8BA_TSENS_CELSIUS.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Temperature(i16);
+
+impl Temperature {
+    pub const fn from_celsius(celsius: i16) -> Self {
+        Self(celsius)
+    }
+
+    pub const fn celsius(self) -> i16 {
+        self.0
+    }
+
+    /// How far it lies from `reference`, warmer or cooler.
+    pub const fn shift_from(self, reference: Self) -> TemperatureShift {
+        TemperatureShift(self.0.abs_diff(reference.0))
+    }
+}
+
+/// The distance of two temperatures, in degrees Celsius, without a direction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct TemperatureShift(u16);
+
+impl TemperatureShift {
+    pub const fn from_degrees(degrees: u16) -> Self {
+        Self(degrees)
     }
 }

@@ -381,7 +381,7 @@ enum TableBase {
     PcRelative,
 }
 
-/// The form of `StoredAcquisition::new` in `esp32s31-rx-ring`: a frame
+/// A form that the compiler gave a direct self-call of the PHY: a frame
 /// pushed for `ra`, a word read through `a1` indexing a jump table by
 /// `sh2add`, and an arm that stores `tag` in a stack slot, passes the
 /// slot's address in `a1` to a direct self-call and returns. Entries 0

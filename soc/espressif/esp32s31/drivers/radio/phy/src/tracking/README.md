@@ -68,12 +68,12 @@ A pass is three steps, each its own call:
 
 1. **Measure.** `measure_temperature` reads the sensor once. That read is
    the vendor's last child of `phy_param_track_tot`; here it comes before
-   the pass. The value and its window go into the state as the record of
-   what was measured and when, and come back as `tracking::Measured`.
+   the pass. The value goes into the state, where the children read it,
+   and comes back as `tracking::Measured`.
 2. **Decide.** The application's policy decides; the PHY holds no
    threshold. The policy reads `PhyState::tracking_inputs`: the measured
    temperature, each branch's shift from the temperature it last ran at
-   (`TemperatureShift`, in sensor units), and the time since the last pass.
+   (`TemperatureShift`, in degrees Celsius), and the time since the last pass.
    It answers a `TrackingDecision`, a `Branch::{Run, Keep}` for each of the
    RFPLL, the TX power's recomputation, the common branch and the transmit
    branch. `Measured::decide` joins the decision to its measurement. It

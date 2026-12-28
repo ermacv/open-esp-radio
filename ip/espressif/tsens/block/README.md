@@ -19,5 +19,6 @@ from its own facts.
 - **The analog side** that the sensor stands on, with its power, and **the byte that holds the
   range**, which lies on the chip's analog bus. The unit says which number a range is; who
   writes it, and that he writes the field and not the byte, is the chip's.
-- **The temperature.** The code is a number of its range. The PHY has the ROM's formula, and the
+- **How a code becomes a `Temperature`.** The code is a number of its range. The PHY has the ROM's formula, and the
   vendor's driver another, which differs from it by a degree in some places.
+  Neither holds the part's correction of the eFuse.

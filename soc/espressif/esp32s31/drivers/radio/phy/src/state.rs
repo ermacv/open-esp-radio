@@ -17,6 +17,7 @@ use crate::{
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
+    tracking::Temperature,
     tracking::i2c::PhyWifiI2cTrackingBand,
     tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
@@ -83,45 +84,45 @@ const INITIAL_WIFI_TX_GAIN_BASE: i8 = 0;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TemperatureReferences {
     /// RFPLL capacitor tracking (`phy_param[130]`).
-    rfpll: i16,
+    rfpll: Temperature,
     /// Common RX calibration tracking: DCODE, RX gain tables and the channel
     /// refresh (`phy_param[400]`).
-    common: i16,
+    common: Temperature,
     /// TX DC and power-detector tracking (`phy_param[72]`).
-    transmit: i16,
+    transmit: Temperature,
     /// TX-power reference, the registration temperature before the TX-power
     /// calibration (`phy_param[302]`).
-    power: i16,
+    power: Temperature,
     /// Temperature of the last TX-power tracking (`phy_param[4]`).
-    power_tracking: i16,
+    power_tracking: Temperature,
 }
 
 impl TemperatureReferences {
     const ZERO: Self = Self {
-        rfpll: 0,
-        common: 0,
-        transmit: 0,
-        power: 0,
-        power_tracking: 0,
+        rfpll: Temperature::from_celsius(0),
+        common: Temperature::from_celsius(0),
+        transmit: Temperature::from_celsius(0),
+        power: Temperature::from_celsius(0),
+        power_tracking: Temperature::from_celsius(0),
     };
 
-    pub(crate) const fn rfpll(&self) -> i16 {
+    pub(crate) const fn rfpll(&self) -> Temperature {
         self.rfpll
     }
 
-    pub(crate) const fn common(&self) -> i16 {
+    pub(crate) const fn common(&self) -> Temperature {
         self.common
     }
 
-    pub(crate) const fn transmit(&self) -> i16 {
+    pub(crate) const fn transmit(&self) -> Temperature {
         self.transmit
     }
 
-    pub(crate) const fn power(&self) -> i16 {
+    pub(crate) const fn power(&self) -> Temperature {
         self.power
     }
 
-    pub(crate) const fn power_tracking(&self) -> i16 {
+    pub(crate) const fn power_tracking(&self) -> Temperature {
         self.power_tracking
     }
 
@@ -130,7 +131,7 @@ impl TemperatureReferences {
     /// clear at every cold registration), before the TX-power calibration
     /// the TX-power and transmit references, and every registration
     /// restarts TX-power tracking from the TX-power reference.
-    fn commit_registration(&mut self, temperature: i16) {
+    fn commit_registration(&mut self, temperature: Temperature) {
         self.rfpll = temperature;
         self.power = temperature;
         self.transmit = temperature;
@@ -143,35 +144,34 @@ impl TemperatureReferences {
     }
 
     /// Freshly generated RX gain tables (`phy_set_rx_gain_table`).
-    const fn commit_rx_gain_tables(&mut self, temperature: i16) {
+    const fn commit_rx_gain_tables(&mut self, temperature: Temperature) {
         self.common = temperature;
     }
 
     /// An RFPLL tracking run that applied a correction.
-    const fn commit_rfpll(&mut self, temperature: i16) {
+    const fn commit_rfpll(&mut self, temperature: Temperature) {
         self.rfpll = temperature;
     }
 
     /// A calibration tracking run whose common branch completed.
-    const fn commit_common(&mut self, temperature: i16) {
+    const fn commit_common(&mut self, temperature: Temperature) {
         self.common = temperature;
     }
 
     /// A calibration tracking run whose transmit branch completed.
-    const fn commit_transmit(&mut self, temperature: i16) {
+    const fn commit_transmit(&mut self, temperature: Temperature) {
         self.transmit = temperature;
     }
 
     /// A TX-power tracking run that updated the gain.
-    const fn commit_power_tracking(&mut self, temperature: i16) {
+    const fn commit_power_tracking(&mut self, temperature: Temperature) {
         self.power_tracking = temperature;
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CommonPhyState {
-    temperature: i16,
-    temperature_acquisition: crate::tracking::temperature::StoredAcquisition,
+    temperature: Temperature,
     references: TemperatureReferences,
     tracking_gain_base: i8,
     sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
@@ -228,13 +228,13 @@ pub struct PhyCalibrationSnapshot {
 pub struct PhyCommonCalibration {
     /// Most recently observed temperature. This is observation state, not a
     /// calibration reference for any runtime tracking branch.
-    pub temperature: i16,
-    pub rfpll_reference_temperature: i16,
-    pub rxcal_reference_temperature: i16,
-    pub txcal_reference_temperature: i16,
+    pub temperature: Temperature,
+    pub rfpll_reference_temperature: Temperature,
+    pub rxcal_reference_temperature: Temperature,
+    pub txcal_reference_temperature: Temperature,
     /// `phy_param[302]`, which the vendor's retained calibration restores and
     /// every registration copies into the tracking temperature.
-    pub power_reference_temperature: i16,
+    pub power_reference_temperature: Temperature,
     pub sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
@@ -258,7 +258,7 @@ pub struct PhyWifiCalibration {
     /// RX IQ's coefficient, converted.
     pub rx_iq_coefficient: u16,
     pub external_dcode: [u8; 2],
-    pub calibration_temperature: i16,
+    pub calibration_temperature: Temperature,
     /// The tuned channel's number, as `phy_mhz2ieee` gives it: a word of
     /// the diagnostic record the probes send the host, not a value any
     /// module of ours reads.
@@ -274,9 +274,7 @@ impl PhyState {
         Self {
             config,
             common: CommonPhyState {
-                temperature: 0,
-                temperature_acquisition:
-                    crate::tracking::temperature::StoredAcquisition::UNOBSERVED,
+                temperature: Temperature::from_celsius(0),
                 references: TemperatureReferences::ZERO,
                 tracking_gain_base: 0,
                 sensor_range:
@@ -321,8 +319,10 @@ impl PhyState {
         &self.config
     }
 
-    /// The temperature the last sample gave.
-    pub(crate) const fn temperature(&self) -> i16 {
+    /// The temperature that the last reading of the sensor gave, by the ROM's formula: the PHY's
+    /// own measure, and no exact temperature of the die
+    /// ([`temperature_from_code`](crate::analog::temperature::temperature_from_code)).
+    pub const fn temperature(&self) -> Temperature {
         self.common.temperature
     }
 
@@ -424,35 +424,7 @@ impl PhyState {
 
     pub fn apply_temperature_outcome(&mut self, outcome: crate::PhyTemperatureOutcome) {
         self.common.temperature = outcome.temperature;
-        self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
-            crate::tracking::temperature::Acquisition::Undated,
-        );
         self.common.sensor_range = outcome.sensor_range;
-    }
-
-    /// Retained sensor value and its acquisition provenance, independent of
-    /// the scheduler's last evaluation time.
-    pub const fn temperature_observation(&self) -> crate::tracking::temperature::Observation {
-        crate::tracking::temperature::Observation {
-            value: self.common.temperature,
-            acquisition: self.common.temperature_acquisition.get(),
-        }
-    }
-
-    /// `outcome`, read between `started` and `completed` on the PHY's clock.
-    pub(crate) fn apply_observed_temperature_outcome(
-        &mut self,
-        outcome: crate::PhyTemperatureOutcome,
-        started: oer_portable_time_values::Instant,
-        completed: oer_portable_time_values::Instant,
-    ) {
-        self.apply_temperature_outcome(outcome);
-        self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
-            crate::tracking::temperature::Acquisition::Window {
-                started: started.as_micros(),
-                completed: completed.as_micros(),
-            },
-        );
     }
 
     /// The RFPLL tracking's request on the tuned `channel`, the open
@@ -486,21 +458,17 @@ impl PhyState {
     /// ([`crate::tracking::decision::Measured::decide`]).
     pub const fn tracking_inputs_at(
         &self,
-        temperature: crate::tracking::temperature::Temperature,
+        temperature: Temperature,
         now: oer_portable_time_values::Instant,
     ) -> crate::tracking::decision::TrackingInputs {
-        use crate::tracking::temperature::Temperature;
         let references = &self.common.references;
-        let bounded = Temperature::from_sensor_units(crate::tracking::power::bounded_temperature(
-            temperature.sensor_units(),
-        ));
+        let bounded = crate::tracking::power::BoundedTemperature::of(temperature);
         crate::tracking::decision::TrackingInputs {
             temperature,
-            rfpll: temperature.shift_from(Temperature::from_sensor_units(references.rfpll())),
-            tx_power: bounded
-                .shift_from(Temperature::from_sensor_units(references.power_tracking())),
-            common: temperature.shift_from(Temperature::from_sensor_units(references.common())),
-            transmit: temperature.shift_from(Temperature::from_sensor_units(references.transmit())),
+            rfpll: temperature.shift_from(references.rfpll()),
+            tx_power: bounded.shift_from(references.power_tracking()),
+            common: temperature.shift_from(references.common()),
+            transmit: temperature.shift_from(references.transmit()),
             since: match self.tracked_at {
                 Some(at) => now.checked_duration_since(at),
                 None => None,
@@ -510,42 +478,32 @@ impl PhyState {
 
     /// Write the RFPLL's reference after its correction ran: the
     /// temperature the pass decided at.
-    pub(crate) const fn commit_rfpll_tracking(&mut self, reference: i16) {
+    pub(crate) const fn commit_rfpll_tracking(&mut self, reference: Temperature) {
         self.common.references.commit_rfpll(reference);
     }
 
     /// The temperature and the calibration's two references, for a test
     /// that reads what a pass committed.
     #[cfg(test)]
-    pub(crate) const fn calibration_references(&self) -> (i16, i16, i16) {
-        (
+    pub(crate) const fn calibration_references(&self) -> [Temperature; 3] {
+        [
             self.common.temperature,
             self.common.references.common(),
             self.common.references.transmit(),
-        )
+        ]
     }
 
     /// The calibration tracking's common branch ended in success: its
     /// reference is the temperature that decided it.
-    pub(crate) const fn commit_common_reference(
-        &mut self,
-        decided_at: crate::tracking::temperature::Temperature,
-    ) {
-        self.common
-            .references
-            .commit_common(decided_at.sensor_units());
+    pub(crate) const fn commit_common_reference(&mut self, decided_at: Temperature) {
+        self.common.references.commit_common(decided_at);
     }
 
     /// The calibration tracking's transmit branch ended in success: its
     /// reference is the temperature that decided it, not the reading the
     /// common branch's channel made after it (the vendor's).
-    pub(crate) const fn commit_transmit_reference(
-        &mut self,
-        decided_at: crate::tracking::temperature::Temperature,
-    ) {
-        self.common
-            .references
-            .commit_transmit(decided_at.sensor_units());
+    pub(crate) const fn commit_transmit_reference(&mut self, decided_at: Temperature) {
+        self.common.references.commit_transmit(decided_at);
     }
 
     /// Project the semantic state consumed by periodic TX-power tracking.
@@ -674,7 +632,7 @@ impl PhyState {
     }
 
     /// The reference temperature RFPLL tracking compares against.
-    pub const fn rfpll_reference_temperature(&self) -> i16 {
+    pub const fn rfpll_reference_temperature(&self) -> Temperature {
         self.common.references.rfpll()
     }
 

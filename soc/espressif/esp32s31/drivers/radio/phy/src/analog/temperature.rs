@@ -25,26 +25,32 @@
 mod journal_tests;
 mod procedure;
 
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, Temperature};
 pub use procedure::selected_from;
 pub(crate) use procedure::temperature;
 
-/// A temperature read: the temperature, the range it was read in, and the DAC it left the sensor at.
+/// A temperature read: the temperature, the range it was read in, and the range it left the
+/// sensor in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTemperatureOutcome {
-    pub temperature: i16,
+    pub temperature: Temperature,
     pub sensor_range: Range,
-    pub next_dac: u8,
+    pub next_range: Range,
 }
 
-/// Exact arithmetic of ROM `phy_code_to_temp`.
-pub const fn temperature_from_code(code: Code, calibration: i8) -> i16 {
+/// Exact arithmetic of ROM `phy_code_to_temp`: the ROM's formula, without the eFuse's correction
+/// of the part. It is the number that the vendor's PHY compares and calibrates by, and no exact
+/// temperature of the die: the correction is 7.6 degrees on one of our boards, and the formula of
+/// ESP-IDF's driver parts from this one by a degree at some codes.
+///
+/// SOURCE(esp32s31): ESP_IDF_B30AD8BA_TSENS_CELSIUS.
+pub const fn temperature_from_code(code: Code, calibration: i8) -> Temperature {
     // The ROM's 32-bit arithmetic: a byte times 44 and a signed byte times
     // 2 788 cannot wrap.
     let scaled = (code.get() as i32)
         .wrapping_mul(44)
         .wrapping_add((calibration as i32).wrapping_mul(-2_788));
-    if scaled > 27_151 {
+    let celsius = if scaled > 27_151 {
         250
     } else {
         let temperature = scaled.wrapping_sub(2_052) / 100;
@@ -54,12 +60,13 @@ pub const fn temperature_from_code(code: Code, calibration: i8) -> i16 {
             // Within -200 to 250: its low halfword is all of it.
             crate::calibration::math::low_i16(temperature)
         }
-    }
+    };
+    Temperature::from_celsius(celsius)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Code, temperature_from_code};
+    use super::{Code, Temperature, temperature_from_code};
 
     /// `phy_code_to_temp`'s two clamps: a scaled code past 27 151 reads
     /// 250, a temperature below −200 reads −200. At each clamp's own edge
@@ -82,7 +89,7 @@ mod tests {
         ] {
             assert_eq!(
                 temperature_from_code(Code::new(code), calibration),
-                temperature,
+                Temperature::from_celsius(temperature),
                 "{code} {calibration}"
             );
         }

@@ -16,7 +16,10 @@ use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     tx::calibration::PhyTxCalibrationParameters,
 };
-use oer_soc_espressif_esp32s31_hal::types::TxIqMismatchPolarity;
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::temperature_sensor::{Range, Temperature},
+    types::TxIqMismatchPolarity,
+};
 
 const TXIQ_COVER_ITERATIONS: u8 = 7;
 
@@ -140,10 +143,9 @@ impl PhyTxIqInitOutcome {
         coefficient: [0; 2],
         external_dcode: [0; 2],
         temperature: crate::PhyTemperatureOutcome {
-            temperature: 0,
-            sensor_range:
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
-            next_dac: 0,
+            temperature: Temperature::from_celsius(0),
+            sensor_range: Range::To125,
+            next_range: Range::To125,
         },
     };
 }

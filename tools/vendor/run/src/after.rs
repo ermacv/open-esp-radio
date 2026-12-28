@@ -17,8 +17,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
-        Branch, CalibrationBranches, Measured, Temperature, TemperatureShift, TrackingDecision,
-        TrackingInputs, i2c,
+        Branch, CalibrationBranches, Measured, TemperatureShift, TrackingDecision, TrackingInputs,
+        i2c,
     },
     tx_dc, tx_power,
 };
@@ -177,7 +177,7 @@ const VENDOR_CALIBRATION: u16 = 30;
 
 /// Whether a branch runs at `shift` for `threshold`, as the vendor decides.
 fn at(shift: TemperatureShift, threshold: u16) -> Branch {
-    if shift >= TemperatureShift::from_sensor_units(threshold) {
+    if shift >= TemperatureShift::from_degrees(threshold) {
         Branch::Run
     } else {
         Branch::Keep
@@ -199,7 +199,7 @@ fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
 /// The inputs at the state's temperature now, for a child run alone.
 fn inputs_now(state: &PhyState) -> TrackingInputs {
     state.tracking_inputs_at(
-        Temperature::from_sensor_units(state.temperature_observation().value),
+        state.temperature(),
         oer_portable_time_values::Instant::from_micros(0),
     )
 }
