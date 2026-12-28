@@ -9,6 +9,21 @@ directory in `examples/`, `hil/images/` (named `hil-<directory>`) or
 bundle to both. Every image builds with the `firmware` profile against
 the workspace's one `Cargo.lock` (`--locked`).
 
+## A finished future
+
+Every image is compiled with `-Zasync-panic=no`: an `async` function that is polled after its
+end answers `Poll::Pending`, where the compiler would lay a panic. So no image holds
+`panic_const_async_fn_resumed`, and a finished future that is polled again would wait for good
+in silence. It is not polled again:
+
+- `.await` drops its child at the end, and an executor's root and a level's place are given up
+  at theirs (`Roots::poll`, `LevelPlace::enter`);
+- code that polls by hand says at the site why it stops at the first `Ready`.
+
+On the host the compiler's default stays: a test that polls a finished future fails by the
+panic. The flag is unstable and may go with a later compiler; the panic check then counts the
+sites as any other.
+
 ## Code-generation preconditions
 
 The compiler setup in `src/compiler.rs` pins the conditions required by the

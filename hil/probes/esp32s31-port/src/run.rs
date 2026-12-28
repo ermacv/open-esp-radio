@@ -622,6 +622,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let net = &mut *self.ends.net;
             pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
             pinned!(mut asked = asked);
+            // The first `Ready` ends the wait: neither is polled after its end.
             poll_fn(|cx| {
                 if asked.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(None);

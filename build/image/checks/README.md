@@ -169,10 +169,14 @@ found by any alias (`stack::Names`); a report labels a function by its first
 name.
 
 The panic's names are the compiler's, and one that renames them would leave
-the checks with no panic to look at. So the runtime's build is refused, with
-`--diagnostic` too, where no `rust_begin_unwind` is found and where a
-function enters it that is no panic entry by `panic_entry` (`panics::known_by_name`). The bootstrap, built by the same
-compiler, may hold no panic at all.
+the checks with no panic to look at. They are one list, `panic_entry`, and a
+test on the pinned compiler holds it: a program with each kind of panic calls
+no name that the list lacks (`build/image/build/tests/toolchain.rs`). An image
+says the rest of it (`panics::known_by_name`): the runtime's build is refused,
+with `--diagnostic` too, where a function of a panic's is found and no
+`rust_begin_unwind`, and where a function enters that handler which is no panic
+entry. A runtime with no function of a panic's has no handler either, for the
+linker drops it, and holds no panic; so may the bootstrap.
 
 Compiler facts are an input of every analysis of an image: the link's own
 reads the taken fact its link's list names
@@ -198,10 +202,9 @@ of `soc/` is `soc`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.
 
-Compiler `panic_const_async_fn_resumed` sites have a separate
-`compiler-async-fn-resumed` row outside the budgets and target of 0, based on
-the executor's runtime `DONE` check (not a type guarantee) and `.await` never
-polling a completed child again.
+The compiler's own panic for an async function that is polled after its end is in no
+image: the pipeline compiles without it (`-Zasync-panic=no`,
+[the build](../build/README.md#a-finished-future)). A call of it would count as any other.
 
 The image's `[package.metadata.open-radio.panic-budget]` gives each ELF's
 budget by layer, sites counted once over all its roots:

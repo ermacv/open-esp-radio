@@ -72,9 +72,6 @@ part of the stack's need fails `build`, and what is not known is reported. The p
 reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. Missing or
 malformed panic-budget declarations remain configuration errors. The goal
 of zero runtime panics and the ban on new panic sites remain code rules.
-Compiler `panic_const_async_fn_resumed` sites have a separate row outside
-the budgets and target of 0, based on the executor's runtime `DONE` check
-(not a type guarantee) and `.await` never polling a completed child again.
 A reported check that does not pass prints as a warning containing
 `reported only`.
 

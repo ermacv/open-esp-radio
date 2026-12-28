@@ -75,6 +75,7 @@ fn keeper_future(start: Occupied<'static, KeeperStart>, own: OwnLevel) -> Keeper
         // The keeper's raise of the radio task: made here, from its own level
         // (made by its entry) and the pend its start carries.
         pinned!(mut keeper = port::keep(start, |pend| KeeperRaise::new(own, pend)));
+        // `Ready` is handed on, so the keeper is not polled after its end.
         core::future::poll_fn(|cx| {
             let entered = stamps::entered(oer_portable_machine_riscv::cycle32);
             let polled = keeper.as_mut().poll(cx);

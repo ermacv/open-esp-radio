@@ -936,7 +936,8 @@ symbol = [
     { name = "_runtime_isr_exit", bytes = 4, region = "sram", presence = "required" },
     # Each hart's 64-word vector table (`vector-table-hart-slots`).
     { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
-    { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "required" },
+    # Dropped by the linker where nothing panics.
+    { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "optional" },
 ]
 # Code reachable from an interrupt runs from SRAM or the mask ROM.
 interrupt-handlers = ["sram", "rom"]

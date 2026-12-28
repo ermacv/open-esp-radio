@@ -1562,6 +1562,7 @@ impl<
         } = self;
         let ready = poll_fn(|cx| {
             let mut ready = {
+                // Made for this one poll.
                 pinned!(stopped = stop.ready());
                 stopped.poll(cx)
             }
@@ -1597,6 +1598,7 @@ impl<
             }
         });
         let mut polls = 0_u32;
+        // `Ready` is handed on, so `wait` is not polled after its end.
         poll_fn(|cx| {
             polls = polls.saturating_add(1);
             wait.as_mut().poll(cx)
@@ -1895,6 +1897,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         ready |= ears.last.poll(cx).is_ready();
         if let Delivery::Blocked = self.delivery {
             ready |= {
+                // Made for this one poll.
                 pinned!(arrivals = self.side.end().arrivals.ready());
                 arrivals.poll(cx)
             }

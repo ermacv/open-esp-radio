@@ -147,6 +147,7 @@ where
         }
     });
     let mut woken = false;
+    // The first `Ready` of `time` ends the wait: it is not polled after its end.
     poll_fn(|cx| {
         // The sources were asked for this very poll above, and raise its waker from there on.
         if !woken && time.as_mut().poll(cx).is_pending() {

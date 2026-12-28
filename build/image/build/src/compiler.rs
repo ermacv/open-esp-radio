@@ -4,8 +4,8 @@
 //!
 //! `RUSTC_BOOTSTRAP=1` is set here, on the image's Cargo command only, and
 //! exists for the unstable `-Z` flags alone (`emit-stack-sizes`,
-//! `move-size-limit`, `share-generics`, `merge-functions`) on the exact
-//! stable toolchain pinned by `rust-toolchain.toml`.
+//! `move-size-limit`, `share-generics`, `merge-functions`, `async-panic`) on the
+//! exact stable toolchain pinned by `rust-toolchain.toml`.
 //!
 //! Every image links through the image linker (`oer-image-linker` of `build/image/linker`), which
 //! refuses an input section named as zero-initialized that carries bytes and
@@ -356,6 +356,10 @@ const NO_RELAX_GP: &str = "--no-relax-gp";
 /// must not let one body stand for two instances, whose indirect sites the
 /// compiler's classes read by instance (`oer_build_image_checks::codegen`).
 ///
+/// An async function that is polled after its end answers `Pending` in an image and holds no
+/// panic (README, "A finished future"). On the host the compiler's default stays, so a test
+/// that polls one fails.
+///
 /// Public as the pipeline's statement of the flags an image is compiled
 /// with: what rustc does under them is checked against the pinned
 /// toolchain (`tests/toolchain.rs`).
@@ -382,6 +386,7 @@ pub fn rustflags(
         "-Z".to_owned(),
         "share-generics=y".to_owned(),
         "-Zmerge-functions=disabled".to_owned(),
+        "-Zasync-panic=no".to_owned(),
         "-C".to_owned(),
         format!("linker={linker}"),
         "-C".to_owned(),
@@ -445,7 +450,7 @@ mod tests {
             .join(" "),
             "-C debuginfo=1 -Z emit-stack-sizes -Z move-size-limit=4096 \
              -W large-assignments -Z share-generics=y \
-             -Zmerge-functions=disabled \
+             -Zmerge-functions=disabled -Zasync-panic=no \
              -C linker=/repo/target/image-linker/tools/oer-image-linker -C linker-flavor=ld.lld \
              -C target-feature=+relax -C link-arg=--no-relax-gp"
         );
@@ -533,7 +538,7 @@ mod tests {
             .unwrap()
             .join(" "),
             "-Z emit-stack-sizes -Z move-size-limit=4096 -W large-assignments \
-             -Z share-generics=y -Zmerge-functions=disabled \
+             -Z share-generics=y -Zmerge-functions=disabled -Zasync-panic=no \
              -C linker=/linker -C linker-flavor=ld.lld \
              -C target-feature=+relax -C link-arg=--no-relax-gp --cfg oer_trace --cfg oer_debug_control"
         );

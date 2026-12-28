@@ -517,6 +517,7 @@ pub async fn before(
     deadline: Instant,
 ) {
     pinned!(mut late = timer.wait_until(deadline));
+    // The first `Ready` ends the wait: neither is polled after its end.
     poll_fn(|cx| {
         if first.as_mut().poll(cx).is_ready() {
             Poll::Ready(())
@@ -578,6 +579,7 @@ impl Askings {
         let (run0, down) = {
             pinned!(mut asking = ask(down, own, timer));
             pinned!(mut late = timer.wait_until(deadline));
+            // The first `Ready` ends the wait: neither is polled after its end.
             poll_fn(|cx| match asking.as_mut().poll(cx) {
                 Poll::Ready(asked) => Poll::Ready(Ok(asked)),
                 Poll::Pending => late.as_mut().poll(cx).map(|()| Err(Late)),
