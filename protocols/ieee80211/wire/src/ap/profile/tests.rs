@@ -1,21 +1,20 @@
 use super::*;
+use crate::{extensions::wmm::WmmAcParameters, qos::WmmAccessCategory};
 use oer_protocols_ieee802_wire::Eui48;
 
 pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
     use crate::{
-        ap::profile::{Advertisement, LegacyRates, WmmParameters},
-        extensions::wmm::WmmAcParameters,
+        ap::profile::{Advertisement, LegacyRates},
+        extensions::wmm::{WmmAcParameters, WmmParameterSet},
     };
     Advertisement::new(
         LegacyRates::DSSS_BASIC,
         crate::ht::HtLocalCapabilities::new(
             crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-            0x03,
-            0xff,
-            0x01,
+            crate::ht::HtAmpduParameters::from_bytes([0x03]),
         ),
-        WmmParameters::new(
-            4,
+        WmmParameterSet::new(
+            oer_portable_values_bounded::bits::U8::constant::<4>(),
             crate::extensions::wmm::Uapsd::NotSupported,
             [
                 WmmAcParameters {
@@ -47,8 +46,7 @@ pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
                     txop_limit: crate::extensions::wmm::TxopLimit::new(47),
                 },
             ],
-        )
-        .unwrap(),
+        ),
         // ESS, Short Preamble and Short Slot Time. Privacy follows AP security.
         crate::management::CapabilityInformation::from_bytes([0x21, 0x04]),
     )
@@ -88,11 +86,14 @@ fn wmm_parameters_round_trip_each_access_category_and_admission_bit() {
             txop_limit: crate::extensions::wmm::TxopLimit::new(41),
         },
     ];
-    let parameters =
-        WmmParameters::new(11, crate::extensions::wmm::Uapsd::Supported, categories).unwrap();
+    let parameters = WmmParameterSet::new(
+        oer_portable_values_bounded::bits::U8::constant::<11>(),
+        crate::extensions::wmm::Uapsd::Supported,
+        categories,
+    );
     let element = parameters.element();
     let decoded = parse_wmm_parameter_element(&element).unwrap();
-    assert_eq!(decoded.parameter_set_count, 11);
+    assert_eq!(decoded.parameter_set_count.get(), 11);
     assert_eq!(decoded.uapsd, crate::extensions::wmm::Uapsd::Supported);
     for (category, expected) in [
         WmmAccessCategory::BestEffort,

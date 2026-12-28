@@ -2243,7 +2243,9 @@ fn a_ppdu_behind_a_cck_frame_goes_at_20_mhz() {
     let cck = LegacyRate::Cck11M(oer_protocols_ieee80211_wire::phy::DsssPreamble::Long);
     let cck_basic = BasicRates::from_rate_elements(&[0x82, 0x84, 0x8b, 0x96], &[]);
     let ofdm_basic = he_link(None).bss.protection.basic_rates;
-    let erp = ErpProtection::from_information(Some(0x03));
+    let erp = ErpProtection::new(
+        oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+    );
     let none = ErpProtection::NONE;
     use HtProtectionMode as Mode;
     for (erp, ht, basic_rates, rate, protection) in [

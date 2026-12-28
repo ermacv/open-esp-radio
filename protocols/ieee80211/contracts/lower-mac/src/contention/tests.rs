@@ -160,7 +160,7 @@ fn received(
     use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
     let standard = WmmParameterSet::WMM_DEFAULT;
     WmmParameterSet::new(
-        7,
+        oer_portable_values_bounded::bits::U8::constant::<7>(),
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::Supported,
         [
             WmmAcParameters {

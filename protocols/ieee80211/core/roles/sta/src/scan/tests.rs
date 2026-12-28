@@ -307,7 +307,12 @@ fn erp_of(frame: &[u8]) -> oer_protocols_ieee80211_wire::protection::ErpProtecti
 fn retains_erp_use_protection_without_confusing_the_element_header() {
     let frame = erp_beacon(&[0x03]);
     let scan = ScanFrame::parse(&frame).unwrap();
-    assert!(scan.erp_elements().unwrap().information().eq([0x03]));
+    assert!(
+        scan.erp_elements()
+            .unwrap()
+            .information()
+            .eq([oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03])])
+    );
 }
 
 #[test]
@@ -847,7 +852,7 @@ fn a_rich_frame_keeps_every_retained_element() {
             .erp_elements()
             .unwrap()
             .information()
-            .eq([0x02])
+            .eq([oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x02])])
     );
     assert!(record.supports_ht_duplicate_mcs32());
     assert_eq!(

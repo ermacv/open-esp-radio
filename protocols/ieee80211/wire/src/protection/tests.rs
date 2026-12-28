@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn erp_information_round_trips_protection_and_membership_bits() {
-    let erp = ErpProtection::from_information(Some(0x07));
+    let erp = ErpProtection::new(ErpInformation::from_bytes([0x07]));
     assert!(erp.use_protection());
     assert!(erp.long_preamble_required());
     assert_eq!(erp.information().to_bytes(), [0x06]);
@@ -13,35 +13,30 @@ fn erp_information_round_trips_protection_and_membership_bits() {
             .to_bytes(),
         [0x03]
     );
-    assert_eq!(ErpProtection::from_information(None), ErpProtection::NONE);
+    let (used, barker) = (
+        ErpProtection::new(ErpInformation::from_bytes([0x02])),
+        ErpProtection::new(ErpInformation::from_bytes([0x04])),
+    );
+    assert_eq!(used.or(barker), erp);
+    assert_eq!(barker.or(ErpProtection::NONE), barker);
 }
 
 #[test]
 fn ht_operation_protection_encodes_mode_and_non_greenfield_bits() {
-    for mode in [
-        HtProtectionMode::None,
-        HtProtectionMode::Nonmember,
-        HtProtectionMode::TwentyMhz,
-        HtProtectionMode::NonHtMixed,
-    ] {
-        assert_eq!(HtProtectionMode::from_field(mode.field()), mode);
-    }
     let protection = HtOperationProtection {
         mode: HtProtectionMode::TwentyMhz,
         non_greenfield_present: true,
     };
-    assert_eq!(protection.information_byte(), 0x06);
-    let mut element = [0_u8; 24];
-    element[..2].copy_from_slice(&[61, 22]);
-    element[4] = protection.information_byte();
-    assert_eq!(
-        HtProtectionMode::from_field(element[4]),
-        HtProtectionMode::TwentyMhz
-    );
+    assert_eq!(protection.information().to_bytes(), [0x06]);
+    assert_eq!(protection.information().mode(), HtProtectionMode::TwentyMhz);
 }
 
 fn erp_information(elements: &[u8]) -> Result<std::vec::Vec<u8>, ErpElementsError> {
-    ErpElements::parse(elements).map(|erp| erp.information().collect())
+    ErpElements::parse(elements).map(|erp| {
+        erp.information()
+            .map(|information| information.to_bytes()[0])
+            .collect()
+    })
 }
 
 #[test]

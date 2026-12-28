@@ -1,8 +1,7 @@
 use oer_protocols_ieee80211_wire::{
-    ap::profile::{Advertisement, LegacyRates, WmmParameters},
+    ap::profile::{Advertisement, LegacyRates},
     extensions::wmm::WmmParameterSet,
     ht::HtLocalCapabilities,
-    qos::WmmAccessCategory,
 };
 
 use super::*;
@@ -12,18 +11,9 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
     LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(
         oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-        0x03,
-        0xff,
-        0x01,
+        oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
     ),
-    match WmmParameters::new(
-        4,
-        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
-        [WmmParameterSet::WMM_DEFAULT.access_category(WmmAccessCategory::BestEffort); 4],
-    ) {
-        Some(value) => value,
-        None => panic!("the WMM parameters fit their fields"),
-    },
+    WmmParameterSet::WMM_DEFAULT,
     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(value) => value,

@@ -536,7 +536,9 @@ fn an_own_frame_and_a_groups_go_behind_the_protection_that_the_network_asks() {
     };
     super::group::on_group(|engine, mut around| {
         engine.parts.0.plane.protects(BssProtection {
-            erp: ErpProtection::from_information(Some(0x03)),
+            erp: ErpProtection::new(
+                oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+            ),
             ..BssProtection::UNPROTECTED
         });
         super::group::offer(engine, &mut around, (super::group::MANY, UP6), 1..2);

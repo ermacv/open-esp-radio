@@ -7,22 +7,22 @@
 
 use crate::element::ElementId;
 use crate::qos::WmmAccessCategory;
+use oer_portable_values_bounded::bits::U8;
 
 const WMM_PARAMETER_BODY_LEN: u8 = 24;
 const WMM_OUI_AND_TYPE: [u8; 4] = [0x00, 0x50, 0xf2, 0x02];
 const WMM_PARAMETER_SUBTYPE: u8 = 1;
 const WMM_VERSION: u8 = 1;
 pub(crate) const WMM_PARAMETER_ELEMENT_LEN: usize = WMM_PARAMETER_BODY_LEN as usize + 2;
-pub(crate) const WMM_NIBBLE_MAX: u8 = 0x0f;
 const ALL_ACCESS_CATEGORIES: u8 = 0b1111;
 
 /// One four-byte AC Parameter Record from a WMM Parameter Element.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WmmAcParameters {
     pub admission_control_mandatory: bool,
-    pub aifsn: oer_portable_values_bounded::bits::U8<4>,
-    pub ecw_min: oer_portable_values_bounded::bits::U8<4>,
-    pub ecw_max: oer_portable_values_bounded::bits::U8<4>,
+    pub aifsn: U8<4>,
+    pub ecw_min: U8<4>,
+    pub ecw_max: U8<4>,
     /// The record's TXOP limit.
     pub txop_limit: TxopLimit,
 }
@@ -68,7 +68,8 @@ pub enum Uapsd {
 /// Complete WMM Parameter Set indexed by the standard ACI value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WmmParameterSet {
-    pub parameter_set_count: u8,
+    /// Changes, and wraps, with each change of the rest.
+    pub parameter_set_count: U8<4>,
     pub uapsd: Uapsd,
     access_categories: [WmmAcParameters; 4],
 }
@@ -77,7 +78,7 @@ impl WmmParameterSet {
     /// The set of `parameter_set_count` with one record per access
     /// category, indexed by ACI.
     pub const fn new(
-        parameter_set_count: u8,
+        parameter_set_count: U8<4>,
         uapsd: Uapsd,
         access_categories: [WmmAcParameters; 4],
     ) -> Self {
@@ -92,6 +93,11 @@ impl WmmParameterSet {
         *category.select(&self.access_categories)
     }
 
+    /// The complete WMM Parameter Element that says it.
+    pub const fn element(self) -> [u8; WMM_PARAMETER_ELEMENT_LEN] {
+        encode_wmm_parameter_element(self.parameter_set_count, self.uapsd, self.access_categories)
+    }
+
     /// The EDCA parameters of a QoS station whose access point advertises none: WMM's, for an OFDM,
     /// ERP, HT or HE PHY (aCWmin 15, aCWmax 1023), records in ACI order. The standard's own table
     /// has the same contention and longer TXOPs (IEEE Std 802.11-2024, table 9-194: a limit for each
@@ -100,35 +106,35 @@ impl WmmParameterSet {
     ///
     /// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 3.2.1, table 13.
     pub const WMM_DEFAULT: Self = Self::new(
-        0,
+        U8::ZERO,
         Uapsd::NotSupported,
         [
             // AC_BE: aCWmin, aCWmax, AIFSN 3.
             WmmAcParameters::contention(
-                oer_portable_values_bounded::bits::U8::constant::<3>(),
-                oer_portable_values_bounded::bits::U8::constant::<4>(),
-                oer_portable_values_bounded::bits::U8::constant::<10>(),
+                U8::constant::<3>(),
+                U8::constant::<4>(),
+                U8::constant::<10>(),
                 TxopLimit::ONE_FRAME,
             ),
             // AC_BK: aCWmin, aCWmax, AIFSN 7.
             WmmAcParameters::contention(
-                oer_portable_values_bounded::bits::U8::constant::<7>(),
-                oer_portable_values_bounded::bits::U8::constant::<4>(),
-                oer_portable_values_bounded::bits::U8::constant::<10>(),
+                U8::constant::<7>(),
+                U8::constant::<4>(),
+                U8::constant::<10>(),
                 TxopLimit::ONE_FRAME,
             ),
             // AC_VI: (aCWmin+1)/2-1, aCWmin, AIFSN 2, TXOP 3.008 ms.
             WmmAcParameters::contention(
-                oer_portable_values_bounded::bits::U8::constant::<2>(),
-                oer_portable_values_bounded::bits::U8::constant::<3>(),
-                oer_portable_values_bounded::bits::U8::constant::<4>(),
+                U8::constant::<2>(),
+                U8::constant::<3>(),
+                U8::constant::<4>(),
                 TxopLimit::new(94),
             ),
             // AC_VO: (aCWmin+1)/4-1, (aCWmin+1)/2-1, AIFSN 2, TXOP 1.504 ms.
             WmmAcParameters::contention(
-                oer_portable_values_bounded::bits::U8::constant::<2>(),
-                oer_portable_values_bounded::bits::U8::constant::<2>(),
-                oer_portable_values_bounded::bits::U8::constant::<3>(),
+                U8::constant::<2>(),
+                U8::constant::<2>(),
+                U8::constant::<3>(),
                 TxopLimit::new(47),
             ),
         ],
@@ -138,12 +144,12 @@ impl WmmParameterSet {
     /// DCF (IEEE 802.11-2024 10.3): every access category waits DIFS
     /// (AIFSN 2) with aCWmin 15 and aCWmax 1023 and holds no TXOP.
     pub const DCF: Self = Self::new(
-        0,
+        U8::ZERO,
         Uapsd::NotSupported,
         [WmmAcParameters::contention(
-            oer_portable_values_bounded::bits::U8::constant::<2>(),
-            oer_portable_values_bounded::bits::U8::constant::<4>(),
-            oer_portable_values_bounded::bits::U8::constant::<10>(),
+            U8::constant::<2>(),
+            U8::constant::<4>(),
+            U8::constant::<10>(),
             TxopLimit::ONE_FRAME,
         ); 4],
     );
@@ -152,9 +158,9 @@ impl WmmParameterSet {
 impl WmmAcParameters {
     /// A record without admission control.
     const fn contention(
-        aifsn: oer_portable_values_bounded::bits::U8<4>,
-        ecw_min: oer_portable_values_bounded::bits::U8<4>,
-        ecw_max: oer_portable_values_bounded::bits::U8<4>,
+        aifsn: U8<4>,
+        ecw_min: U8<4>,
+        ecw_max: U8<4>,
         txop_limit: TxopLimit,
     ) -> Self {
         Self {
@@ -167,11 +173,11 @@ impl WmmAcParameters {
     }
 }
 
-/// Encode the four records already validated by the AP advertisement.
+/// Encode the four records.
 /// Destructuring fixes every record's ACI and every output byte's place;
 /// no numeric category index or offset calculation participates in encoding.
-pub(crate) const fn encode_wmm_parameter_element(
-    parameter_set_count: u8,
+const fn encode_wmm_parameter_element(
+    parameter_set_count: U8<4>,
     uapsd: Uapsd,
     categories: [WmmAcParameters; 4],
 ) -> [u8; WMM_PARAMETER_ELEMENT_LEN] {
@@ -182,14 +188,10 @@ pub(crate) const fn encode_wmm_parameter_element(
         fields
             .with_aifsn(parameters.aifsn)
             .with_aci(match category {
-                WmmAccessCategory::BestEffort => {
-                    oer_portable_values_bounded::bits::U8::constant::<0>()
-                }
-                WmmAccessCategory::Background => {
-                    oer_portable_values_bounded::bits::U8::constant::<1>()
-                }
-                WmmAccessCategory::Video => oer_portable_values_bounded::bits::U8::constant::<2>(),
-                WmmAccessCategory::Voice => oer_portable_values_bounded::bits::U8::constant::<3>(),
+                WmmAccessCategory::BestEffort => U8::constant::<0>(),
+                WmmAccessCategory::Background => U8::constant::<1>(),
+                WmmAccessCategory::Video => U8::constant::<2>(),
+                WmmAccessCategory::Voice => U8::constant::<3>(),
             })
             .with_ecw_min(parameters.ecw_min)
             .with_ecw_max(parameters.ecw_max)
@@ -211,7 +213,8 @@ pub(crate) const fn encode_wmm_parameter_element(
         kind,
         WMM_PARAMETER_SUBTYPE,
         WMM_VERSION,
-        QosInfo::from_bytes([parameter_set_count])
+        QosInfo::from_bytes([0])
+            .with_count(parameter_set_count)
             .with_uapsd(matches!(uapsd, Uapsd::Supported))
             .to_bytes()[0],
         0, // Reserved octet before the AC records.
@@ -328,7 +331,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.17 (QoS Info field); Wi-Fi
     /// Alliance WMM Specification 1.2, 2.2.1, Figure 6 (U-APSD).
     pub struct QosInfo[1] (little) {
-        pub count, with_count: u8 = 0..4;
+        pub count, with_count: (u8) = 0..4;
         pub uapsd, with_uapsd: bool = 7..8;
     }
 }

@@ -401,7 +401,8 @@ impl ApBss<'_> {
         // a 5 GHz one carries neither.
         let ghz2_4 = channel.band() == Band::Ghz2_4;
         let dsss = [ElementId::DSSS_PARAMETER_SET.value(), 1, channel.number()];
-        let erp = [ElementId::ERP.value(), 1, self.protection.erp_information()];
+        let [information] = self.protection.erp_information().to_bytes();
+        let erp = [ElementId::ERP.value(), 1, information];
         let switch = self
             .switch
             .map(|switch| (switch.operating_class, switch.elements()));

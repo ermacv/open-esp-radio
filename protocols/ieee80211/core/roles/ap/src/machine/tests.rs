@@ -49,8 +49,8 @@ use crate::profile::ApClientLimit;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::{
-    ap::profile::{LegacyRates, WmmParameters},
-    extensions::wmm::WmmAcParameters,
+    ap::profile::LegacyRates,
+    extensions::wmm::{WmmAcParameters, WmmParameterSet},
     ht::HtLocalCapabilities,
 };
 
@@ -65,12 +65,10 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
     LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(
         oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-        0x03,
-        0xff,
-        0x01,
+        oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
     ),
-    match WmmParameters::new(
-        4,
+    WmmParameterSet::new(
+        oer_portable_values_bounded::bits::U8::constant::<4>(),
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [WmmAcParameters {
             admission_control_mandatory: false,
@@ -79,10 +77,7 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
             ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
             txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(0),
         }; 4],
-    ) {
-        Some(value) => value,
-        None => panic!("the WMM parameters fit their fields"),
-    },
+    ),
     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(value) => value,

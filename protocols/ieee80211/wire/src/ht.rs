@@ -11,6 +11,7 @@ use crate::channel::{Channel, ChannelWidth};
 use crate::element::ElementId;
 use crate::phy::HtMcs;
 use crate::protection::HtOperationProtection;
+use oer_portable_values_bounded::bits::U8;
 
 pub const HT_CAPABILITY_IE_LEN: usize = 28;
 pub const HT_OPERATION_IE_LEN: usize = 24;
@@ -58,30 +59,29 @@ impl HtDuplicateMcs32 {
 ///
 /// The encoder replaces channel-width and short-GI bits in the capability
 /// base with values derived from the validated BSS channel. The caller supplies its
-/// reviewed A-MPDU receive limits and one-stream MCS advertisement.
+/// reviewed A-MPDU receive limits; the MCSs are those of one stream, 0 to 7, in both directions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtLocalCapabilities {
     capability_info: HtCapabilityInfo,
-    ampdu_parameters: u8,
-    rx_mcs_0_to_7: u8,
-    tx_mcs_parameters: u8,
+    ampdu_parameters: HtAmpduParameters,
 }
 
 impl HtLocalCapabilities {
     pub const fn new(
         capability_info: HtCapabilityInfo,
-        ampdu_parameters: u8,
-        rx_mcs_0_to_7: u8,
-        tx_mcs_parameters: u8,
+        ampdu_parameters: HtAmpduParameters,
     ) -> Self {
         Self {
             capability_info,
             ampdu_parameters,
-            rx_mcs_0_to_7,
-            tx_mcs_parameters,
         }
     }
 }
+
+/// The first octet of the receive MCS bitmap: MCS 0 to 7, all of one stream.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.4 (Supported MCS Set field).
+const ONE_STREAM_MCS: u8 = 0xff;
 
 /// Build the complete one-stream HT Capabilities element for one BSS.
 pub const fn ht_capability_ie(
@@ -117,14 +117,13 @@ pub const fn ht_capability_ie_for_peer(
         .to_bytes();
     let mut element = [0_u8; HT_CAPABILITY_IE_LEN];
     element[0] = ElementId::HT_CAPABILITIES.value();
-    element[1] = 26;
+    element[1] = crate::encoding::octet::<{ HT_CAPABILITY_IE_LEN - 2 }>();
     element[2] = c0;
     element[3] = c1;
-    let local_ampdu_parameters = local_ht.ampdu_parameters;
-    element[4] = match peer {
+    let local = local_ht.ampdu_parameters;
+    let [ampdu_parameters] = match peer {
         Some(peer) => {
-            let local = HtAmpduParameters::from_bytes([local_ampdu_parameters]);
-            let peer = HtAmpduParameters::from_bytes([peer.ampdu_parameters]);
+            let peer = peer.ampdu_parameters;
             let exponent = if local.exponent().get() < peer.exponent().get() {
                 local.exponent()
             } else {
@@ -135,16 +134,17 @@ pub const fn ht_capability_ie_for_peer(
             } else {
                 peer.spacing()
             };
-            // Both values were decoded from these exact-width fields above.
             HtAmpduParameters::from_bytes([0])
                 .with_exponent(exponent)
                 .with_spacing(spacing)
-                .to_bytes()[0]
         }
-        None => local_ampdu_parameters,
-    };
-    element[5] = local_ht.rx_mcs_0_to_7;
-    element[17] = local_ht.tx_mcs_parameters;
+        None => local,
+    }
+    .to_bytes();
+    element[4] = ampdu_parameters;
+    element[5] = ONE_STREAM_MCS;
+    let [tx_mcs] = HtTxMcs::from_bytes([0]).with_defined(true).to_bytes();
+    element[17] = tx_mcs;
     element
 }
 
@@ -156,18 +156,12 @@ pub const fn ht_operation_ie(
 ) -> [u8; HT_OPERATION_IE_LEN] {
     let mut element = [0_u8; 24];
     element[0] = ElementId::HT_OPERATION.value();
-    element[1] = 22;
+    element[1] = crate::encoding::octet::<{ HT_OPERATION_IE_LEN - 2 }>();
     element[2] = channel.number();
-    element[3] = match channel.width() {
-        // Secondary-channel offset zero and STA channel width zero select
-        // HT20.
-        ChannelWidth::Mhz20 => 0,
-        // IEEE secondary offset one and STA channel width one.
-        ChannelWidth::Mhz40Above => 0x05,
-        // IEEE secondary offset three and STA channel width one.
-        ChannelWidth::Mhz40Below => 0x07,
-    };
-    element[4] = protection.information_byte();
+    let [width] = HtOperationInfo::of(channel.width()).to_bytes();
+    element[3] = width;
+    let [protection] = protection.information().to_bytes();
+    element[4] = protection;
     element
 }
 
@@ -201,7 +195,7 @@ impl BasicHtMcsSet {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtPeerCapabilities {
     capability_info: HtCapabilityInfo,
-    ampdu_parameters: u8,
+    ampdu_parameters: HtAmpduParameters,
     rx_ht_duplicate_mcs32: bool,
 }
 
@@ -229,7 +223,7 @@ impl HtPeerCapabilities {
         self.capability_info.dsss_cck_40()
     }
 
-    pub const fn ampdu_parameters(self) -> u8 {
+    pub const fn ampdu_parameters(self) -> HtAmpduParameters {
         self.ampdu_parameters
     }
 
@@ -264,7 +258,7 @@ pub fn ht_peer_capabilities(bytes: &[u8]) -> Option<HtPeerCapabilities> {
         {
             return Some(HtPeerCapabilities {
                 capability_info: HtCapabilityInfo::from_bytes([c0, c1]),
-                ampdu_parameters,
+                ampdu_parameters: HtAmpduParameters::from_bytes([ampdu_parameters]),
                 rx_ht_duplicate_mcs32: HtMcs32Octet::from_bytes([
                     record[HtDuplicateMcs32::CAPABILITY_IE_BYTE]
                 ])
@@ -296,8 +290,7 @@ impl HtCapabilityInfo {
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.2 (HT Capabilities Info field,
     /// SM Power Save subfield: 0 static, 1 dynamic, 3 disabled).
-    pub const SM_POWER_SAVE_DISABLED: oer_portable_values_bounded::bits::U8<2> =
-        oer_portable_values_bounded::bits::U8::constant::<3>();
+    pub const SM_POWER_SAVE_DISABLED: U8<2> = U8::constant::<3>();
 }
 
 oer_portable_values_wire::bitfield! {
@@ -312,8 +305,7 @@ impl HtAmpduParameters {
     /// octets.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3 (A-MPDU Parameters field).
-    pub const EXPONENT_65535_OCTETS: oer_portable_values_bounded::bits::U8<2> =
-        oer_portable_values_bounded::bits::U8::constant::<3>();
+    pub const EXPONENT_65535_OCTETS: U8<2> = U8::constant::<3>();
 
     /// The Maximum A-MPDU Length the exponent names: `2^(13 + exponent) - 1`
     /// octets.
@@ -332,16 +324,27 @@ impl HtAmpduParameters {
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.55 (HT Operation element).
     pub struct HtOperationInfo[1] (little) {
-        pub secondary, with_secondary: u8 = 0..2;
-        pub width40, with_width40: bool = 2..3;
+        secondary, with_secondary: (u8) = 0..2;
+        width40, with_width40: bool = 2..3;
     }
 }
 
 impl HtOperationInfo {
+    /// Of a BSS so wide: 40 MHz names its second channel, and lets its stations send on both.
+    pub const fn of(width: ChannelWidth) -> Self {
+        Self::from_bytes([0])
+            .with_secondary(match width {
+                ChannelWidth::Mhz20 => U8::ZERO,
+                ChannelWidth::Mhz40Above => U8::constant::<1>(),
+                ChannelWidth::Mhz40Below => U8::constant::<3>(),
+            })
+            .with_width40(!matches!(width, ChannelWidth::Mhz20))
+    }
+
     /// How wide the BSS is: 40 MHz where it names its second channel and lets its stations send on
     /// both (IEEE Std 802.11-2024, 11.15.4.2).
     pub const fn width(self) -> ChannelWidth {
-        match (self.width40(), self.secondary()) {
+        match (self.width40(), self.secondary().get()) {
             (true, 1) => ChannelWidth::Mhz40Above,
             (true, 3) => ChannelWidth::Mhz40Below,
             _ => ChannelWidth::Mhz20,

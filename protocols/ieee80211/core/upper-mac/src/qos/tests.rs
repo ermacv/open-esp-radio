@@ -9,7 +9,7 @@ fn edca(restricted: &[WmmAccessCategory]) -> WmmParameterSet {
         ..defaults.access_category(category)
     };
     WmmParameterSet::new(
-        1,
+        oer_portable_values_bounded::bits::U8::constant::<1>(),
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [
             record(WmmAccessCategory::BestEffort),

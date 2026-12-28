@@ -4,9 +4,7 @@ use crate::qos::Tid;
 
 const TEST_HT_CAPABILITIES: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::new(
     crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
-    0x03,
-    0xff,
-    0x01,
+    crate::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 
 use super::*;

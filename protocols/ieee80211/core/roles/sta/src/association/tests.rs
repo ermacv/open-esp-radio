@@ -115,7 +115,7 @@ mod associated_peer {
         let PeerFormat::He { ht, he } = peer.format else {
             panic!("an HE association has an HE peer: {:?}", peer.format)
         };
-        assert_eq!(ht.ampdu_parameters(), 0x17);
+        assert_eq!(ht.ampdu_parameters().to_bytes(), [0x17]);
         assert_eq!(he.state.bss_color().get(), 5);
         // The MAC's facts are made of the peer's: spacing 5 of 0x17, and the AID.
         assert_eq!(
@@ -247,7 +247,10 @@ mod associated_peer {
         };
         for phy in [ht_mode(), he_mode()] {
             let peer = derive(&response, phy);
-            assert_eq!(peer.format.ht().unwrap().ampdu_parameters(), 0x0b);
+            assert_eq!(
+                peer.format.ht().unwrap().ampdu_parameters().to_bytes(),
+                [0x0b]
+            );
             assert_eq!(peer.protection.ht, HtProtectionMode::TwentyMhz);
         }
         response.ht_operation = HtOperationSaid::Operates {
@@ -509,7 +512,9 @@ mod associated_peer {
         access_point.set_ht_operation_ie(Some(ht_operation));
         let peer = StaAssociatedPeer::derive(
             &access_point,
-            oer_protocols_ieee80211_wire::protection::ErpProtection::from_information(Some(0x07)),
+            oer_protocols_ieee80211_wire::protection::ErpProtection::new(
+                oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x07]),
+            ),
             &response(0),
             (ANY, ht_mode()),
             channel_6(),
