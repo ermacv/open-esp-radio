@@ -237,7 +237,7 @@ static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::u
 /// The board's interfaces, each with a network behind it.
 pub(crate) const SIDES: usize = if cfg!(feature = "both") { 2 } else { 1 };
 /// The received units that a network has at once, and the places that it gives to copy into.
-pub(crate) const UNITS: usize = 4;
+pub(crate) const UNITS: usize = 16;
 pub(crate) const COPIES: usize = 2;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of a place to copy into: the longest payload of an Ethernet frame.

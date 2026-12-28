@@ -72,7 +72,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 pub mod radio;
 
-use crate::gather::Gather;
+use crate::gather::{Gather, begins};
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Down as Unit;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
@@ -505,7 +505,9 @@ impl<
             None => self.staging.came_home(),
         };
         if let Some(served) = served {
+            let began = begins();
             self.receive.look(served);
+            self.gather.counts.ends(0, began);
         }
         self.gathers(now);
         let units = self.receive.ends.gathered.len();
@@ -541,7 +543,9 @@ impl<
         hart: &V::Hart,
         staged: &mut StagedPlaces,
     ) -> Emptied {
+        let began = begins();
         self.receive.serve(served);
+        self.gather.counts.ends(0, began);
         let Some(now) = self.gather.at else {
             return Emptied::No;
         };
@@ -553,7 +557,9 @@ impl<
             gather,
         } = self;
         let before = receive.ends.gathered.len();
+        let began = begins();
         let up = staging.stage(arena, &mut receive.ends, reception, staged);
+        gather.counts.ends(1, began);
         gather.served(now, before.saturating_sub(receive.ends.gathered.len()));
         let taken = u32::try_from(staging.taken()).unwrap_or(u32::MAX);
         gather.counts.most_staged = gather.counts.most_staged.max(taken);
@@ -1262,6 +1268,7 @@ where
 {
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, now: Instant) -> Facts {
+        let began = begins();
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
@@ -1283,6 +1290,7 @@ where
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
             runs.line.again();
         }
+        self.parts.rx.gather().counts.ends(2, began);
         Facts { tx, rx, needs_stop }
     }
 

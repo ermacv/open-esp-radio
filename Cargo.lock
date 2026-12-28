@@ -4097,6 +4097,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
+ "heapless",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",

@@ -39,6 +39,31 @@ pub struct Counts {
     /// Cycles from a unit's landing to its loan to the network, in 64s.
     pub waited: u32,
     pub longest: u32,
+    /// The ring's service, the staging and the look at the facts, the first of all in it: the
+    /// instructions and the cycles, in 64s, and how often.
+    pub steps: [[u32; 3]; 3],
+}
+
+/// When a step began.
+#[inline(always)]
+pub fn begins() -> (u32, u32) {
+    (
+        oer_portable_machine_riscv::instret32(),
+        oer_portable_machine_riscv::cycle32().count(),
+    )
+}
+
+impl Counts {
+    /// The step `at` ended.
+    #[inline(always)]
+    pub fn ends(&mut self, at: usize, (ran, cycles): (u32, u32)) {
+        let (now, cycle) = begins();
+        if let Some([of, took, often]) = self.steps.get_mut(at) {
+            *of = of.wrapping_add(now.wrapping_sub(ran));
+            *took = took.wrapping_add(cycle.wrapping_sub(cycles));
+            *often = often.wrapping_add(1);
+        }
+    }
 }
 
 /// Why a round goes: an index of [`Counts::by`].
@@ -94,6 +119,7 @@ impl Gather {
                 offered: 0,
                 waited: 0,
                 longest: 0,
+                steps: [[0; 3]; 3],
             },
         }
     }

@@ -600,6 +600,8 @@ pub struct Gathers {
     pub cycles: u32,
     pub instructions: u32,
     pub polls: u32,
+    /// The ring's service, the staging and the look at the facts: 64 instructions, 64 cycles, times.
+    pub steps: [[u32; 3]; 3],
 }
 
 /// The answer.

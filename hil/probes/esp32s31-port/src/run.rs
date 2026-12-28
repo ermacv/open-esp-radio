@@ -850,6 +850,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             cycles: cycles / 64,
             instructions: instructions / 64,
             polls,
+            steps: counts
+                .steps
+                .map(|[ran, cycles, often]| [ran / 64, cycles / 64, often]),
         })
     }
 
