@@ -192,9 +192,24 @@ at-boot = "kept"
 
 [[sections]]
 image = "runtime"
+id = "entry_text"
+bounds = ["__runtime_entry_text_start", "__runtime_entry_text_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "rodata"
+bounds = ["__runtime_rodata_start", "__runtime_rodata_end"]
+load = ["__runtime_rodata_load_start", "__runtime_rodata_load_end"]
+at-boot = "as-placed"
+
+# The last to be copied: the entry's `fence.i` follows.
+[[sections]]
+image = "runtime"
 id = "text"
 bounds = ["__runtime_text_start", "__runtime_text_end"]
-at-boot = "kept"
+load = ["__runtime_text_load_start", "__runtime_text_load_end"]
+at-boot = "as-placed"
 
 [[sections]]
 image = "bootstrap"
@@ -661,8 +676,19 @@ region = "sram"
 requires = "dma"
 inputs = [[".dma.bss", ".dma.bss.*"]]
 
-# Ordinary code directly after the SRAM load images: its address and load
-# address are one, so the flat payload stays contiguous.
+# Ordinary code directly after the SRAM load images: where it runs there, its address
+# and load address are one, so the flat payload stays contiguous. Where it runs elsewhere
+# the entry copies it, and what runs before that copy ends (the entry, the painting of the
+# stacks, the FPU's switch, which a second hart's entry calls too) stays with the payload.
+[[link.outputs]]
+image = "runtime"
+name = ".entry.text"
+span = "entry_text"
+region = "psram"
+requires = "code"
+beside-copied = "text"
+inputs = [[".text._start", ".text._runtime_stack_bootstrap", ".text.runtime_fpu"]]
+
 [[link.outputs]]
 image = "runtime"
 name = ".text"
@@ -681,6 +707,7 @@ inputs = [
 [[link.outputs]]
 image = "runtime"
 name = ".rodata"
+span = "rodata"
 region = { standard = "rodata" }
 requires = "constants"
 body = "texts-name"
@@ -937,7 +964,8 @@ inputs = [[".esp.metadata", ".esp.metadata.*"]]
 [placement]
 name = "psram-code-psram-data"
 image = { span = ["image"], origin = "runtime-psram" }
-entry = { symbol = "_runtime_start", span = ["text"] }
+# The entry lies in the ordinary code, or beside it where the entry copies that.
+entry = { symbol = "_runtime_start", span = ["text"], beside-copied = ["entry_text"] }
 range = [
     # A standard section's region is the image's word, or the chip's
     # (`[memory] sections`).

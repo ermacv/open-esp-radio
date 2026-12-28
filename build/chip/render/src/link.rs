@@ -15,6 +15,7 @@ use crate::StagedLayout;
 use crate::parts::{Datum, HartStacks, Source};
 use alloc::{format, string::String, vec::Vec};
 use oer_build_chip_facts::Vectors;
+use oer_build_chip_facts::sections::Layout;
 use oer_build_chip_facts::stacks::{
     Stack, region_environment, section_environment, size_environment,
 };
@@ -143,6 +144,17 @@ fn link(
         out.arguments.push(argument);
     }
     Ok(out)
+}
+
+/// The rows of the image that the build script which calls makes a part of: each standard
+/// section in the region that the image's variable names, or in the chip's. The script runs
+/// again where one changes.
+pub fn image_rows(facts: &oer_build_chip_facts::Facts) -> crate::Result<Layout> {
+    crate::script::placed(facts, |section| {
+        let key = section_environment(section);
+        std::println!("cargo:rerun-if-env-changed={key}");
+        region_of(&|variable| std::env::var(variable).ok(), &key)
+    })
 }
 
 /// The region the image names for hart `hart`'s task stack.

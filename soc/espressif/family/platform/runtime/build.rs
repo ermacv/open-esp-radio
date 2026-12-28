@@ -71,8 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         String::new()
     };
     let secondary_rust = oer_build_chip_render::vectors::secondary_rust(&vectors);
-    // The layout's sections are the family's: every chip shares them.
-    let layout = oer_build_chip_facts::sections::family()?;
+    // The layout's sections are the family's; which of them the entry copies follows from
+    // where the image says that they lie.
+    let layout = oer_build_chip_render::link::image_rows(&facts)?;
     for (name, text) in [
         (
             "section-symbols.rs",

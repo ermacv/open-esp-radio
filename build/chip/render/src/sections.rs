@@ -218,7 +218,7 @@ fn zeroed(layout: &Layout) -> Vec<Zeroed<'_>> {
             let zeroed_by = match section.at_boot {
                 AtBoot::Zeroed => "the runtime entry (`entry.rs`)",
                 AtBoot::Refused => "unsupported: the linker requires an empty region",
-                AtBoot::Copied | AtBoot::Kept => return None,
+                AtBoot::Copied | AtBoot::Kept | AtBoot::AsPlaced => return None,
             };
             let output = layout.link.outputs_in(section).next()?;
             let [start, end] = section.bounds.as_ref()?;

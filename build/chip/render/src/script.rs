@@ -82,21 +82,7 @@ pub fn tracked_with(
     section: impl Fn(StandardSection) -> Result<Option<RuntimeRegion>>,
 ) -> Result<(Scripts, Vec<String>)> {
     let (facts, files) = oer_build_chip_facts::tracked::facts(id)?;
-    let chip = facts
-        .memory
-        .as_ref()
-        .ok_or("a chip's scripts need `[memory]`")?
-        .sections;
-    let mut image = Vec::new();
-    for standard in StandardSection::ALL {
-        image.push((standard, section(standard)?));
-    }
-    let rows = oer_build_chip_facts::sections::family()?.placed(&chip.with(|wanted| {
-        image
-            .iter()
-            .find(|(section, _)| *section == wanted)
-            .and_then(|(_, region)| *region)
-    }));
+    let rows = placed(&facts, section)?;
     let mut vectors = Vectors::of(&facts)?;
     for hart in 0..vectors.harts {
         if let Some(region) = stack(hart)? {
@@ -113,6 +99,31 @@ pub fn tracked_with(
         module_file,
     })?;
     Ok((scripts, layout_files))
+}
+
+/// The family's rows of an image of the chip `facts` whose word of the region of a standard
+/// section is `section`'s: what it leaves out is the chip's.
+pub fn placed(
+    facts: &Facts,
+    section: impl Fn(StandardSection) -> Result<Option<RuntimeRegion>>,
+) -> Result<Layout> {
+    let chip = facts
+        .memory
+        .as_ref()
+        .ok_or("a chip's sections need `[memory]`")?
+        .sections;
+    let mut image = Vec::new();
+    for standard in StandardSection::ALL {
+        image.push((standard, section(standard)?));
+    }
+    Ok(
+        oer_build_chip_facts::sections::family()?.placed(&chip.with(|wanted| {
+            image
+                .iter()
+                .find(|(section, _)| *section == wanted)
+                .and_then(|(_, region)| *region)
+        })),
+    )
 }
 
 /// The chip's scripts, checked together: each entry with the module's part.
@@ -328,6 +339,22 @@ impl<'a> Chip<'a> {
             .ok_or_else(|| format!("the {image:?} image has no span `{id}`").into())
     }
 
+    /// The bounds of the code that the runtime's entry lies in.
+    fn entry_text(&self) -> Result<&[String; 2]> {
+        let entry = self
+            .facts
+            .placement
+            .as_ref()
+            .and_then(|placement| placement.entry.as_ref())
+            .ok_or("the runtime's `[placement]` names its entry's text")?;
+        let link = &self.rows.link;
+        let text = link
+            .outputs_of(SectionImage::Runtime)
+            .find(|row| row.name == ".text")
+            .ok_or("the runtime has a `.text`")?;
+        Ok(entry.text_of(Some(text.region), link.runtime.load))
+    }
+
     fn bounds(&self, image: SectionImage, id: &str) -> Result<&[String; 2]> {
         self.span(image, id)?
             .bounds
@@ -411,7 +438,9 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     } else {
         &[payload_end.clone(), payload_end.clone()]
     };
-    let [text_start, text_end] = chip.bounds(SectionImage::Runtime, "text")?;
+    // The code that the bootstrap jumps into: the ordinary code, or what lies beside it
+    // where the entry copies that.
+    let [text_start, text_end] = chip.entry_text()?;
     let symbols = &chip.rows.link.symbols;
     let header = |fact: &str| family(format!("`[staged.stage-two]`: {fact}"));
     for word in &stage_two.words {
@@ -630,6 +659,9 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
         }
         Some(AtBoot::Zeroed | AtBoot::Refused) if first => Contents::Zeroed,
         Some(AtBoot::Zeroed | AtBoot::Refused) => Contents::Continues(Range::Zeroed),
+        Some(AtBoot::AsPlaced) => {
+            return Err(format!("the rows place no `{}`", row.name).into());
+        }
         Some(AtBoot::Kept) | None => match row.bytes {
             // An image whose loader fills one region alone copies the rest itself.
             Bytes::Loaded
@@ -729,7 +761,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
     let mut after = Vec::new();
     if last
         && let Some(span) = span
-        && let (AtBoot::Copied, Some([load_start, load_end])) = (span.at_boot, &span.load)
+        && let Some([load_start, load_end]) = &span.load
     {
         let first_name = members
             .first()
@@ -983,13 +1015,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
 fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     let entry = &chip.rows.link.runtime.entry;
-    let placement = chip
-        .facts
-        .placement
-        .as_ref()
-        .and_then(|placement| placement.entry.as_ref())
-        .ok_or("the runtime's `[placement]` names its entry's text")?;
-    let [start, end] = &placement.text;
+    let [start, end] = chip.entry_text()?;
     items.push(assert(
         Expr::symbol(entry)
             .ge(Expr::symbol(start))

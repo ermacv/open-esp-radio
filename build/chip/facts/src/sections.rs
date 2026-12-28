@@ -48,6 +48,10 @@ pub enum AtBoot {
     Refused,
     /// The entry does not touch it.
     Kept,
+    /// Of a standard section: copied where it runs in another region than the one its image is
+    /// loaded in, kept where it is loaded. [`Layout::placed`] puts the one or the other
+    /// in its place.
+    AsPlaced,
 }
 
 /// One span of output sections of one image: its output sections are the
@@ -63,7 +67,7 @@ pub struct Section {
     /// by no symbol of its own.
     pub bounds: Option<[String; 2]>,
     /// The symbols of its load image's `[start, end)`, for a span the entry
-    /// copies.
+    /// copies or may copy: of one that is read where it is loaded, its bounds.
     pub load: Option<[String; 2]>,
     pub at_boot: AtBoot,
 }
@@ -205,6 +209,9 @@ pub struct Output {
     pub place: OutputPlace,
     #[serde(default)]
     pub bytes: Bytes,
+    /// The standard section that this output stands beside: it is there only where the
+    /// entry copies that section, and takes from it what runs before the copy.
+    pub beside_copied: Option<crate::StandardSection>,
     pub body: Option<Body>,
     pub least: Option<Least>,
     #[serde(default)]
@@ -441,9 +448,36 @@ pub struct Layout {
 
 impl Layout {
     /// These rows with each standard section in its region of `regions`, the image's
-    /// word or the chip's.
+    /// word or the chip's, and with what follows of it: whether the entry copies the
+    /// section, and the outputs and spans that are there only where it does.
     #[must_use]
     pub fn placed(mut self, regions: &crate::StandardSections) -> Self {
+        let loaded = self.link.runtime.load;
+        let copied = |section| Some(LinkRegion::from(regions.of(section))) != loaded;
+        self.link
+            .outputs
+            .retain(|output| output.beside_copied.is_none_or(copied));
+        let outputs = &self.link.outputs;
+        self.sections.retain(|span| {
+            span.at_boot != AtBoot::Kept
+                || outputs.iter().any(|output| {
+                    output.image == span.image && output.span.as_deref() == Some(&span.id)
+                })
+        });
+        for span in &mut self.sections {
+            if span.at_boot == AtBoot::AsPlaced {
+                let elsewhere = outputs.iter().any(|output| {
+                    output.image == span.image
+                        && output.span.as_deref() == Some(&span.id)
+                        && matches!(output.region, LinkRegion::Standard(section) if copied(section))
+                });
+                span.at_boot = if elsewhere {
+                    AtBoot::Copied
+                } else {
+                    AtBoot::Kept
+                };
+            }
+        }
         for output in &mut self.link.outputs {
             if let LinkRegion::Standard(section) = output.region {
                 output.region = regions.of(section).into();
@@ -497,6 +531,9 @@ impl Layout {
                     section.name()
                 )
                 .into());
+            }
+            if output.beside_copied.is_some() && output.image != SectionImage::Runtime {
+                return Err(format!("{name}: only the runtime copies a section").into());
             }
             if self.link.requirement(&output.requires).is_none() {
                 return Err(
@@ -605,7 +642,7 @@ pub fn check(sections: &[Section]) -> Result<()> {
             return Err(format!("{name}: a second span of that id").into());
         }
         let (bounded, loaded) = match section.at_boot {
-            AtBoot::Copied => (true, true),
+            AtBoot::Copied | AtBoot::AsPlaced => (true, true),
             AtBoot::Zeroed | AtBoot::Refused => (true, false),
             AtBoot::Kept => (false, false),
         };
@@ -615,7 +652,9 @@ pub fn check(sections: &[Section]) -> Result<()> {
         if loaded && section.load.is_none() {
             return Err(format!("{name}: a copied span needs its load bounds").into());
         }
-        if section.image == SectionImage::Bootstrap && section.at_boot == AtBoot::Copied {
+        if section.image == SectionImage::Bootstrap
+            && matches!(section.at_boot, AtBoot::Copied | AtBoot::AsPlaced)
+        {
             return Err(format!("{name}: the bootstrap copies nothing").into());
         }
     }
@@ -706,6 +745,13 @@ pub(crate) fn resolve_spans(table: &mut Table) -> Result<()> {
             "text".to_string(),
             Value::Array(alloc::vec![Value::String(start), Value::String(end)]),
         );
+        if let Some(value) = entry.remove("beside-copied") {
+            let [start, end] = span(&value)?;
+            entry.insert(
+                "beside-copied-text".to_string(),
+                Value::Array(alloc::vec![Value::String(start), Value::String(end)]),
+            );
+        }
     }
     if let Some(Value::Array(rules)) = placement.get_mut("range") {
         for rule in rules {
