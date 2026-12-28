@@ -476,6 +476,7 @@ mod tests {
     fn the_harts_extensions_follow_the_required_flags() {
         let s31 = TargetFeatures::of(
             "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            oer_build_chip_facts::MisalignedAccess::Fast,
             "riscv32imafc-unknown-none-elf",
         )
         .unwrap();
@@ -491,7 +492,7 @@ mod tests {
             flags[flags.len() - 4..],
             [
                 "-C",
-                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+relax",
+                "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+unaligned-scalar-mem,+relax",
                 "-C",
                 "link-arg=--no-relax-gp",
             ]

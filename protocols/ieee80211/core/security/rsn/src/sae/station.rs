@@ -11,7 +11,7 @@
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
+use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, SaeOfferedCommit};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
 use super::computation::{
@@ -133,14 +133,15 @@ impl SaeCommitted {
     /// It is the station's own, sent back ([`SaeError::Reflection`]), which
     /// answers nothing. Else the exchange fails: one of its two values is the station's own
     /// ([`SaeError::HalfReflected`]), or a number is out of its range.
-    pub fn offered(&self, peer: SaeCommitValues) -> Result<SaeClaim, SaeError> {
-        match likeness(&peer, &self.own.values) {
+    pub fn offered(&self, peer: SaeOfferedCommit<'_>) -> Result<SaeClaim, SaeError> {
+        match likeness(&peer.values, &self.own.values) {
             Likeness::Another => {}
             Likeness::Same => return Err(SaeError::Reflection),
             Likeness::Half => return Err(SaeError::HalfReflected),
         }
-        // The station offers one group: no other was refused before.
-        Claimed::new(peer, &[]).map(SaeClaim)
+        // The access point salts the keyseed with the groups that it names, and the station, which names none, with
+        // the same (IEEE Std 802.11-2024, 12.4.5.4).
+        Claimed::new(peer.values, peer.rejected_groups).map(SaeClaim)
     }
 
     /// Compute the keys with the access point's Commit.

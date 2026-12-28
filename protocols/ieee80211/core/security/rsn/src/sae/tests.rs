@@ -3,7 +3,7 @@ use super::whole::{
     peer_element, point, sswu,
 };
 use super::*;
-use oer_protocols_ieee80211_wire::sae::SAE_COMMIT_LEN;
+use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeOfferedCommit};
 use p256::{
     FieldElement, ProjectivePoint,
     elliptic_curve::{
@@ -64,11 +64,12 @@ fn hunting_and_pecking_matches_annex_j10() {
         Ok(SAE_COMMIT_LEN)
     );
     assert_eq!(body, hex::<SAE_COMMIT_LEN>(LOCAL_COMMIT));
-    let peer = SaeCommitValues::parse(
+    let peer = SaeOfferedCommit::parse(
         &hex::<SAE_COMMIT_LEN>(PEER_COMMIT),
         oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
     )
-    .unwrap();
+    .unwrap()
+    .values;
     let keys = commit.process(peer).unwrap();
     assert_eq!(keys.kck.0, hex(KCK));
     assert_eq!(keys.pmk.as_bytes(), &hex(PMK));

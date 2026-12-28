@@ -55,6 +55,8 @@ module names it.
   firmware may build for less than the harts run.
 - `vendor-extensions` names the non-standard extensions that every hart has, as the
   vendor's toolchain does: `x` and lowercase letters or digits.
+- `misaligned-access` is what the harts do with a load or a store of a half or a word off its
+  alignment: `fast`, or `avoided`, which a chip has that states nothing.
 
 ## Derived facts
 

@@ -424,7 +424,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         };
         let place = ChainKey::Group(Index::<GROUPS>::FIRST.entry(&self.keys).at());
         let number =
-            |_: &DataHeaderTemplate, ethernet: &EthernetHeader| match IndividualAddress::new(
+            |_: &DataHeaderTemplate<'_>, ethernet: &EthernetHeader| match IndividualAddress::new(
                 ethernet.destination,
             ) {
                 Some(_) => Err(IntakeRefusal::NotToAGroup),

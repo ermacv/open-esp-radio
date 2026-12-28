@@ -3,7 +3,7 @@
 
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId};
 
 use crate::{Ptk, frames::RsnGtk};
 
@@ -14,29 +14,34 @@ pub enum RsnKeyKind {
     Group(GroupKeyId),
 }
 
+/// The packet number that a Key RSC says, or that it says none.
+pub type KeyRsc = Result<CcmpPacketNumber, CcmpReceiveSequenceError>;
+
 /// One key installation request with all key material owned by the request.
 pub struct RsnKeyInstall {
     peer: Eui48,
     kind: RsnKeyKind,
-    receive_sequence: [u8; 8],
+    received: KeyRsc,
     key: Ccmp128Key,
 }
 
 impl RsnKeyInstall {
-    pub fn pairwise(peer: Eui48, receive_sequence: [u8; 8], ptk: &Ptk) -> Self {
+    /// The pairwise key of `ptk`, under which nothing was received.
+    pub fn pairwise(peer: Eui48, ptk: &Ptk) -> Self {
         Self {
             peer,
             kind: RsnKeyKind::Pairwise,
-            receive_sequence,
+            received: Ok(CcmpPacketNumber::ZERO),
             key: ptk.install_key(),
         }
     }
 
-    pub fn group(gtk: &RsnGtk, receive_sequence: [u8; 8]) -> Self {
+    /// The group key `gtk`, whose message says the Key RSC `received`.
+    pub fn group(gtk: &RsnGtk, received: KeyRsc) -> Self {
         Self {
             peer: Eui48::BROADCAST,
             kind: RsnKeyKind::Group(gtk.key_id()),
-            receive_sequence,
+            received,
             key: gtk.install_key(),
         }
     }
@@ -49,8 +54,9 @@ impl RsnKeyInstall {
         self.kind
     }
 
-    pub const fn receive_sequence(&self) -> &[u8; 8] {
-        &self.receive_sequence
+    /// Above which packet number frames are received under it.
+    pub const fn received(&self) -> KeyRsc {
+        self.received
     }
 
     pub const fn key(&self) -> &Ccmp128Key {

@@ -81,7 +81,7 @@ impl Boot for Observed<'_> {
     }
 
     fn stack_depths(&mut self, GetStackDepths: GetStackDepths) -> StackDepths {
-        let octets = |depth: stacks::Depth| u32::try_from(depth.octets()).unwrap_or(u32::MAX);
+        let octets = |depth: stacks::Depth| depth.octets().get();
         StackDepths {
             harts: stacks::depths().map(|hart| HartStacks {
                 task: octets(hart.task),
@@ -146,7 +146,7 @@ fn end(end: &start::End<Trapped>) -> End {
             }),
         },
         start::End::Panic(record) => End::Panic(PlatformPanic {
-            hart: record.hart,
+            hart: record.hart.octet(),
             in_interrupt: record.in_interrupt,
             interrupted_pc: record.interrupted_pc,
             // At most 48 bytes, the protocol's bound.
@@ -158,7 +158,7 @@ fn end(end: &start::End<Trapped>) -> End {
         start::End::InvalidHart { raw } => End::InvalidHart { raw: *raw },
         start::End::Fault(fault) => End::Fault {
             name: named(fault.reason.name()),
-            hart: fault.hart,
+            hart: fault.hart.get(),
             observations: fault.observations,
         },
         start::End::Refused(reason) => End::Refused {
@@ -180,8 +180,7 @@ fn named<'t, N: TryFrom<&'t str> + Default>(text: &'t str) -> N {
 fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -> ExceptionFault {
     ExceptionFault {
         trap: TrapState {
-            // A hart number the runtime retained; never above one.
-            hart: u8::try_from(trap.hart).unwrap_or(u8::MAX),
+            hart: trap.hart.octet(),
             mcause: trap.mcause,
             mepc: trap.mepc,
             mtval: trap.mtval,

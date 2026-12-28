@@ -17,7 +17,7 @@
 //! - Places are given in the order of arrival, and the present exchange goes
 //!   to its end before the next one begins.
 //!
-//! # A Confirm never comes early
+//! # A Confirm that comes early
 //!
 //! DEPARTURE: our Commit goes when the keys of both are there. A station
 //! answers it with its Confirm as soon as its own keys are, and repeats
@@ -27,6 +27,12 @@
 //! task's queue meanwhile (`components/wpa_supplicant/src/ap/ieee802_11.c`,
 //! `sae_sm_step`; `esp_supplicant/src/esp_wpa3.c`, `esp_wpa3_hostap_task`, of
 //! the revision below). The owner's word, 2026-12-26.
+//!
+//! One station has our Commit before we have the keys all the same: the one that begins anew within its exchange,
+//! for which the same Commit of ours serves again. The first copy may still be on its way, and the station answers it.
+//! Its Confirm is kept until the keys are there and is read then ([`SaeResponder::read_early`]). One is kept,
+//! the last that came. Anybody can send one, so one that does not verify says nothing to the station: the exchange
+//! goes on as if none had come, and ends by its time when the station's own was the one that lost its place.
 //!
 //! # An engine that stops
 //!
@@ -60,6 +66,7 @@ use oer_protocols_ieee80211_wire::sae::access_point::{
     SaeBody, SaeCommitRefusal, SaeReceivedCommit,
 };
 use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
@@ -122,7 +129,29 @@ struct Admitted {
     commit: Claimed,
     /// Our Commit, when the station has it already and repeated its own: it
     /// serves again.
-    sent: Option<OwnCommit>,
+    sent: Option<Sent>,
+}
+
+/// Our Commit that a station may have, while the keys with its new one are still to come.
+struct Sent {
+    own: OwnCommit,
+    confirm: Option<EarlyConfirm>,
+}
+
+/// A station's Confirm that waits for the keys.
+#[derive(Clone, Copy)]
+struct EarlyConfirm {
+    body: [u8; SAE_CONFIRM_LEN],
+    heard: SequenceControl,
+}
+
+/// Whether a Confirm may come before the keys.
+enum Early {
+    /// The station has no Commit of ours, so none of its Confirms answers one.
+    Never,
+    /// It may have one, and none came yet.
+    Awaited,
+    Came(EarlyConfirm),
 }
 
 /// What is computed of an exchange whose station's element is a point.
@@ -141,6 +170,7 @@ enum Computing {
         method: SaePwe,
         commit: PeerCommit,
         own: OwnCommit,
+        early: Early,
         part: KeysPart,
     },
 }
@@ -154,9 +184,11 @@ impl Computing {
 }
 
 /// What came of the Confirms of a station that is answered.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 enum Confirms {
     Awaited,
+    /// One came before the keys and is to be read.
+    Early(EarlyConfirm),
     /// One came and did not verify.
     Wrong,
 }
@@ -225,7 +257,7 @@ impl Exchange {
             | Self::Computing(..)
             | Self::Abandoned
             | Self::Committed {
-                confirms: Confirms::Awaited,
+                confirms: Confirms::Awaited | Confirms::Early(_),
                 ..
             } => true,
             Self::Free
@@ -330,6 +362,7 @@ pub struct SaeCounts {
 #[must_use = "admit the station, or say that it has no place"]
 pub struct SaeProven<'r> {
     accepted: SaeAccepted,
+    heard: SequenceControl,
     exchange: &'r mut Exchange,
     scalar: [u8; SAE_PRIME_LEN],
     confirm: [u8; SAE_CONFIRM_LEN],
@@ -342,10 +375,16 @@ impl SaeProven<'_> {
         self.accepted.peer
     }
 
+    /// The Sequence Control of the frame that brought its Confirm.
+    pub const fn heard(&self) -> SequenceControl {
+        self.heard
+    }
+
     /// The station is authenticated: our Confirm is owed.
     pub fn admitted(self) -> SaeAccepted {
         let Self {
             accepted,
+            heard: _,
             exchange,
             scalar,
             confirm,
@@ -374,6 +413,16 @@ pub struct SaeAccepted {
     pub method: SaePwe,
     pub pmk: Pmk,
     pub pmkid: Pmkid,
+}
+
+/// A received SAE Authentication frame.
+#[derive(Clone, Copy, Debug)]
+pub struct SaeFrame<'a> {
+    pub peer: IndividualAddress,
+    pub heard: SequenceControl,
+    pub transaction: AuthenticationTransaction,
+    pub status: StatusCode,
+    pub body: &'a [u8],
 }
 
 /// What became of a received frame.
@@ -451,17 +500,21 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         self.counts
     }
 
-    /// Take one received SAE Authentication frame of `peer`, with the key of
+    /// Take one received SAE Authentication `frame`, with the key of
     /// the run's tokens.
     pub fn receive(
         &mut self,
         now: Instant,
-        peer: IndividualAddress,
-        transaction: AuthenticationTransaction,
-        status: StatusCode,
-        body: &[u8],
+        frame: SaeFrame<'_>,
         tokens: &SaeTokenKey,
     ) -> SaeReceived<'_> {
+        let SaeFrame {
+            peer,
+            heard,
+            transaction,
+            status,
+            body,
+        } = frame;
         match (transaction, status) {
             (AuthenticationTransaction::SAE_COMMIT, StatusCode::SUCCESS) => {
                 self.receive_commit(now, peer, SaePwe::HuntingAndPecking, body, tokens)
@@ -470,7 +523,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 self.receive_commit(now, peer, SaePwe::HashToElement, body, tokens)
             }
             (AuthenticationTransaction::SAE_CONFIRM, StatusCode::SUCCESS) => {
-                self.receive_confirm(now, peer, body)
+                self.receive_confirm(now, (peer, heard), body)
             }
             _ => SaeReceived::Dropped(SaeDrop::NotServed),
         }
@@ -524,7 +577,8 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             Exchange::Committed { own, .. }
             | Exchange::Checking(
                 Admitted {
-                    sent: Some(own), ..
+                    sent: Some(Sent { own, .. }),
+                    ..
                 },
                 Turn::Since(_),
             ) => Some((place, likeness(&received.values, &own.values))),
@@ -599,7 +653,9 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 peer: answered,
                 ..
             } if earlier == method && answered == peer => Some(own),
-            Exchange::Checking(earlier, _) if earlier.method == method => earlier.sent,
+            Exchange::Checking(earlier, _) if earlier.method == method => {
+                earlier.sent.map(|sent| sent.own)
+            }
             Exchange::Free
             | Exchange::Checking(..)
             | Exchange::Computing(..)
@@ -613,7 +669,8 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 peer,
                 method,
                 commit,
-                sent,
+                // A Confirm to the pair before this one is of no use.
+                sent: sent.map(|own| Sent { own, confirm: None }),
             },
             Turn::Since(now),
         );
@@ -648,7 +705,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
     fn receive_confirm(
         &mut self,
         now: Instant,
-        peer: IndividualAddress,
+        (peer, heard): (IndividualAddress, SequenceControl),
         body: &[u8],
     ) -> SaeReceived<'_> {
         let Some(place) = self.place_of(peer) else {
@@ -666,23 +723,16 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             |status| SaeReply::refusal_of(peer, AuthenticationTransaction::SAE_CONFIRM, status);
         match exchange {
             Exchange::Committed {
+                peer,
                 method,
                 keys,
                 confirms,
                 ..
-            } => match keys.verify_peer_confirm(body) {
-                Ok(_) => SaeReceived::Proven(SaeProven {
-                    accepted: SaeAccepted {
-                        peer,
-                        method: *method,
-                        pmk: keys.pmk().duplicate(),
-                        pmkid: keys.pmkid(),
-                    },
-                    scalar: keys.peer.scalar,
-                    confirm: keys.own_confirm(SEND_CONFIRM),
-                    until: now.saturating_add(policy.kept.get()),
-                    exchange,
-                }),
+            } => match Verified::of(*peer, *method, keys, body) {
+                Ok(verified) => {
+                    let until = now.saturating_add(policy.kept.get());
+                    SaeReceived::Proven(verified.proven(exchange, heard, until))
+                }
                 // DEPARTURE: IEEE Std 802.11-2024, 12.4.8.6.5 ends an exchange whose Confirm does not
                 // verify. Ours keeps it, and no longer counts it among the open ones. Anybody can send a
                 // Confirm in the station's name, and the station's own that comes behind it still
@@ -708,15 +758,90 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 *say = Say::Owed;
                 SaeReceived::Taken
             }
-            // DEPARTURE: a Confirm before the keys are there is dropped, and
-            // so is one after an exchange that failed. SOURCE: the vendor
+            // The station may have our Commit, which serves again: what it answers waits for the keys.
+            Exchange::Checking(
+                Admitted {
+                    sent: Some(Sent { confirm, .. }),
+                    ..
+                },
+                _,
+            ) => match EarlyConfirm::of(body, heard) {
+                Some(came) => {
+                    *confirm = Some(came);
+                    SaeReceived::Taken
+                }
+                None => SaeReceived::Dropped(SaeDrop::State),
+            },
+            Exchange::Computing(
+                Computing::Keys {
+                    early: early @ (Early::Awaited | Early::Came(_)),
+                    ..
+                },
+                _,
+            ) => match EarlyConfirm::of(body, heard) {
+                Some(came) => {
+                    *early = Early::Came(came);
+                    SaeReceived::Taken
+                }
+                None => SaeReceived::Dropped(SaeDrop::State),
+            },
+            // DEPARTURE: a Confirm is dropped where the station has no Commit of ours that it could answer:
+            // while its first Commit is checked, while ours or the keys with it are computed, and after an
+            // exchange that failed or was given up. SOURCE: the vendor
             // answers 15 to a Confirm it has no keys for (the same file,
             // `handle_auth_sae`). The owner's word, 2026-12-22.
             Exchange::Free
-            | Exchange::Checking(..)
-            | Exchange::Computing(..)
+            | Exchange::Checking(Admitted { sent: None, .. }, _)
+            | Exchange::Computing(
+                Computing::Own { .. }
+                | Computing::Keys {
+                    early: Early::Never,
+                    ..
+                },
+                _,
+            )
             | Exchange::Abandoned
             | Exchange::Refused(..) => SaeReceived::Dropped(SaeDrop::State),
+        }
+    }
+
+    /// Read the Confirm that came before the keys, now that they are there: the station that it proves.
+    /// One that does not verify is counted and says nothing.
+    pub fn read_early(&mut self, now: Instant) -> Option<SaeProven<'_>> {
+        let place = Index::every().find(|place| {
+            matches!(
+                place.entry(&self.exchanges),
+                Exchange::Committed {
+                    confirms: Confirms::Early(_),
+                    ..
+                }
+            )
+        })?;
+        let exchange = place.slot(&mut self.exchanges);
+        let Exchange::Committed {
+            peer,
+            method,
+            keys,
+            confirms,
+            ..
+        } = exchange
+        else {
+            return None;
+        };
+        let Confirms::Early(EarlyConfirm { body, heard }) =
+            core::mem::replace(confirms, Confirms::Awaited)
+        else {
+            return None;
+        };
+        match Verified::of(*peer, *method, keys, &body) {
+            Ok(verified) => {
+                let until = now.saturating_add(self.policy.kept.get());
+                Some(verified.proven(exchange, heard, until))
+            }
+            Err(_) => {
+                self.counts.wrong_confirms = self.counts.wrong_confirms.saturating_add(1);
+                None
+            }
         }
     }
 
@@ -895,7 +1020,8 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         })
     }
 
-    /// The operation on its way ended.
+    /// The operation on its way ended. Behind it a Confirm that waited for the keys is read
+    /// ([`Self::read_early`]).
     pub fn completed<R: RandomSource>(
         &mut self,
         completion: Completion<ResponderAsker>,
@@ -966,6 +1092,65 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
     }
 }
 
+impl EarlyConfirm {
+    /// The Confirm `body`; `None` of what is none.
+    fn of(body: &[u8], heard: SequenceControl) -> Option<Self> {
+        let body = body.try_into().ok()?;
+        Some(Self { body, heard })
+    }
+}
+
+/// What a Confirm that verified shows.
+struct Verified {
+    accepted: SaeAccepted,
+    scalar: [u8; SAE_PRIME_LEN],
+    confirm: [u8; SAE_CONFIRM_LEN],
+}
+
+impl Verified {
+    /// Read the Confirm `body` of `peer` under the `keys` of both Commits.
+    fn of(
+        peer: IndividualAddress,
+        method: SaePwe,
+        keys: &SaeKeys,
+        body: &[u8],
+    ) -> Result<Self, SaeError> {
+        keys.verify_peer_confirm(body)?;
+        Ok(Self {
+            accepted: SaeAccepted {
+                peer,
+                method,
+                pmk: keys.pmk().duplicate(),
+                pmkid: keys.pmkid(),
+            },
+            scalar: keys.peer.scalar,
+            confirm: keys.own_confirm(SEND_CONFIRM),
+        })
+    }
+
+    /// The station that it is of `exchange`, by a frame `heard`; accepted, it is kept `until`.
+    fn proven(
+        self,
+        exchange: &mut Exchange,
+        heard: SequenceControl,
+        until: Instant,
+    ) -> SaeProven<'_> {
+        let Self {
+            accepted,
+            scalar,
+            confirm,
+        } = self;
+        SaeProven {
+            accepted,
+            heard,
+            exchange,
+            scalar,
+            confirm,
+            until,
+        }
+    }
+}
+
 impl SaeCounts {
     const fn count(&mut self, failure: SaeFailure) {
         match failure {
@@ -999,11 +1184,12 @@ impl Admitted {
         let commit = commit.completed(completion)?;
         Ok(Exchange::Computing(
             match sent {
-                Some(own) => Computing::Keys {
+                Some(Sent { own, confirm }) => Computing::Keys {
                     peer,
                     method,
                     commit,
                     own,
+                    early: confirm.map_or(Early::Awaited, Early::Came),
                     part: KeysPart::new(),
                 },
                 None => Computing::Own {
@@ -1047,6 +1233,7 @@ impl Computing {
                         method,
                         commit,
                         own,
+                        early: Early::Never,
                         part: KeysPart::new(),
                     },
                 }
@@ -1056,6 +1243,7 @@ impl Computing {
                 method,
                 commit,
                 own,
+                early,
                 part,
             } => match part.completed(
                 completion,
@@ -1069,6 +1257,7 @@ impl Computing {
                     method,
                     commit,
                     own,
+                    early,
                     part,
                 },
                 Progress::Done(keys) => {
@@ -1078,7 +1267,10 @@ impl Computing {
                         own,
                         keys,
                         say: Say::Owed,
-                        confirms: Confirms::Awaited,
+                        confirms: match early {
+                            Early::Never | Early::Awaited => Confirms::Awaited,
+                            Early::Came(confirm) => Confirms::Early(confirm),
+                        },
                         until,
                     });
                 }

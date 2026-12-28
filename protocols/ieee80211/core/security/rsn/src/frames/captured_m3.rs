@@ -89,7 +89,7 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
         let mut changed = std::vec::Vec::from(plain.as_slice());
         changed[28] = raw_id;
         let keys = parse_gtk_key_data(&changed, &RSN_IE, &[], BIP).unwrap();
-        let install = crate::keys::RsnKeyInstall::group(&keys.gtk, *frame.key_receive_sequence());
+        let install = crate::keys::RsnKeyInstall::group(&keys.gtk, frame.key_receive_sequence());
         assert_eq!(
             install.kind(),
             crate::keys::RsnKeyKind::Group(

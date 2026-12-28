@@ -3,8 +3,10 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::AkmKeys;
+use crate::keys::KeyRsc;
 use crate::{Akm, Kck, Ptk, RsnKeyConfirmationKey};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::eapol::{
     EapolKey, EapolLength, EapolParseError, KeyDataElements, KeyInformation,
 };
@@ -128,8 +130,9 @@ impl<'a> EapolKeyFrame<'a> {
         self.0.mic()
     }
 
-    pub const fn key_receive_sequence(self) -> &'a [u8; 8] {
-        self.0.key_rsc()
+    /// The packet number that its Key RSC says.
+    pub const fn key_receive_sequence(self) -> KeyRsc {
+        CcmpPacketNumber::from_receive_sequence(*self.0.key_rsc())
     }
 
     pub const fn key_identifier(self) -> &'a [u8; 8] {

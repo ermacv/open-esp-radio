@@ -43,7 +43,7 @@ use oer_protocols_ieee80211_core_security_rsn::sae::{SaeError, SaeKeys};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
 use oer_protocols_ieee80211_wire::sae::{
-    SAE_COMMIT_LEN, SAE_CONFIRM_LEN, SaeCommitValues, anti_clogging_token,
+    SAE_COMMIT_LEN, SAE_CONFIRM_LEN, SaeCommitValues, SaeOfferedCommit, anti_clogging_token,
 };
 use oer_protocols_ieee80211_wire::security::Pmkid;
 use oer_protocols_ieee80211_wire::security::SaePwe;
@@ -465,7 +465,7 @@ impl StaSaeAuthentication {
                 },
             );
         }
-        let claim = SaeCommitValues::parse(body, self.pwe)
+        let claim = SaeOfferedCommit::parse(body, self.pwe)
             .map_err(SaeError::from)
             .and_then(|peer| committed.offered(peer));
         match claim {

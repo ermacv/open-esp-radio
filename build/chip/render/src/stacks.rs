@@ -74,7 +74,6 @@ pub fn symbols(vectors: &Vectors) -> String {
     for hart in 0..vectors.harts {
         let Names {
             isr_bottom,
-            isr_top,
             isr_guard_end,
             task_guard,
             task_bottom,
@@ -83,8 +82,17 @@ pub fn symbols(vectors: &Vectors) -> String {
         } = Names::of(hart);
         add_line!(
             text,
-            "HartStacks {{ irq: range(addr_of!({isr_bottom}), addr_of!({isr_top})), task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
+            "HartStacks {{ task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
         );
+    }
+    text.push_str("] }; }\n/// The interrupt stacks alone, for the fatal path: a table with a task's stack beside them\n/// would name cached memory.\nmacro_rules! isr_stack_addresses { () => { [\n");
+    for hart in 0..vectors.harts {
+        let Names {
+            isr_bottom,
+            isr_top,
+            ..
+        } = Names::of(hart);
+        add_line!(text, "range(addr_of!({isr_bottom}), addr_of!({isr_top})),");
     }
     text.push_str("] }; }\n");
     text
@@ -249,7 +257,7 @@ mod tests {
             &source,
             format!(
                 "{}\nunsafe extern \"C\" {{ stack_markers!(); }}\n\
-                 struct HartStacks {{ irq: core::ops::Range<usize>, task: core::ops::Range<usize>, guard: usize }}\n\
+                 struct HartStacks {{ task: core::ops::Range<usize>, guard: usize }}\n\
                  fn range(start: *const [u8; 0], end: *const [u8; 0]) -> core::ops::Range<usize> {{ start as usize..end as usize }}\n\
                  use core::ptr::addr_of;\n\
                  #[unsafe(no_mangle)] pub fn guard_is_omitted() -> bool {{ stack_addresses!()[{hart}].guard == 0 }}\n",

@@ -74,7 +74,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces, StartFailed,
     StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
-    TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    Waiting,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -2847,6 +2848,19 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             }
         }
         Some(settlement)
+    }
+
+    fn held(&self) -> Q::Set {
+        let laid = self.lists.0.iter().filter(|(_, list)| !list.is_empty());
+        let lent = self.lent.out.iter().filter_map(|(_, of)| match of {
+            LentFor::Queue(queue) => Some(*queue),
+            LentFor::Nobody | LentFor::Block => None,
+        });
+        let mut held = Q::Set::EMPTY;
+        for queue in laid.map(|(queue, _)| *queue).chain(lent) {
+            held.insert(queue);
+        }
+        held
     }
 
     fn queue(&self, queue: Q) -> QueueNow<BUFFERS> {

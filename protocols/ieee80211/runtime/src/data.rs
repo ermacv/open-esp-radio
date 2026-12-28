@@ -134,6 +134,11 @@ where
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
+    // What came already asks for no deadline: it goes over all that waits by the clock.
+    let came = poll_fn(|cx| Poll::Ready(Came::poll(port, network, cx, timer.now()))).await;
+    if owed == Rest::Round || !came.is_empty() {
+        return came;
+    }
     let deadline = wake_at(engine.deadline(), port.deadline());
     pinned!(mut time = async {
         match deadline {
@@ -144,15 +149,12 @@ where
     let mut woken = false;
     // The first `Ready` of `time` ends the wait: it is not polled after its end.
     poll_fn(|cx| {
-        let came = Came::poll(port, network, cx, timer.now());
-        let ends =
-            owed == Rest::Round || !came.is_empty() || woken || time.as_mut().poll(cx).is_ready();
-        woken = true;
-        if ends {
-            Poll::Ready(came)
-        } else {
-            Poll::Pending
+        // The sources were asked for this very poll above, and raise its waker from there on.
+        if !woken && time.as_mut().poll(cx).is_pending() {
+            woken = true;
+            return Poll::Pending;
         }
+        Poll::Ready(Came::poll(port, network, cx, timer.now()))
     })
     .await
 }

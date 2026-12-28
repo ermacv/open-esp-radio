@@ -64,13 +64,12 @@ pub(crate) fn tell(early: &mut impl EarlyLog, line: &EarlyLine) {
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {
     let (control, address) = oer_portable_machine_riscv::selected_trigger_data();
-    let hart = oer_soc_espressif_family_platform_runtime::trap::TrapRegisters::read().hart;
     tell(
         early,
         &early_line!(
             Info,
             "hart {} guards its stack: trigger control={} address={}",
-            hart as u32,
+            oer_soc_espressif_family_platform_runtime::fault_record::HartId::running().get(),
             Hex(control as u32),
             Hex(address as u32)
         ),

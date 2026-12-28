@@ -1090,3 +1090,52 @@ fn the_search_reaches_the_last_place() {
         assert_eq!(world.places_taken(), STAGING - 1);
     }
 }
+
+/// A row keeps its turns whatever comes in between or leaves from between, and no row knows another's.
+#[test]
+fn a_row_is_in_its_turns_whoever_comes_or_goes() {
+    let mut slots = Slots::<u8, SLOTS>::new();
+    let waits = |handle, line, turn| Waiting {
+        handle,
+        line,
+        since: Instant::EPOCH,
+        turn,
+    };
+    let row = |slots: &Slots<u8, SLOTS>, line| -> Vec<u8> {
+        let row = Slots::<u8, SLOTS>::row(line);
+        slots.each(row).map(|at| at.get() as u8).collect()
+    };
+    for (handle, line, turn) in [
+        (5, Line::AccessPoint, 10),
+        (1, Line::Station, 11),
+        (3, Line::AccessPoint, 14),
+        // It began to wait before the last of them, and after the first.
+        (7, Line::AccessPoint, 12),
+        (2, Line::AccessPoint, 9),
+        (6, Line::First(1), 1),
+    ] {
+        slots.put(waits(handle, line, turn));
+    }
+    assert_eq!(row(&slots, Line::AccessPoint), [2, 5, 7, 3]);
+    assert_eq!(row(&slots, Line::Station), [1]);
+    assert_eq!(slots.count(), 6);
+    let taken = slots.pop_where(Line::AccessPoint, |waiting| waiting.handle == 7);
+    assert_eq!(taken.map(|waiting| waiting.handle), Some(7));
+    let taken = slots.pop_where(Line::AccessPoint, |waiting| waiting.handle == 3);
+    assert_eq!(taken.map(|waiting| waiting.turn), Some(14));
+    // Behind the new last one.
+    slots.put(waits(4, Line::AccessPoint, 20));
+    assert_eq!(row(&slots, Line::AccessPoint), [2, 5, 4]);
+    let popped = core::iter::from_fn(|| slots.pop(VifRole::AccessPoint));
+    assert_eq!(
+        popped.map(|waiting| waiting.handle).collect::<Vec<_>>(),
+        [2, 5, 4]
+    );
+    assert_eq!(
+        slots
+            .pop_where(Line::First(0), |_| true)
+            .map(|of| of.handle),
+        Some(6)
+    );
+    assert_eq!(slots.count(), 1, "the station's");
+}

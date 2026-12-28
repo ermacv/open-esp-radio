@@ -373,6 +373,7 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
         &Instrumentation::default(),
         TargetFeatures::of(
             "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt",
+            oer_build_chip_facts::MisalignedAccess::Fast,
             "riscv32imafc-unknown-none-elf",
         )
         .unwrap(),

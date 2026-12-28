@@ -43,6 +43,14 @@ isa = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt"
 # chip's harts. SOURCE: ESP32-S31 Series Datasheet, pre-release v0.6, the feature list and
 # table 5-9.
 vendor-extensions = ["xesploop"]
+# A load and a store of a half or a word off its alignment, in the memories and on every hart
+# of the chip; the low-power core is none of them. It is several accesses: nothing that another
+# hart or a DMA shares is reached so, and a register is reached at its own width.
+# SOURCE: HW_S31_MISALIGNED_ACCESSES_20261228.
+# SOURCE: the vendor SDK, ESP-IDF v6.1, `components/soc/project_include.cmake`: the S31's programs
+# are compiled with `-mtune=esp-base`, as every chip's whose capabilities do not name
+# `SOC_CPU_MISALIGNED_ACCESS_ON_PMP_MISMATCH_ISSUE`.
+misaligned-access = "fast"
 revisions = ["rev0"]
 
 # Current startup policy: keep the XTAL frequency used after the bootloader.

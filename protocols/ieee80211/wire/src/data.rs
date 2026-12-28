@@ -514,11 +514,11 @@ pub const fn plan_data_encapsulation_with_he_control(
     Ok(plan)
 }
 
-fn data_header(
+/// Whether the MPDU of `header` carries whole MSDUs to an interface of `role`.
+fn carries_to(
     role: DataInterfaceRole,
-    mpdu: &[u8],
-) -> Result<crate::frame::DecodedHeader<'_>, DataDecapError> {
-    let header = crate::frame::DecodedHeader::decode(mpdu).ok_or(DataDecapError::Truncated)?;
+    header: &crate::frame::DecodedHeader<'_>,
+) -> Result<(), DataDecapError> {
     let control = header.control();
     if !control.carries_msdu() {
         return Err(DataDecapError::NotData);
@@ -537,11 +537,11 @@ fn data_header(
     ) {
         return Err(DataDecapError::RoleMismatch);
     }
-    Ok(header)
+    Ok(())
 }
 
 /// The LLC/SNAP view of a data frame: its body, behind the CCMP header when it is protected.
-fn data_payload(header: crate::frame::DecodedHeader<'_>) -> Result<&[u8], DataDecapError> {
+fn data_payload<'a>(header: &crate::frame::DecodedHeader<'a>) -> Result<&'a [u8], DataDecapError> {
     let hidden = if header.control().protected() {
         crate::ccmp::CCMP_HEADER_LEN
     } else {
@@ -550,16 +550,27 @@ fn data_payload(header: crate::frame::DecodedHeader<'_>) -> Result<&[u8], DataDe
     header.body().get(hidden..).ok_or(DataDecapError::Truncated)
 }
 
-fn single_payload<'a>(
-    header: crate::frame::DecodedHeader<'_>,
-    payload: &'a [u8],
-) -> Result<MsduParts<'a>, DataDecapError> {
-    let mut reader = oer_portable_values_wire::Reader::new(payload);
+/// The EtherType and the payload of the one MSDU whose LLC and SNAP `body` begins with: the body of
+/// a data MPDU, behind its CCMP header when it is protected, that is no A-MSDU.
+///
+/// # Errors
+///
+/// It is shorter than they are, or names no EtherType.
+pub fn msdu_of_body(body: &[u8]) -> Result<(EtherType, &[u8]), DataDecapError> {
+    let mut reader = oer_portable_values_wire::Reader::new(body);
     let llc = reader
         .array::<LLC_SNAP_HEADER_LEN>()
         .map_err(|_| DataDecapError::Truncated)?;
     let payload = reader.remaining();
     let ether_type = rfc1042_ether_type(*llc).ok_or(DataDecapError::InvalidLlcSnap)?;
+    Ok((ether_type, payload))
+}
+
+fn single_payload<'a>(
+    header: &crate::frame::DecodedHeader<'_>,
+    payload: &'a [u8],
+) -> Result<MsduParts<'a>, DataDecapError> {
+    let (ether_type, payload) = msdu_of_body(payload)?;
     let (destination, source) = match header.control().ds() {
         2 => (header.receiver(), header.address3()),
         1 => (header.address3(), header.transmitter()),
@@ -573,15 +584,21 @@ fn single_payload<'a>(
     })
 }
 
-fn aggregate_payload(payload: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapError> {
-    let mut reader = oer_portable_values_wire::Reader::new(payload);
+/// The subframes of the A-MSDU that `body` is, the body as of [`msdu_of_body`]: each of them is read
+/// before any is given.
+///
+/// # Errors
+///
+/// One of them is none, or the first is the LLC and SNAP of an ordinary MSDU ([`AmsduSubframes`]).
+pub fn amsdu_of_body(body: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapError> {
+    let mut reader = oer_portable_values_wire::Reader::new(body);
     let first = reader
         .array::<{ AMSDU_SUBFRAME_HEADER_LEN + LLC_SNAP_HEADER_LEN }>()
         .map_err(|_| DataDecapError::Truncated)?;
     if first.first_chunk::<6>() == Some(&RFC1042_LLC_SNAP_PREFIX) {
         return Err(DataDecapError::InvalidAmsduDestination);
     }
-    let frames = AmsduSubframes::within(payload);
+    let frames = AmsduSubframes::within(body);
     // Validate the entire aggregate before lending any subframe to a consumer.
     // The second pass borrows the same immutable bytes and needs no queue.
     for frame in frames.clone() {
@@ -600,19 +617,20 @@ pub fn decapsulate_data_frames(
     role: DataInterfaceRole,
     mpdu: &[u8],
 ) -> Result<DataDecapsulation<'_>, DataDecapError> {
-    let header = data_header(role, mpdu)?;
-    decapsulate_payload(header, data_payload(header)?)
+    let header = crate::frame::DecodedHeader::decode(mpdu).ok_or(DataDecapError::Truncated)?;
+    carries_to(role, &header)?;
+    decapsulate_payload(&header, data_payload(&header)?)
 }
 
 /// The receive admission owner has already checked this header and located
 /// the decrypted payload. Do not parse header geometry or commit replay again.
 pub fn decapsulate_payload<'a>(
-    header: crate::frame::DecodedHeader<'_>,
+    header: &crate::frame::DecodedHeader<'_>,
     payload: &'a [u8],
 ) -> Result<DataDecapsulation<'a>, DataDecapError> {
     let amsdu = header.qos().is_some_and(|qos| qos.amsdu());
     let frames = if amsdu {
-        DataDecapsulationFrames::Aggregate(aggregate_payload(payload)?)
+        DataDecapsulationFrames::Aggregate(amsdu_of_body(payload)?)
     } else {
         DataDecapsulationFrames::Single(Some(single_payload(header, payload)?))
     };

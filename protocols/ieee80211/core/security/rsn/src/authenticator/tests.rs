@@ -213,7 +213,10 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
         let key = message3.key_frame();
         assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage3);
         assert_eq!(key.replay_counter().get(), counter);
-        assert_eq!(key.key_receive_sequence(), &sequence);
+        assert_eq!(
+            key.key_receive_sequence(),
+            CcmpPacketNumber::from_receive_sequence(sequence)
+        );
         assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
         plain.push(crate::test_unwrap_bytes(ptk.kek(), key.key_data()).unwrap());
     }
