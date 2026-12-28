@@ -186,7 +186,7 @@ fn run_ours<'c>(
         Read::End(EndIs::Sent) => return Err("an error is no success".to_owned()),
     };
     Ok(Made {
-        entries: log.entries().len(),
+        entries: 0..log.entries().len(),
         left: vec![Step::Answer(end)],
     })
 }

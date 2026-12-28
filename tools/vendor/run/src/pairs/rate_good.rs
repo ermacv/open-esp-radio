@@ -91,7 +91,7 @@ fn run_ours<'c>(
         Some(Snr::new(case.snr)),
     );
     Ok(Made {
-        entries: log.entries().len(),
+        entries: 0..log.entries().len(),
         left: vec![Step::Answer(u32::from(good))],
     })
 }

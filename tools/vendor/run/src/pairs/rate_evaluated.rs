@@ -391,7 +391,7 @@ fn run_ours<'c>(
         Last::Never => 0,
     };
     Ok(Made {
-        entries: log.entries().len(),
+        entries: 0..log.entries().len(),
         left: steps(
             state.current_schedule.reference.index().to_u8(),
             state.current_schedule.standing == Standing::Trial,

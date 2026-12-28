@@ -319,7 +319,7 @@ fn run_ours<'c>(
         return Err("the entry's fields lie elsewhere than the vendor stores".to_owned());
     }
     Ok(Made {
-        entries: log.entries().len(),
+        entries: 0..log.entries().len(),
         left: counts(&entry),
     })
 }

@@ -81,7 +81,7 @@ fn run_ours<'c>(
     let record = u32::try_from(link.current_schedule().index().get())
         .map_err(|_| "a record's place is below sixteen")?;
     Ok(Made {
-        entries: log.entries().len(),
+        entries: 0..log.entries().len(),
         left: vec![Step::Answer(record)],
     })
 }
