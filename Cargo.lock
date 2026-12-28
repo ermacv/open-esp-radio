@@ -4983,10 +4983,31 @@ dependencies = [
  "oer-build-image-build",
  "oer-build-repository-checkout",
  "oer-build-repository-toolchain",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-model",
  "oer-os-command-line",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-memory-dma",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-tools-test-passes-port"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-memory-placement",
+ "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-runtime",
 ]
 
 [[package]]

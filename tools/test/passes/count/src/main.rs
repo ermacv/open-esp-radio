@@ -12,6 +12,7 @@ use clap::{CommandFactory as _, Parser};
 use oer_os_process::Parent;
 
 mod build;
+mod chip;
 mod count;
 mod image;
 mod names;
@@ -35,12 +36,18 @@ struct Cli {
 
 /// The cases of the checkout at `root` whose names hold `text`; none where it has no program.
 fn counted(parent: Parent, root: &Path, text: &str) -> Result<Option<Vec<count::Case>>> {
-    let Some(program) = build::program(parent, root)? else {
+    let of = if text == "chip" {
+        build::Of::Chip
+    } else {
+        build::Of::Model
+    };
+    let Some(program) = build::program(parent, root, of)? else {
         return Ok(None);
     };
-    let image = image::Image::read(&program.elf)?;
+    let image = image::Image::read(&program.elf, of)?;
     let mut cases = Vec::new();
-    for case in image.cases.iter().filter(|case| case.name.contains(text)) {
+    let wanted = |(_, case): &(u32, &image::Case)| text == "chip" || case.name.contains(text);
+    for case in (0..).zip(&image.cases).filter(wanted) {
         cases.push(count::count(&image, case, program.misaligned)?);
     }
     Ok(Some(cases))

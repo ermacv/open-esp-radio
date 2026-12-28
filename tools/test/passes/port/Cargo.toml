@@ -1,0 +1,27 @@
+[package]
+name = "oer-tools-test-passes-port"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Passes of the data engine over the ESP32-S31's own port, built for the chip's processor to be counted in instructions over models of its devices"
+
+[[bin]]
+name = "oer-tools-test-passes-port"
+path = "src/main.rs"
+test = false
+bench = false
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
+oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../../soc/espressif/esp32s31/drivers/watchdog" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-family-boot = { path = "../../../../soc/espressif/family/boot" }
+oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../../../soc/espressif/family/drivers/usb-serial-jtag" }
+oer-soc-espressif-family-platform-runtime = { path = "../../../../soc/espressif/family/platform/runtime" }
+
+[lints]
+workspace = true
