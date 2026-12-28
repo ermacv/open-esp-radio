@@ -305,8 +305,9 @@ wait source; waiting sessions expose their exact `next_deadline`.
 
 Cancelling a session with a completed RX result returns that result.
 Cancellation and failure otherwise return collected samples plus the
-unmatched local timestamp pair. Scheduling overflow returns the unchanged
-requester, session or transmission before advancing its state. Forgetting
+unmatched local timestamp pair. A session is refused before its start alone,
+with its requester, where its samples have no room: neither the clock's end nor
+the numbers', which wrap, refuses anything. Forgetting
 an affine handle forfeits that operation; it cannot unlock or complete a
 different one. These ownership contracts establish no FTM
 timestamp-capture or calibrated-distance capability.

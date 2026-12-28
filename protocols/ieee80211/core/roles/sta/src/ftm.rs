@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 
 use heapless::Vec;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_wire::ftm::{
     FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmAsap, FtmAsapCapability, FtmBurstDuration,
     FtmFormatAndBandwidth, FtmMeasurement, FtmRequestParameters, FtmResponseParameters,
@@ -64,11 +64,7 @@ impl TokenSet {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FtmRequesterConfigError {
-    ZeroResponseTimeout,
-    ZeroRetryInterval,
-    ZeroSessionTimeout,
     SessionShorterThanResponse,
-    ZeroRequestAttempts,
     TooManyRequestAttempts,
     MultipleBurstsUnsupported,
     ScheduledBurstUnsupported,
@@ -81,36 +77,27 @@ pub enum FtmRequesterConfigError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmRequesterConfig {
     parameters: FtmRequestParameters,
-    response_timeout: Duration,
-    retry_interval: Duration,
-    session_timeout: Duration,
-    request_attempt_limit: u8,
+    response_timeout: NonZeroDomainDuration<Monotonic>,
+    retry_interval: NonZeroDomainDuration<Monotonic>,
+    session_timeout: NonZeroDomainDuration<Monotonic>,
+    request_attempt_limit: NonZeroU8,
 }
 
 impl FtmRequesterConfig {
     pub const fn new(
         parameters: FtmRequestParameters,
-        response_timeout: Duration,
-        retry_interval: Duration,
-        session_timeout: Duration,
-        request_attempt_limit: u8,
+        response_timeout: NonZeroDomainDuration<Monotonic>,
+        retry_interval: NonZeroDomainDuration<Monotonic>,
+        session_timeout: NonZeroDomainDuration<Monotonic>,
+        request_attempt_limit: NonZeroU8,
     ) -> Result<Self, FtmRequesterConfigError> {
-        if response_timeout.is_zero() {
-            return Err(FtmRequesterConfigError::ZeroResponseTimeout);
-        }
-        if retry_interval.is_zero() {
-            return Err(FtmRequesterConfigError::ZeroRetryInterval);
-        }
-        if session_timeout.is_zero() {
-            return Err(FtmRequesterConfigError::ZeroSessionTimeout);
-        }
-        if session_timeout.is_shorter_than(response_timeout) {
+        if session_timeout
+            .get()
+            .is_shorter_than(response_timeout.get())
+        {
             return Err(FtmRequesterConfigError::SessionShorterThanResponse);
         }
-        if request_attempt_limit == 0 {
-            return Err(FtmRequesterConfigError::ZeroRequestAttempts);
-        }
-        if request_attempt_limit > MAX_REQUEST_ATTEMPTS {
+        if request_attempt_limit.get() > MAX_REQUEST_ATTEMPTS {
             return Err(FtmRequesterConfigError::TooManyRequestAttempts);
         }
         if parameters.number_of_bursts_exponent() != 0 {
@@ -162,18 +149,18 @@ impl FtmRequesterConfig {
     }
 
     pub const fn response_timeout(self) -> Duration {
-        self.response_timeout
+        self.response_timeout.get()
     }
 
     pub const fn retry_interval(self) -> Duration {
-        self.retry_interval
+        self.retry_interval.get()
     }
 
     pub const fn session_timeout(self) -> Duration {
-        self.session_timeout
+        self.session_timeout.get()
     }
 
-    pub const fn request_attempt_limit(self) -> u8 {
+    pub const fn request_attempt_limit(self) -> NonZeroU8 {
         self.request_attempt_limit
     }
 }
@@ -323,20 +310,12 @@ pub enum FtmSessionFailure {
 /// use oer_protocols_ieee80211_core_roles_sta::ftm::FtmRequesterError;
 /// let impossible = FtmRequesterError::RequestEncode;
 /// ```
-///
-/// ```
-/// use oer_protocols_ieee80211_core_roles_sta::ftm::FtmRequesterError;
-/// let refused = FtmRequesterError::DeadlineOverflow;
-/// assert!(matches!(refused, FtmRequesterError::DeadlineOverflow));
-/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FtmRequesterError {
     CapacityTooSmall {
         required_samples: u8,
         capacity: usize,
     },
-    GenerationExhausted,
-    DeadlineOverflow,
     ZeroLocalDialogToken,
     MissingLocalTiming,
     UnexpectedLocalTiming,
@@ -373,7 +352,7 @@ impl FtmOperationId {
         self.peer
     }
 
-    /// Diagnostic sequence within this requester, not completion authority.
+    /// Diagnostic sequence within this requester, which wraps; not completion authority.
     pub const fn session_generation(self) -> u32 {
         self.session_generation
     }
@@ -394,7 +373,7 @@ pub struct FtmOccupied<T> {
     pub wait: FtmWaitSource,
 }
 
-/// A scheduling/validation refusal before changing the retained owner.
+/// A refusal before anything changed, with the owner it was asked of.
 #[must_use]
 pub struct FtmRefusal<T> {
     pub error: FtmRequesterError,
@@ -434,28 +413,16 @@ impl<const N: usize> FtmRequestTransmission<N> {
         &self.body
     }
 
-    /// Finish this exact transmission. A clock-range refusal returns the
-    /// whole handle unchanged, so it can be cancelled or answered explicitly.
-    #[expect(
-        clippy::result_large_err,
-        reason = "refusal returns the complete affine session without allocation"
-    )]
+    /// Finish this exact transmission.
     pub fn complete(
         self,
         outcome: MpduOutcome,
         now: Instant,
-    ) -> Result<(FtmSession<N>, FtmRequesterEvent), FtmRefusal<Self>> {
+    ) -> (FtmSession<N>, FtmRequesterEvent) {
         let config = self.owner.requester.config;
         let (phase, event) = if outcome == MpduOutcome::Acknowledged {
-            let (Some(response_deadline), Some(session_deadline)) = (
-                now.checked_add(config.response_timeout),
-                now.checked_add(config.session_timeout),
-            ) else {
-                return Err(FtmRefusal {
-                    error: FtmRequesterError::DeadlineOverflow,
-                    owner: self,
-                });
-            };
+            let response_deadline = now.saturating_add(config.response_timeout());
+            let session_deadline = now.saturating_add(config.session_timeout());
             (
                 FtmRequesterPhase::AwaitingInitial {
                     attempts_remaining: self.attempts_remaining,
@@ -473,12 +440,7 @@ impl<const N: usize> FtmRequestTransmission<N> {
                 FtmRequesterEvent::Failed(FtmSessionFailure::RequestTxFailed),
             )
         } else {
-            let Some(retry_at) = now.checked_add(config.retry_interval) else {
-                return Err(FtmRefusal {
-                    error: FtmRequesterError::DeadlineOverflow,
-                    owner: self,
-                });
-            };
+            let retry_at = now.saturating_add(config.retry_interval());
             (
                 FtmRequesterPhase::RequestQueued {
                     ready_at: retry_at,
@@ -487,13 +449,13 @@ impl<const N: usize> FtmRequestTransmission<N> {
                 FtmRequesterEvent::RequestRetryScheduled { retry_at },
             )
         };
-        Ok((
+        (
             FtmSession {
                 owner: self.owner,
                 phase,
             },
             event,
-        ))
+        )
     }
 
     /// No DMA publication took place; return this session's owned failure.
@@ -750,22 +712,10 @@ impl<const N: usize> FtmRequester<N> {
                 owner: self,
             });
         }
-        if now.checked_add(self.config.session_timeout).is_none() {
-            return Err(FtmRefusal {
-                error: FtmRequesterError::DeadlineOverflow,
-                owner: self,
-            });
-        }
-        let Some(generation) = self.session_generation.checked_add(1) else {
-            return Err(FtmRefusal {
-                error: FtmRequesterError::GenerationExhausted,
-                owner: self,
-            });
-        };
-        self.session_generation = generation;
+        self.session_generation = self.session_generation.wrapping_add(1);
         let phase = FtmRequesterPhase::RequestQueued {
             ready_at: now,
-            attempts_remaining: self.config.request_attempt_limit,
+            attempts_remaining: self.config.request_attempt_limit.get(),
         };
         Ok(FtmSession {
             owner: SessionData {
@@ -810,14 +760,10 @@ impl<const N: usize> FtmSession<N> {
         }
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "scheduling refusal retains the complete session"
-    )]
-    pub fn service(mut self, now: Instant) -> Result<FtmRequesterService<N>, FtmRefusal<Self>> {
+    pub fn service(mut self, now: Instant) -> FtmRequesterService<N> {
         match self.phase {
             FtmRequesterPhase::Complete { .. } | FtmRequesterPhase::Failed(_) => {
-                return Ok(FtmRequesterService::Finished(self.cancel()));
+                return FtmRequesterService::Finished(self.cancel());
             }
             FtmRequesterPhase::AwaitingInitial {
                 attempts_remaining,
@@ -827,29 +773,23 @@ impl<const N: usize> FtmSession<N> {
                 if attempts_remaining == 0 {
                     self.phase =
                         FtmRequesterPhase::Failed(FtmSessionFailure::InitialResponseTimedOut);
-                    return Ok(FtmRequesterService::Finished(self.cancel()));
+                    return FtmRequesterService::Finished(self.cancel());
                 }
-                let Some(retry_at) = now.checked_add(self.owner.requester.config.retry_interval)
-                else {
-                    return Err(FtmRefusal {
-                        error: FtmRequesterError::DeadlineOverflow,
-                        owner: self,
-                    });
-                };
+                let retry_at = now.saturating_add(self.owner.requester.config.retry_interval());
                 self.phase = FtmRequesterPhase::RequestQueued {
                     ready_at: retry_at,
                     attempts_remaining,
                 };
-                return Ok(FtmRequesterService::Event {
+                return FtmRequesterService::Event {
                     session: self,
                     event: FtmRequesterEvent::RequestRetryScheduled { retry_at },
-                });
+                };
             }
             FtmRequesterPhase::Measuring {
                 session_deadline, ..
             } if now >= session_deadline => {
                 self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::SessionTimedOut);
-                return Ok(FtmRequesterService::Finished(self.cancel()));
+                return FtmRequesterService::Finished(self.cancel());
             }
             _ => {}
         }
@@ -858,41 +798,28 @@ impl<const N: usize> FtmSession<N> {
             attempts_remaining,
         } = self.phase
         else {
-            return Ok(FtmRequesterService::Wait(self));
+            return FtmRequesterService::Wait(self);
         };
         if now < ready_at {
-            return Ok(FtmRequesterService::Wait(self));
+            return FtmRequesterService::Wait(self);
         }
-        if now
-            .checked_add(self.owner.requester.config.session_timeout)
-            .is_none()
-        {
-            return Err(FtmRefusal {
-                error: FtmRequesterError::DeadlineOverflow,
-                owner: self,
-            });
-        }
-        let Some(generation) = self.owner.requester.transmission_generation.checked_add(1) else {
-            return Err(FtmRefusal {
-                error: FtmRequesterError::GenerationExhausted,
-                owner: self,
-            });
-        };
-        self.owner.requester.transmission_generation = generation;
+        let requester = &mut self.owner.requester;
+        requester.transmission_generation = requester.transmission_generation.wrapping_add(1);
         let body = encode_initial_request(self.owner.requester.config.parameters);
         let attempt = self
             .owner
             .requester
             .config
             .request_attempt_limit
+            .get()
             .saturating_sub(attempts_remaining)
             .saturating_add(1);
-        Ok(FtmRequesterService::Transmit(FtmRequestTransmission {
+        FtmRequesterService::Transmit(FtmRequestTransmission {
             owner: self.owner,
             attempts_remaining: attempts_remaining.saturating_sub(1),
             attempt,
             body,
-        }))
+        })
     }
 
     /// Cancellation delivers a result already completed by RX unchanged.

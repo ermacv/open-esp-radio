@@ -8,7 +8,9 @@
 //! 2^64 is refused ([`IndividualTwtWakePlanError::BeyondTsfRange`]). Chip code must separately prove that it can install the accepted
 //! agreement before any TWT Setup frame is published.
 
-use oer_portable_time_values::{Duration, Instant};
+use core::num::NonZeroU8;
+
+use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::tsf::{TsfDuration, TsfInstant};
@@ -18,14 +20,6 @@ use oer_protocols_ieee80211_wire::twt::{
     IndividualTwtSetupCommand, IndividualTwtTeardown, TwtControlFields, TwtWireError,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum IndividualTwtRequesterConfigError {
-    ZeroResponseTimeout,
-    ZeroRetryInterval,
-    ZeroSetupAttemptLimit,
-    ZeroTeardownAttemptLimit,
-}
-
 /// The flow identifier of each entry of the flow array, checked at build:
 /// the array holds only representable flows.
 const FLOW_IDS: [IndividualTwtFlowId; INDIVIDUAL_TWT_FLOW_CAPACITY] = IndividualTwtFlowId::ALL;
@@ -33,52 +27,40 @@ const FLOW_IDS: [IndividualTwtFlowId; INDIVIDUAL_TWT_FLOW_CAPACITY] = Individual
 /// Association-scoped retry and deadline policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtRequesterConfig {
-    response_timeout: Duration,
-    retry_interval: Duration,
-    setup_attempt_limit: u8,
-    teardown_attempt_limit: u8,
+    response_timeout: NonZeroDomainDuration<Monotonic>,
+    retry_interval: NonZeroDomainDuration<Monotonic>,
+    setup_attempt_limit: NonZeroU8,
+    teardown_attempt_limit: NonZeroU8,
 }
 
 impl IndividualTwtRequesterConfig {
     pub const fn new(
-        response_timeout: Duration,
-        retry_interval: Duration,
-        setup_attempt_limit: u8,
-        teardown_attempt_limit: u8,
-    ) -> Result<Self, IndividualTwtRequesterConfigError> {
-        if response_timeout.is_zero() {
-            return Err(IndividualTwtRequesterConfigError::ZeroResponseTimeout);
-        }
-        if retry_interval.is_zero() {
-            return Err(IndividualTwtRequesterConfigError::ZeroRetryInterval);
-        }
-        if setup_attempt_limit == 0 {
-            return Err(IndividualTwtRequesterConfigError::ZeroSetupAttemptLimit);
-        }
-        if teardown_attempt_limit == 0 {
-            return Err(IndividualTwtRequesterConfigError::ZeroTeardownAttemptLimit);
-        }
-        Ok(Self {
+        response_timeout: NonZeroDomainDuration<Monotonic>,
+        retry_interval: NonZeroDomainDuration<Monotonic>,
+        setup_attempt_limit: NonZeroU8,
+        teardown_attempt_limit: NonZeroU8,
+    ) -> Self {
+        Self {
             response_timeout,
             retry_interval,
             setup_attempt_limit,
             teardown_attempt_limit,
-        })
+        }
     }
 
     pub const fn response_timeout(self) -> Duration {
-        self.response_timeout
+        self.response_timeout.get()
     }
 
     pub const fn retry_interval(self) -> Duration {
-        self.retry_interval
+        self.retry_interval.get()
     }
 
-    pub const fn setup_attempt_limit(self) -> u8 {
+    pub const fn setup_attempt_limit(self) -> NonZeroU8 {
         self.setup_attempt_limit
     }
 
-    pub const fn teardown_attempt_limit(self) -> u8 {
+    pub const fn teardown_attempt_limit(self) -> NonZeroU8 {
         self.teardown_attempt_limit
     }
 }
@@ -218,7 +200,7 @@ impl IndividualTwtTxBody {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtTransmission {
     pub flow_id: IndividualTwtFlowId,
-    pub generation: u32,
+    pub generation: u64,
     pub kind: IndividualTwtTxKind,
     pub body: IndividualTwtTxBody,
 }
@@ -271,7 +253,7 @@ pub enum IndividualTwtSetupDisposition {
     },
     InstallRequired {
         flow_id: IndividualTwtFlowId,
-        generation: u32,
+        generation: u64,
         agreement: IndividualTwtAgreement,
     },
     /// The AP accepted an explicit agreement that this requester cannot keep
@@ -290,11 +272,6 @@ pub enum IndividualTwtRequesterError {
     /// wake can be derived; this requester currently supports periodic
     /// implicit agreements only.
     ExplicitTwtInformationUnsupported(IndividualTwtInformationFrontier),
-    /// Every nonzero generation has been issued. Reuse would let a stale
-    /// completion alias a new TX/install obligation, so this requester stays
-    /// fail-closed until it is replaced by a new owner with a wider epoch.
-    GenerationExhausted,
-    DeadlineOverflow,
     /// The proposal names a different flow than the selected idle loan.
     ProposalFlowMismatch {
         selected: IndividualTwtFlowId,
@@ -323,18 +300,18 @@ enum FlowPhase {
     SetupTransmitting {
         proposal: IndividualTwtProposal,
         dialog_token: DialogToken,
-        generation: u32,
+        generation: u64,
         attempts_remaining: u8,
     },
     AwaitingResponse {
         proposal: IndividualTwtProposal,
         dialog_token: DialogToken,
-        generation: u32,
+        generation: u64,
         attempts_remaining: u8,
         deadline: Instant,
     },
     AwaitingHardwareInstall {
-        generation: u32,
+        generation: u64,
         agreement: IndividualTwtAgreement,
     },
     Active(IndividualTwtAgreement),
@@ -343,7 +320,7 @@ enum FlowPhase {
         ready_at: Instant,
     },
     TeardownTransmitting {
-        generation: u32,
+        generation: u64,
         attempts_remaining: u8,
     },
 }
@@ -372,7 +349,7 @@ pub struct IndividualTwtRequester {
     config: IndividualTwtRequesterConfig,
     flows: [FlowPhase; INDIVIDUAL_TWT_FLOW_CAPACITY],
     next_dialog_token: DialogToken,
-    generation: u32,
+    generation: u64,
     // One bounded flow loan selects this index; its exclusive borrow keeps
     // it stable through mutation. The byte occupies existing tail padding.
     selected_flow: IndividualTwtFlowId,
@@ -430,7 +407,7 @@ impl IndividualTwtIdleFlow<'_> {
         }
         *flow_id.select_mut(&mut self.owner.flows) = FlowPhase::SetupQueued {
             proposal,
-            attempts_remaining: self.owner.config.setup_attempt_limit,
+            attempts_remaining: self.owner.config.setup_attempt_limit.get(),
             ready_at: now,
         };
         Ok(())
@@ -444,7 +421,7 @@ impl IndividualTwtTeardownReady<'_> {
     pub fn queue_teardown(self, now: Instant) {
         let flow_id = self.owner.selected_flow;
         *flow_id.select_mut(&mut self.owner.flows) = FlowPhase::TeardownQueued {
-            attempts_remaining: self.owner.config.teardown_attempt_limit,
+            attempts_remaining: self.owner.config.teardown_attempt_limit.get(),
             ready_at: now,
         };
     }
@@ -543,9 +520,7 @@ impl IndividualTwtRequester {
                     IndividualTwtRequesterEvent::SetupTimedOut { flow_id },
                 ));
             }
-            let retry_at = now
-                .checked_add(self.config.retry_interval)
-                .ok_or(IndividualTwtRequesterError::DeadlineOverflow)?;
+            let retry_at = now.saturating_add(self.config.retry_interval());
             *flow_id.select_mut(&mut self.flows) = FlowPhase::SetupQueued {
                 proposal,
                 attempts_remaining,
@@ -563,7 +538,7 @@ impl IndividualTwtRequester {
                     attempts_remaining,
                     ready_at,
                 } if now >= ready_at => {
-                    let generation = self.take_generation()?;
+                    let generation = self.take_generation();
                     let dialog_token = self.take_dialog_token();
                     let setup = IndividualTwtSetup {
                         dialog_token,
@@ -590,7 +565,7 @@ impl IndividualTwtRequester {
                     ready_at,
                 } if now >= ready_at => {
                     let body = IndividualTwtTeardown::one(flow_id).encode_body()?;
-                    let generation = self.take_generation()?;
+                    let generation = self.take_generation();
                     let attempts_remaining = attempts_remaining.saturating_sub(1);
                     *flow_id.select_mut(&mut self.flows) = FlowPhase::TeardownTransmitting {
                         generation,
@@ -627,9 +602,7 @@ impl IndividualTwtRequester {
                 IndividualTwtTxKind::Setup,
             ) if generation == transmission.generation => {
                 if outcome == MpduOutcome::Acknowledged {
-                    let deadline = now
-                        .checked_add(self.config.response_timeout)
-                        .ok_or(IndividualTwtRequesterError::DeadlineOverflow)?;
+                    let deadline = now.saturating_add(self.config.response_timeout());
                     *flow_id.select_mut(&mut self.flows) = FlowPhase::AwaitingResponse {
                         proposal,
                         dialog_token,
@@ -668,9 +641,7 @@ impl IndividualTwtRequester {
                         flow_id: transmission.flow_id,
                     })
                 } else {
-                    let retry_at = now
-                        .checked_add(self.config.retry_interval)
-                        .ok_or(IndividualTwtRequesterError::DeadlineOverflow)?;
+                    let retry_at = now.saturating_add(self.config.retry_interval());
                     *flow_id.select_mut(&mut self.flows) = FlowPhase::TeardownQueued {
                         attempts_remaining,
                         ready_at: retry_at,
@@ -745,7 +716,7 @@ impl IndividualTwtRequester {
                 response.parameters,
             );
             *flow_id.select_mut(&mut self.flows) = FlowPhase::TeardownQueued {
-                attempts_remaining: self.config.teardown_attempt_limit,
+                attempts_remaining: self.config.teardown_attempt_limit.get(),
                 // A response has already crossed the wire. Zero is due in
                 // every monotonic runtime domain without inventing a new
                 // timestamp parameter at this protocol edge.
@@ -796,7 +767,7 @@ impl IndividualTwtRequester {
     pub fn commit_hardware_install(
         &mut self,
         flow_id: IndividualTwtFlowId,
-        generation: u32,
+        generation: u64,
     ) -> Result<IndividualTwtAgreement, IndividualTwtRequesterError> {
         let FlowPhase::AwaitingHardwareInstall {
             generation: expected,
@@ -818,7 +789,7 @@ impl IndividualTwtRequester {
     pub fn reject_hardware_install(
         &mut self,
         flow_id: IndividualTwtFlowId,
-        generation: u32,
+        generation: u64,
         now: Instant,
     ) -> Result<(), IndividualTwtRequesterError> {
         let FlowPhase::AwaitingHardwareInstall {
@@ -832,7 +803,7 @@ impl IndividualTwtRequester {
             return Err(IndividualTwtRequesterError::UnexpectedInstall);
         }
         *flow_id.select_mut(&mut self.flows) = FlowPhase::TeardownQueued {
-            attempts_remaining: self.config.teardown_attempt_limit,
+            attempts_remaining: self.config.teardown_attempt_limit.get(),
             ready_at: now,
         };
         Ok(())
@@ -914,9 +885,6 @@ impl IndividualTwtRequester {
             *phase = FlowPhase::Idle;
         }
         self.next_dialog_token = DialogToken::new(1);
-        // Never wrap an affine identity. Saturation permanently prevents a
-        // stale generation from being reissued after enough reconnects.
-        self.generation = self.generation.saturating_add(1);
         removed
     }
 
@@ -965,9 +933,7 @@ impl IndividualTwtRequester {
             *flow_id.select_mut(&mut self.flows) = FlowPhase::Idle;
             return Ok(IndividualTwtRequesterEvent::SetupTxFailed { flow_id });
         }
-        let retry_at = now
-            .checked_add(self.config.retry_interval)
-            .ok_or(IndividualTwtRequesterError::DeadlineOverflow)?;
+        let retry_at = now.saturating_add(self.config.retry_interval());
         *flow_id.select_mut(&mut self.flows) = FlowPhase::SetupQueued {
             proposal,
             attempts_remaining,
@@ -982,12 +948,10 @@ impl IndividualTwtRequester {
         token
     }
 
-    fn take_generation(&mut self) -> Result<u32, IndividualTwtRequesterError> {
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .ok_or(IndividualTwtRequesterError::GenerationExhausted)?;
-        Ok(self.generation)
+    /// The next identity. It would come again after 2^64 of them.
+    const fn take_generation(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
     }
 }
 
@@ -1149,10 +1113,10 @@ pub const INDIVIDUAL_TWT_REQUESTER_DISABLED: Option<IndividualTwtRequesterConfig
 /// Its existence does not advertise hardware TWT support.
 pub const fn conservative_individual_twt_requester_config() -> IndividualTwtRequesterConfig {
     IndividualTwtRequesterConfig {
-        response_timeout: Duration::from_secs(1),
-        retry_interval: Duration::from_millis(250),
-        setup_attempt_limit: 3,
-        teardown_attempt_limit: 3,
+        response_timeout: NonZeroDomainDuration::constant::<1_000_000>(),
+        retry_interval: NonZeroDomainDuration::constant::<250_000>(),
+        setup_attempt_limit: const { NonZeroU8::new(3).unwrap() },
+        teardown_attempt_limit: const { NonZeroU8::new(3).unwrap() },
     }
 }
 
