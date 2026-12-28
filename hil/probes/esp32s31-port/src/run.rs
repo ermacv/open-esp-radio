@@ -1066,9 +1066,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             });
         Received {
             steps,
-            why: oer_protocols_ieee80211_core_datapath::engine::WHY
-                .each_ref()
-                .map(|of| of.swap(0, core::sync::atomic::Ordering::Relaxed)),
+            why: {
+                use core::sync::atomic::Ordering::Relaxed;
+                let mut why = oer_protocols_ieee80211_core_datapath::engine::WHY
+                    .each_ref()
+                    .map(|of| of.swap(0, Relaxed));
+                let serves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SERVES
+                    .iter()
+                    .flatten();
+                for (place, of) in why.iter_mut().skip(24).zip(serves) {
+                    *place = of.swap(0, Relaxed);
+                }
+                why
+            },
             wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
                 .each_ref()
                 .map(|of| {
