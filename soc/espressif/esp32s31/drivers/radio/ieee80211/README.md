@@ -24,7 +24,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **Who serves the ring** (`server`) is the composition's choice, by a type: the
   keeper on a level of its own (`LevelServer`), or the port's own task as it
   takes units down (`TaskServer`). Both enter one service over the same
-  queues, and the port asks both the same: a start, a service before units are
+  queues, and the port asks both the same: a start, that the MAC received, a look
+  before the port asks whether a unit is down, a service before units are
   taken down, what follows when spares or places went up (a pend of the keeper, or
   one more round of the port), whether the walk asks for a stop, and a stop.
   `LevelServer` works over the keeper's line as the platform's contract gives it
@@ -32,6 +33,10 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   executor implements for its level task's line; its stop orders the keeper
   (`Order::Stop`), pends its line, awaits its end, retires the line and
   takes the indication its life raised.
+  `TaskServer` walks the ring at a look only where there is a reason: a walk is
+  owed since the start or since the MAC said that it received, or the last one
+  ended before the ring's end. The reason stands until a walk is made. The
+  service of a round walks always: the end of a removed key's doubt stands on it.
 - **The port's receive side** (`Receive`) starts the ring's server with
   the published ring, the acceptance point; its stop ends the service and brings home what was
   still down, unread. It refuses nothing.

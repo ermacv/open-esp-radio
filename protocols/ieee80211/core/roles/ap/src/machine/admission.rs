@@ -22,17 +22,50 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 use super::client_of;
 use crate::client::{Answer, Authenticated, Client, Peer, Place, Proof, Ready, Start};
 use crate::profile::ApClientLimit;
-use crate::security_policy::{NotOffered, admit_open, admit_psk, admit_sae};
+use crate::security_policy::{
+    NotOffered, PersonalRequest, PskRequest, SaeRequest, admit_open, admit_personal, admit_psk,
+    admit_sae,
+};
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
 /// What admits a client of a serving network.
 pub(super) enum Admission<'m, 'r, const EXCHANGES: usize> {
     Open,
     Wpa2(&'m Pmk),
-    Wpa3 {
-        pmksa: &'m mut PmksaCache<IndividualAddress, SaePwe>,
-        exchanges: &'m mut SaeResponder<'r, EXCHANGES>,
-        tokens: &'m SaeTokenKey,
-    },
+    Wpa2AndWpa3(&'m Pmk, SaeAdmission<'m, 'r, EXCHANGES>),
+    Wpa3(SaeAdmission<'m, 'r, EXCHANGES>),
+}
+
+/// What admits a client by SAE.
+pub(super) struct SaeAdmission<'m, 'r, const EXCHANGES: usize> {
+    pub pmksa: &'m mut PmksaCache<IndividualAddress, SaePwe>,
+    pub exchanges: &'m mut SaeResponder<'r, EXCHANGES>,
+    pub tokens: &'m SaeTokenKey,
+}
+
+impl<'m, 'r, const EXCHANGES: usize> Admission<'m, 'r, EXCHANGES> {
+    /// Of a network that offers SAE.
+    pub(super) const fn sae(&mut self) -> Option<&mut SaeAdmission<'m, 'r, EXCHANGES>> {
+        match self {
+            Self::Wpa2AndWpa3(_, sae) | Self::Wpa3(sae) => Some(sae),
+            Self::Open | Self::Wpa2(_) => None,
+        }
+    }
+
+    /// The PMK of a client of `address` whose handshake is by `akm`; `None` when the network has none
+    /// of it: as many others as the cache holds proved themselves since.
+    pub(super) fn pmk(&self, akm: Akm, address: IndividualAddress) -> Option<&Pmk> {
+        match (self, akm) {
+            (Self::Wpa2(pmk) | Self::Wpa2AndWpa3(pmk, _), Akm::Psk | Akm::PskSha256) => Some(pmk),
+            (Self::Wpa2AndWpa3(_, sae) | Self::Wpa3(sae), Akm::Sae) => {
+                sae.pmksa.of(address).map(Pmksa::pmk)
+            }
+            (Self::Open, _)
+            | (Self::Wpa2(_), Akm::Sae)
+            | (Self::Wpa3(_), Akm::Psk | Akm::PskSha256) => None,
+        }
+    }
 }
 
 /// The place a client takes that authenticates with `proof`: a vacant one
@@ -122,6 +155,7 @@ pub(super) enum Admitted<'a> {
         suite: RsnApSuite,
         pmk: &'a Pmk,
         ies: OwnedAssociationSecurityIes,
+        management: FrameProtection,
     },
 }
 
@@ -133,7 +167,13 @@ impl Admitted<'_> {
         address: IndividualAddress,
         random: &mut R,
     ) -> Result<Start, ApAssociationRefusal> {
-        let Self::Rsn { suite, pmk, ies } = self else {
+        let Self::Rsn {
+            suite,
+            pmk,
+            ies,
+            management,
+        } = self
+        else {
             return Ok(Start::Open);
         };
         // SOURCE: status 17 for what the access point lacks itself: ESP-IDF
@@ -142,13 +182,16 @@ impl Admitted<'_> {
         // `hostap_new_assoc_sta` (`WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA`).
         let lacking = ApAssociationRefusal::Status(StatusCode::DENIED_NO_MORE_STAS);
         let nonce = FreshNonce::draw(random).map_err(|_| lacking)?;
-        Ok(Start::Rsn(RsnApHandshake::new(
-            suite,
-            access_point.get(),
-            address.get(),
-            nonce,
-            pmk.bind_association_security_ies(ies.as_bytes()),
-        )))
+        Ok(Start::Rsn {
+            handshake: RsnApHandshake::new(
+                suite,
+                access_point.get(),
+                address.get(),
+                nonce,
+                pmk.bind_association_security_ies(ies.as_bytes()),
+            ),
+            management,
+        })
     }
 }
 
@@ -165,53 +208,87 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
         Admission::Open => admit_open(security)
             .map(|()| Admitted::Open)
             .map_err(not_offered),
-        Admission::Wpa2(pmk) => Ok(Admitted::Rsn {
-            suite: RsnApSuite::Psk,
-            pmk,
-            ies: admit_psk(security).map_err(not_offered)?,
-        }),
-        Admission::Wpa3 { pmksa, .. } => {
-            let request = admit_sae(security).map_err(not_offered)?;
-            let named = request
-                .rsn
-                .pmkids()
-                .find_map(|pmkid| pmksa.find(address, pmkid));
-            // One that came by Open System has no PMK but one it names. Any
-            // other proved itself by SAE, and one that is associated may have
-            // done so again since: the PMK is that of its last exchange.
-            // SOURCE: status 53, hostapd
-            // `1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29`
-            // `src/ap/ieee802_11.c`, `check_assoc_ies` 7327..7337.
-            let shared = named
-                .or_else(|| match client {
-                    Client::Authenticated(Authenticated {
-                        proof: Proof::Open, ..
-                    }) => None,
-                    Client::Free
-                    | Client::Authenticated(_)
-                    | Client::Associating(_)
-                    | Client::Handshaking(_)
-                    | Client::Authorized(_)
-                    | Client::Leaving(_)
-                    | Client::Left(..) => pmksa.of(address),
-                })
-                .ok_or(StatusCode::INVALID_PMKID)?;
-            // DEPARTURE: a client able of hash to element whose PMK came by
-            // hunting and pecking is refused: this access point announces
-            // both, so somebody hid the better one from it. It is hostapd's
-            // check (the same function, 7355..7369), here for a PMK that is
-            // resumed too. SOURCE: the open part of the vendor's has none
-            // (ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
-            // `components/wpa_supplicant/src/ap/wpa_auth_ie.c`,
-            // `wpa_validate_wpa_ie`). The owner's word, 2026-12-22.
-            if request.sae_h2e && *shared.context() == SaePwe::HuntingAndPecking {
-                return Err(StatusCode::UNSPECIFIED_FAILURE);
+        Admission::Wpa2(pmk) => admit_psk(security)
+            .map(|request| by_psk(pmk, request))
+            .map_err(not_offered),
+        Admission::Wpa2AndWpa3(pmk, sae) => {
+            match admit_personal(security).map_err(not_offered)? {
+                // A client that proved itself by SAE and asks for the pre-shared key is refused with
+                // status 43. It is a rule of ours: no clause of IEEE Std 802.11-2024 names the
+                // case: who proved the better one has no reason to ask for less, and the request is
+                // open, so another may have sent it. An authorized client is not among them: it is
+                // asked first whether it holds its association, and one that lost it may come
+                // back by either.
+                PersonalRequest::Psk(_) if client.proves_itself_by_sae() => {
+                    Err(StatusCode::INVALID_AKMP)
+                }
+                PersonalRequest::Psk(request) => Ok(by_psk(pmk, request)),
+                PersonalRequest::Sae(request) => by_sae(sae, client, address, request),
             }
-            Ok(Admitted::Rsn {
-                suite: RsnApSuite::Sae(shared.pmkid()),
-                pmk: shared.pmk(),
-                ies: request.ies,
-            })
+        }
+        Admission::Wpa3(sae) => {
+            let request = admit_sae(security).map_err(not_offered)?;
+            by_sae(sae, client, address, request)
         }
     }
+}
+
+/// The start of an association by the network's `pmk`.
+fn by_psk(pmk: &Pmk, request: PskRequest) -> Admitted<'_> {
+    Admitted::Rsn {
+        suite: request.suite,
+        pmk,
+        ies: request.ies,
+        management: request.management,
+    }
+}
+
+/// The start of an association by the PMK of an exchange, or the status that refuses it.
+fn by_sae<'a, const EXCHANGES: usize>(
+    sae: &'a SaeAdmission<'_, '_, EXCHANGES>,
+    client: &Client,
+    address: IndividualAddress,
+    request: SaeRequest<'_>,
+) -> Result<Admitted<'a>, StatusCode> {
+    let named = request
+        .rsn
+        .pmkids()
+        .find_map(|pmkid| sae.pmksa.find(address, pmkid));
+    // One that came by Open System has no PMK but one it names. Any
+    // other proved itself by SAE, and one that is associated may have
+    // done so again since: the PMK is that of its last exchange.
+    // SOURCE: status 53, hostapd
+    // `1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29`
+    // `src/ap/ieee802_11.c`, `check_assoc_ies` 7327..7337.
+    let shared = named
+        .or_else(|| match client {
+            Client::Authenticated(Authenticated {
+                proof: Proof::Open, ..
+            }) => None,
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Authorized(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => sae.pmksa.of(address),
+        })
+        .ok_or(StatusCode::INVALID_PMKID)?;
+    // DEPARTURE: a client able of hash to element whose PMK came by
+    // hunting and pecking is refused: this access point announces
+    // both, so somebody hid the better one from it. It is hostapd's
+    // check (the same function, 7355..7369), here for a PMK that is
+    // resumed too. SOURCE: the open part of the vendor's has none
+    // (ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
+    // `components/wpa_supplicant/src/ap/wpa_auth_ie.c`,
+    // `wpa_validate_wpa_ie`). The owner's word, 2026-12-22.
+    if request.sae_h2e && *shared.context() == SaePwe::HuntingAndPecking {
+        return Err(StatusCode::UNSPECIFIED_FAILURE);
+    }
+    Ok(Admitted::Rsn {
+        suite: RsnApSuite::Sae(shared.pmkid()),
+        pmk: shared.pmk(),
+        ies: request.ies,
+        management: FrameProtection::Protected,
+    })
 }

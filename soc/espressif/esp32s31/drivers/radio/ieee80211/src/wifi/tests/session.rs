@@ -83,6 +83,8 @@ pub(super) struct Session {
     memory: Rc<dyn Reached>,
     /// How often the ring was served.
     pub(super) services: Cell<u32>,
+    /// What lands behind the next walk of the ring, before its caller goes on.
+    pub(super) behind: RefCell<Option<Vec<u8>>>,
     /// Whether a run keeps the registers of the last, for a test that keeps the queues' model.
     pub(super) keeps: Cell<bool>,
     /// The question that is not answered.
@@ -131,6 +133,7 @@ impl Session {
             ready: Cell::new(true),
             memory,
             services: Cell::new(0),
+            behind: RefCell::new(None),
             keeps: Cell::new(false),
             holds: Cell::new(None),
             held: Cell::new(false),

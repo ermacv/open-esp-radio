@@ -88,8 +88,8 @@ use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLo
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::security::BssSecurityElements;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
+use oer_protocols_ieee80211_wire::security::{BssSecurityElements, LinkSecurity};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::Mint;
@@ -956,6 +956,10 @@ fn a_machine_serves_a_client_over_its_lanes() {
         let joined = ApNotice::Joined {
             client,
             address: address(CLIENT),
+            security: LinkSecurity::Rsn {
+                akm: Akm::Psk,
+                management: FrameProtection::Unprotected,
+            },
         };
         assert_eq!(hear!(eapol(4, fourth.unwrap(), &ptk)), [joined]);
 

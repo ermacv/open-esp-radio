@@ -39,6 +39,8 @@ impl StatusCode {
     pub const INVALID_ELEMENT: Self = Self(40);
     /// Association is denied because the Listen Interval is too large.
     pub const DENIED_LISTEN_INTERVAL_TOO_LARGE: Self = Self(51);
+    /// The AKM is none that the access point takes of this station.
+    pub const INVALID_AKMP: Self = Self(43);
     /// Invalid PMKID.
     pub const INVALID_PMKID: Self = Self(53);
     /// Anti-clogging token required.

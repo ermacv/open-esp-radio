@@ -46,7 +46,14 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
         walker: <Self::Ring as KeeperRing>::Enabled,
         hart: &Self::Hart,
     ) -> Self::Serving;
-    /// The port takes units down now: whoever serves in the port's task serves here.
+    /// The MAC said that it received since the last look: whoever serves in the port's task owes a
+    /// walk.
+    fn came(&self, serving: &mut Self::Serving);
+    /// The port asks whether a unit is down, and has a place for one: whoever serves in the port's
+    /// task serves here where a walk is owed, or where the last one left the ring's end unseen.
+    fn look(&self, serving: &mut Self::Serving);
+    /// The port takes units down now: whoever serves in the port's task serves here, whatever is
+    /// owed.
     fn serve(&self, serving: &mut Self::Serving);
     /// Spares or long places went up: whether the port makes another round for what was left in the
     /// ring for want of them, or is told of it.
@@ -288,6 +295,12 @@ where
         }
     }
 
+    /// The MAC's handler pends the keeper itself.
+    fn came(&self, _serving: &mut KeeperServes<K::Running>) {}
+
+    /// The keeper serves at its own entries.
+    fn look(&self, _serving: &mut KeeperServes<K::Running>) {}
+
     /// The keeper serves at its own entries.
     fn serve(&self, _serving: &mut KeeperServes<K::Running>) {}
 
@@ -392,10 +405,13 @@ pub struct TaskServes<
     last: Last<R::Control>,
 }
 
-/// How the last service ended.
+/// How the last service ended, and what came behind it.
 enum Last<C> {
-    /// By this: before the first, as one that found nothing.
+    /// By this, and the MAC said of no unit since.
     Stopped(Stop),
+    /// None was made since the start, or since the MAC said that it received. It stands until one
+    /// is: a look that has no free place serves nothing, and the unit has no other word.
+    Owed,
     /// With an anomaly: nothing is served after it.
     Anomaly(Anomaly<C>),
 }
@@ -415,7 +431,7 @@ impl<
     type Serving = TaskServes<R, L, LONGEST, DOWN, PLACES>;
     type Stops = Infallible;
 
-    /// Nothing is served yet: the port makes a round after its start.
+    /// Nothing is served yet: a walk is owed.
     fn start(
         &mut self,
         at: Self::Resting,
@@ -428,7 +444,38 @@ impl<
             walker,
             ends: at,
             record: KeeperRecord::default(),
-            last: Last::Stopped(Stop::Walked),
+            last: Last::Owed,
+        }
+    }
+
+    fn came(&self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) {
+        said();
+        match serving.last {
+            Last::Stopped(_) | Last::Owed => serving.last = Last::Owed,
+            Last::Anomaly(_) => {}
+        }
+    }
+
+    fn look(&self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) {
+        match serving.last {
+            Last::Stopped(Stop::Walked) if SHADOW => {
+                serving.last =
+                    match service(&mut serving.ring, &mut serving.ends, &mut serving.record) {
+                        Ok((stop, sent)) => {
+                            if sent == Sent::Units {
+                                unsaid();
+                            }
+                            Last::Stopped(stop)
+                        }
+                        Err(anomaly) => Last::Anomaly(anomaly),
+                    };
+            }
+            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => count(5, 1),
+            Last::Owed
+            | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
+                count(5, 0);
+                RingServer::serve(self, serving);
+            }
         }
     }
 
@@ -447,7 +494,8 @@ impl<
         match serving.last {
             // The MAC's next receive pends the port.
             Last::Stopped(Stop::Walked) | Last::Anomaly(_) => Rest::Signal,
-            Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
+            Last::Owed
+            | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
                 Rest::Round
             }
         }
@@ -456,7 +504,7 @@ impl<
     fn needs_stop(&mut self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) -> Signal {
         match serving.last {
             Last::Anomaly(_) => Signal::Raised,
-            Last::Stopped(_) => Signal::Quiet,
+            Last::Stopped(_) | Last::Owed => Signal::Quiet,
         }
     }
 
@@ -479,7 +527,7 @@ impl<
             edge,
             record,
             outcome: match last {
-                Last::Stopped(_) => KeeperOutcome::Stopped,
+                Last::Stopped(_) | Last::Owed => KeeperOutcome::Stopped,
                 Last::Anomaly(anomaly) => KeeperOutcome::AfterAnomaly(anomaly),
             },
         })
@@ -492,5 +540,51 @@ impl<
         _: &mut Context<'_>,
     ) -> Result<Ended<Self::Resting, R>, Infallible> {
         match stops {}
+    }
+}
+
+/// A measure: a look without a reason walks too, and says what it found.
+const SHADOW: bool = true;
+/// When a look without a reason found a unit; zero: nothing waits for its word.
+static UNSAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn count(row: usize, at: usize) {
+    if let Some(of) = crate::wifi::SERVES.get(row).and_then(|row| row.get(at)) {
+        of.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn now() -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    return oer_portable_machine_riscv::cycle32().count() | 1;
+    #[cfg(not(target_arch = "riscv32"))]
+    1
+}
+
+/// What waits for its word waited for this long; behind 500 us it had none.
+fn ends(at: u32) {
+    let waited = now().wrapping_sub(at);
+    if waited > 160_000 {
+        count(4, 0);
+    } else {
+        count(3, 1);
+        if let Some([_, longest]) = crate::wifi::SERVES.get(4) {
+            longest.fetch_max(waited, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+fn said() {
+    match UNSAID.swap(0, core::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        at => ends(at),
+    }
+}
+
+fn unsaid() {
+    count(3, 0);
+    match UNSAID.swap(now(), core::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        at => ends(at),
     }
 }

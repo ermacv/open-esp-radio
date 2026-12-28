@@ -434,6 +434,58 @@ pub const fn rsn_group_management_element(
     ]
 }
 
+/// [`RSN_GROUP_MANAGEMENT_ELEMENT_LEN`] with three AKM suites.
+pub const RSN_TRANSITION_ELEMENT_LEN: usize = 36;
+
+/// [`rsn_group_management_element`] that names three AKM suites, in this order.
+pub const fn rsn_transition_element(
+    group_data_cipher: CipherSuite,
+    pairwise_cipher: CipherSuite,
+    akms: [AkmSuite; 3],
+    capabilities: RsnCapabilities,
+    group_management_cipher: CipherSuite,
+) -> [u8; RSN_TRANSITION_ELEMENT_LEN] {
+    const BODY_LEN: u8 = crate::encoding::octet::<{ RSN_TRANSITION_ELEMENT_LEN - 2 }>();
+    let [first, second, third] = akms;
+    let [
+        id,
+        _,
+        v0,
+        v1,
+        g0,
+        g1,
+        g2,
+        g3,
+        p0,
+        p1,
+        p2,
+        p3,
+        p4,
+        p5,
+        _,
+        _,
+        a0,
+        a1,
+        a2,
+        a3,
+        tail @ ..,
+    ] = rsn_group_management_element(
+        group_data_cipher,
+        pairwise_cipher,
+        first,
+        capabilities,
+        group_management_cipher,
+    );
+    let [n0, n1] = RsnField::of(3).to_bytes();
+    let [b0, b1, b2, b3] = second.octets();
+    let [d0, d1, d2, d3] = third.octets();
+    let [t0, t1, t2, t3, t4, t5, t6, t7] = tail;
+    [
+        id, BODY_LEN, v0, v1, g0, g1, g2, g3, p0, p1, p2, p3, p4, p5, n0, n1, a0, a1, a2, a3, b0,
+        b1, b2, b3, d0, d1, d2, d3, t0, t1, t2, t3, t4, t5, t6, t7,
+    ]
+}
+
 /// An RSNXE of the capabilities of this module: as short as they allow.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RsnxElement([u8; super::RSNXE_CAPACITY]);

@@ -570,6 +570,10 @@ fn reads(
         if matches!(holding, Holding::Lendable) && !way.waiting.is_full() {
             Keep::Keep
         } else {
+            let of = 14 + usize::from(way.waiting.is_full());
+            if let Some(of) = oer_protocols_ieee80211_core_datapath::engine::WHY.get(of) {
+                of.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            }
             way.counts.dropped = way.counts.dropped.saturating_add(1);
             Keep::Drop
         }

@@ -270,7 +270,16 @@ impl<H: Dma> KeeperRing for SuiteRing<H> {
     ) -> crate::Service<WifiRxDmaDescriptorControl> {
         let services = &self.session.services;
         services.set(services.get() + 1);
-        self.ring.serve(ends)
+        let service = self.ring.serve(ends);
+        if let Some(unit) = self.session.behind.take() {
+            assert_eq!(
+                self.session.receiver().air(&unit, Air::Addressed),
+                Fate::Stored
+            );
+            self.session.interrupts().raise(status::RX_SUCCESS_MASK);
+            asks::enters(self.session.events());
+        }
+        service
     }
 }
 
@@ -364,6 +373,9 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     }
     fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal {
         self.side.needs_stop(served)
+    }
+    fn came(&mut self, served: &mut Self::Serving) {
+        self.side.came(served);
     }
     fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal {
         self.side.has_work(served)
@@ -1212,6 +1224,25 @@ cases! {
         |stand, rights| suite::a_run_hands_nothing_of_the_last_ones(&mut stand, rights);
     the_receive_fact_stands_while_a_round_has_work: StationModel, "wifi_test_fact",
         |stand, rights| suite::the_receive_fact_stands_while_a_round_has_work(&mut stand, rights);
+    a_unit_that_found_no_free_place_is_told_behind_the_round: StationModel, "wifi_test_no_place",
+        |stand, rights| {
+            suite::a_unit_that_found_no_free_place_is_told_behind_the_round(&mut stand, rights);
+        };
+    a_unit_that_lands_behind_the_walk_is_found_by_the_next_look: StationModel, "wifi_test_behind",
+        |stand, rights| {
+            let unit = stand.unit(&[0x08; 24], header(24));
+            *stand.session.behind.borrow_mut() = Some(unit);
+            let mut seated = Seated::new(stand, rights);
+            let services = seated.stand.session.services.get();
+            let mut looks = || {
+                let mut cx = Context::from_waker(Waker::noop());
+                let port = &mut seated.stand.port;
+                (port.poll_facts(&mut cx, Instant::EPOCH).rx, seated.stand.session.services.get() - services)
+            };
+            assert_eq!(looks(), (Signal::Quiet, 1), "the walk that a start owes was before it");
+            assert_eq!(looks(), (Signal::Raised, 2), "its word is behind that walk");
+            assert_eq!(looks(), (Signal::Raised, 2), "nothing came since, and it is down");
+        };
     the_transmit_fact_stands_until_the_settlement: StationModel, "wifi_test_tx_fact",
         |stand, rights| suite::the_transmit_fact_stands_until_the_settlement(&mut stand, rights);
     what_lands_is_handed_as_it_landed: StationModel, "wifi_test_lands",

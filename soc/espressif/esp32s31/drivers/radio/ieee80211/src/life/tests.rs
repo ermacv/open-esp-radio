@@ -40,7 +40,7 @@ impl Bench {
     }
 
     fn hears(&mut self, ring: Signal) -> (Signal, LineIs) {
-        self.needs.look(ring, &mut self.mac, &mut self.session)
+        self.needs.look(ring, self.mac.take(), &mut self.session)
     }
 }
 

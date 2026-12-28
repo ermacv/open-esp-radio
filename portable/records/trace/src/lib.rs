@@ -11,7 +11,6 @@
 
 mod decode;
 mod store;
-pub mod tune;
 
 pub use decode::{Described, Describer, EventSet};
 pub use store::{Record, oldest_first};

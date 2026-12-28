@@ -142,6 +142,8 @@ pub enum RsnApEapol {
 pub enum RsnApSuite {
     /// The network's passphrase.
     Psk,
+    /// The same, with a handshake by SHA-256.
+    PskSha256,
     /// The station's SAE exchange: the PMKID names the PMK.
     Sae(Pmkid),
 }
@@ -151,6 +153,7 @@ impl RsnApSuite {
     pub const fn akm(self) -> Akm {
         match self {
             Self::Psk => Akm::Psk,
+            Self::PskSha256 => Akm::PskSha256,
             Self::Sae(_) => Akm::Sae,
         }
     }
@@ -371,7 +374,7 @@ impl Message1<'_> {
         // (`SM_STATE(WPA_PTK, PTKSTART)`: the PMKID KDE of an SAE
         // association, and none of a PSK's).
         let kde = match &handshake.suite {
-            RsnApSuite::Psk => None,
+            RsnApSuite::Psk | RsnApSuite::PskSha256 => None,
             RsnApSuite::Sae(pmkid) => Some(pmkid_kde(pmkid)),
         };
         let message = message1(

@@ -30,6 +30,7 @@ use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::channel::Channel;
+use oer_protocols_ieee80211_wire::security::LinkSecurity;
 
 use crate::access_point::Beside;
 use crate::failing::RadioFailure;
@@ -103,6 +104,8 @@ pub struct Link {
     pub bssid: Bssid,
     pub channel: Channel,
     pub phy: PhyMode,
+    /// How it is protected: by which of the two a network of WPA2 and WPA3 was joined.
+    pub security: LinkSecurity,
 }
 
 /// Why an attempt failed, or a link is over.
@@ -442,11 +445,13 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                         bssid,
                         channel,
                         phy,
+                        security,
                     } => {
                         let link = Link {
                             bssid,
                             channel,
                             phy,
+                            security,
                         };
                         self.wish.runs();
                         if self.connect.awaits() {

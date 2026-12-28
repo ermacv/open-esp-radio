@@ -59,7 +59,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame,
     authenticator::{Message3, Message3Material},
-    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnPlainKeyData},
+    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnIgtk, RsnPlainKeyData},
     pmksa::PmksaCache,
     sae::responder::{
         ResponderAsker, SaeCounts, SaeDrop, SaeFrame, SaeLent, SaeReceived, SaeReply, SaeResponder,
@@ -97,7 +97,7 @@ use oer_protocols_ieee80211_wire::protection::{
 };
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::{
-    BssSecurityElements, LinkProtection, RSNE_CAPACITY, RSNXE_CAPACITY, SaePwe,
+    BssSecurityElements, LinkProtection, LinkSecurity, RSNE_CAPACITY, RSNXE_CAPACITY, SaePwe,
 };
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
@@ -106,8 +106,8 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
-    Answer, Authenticated, Authorized, Client, EapolRefused, Owes, Pairwise, Peer, Place, Proof,
-    Sending, Settles, Under,
+    Answer, Authenticated, Authorized, Client, EapolRefused, Handshaking, Owes, Pairwise, Peer,
+    Place, Proof, Sending, Settles, Under,
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
@@ -118,13 +118,13 @@ mod admission;
 mod courier;
 mod run;
 
-use admission::{Admission, admit, admit_proven, place_for_newcomer};
+use admission::{Admission, SaeAdmission, admit, admit_proven, place_for_newcomer};
 pub use courier::{
     AccessPointLeft, AccessPointPermits, AccessPointReturns, AccessPointTypes, BlockReturned,
     ClientPermits,
 };
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
-use run::{Air, Cleared, Curve, Goes, GroupKeys, MayStart, Phase, Run, RunStep, Security};
+use run::{Air, Cleared, Curve, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -347,6 +347,7 @@ pub enum ApNotice<const CLIENTS: usize> {
     Joined {
         client: Index<CLIENTS>,
         address: IndividualAddress,
+        security: LinkSecurity,
     },
     /// An associated client left, authorized or not.
     Left {
@@ -852,6 +853,11 @@ impl<
                     pmk: pmk.duplicate(),
                     run: Run::Idle,
                 },
+                ApSecurity::Wpa2AndWpa3 { pmk, credential } => Security::Wpa2AndWpa3 {
+                    pmk: pmk.duplicate(),
+                    credential: credential.duplicate(),
+                    run: Run::Idle,
+                },
                 ApSecurity::Wpa3 { credential } => Security::Wpa3 {
                     credential: credential.duplicate(),
                     run: Run::Idle,
@@ -1118,7 +1124,10 @@ impl<
         random: &mut R,
     ) {
         match &self.life {
-            Life::Given(_, Security::Wpa3 { credential, .. }) => {
+            Life::Given(
+                _,
+                Security::Wpa2AndWpa3 { credential, .. } | Security::Wpa3 { credential, .. },
+            ) => {
                 self.exchanges
                     .completed(completion, now, SaeLent { credential, random });
                 if let Some(mut door) = self.door() {
@@ -1598,7 +1607,7 @@ struct ClientStep<'a, const CLIENTS: usize> {
     address: IndividualAddress,
     facts: ResponseFacts,
     /// The run's group keys; a network without them builds no Message 3.
-    group: Option<GroupKeys<'a>>,
+    group: Option<&'a NetworkKeys>,
     owes: Owes<'a>,
 }
 
@@ -1686,8 +1695,15 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     Pairwise::Given => None,
                 };
                 let made = group.ok_or(NotMade).and_then(|keys| {
+                    let told = GroupKeys {
+                        gtk: &keys.gtk,
+                        igtk: match sending.management {
+                            FrameProtection::Protected => Some(&keys.igtk),
+                            FrameProtection::Unprotected => None,
+                        },
+                    };
                     desk.eapol(client, (address, sending.qos), |place| {
-                        write_message3(message, facts.elements, keys, last, place, aes)
+                        write_message3(message, facts.elements, told, last, place, aes)
                     })
                 });
                 let made = made.map(|made| match key {
@@ -1709,8 +1725,13 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                 Owed::word(desk.courier.release(client))
             }
             Owes::Joined(joined) => {
+                let security = joined.security;
                 joined.went();
-                Owed::Act(Act::Notify(ApNotice::Joined { client, address }))
+                Owed::Act(Act::Notify(ApNotice::Joined {
+                    client,
+                    address,
+                    security,
+                }))
             }
             Owes::SaQuery(OwedSaQuery::Frame(send)) => {
                 Owed::frame(desk.sa_query(client, address, send))
@@ -1870,11 +1891,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
     /// An SAE Authentication frame: its exchange's, and a client's place once
     /// the station proved that it knows the password.
     fn receive_sae(&mut self, now: Instant, frame: SaeFrame<'_>) -> ApReceived {
-        let Admission::Wpa3 {
+        let Some(SaeAdmission {
             pmksa,
             exchanges,
             tokens,
-        } = &mut self.admission
+        }) = self.admission.sae()
         else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
@@ -1893,9 +1914,9 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
 
     /// The keys of an exchange are there: a Confirm that came before them is read.
     fn read_early_sae(&mut self, now: Instant) {
-        let Admission::Wpa3 {
+        let Some(SaeAdmission {
             pmksa, exchanges, ..
-        } = &mut self.admission
+        }) = self.admission.sae()
         else {
             return;
         };
@@ -2012,7 +2033,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
                     start,
                     now.saturating_add(policy.association.get()),
                 );
-                if let Admission::Wpa3 { exchanges, .. } = &mut self.admission {
+                if let Some(SaeAdmission { exchanges, .. }) = self.admission.sae() {
                     exchanges.associated(address);
                 }
                 ApReceived::Taken
@@ -2089,15 +2110,13 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let Some(body) = eapol(header) else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
-        let pmk = match &self.admission {
-            // An open network runs no handshake.
-            Admission::Open => return ApReceived::Dropped(ApDrop::State),
-            Admission::Wpa2(pmk) => pmk,
-            Admission::Wpa3 { pmksa, .. } => match pmksa.of(address) {
-                Some(shared) => shared.pmk(),
-                // As many others as the cache holds proved themselves since.
-                None => return ApReceived::Dropped(ApDrop::State),
-            },
+        // An authorized client's EAPOL asks nothing that is served, and the others run no handshake.
+        let Client::Handshaking(Handshaking { handshake, .. }) = &client.entry(self.places).client
+        else {
+            return ApReceived::Dropped(ApDrop::State);
+        };
+        let Some(pmk) = self.admission.pmk(handshake.akm(), address) else {
+            return ApReceived::Dropped(ApDrop::State);
         };
         let Ok(frame) = EapolKeyFrame::parse(body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
@@ -2121,6 +2140,13 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
         .ok()
         .filter(|msdu| msdu.ether_type == EtherType::EAPOL)
         .map(|msdu| msdu.payload)
+}
+
+/// The group keys a client is told of in its Message 3.
+struct GroupKeys<'m> {
+    gtk: &'m RsnGtk,
+    /// Of one that protects its management frames.
+    igtk: Option<&'m RsnIgtk>,
 }
 
 /// Write `message` with the network's `elements` and its group keys into the front of `place`: the

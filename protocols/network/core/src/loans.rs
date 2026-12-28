@@ -34,6 +34,7 @@
 
 use core::cell::Cell;
 use core::marker::PhantomData;
+use core::num::NonZeroUsize;
 
 use oer_portable_memory_hand_over::one_context::Bell;
 use oer_portable_values_bounded::Index;
@@ -152,14 +153,58 @@ impl LoansBack {
     }
 }
 
+/// A place of the account.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Place {
+    /// No lender's: the next grant takes it.
+    Free,
+    /// A lender's of `credit`, with `held` of it out.
+    Lends { credit: usize, held: usize },
+    /// Of a lender whose credit was taken back, with `held` still out: free once they are home.
+    Closes { held: NonZeroUsize },
+}
+
+impl Place {
+    /// One without a lender, `held` out of the last.
+    fn closing(held: usize) -> Self {
+        NonZeroUsize::new(held).map_or(Self::Free, |held| Self::Closes { held })
+    }
+
+    /// The loans out.
+    const fn held(self) -> usize {
+        match self {
+            Self::Free => 0,
+            Self::Lends { held, .. } => held,
+            Self::Closes { held } => held.get(),
+        }
+    }
+
+    /// What it keeps from the pool: a lender's whole credit, of which what is out is a part.
+    const fn claims(self) -> usize {
+        match self {
+            Self::Free => 0,
+            Self::Lends { credit, .. } => credit,
+            Self::Closes { held } => held.get(),
+        }
+    }
+
+    /// `back` of its loans are home.
+    fn returned(self, back: usize) -> Self {
+        let held = self.held().saturating_sub(back);
+        match self {
+            Self::Free => Self::Free,
+            Self::Lends { credit, .. } => Self::Lends { credit, held },
+            Self::Closes { .. } => Self::closing(held),
+        }
+    }
+}
+
 /// The loans of a pool of driver buffers, by lender.
 #[derive(Debug)]
 pub struct Loans<'m, B> {
     buffers: usize,
     reserve: usize,
-    /// Each lender's credit; none of a place without one.
-    credits: [Option<usize>; LENDERS],
-    held: [usize; LENDERS],
+    places: [Place; LENDERS],
     /// Loans of earlier installations still out.
     old: usize,
     back: &'m LoansBack,
@@ -173,8 +218,7 @@ impl<'m, B> Loans<'m, B> {
         Self {
             buffers: 0,
             reserve: 0,
-            credits: [None; LENDERS],
-            held: [0; LENDERS],
+            places: [Place::Free; LENDERS],
             old: 0,
             back,
             stopping: false,
@@ -203,15 +247,11 @@ impl<'m, B> Loans<'m, B> {
         Ok(())
     }
 
-    /// What is kept from the pool: each lender's credit, or what its place holds if that is more,
-    /// and the loans of earlier installations.
+    /// What is kept from the pool: by each place, and by the loans of earlier installations.
     fn claimed(&self) -> usize {
-        self.credits
+        self.places
             .iter()
-            .zip(&self.held)
-            .fold(self.old, |sum, (credit, held)| {
-                sum.saturating_add(credit.unwrap_or(0).max(*held))
-            })
+            .fold(self.old, |sum, place| sum.saturating_add(place.claims()))
     }
 
     /// A new lender, with a credit of `credit`.
@@ -227,12 +267,12 @@ impl<'m, B> Loans<'m, B> {
         let room = self.buffers.saturating_sub(taken);
         // Loans of a closed one still count in their place: the next takes another.
         let place = Index::<LENDERS>::every()
-            .find(|place| place.entry(&self.credits).is_none() && *place.entry(&self.held) == 0)
+            .find(|place| place.read(&self.places) == Place::Free)
             .ok_or(LoansRefused::NoPlace)?;
         if credit > room {
             return Err(LoansRefused::Pool { room });
         }
-        *place.slot(&mut self.credits) = Some(credit);
+        *place.slot(&mut self.places) = Place::Lends { credit, held: 0 };
         Ok(Lender {
             place,
             brand: PhantomData,
@@ -242,7 +282,8 @@ impl<'m, B> Loans<'m, B> {
     /// Take `lender`'s credit back, at its socket's close: what it holds still counts
     /// until it returns.
     pub fn revoke(&mut self, lender: Lender<B>) {
-        *lender.place.slot(&mut self.credits) = None;
+        let place = lender.place.slot(&mut self.places);
+        *place = Place::closing(place.held());
     }
 
     /// A frame for `lender`'s socket arrived: lend it, or say why not, before any more
@@ -256,12 +297,12 @@ impl<'m, B> Loans<'m, B> {
             return Err(NotLent::Stopping);
         }
         let Lender { place, .. } = lender;
-        let credit = place.entry(&self.credits).unwrap_or(0);
-        let held = place.slot(&mut self.held);
-        if *held >= credit {
-            return Err(NotLent::NoCredit);
+        match place.slot(&mut self.places) {
+            Place::Lends { credit, held } if *held < *credit => *held = held.saturating_add(1),
+            Place::Free | Place::Lends { .. } | Place::Closes { .. } => {
+                return Err(NotLent::NoCredit);
+            }
         }
-        *held = held.saturating_add(1);
         Ok(Loan {
             lender: place,
             installation: self.back.installation.get(),
@@ -280,9 +321,9 @@ impl<'m, B> Loans<'m, B> {
     pub fn take_back(&mut self) -> usize {
         let mut loans = self.back.old.take();
         self.old = self.old.saturating_sub(loans);
-        for (held, back) in self.held.iter_mut().zip(&self.back.held) {
+        for (place, back) in self.places.iter_mut().zip(&self.back.held) {
             let back = back.take();
-            *held = held.saturating_sub(back);
+            *place = place.returned(back);
             loans = loans.saturating_add(back);
         }
         loans
@@ -296,9 +337,9 @@ impl<'m, B> Loans<'m, B> {
     /// Loans out, old installations' included.
     pub fn outstanding(&mut self) -> usize {
         self.take_back();
-        self.held
+        self.places
             .iter()
-            .fold(self.old, |sum, held| sum.saturating_add(*held))
+            .fold(self.old, |sum, place| sum.saturating_add(place.held()))
     }
 
     /// Whether every buffer came back, so nothing keeps the pool from reuse.
@@ -310,8 +351,7 @@ impl<'m, B> Loans<'m, B> {
     /// and what is still out counts against them until it comes back.
     pub fn reinstall(&mut self) {
         self.old = self.outstanding();
-        self.held = [0; LENDERS];
-        self.credits = [None; LENDERS];
+        self.places = [Place::Free; LENDERS];
         let installation = &self.back.installation;
         installation.set(installation.get().wrapping_add(1));
         self.stopping = false;

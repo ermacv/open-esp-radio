@@ -1935,6 +1935,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
                     .unwrap(),
                     channel: channel(6).channel(),
                     phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
+                    security: LinkSecurity::Open,
                 }),
             ]
         );
@@ -2928,6 +2929,10 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                         .unwrap(),
                         channel: channel(6).channel(),
                         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
+                        security: LinkSecurity::Rsn {
+                            akm: Akm::Psk,
+                            management: FrameProtection::Unprotected,
+                        },
                     }),
                 ]
             );

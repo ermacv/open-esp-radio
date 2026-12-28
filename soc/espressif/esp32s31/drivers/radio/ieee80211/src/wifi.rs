@@ -32,7 +32,10 @@ use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
 use crate::transmit::ResponseSnr;
-use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxRoom};
+use oer_ip_espressif_wifi_mac_block::{
+    events::MacInterruptSeen,
+    transmit::{TxInstallation, TxRoom},
+};
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -293,8 +296,11 @@ pub trait ReceiveSide {
     fn at_reset(&mut self);
     /// [`Receive::needs_stop`].
     fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal;
+    /// [`Receive::came`].
+    fn came(&mut self, served: &mut Self::Serving);
     /// Whether a round has work: a loan came home, or a place is free for a unit that is down. The
-    /// ring of a port that serves it itself is served for the answer; `None`: no ring is served.
+    /// ring of a port that serves it itself is served for the answer where a walk is owed
+    /// ([`Receive::look`]); `None`: no ring is served.
     fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal;
     /// [`Staging::home`], what came home taken first.
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
@@ -324,8 +330,8 @@ pub trait ReceiveSide {
 }
 
 /// A measure: the cycles and the runs of the ring's service at a look, in a round, and of the staging.
-pub static SERVES: [[core::sync::atomic::AtomicU32; 2]; 3] =
-    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 3];
+pub static SERVES: [[core::sync::atomic::AtomicU32; 2]; 8] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 8];
 fn timed<T>(at: usize, does: impl FnOnce() -> T) -> T {
     #[cfg(target_arch = "riscv32")]
     let began = oer_portable_machine_riscv::cycle32().count();
@@ -427,6 +433,10 @@ impl<
         self.receive.needs_stop(served)
     }
 
+    fn came(&mut self, served: &mut V::Serving) {
+        self.receive.came(served);
+    }
+
     fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
         if self.staging.came_home().is_raised() {
             return Signal::Raised;
@@ -435,7 +445,7 @@ impl<
             return Signal::Quiet;
         }
         if let Some(served) = served {
-            timed(0, || self.receive.serve(served));
+            timed(0, || self.receive.look(served));
         }
         match self.receive.ends.down.is_empty() {
             true => Signal::Quiet,
@@ -1152,17 +1162,23 @@ where
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
     fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
+        // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
+        // look. Taken behind it, the word would go with a walk that had not seen the unit.
+        let seen = self.parts.seen.take();
         let (rx, ring) = match self.parts.radio.runs() {
-            Some(Runs { served, .. }) => (
-                self.parts.rx.has_work(Some(served)),
-                self.parts.rx.needs_stop(served),
-            ),
+            Some(Runs { served, .. }) => {
+                if seen.contains(MacInterruptSeen::RxSuccess) {
+                    self.parts.rx.came(served);
+                }
+                (
+                    self.parts.rx.has_work(Some(served)),
+                    self.parts.rx.needs_stop(served),
+                )
+            }
+            // A start owes a walk, whatever was said before it.
             None => (self.parts.rx.has_work(None), Signal::Quiet),
         };
-        let (needs_stop, is) =
-            self.parts
-                .needs
-                .look(ring, &mut self.parts.seen, &mut self.parts.session);
+        let (needs_stop, is) = self.parts.needs.look(ring, seen, &mut self.parts.session);
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
             runs.line.again();
         }
