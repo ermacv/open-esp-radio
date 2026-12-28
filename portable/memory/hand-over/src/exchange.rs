@@ -291,7 +291,13 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// waits for something else beside it takes the question where it uses it
     /// ([`Self::next`], which then ends at once).
     pub async fn arrived(&mut self) {
-        poll_fn(|cx| poll_found(self.asked, cx, || self.is_asked())).await;
+        poll_fn(|cx| self.poll_arrived(cx)).await;
+    }
+
+    /// Ready once a question lies in its place, which stays there; else `cx` is woken by the next that
+    /// does: for a task that answers several askers.
+    pub fn poll_arrived(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        poll_found(self.asked, cx, || self.is_asked())
     }
 
     /// The [`Reply`] to the next question, if one lies in its place now: for a context

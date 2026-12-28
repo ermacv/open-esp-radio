@@ -29,7 +29,9 @@ on the curve and not infinity, and only an engine's answer makes one. A `Candida
 and does not say which before its protocol asks (`Candidate::point`): several
 are joined by masks to the first point among them. That one
 operation is out at a time is each asker's promise; an engine has several
-askers, and its owner orders them. The module has no engine: the
+askers, and its owner orders them. An operation that crosses to an owner in another task takes copies of
+its operands along, erased with it (`Question`), and stays whole until its answer. Whoever computes
+is an `Engine`: it starts an operation and its end is awaited. The module has no engine of its own: the
 software one is `oer-portable-crypto-software-curve`.
 
 Five operations: a product, a sum and a point's check are an engine's own; the
