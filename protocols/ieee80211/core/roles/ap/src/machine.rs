@@ -848,11 +848,11 @@ impl<
             },
             match &profile.security {
                 ApSecurity::Open => Security::Open(Run::Idle),
-                ApSecurity::Wpa2Personal { pmk } => Security::Wpa2 {
+                ApSecurity::Wpa2 { pmk } => Security::Wpa2 {
                     pmk: pmk.duplicate(),
                     run: Run::Idle,
                 },
-                ApSecurity::Wpa3Personal { credential } => Security::Wpa3 {
+                ApSecurity::Wpa3 { credential } => Security::Wpa3 {
                     credential: credential.duplicate(),
                     run: Run::Idle,
                 },

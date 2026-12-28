@@ -2,8 +2,8 @@
 
 `oer-protocols-ieee80211-core-roles-ap`: the access point's control plane as
 one sans-IO machine, `machine::AccessPoint`. It decides who is a client, in
-which state and with which keys, for an Open, a WPA2-Personal or a
-WPA3-Personal network. No other crate uses it yet.
+which state and with which keys, for an open network, one of WPA2
+or one of WPA3, both personal. No other crate uses it yet.
 
 The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of

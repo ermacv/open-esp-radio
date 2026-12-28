@@ -1165,12 +1165,11 @@ pub fn profile(ours: bool, network: Network, talks: u8) -> StaProfile<ModelCaps>
         ssid: heapless::Vec::from_slice(ssid).unwrap(),
         security: match network {
             Network::Open => StaSecurity::Open,
-            Network::Wpa2 => StaSecurity::Wpa2Personal {
+            Network::Wpa2 => StaSecurity::Wpa2 {
                 pmk: Pmk::from_bytes(PMK),
             },
-            Network::Wpa3 => StaSecurity::Personal {
+            Network::Wpa3 => StaSecurity::Wpa3 {
                 credential: credential(),
-                pmk: Pmk::from_bytes(PMK),
             },
         },
         phy: StaPhyRequest::new(format.set(), Width::Mhz20).unwrap(),

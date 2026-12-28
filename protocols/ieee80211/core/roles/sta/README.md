@@ -423,8 +423,9 @@ crate's checked `IndividualAddress`, so a request cannot swap the local
 transmitter and BSS identities. The test access point admits a request only
 after checking its subtype and all three header addresses.
 
-`StaSecurity::Personal` carries both the SAE credential and PSK PMK; AKM
-selection follows the BSS qualification.
+`StaSecurity` names the mode of the network's credentials: `Wpa2` has the pre-shared key's PMK and never takes SAE,
+`Wpa2AndWpa3` has it beside the SAE credential and takes SAE wherever the access point offers it, and `Wpa3` has the SAE
+credential alone and joins no access point without it.
 
 `Station::build` makes the station in the room it is lent (`StationRoom`), where it stays, and
 its tables beside it, each cell in its place. It

@@ -318,7 +318,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
             &mut wrapped,
         )
         .unwrap();
-        let elements = ApSecurityPolicy::Wpa3Personal.advertisement();
+        let elements = ApSecurityPolicy::Wpa3.advertisement();
         let group = parse_gtk_key_data(
             plain,
             elements.rsne(),
