@@ -7,17 +7,17 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_fe_block::registers::{
-    Baseband, power_detector_control, power_detector_sar_control_status, power_detector_sar_result,
+    Baseband, SIZE, power_detector_control, power_detector_sar_control_status,
+    power_detector_sar_result,
 };
 use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::instances;
 
+use crate::pbus::Pbus;
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
-use oer_ip_espressif_fe_model::pbus::Pbus;
 
 /// The words of the front-end block a copy holds: the block's window.
-const FE_WORDS: usize = instances::fe::SIZE / 4;
+const FE_WORDS: usize = SIZE / 4;
 
 /// When a conversion reads ready, counted in reads of the ready status
 /// since the trigger that started it (made up for a test: how long a
@@ -100,7 +100,7 @@ impl SarScript {
 ///   and clear otherwise, the sample's field as the script says; each is
 ///   read-only, placed by its generated mask over the word as written.
 ///
-/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`: the
+/// SOURCE(esp32s31): ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`: the
 /// trigger cleared then set, the ready field compared with 7;
 /// `phy_get_tone_sar_dout_`: the sample's field).
 #[derive(Debug)]

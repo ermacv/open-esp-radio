@@ -12,33 +12,29 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use oer_ip_espressif_fe_block::registers::{
-    Frequency, frequency_control, frequency_memory_data, frequency_memory_read_control,
+    Frequency, SIZE, frequency_control, frequency_memory_data, frequency_memory_read_control,
     frequency_memory_read_result, frequency_parameter_1_status, i2c_number_control,
 };
 use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::{self, Address},
-    instances,
-};
 
 /// The mode in which a read of the memory latches its word: the device's
 /// rule, stated here apart from the driver's constant, so that a driver
 /// that wrote another mode fails the model.
 ///
-/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+/// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL.
 const LATCHING_READ_MODE: U32<2> = U32::constant::<2>();
 
 /// The first record's address in the memory and a record's bytes: the
 /// capacitor's two, the SDM's four, the crystal's duty.
 ///
-/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+/// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL.
 const FIRST_RECORD: u16 = 0x20;
 const RECORD_BYTES: u16 = 7;
 
 /// The words of the front-end block a copy holds: the block's window.
-const FE_WORDS: usize = instances::fe::SIZE / 4;
+const FE_WORDS: usize = SIZE / 4;
 
 /// One word of the frequency memory as its device holds it: the data and
 /// the mode written with it.
@@ -78,13 +74,13 @@ pub enum FrequencyReadiness {
 ///   The mode is not part of the result (made up for a test).
 /// - The control word's channel index is the one selected.
 /// - A write of the control word with its switch pulse set, hardware frequency
-///   updates permitted, sets the analog registers of the selected entry's
-///   record ([`FrequencySynthesizer::set_by`]).
+///   updates permitted, takes the selected entry's record to the
+///   analog registers ([`FrequencySynthesizer::switched_to_by`]).
 /// - The parameter status's frequency-ready field reads as its
 ///   [`FrequencyReadiness`] says, the word's other fields as written; an
 ///   unanswered readiness leaves the word to the run's other answers.
 ///
-/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
+/// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_i2c_mem_write`: the
 /// address, the data word, the pulse set then cleared;
 /// `phy_read_rf_freq_mem`: the address, read mode 2, the read pulse set
 /// then cleared, the result's read; `phy_pll_cap_mem_update` reads each
@@ -173,19 +169,19 @@ impl FrequencySynthesizer {
         Some(block.read_frequency_control().channel_index())
     }
 
-    /// The analog registers that `write` makes the hardware set, each with its
-    /// byte: the selected entry's record, for a write of the control word that
+    /// The bytes that `write` makes the hardware take to the analog registers: the selected entry's
+    /// record, low byte first, for a write of the control word that
     /// pulses the channel switch while hardware frequency updates are
     /// permitted. None where a word of the record was never stored.
     ///
-    /// SOURCE: a guess that no run has asked on purpose. For it: the vendor
-    /// stores beside the records a list of commands that names these seven
+    /// SOURCE(esp32s31): a guess that no run has asked on purpose. For it: the vendor
+    /// stores beside the records a list of commands that names seven analog
     /// registers in the record's order (ROM_REV0_PHY_FREQUENCY_CHANNEL,
     /// `phy_freq_get_i2c_data`), and at a registration's end the board's SDM
     /// registers hold the code of its channel, 2462 MHz, where the last code
     /// that software wrote is 2464 MHz's
     /// (HW_S31_SDM_HOLDS_THE_CHANNEL_20261226).
-    pub fn set_by(&self, write: &Write) -> Option<[(Address, u8); 7]> {
+    pub fn switched_to_by(&self, write: &Write) -> Option<[u8; 7]> {
         if write.offset != offset!(frequency_control::OFFSET) {
             return None;
         }
@@ -205,16 +201,13 @@ impl FrequencySynthesizer {
         let [lower_middle, upper_middle, most_significant, _] = word(3)?;
         let [duty, ..] = word(6)?;
         Some([
-            (analog_i2c::rfpll::capacitor_low::ADDRESS, cap_low),
-            (analog_i2c::rfpll::capacitor_high::ADDRESS, cap_high),
-            (analog_i2c::sdm::low::ADDRESS, sdm_low),
-            (analog_i2c::sdm::lower_middle_byte::ADDRESS, lower_middle),
-            (analog_i2c::sdm::upper_middle_byte::ADDRESS, upper_middle),
-            (
-                analog_i2c::sdm::most_significant_byte::ADDRESS,
-                most_significant,
-            ),
-            (analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS, duty),
+            cap_low,
+            cap_high,
+            sdm_low,
+            lower_middle,
+            upper_middle,
+            most_significant,
+            duty,
         ])
     }
 

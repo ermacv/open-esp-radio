@@ -15,10 +15,11 @@
 //! failure takes down the levels it is inside of, and none it did not
 //! reach.
 
+use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::{frequency, i2c, i2c::Host, prelude},
     system::owner::CalibrationAccess,
-    types::{PhyBbpllCalibration, PhyFrequencyControl},
+    types::PhyBbpllCalibration,
 };
 
 use super::{PhyObserver, Timer};
@@ -76,7 +77,8 @@ where
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        frequency::set_hardware_control(self.registers, PhyFrequencyControl::Hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Release);
         Ok(())
     }
@@ -113,12 +115,14 @@ impl<R: CalibrationAccess> Level for CalibrationClock<'_, R> {
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        self.registers.enable_phy_calibration_clock();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
+            .enable_calibration_clock();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        self.registers.disable_phy_calibration_clock();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
+            .disable_calibration_clock();
         Ok(())
     }
 }
@@ -140,8 +144,9 @@ where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: CalibrationAccess,
 {
-    frequency::reset_module(registers);
-    frequency::set_hardware_control(registers, PhyFrequencyControl::Software);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers).reset_module();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .set_hardware_control(PhyFrequencyControl::Software);
     crate::wait::settle::<_>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
         if i2c::sample_master_reset_busy(registers, host) {

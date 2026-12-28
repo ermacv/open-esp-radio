@@ -390,8 +390,8 @@ through `PhyModule::registers_at_rest`. No loan leaves a request programmed
 (the grant-protect request is a guard that ends with its scope) and no loan
 leaves a field to write back: a calibration
 that changes a field the registration set writes the registration's value
-back at its own end (`power_detector::restore_txdc_calibration` writes
-`baseband::POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
+back at its own end (the front end's `restore_txdc_power_detector` writes its
+`POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
 Bluetooth TX-power control's `Restore` writes the byte the registration's
 analog configuration wrote), and the RX-DCO control field is cleared and
 left at the value a stand run found it to hold (`ReceiveDcOffset::clear_control`,

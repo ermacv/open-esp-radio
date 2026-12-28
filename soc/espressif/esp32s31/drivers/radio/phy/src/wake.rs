@@ -40,10 +40,12 @@
 
 use core::convert::Infallible;
 
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_soc_espressif_esp32s31_hal::types::{
-    BasebandMode, PhyBbpllCalibration, PhyFrequencyControl,
+use oer_ip_espressif_fe_block::registers::{
+    frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
+    frequency_parameter_1_status::BasebandMode,
 };
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 
 use crate::scope::Level;
 
@@ -65,18 +67,14 @@ impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            self.registers,
-            BasebandMode::Calibration,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_baseband_mode(BasebandMode::Calibration);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            self.registers,
-            BasebandMode::Idle,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_baseband_mode(BasebandMode::Idle);
         Ok(())
     }
 }
@@ -170,10 +168,8 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-            self.registers,
-            PhyFrequencyControl::Software,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_hardware_control(PhyFrequencyControl::Software);
         Ok(())
     }
 
@@ -189,10 +185,8 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         // (a field of the front end's frequency control, a field of the
         // analog-I2C master's control word). The order stays until the owner's
         // word.
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-            self.registers,
-            PhyFrequencyControl::Hardware,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_hardware_control(PhyFrequencyControl::Hardware);
         oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Disabled,
@@ -241,14 +235,11 @@ pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
     counter: &(impl oer_portable_time_contracts_settle::SettleCounter + ?Sized),
     index: oer_portable_values_bounded::Index<256>,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::start_channel_switch(
-        calibrating.registers,
-        index,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(calibrating.registers)
+        .start_channel_switch(index);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::clear_channel_switch(
-        calibrating.registers,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(calibrating.registers)
+        .clear_channel_switch();
 }
 
 /// `phy_freq_i2c_num_addr`'s registers, the synthesizer's, inside the
@@ -256,27 +247,24 @@ pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
 pub(crate) fn configure_frequency_registers<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::initialize_registers(
-        calibrating.registers,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(calibrating.registers)
+        .initialize_registers();
 }
 
 /// Whether the synthesizer reads ready, inside the calibration.
 pub(crate) fn frequency_ready<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
 ) -> bool {
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::sample_frequency_ready(
-        calibrating.registers,
-    )
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(calibrating.registers)
+        .frequency_ready()
 }
 
 /// The bus's transactions of the wake, each inside the calibration, each
 /// a fault of its own wait that the record keeps at `site`.
 pub(crate) mod bus {
+    use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
     use oer_portable_time_contracts_settle::SettleCounter;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{
-        PhyAdcRate, PhyI2cConfigurationOperation,
-    };
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
     use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
     use super::BbpllCalibrating;

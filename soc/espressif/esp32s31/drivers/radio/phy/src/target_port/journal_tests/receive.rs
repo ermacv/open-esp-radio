@@ -1098,9 +1098,13 @@ mod crystal_duty {
         stuck: crate::journal_runs::Ends,
     ) {
         use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
-        use oer_soc_espressif_esp32s31_hal::{radio::phy::agc, system::owner::SharedPhyAccess};
+        use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
         counter.label("the pass's take-down");
-        hardware.stop_calibration_tone(0x80, 0x28);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .stop_calibration_tone(
+                crate::journal_runs::selector(0x80),
+                crate::journal_runs::attenuation(0x28),
+            );
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Disabled);
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Disabled);
         for (selector, path) in [(Rfrx, First), (Bb, First), (Bb, Second)] {
@@ -1144,9 +1148,7 @@ mod crystal_duty {
         end: End,
     ) {
         use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
-        use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::registers::analog_master, system::owner::SharedPhyAccess,
-        };
+        use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
         let _initial = analog_bus::read_field(
@@ -1163,7 +1165,11 @@ mod crystal_duty {
             duty_write(counter, hardware, initial);
             vendor_direct_frequency(counter, hardware, sdm[pass]);
             counter.label("the pass's set-up");
-            hardware.start_calibration_tone(0x80, 0);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                .start_calibration_tone(
+                    crate::journal_runs::selector(0x80),
+                    crate::journal_runs::attenuation(0),
+                );
             oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
             oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Enabled);
             crate::analog::pbus::debug_mode(hardware);
@@ -1420,7 +1426,7 @@ mod crystal_duty {
     fn a_pass_s_set_up_is_taken_down_once_on_either_arm() {
         use crate::analog::crystal_duty::Prepared;
         use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
-        use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+
         for fails in [
             crate::journal_runs::Ends::Well,
             crate::journal_runs::Ends::Fails,
@@ -1440,7 +1446,11 @@ mod crystal_duty {
                     crate::scope::within(prepared, |_| body(fails))
                 },
                 |counter, hardware| {
-                    hardware.start_calibration_tone(0x80, 0);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                        .start_calibration_tone(
+                            crate::journal_runs::selector(0x80),
+                            crate::journal_runs::attenuation(0),
+                        );
                     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
                         .set_rx_clock_pair(Enabled);
                     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)

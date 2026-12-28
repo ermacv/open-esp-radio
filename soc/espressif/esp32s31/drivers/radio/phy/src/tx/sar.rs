@@ -106,10 +106,10 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<SarCode, PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
     crate::hardware::arm_phy_power_detector_tone(registers);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
-    power_detector::trigger_sar(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .trigger_power_detector_sar();
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
     // bound.
@@ -117,7 +117,10 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     let (kind, reads, ready) = match poll {
         ReadyPoll::Tone => {
             let Ok(sampled) = READY_POLL.run(counter, || {
-                let ready = power_detector::sample_ready(registers).then_some(());
+                let ready =
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                        .power_detector_ready()
+                        .then_some(());
                 Ok::<_, core::convert::Infallible>(ready)
             });
             (Polled::ToneSarReady, sampled.reads, sampled.seen())
@@ -126,7 +129,9 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
             let mut reads = 0_u32;
             let ready = crate::wait::Seen::of(&crate::wait::poll::settled(counter, || {
                 reads = reads.saturating_add(1);
-                power_detector::sample_ready(registers).then_some(())
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                    .power_detector_ready()
+                    .then_some(())
             }));
             (Polled::PwdetReady, reads, ready)
         }
@@ -150,7 +155,10 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
     }
-    Ok(SarCode::new(power_detector::sample_sar(registers)))
+    Ok(SarCode::new(
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+            .power_detector_sar_sample(),
+    ))
 }
 
 /// `samples` conversions ([`convert`] by `poll`) and their average,

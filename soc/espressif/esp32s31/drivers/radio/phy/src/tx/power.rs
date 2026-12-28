@@ -905,7 +905,6 @@ fn reference_codes<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<ReferenceCodes, PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::write_reference;
     let [first, second, last] = REFERENCE_CONTROLS;
     crate::hardware::configure_phy_power_control_tone(
         registers,
@@ -914,7 +913,8 @@ fn reference_codes<
     );
     let mut codes = [SarCode::new(0); 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {
-        write_reference(registers, control);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+            .set_power_detector_reference(control);
         *code = crate::tx::sar::tone_sar::<K>(
             counter,
             registers,
@@ -925,7 +925,8 @@ fn reference_codes<
             site,
         )?;
     }
-    write_reference(registers, last);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_power_detector_reference(last);
     Ok(ReferenceCodes::of(codes))
 }
 

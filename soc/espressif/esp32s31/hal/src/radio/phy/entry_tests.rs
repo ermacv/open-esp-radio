@@ -8,8 +8,8 @@ use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
 use crate::{
     phy_blocks_mut,
     radio::phy::on_journal::{Hardware, on_journal, quiet, same_accesses},
-    system::owner::{PhyInitializationAccess, SharedPhyAccess},
-    types::{PhyRxGainDcCalibration, PhyTxPowerTracking},
+    system::owner::PhyInitializationAccess,
+    types::PhyTxPowerTracking,
 };
 
 fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardware<'_, '_>)) {
@@ -32,7 +32,7 @@ fn the_saturation_entries_are_their_agc_operations() {
 }
 
 #[test]
-fn the_tracking_and_dc_calibration_entries_write_the_value_given() {
+fn the_tracking_entry_writes_the_value_given() {
     use super::baseband::{self, ops};
     for tracking in [PhyTxPowerTracking::Enabled, PhyTxPowerTracking::Disabled] {
         same(
@@ -45,32 +45,6 @@ fn the_tracking_and_dc_calibration_entries_write_the_value_given() {
             },
         );
     }
-    for calibration in [
-        PhyRxGainDcCalibration::Enabled,
-        PhyRxGainDcCalibration::Disabled,
-    ] {
-        same(
-            |hardware| hardware.set_rx_gain_dc_calibration(calibration),
-            |hardware| {
-                ops::set_rx_gain_dc_calibration(
-                    &mut phy_blocks_mut(hardware).phy_baseband_config_oracle,
-                    calibration,
-                );
-            },
-        );
-    }
-}
-
-#[test]
-fn the_calibration_clock_s_disable_is_its_clock_operation() {
-    same(
-        |hardware| hardware.disable_phy_calibration_clock(),
-        |hardware| {
-            super::clock::ops::disable_calibration_clock(
-                &mut phy_blocks_mut(hardware).phy_clock_oracle,
-            );
-        },
-    );
 }
 
 #[test]

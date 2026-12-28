@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 use super::{Address, analog_i2c};
+use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
 
@@ -185,13 +186,6 @@ const fn filters(dcap: u8) -> (u8, u8) {
         }
     }
     (held(dcap.saturating_add(6)), held(dcap.saturating_sub(2)))
-}
-
-/// One of the two complete-ROM ADC-rate selections.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyAdcRate {
-    Low,
-    High,
 }
 
 /// One step of a configuration operation on its routed byte: a byte read

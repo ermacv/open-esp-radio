@@ -1,11 +1,9 @@
 //! Every word of the PHY behind an operation: what a close and a wake leave as it was, and a
 //! registration behind another.
 
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::{
+use oer_ip_espressif_fe_model::power_detector::{Conversion, Samples, Sar, SarScript};
+use oer_ip_espressif_fe_model::transmit_dc_offset::{
     Comparator, Measurement, TxDcMeasurement, TxDcScript,
-};
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::{
-    Conversion, Samples, Sar, SarScript,
 };
 
 use super::super::state::{every, leaves, parted};

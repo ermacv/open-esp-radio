@@ -4,19 +4,19 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
+use oer_ip_espressif_fe_block::frequency::FrequencyMemoryAddress;
+use oer_ip_espressif_fe_block::frequency::FrequencyMemoryPayload;
+use oer_ip_espressif_fe_block::frequency::MemoryWriteMode;
+use oer_ip_espressif_fe_block::frequency::PhyFrequencyI2cNumberAddresses;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyI2cCommandCommand;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHigh;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryAddress;
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyFrequencyI2cNumberAddresses;
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::configure_i2c_number_addresses;
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::write_memory;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -31,18 +31,17 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
-    PHY_FREQUENCY_MEMORY_MODE, PHY_FREQUENCY_TABLE_ENTRY_COUNT, PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
-    PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapCorrection,
-    PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cRequest,
-    PhyFrequencyTableOutcome, PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord,
-    TableEntry, cap_memory, channel_frequency_init, frequency_i2c, frequency_i2c_descriptors,
-    frequency_table, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record,
-    read_word, record_address,
+    PHY_FREQUENCY_TABLE_ENTRY_COUNT, PhyChannelFrequencyInitOutcome,
+    PhyChannelFrequencyInitRequest, PhyFrequencyCapCorrection, PhyFrequencyCapMemoryRequest,
+    PhyFrequencyI2cOutcome, PhyFrequencyI2cRequest, PhyFrequencyTableOutcome,
+    PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord, TableEntry, cap_memory,
+    channel_frequency_init, frequency_i2c, frequency_i2c_descriptors, frequency_table,
+    payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record, read_word,
+    record_address,
 };
 use crate::{
     analog::{
@@ -126,7 +125,7 @@ fn table_words(request: PhyFrequencyTableRequest) -> Vec<(u16, u32, u8)> {
             expected.push((
                 record_address(current, written).get(),
                 payload_bits(record.word(written)),
-                PHY_FREQUENCY_MEMORY_MODE,
+                7,
             ));
             word = written.next();
         }
@@ -204,7 +203,8 @@ fn the_table_writes_each_record_s_three_words_entry_by_entry() {
                     for (word, payload) in (0..3_u16).zip(words) {
                         let address = FrequencyMemoryAddress::new(first + 3 * word)
                             .expect("within the memory");
-                        write_memory(hardware, address, payload, 7);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+                            .write_memory(address, payload, MemoryWriteMode::ThreeBytes);
                     }
                 }
             })
@@ -252,7 +252,7 @@ fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_res
             expected.push((
                 record_address(current, RecordWord::CapAndSdm).get(),
                 adjusted.word(),
-                PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
+                3,
             ));
             entry = current.next();
         }
@@ -371,6 +371,25 @@ fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest)
 /// write, and the three bytes' reads.
 const PUBLICATION_COMMANDS: usize = 5;
 
+/// The number that `mode` writes.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+fn mode_number(mode: MemoryWriteMode) -> u8 {
+    match mode {
+        MemoryWriteMode::ThreeBytes => 7,
+        MemoryWriteMode::TwoBytes => 3,
+    }
+}
+
+/// The mode of the number `number`.
+fn write_mode(number: u8) -> MemoryWriteMode {
+    match number {
+        7 => MemoryWriteMode::ThreeBytes,
+        3 => MemoryWriteMode::TwoBytes,
+        _ => panic!("the vendor writes 7 and 3: {number}"),
+    }
+}
+
 /// The command memory's words a cold publication of `outcome` writes, in
 /// their order.
 fn publication_words(outcome: PhyFrequencyI2cOutcome) -> Vec<(u16, u32, u8)> {
@@ -381,7 +400,7 @@ fn publication_words(outcome: PhyFrequencyI2cOutcome) -> Vec<(u16, u32, u8)> {
         outcome.front_end_register_3,
     ) {
         descriptor.each(|address, value, mode| {
-            expected.push((address.get(), payload_bits(value), mode));
+            expected.push((address.get(), payload_bits(value), mode_number(mode)));
         });
     }
     expected
@@ -638,7 +657,8 @@ fn a_publication_ends_with_the_number_addresses_cold_and_at_the_wake() {
         // The HAL's publication of the outcome's addresses, alone.
         let mut log = JournalLog::new(idle(0));
         on_journal(&mut log, |hardware| {
-            configure_i2c_number_addresses(hardware, outcome.number_addresses);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+                .configure_i2c_number_addresses(outcome.number_addresses);
         });
         let addresses = log.accesses();
         assert!(!addresses.is_empty());
@@ -788,20 +808,19 @@ fn vendor_publication<S: AnalogSpace>(
         (3, 0x0010_0367, 7),
         (6, outer, 7),
     ] {
-        write_memory(
-            hardware,
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).write_memory(
             FrequencyMemoryAddress::new(address).expect("within the memory"),
             FrequencyMemoryPayload::I2cCommand(i2c_command(data)),
-            mode,
+            write_mode(mode),
         );
     }
     counter.label("phy_freq_i2c_num_addr: the number addresses");
-    configure_i2c_number_addresses(
-        hardware,
-        PhyFrequencyI2cNumberAddresses::new([4, 5, 1, 6, 7, 8, 9, 2, 3, 10, 0].map(|address| {
-            oer_portable_values_bounded::bits::U32::new(address).expect("five bits each")
-        })),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .configure_i2c_number_addresses(PhyFrequencyI2cNumberAddresses::new(
+            [4, 5, 1, 6, 7, 8, 9, 2, 3, 10, 0].map(|address| {
+                oer_portable_values_bounded::bits::U32::new(address).expect("five bits each")
+            }),
+        ));
 }
 
 /// What a run does, given its counter and its hardware.
@@ -880,9 +899,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         },
         sdm::low::LOW,
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::{
-        FrequencyMemoryPayload, initialize_registers,
-    };
+    use oer_ip_espressif_fe_block::frequency::FrequencyMemoryPayload;
     let field = |field: analog_i2c::Field, value| {
         routed_field(field)
             .expect("a host serves the block")
@@ -890,7 +907,8 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             .expect("within the field")
     };
     counter.label("phy_freq_reg_init(2, 4)");
-    initialize_registers(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .initialize_registers();
     counter.label("the capacitor's low byte 0xc8");
     analog_bus::write_byte(
         analog_master(hardware),
@@ -996,11 +1014,10 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         high_frequency_cap,
     };
     for (address, data, mode) in table_words(table) {
-        write_memory(
-            hardware,
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).write_memory(
             FrequencyMemoryAddress::new(address).expect("within the memory"),
             FrequencyMemoryPayload::CapAndSdm(cap_and_sdm(data)),
-            mode,
+            write_mode(mode),
         );
     }
     vendor_publication(counter, hardware);

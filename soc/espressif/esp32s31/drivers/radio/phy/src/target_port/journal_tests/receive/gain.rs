@@ -12,8 +12,8 @@ use crate::rx::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::pbus::Published;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 
 mod memory;
 
@@ -114,10 +114,10 @@ enum Fault {
 
 /// The models of [`models`] but for `fault`.
 fn faulty(receiver: Receiver, fault: Fault) -> Devices {
+    use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-    use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
             Fault::Estimator(ready) => Readiness::For(ready),
@@ -383,24 +383,26 @@ fn bank_set_up<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::frequency, system::owner::SharedPhyAccess, types::PhyRxGainDcCalibration,
-    };
-    hardware.enable_phy_calibration_clock();
-    hardware.set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Enabled);
-    frequency::start_channel_switch(
-        hardware,
-        oer_portable_values_bounded::Index::constant::<84>(),
-    );
+    use oer_ip_espressif_fe_block::registers::rx_gain_dc_control::Bits5_6Opaque as PhyRxGainDcCalibration;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .enable_calibration_clock();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .start_channel_switch(oer_portable_values_bounded::Index::constant::<84>());
     settle(counter, 1);
-    frequency::clear_channel_switch(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .clear_channel_switch();
     settle(counter, 10);
     let mut ready = false;
     for sample in 0..10_000 {
         if sample != 0 {
             settle(counter, 1);
         }
-        if frequency::sample_frequency_ready(hardware) {
+        if oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .frequency_ready()
+        {
             ready = true;
             break;
         }
@@ -424,14 +426,14 @@ fn bank_take_down<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
-    use oer_soc_espressif_esp32s31_hal::{
-        system::owner::SharedPhyAccess, types::PhyRxGainDcCalibration,
-    };
+    use oer_ip_espressif_fe_block::registers::rx_gain_dc_control::Bits5_6Opaque as PhyRxGainDcCalibration;
+
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Disabled);
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Disabled);
     let run = forced_each(counter, hardware, &RX_OFF);
     work_mode(counter, hardware);
-    hardware.set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Disabled);
     run
 }
 
@@ -584,7 +586,7 @@ fn vendor<A: Answers>(
     receiver: Receiver,
     tables: [[u16; 2]; 2],
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
     let run = calibrate(counter, hardware, receiver);
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
@@ -600,7 +602,8 @@ fn vendor<A: Answers>(
         .map(|(index, (encoded, mixer))| (index, 0, encoded, mixer));
     publish(counter, hardware, shared, [0x100; 2], index_dc)?;
     agc::configure_rx_gain_limits(hardware, 0x47);
-    baseband::enable_iq_correction(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .enable_iq_correction_modes();
     Ok(())
 }
 

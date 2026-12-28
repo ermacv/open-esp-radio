@@ -4,6 +4,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Image, Offset};
@@ -17,7 +18,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemorie
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 
 use super::{Devices, Pair, Start, Step, Structures};
 use crate::registration::Detector;

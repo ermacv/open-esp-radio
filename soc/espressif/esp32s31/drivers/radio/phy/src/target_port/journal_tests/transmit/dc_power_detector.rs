@@ -313,18 +313,20 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     rows: &[Row; 3],
 ) {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair;
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::power_detector, system::owner::SharedPhyAccess,
-    };
+
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .set_tx_clock_pair(PhyClockPair::Enabled);
-    power_detector::configure_enabled(hardware);
+    crate::hardware::configure_phy_power_detector_enabled(hardware);
     crate::analog::pbus::debug_mode(hardware);
     let body = |hardware: &mut Journalled<'_, '_, A>| {
         if !forced(counter, hardware, &TX_OFF) || !forced(counter, hardware, &RX_OFF) {
             return;
         }
-        hardware.start_calibration_tone(0x200, 120);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .start_calibration_tone(
+                crate::journal_runs::selector(0x200),
+                crate::journal_runs::attenuation(120),
+            );
         settle(counter, 1);
         if !forced(counter, hardware, &TX_ON) {
             return;
@@ -347,7 +349,8 @@ fn vendor_tx_dc_pwdet<A: Answers>(
                 return;
             }
         }
-        power_detector::configure_txdc_sar(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .configure_txdc_power_detector_sar();
         for (row, (path, gain)) in rows.iter().zip([(0x1ef, 0), (0x1ef, 0x80), (0x1e7, 0x100)]) {
             if !forced(
                 counter,
@@ -371,7 +374,10 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     {
         let _ended = vendor_force(counter, hardware, selector, path, value);
     }
-    hardware.stop_calibration_tone(0x80, 120);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware).stop_calibration_tone(
+        crate::journal_runs::selector(0x80),
+        crate::journal_runs::attenuation(120),
+    );
     work_mode(counter, hardware);
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .set_tx_clock_pair(PhyClockPair::Disabled);

@@ -115,9 +115,11 @@ fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> FieldsRead {
 
 /// The three observers' fields.
 fn values(registers: &mut impl SharedPhyAccess) -> RestoreFieldValues {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband;
-    let (pwdet_table_low, pwdet_calibration) = baseband::observe_tx_dc_pwdet(registers);
-    let tone = baseband::observe_tone_path_0_control(registers);
+    use oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
+    let (pwdet_table_low, pwdet_calibration) =
+        front_end_baseband(registers).observe_txdc_power_detector();
+    let tone = front_end_baseband(registers).read_tone_path_0_control();
     RestoreFieldValues {
         rx_dco_control: narrow(
             oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(registers)
@@ -131,8 +133,8 @@ fn values(registers: &mut impl SharedPhyAccess) -> RestoreFieldValues {
             bits_8_9: narrow(tone.selector_top().get()),
             negated_step_or_attenuation: tone.negated_step_or_attenuation(),
             tone: match tone.tone_enable_or_arm() {
-                oer_soc_espressif_esp32s31_hal::types::PhyTone::Disarmed => ToneArm::Disarmed,
-                oer_soc_espressif_esp32s31_hal::types::PhyTone::Armed => ToneArm::Armed,
+                ToneEnableOrArm::Disarmed => ToneArm::Disarmed,
+                ToneEnableOrArm::Armed => ToneArm::Armed,
             },
             bits_19_21: narrow(tone.bits_19_21_opaque().get()),
             bits_22_23: narrow(tone.bits_22_23_opaque().get()),

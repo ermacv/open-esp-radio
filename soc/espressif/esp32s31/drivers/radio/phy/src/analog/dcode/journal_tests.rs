@@ -3,6 +3,8 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog};
@@ -13,8 +15,6 @@ use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{ChannelDcodes, dcode, reset_ckgen};
@@ -126,11 +126,8 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::frequency::clear_channel_switch,
-        radio::phy::frequency::configure_nrx_frequency,
-        radio::phy::frequency::sample_frequency_ready, radio::phy::frequency::start_channel_switch,
-        radio::phy::registers::analog_master,
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{
+        frequency::configure_nrx_frequency, registers::analog_master,
     };
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -141,14 +138,14 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         ("channel 14", 84, 2_484),
     ] {
         counter.label(label);
-        start_channel_switch(
-            hardware,
-            oer_portable_values_bounded::Index::from_byte(index),
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .start_channel_switch(oer_portable_values_bounded::Index::from_byte(index));
         settle(counter, 1);
-        clear_channel_switch(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .clear_channel_switch();
         settle(counter, 10);
-        let _ready = sample_frequency_ready(hardware);
+        let _ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .frequency_ready();
         configure_nrx_frequency(hardware, mhz);
         let reset = routed_field(DCODE_CKGEN_RESET).expect("a host serves the block");
         for value in [

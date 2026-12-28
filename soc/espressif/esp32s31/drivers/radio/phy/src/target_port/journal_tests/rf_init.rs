@@ -2,35 +2,33 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
 use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as hal_analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Configuration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::{
@@ -165,7 +163,7 @@ async fn vendor_until_clear<A: Answers>(
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
-    hardware.open_frontend_baseband_internal_clocks();
+    crate::hardware::open_phy_front_end_clocks(hardware);
     hal_analog_i2c::enable_frontend_baseband_power(hardware);
     hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
@@ -206,9 +204,9 @@ async fn vendor_from_clear<A: Answers>(
     )?;
     adc_rate(timer, hardware, PhyAdcRate::High, record, I2C)?;
     hal_i2c::configure_master_registers(hardware);
-    power_detector::initialize_registers(hardware);
+    crate::hardware::initialize_phy_power_detector(hardware);
     crate::hardware::configure_phy_front_end_registers(hardware);
-    power_detector::configure_background(hardware);
+    crate::hardware::configure_phy_power_detector_background(hardware);
     i2c_configuration(
         timer,
         hardware,

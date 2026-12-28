@@ -24,12 +24,9 @@ use PbusPath::{First, Second};
 use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
-use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control;
-use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control;
+use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_soc_espressif_esp32s31_hal::types::TxIqMismatchPolarity;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
@@ -123,12 +120,18 @@ fn vendor_mis_power<A: Answers>(
     selector: u16,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
-    hardware.configure_txiq_mismatch_power_first(polarity, attenuation, selector);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_txiq_mismatch_power_first(
+            polarity,
+            crate::journal_runs::attenuation(attenuation),
+            crate::journal_runs::selector(u32::from(selector)),
+        );
     settle(counter, 2);
     if !vendor_linear_power(counter, hardware, cleared) {
         return false;
     }
-    hardware.configure_txiq_mismatch_power_second(polarity);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_txiq_mismatch_power_second(polarity);
     settle(counter, 2);
     vendor_linear_power(counter, hardware, cleared)
 }
@@ -149,8 +152,10 @@ fn vendor_cover<A: Answers>(
 ) -> bool {
     let [iterations @ .., (gain, phase)] = written;
     for (gain, phase) in iterations {
-        hardware.set_tx_iq_gain_coefficient(gain);
-        hardware.set_tx_iq_phase_coefficient(phase);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_tx_iq_gain_coefficient(gain);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_tx_iq_phase_coefficient(phase);
         if !vendor_mis_power(
             counter,
             hardware,
@@ -169,8 +174,10 @@ fn vendor_cover<A: Answers>(
             return false;
         }
     }
-    hardware.set_tx_iq_gain_coefficient(gain);
-    hardware.set_tx_iq_phase_coefficient(phase);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_tx_iq_gain_coefficient(gain);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_tx_iq_phase_coefficient(phase);
     true
 }
 
@@ -239,7 +246,8 @@ fn vendor_calibration<A: Answers>(
     variant: PhyTxIqCalibrationVariant,
     measured: Measured,
 ) -> bool {
-    hardware.begin_tx_iq_correction();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .begin_tx_iq_correction();
     let set_up = match variant {
         // `phy_pbus_set_dco` after the entry: its last four force tests,
         // the DCO points, again.
@@ -259,10 +267,15 @@ fn vendor_calibration<A: Answers>(
                 })
         }
     };
-    let word = read_txiq_tone_control(hardware);
+    let word = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .read_tone_control();
     let ended = set_up
         && measured.tones.iter().all(|&step| {
-            hardware.configure_power_control_tone(0x80, step);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                .configure_power_control_tone(
+                    crate::journal_runs::selector(0x80),
+                    crate::journal_runs::attenuation(step),
+                );
             // `phy_get_power_atten`: the tone step, then 2 µs.
             settle(counter, 2);
             vendor_average(
@@ -282,18 +295,23 @@ fn vendor_calibration<A: Answers>(
             measured.written,
         );
     vendor_exit(counter, hardware);
-    write_back_txiq_tone_control(hardware, word);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .write_back_tone_control(word);
     if variant == Loopback {
         let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
     }
-    hardware.end_tx_iq_correction();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware).end_tx_iq_correction();
     ended
 }
 
 /// A tone left in the first tone path's control word before a run: the
 /// word the calibration reads is not zero.
 fn toned<A: Answers>(hardware: &mut Journalled<'_, '_, A>) {
-    hardware.configure_power_control_tone(0x81, 0x2c);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_power_control_tone(
+            crate::journal_runs::selector(0x81),
+            crate::journal_runs::attenuation(0x2c),
+        );
 }
 
 fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest {
@@ -662,7 +680,10 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
             },
         );
         assert_eq!(
-            result.map(|outcome| (outcome.attenuation.byte(), outcome.correction.word())),
+            result.map(|outcome| (
+                outcome.attenuation.quarters().cast_unsigned(),
+                outcome.correction.word()
+            )),
             Ok((found, 0)),
             "{power:#x}"
         );

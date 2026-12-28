@@ -9,6 +9,7 @@ publish = false
 description = "cargo vendor-run: the vendor's procedure executed from its pinned bytes and our procedure, over the same journal models, compared in two planes"
 
 [dependencies]
+oer-ip-espressif-fe-block = { path = "../../../ip/espressif/fe/block" }
 oer-ip-espressif-fe-model = { path = "../../../ip/espressif/fe/model" }
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }

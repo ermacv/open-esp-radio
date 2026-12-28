@@ -10,11 +10,12 @@
 //! `phy_wait_i2c_sdm_stable`, `phy_adc_rate_set`, `phy_get_rc_dout`,
 //! `phy_filter_dcap_set`, `phy_i2c_init1` and `phy_rfpll_chgp_cal`.
 
+use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation, RoutedCommand},
+    radio::phy::i2c::{PhyI2cConfigurationOperation, RoutedCommand},
     system::owner::SharedPhyAccess,
 };
 

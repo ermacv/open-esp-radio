@@ -128,7 +128,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "SequenceSpace::precedes",
         "predicate: sequence-number order (IEEE 802.11 modulo arithmetic)",
     ),
-    ("SharedPhyAccess::tx_dc_measurement_is_ready", SAMPLED_BIT),
 ];
 
 #[test]

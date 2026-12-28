@@ -12,12 +12,9 @@
 //! set-up.
 
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::baseband::TxIqToneControlFields,
-    system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::TxIqMismatchPolarity,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
@@ -152,11 +149,12 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     let arm = crate::tx::calibration::TONE_ARM;
     // The head of `phy_txiq_get_mis_pwr`: both writes of the first
     // polarity, then its sample.
-    registers.configure_txiq_mismatch_power_first(
-        request.polarity,
-        request.attenuation.byte(),
-        request.selector.word(),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .configure_txiq_mismatch_power_first(
+            request.polarity,
+            request.attenuation.tone(),
+            request.selector.code(),
+        );
     crate::wait::short_settle(counter, POLARITY_SETTLE);
     let first = tx_iq_linear_power::<K>(
         counter,
@@ -167,7 +165,8 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
         site,
     )?;
     // Then bits 27:24 alone for the second, and its sample.
-    registers.configure_txiq_mismatch_power_second(request.polarity);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .configure_txiq_mismatch_power_second(request.polarity);
     crate::wait::short_settle(counter, POLARITY_SETTLE);
     let second = tx_iq_linear_power::<K>(
         counter,
@@ -332,13 +331,15 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         // ROM `phy_rfcal_txiq`'s prefix.
-        self.registers.begin_tx_iq_correction();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+            .begin_tx_iq_correction();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // ROM `phy_rfcal_txiq`'s suffix.
-        self.registers.end_tx_iq_correction();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+            .end_tx_iq_correction();
         Ok(())
     }
 }
@@ -354,21 +355,21 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 /// the calibration area, which together name the known value the
 /// take-down writes.
 #[derive(Clone, Copy)]
-struct ToneWord(TxIqToneControlFields);
+struct ToneWord(oer_ip_espressif_fe_block::tones::ToneControl);
 
 impl ToneWord {
     /// One read of the whole word, no write.
-    fn read(registers: &impl SharedPhyAccess) -> Self {
+    fn read(registers: &mut impl SharedPhyAccess) -> Self {
         Self(
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control(registers),
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                .read_tone_control(),
         )
     }
 
     /// One write of the whole word as it was read.
     fn write_back(self, registers: &mut impl SharedPhyAccess) {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
-            registers, self.0,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+            .write_back_tone_control(self.0);
     }
 }
 

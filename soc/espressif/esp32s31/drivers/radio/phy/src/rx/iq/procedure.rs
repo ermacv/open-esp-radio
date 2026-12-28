@@ -520,9 +520,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(
-            self.registers,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .configure_rxiq_root_status();
         crate::analog::pbus::debug_mode(self.registers);
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(
@@ -585,16 +584,13 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::begin_rxiq_root_correction(
-            self.registers,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+            .begin_rxiq_root_correction();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::end_rxiq_root_correction(
-            self.registers,
-        );
+        crate::hardware::end_phy_rxiq_root_correction(self.registers);
         Ok(())
     }
 }

@@ -30,14 +30,13 @@ use crate::{
     wait::WaitTally,
 };
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::registers::rx_gain_dc_control::Bits5_6Opaque as PhyRxGainDcCalibration;
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::SharedPhyContext, types::PhyRxGainDcCalibration,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext;
 
 /// Fixed gain encodings depend only on the hardware bank. They are generated
 /// once at compile time; measured DC corrections remain in each PHY owner.
@@ -172,7 +171,8 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     // that recalibrated and after a wake, and received as the others. Not
     // known: other boards and temperatures, and an effect of the write beyond
     // its value; so it stays.
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .enable_iq_correction_modes();
     Ok(())
 }
 

@@ -468,12 +468,16 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
-    frequency::start_channel_switch(registers, frequency.index());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .start_channel_switch(frequency.index());
     crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
-    frequency::clear_channel_switch(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .clear_channel_switch();
     crate::wait::short_settle(counter, SWITCH_SETTLE);
     let Ok(sampled) = FREQUENCY_READY.tallied(counter, Polled::FrequencyReady, || {
-        let ready = frequency::sample_frequency_ready(registers).then_some(());
+        let ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+            .frequency_ready()
+            .then_some(());
         Ok::<_, core::convert::Infallible>(ready)
     });
     if sampled.seen() == crate::wait::Seen::NotReady {

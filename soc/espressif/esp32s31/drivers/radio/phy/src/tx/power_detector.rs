@@ -126,7 +126,6 @@ pub(crate) fn pwdet<
             crate::scope::within(
                 CalibrationPath::new(counter, registers, record, site),
                 |path| {
-                    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::write_reference;
                     let (registers, record) = path.parts();
                     // Rev0 ROM `phy_pwdet_ref_code+0x1c` calls the original
                     // `phy_start_tx_tone_step(1, 0x80, 0x50, 0, 0, 0)`.
@@ -138,7 +137,8 @@ pub(crate) fn pwdet<
                     let [first, second, last] = REFERENCE_CONTROLS;
                     let mut codes = [SarCode::new(0); 2];
                     for (code, control) in codes.iter_mut().zip([first, second]) {
-                        write_reference(registers, control);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                            .set_power_detector_reference(control);
                         // Complete rev0 ROM `phy_pwdet_ref_code+0x26` and
                         // `+0x52` store the raw `phy_get_tone_sar_dout_(4)`
                         // return value directly.
@@ -152,7 +152,8 @@ pub(crate) fn pwdet<
                             site,
                         )?;
                     }
-                    write_reference(registers, last);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                        .set_power_detector_reference(last);
                     Ok(ReferenceCodes::of(codes))
                 },
             )

@@ -43,16 +43,14 @@ impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext> Level
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::prepare_txdc_calibration(
-            self.registers,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+            .apply_txdc_power_detector_calibration();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::restore_txdc_calibration(
-            self.registers,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
+            .restore_txdc_power_detector();
         Ok(())
     }
 }

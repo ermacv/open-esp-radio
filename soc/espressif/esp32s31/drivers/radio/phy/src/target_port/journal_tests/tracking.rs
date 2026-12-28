@@ -5,31 +5,34 @@
 //! compensation's restore and the grant's release last.
 
 use crate::record::Cause;
+use oer_ip_espressif_fe_block::registers::{
+    frequency_parameter_1_status::BasebandMode,
+    table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
+};
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
 use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::power_detector::Conversion;
+use oer_ip_espressif_fe_model::power_detector::Samples;
+use oer_ip_espressif_fe_model::power_detector::Sar;
+use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
 use crate::{
     PhyConfig, PhyState,
@@ -430,7 +433,8 @@ fn transmit_gained<A: Answers>(
 
 /// The compensation's restore, then the grant's release.
 fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_, A>) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .restore_tx_gain_compensation();
     grant.release();
 }
 
@@ -453,7 +457,6 @@ fn vendor_order<A: Answers>(
     state: &mut PhyState,
     branches: Branches,
 ) -> Result<CalibrationProgress, crate::fault::PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, frequency};
     // Each branch's reference is the temperature that decided it (the
     // vendor commits the reading its channel's restore made, which the
     // pass's pair states).
@@ -470,15 +473,26 @@ fn vendor_order<A: Answers>(
         progress.common = crate::tracking::parameters::Commit::Committed;
     }
     grant.request();
-    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Calibration);
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
-    frequency::observe_software_frequency_boundary(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .observe_software_frequency_boundary();
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
-    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .configure_forced_digital_gain(
+            PhyForcedDigitalGain::Enabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
     let steps = transmit_gained(timer, hardware, state);
-    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .configure_forced_digital_gain(
+            PhyForcedDigitalGain::Disabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
-    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Idle);
     release(hardware, grant);
     steps?;
     state.commit_transmit_reference(decided_at);
@@ -687,9 +701,8 @@ fn a_fault_ends_in_the_take_downs(
     let restore = {
         let mut log = JournalLog::new(make());
         let _ran = over(&mut log, fresh, async |_timer, hardware, _grant, _state| {
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(
-                hardware,
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                .restore_tx_gain_compensation();
         });
         let acquired = {
             let mut log = JournalLog::new(make());
@@ -1560,11 +1573,12 @@ fn vendor_rfpll<A: Answers>(
     grant: &mut Grant<'_, A>,
     state: &mut PhyState,
 ) -> Result<i16, crate::fault::PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
     grant.request();
-    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Calibration);
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
-    frequency::observe_software_frequency_boundary(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .observe_software_frequency_boundary();
     let search = crate::analog::rfpll::track_cap::<_>(
         timer,
         hardware,
@@ -1582,7 +1596,8 @@ fn vendor_rfpll<A: Answers>(
             },
         );
     }
-    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Idle);
     grant.release();
     search.map(|search| search.correction().delta())
 }

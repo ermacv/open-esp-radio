@@ -7,6 +7,8 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
@@ -20,8 +22,6 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::radio_lifecycle;
@@ -254,9 +254,10 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
 fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
+    use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{agc, analog_i2c as rf, clock, frequency, i2c},
-        types::{PhyBbpllCalibration, PhyFrequencyControl},
+        radio::phy::{agc, analog_i2c as rf, clock, i2c},
+        types::PhyBbpllCalibration,
     };
     let mut record = crate::record::PhyRecord::CLEAN;
     let written = on(log, |timer, hardware| {
@@ -270,7 +271,8 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
                 crate::record::WaitSite::CloseI2c,
             )
         };
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_hardware_control(PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
         crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
         agc::disable(hardware);
@@ -283,7 +285,7 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
         )?;
         rf::power_off_rf_circuits(hardware);
         rf::clear_immediate_clock_power(hardware);
-        clock::close_frontend_baseband(hardware);
+        crate::hardware::close_phy_front_end_clocks(hardware);
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
         bus(
             hardware,
@@ -631,14 +633,17 @@ fn write_wake_take_downs<
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
     >,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{frequency, i2c},
-        types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl},
+    use oer_ip_espressif_fe_block::registers::{
+        frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
+        frequency_parameter_1_status::BasebandMode,
     };
-    frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+    use oer_soc_espressif_esp32s31_hal::{radio::phy::i2c, types::PhyBbpllCalibration};
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_hardware_control(PhyFrequencyControl::Hardware);
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
     crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Release);
-    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Idle);
 }
 
 /// The wake over `log`'s devices, from a new state: its answer and its record. However it ends, its
@@ -671,15 +676,18 @@ fn wake_to_its_ends(
 /// The wake's three set-ups, outermost first: the baseband in calibration,
 /// the forced TX/RX held, the frequency under software control.
 fn wake_set_ups() -> std::vec::Vec<Place> {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::frequency,
-        types::{BasebandMode, PhyFrequencyControl},
+    use oer_ip_espressif_fe_block::registers::{
+        frequency_control::HardwareFrequencyDisable as PhyFrequencyControl,
+        frequency_parameter_1_status::BasebandMode,
     };
+
     let mut log = JournalLog::new(ready_at_once());
     on(&mut log, |timer, hardware| {
-        frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_baseband_mode(BasebandMode::Calibration);
         crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Hold);
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_hardware_control(PhyFrequencyControl::Software);
     });
     places(&log)
 }

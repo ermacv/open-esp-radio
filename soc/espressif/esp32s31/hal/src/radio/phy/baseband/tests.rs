@@ -2,19 +2,13 @@
 //! accesses: each against the PAC's accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
-use oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::{
-    Bit0Opaque, Bit1Opaque,
-};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::wifi_bb::baseband_watchdog_enable::WatchdogResetEnable;
 
 use super::ops;
 use crate::{
     phy_blocks_mut,
-    radio::phy::{
-        on_journal::{Hardware, quiet, same_accesses},
-        registers::{BasebandRegisters, PhyPlacement},
-    },
+    radio::phy::on_journal::{Hardware, quiet, same_accesses},
 };
 
 /// `operation` and `expected` make the same accesses over each fill.
@@ -24,37 +18,8 @@ fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardwa
     }
 }
 
-/// The transmit gain compensation's four bytes, each by a fresh read.
-fn gain_compensation<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    bb.fe.modify_tx_gain_compensation(|w| {
-        w.set_bits_0_7_opaque(0x0);
-    });
-    bb.fe.modify_tx_gain_compensation(|w| {
-        w.set_bits_8_15_opaque(0xfb);
-    });
-    bb.fe.modify_tx_gain_compensation(|w| {
-        w.set_bits_16_23_opaque(0x3);
-    });
-    bb.fe.modify_tx_gain_compensation(|w| {
-        w.set_bits_24_31_opaque(0x0);
-    });
-}
-
 #[test]
-fn the_gain_compensation_restores_its_four_bytes_in_order() {
-    // SOURCE: BLOB_LIBPHY_CALIBRATION_20260907.
-    same(
-        |hardware| {
-            super::restore_tx_gain_compensation(hardware);
-        },
-        |hardware| {
-            gain_compensation(&mut phy_blocks_mut(hardware).phy_baseband_config_oracle);
-        },
-    );
-}
-
-#[test]
-fn the_i2c_transmit_rate_writes_its_two_fields_then_the_gain_compensation() {
+fn the_i2c_transmit_rate_writes_its_two_fields() {
     same(
         |hardware| {
             super::configure_i2c_tx_rate(hardware);
@@ -67,7 +32,6 @@ fn the_i2c_transmit_rate_writes_its_two_fields_then_the_gain_compensation() {
             bb.wifi_mac.modify_i2c_tx_rate_control(|w| {
                 w.set_bits_0_1_opaque(U32::constant::<0x2>());
             });
-            gain_compensation(bb);
         },
     );
 }
@@ -115,98 +79,6 @@ fn the_automatic_noise_floor_sets_its_four_bits_in_order() {
 }
 
 #[test]
-fn the_iq_correction_enables_both_modes_of_both_directions() {
-    same(
-        |hardware| {
-            super::enable_iq_correction(hardware);
-        },
-        |hardware| {
-            let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low()
-                    .set_rx_iq_correction_mode_high();
-            });
-            bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low()
-                    .set_tx_iq_correction_mode_high();
-            });
-        },
-    );
-}
-
-#[test]
-fn the_front_end_update_sets_two_bits_both_rate_bits_and_the_dac_scale() {
-    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, its tail `phy_dac_scale_set(1)`.
-    same(
-        |hardware| {
-            super::update_front_end(hardware);
-        },
-        |hardware| {
-            let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_25_opaque();
-            });
-            bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_26_opaque();
-            });
-            bb.fe.modify_adc_rate_and_front_end_control(|w| {
-                w.set_bit_0_opaque(Bit0Opaque::High)
-                    .set_bit_1_opaque(Bit1Opaque::High);
-            });
-            bb.fe.modify_dac_scale_control(|w| {
-                w.set_bits_16_23_opaque(0xff);
-            });
-            bb.fe.modify_dac_scale_control(|w| {
-                w.set_bits_8_15_opaque(0xff);
-            });
-        },
-    );
-}
-
-#[test]
-fn the_root_correction_s_begin_and_end_alternate_the_modes_and_clear_the_status() {
-    // SOURCE: BLOB_LIBPHY_PHY_RX_CAL: the low modes up, then the high ones
-    // down; at the end the high ones up, the receive low down, then the
-    // PBUS status bit.
-    same(
-        |hardware| {
-            super::begin_rxiq_root_correction(hardware);
-            super::end_rxiq_root_correction(hardware);
-        },
-        |hardware| {
-            let blocks = phy_blocks_mut(hardware);
-            let bb = &mut blocks.phy_baseband_config_oracle;
-            bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low();
-            });
-            bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low();
-            });
-            bb.fe.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_high();
-            });
-            bb.fe.modify_iq_correction_aux(|w| {
-                w.clear_tx_iq_correction_mode_high();
-            });
-            bb.fe.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_high();
-            });
-            bb.fe.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high();
-            });
-            bb.fe.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_low();
-            });
-            blocks.phy_pbus.modify_status_clock_force(|w| {
-                w.set_bit_15_opaque(
-                    oer_ip_espressif_fe_block::registers::status_clock_force::Bit15Opaque::Disabled,
-                );
-            });
-        },
-    );
-}
-
-#[test]
 fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its_parts() {
     // SOURCE: ROM_REV0_PHY_BASEBAND_CONFIG (`phy_bb_init`): the prefix, the
     // NRX frequency image, the middle, the AGC update mode, the tail. The
@@ -230,117 +102,6 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
                 oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate::Initialization,
             );
             ops::initialize_baseband_tail(&mut blocks.phy_baseband_config_oracle);
-        },
-    );
-}
-
-#[test]
-fn the_power_detector_s_fields_are_written_back_to_the_registration_s_values() {
-    // Whatever the fields hold, the write-back writes the registration's
-    // 0x64 and 0x50, then the SAR control's two bits; it reads nothing to
-    // write back.
-    use oer_portable_machine_model::JournalLog;
-
-    use crate::radio::phy::on_journal::on_journal;
-    for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(quiet());
-        on_journal(&mut log, fill, |hardware| {
-            let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            bb.fe.modify_power_detector_table_1(|w| {
-                w.set_bits_0_7_opaque(0x11);
-            });
-            bb.fe.modify_power_detector_control(|w| {
-                w.set_bits_4_11_opaque(0x22);
-            });
-            ops::restore_txdc_power_detector(bb);
-            assert_eq!(bb.fe.read_power_detector_table_1().bits_0_7_opaque(), 0x64);
-            assert_eq!(bb.fe.read_power_detector_control().bits_4_11_opaque(), 0x50);
-            assert_eq!(
-                bb.fe
-                    .read_power_detector_sar_control_status()
-                    .bits_12_13_opaque()
-                    .get(),
-                0x3
-            );
-        });
-    }
-}
-
-#[test]
-fn the_registration_s_power_detector_values_are_what_its_initialization_writes() {
-    // The constants the write-back writes are the initialization's: its
-    // table image's low byte and its calibration field.
-    use oer_portable_machine_model::JournalLog;
-
-    use crate::radio::phy::on_journal::on_journal;
-    for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(quiet());
-        on_journal(&mut log, fill, |hardware| {
-            let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            ops::initialize_power_detector_registers(bb);
-            assert_eq!(
-                bb.fe.read_power_detector_table_1().bits_0_7_opaque(),
-                ops::POWER_DETECTOR_REGISTRATION_TABLE
-            );
-            assert_eq!(
-                bb.fe.read_power_detector_control().bits_4_11_opaque(),
-                ops::POWER_DETECTOR_REGISTRATION_CALIBRATION
-            );
-        });
-    }
-}
-
-#[test]
-fn the_front_end_initialization_writes_its_prefix_then_the_table_base_0xa0_then_its_suffix() {
-    // SOURCE: ROM_REV0_PHY_FE_REG_INIT (`phy_fe_reg_init`): the PBus
-    // result bit, both edges of word 0x0c08 and the clear of bit 8, the
-    // table-memory base between the prefix and the suffix.
-    same(
-        |hardware| {
-            super::initialize_front_end(hardware);
-        },
-        |hardware| {
-            let blocks = phy_blocks_mut(hardware);
-            blocks.phy_pbus.modify_read_result_0(|w| {
-                w.set_bit_20_opaque();
-            });
-            let bb = &mut blocks.phy_baseband_config_oracle;
-            bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_25_opaque();
-            });
-            bb.fe.modify_word_0c08_opaque(|w| {
-                w.set_bit_26_opaque();
-            });
-            bb.fe.modify_front_end_clear_control(|w| {
-                w.clear_bit_8_opaque();
-            });
-            blocks
-                .phy_clock_oracle
-                .fe
-                .modify_table_memory_index_source(|w| {
-                    w.set_base_index(0xa0);
-                });
-            ops::initialize_front_end_suffix(&mut blocks.phy_baseband_config_oracle);
-        },
-    );
-}
-
-#[test]
-fn the_front_end_reset_lowers_both_bits_then_raises_both() {
-    // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS (`phy_fe_txrx_reset`), each edge
-    // by a fresh read.
-    same(
-        |hardware| {
-            super::reset_frontend_txrx(hardware);
-        },
-        |hardware| {
-            let fedata = &mut phy_blocks_mut(hardware).phy_fedata_recovered;
-            fedata.modify_word_0440_opaque(|w| {
-                w.clear_tx_rx_reset_bit_25().clear_tx_rx_reset_bit_26();
-            });
-            fedata.modify_word_0440_opaque(|w| {
-                w.set_tx_rx_reset_bit_25().set_tx_rx_reset_bit_26();
-            });
         },
     );
 }

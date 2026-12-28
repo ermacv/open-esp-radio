@@ -50,34 +50,6 @@ pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
 }
 
-#[cfg(test)]
-impl<'a> BasebandRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(
-        words: &'a mut [u32],
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        const REQUIRED: usize = 7989;
-        if words.len() < REQUIRED {
-            return Err(oer_portable_machine_mmio::HostTooSmall {
-                required: REQUIRED * 4,
-                available: words.len() * 4,
-            });
-        }
-        let rest = words;
-        let (_, rest) = rest.split_at_mut(0);
-        let (fe, rest) = rest.split_at_mut(777);
-        let (_, rest) = rest.split_at_mut(3319);
-        let (wifi_mac, rest) = rest.split_at_mut(292);
-        let (_, rest) = rest.split_at_mut(2780);
-        let (wifi_bb, rest) = rest.split_at_mut(821);
-        let _ = rest;
-        Ok(Self {
-            fe: fe::Baseband::host(fe)?,
-            wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb::host(wifi_bb)?,
-            wifi_mac: wifi_mac::I2cTxRate::host(wifi_mac)?,
-        })
-    }
-}
-
 /// Exclusive parts used by the phy_clock_oracle operations.
 pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::Clocks<P::Fe>,

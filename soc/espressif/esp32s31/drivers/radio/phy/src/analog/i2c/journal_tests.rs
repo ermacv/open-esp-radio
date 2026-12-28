@@ -8,11 +8,11 @@ use core::cell::Cell;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
+use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Asked, Entry, JournalLog, Unmarked, compare_runs_by};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs;
@@ -21,7 +21,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -363,7 +362,8 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                 analog_bus::write_field(analog_master(hardware), field, poll(counter, OBSERVATION))
                     .expect("the host idles");
                 counter.label("phy_adc_rate_set: its two registers");
-                hardware.configure_adc_rate(rate);
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                    .configure_adc_rate(rate);
             },
         );
         // A fault at either command of the field ends the procedure there:

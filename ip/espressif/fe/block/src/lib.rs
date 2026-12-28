@@ -8,17 +8,25 @@
 //!
 //! An operation is a method of the division whose words it reaches: [`registers::Pbus`],
 //! [`registers::PbusMemory`], [`registers::Estimator`], [`registers::ReceiveDcOffset`],
-//! [`registers::Clocks`]. A table, a decision and a wait between two operations are the caller's.
+//! [`registers::Clocks`], [`registers::Baseband`], [`registers::Frequency`], [`registers::Agc`],
+//! [`registers::FrontEndData`]. A table, a decision and a wait between two operations are the caller's.
 //!
 //! [`registers`] is rendered from the unit's facts (`../facts/`): each register's fields, each
 //! division's type with its accessors, and in `registers::layouts` the records of the frequency's
 //! memory.
 
-mod clocks;
+mod agc;
+pub mod clocks;
 pub mod estimator;
+pub mod frequency;
+pub mod front_end;
+mod iq_correction;
 pub mod pbus;
 pub mod pbus_memory;
+pub mod power_detector;
 mod receive_dc_offset;
+pub mod tones;
+mod transmit_dc_offset;
 
 /// The registers, the divisions and the layouts, rendered from the unit's facts.
 #[expect(

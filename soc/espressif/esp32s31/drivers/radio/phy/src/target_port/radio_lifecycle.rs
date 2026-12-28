@@ -57,9 +57,7 @@ pub fn execute_rf_close_with_hal<
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::analog_i2c;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{
-        agc, analog_i2c as power, clock, frequency, i2c,
-    };
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock, i2c};
     // Every write of the close runs, as the vendor's has no exit: a bus
     // write whose wait ran out is kept in `record` and answered after the
     // close's last write.
@@ -77,9 +75,9 @@ pub fn execute_rf_close_with_hal<
             first = Err(PhyFault);
         }
     };
-    frequency::set_hardware_control(
-        registers,
-        oer_soc_espressif_esp32s31_hal::types::PhyFrequencyControl::Software,
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .set_hardware_control(
+        oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable::Software,
     );
     // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control word's
     // bit 31 set, then `ets_delay_us(2)` as its tail call.
@@ -95,7 +93,7 @@ pub fn execute_rf_close_with_hal<
     );
     power::power_off_rf_circuits(registers);
     power::clear_immediate_clock_power(registers);
-    clock::close_frontend_baseband(registers);
+    crate::hardware::close_phy_front_end_clocks(registers);
     i2c::configure_bbpll_calibration(
         registers,
         oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
@@ -215,7 +213,7 @@ async fn wake_body<R: CalibrationAccess>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyFault> {
     use crate::wake::bus;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband, frequency, prelude};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, frequency, prelude};
 
     let init_parameters = state.rf_init_parameter_snapshot();
     let crate::channel::ChannelRequest {
@@ -228,9 +226,7 @@ async fn wake_body<R: CalibrationAccess>(
     // its `ets_delay_us(2)`).
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     reset_wake_i2c_master(timer, software.registers(), state.record_mut())?;
-    software
-        .registers()
-        .open_frontend_baseband_internal_clocks();
+    crate::hardware::open_phy_front_end_clocks(software.registers());
     oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c::enable_frontend_baseband_power(
         software.registers(),
     );
@@ -247,7 +243,8 @@ async fn wake_body<R: CalibrationAccess>(
         crate::record::WaitSite::WakePbusClear,
     )?;
     crate::wake::configure_i2c_clock(&mut calibrating);
-    baseband::reset_frontend_txrx(calibrating.registers());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_data(calibrating.registers())
+        .reset_frontend_txrx();
     bus::adc_rate_high(&mut calibrating, timer, state.record_mut())?;
     crate::wake::configure_i2c_master_registers(&mut calibrating);
     crate::wake::configure_frequency_registers(&mut calibrating);
@@ -260,9 +257,7 @@ async fn wake_body<R: CalibrationAccess>(
     // sleep, and an effect of the writes beyond their value. So they stay, and
     // the update is one function in the registration and in the wake.
     crate::hardware::configure_phy_front_end_update(calibrating.registers());
-    oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::initialize_registers(
-        calibrating.registers(),
-    );
+    crate::hardware::initialize_phy_power_detector(calibrating.registers());
     bus::stage_two(&mut calibrating, timer, init_parameters, state.record_mut())?;
     bus::retained_frequency(&mut calibrating, timer, state.record_mut())?;
     crate::wake::restore_channel_frequency::<_>(&mut calibrating, timer, tuned.index());
@@ -277,7 +272,7 @@ async fn wake_body<R: CalibrationAccess>(
     // `phy_set_chan_reg`: the BSS bandwidth, the RX compensation, the TX
     // capacitance as `phy_set_txcap_reg` writes it (the channel group's low
     // nibble under `0xc0`), the NRX's frequency.
-    frequency::configure_bss_cbw(calibrating.registers(), width);
+    crate::hardware::configure_phy_bss_bandwidth(calibrating.registers(), width);
     agc::configure_rx_compensation(calibrating.registers());
     bus::tx_capacitance(
         &mut calibrating,

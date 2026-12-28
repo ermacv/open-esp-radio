@@ -30,9 +30,8 @@ is 40 MHz wide, the primary 13 with 9 below it, as the sender's built with its o
 Built with the feature `restore-fields`, the receiver reads the fields
 the PHY's calibrations change and write back (the RX DCO control, TX-DC PWDET's two fields and the
 first tone path's control) at each point of its boot, through read-only
-observers (`observe_control` of the front end's receive correction, and the HAL's
-`radio::phy::baseband::observe_tx_dc_pwdet`,
-`radio::phy::baseband::observe_tone_path_0_control`), and writes none of
+operations of the front end (`observe_control`, `observe_txdc_power_detector`,
+`read_tone_path_0_control`), and writes none of
 them (`src/restore.rs`, `src/restore/book.rs`). The points: the boot's, once the radio is split;
 in each bring-up, before the registration, after it, after the channel,
 and after the first tracking pass after the channel, which the host sets at

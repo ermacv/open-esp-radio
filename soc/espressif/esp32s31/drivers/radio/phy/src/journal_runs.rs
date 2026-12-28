@@ -159,7 +159,16 @@ pub(crate) fn journalled<A: Answers, T>(
     log: &mut JournalLog<A>,
     run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
-    let memories = RadioMemories::new(log, 0);
+    journalled_over(log, 0, run)
+}
+
+/// [`journalled`] over memory whose every word is `fill`.
+pub(crate) fn journalled_over<A: Answers, T>(
+    log: &mut JournalLog<A>,
+    fill: u32,
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
+) -> (T, PhyRecord) {
+    let memories = RadioMemories::new(log, fill);
     let log = &*log;
     let counter = RunCounter::new(log);
     let mut record = PhyRecord::CLEAN;
@@ -190,6 +199,27 @@ pub(crate) fn same<A: Answers, T>(
     );
     assert_eq!(difference, None);
     ran.expect("the procedure ran")
+}
+
+/// `operation` and `expected`, which ask nothing of time, make the same accesses over memory of no
+/// bits and of every bit set.
+pub(crate) fn same_over_fills<A: Answers>(
+    make: impl Fn() -> A,
+    operation: impl Fn(&mut Journalled<'_, '_, A>),
+    expected: impl Fn(&mut Journalled<'_, '_, A>),
+) {
+    for fill in [0, u32::MAX] {
+        let difference = compare_runs(
+            &make,
+            |log| {
+                journalled_over(log, fill, |_, hardware, _| operation(hardware));
+            },
+            |log| {
+                journalled_over(log, fill, |_, hardware, _| expected(hardware));
+            },
+        );
+        assert_eq!(difference, None, "{fill:#x}");
+    }
 }
 
 /// As [`same`], the two records compared by `view` of each: where a
@@ -303,4 +333,16 @@ pub(crate) fn vendor_force_txrx_off<K, R>(
         0 => force_txrx(counter, registers, ForceTxRx::Release),
         _ => {}
     }
+}
+
+/// The tone's selector `code`, of ten bits.
+pub(crate) fn selector(code: u32) -> oer_ip_espressif_fe_block::tones::Selector {
+    oer_ip_espressif_fe_block::tones::Selector::new(
+        oer_portable_values_bounded::bits::U32::new(code).expect("ten bits"),
+    )
+}
+
+/// The tone's attenuation as the byte that the vendor's call takes.
+pub(crate) fn attenuation(byte: u8) -> oer_ip_espressif_fe_block::tones::Attenuation {
+    oer_ip_espressif_fe_block::tones::Attenuation::from_quarters(byte.cast_signed())
 }

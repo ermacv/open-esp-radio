@@ -6,7 +6,7 @@ use core::cell::Cell;
 use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
-use crate::radio::phy::{baseband, receive_dc_offset};
+use crate::radio::phy::{front_end_baseband, receive_dc_offset};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// What the three observers read over a journal that answers every bit set
@@ -25,10 +25,10 @@ fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let mut log = JournalLog::new(answers);
     let memories = RadioMemories::new(&mut log, 0);
     let observed = with_hardware(&log, memories, |hardware| {
-        let tone = baseband::observe_tone_path_0_control(&*hardware);
+        let tone = front_end_baseband(hardware).read_tone_path_0_control();
         (
             receive_dc_offset(hardware).observe_control().get(),
-            baseband::observe_tx_dc_pwdet(&*hardware),
+            front_end_baseband(hardware).observe_txdc_power_detector(),
             u32::from(tone.bits_28_31_opaque()) + u32::from(tone.selector_high()),
         )
     })
