@@ -4,8 +4,8 @@ use oer_protocols_ieee80211_wire::twt::IndividualTwtFlowType;
 use oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit;
 
 const CONFIG: IndividualTwtRequesterConfig = IndividualTwtRequesterConfig::new(
-    NonZeroDomainDuration::constant::<1_000>(),
-    NonZeroDomainDuration::constant::<100>(),
+    NonZeroDuration::constant::<1_000>(),
+    NonZeroDuration::constant::<100>(),
     NonZeroU8::new(2).unwrap(),
     NonZeroU8::new(2).unwrap(),
 );

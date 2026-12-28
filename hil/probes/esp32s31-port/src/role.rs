@@ -29,7 +29,7 @@ pub(crate) use station::*;
 
 use oer_hil_services_wifi_port::{Key, Refusal, Traffic};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LinkMetric, ManagementTxPlan, Running, Stopped, TxPort as _, TxTypes,
@@ -91,7 +91,7 @@ const BUDGET: u8 = 2;
 const RECEIVE: ReceivePolicy = ReceivePolicy {
     late: Duration::from_millis(20),
     first: Duration::from_millis(60),
-    gap: NonZeroDomainDuration::constant::<50_000>(),
+    gap: NonZeroDuration::constant::<50_000>(),
     reassembly: Duration::from_millis(500),
 };
 

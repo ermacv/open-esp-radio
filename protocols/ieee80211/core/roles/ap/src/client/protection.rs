@@ -161,7 +161,7 @@ impl Protection {
                 ended.then_some(match reached {
                     Reached::Yes => Query::Unheard(Asked {
                         since: *since,
-                        until: now.saturating_add(policy.association),
+                        until: now.saturating_add(policy.association.get()),
                     }),
                     Reached::No => Query::Idle,
                 })
@@ -192,7 +192,7 @@ impl Protection {
             } else {
                 Query::Unanswered {
                     asked,
-                    fresh: now.saturating_add(policy.sa_query.timeout),
+                    fresh: now.saturating_add(policy.sa_query.timeout.get()),
                 }
             };
         }
@@ -274,7 +274,7 @@ impl Protection {
                         reached: Reached::No,
                     };
                 }
-                policy.sa_query.timeout
+                policy.sa_query.timeout.get()
             }
         };
         Passage::ComesBack(ComebackTime::covering(left))

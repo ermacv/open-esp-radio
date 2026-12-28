@@ -17,7 +17,7 @@ use std::task::Wake;
 
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -409,7 +409,7 @@ macro_rules! on_radio {
                     ReceivePolicy {
                         late: Duration::from_millis(10),
                         first: Duration::from_millis(60),
-                        gap: NonZeroDomainDuration::constant::<100_000>(),
+                        gap: NonZeroDuration::constant::<100_000>(),
                         reassembly: Duration::from_millis(500),
                     },
                     (

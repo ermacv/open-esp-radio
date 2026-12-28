@@ -763,7 +763,7 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
     pub fn upstream_loss_due(&self, policy: UpstreamLossPolicy) -> Option<Instant> {
         match (self.upstream, self.access_point) {
             (Upstream::Searching { since, .. }, AccessPoint::Running(_)) => {
-                since.checked_add(policy.after)
+                Some(since.saturating_add(policy.after))
             }
             _ => None,
         }

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 
 /// How many failures in a row a role may have before it is given up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,7 +19,7 @@ pub enum Attempts {
 pub struct RetryPolicyValues {
     pub attempts: Attempts,
     /// The pause behind the first failure. Each further one doubles it.
-    pub first: Duration,
+    pub first: NonZeroDuration,
     /// The longest pause.
     pub longest: Duration,
 }
@@ -27,8 +27,6 @@ pub struct RetryPolicyValues {
 /// Why values are no policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetryPolicyError {
-    /// A failure would be tried again at once, and again.
-    NoPause,
     /// The longest pause is shorter than the first.
     LongestBelowFirst,
 }
@@ -36,11 +34,11 @@ pub enum RetryPolicyError {
 /// The application's policy of a role that failed, checked. Each role has its own value.
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_time_values::Duration;
+/// use oer_portable_time_values::{Duration, NonZeroDuration};
 /// use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 /// const POLICY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
 ///     attempts: Attempts::Endless,
-///     first: Duration::from_secs(2),
+///     first: NonZeroDuration::constant::<2_000_000>(),
 ///     longest: Duration::from_secs(1),
 /// }) {
 ///     Ok(policy) => policy,
@@ -58,10 +56,7 @@ impl RetryPolicy {
     ///
     /// [`RetryPolicyError`].
     pub const fn new(values: RetryPolicyValues) -> Result<Self, RetryPolicyError> {
-        if values.first.is_zero() {
-            return Err(RetryPolicyError::NoPause);
-        }
-        if values.longest.is_shorter_than(values.first) {
+        if values.longest.is_shorter_than(values.first.get()) {
             return Err(RetryPolicyError::LongestBelowFirst);
         }
         Ok(Self(values))
@@ -75,7 +70,7 @@ impl RetryPolicy {
             return None;
         }
         let longest = self.0.longest;
-        let mut pause = self.0.first;
+        let mut pause = self.0.first.get();
         let mut doublings = failures.0.saturating_sub(1);
         // It reaches the longest in as many steps as the ratio has bits, or stands there.
         while doublings != 0 && pause.is_shorter_than(longest) {

@@ -3,7 +3,7 @@ use super::*;
 const fn policy(attempts: Attempts, first: u32, longest: u32) -> RetryPolicyValues {
     RetryPolicyValues {
         attempts,
-        first: Duration::from_millis(first),
+        first: NonZeroDuration::new(Duration::from_millis(first)).unwrap(),
         longest: Duration::from_millis(longest),
     }
 }
@@ -26,7 +26,7 @@ fn a_pause_doubles_to_the_longest_while_an_attempt_is_left() {
     assert_eq!(endless.pause(Failures(u16::MAX).one_more()), longest);
     let far = RetryPolicyValues {
         attempts: Attempts::Endless,
-        first: Duration::from_micros(u64::MAX / 2 + 1),
+        first: NonZeroDuration::constant::<{ u64::MAX / 2 + 1 }>(),
         longest: Duration::from_micros(u64::MAX),
     };
     let far = RetryPolicy::new(far).unwrap();
@@ -37,9 +37,8 @@ fn a_pause_doubles_to_the_longest_while_an_attempt_is_left() {
 }
 
 #[test]
-fn a_policy_has_a_pause_and_an_order() {
+fn a_policys_longest_pause_is_the_first_at_least() {
     let refused = |first, longest| RetryPolicy::new(policy(FIVE, first, longest)).err();
-    assert_eq!(refused(0, 1), Some(RetryPolicyError::NoPause));
     assert_eq!(refused(2, 1), Some(RetryPolicyError::LongestBelowFirst));
     assert_eq!(refused(1, 1), None);
 }

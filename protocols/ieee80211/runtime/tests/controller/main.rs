@@ -8,7 +8,7 @@
 
 use core::num::NonZeroU16;
 
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointFailure, AccessPointRefusal,
 };
@@ -34,7 +34,7 @@ static TWICE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(2).unwrap()))
 /// The same with a pause in which a test may do something.
 static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
     attempts: Attempts::AtMost(NonZeroU16::new(2).unwrap()),
-    first: Duration::from_secs(10),
+    first: NonZeroDuration::constant::<10_000_000>(),
     longest: Duration::from_secs(10),
 }) {
     Ok(policy) => policy,
@@ -982,7 +982,7 @@ fn our_network_gives_way_to_a_station_that_lost_its_own() {
         spacing: Duration::ZERO,
         late: Duration::ZERO,
         ether: None,
-        silence: ms(3_000),
+        silence: NonZeroDuration::constant::<3_000_000>(),
         talks: 0,
     };
     // Each time the policy's half minute behind the loss, and behind a search that found nothing.

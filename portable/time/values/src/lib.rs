@@ -33,7 +33,7 @@ mod rate;
 
 pub use domain::{
     Deadlines, DomainDuration, DomainInstant, DomainWindow, Duration, Instant, Monotonic,
-    NonZeroDomainDuration, WindowError,
+    NonZeroDomainDuration, NonZeroDuration, WindowError,
 };
 pub use generation::{Generation, GenerationSource, Stamp};
 pub use rate::CounterRate;

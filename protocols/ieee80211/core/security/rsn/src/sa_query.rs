@@ -24,7 +24,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 
 /// Modulus the vendor reduces its random first transaction identifier by.
@@ -34,9 +34,9 @@ const TRANSACTION_MODULUS: u32 = 65_525;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaQueryNumbers {
     /// The time from one Request to the next.
-    pub retry: Duration,
+    pub retry: NonZeroDuration,
     /// The longest a procedure runs.
-    pub timeout: Duration,
+    pub timeout: NonZeroDuration,
 }
 
 /// What a running procedure asks of its owner at one instant.
@@ -76,12 +76,12 @@ impl RunningSaQuery {
     /// Begin a procedure: its first Request goes now
     /// ([`Self::transaction`]). `random` draws its transaction identifier.
     pub fn begin(now: Instant, random: [u8; 4], numbers: &SaQueryNumbers) -> Self {
-        let timeout = now.saturating_add(numbers.timeout);
+        let timeout = now.saturating_add(numbers.timeout.get());
         let first = u32::from_le_bytes(random) % TRANSACTION_MODULUS;
         Self {
             transaction: SaQueryTransaction::from_bytes([0; 2]).with_identifier(first as u16),
             requests: NonZeroU8::MIN,
-            next: now.saturating_add(numbers.retry).min(timeout),
+            next: now.saturating_add(numbers.retry.get()).min(timeout),
             timeout,
         }
     }
@@ -134,7 +134,10 @@ impl RunningSaQuery {
         if now < self.next {
             return SaQueryStep::Wait;
         }
-        self.next = self.next.saturating_add(numbers.retry).min(self.timeout);
+        self.next = self
+            .next
+            .saturating_add(numbers.retry.get())
+            .min(self.timeout);
         self.transaction = self
             .transaction
             .with_identifier(self.transaction.identifier().wrapping_add(1));

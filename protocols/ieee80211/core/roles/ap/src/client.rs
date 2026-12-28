@@ -803,8 +803,8 @@ enum Reached {
 /// window is the short one, unless it reached the client.
 const fn window(attempt: Attempt, reached: Reached, policy: &ApPolicyValues) -> Duration {
     match (attempt.get(), reached) {
-        (0, Reached::No) => policy.handshake_first,
-        (_, Reached::Yes | Reached::No) => policy.handshake_later,
+        (0, Reached::No) => policy.handshake_first.get(),
+        (_, Reached::Yes | Reached::No) => policy.handshake_later.get(),
     }
 }
 
@@ -1069,7 +1069,7 @@ impl Place {
                 // The time of a proof by SAE is the proof's: an Open System
                 // request, which anybody can forge, does not renew it.
                 if end == FrameEnd::Delivered && client.proof == Proof::Open {
-                    client.until = now.saturating_add(policy.association);
+                    client.until = now.saturating_add(policy.association.get());
                 }
             }
             Client::Associating(client) if client.step == Accepting::Responding => {
@@ -1447,7 +1447,7 @@ impl Authorized {
             peer,
             facts,
             announced,
-            watch: Watch::Until(now.saturating_add(policy.inactivity)),
+            watch: Watch::Until(now.saturating_add(policy.inactivity.get())),
             reading: Reading::Idle,
             management,
             agreements: match policy.agreements {
@@ -1522,7 +1522,7 @@ impl Authorized {
         if let Management::Ccmp(protection) = &mut self.management {
             protection.last_verified(last.verified, now, policy);
         }
-        let until = last.frame.saturating_add(policy.inactivity);
+        let until = last.frame.saturating_add(policy.inactivity.get());
         // Nothing asks a silent client whether it is there before it goes.
         // SOURCE(esp32s31): pinned `libnet80211.a[ieee80211_hostap.o]::
         // hostap_handle_timer_process` +0xd8..0x13c.

@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 
 use heapless::Vec;
-use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_wire::ftm::{
     FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmAsap, FtmAsapCapability, FtmBurstDuration,
     FtmFormatAndBandwidth, FtmMeasurement, FtmRequestParameters, FtmResponseParameters,
@@ -77,18 +77,18 @@ pub enum FtmRequesterConfigError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmRequesterConfig {
     parameters: FtmRequestParameters,
-    response_timeout: NonZeroDomainDuration<Monotonic>,
-    retry_interval: NonZeroDomainDuration<Monotonic>,
-    session_timeout: NonZeroDomainDuration<Monotonic>,
+    response_timeout: NonZeroDuration,
+    retry_interval: NonZeroDuration,
+    session_timeout: NonZeroDuration,
     request_attempt_limit: NonZeroU8,
 }
 
 impl FtmRequesterConfig {
     pub const fn new(
         parameters: FtmRequestParameters,
-        response_timeout: NonZeroDomainDuration<Monotonic>,
-        retry_interval: NonZeroDomainDuration<Monotonic>,
-        session_timeout: NonZeroDomainDuration<Monotonic>,
+        response_timeout: NonZeroDuration,
+        retry_interval: NonZeroDuration,
+        session_timeout: NonZeroDuration,
         request_attempt_limit: NonZeroU8,
     ) -> Result<Self, FtmRequesterConfigError> {
         if session_timeout

@@ -2,8 +2,8 @@ use super::*;
 
 /// The vendor's numbers.
 const NUMBERS: SaQueryNumbers = SaQueryNumbers {
-    retry: Duration::from_millis(200),
-    timeout: Duration::from_millis(1_024),
+    retry: NonZeroDuration::constant::<200_000>(),
+    timeout: NonZeroDuration::constant::<1_024_000>(),
 };
 
 fn transaction(octets: [u8; 2]) -> SaQueryTransaction {
@@ -84,7 +84,7 @@ fn a_delay_moves_both_times_and_nothing_else() {
 #[test]
 fn a_longer_time_has_more_requests_and_no_other_end() {
     let numbers = SaQueryNumbers {
-        timeout: Duration::from_secs(60),
+        timeout: NonZeroDuration::constant::<60_000_000>(),
         ..NUMBERS
     };
     let mut query = RunningSaQuery::begin(at(0), [0; 4], &numbers);
@@ -107,7 +107,7 @@ fn a_longer_time_has_more_requests_and_no_other_end() {
 
 #[test]
 fn a_window_past_the_end_of_time_ends_with_it() {
-    let boundary = u64::MAX - NUMBERS.timeout.as_micros();
+    let boundary = u64::MAX - NUMBERS.timeout.get().as_micros();
     assert_eq!(begin(boundary + 1, 9).timeout(), at(u64::MAX));
     let mut query = begin(boundary, 9);
     assert_eq!(query.transaction(), transaction([9, 0]));

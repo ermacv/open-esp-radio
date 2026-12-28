@@ -29,20 +29,17 @@ use zeroize::Zeroizing;
 
 use super::{ConstantTimeEq, Eui48, Zeroize, ZeroizeOnDrop, hmac_sha256};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee80211_wire::sae::SAE_ANTI_CLOGGING_TOKEN_LEN;
 
 /// How long a period of the tokens lasts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SaeTokenPeriod(NonZeroDomainDuration<Monotonic>);
+pub struct SaeTokenPeriod(NonZeroDuration);
 
 impl SaeTokenPeriod {
-    /// Periods of `length`; `None` when it is no time.
-    pub const fn new(length: Duration) -> Option<Self> {
-        match NonZeroDomainDuration::new(length) {
-            Some(length) => Some(Self(length)),
-            None => None,
-        }
+    /// Periods of `length`.
+    pub const fn new(length: NonZeroDuration) -> Self {
+        Self(length)
     }
 
     /// The number of the period at `now`.
@@ -137,7 +134,7 @@ mod tests {
     use super::*;
 
     const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 7]);
-    const PERIOD: SaeTokenPeriod = SaeTokenPeriod::new(Duration::from_secs(60)).unwrap();
+    const PERIOD: SaeTokenPeriod = SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>());
     const MINUTE: u64 = 60_000_000;
 
     /// A source of one octet, or a spent one.
@@ -232,7 +229,6 @@ mod tests {
     #[test]
     fn a_key_is_drawn_or_refused_and_a_period_is_a_time() {
         assert!(SaeTokenKey::draw(&mut Fixed(None)).is_err());
-        assert_eq!(SaeTokenPeriod::new(Duration::ZERO), None);
     }
 
     #[test]

@@ -31,7 +31,7 @@
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::RandomSource;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{
     Progress, SaeCredential, SaeFailure,
@@ -54,9 +54,9 @@ use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaSaePolicy {
     /// From the hand-out of our Commit to the access point's.
-    pub commit: Duration,
+    pub commit: NonZeroDuration,
     /// From the hand-out of our Confirm to the access point's.
-    pub confirm: Duration,
+    pub confirm: NonZeroDuration,
 }
 
 pub const STA_SAE_TOKEN_CAPACITY: usize = 64;
@@ -315,7 +315,7 @@ impl StaSaeAuthentication {
         let transmission = match &mut self.phase {
             Phase::Committed(committed, frame) => {
                 let (until, token) = match core::mem::replace(frame, CommitFrame::First) {
-                    CommitFrame::First => (now.saturating_add(policy.commit), None),
+                    CommitFrame::First => (now.saturating_add(policy.commit.get()), None),
                     CommitFrame::Again(until, token) => (until, Some(token)),
                     awaited @ CommitFrame::Awaited(_) => {
                         *frame = awaited;
@@ -326,7 +326,7 @@ impl StaSaeAuthentication {
                 encode_commit(committed.values(), pwe, token.as_deref())
             }
             Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
-                *frame = ConfirmFrame::Awaited(now.saturating_add(policy.confirm));
+                *frame = ConfirmFrame::Awaited(now.saturating_add(policy.confirm.get()));
                 encode_confirm(keys)
             }
             Phase::Confirming(keys, frame) => {

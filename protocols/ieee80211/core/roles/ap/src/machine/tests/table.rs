@@ -593,7 +593,7 @@ fn a_client_that_would_sleep_too_long_is_refused_and_left_as_it_is() {
     let request = listens(client.association(), 20);
     assert_eq!(bench.hear(&request), "0: link made, 0: association 0");
     let link = bench.link.expect("the engine was told");
-    assert_eq!(link.link.sleeps, POLICY.sleep);
+    assert_eq!(link.link.sleeps, POLICY.sleep.get());
     for beacons in [21, u16::MAX] {
         check(
             "association for too long a sleep",

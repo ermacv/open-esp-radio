@@ -84,7 +84,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
     DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
@@ -792,7 +792,7 @@ pub struct ReceivePolicy {
     pub first: Duration,
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
-    pub gap: NonZeroDomainDuration<Monotonic>,
+    pub gap: NonZeroDuration,
     /// How long an MSDU in fragments may take from its first to its last
     /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2024, 10.5).
     pub reassembly: Duration,

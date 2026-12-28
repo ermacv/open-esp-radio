@@ -501,18 +501,11 @@ impl ArbiterPolicy {
         if least.as_micros() > most.as_micros() {
             return Err(ArbiterPolicyError::FollowIntervalOrder);
         }
-        let (Some(way), Some(rest)) = (
-            self.quiet.checked_add(self.retune),
-            self.min_listen.checked_add(self.lead),
-        ) else {
-            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
-        };
-        let Some(ways) = way.checked_mul(2) else {
-            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
-        };
-        let Some(needed) = ways.checked_add(rest) else {
-            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
-        };
+        let needed = self
+            .way()
+            .saturating_mul(2)
+            .saturating_add(self.min_listen)
+            .saturating_add(self.lead);
         if needed.as_micros() > self.absence.as_micros() {
             return Err(ArbiterPolicyError::AbsenceTooShort { needed });
         }
@@ -557,8 +550,6 @@ pub struct CheckedArbiterPolicy<C: InstanceChannel> {
 pub enum ArbiterPolicyError {
     /// The minimum follow interval exceeds its ceiling.
     FollowIntervalOrder,
-    /// What an absence needs does not fit time.
-    AbsenceBudgetOverflow,
     /// The absence has no room for both ways, the shortest listening and a lead.
     AbsenceTooShort { needed: Duration },
     /// The longest absence and a guard on each side of it, which is this, is longer than the beacons are

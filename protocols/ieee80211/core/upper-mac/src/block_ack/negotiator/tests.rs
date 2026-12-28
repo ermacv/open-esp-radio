@@ -9,7 +9,7 @@ const UP7: WmmUserPriority = WmmUserPriority::UP7;
 
 const VALUES: TxBlockAckPolicyValues = TxBlockAckPolicyValues {
     window: BlockAckWindow::constant::<32>(),
-    negotiation_timeout: Duration::from_millis(100),
+    negotiation_timeout: NonZeroDuration::constant::<100_000>(),
     retry: TxBlockAckRetry {
         attempts: NonZeroU8::new(2).unwrap(),
         interval: Duration::from_millis(10),
@@ -126,20 +126,13 @@ fn agreed(tx: &mut Negotiator, tid: WmmUserPriority, timeout: BlockAckTimeout) {
 }
 
 #[test]
-fn a_policy_names_a_window_and_times_that_can_be() {
+fn a_policy_names_a_window_and_an_idle_time_that_can_be() {
     let refused = |values| TxBlockAckPolicy::new(values).err();
     let window = BlockAckWindow::constant::<65>();
     for (values, why) in [
         (
             TxBlockAckPolicyValues { window, ..VALUES },
             TxBlockAckPolicyError::InvalidWindow(window),
-        ),
-        (
-            TxBlockAckPolicyValues {
-                negotiation_timeout: Duration::ZERO,
-                ..VALUES
-            },
-            TxBlockAckPolicyError::ZeroTimeout,
         ),
         (
             TxBlockAckPolicyValues {

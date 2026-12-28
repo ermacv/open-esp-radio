@@ -387,7 +387,7 @@ fn a_member_whose_time_has_passed_is_not_in_another_s_response() {
         frame[at.unwrap() + 2]
     };
     // One moment before its time passes, the first one's response counts it.
-    bench.now = POLICY.association.as_micros() - 1;
+    bench.now = POLICY.association.get().as_micros() - 1;
     let request = first.association();
     let authentication = first.authentication();
     bench.hear(&authentication);
@@ -484,7 +484,7 @@ fn a_silent_client_is_asked_after_and_leaves_only_when_it_was_not_heard() {
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let mut client = Client::new(1);
     bench.admit(&mut client, 0);
-    let inactivity = POLICY.inactivity.as_micros();
+    let inactivity = POLICY.inactivity.get().as_micros();
     bench.heard = 7;
     assert_eq!(at_deadline(&mut bench), (inactivity, String::new()));
     // Heard at 7: its time runs from there.

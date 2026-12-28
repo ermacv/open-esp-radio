@@ -513,7 +513,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let policy = ReceivePolicy {
                 late: Duration::from_millis(10),
                 first: Duration::from_millis(60),
-                gap: oer_portable_time_values::NonZeroDomainDuration::constant::<100_000>(),
+                gap: oer_portable_time_values::NonZeroDuration::constant::<100_000>(),
                 reassembly: Duration::from_millis(500),
             };
             let mut slot = MaybeUninit::uninit();

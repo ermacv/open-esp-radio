@@ -6,17 +6,17 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 
 /// How long a silent access point is waited for: a value of the composition's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaLinkPolicy {
     /// The silence behind which the access point is asked for.
-    pub silence: Duration,
+    pub silence: NonZeroDuration,
     /// The same once it was heard while it was asked for.
-    pub answered: Duration,
+    pub answered: NonZeroDuration,
     /// How long each probe waits for its answer.
-    pub probe: Duration,
+    pub probe: NonZeroDuration,
     /// How many probes go before the access point is lost.
     pub probes: NonZeroU8,
     /// How many of them, from the first on, go to the access point alone. The others go to everybody.
@@ -52,7 +52,7 @@ impl LinkWatch {
     /// The link stands from `now` on.
     pub(crate) const fn begin(now: Instant, policy: &StaLinkPolicy) -> Self {
         Self::Heard {
-            until: now.saturating_add(policy.silence),
+            until: now.saturating_add(policy.silence.get()),
         }
     }
 
@@ -63,7 +63,7 @@ impl LinkWatch {
             Self::Asks { .. } => policy.answered,
         };
         *self = Self::Heard {
-            until: now.saturating_add(silence),
+            until: now.saturating_add(silence.get()),
         };
     }
 
@@ -101,7 +101,7 @@ impl LinkWatch {
         };
         *self = Self::Asks {
             probes,
-            until: now.saturating_add(policy.probe),
+            until: now.saturating_add(policy.probe.get()),
         };
     }
 

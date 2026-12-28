@@ -1,5 +1,6 @@
 use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
 use super::*;
+use oer_portable_time_values::Duration;
 
 const POLICY: StaSaePolicy = crate::policy::tests::VALUES.sae;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -183,7 +184,7 @@ fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
     let _going = station.compute();
     assert_eq!(station.exchange.next_deadline(), None, "ours is to go");
     let sent = station.sent(now);
-    let deadline = now.checked_add(POLICY.commit).unwrap();
+    let deadline = now.checked_add(POLICY.commit.get()).unwrap();
     assert_eq!(station.exchange.next_deadline(), Some(deadline));
     let last = deadline.checked_sub(Duration::from_micros(1)).unwrap();
     assert!(matches!(
@@ -202,7 +203,7 @@ fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
     assert!(matches!(station.compute(), StaSaeEvent::Going));
     assert_eq!(station.exchange.next_deadline(), None);
     let _confirm = station.sent(late);
-    let deadline = late.checked_add(POLICY.confirm).unwrap();
+    let deadline = late.checked_add(POLICY.confirm.get()).unwrap();
     assert_eq!(station.exchange.next_deadline(), Some(deadline));
     assert!(matches!(
         station

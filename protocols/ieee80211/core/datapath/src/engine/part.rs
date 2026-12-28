@@ -4,7 +4,7 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
-use oer_portable_time_values::{Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::NonZeroDuration;
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
@@ -200,7 +200,7 @@ impl<
         own: IndividualAddress,
         interface: PolicyOf<P::Caps, Pace>,
         rights: InterfaceRights<'id, I, COUNT, GROUPS, AGREEMENTS>,
-        gap: NonZeroDomainDuration<Monotonic>,
+        gap: NonZeroDuration,
     ) -> Occupied<'r, Self> {
         let InterfacePolicy {
             bss,

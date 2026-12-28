@@ -18,7 +18,7 @@ use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -540,7 +540,7 @@ fn running_on(
             let policy = ReceivePolicy {
                 late: LATE,
                 first: Duration::from_millis(60),
-                gap: NonZeroDomainDuration::constant::<100_000>(),
+                gap: NonZeroDuration::constant::<100_000>(),
                 reassembly: Duration::from_millis(500),
             };
             let interface = InterfacePolicy {
@@ -1180,7 +1180,7 @@ fn on_the_lane(
                 ReceivePolicy {
                     late: LATE,
                     first: Duration::from_millis(60),
-                    gap: NonZeroDomainDuration::constant::<100_000>(),
+                    gap: NonZeroDuration::constant::<100_000>(),
                     reassembly: Duration::from_millis(500),
                 },
                 (

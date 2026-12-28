@@ -25,7 +25,7 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec::Vec;
 
-const GAP: NonZeroDomainDuration<Monotonic> = NonZeroDomainDuration::constant::<10_000>();
+const GAP: NonZeroDuration = NonZeroDuration::constant::<10_000>();
 /// More than any test asks: the share is the subject of its own test.
 const ALL: BankShare = BankShare::new(u8::MAX);
 

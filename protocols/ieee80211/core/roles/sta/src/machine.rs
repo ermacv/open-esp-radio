@@ -3026,7 +3026,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 if !self.courier.has_block() {
                     Some(runtime.response_deadline())
                 } else {
-                    Some(runtime.next_deadline(&self.config.policy.values().association))
+                    Some(runtime.next_deadline(&self.config.policy.association))
                 }
             }
             State::Join(Join {
@@ -3081,7 +3081,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                             SendRoom::Free | SendRoom::Blocked => ProbeGoes::Now,
                         };
                         crate::time::earliest(
-                            watch.deadline(goes, &self.config.policy.values().link),
+                            watch.deadline(goes, &self.config.policy.link),
                             connected.rests.until(),
                         )
                     }
@@ -4020,7 +4020,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         };
         Ok(JoinStep::Authenticate(
-            StaOpenAuthentication::new(self.config.policy.values().authentications),
+            StaOpenAuthentication::new(self.config.policy.authentications),
             key,
         ))
     }
@@ -4061,7 +4061,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             bssid,
             protection,
             now,
-            &self.config.policy.values().association,
+            &self.config.policy.association,
         );
         join.step = JoinStep::Associate(runtime, key);
         Change::Keep
@@ -4115,7 +4115,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 },
             ) => {
                 let event = if end == FrameEnd::Delivered {
-                    authentication.request_heard(now, self.config.policy.values().authentication)
+                    authentication.request_heard(now, self.config.policy.authentication.get())
                 } else {
                     authentication.request_unheard()
                 };
@@ -4202,8 +4202,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let Some(rsn) = connected.rsn.as_mut() else {
                     return Err(RxDropReason::Protection.into());
                 };
-                let message3 = self.config.policy.values().message3;
-                match rsn.receive_eapol(packet, protection, (now, message3), lent) {
+                let message3 = self.config.policy.message3;
+                match rsn.receive_eapol(packet, protection, (now, message3.get()), lent) {
                     Ok(()) => Change::Keep,
                     Err(EapolRefused::Drops(error)) => return Err(error.into()),
                     Err(EapolRefused::Ends(reason, code)) => {
@@ -4275,7 +4275,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         match runtime.observe_management_frame(
                             frame,
                             now,
-                            &self.config.policy.values().association,
+                            &self.config.policy.association,
                         ) {
                             StaAssociationEvent::Going => Change::Keep,
                             StaAssociationEvent::Failed { failure } => {
@@ -4458,7 +4458,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if (beacon.is_ok() || answers)
             && let Standing::Stands(watch) = &mut connected.standing
         {
-            watch.heard(now, &self.config.policy.values().link);
+            watch.heard(now, &self.config.policy.link);
             if let Moves::Arrived = connected.moves {
                 connected.moves = Moves::Stays;
             }
@@ -4753,7 +4753,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
                     handshake.deadline = RsnStaResponseDeadline::start(
                         RsnStaResponseWait::Message3,
-                        self.config.policy.values().message3,
+                        self.config.policy.message3.get(),
                         now,
                     );
                 }
@@ -4971,8 +4971,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
         if let Standing::Reports = connected.standing {
-            connected.standing =
-                Standing::Stands(LinkWatch::begin(now, &self.config.policy.values().link));
+            connected.standing = Standing::Stands(LinkWatch::begin(now, &self.config.policy.link));
             self.past.linked(connected.channel.channel());
             arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
@@ -5014,9 +5013,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             } else {
                 management.goes_on(now);
             }
-            if let Err(SaQueryUnanswered) =
-                management.advance(now, &self.config.policy.values().sa_query)
-            {
+            if let Err(SaQueryUnanswered) = management.advance(now, &self.config.policy.sa_query) {
                 return (
                     leave_connected(
                         connected,
@@ -5114,7 +5111,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         connected: &mut Connected<T, C>,
         now: Instant,
     ) -> LinkWatched<T, C> {
-        let policy = self.config.policy.values().link;
+        let policy = self.config.policy.link;
         let Standing::Stands(watch) = &connected.standing else {
             return LinkWatched::Nothing;
         };
@@ -5138,7 +5135,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             )),
             ProbeTo::Everybody => connected.channel.active().map(Asks::Everybody),
         };
-        let until = now.saturating_add(policy.probe);
+        let until = now.saturating_add(policy.probe.get());
         let link = connected.peer.associated.format.mode();
         let purpose = TxPurpose::Connected(Sending::LinkProbe);
         let probed = match asks.map(|asks| self.encode_probe(asks, Some(link), until, purpose)) {
@@ -5174,7 +5171,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         let management = connected.rsn.as_mut()?.management.as_mut()?;
         // The procedure begins with its first Request, which goes now.
-        let query = management.turn(now, &self.config.policy.values().sa_query)?;
+        let query = management.turn(now, &self.config.policy.sa_query)?;
         match self.encode_management(
             StaManagementSubtype::Action,
             connected.bssid,
@@ -5685,12 +5682,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if !self.courier.has_block() {
                 return wait;
             }
-            let transmission =
-                match authentication.transmission(now, &self.config.policy.values().sae) {
-                    Some(Ok(transmission)) => transmission,
-                    Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
-                    None => return wait,
-                };
+            let transmission = match authentication.transmission(now, &self.config.policy.sae) {
+                Some(Ok(transmission)) => transmission,
+                Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
+                None => return wait,
+            };
             let source = self.config.address;
             let Some(rate) = before_link(join.channel.channel()) else {
                 return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
@@ -5825,7 +5821,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ActionProgress::Transition,
                     );
                 };
-                let until = now.saturating_add(self.config.policy.values().authentication);
+                let until = now.saturating_add(self.config.policy.authentication.get());
                 let order = management_order((rate, until), FrameProtection::Unprotected);
                 let given = self.encode(TxPurpose::Authentication, order, |frame| {
                     OpenAuthenticationRequest {
@@ -5865,7 +5861,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 if !self.courier.has_block() {
                     return (Change::Keep, ActionProgress::Wait);
                 }
-                match runtime.poll(now, &self.config.policy.values().association) {
+                match runtime.poll(now, &self.config.policy.association) {
                     StaAssociationPoll::Transmit(_) => {
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
@@ -6026,7 +6022,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let deadline = RsnStaResponseDeadline::start(
             RsnStaResponseWait::Message1,
-            self.config.policy.values().message1,
+            self.config.policy.message1.get(),
             now,
         );
         let Ok(nonce) = nonce(random) else {
@@ -6079,7 +6075,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// Until when a frame lasts that has no deadline of its own.
     fn lasts(&self, now: Instant) -> Instant {
-        now.saturating_add(self.config.policy.values().frame)
+        now.saturating_add(self.config.policy.frame.get())
     }
 
     /// Encode a frame of `purpose`, which goes as `order` says, in the station's block, and give

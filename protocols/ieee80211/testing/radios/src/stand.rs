@@ -17,7 +17,7 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_records_contracts_events::EventSink;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
@@ -51,7 +51,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile, StaRxError,
     StaSecurity, StaTypes, Station, StationLeft, StationPermits, StationResources,
 };
-use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, StaPolicyValues};
+use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
@@ -124,46 +124,43 @@ pub fn port_on(number: u8) -> PortOn {
 }
 
 /// Of a link that no silence ends: the test says when it is lost.
-pub const FOREVER: Duration = Duration::from_micros(u64::MAX);
+pub const FOREVER: NonZeroDuration = NonZeroDuration::constant::<{ u64::MAX }>();
 
-const fn policy(silence: Duration) -> StaPolicy {
-    match StaPolicy::new(StaPolicyValues {
-        authentication: Duration::from_millis(500),
+const fn policy(silence: NonZeroDuration) -> StaPolicy {
+    StaPolicy {
+        authentication: NonZeroDuration::constant::<500_000>(),
         authentications: NonZeroU8::MIN,
         association: StaAssociationPolicy {
-            answer: Duration::from_millis(500),
-            retry: Duration::from_millis(160),
+            answer: NonZeroDuration::constant::<500_000>(),
+            retry: NonZeroDuration::constant::<160_000>(),
             comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_000),
             comeback_margin: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(100),
         },
         sae: StaSaePolicy {
-            commit: Duration::from_secs(4),
-            confirm: Duration::from_secs(2),
+            commit: NonZeroDuration::constant::<4_000_000>(),
+            confirm: NonZeroDuration::constant::<2_000_000>(),
         },
-        message1: Duration::from_secs(3),
-        message3: Duration::from_secs(6),
+        message1: NonZeroDuration::constant::<3_000_000>(),
+        message3: NonZeroDuration::constant::<6_000_000>(),
         sa_query: SaQueryNumbers {
-            retry: Duration::from_millis(200),
-            timeout: Duration::from_millis(1_024),
+            retry: NonZeroDuration::constant::<200_000>(),
+            timeout: NonZeroDuration::constant::<1_024_000>(),
         },
-        frame: Duration::from_secs(5),
+        frame: NonZeroDuration::constant::<5_000_000>(),
         link: StaLinkPolicy {
             silence,
-            answered: Duration::from_secs(3),
-            probe: Duration::from_millis(500),
+            answered: NonZeroDuration::constant::<3_000_000>(),
+            probe: NonZeroDuration::constant::<500_000>(),
             probes: NonZeroU8::MIN,
             directed: 1,
         },
-    }) {
-        Ok(policy) => policy,
-        Err(_) => panic!("every time is some time"),
     }
 }
 
 pub const fn retry(attempts: Attempts) -> RetryPolicy {
     match RetryPolicy::new(RetryPolicyValues {
         attempts,
-        first: Duration::from_millis(100),
+        first: NonZeroDuration::constant::<100_000>(),
         longest: Duration::from_millis(400),
     }) {
         Ok(policy) => policy,
@@ -283,7 +280,7 @@ pub struct Plan<'p> {
     /// The air of a meeting with another radio of ours, in place of the test's network.
     pub ether: Option<End>,
     /// For how long the station's network may be silent before the station asks whether it is there.
-    pub silence: Duration,
+    pub silence: NonZeroDuration,
     /// How many bursts of data the role's network has behind its link ([`Talks`](crate::engine::Talks)). A station
     /// with any is one of HT with QoS, and makes agreements.
     pub talks: u8,
@@ -1055,7 +1052,7 @@ const HT: [u8; 28] = {
 /// The agreements of a role whose network talks.
 pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
     window: BlockAckWindow::constant::<8>(),
-    negotiation_timeout: ms(100),
+    negotiation_timeout: NonZeroDuration::constant::<100_000>(),
     retry: TxBlockAckRetry {
         attempts: NonZeroU8::new(3).unwrap(),
         interval: ms(20),
@@ -1080,7 +1077,7 @@ static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
 
 pub fn configuration<C: InstanceChannel>(
     channels: [C; 2],
-    silence: Duration,
+    silence: NonZeroDuration,
     talks: u8,
 ) -> StaConfig<C> {
     let channels = channels.map(|channel| ScanChannel {

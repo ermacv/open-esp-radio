@@ -1401,7 +1401,9 @@ fn a_policy_whose_absence_has_no_room_is_refused() {
     };
     assert_eq!(
         endless.alone::<Caps>().err(),
-        Some(ArbiterPolicyError::AbsenceBudgetOverflow)
+        Some(ArbiterPolicyError::AbsenceTooShort {
+            needed: Duration::from_micros(u64::MAX)
+        })
     );
     let inverted = ArbiterPolicy {
         follow: ApFollowPolicy {

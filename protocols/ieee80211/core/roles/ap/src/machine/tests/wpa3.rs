@@ -414,7 +414,7 @@ fn a_forged_association_request_ends_with_the_client_s_answer() {
     assert_eq!(bench.hear(&answer), "");
     assert_eq!(
         bench.ap.poll_deadline(),
-        Some(at(start + POLICY.inactivity.as_micros()))
+        Some(at(start + POLICY.inactivity.get().as_micros()))
     );
     assert_eq!(bench.state(0), "authorized");
     // The next request finds nothing of it.
@@ -541,7 +541,7 @@ fn an_unanswered_query_opens_nothing_for_long() {
         bench.now += 1;
         unanswered(&mut bench, &mut client);
         if by_time {
-            bench.now += POLICY.association.as_micros();
+            bench.now += POLICY.association.get().as_micros();
             assert_eq!(bench.ap.poll_deadline(), Some(at(bench.now)));
             assert_eq!(bench.steps(), "");
         } else {
@@ -575,7 +575,7 @@ fn a_late_request_asks_again_whether_the_client_was_heard() {
             // A frame that the data engine takes, and the machine never hears of.
             bench.verified = bench.now + 1;
         }
-        bench.now += POLICY.sa_query.timeout.as_micros();
+        bench.now += POLICY.sa_query.timeout.get().as_micros();
         assert_eq!(bench.hear(&client.association()), "reply: association 30");
         assert_eq!(comeback(&bench.frame), 1);
         bench.reply_ended();
@@ -705,7 +705,7 @@ fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key
         if heard {
             bench.ap.remove(client.individual()).unwrap();
         } else {
-            bench.now += POLICY.association.as_micros();
+            bench.now += POLICY.association.get().as_micros();
         }
         assert_eq!(bench.steps(), "", "the first frame is on its way");
         assert_eq!(

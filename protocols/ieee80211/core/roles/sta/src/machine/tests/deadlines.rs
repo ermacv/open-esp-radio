@@ -25,15 +25,16 @@ fn a_repeated_message1_does_not_move_the_handshakes_end() {
 #[test]
 fn each_wait_of_a_join_is_its_own_number() {
     let ms = Duration::from_millis;
+    let some = |millis| NonZeroDuration::new(ms(millis)).unwrap();
     installed(|mint| {
         let mut world = World::with_groups::<2>(mint, 3, personal());
         let mut values = crate::policy::tests::VALUES;
-        values.authentication = ms(700);
-        values.association.retry = ms(150);
-        values.association.answer = ms(800);
-        values.message1 = ms(900);
-        values.message3 = ms(1_100);
-        world.station.config.policy = StaPolicy::new(values).unwrap();
+        values.authentication = some(700);
+        values.association.retry = some(150);
+        values.association.answer = some(800);
+        values.message1 = some(900);
+        values.message3 = some(1_100);
+        world.station.config.policy = values;
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
         world.advance();
