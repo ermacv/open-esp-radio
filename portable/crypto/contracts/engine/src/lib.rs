@@ -2,11 +2,14 @@
 #![forbid(unsafe_code)]
 
 //! What a protocol and whoever computes for it agree on: the AES-128 key's
-//! owner, the engine, an operation on a curve and the source of random octets.
+//! owner, the engine, a hash's compression, an operation on a curve and the source of
+//! random octets.
 //!
 //! A step of a protocol is lent the engine ([`block::Aes128Engine`]) and the
 //! key ([`Aes128Key`]) for a call; what is computed over the two is
 //! `oer-portable-crypto-modes`'. An engine may stop.
+//!
+//! [`hash`] is a compression in the same form: lent for a run of blocks.
 //!
 //! [`curve`] is the other form: an operation on P-256 takes longer than a
 //! step may hold its task, so it is a request and its completion.
@@ -19,6 +22,7 @@ extern crate std;
 
 pub mod block;
 pub mod curve;
+pub mod hash;
 pub mod random;
 
 use zeroize::{Zeroize, ZeroizeOnDrop};

@@ -21,9 +21,23 @@ use p256::{
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::{
-    KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SaeKeys, hkdf_expand, hmac_sha256,
-    kdf_sha256, max_min,
+    KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SaeKeys, hmac_sha256, kdf_sha256,
+    max_min,
 };
+
+/// HKDF-Expand (RFC 5869, 2.3) of another implementation's HMAC.
+fn hkdf_expand(prk: &[u8; 32], info: &[u8], output: &mut [u8]) {
+    use hmac::Mac;
+    let mut previous = std::vec::Vec::new();
+    for (counter, block) in (1..=u8::MAX).zip(output.chunks_mut(32)) {
+        let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(prk).unwrap();
+        for part in [&previous[..], info, &[counter]] {
+            mac.update(part);
+        }
+        previous = mac.finalize().into_bytes().to_vec();
+        block.copy_from_slice(&previous[..block.len()]);
+    }
+}
 
 /// SSWU parameter Z of group 19.
 const SSWU_Z: u64 = 10;

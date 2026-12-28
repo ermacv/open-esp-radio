@@ -5,8 +5,12 @@
 //! descriptor version, pairwise key expansion and EAPOL-Key MIC; each property
 //! is an exhaustive match so adding a suite forces every dependent decision.
 
-use hmac::Mac;
-use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::{
+    block::Aes128Engine,
+    hash::{HashEngine, Sha1},
+};
+use oer_portable_crypto_modes::{hash, hmac};
+use oer_portable_crypto_software_hash::SoftwareHash;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use zeroize::Zeroize;
 
@@ -72,16 +76,8 @@ impl AkmKeys for Akm {
     ) -> Result<[u8; RSN_MIC_LEN], E::Stop> {
         match self {
             Self::Psk => {
-                let mut mac = crate::mac::sha1(kck.as_bytes());
-                for piece in message {
-                    mac.update(piece);
-                }
-                let mut digest = mac.finalize().into_bytes();
                 let mut mic = [0; RSN_MIC_LEN];
-                for (target, source) in mic.iter_mut().zip(digest.iter()) {
-                    *target = *source;
-                }
-                digest.zeroize();
+                crate::mac::sha1(kck.as_bytes(), message, &mut mic);
                 Ok(mic)
             }
             Self::PskSha256 | Self::Sae => engine
@@ -101,12 +97,11 @@ impl AkmKeys for Akm {
     ) -> Result<(), crate::MicFailure<E::Stop>> {
         match self {
             Self::Psk => {
-                let mut mac = crate::mac::sha1(kck.as_bytes());
-                for piece in message {
-                    mac.update(piece);
+                if crate::mac::sha1_is(kck.as_bytes(), message, mic) {
+                    Ok(())
+                } else {
+                    Err(crate::MicFailure::Mismatch)
                 }
-                mac.verify_truncated_left(mic)
-                    .map_err(|_| crate::MicFailure::Mismatch)
             }
             Self::PskSha256 | Self::Sae => engine
                 .with_key(kck.aes_key(), |keyed| {
@@ -132,21 +127,21 @@ fn prf_sha1(pmk: &Pmk, context: &[u8; 76], ptk: &mut [[u8; 16]; 3]) {
             panic!("PRF-384 SHA-1 block geometry");
         }
     }
-    let mut remaining = ptk.as_flattened_mut().iter_mut();
-    for counter in 0_u8..3 {
-        let mut mac = crate::mac::sha1(pmk.as_bytes());
-        mac.update(PTK_EXPANSION_LABEL);
-        mac.update(&[0]);
-        mac.update(context);
-        mac.update(&[counter]);
-        let mut block = mac.finalize().into_bytes();
-        for source in &block {
-            if let Some(target) = remaining.next() {
-                *target = *source;
-            }
+    let Ok(()) = HashEngine::<Sha1>::with_run(&mut SoftwareHash, |run| {
+        let mut keyed = hmac::Key::<Sha1>::default();
+        let Ok(()) = keyed.set(run, pmk.as_bytes());
+        let mut code = [0; 5];
+        let mut remaining = ptk.as_flattened_mut().iter_mut();
+        for counter in 0_u8..3 {
+            let Ok(()) = keyed.tag(
+                run,
+                [PTK_EXPANSION_LABEL, &[0], context, &[counter]],
+                &mut code,
+            );
+            hash::octets(&code, &mut remaining);
         }
-        block.zeroize();
-    }
+        code.zeroize();
+    });
 }
 
 #[cfg(test)]

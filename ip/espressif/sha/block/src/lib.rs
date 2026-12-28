@@ -9,7 +9,8 @@
 //! - [`registers`] is rendered from the unit's facts (`../facts/`): each
 //!   register's fields and each division's type with its accessors.
 //! - [`Accelerator`] has the atoms of a calculation. Their order, the wait
-//!   for its end and what to do when it does not come are a driver's.
+//!   for its end and what to do when it does not come are a driver's
+//!   (`../driver/`), which switches it on and off by what its chip gives ([`Supply`]).
 //! - The interrupt's clear, [`registers::Interrupt`], is the owner's and its
 //!   handler's, reached through `&self`; its enable is the engine's. The
 //!   Typical mode raises none.
@@ -30,10 +31,10 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
 use oer_portable_values_bounded::Index;
 
-use registers::{Engine, free::Free, int_ena::IntEna, mode::Mode};
+use registers::{Engine, free::Free, int_ena::IntEna, mode::Mode, resets};
 
 /// Whether it calculates.
 pub use registers::busy::State;
@@ -56,6 +57,24 @@ pub type StateWords = [u32; 8];
 const _: () = if registers::m::COUNT < 16 || registers::h::COUNT < 8 {
     panic!("the memories hold a block and a state");
 };
+
+/// What an instance runs on, which its chip gives: its gate and its reset lie in a word of another
+/// block. The driver takes it and switches the accelerator on and off by it.
+pub trait Supply {
+    /// Where the instance lies.
+    type Place: Placement + ResetBy<resets::Block, Self::Reset>;
+    /// The line that holds it in its reset.
+    type Reset: ResetLine<resets::Block>;
+
+    /// The line that holds it in its reset.
+    fn reset_line(&self) -> &Self::Reset;
+
+    /// Its gate, then its reset, set and released.
+    fn switch_on(&mut self);
+
+    /// Its gate closed.
+    fn switch_off(&mut self);
+}
 
 /// The driver's part of the accelerator.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -143,19 +162,17 @@ impl<P: Placement> Accelerator<P> {
         self.words.read_busy().state()
     }
 
-    /// The first `N` words of the state behind the block, once [`Self::state`] is
-    /// [`State::Idle`].
-    pub fn read_state<const N: usize>(&self) -> [u32; N] {
+    /// The first `N` words of the state behind the block into `state`, once [`Self::state`] is
+    /// [`State::Idle`]. A state may be a secret: it lies in its owner's place alone.
+    pub fn read_state<const N: usize>(&self, state: &mut [u32; N]) {
         const {
             if N > 8 {
                 panic!("a state has eight words");
             }
         }
-        let mut state = [0; N];
         for (value, index) in state.iter_mut().zip(Index::every()) {
             *value = self.words.read_h(index).data();
         }
-        state
     }
 
     /// The block's words as they lie.

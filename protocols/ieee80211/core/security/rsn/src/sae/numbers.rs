@@ -4,10 +4,15 @@
 //! engine's, and the two sums modulo the order are
 //! [`curve::Scalar`]'s.
 
-use oer_portable_crypto_contracts_engine::curve::{self, MAP_LEN, Parity};
+use oer_portable_crypto_contracts_engine::{
+    curve::{self, MAP_LEN, Parity},
+    hash::{HashEngine, Sha256},
+};
+use oer_portable_crypto_modes::{hkdf, hmac};
+use oer_portable_crypto_software_hash::SoftwareHash;
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{Eui48, SAE_PRIME_LEN, hkdf_expand, hmac_sha256, kdf_sha256, max_min};
+use super::{Eui48, SAE_PRIME_LEN, hmac_sha256, kdf_sha256, max_min};
 
 /// One of the two random numbers of a Commit, above 1, or their sum modulo
 /// n, which a Commit's scalar is: IEEE Std 802.11-2024, 12.4.5.3 and
@@ -39,17 +44,20 @@ pub(super) fn token_values(
     password: &[u8],
     identifier: Option<&[u8]>,
 ) -> [Zeroizing<[u8; MAP_LEN]>; 2] {
-    let mut seed = hmac_sha256(ssid, &[password, identifier.unwrap_or(&[])]);
-    let values = [
-        &b"SAE Hash to Element u1 P1"[..],
-        b"SAE Hash to Element u2 P2",
-    ]
-    .map(|label| {
-        let mut value = Zeroizing::new([0; MAP_LEN]);
-        hkdf_expand(&seed, label, &mut value);
-        value
+    let Ok(values) = HashEngine::<Sha256>::with_run(&mut SoftwareHash, |run| {
+        let mut seed = hmac::Key::<Sha256>::default();
+        let input = [password, identifier.unwrap_or(&[])];
+        let Ok(()) = hkdf::extract(run, ssid, input, &mut seed);
+        [
+            &b"SAE Hash to Element u1 P1"[..],
+            b"SAE Hash to Element u2 P2",
+        ]
+        .map(|label| {
+            let mut value = Zeroizing::new([0; MAP_LEN]);
+            let Ok(()) = hkdf::expand(run, &seed, label, &mut value);
+            value
+        })
     });
-    seed.zeroize();
     values
 }
 

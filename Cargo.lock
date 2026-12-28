@@ -2007,6 +2007,7 @@ dependencies = [
  "oer-hil-services-ecc-facts",
  "oer-hil-services-profile",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -2293,12 +2294,14 @@ name = "oer-hil-scenarios-ecc-facts"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "hmac",
  "oer-hil-host-harness",
  "oer-hil-services-ecc-facts",
  "oer-portable-machine-riscv",
  "oer-portable-values-counter",
  "oer-protocols-host-link-wire",
  "p256",
+ "pbkdf2",
  "serde_json",
  "sha1",
  "sha2 0.10.9",
@@ -2705,6 +2708,22 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-sha-driver"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-sha-block",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-values-address-space",
+ "oer-portable-values-counter",
+ "sha1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3117,7 +3136,12 @@ dependencies = [
  "aes",
  "ccm",
  "cmac",
+ "hmac",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-software-hash",
+ "pbkdf2",
+ "sha1",
+ "sha2 0.10.9",
  "zeroize",
 ]
 
@@ -3137,6 +3161,16 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
  "p256",
+]
+
+[[package]]
+name = "oer-portable-crypto-software-hash"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "sha1",
+ "sha2 0.10.9",
+ "zeroize",
 ]
 
 [[package]]
@@ -3587,6 +3621,7 @@ dependencies = [
  "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
+ "oer-portable-crypto-software-hash",
  "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -3869,6 +3904,7 @@ dependencies = [
  "embassy-futures",
  "oer-ip-espressif-aes-driver",
  "oer-ip-espressif-ecc-driver",
+ "oer-ip-espressif-sha-driver",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",

@@ -1,10 +1,12 @@
 //! SHA as the root gives it: the unit's accelerator (`ip/espressif/sha`), whose driver
-//! sequences it, and its interrupt's part, which a polling owner leaves unbound. What it runs on
-//! is its view of the crypto clocks (`ShaClock`). The owner polls: it enables no
+//! sequences it, its interrupt's part, which a polling owner leaves unbound, and what it runs on
+//! here, its view of the crypto clocks ([`ShaSupply`]). The owner polls: it enables no
 //! SHA IRQ and no transfer by DMA.
 
-use oer_ip_espressif_sha_block::registers::Interrupt;
+use super::crypto_clocks::{CryptoClocksPlacement, ShaClock};
+use oer_ip_espressif_sha_block::{Supply, registers::Interrupt};
 use oer_portable_machine_mmio::{At, InterruptSource};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ShaLine;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::ShaPeripherals};
 
 /// The accelerator, its state and its words.
@@ -66,4 +68,31 @@ pub struct ShaInterrupt {
 impl InterruptSource for ShaInterrupt {
     const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <Interrupt<ShaPlacement> as InterruptSource>::SOURCE;
+}
+
+/// What the accelerator runs on here: its view of the crypto clocks, lent.
+pub struct ShaSupply<'h>(ShaClock<'h>);
+
+impl<'h> ShaSupply<'h> {
+    /// Over its view. Nothing is written.
+    pub const fn new(clock: ShaClock<'h>) -> Self {
+        Self(clock)
+    }
+}
+
+impl<'h> Supply for ShaSupply<'h> {
+    type Place = ShaPlacement;
+    type Reset = ShaLine<'h, CryptoClocksPlacement>;
+
+    fn reset_line(&self) -> &Self::Reset {
+        self.0.reset_line()
+    }
+
+    fn switch_on(&mut self) {
+        self.0.run_from_reset();
+    }
+
+    fn switch_off(&mut self) {
+        self.0.close();
+    }
 }
