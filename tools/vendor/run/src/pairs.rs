@@ -21,9 +21,10 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
-use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
+use oer_ip_espressif_wifi_mac_model::{activity::MacActivityModel, interrupts::MacInterruptBank};
 use oer_portable_machine_model::{
-    Access, AsWritten, Direction, Entry, EntryIndex, JournalLog, Region, RunDuration,
+    Access, Answers as DeviceAnswers, AsWritten, Direction, Entry, EntryIndex, JournalLog, Read,
+    Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address as Analog;
@@ -33,7 +34,14 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 
-use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
+use oer_soc_espressif_esp32s31_testing_models::{
+    host_idle::HostIdle,
+    phy::{
+        devices::PhyDevices,
+        pbus::{PbusScript, WifiBaseband},
+    },
+    regions,
+};
 
 use crate::ours::Counting;
 
@@ -78,12 +86,45 @@ pub mod txdc_pwdet;
 pub mod txdc_search;
 
 /// The models a pair's sides run over.
-pub type Devices = PhyDevices<MacInterruptBank<AsWritten>>;
+pub type Devices = PhyDevices<MacInterruptBank<Activity>>;
+
+/// How the MAC's activity answers a pair.
+pub enum Activity {
+    /// No device: the word reads as written.
+    AsWritten,
+    /// Busy for a time after each request to stop.
+    Busy(MacActivityModel<AsWritten>),
+}
+
+impl DeviceAnswers for Activity {
+    fn written(&self, write: &Write) {
+        match self {
+            Self::AsWritten => {}
+            Self::Busy(mac) => mac.written(write),
+        }
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        match self {
+            Self::AsWritten => read.written(),
+            Self::Busy(mac) => mac.answer(read),
+        }
+    }
+}
 
 /// The words of a pair's models that no device of theirs owns, the MAC's interrupt bank among them: as
 /// they were written.
-pub const fn written() -> MacInterruptBank<AsWritten> {
-    MacInterruptBank::as_written(regions::wifi_mac::REGION, AsWritten)
+pub const fn written() -> MacInterruptBank<Activity> {
+    MacInterruptBank::as_written(regions::wifi_mac::REGION, Activity::AsWritten)
+}
+
+/// The models of a pair that asks nothing of a device: PBUS idle, every word as written.
+pub fn as_written<C>(_case: C) -> Devices {
+    PhyDevices::new(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        written(),
+    )
 }
 
 /// One step of a side: a command of the analog bus, another access, what

@@ -48,7 +48,7 @@ fn group_zero_s_timer_runs_on_the_crystal_in_one_store_its_reset_kept() {
 }
 
 #[test]
-fn group_one_runs_from_a_reset_pulse_with_its_three_clocks_on_the_crystal() {
+fn group_one_runs_from_a_reset_pulse_with_its_watchdog_and_its_first_timer_on_the_crystal() {
     let mut log = JournalLog::new(AsWritten);
     let memory = log.block(regions::hp_sys_clkrst::REGION, 0);
     let _running = TimerGroup1Clock::new(HpSysClkrstTimg1::new(
@@ -86,5 +86,9 @@ fn group_one_runs_from_a_reset_pulse_with_its_three_clocks_on_the_crystal() {
     assert_eq!(
         word.reg_timergrp1_wdt_src_sel(),
         RegTimergrp1WdtSrcSel::Xtal.bits()
+    );
+    assert_eq!(
+        word.reg_timergrp1_t0_src_sel(),
+        RegTimergrp1T0SrcSel::Xtal.bits()
     );
 }

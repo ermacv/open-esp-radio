@@ -39,7 +39,7 @@ pub const PAIR: Pair<Leave> = Pair {
     cases: &CASES,
     // Every bit that a leave clears is set, and the MAC has one BSSID.
     fill: !control::MULTI_BSSID_ENABLE_MASK,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &[

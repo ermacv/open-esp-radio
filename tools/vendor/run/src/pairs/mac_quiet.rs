@@ -4,26 +4,53 @@
 //! The way back, `ic_mac_init` against `OpenMac::resume`, is the vendor's
 //! exactly and has no pair.
 
-use oer_analysis_journal_run::planes::Mark;
+use core::cell::Cell;
+
+use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_journal_run::run::Answered;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_ip_espressif_wifi_mac_model::{
+    activity::{BusyFor, MacActivityModel},
+    interrupts::MacInterruptBank,
+};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, RunSteps};
+use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
+use oer_portable_time_values::Duration;
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::{Devices, Made, Pair, Start, Step};
+use super::{Activity, Devices, Made, Pair, Start, Step};
 
-/// The pair's one case: a MAC idle at the first read after its request.
+/// How the MAC answers the request to stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Idle;
+pub enum Quiet {
+    /// Idle at the first read after it.
+    AtOnce,
+    /// Busy for [`BUSY`] by this bit of `CONTROL` alone.
+    BusyBy(u32),
+}
 
-const CASES: [Idle; 1] = [Idle];
+/// The bits by which the vendor's loops find the MAC busy, as numbers and not by our facts' field:
+/// a field too narrow would else be too narrow on both sides. That each of them holds the vendor
+/// is what the cases show: a bit its loop does not ask would leave it no wait to compare.
+const CASES: [Quiet; 4] = [
+    Quiet::AtOnce,
+    Quiet::BusyBy(1 << 13),
+    Quiet::BusyBy(1 << 14),
+    Quiet::BusyBy(1 << 15),
+];
+
+/// Past the hold that both sides make behind the request, 20 µs, and within our poll's 20 behind it.
+/// Made up for the pair: a MAC on a board went idle within 3 µs, before either side looks.
+const BUSY: Duration = Duration::from_micros(30);
 
 /// The pair.
-pub const PAIR: Pair<Idle> = Pair {
+pub const PAIR: Pair<Quiet> = Pair {
     name: "mac-quiet",
     vendor: "hal_mac_deinit",
     ours: "oer_ip_espressif_wifi_mac_block::Open::quiet",
@@ -44,30 +71,88 @@ pub const PAIR: Pair<Idle> = Pair {
     differences: &[
         "the activity is not read before the request",
         "the poll of the activity has a bound",
+        "a busy activity is read once before that poll",
     ],
     expected: super::Expected::Call(expected),
 };
 
-/// The models: no device answers for the MAC, whose words are as written.
-pub(super) fn models<C>(_case: C) -> Devices {
+/// The models: the MAC busy as `case` says, every other word as written.
+fn models(case: Quiet) -> Devices {
+    let activity = match case {
+        Quiet::AtOnce => Activity::AsWritten,
+        Quiet::BusyBy(bit) => Activity::Busy(MacActivityModel::busy_by(
+            regions::wifi_mac::REGION,
+            BusyFor::Time(BUSY),
+            bit,
+            AsWritten,
+        )),
+    };
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        super::written(),
+        MacInterruptBank::as_written(regions::wifi_mac::REGION, activity),
     )
 }
 
+/// The run's counter, which tells the record where a poll of ours ended: at the next hold it is
+/// asked, for a poll that ran out asks none. The comparison takes a wait's samples together by it.
+struct PollEnds<'c> {
+    counter: &'c crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    /// The record's accesses when the poll began.
+    polls_from: Cell<Option<usize>>,
+    /// Whether a poll was asked.
+    polled: Cell<bool>,
+}
+
+impl SettleCounter for PollEnds<'_> {
+    type Counter = RunSteps;
+
+    fn begin(&self, ask: Ask) -> Ticks<RunSteps> {
+        let accesses = self.log.accesses().len();
+        if let Some(from) = self.polls_from.take() {
+            self.log.mark(Mark::Polled {
+                reads: u32::try_from(accesses.saturating_sub(from)).unwrap_or(u32::MAX),
+                ready: true,
+            });
+        }
+        if let Ask::Poll(_) = ask {
+            self.polls_from.set(Some(accesses));
+            self.polled.set(true);
+        }
+        self.counter.begin(ask)
+    }
+
+    fn cycles(&self, limit: SettleLimit) -> Ticks<RunSteps> {
+        self.counter.cycles(limit)
+    }
+
+    fn sample(&self) -> Reading<RunSteps> {
+        self.counter.sample()
+    }
+}
+
 fn run_ours<'c>(
-    _case: Idle,
+    case: Quiet,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
+    let counter = PollEnds {
+        counter,
+        log,
+        polls_from: Cell::new(None),
+        polled: Cell::new(false),
+    };
     with_mac_parts(log, memories, |parts| {
         let mut open = OpenMac::for_journal(parts.access);
         open.mac_mut()
-            .quiet(counter)
+            .quiet(&counter)
             .map_err(|busy| format!("{busy:?}"))?;
+        // A case whose MAC was idle by the first look would compare nothing of its own.
+        if counter.polled.get() != (case != Quiet::AtOnce) {
+            return Err(format!("{case:?}: no wait where one was to be"));
+        }
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
     })
@@ -87,6 +172,9 @@ fn run_ours<'c>(
 ///    where both sides state one, so the steps are the same. SOURCE:
 ///    `HW_WIFIMAC_STOP_THEN_WALKER_EDGE_20261119`, the activity idle 0.5 to
 ///    3 µs after the request.
+/// 3. **A busy activity is read once before that poll.** Ours looks once behind the hold and polls
+///    only a MAC that it found busy, so the poll's first read is a second access of the word. The
+///    vendor's loop reads it in one place.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let counted = vendor
         .iter()
@@ -95,5 +183,16 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             |step| matches!(step, Step::Access(access) if access.direction == Direction::Read),
         )
         .count();
-    vendor.get(counted..).unwrap_or_default().to_vec()
+    let steps = vendor.get(counted..).unwrap_or_default();
+    let mut ours = Vec::with_capacity(steps.len().saturating_add(1));
+    for (at, step) in steps.iter().enumerate() {
+        // The wait follows the read that began it.
+        if let (Step::Access(_), Some(Step::Time(Time::Wait { .. }))) =
+            (step, steps.get(at.saturating_add(1)))
+        {
+            ours.push(*step);
+        }
+        ours.push(*step);
+    }
+    ours
 }

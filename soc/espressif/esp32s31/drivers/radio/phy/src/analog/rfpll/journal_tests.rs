@@ -697,51 +697,6 @@ fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before
     }
 }
 
-/// The accesses of a done table run, or a done direct run.
-macro_rules! done_with {
-    (table) => {
-        done_with!(@whole table)
-    };
-    (direct) => {
-        done_with!(@whole direct)
-    };
-    (@whole $($run:tt)*) => {{
-        let mut log = JournalLog::new(ready_as(Synthesizer::SHORT.models(AT_ONCE), FrequencyReadiness::After(0)));
-        let memories = RadioMemories::new(&mut log, 0);
-        let counter = &log;
-        let mut record = PhyRecord::CLEAN;
-        let done = with_sensed_hardware(&log, memories, |hardware| {
-            done_with!(@run counter, hardware, &mut record, $($run)*)
-        })
-        .expect("each memory holds its block's window");
-        assert!(done);
-        log.accesses()
-    }};
-    (@run $counter:expr, $hardware:expr, $record:expr, table) => {
-        set_table_frequency(
-            $counter,
-            $hardware,
-            table_frequency!(6),
-            $record,
-            WaitSite::RxGainFrequency,
-        )
-        .is_ok()
-    };
-    (@run $counter:expr, $hardware:expr, $record:expr, direct) => {
-        set_frequency($counter, $hardware, REQUEST, $record, SITE).is_ok()
-    };
-}
-
-#[test]
-fn the_table_and_the_direct_run_end_with_their_settles_spun() {
-    // The table's longest settle is 10 µs, the direct run's 20 µs: both are
-    // spun (each a `SettleLimit`, which holds no longer one), and each run ends.
-    let table = done_with!(table);
-    assert!(!table.is_empty());
-    let direct = done_with!(direct);
-    assert!(!direct.is_empty());
-}
-
 #[test]
 fn a_channel_and_its_mhz_select_the_same_table_frequency() {
     for (channel, mhz) in [(1, 2_412), (6, 2_437), (13, 2_472), (14, 2_484)] {

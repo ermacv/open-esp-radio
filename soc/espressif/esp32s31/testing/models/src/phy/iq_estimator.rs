@@ -303,9 +303,11 @@ impl Estimator {
         match read.offset {
             at if at == offset!(estimator_ready_status::OFFSET) => {
                 let earlier = self.ready_reads.get();
-                let since = self.since_control.get().unwrap_or(earlier);
                 let ready = match self.script.ready {
-                    Readiness::After(reads) => since >= reads,
+                    // Nothing was started, so nothing becomes ready.
+                    Readiness::After(reads) => {
+                        self.since_control.get().is_some_and(|since| since >= reads)
+                    }
                     Readiness::Never => false,
                     Readiness::For(reads) => earlier < reads,
                 };

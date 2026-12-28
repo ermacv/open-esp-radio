@@ -40,7 +40,7 @@ pub const PAIR: Pair<Quiet> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     fill: u32::MAX,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["the MAC is let go behind its powers, where the vendor lets it go before them"],

@@ -85,6 +85,24 @@ the journal records, answers and compares.
   `EntryIndex`, the type a reader names an entry by beside a list of its
   own), so the difference keeps the step's label.
 
+## What a record cannot show
+
+A test on the journal holds what the code writes, in which order and what it
+asks of time, and its ways out of a failure. It proves none of these:
+
+| What | What shows it |
+|---|---|
+| That the expectation reads the vendor or the document rightly: its author wrote both sides | the vendor's own function run over the same models (`analysis/journal-run`) |
+| That the hardware does what a model says. A model's rule has a source, or says that it is made up | a run on a board, and its record |
+| That a word nobody models answers so. It reads as it was written, also where the hardware changes it, ignores the write or answers zero | a reading on a board |
+| That a block's clock runs and its reset is over: a block that is off answers here. On a chip the access is lost, or the hart stops at it | a run on a board |
+| A bus fault, a cache, the order in which a device sees memory. A fence is an entry; that it suffices is not | the argument at its site, and a run on a board |
+| A handler or another hart that comes between two accesses | a run on a board |
+| How long the code runs. It takes no time here but in its waits | a measurement on a board |
+| Whether a calibration's result is good, or what the radio sends | instruments, or another radio |
+
+The pointers of a test are the host's, 64 bits wide.
+
 The HAL takes the crate only under its `test-support` feature, and the
 layer tests hold that no image and no library build of a product package
 reaches it ([test support](../../../tools/test/layers/README.md#test-support)).

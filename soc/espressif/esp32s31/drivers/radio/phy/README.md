@@ -602,6 +602,12 @@ The pinned `libphy` in [vendor artifacts](../../../vendor/artifacts.toml) suppli
 the recovered parent order and child algorithms. Host and compiled vendor
 comparisons check semantic state and ordered effects under modeled inputs;
 they do not establish RF quality, physical exclusion or elapsed hardware timing.
+What a test on the journal cannot show stands in
+[its page](../../../../../../portable/machine/model/README.md#what-a-record-cannot-show):
+an expectation by the author of a procedure repeats that author's misreading, so a
+procedure's order and values are the vendor's only where the vendor's own ran beside it
+(`cargo vendor-run`). The scenario `radio-pair` runs a registration, passes, channels and
+take-downs on two boards, and judges no calibration.
 [Tracking](src/tracking/README.md) and [RFPLL](src/tracking/rfpll/README.md)
 describe the production algorithms and their terminal obligations.
 

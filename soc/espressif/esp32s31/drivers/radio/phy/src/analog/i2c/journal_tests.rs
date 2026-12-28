@@ -678,7 +678,7 @@ const VALUE_BYTE: u8 = 0xe0;
 /// calibration's byte, and the result `result`. Every other register reads
 /// [`ANSWERED`].
 ///
-/// SOURCE: ROM_REV0_PHY_RFPLL_CHGP_CAL (`phy_rfpll_chgp_cal`): the
+/// SOURCE: rev0 ROM `phy_rfpll_chgp_cal`: the
 /// calibration starts at its pulse's rising edge, the last write of that
 /// byte before the lock poll; the lock is polled after it.
 struct Pump {

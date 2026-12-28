@@ -71,7 +71,7 @@ pub const PAIR: Pair<Case> = Pair {
     answers: Answers::Compared,
     cases: &CASES,
     fill: 0,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["an SNR below zero gives nothing of the share back"],

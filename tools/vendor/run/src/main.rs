@@ -8,9 +8,8 @@
 //! from the host-wide store; its report goes in a pull request, as a stand
 //! file does, and is no gate. The exit code of a comparison: 0 both planes
 //! the same in every case, 1 a plane differs, 2 a side stopped before its
-//! end or the tool could not run. The registration's: 0 it returned, 1 it
-//! returned with callee-saved registers changed, 2 it stopped before its
-//! return or could not be run. `all` runs every comparison into one table
+//! end, a callee-saved register changed or the tool could not run, 3 both
+//! ran and neither made an access. `all` runs every comparison into one table
 //! ([`table`]), a report whose exit code is 0 whatever they found.
 
 #![forbid(unsafe_code)]

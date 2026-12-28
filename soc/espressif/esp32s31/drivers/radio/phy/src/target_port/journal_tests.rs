@@ -316,8 +316,7 @@ fn the_close_s_order_is_the_vendor_s() {
 }
 
 /// The wake's reset of the analog master over hosts idle as `idle` says:
-/// its result, the commands (the control-word writes, here the reset's
-/// pulses) the master saw and the record.
+/// its result, the resets the master saw and the record.
 fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::record::PhyRecord) {
     let mut log = JournalLog::new(PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
@@ -332,7 +331,8 @@ fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::r
     let reset = on(&mut log, |timer, hardware| {
         radio_lifecycle::reset_wake_i2c_master(timer, hardware, &mut record)
     });
-    (reset, log.answers().analog.commands(), record)
+    assert_eq!(log.answers().analog.commands(), 0, "a reset is no command");
+    (reset, log.answers().analog.resets(), record)
 }
 
 /// An idle host is left as it is: no reset pulse.
@@ -982,7 +982,6 @@ mod analog_bus {
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte;
@@ -1064,18 +1063,6 @@ mod analog_bus {
         }
     }
 
-    #[test]
-    fn the_answers_reach_both_paths() {
-        // A read on the bus is answered the analog byte.
-        assert_eq!(
-            on_the_bus(
-                &mut JournalLog::new(answers(HostIdle::AtFirstRead)),
-                Case::ReadByte
-            ),
-            Ok(Some(ANSWERED))
-        );
-    }
-
     use analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold;
     const FIELD: Field<I2cBodThreshold> = analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD;
     const ROUTED_FIELD: ByteField<Request, I2cBodThreshold> = match routed_field(FIELD) {
@@ -1088,85 +1075,44 @@ mod analog_bus {
     };
     const ROUTED_PLACED: FieldValue<Request> = ROUTED_FIELD.place(I2cBodThreshold::Mv2400.code());
 
-    /// A transaction on the bus.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum Case {
-        ReadByte,
-    }
-
-    impl Case {
-        const ALL: [Self; 1] = [Self::ReadByte];
-
-        /// Where the transaction may end over these answers: done, or its
-        /// fault in its first command (the read publishes at once: no end
-        /// before its command). They keep a host
-        /// busy alike after each command, so a field write's read runs out
-        /// first: the write's own fault is the bus's tests' (`PerCommand`).
-        fn ends(self) -> &'static [(bool, End)] {
-            const ONE: [(bool, End); 2] = [(true, idle_end(1)), (false, busy_end(1))];
-            match self {
-                Self::ReadByte => &ONE,
-            }
-        }
-
-        /// The bus's transaction over `master` in `settle`: the byte or field
-        /// read, none for a write.
-        fn on_the_bus<P: oer_portable_machine_mmio::Placement, A: Answers>(
-            self,
-            master: bus::Master<'_, P>,
-            settle: oer_portable_time_contracts_settle::Settle<'_, RunCounter<'_, A>>,
-        ) -> Result<Option<u8>, Fault<Unsettled>> {
-            match self {
-                Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
-            }
-        }
-    }
-
-    /// The bus's transaction of `case` over the PHY's master, in the PHY's
-    /// observation settle.
-    fn on_the_bus<A: Answers>(
-        log: &mut JournalLog<A>,
-        case: Case,
-    ) -> Result<Option<u8>, Fault<Unsettled>> {
+    /// A byte read on the bus over the PHY's master, in the PHY's observation settle.
+    fn read_a_byte<A: Answers>(log: &mut JournalLog<A>) -> Result<u8, Fault<Unsettled>> {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let timer = RunCounter::new(log);
         with_sensed_hardware(log, memories, |hardware| {
-            case.on_the_bus(analog_master(hardware), observation_settle(&timer))
+            read_byte(analog_master(hardware), BYTE, observation_settle(&timer))
         })
         .expect("each memory holds its block's window")
     }
 
+    /// A read publishes its command at once, so it ends behind one: done, or in its fault with the
+    /// host busy.
     #[test]
-    fn each_transaction_ends_done_or_in_its_fault_as_the_host_answers() {
-        for case in Case::ALL {
-            let mut ends = std::collections::BTreeSet::new();
-            for idle in HostIdle::every_for(oer_portable_time_values::Duration::from_micros(
-                u64::from(SETTLE_ATTEMPTS),
-            )) {
-                let mut log = JournalLog::new(answers(idle));
-                let outcome = on_the_bus(&mut log, case);
-                let left = End::of(&log.answers().analog);
-                match outcome {
-                    Ok(read) => assert_eq!(read, Some(ANSWERED), "{case:?} {idle:?}"),
-                    Err(fault) => {
-                        assert_eq!(fault.address, BYTE.address(), "{case:?} {idle:?}");
-                        assert_eq!(fault.exhausted, Unsettled);
-                    }
+    fn a_read_ends_done_or_in_its_fault_as_the_host_answers() {
+        let mut ends = std::collections::BTreeSet::new();
+        for idle in HostIdle::every_for(oer_portable_time_values::Duration::from_micros(u64::from(
+            SETTLE_ATTEMPTS,
+        ))) {
+            let mut log = JournalLog::new(answers(idle));
+            let outcome = read_a_byte(&mut log);
+            let left = End::of(&log.answers().analog);
+            match outcome {
+                Ok(read) => assert_eq!(read, ANSWERED, "{idle:?}"),
+                Err(fault) => {
+                    assert_eq!(fault.address, BYTE.address(), "{idle:?}");
+                    assert_eq!(fault.exhausted, Unsettled);
                 }
-                // A host idle at once ends the read done.
-                if matches!(idle, HostIdle::AtFirstRead) {
-                    assert_eq!((outcome.is_ok(), left), (true, idle_end(1)), "{case:?}");
-                }
-                ends.insert((outcome.is_ok(), left));
             }
-            for place in case.ends() {
-                assert!(
-                    ends.contains(place),
-                    "{case:?}: {place:?} not reached: {ends:?}"
-                );
+            if matches!(idle, HostIdle::AtFirstRead) {
+                assert_eq!((outcome.is_ok(), left), (true, idle_end(1)));
             }
+            ends.insert((outcome.is_ok(), left));
         }
+        assert_eq!(
+            ends.into_iter().collect::<std::vec::Vec<_>>(),
+            [(false, busy_end(1)), (true, idle_end(1))]
+        );
     }
 
     /// The PHY's field write over a host busy for 17 µs after each command

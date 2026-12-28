@@ -204,8 +204,12 @@ fn readiness_reads_the_activity_only_while_not_ready() {
         let script = script(ready, activity);
         same_accesses(
             script,
-            |hardware| assert_eq!(sample_readiness(hardware), expected),
             |hardware| {
+                configure(hardware, 0);
+                assert_eq!(sample_readiness(hardware), expected);
+            },
+            |hardware| {
+                configure(hardware, 0);
                 let estimator = &phy_blocks(hardware).phy_iq_estimator_oracle;
                 let _ready = estimator.read_estimator_ready_status();
                 if expected != EstimatorReadiness::Ready {
@@ -238,8 +242,12 @@ fn the_indications_read_ready_then_the_pair_whichever_ready_reads() {
     ] {
         same_accesses(
             script(ready, activity),
-            |hardware| assert_eq!(sample_indications(hardware), expected),
             |hardware| {
+                configure(hardware, 0);
+                assert_eq!(sample_indications(hardware), expected);
+            },
+            |hardware| {
+                configure(hardware, 0);
                 let estimator = &phy_blocks(hardware).phy_iq_estimator_oracle;
                 let _ready = estimator.read_estimator_ready_status();
                 let _active = estimator.read_word_08d0_opaque();
@@ -365,6 +373,10 @@ fn the_ready_status_follows_its_script_from_each_control_write() {
     assert_eq!(seen, [false; 3]);
     // Each not-ready sample read the activity too.
     assert_eq!(reads, (3, 3));
+    // One whose control was never written is ready at no read.
+    let mut log = JournalLog::new(devices(quiet(Readiness::After(0))));
+    let seen = on_journal(&mut log, |hardware| sample_readiness(hardware));
+    assert_eq!(seen, EstimatorReadiness::Quiet);
 }
 
 #[test]
