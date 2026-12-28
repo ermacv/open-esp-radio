@@ -8,6 +8,7 @@ use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy};
 use oer_protocols_ieee80211_core_controller::station::StationFailure;
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaeFailure;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::StoppedEngine;
 use oer_protocols_ieee80211_testing_radios::curve::Owner;
 use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End};

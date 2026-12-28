@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_core_datapath::plane::{ClientLink, LinkRates};
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_testing_model::engines::software;
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
 use oer_protocols_ieee80211_wire::power::Dbm;
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
@@ -934,15 +934,18 @@ fn a_machine_serves_a_client_over_its_lanes() {
             let bytes = first.frames[0].clone();
             EapolKeyFrame::parse(&bytes[32..]).unwrap().nonce()
         };
-        let ptk = Pmk::from_bytes(PMK).derive_ptk(
-            Akm::Psk,
-            PtkContext {
-                authenticator_address: Eui48::new(OWN),
-                supplicant_address: Eui48::new(CLIENT),
-                authenticator_nonce: anonce,
-                supplicant_nonce: SNONCE,
-            },
-        );
+        let ptk = Pmk::from_bytes(PMK)
+            .derive_ptk(
+                Akm::Psk,
+                PtkContext {
+                    authenticator_address: Eui48::new(OWN),
+                    supplicant_address: Eui48::new(CLIENT),
+                    authenticator_nonce: anonce,
+                    supplicant_nonce: SNONCE,
+                },
+                &mut software(),
+            )
+            .done();
         let elements = OwnedAssociationSecurityIes::<128>::try_copy(&RSN, &[]);
         let second = RsnTxFrame::message2_with_security_ies(
             Akm::Psk,

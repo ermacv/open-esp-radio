@@ -1,6 +1,7 @@
 extern crate std;
 
 use super::*;
+use oer_protocols_ieee80211_testing_model::engines::software;
 
 use core::cell::{Cell, RefCell};
 use core::pin::pin;
@@ -92,7 +93,8 @@ fn a_handshake_goes_before_a_token_and_waits_for_one_operation_at_the_most() {
     let mut engine = &slow;
     let mut owner = pin!(serve(&mut engine, &mut askers));
     let password = SaePassword::new(b"a made-up password").unwrap();
-    let mut token = pin!(derive(token, b"ssid", &password, None));
+    let mut engines = software();
+    let mut token = pin!(derive(token, b"ssid", (&password, None), &mut engines));
     slow.held.set(true);
     assert!(poll(token.as_mut()).is_pending());
     assert!(poll(owner.as_mut()).is_pending());
@@ -168,9 +170,13 @@ fn a_token_without_an_engine_ends() {
     let (asks, ends) = between.split();
     drop(ends);
     let password = SaePassword::new(b"a made-up password").unwrap();
-    let mut token = pin!(derive(asks, b"ssid", &password, None));
+    let mut engines = software();
+    let mut token = pin!(derive(asks, b"ssid", (&password, None), &mut engines));
     let Poll::Ready((token, _asks)) = poll(token.as_mut()) else {
         panic!("nobody waits for ever");
     };
-    assert_eq!(token.unwrap_err(), SaeFailure::EngineStopped);
+    assert_eq!(
+        token.unwrap_err(),
+        SaeFailure::EngineStopped(StoppedEngine::Curve)
+    );
 }

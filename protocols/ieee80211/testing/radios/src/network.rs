@@ -247,7 +247,7 @@ fn message3(said: u8) -> Vec<u8> {
     let mut data = RsnKeyData::new();
     let data = data.plaintext(&plain).unwrap();
     let kek = Aes128Key::copy_from(ptk.kek().as_bytes());
-    let Ok(()) = wrap(&mut software(), &kek, data) else {
+    let Ok(()) = wrap(&mut software().aes, &kek, data) else {
         panic!("the key data is whole blocks");
     };
     let message = RsnTxFrame::<512>::message3(
@@ -303,7 +303,7 @@ pub mod client {
 /// The password's credential for [`SSID`], derived once.
 pub fn credential() -> SaeCredential {
     let password = SaePassword::new(b"a long password").unwrap();
-    let mut derivation = SaeTokenDerivation::new(SSID, &password, None, &mut software());
+    let mut derivation = SaeTokenDerivation::new(SSID, &password, None, &mut software()).unwrap();
     loop {
         let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
