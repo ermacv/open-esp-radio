@@ -910,6 +910,12 @@ impl<
             .select_mut(lane.peer.slot(&mut self.tables.replies))
     }
 
+    /// Whether `peer` is owed a reply ([`Self::replies`]).
+    pub fn owes_reply(&self, peer: Index<PEERS>) -> bool {
+        let replies = peer.entry(&self.tables.replies);
+        replies.iter().any(|owed| matches!(owed, Owed::Yet(_)))
+    }
+
     /// The replies `peer` is owed, by their TIDs, each with its lane, until
     /// [`Self::written`] says that it lies.
     pub fn replies(

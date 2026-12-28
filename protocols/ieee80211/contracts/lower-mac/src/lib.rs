@@ -145,5 +145,6 @@ pub use receive::{
 pub use transmit::{
     ByContender, ChainKey, Delivery, Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs,
     Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, Seal, Sent,
-    SentOf, Settlement, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, UnitOffset, Waiting,
+    SentOf, Settlement, TxContender, TxPort, TxQueue, TxQueuePlace, TxQueueSet, TxTypes,
+    UnitOffset, Waiting,
 };

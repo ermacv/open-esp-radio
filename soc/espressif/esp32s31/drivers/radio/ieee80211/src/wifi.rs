@@ -1082,6 +1082,10 @@ where
         self.transmit(|port| port.settle(ended))
     }
 
+    fn held(&self) -> Q::Set {
+        self.tx.book.held()
+    }
+
     fn queue(&self, queue: Q) -> QueueNow<N> {
         self.tx
             .book

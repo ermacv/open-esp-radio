@@ -649,7 +649,10 @@ impl<X> Linked<X> {
         (place, rule, number): (
             ChainKey,
             RuleIs,
-            impl FnOnce(&DataHeaderTemplate, &EthernetHeader) -> Result<Option<Drawn>, IntakeRefusal>,
+            impl FnOnce(
+                &DataHeaderTemplate<'_>,
+                &EthernetHeader,
+            ) -> Result<Option<Drawn>, IntakeRefusal>,
         ),
     ) -> Result<(), NotLaid<IntakeRefusal>>
     where
@@ -697,12 +700,14 @@ impl<X> Linked<X> {
                 priority: tid,
             };
             let mut front = [0_u8; FRONT];
-            write_front(&mut front, &header, fields, ccmp);
+            // An open link's has no place for it.
+            let ccmp = ccmp.unwrap_or([0; CCMP_HEADER_LEN]);
+            header.write_before(fields, ccmp, &mut front);
             // The front is flush against the end of its array, and ends with the
             // octets it was lent.
-            for (place, octet) in octets.iter_mut().rev().zip(front.into_iter().rev()) {
-                *place = octet;
-            }
+            let lent = front.len().saturating_sub(octets.len());
+            let _count =
+                oer_portable_values_bounded::copy(octets, front.get(lent..).unwrap_or_default());
             let mpdu = octets.len().saturating_add(payload.get());
             let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
             Ok(Laying {
@@ -1540,10 +1545,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// which the request goes to.
     pub fn bar_owed(&self, peer: PeerOf<I, COUNT>) -> Option<(WmmUserPriority, SequenceNumber)> {
         let windows = &self.link_of(peer)?.windows;
-        WmmUserPriority::ALL.into_iter().find_map(|tid| {
-            let window = (*tid.select(windows))?;
-            (window.request == BlockAckReq::Owed).then_some((tid, window.head))
-        })
+        let windows = WmmUserPriority::ALL.into_iter().zip(windows);
+        windows
+            .filter_map(|(tid, window)| Some((tid, window.as_ref()?)))
+            .find(|(_, window)| window.request == BlockAckReq::Owed)
+            .map(|(tid, window)| (tid, window.head))
     }
 
     /// The peer whose link is of the generation `serial`, while it holds.
@@ -1734,7 +1740,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             // The room is the port's again.
             return port.lay::<I, _>(room, |_, _| Err(IntakeRefusal::NoLink));
         };
-        let number = |header: &DataHeaderTemplate, _: &EthernetHeader| match header.protection() {
+        let number = |header: &DataHeaderTemplate<'_>, _: &EthernetHeader| match header.protection()
+        {
             LinkProtection::Open => Ok(None),
             LinkProtection::Ccmp => {
                 let key = keyed().ok_or(IntakeRefusal::NoKey)?;
@@ -2408,24 +2415,6 @@ where
     fn key(&mut self, head: &Frame) -> ChainKey {
         // The record's own: what is installed now was compared with it as it went first.
         head.key
-    }
-}
-
-/// Write the front of the MPDU of `header` flush against the end of
-/// `front`: the MAC header of `fields`, the CCMP header `ccmp` on a protected
-/// link and LLC/SNAP.
-fn write_front(
-    front: &mut [u8; FRONT],
-    header: &DataHeaderTemplate,
-    fields: DataHeaderFields,
-    ccmp: Option<[u8; CCMP_HEADER_LEN]>,
-) {
-    header.write_before(fields, front);
-    if let Some(ccmp) = ccmp {
-        // The CCMP header follows the MAC header, before LLC/SNAP.
-        let [.., c0, c1, c2, c3, c4, c5, c6, c7, _, _, _, _, _, _, _, _] = front;
-        let [p0, p1, p2, p3, p4, p5, p6, p7] = ccmp;
-        (*c0, *c1, *c2, *c3, *c4, *c5, *c6, *c7) = (p0, p1, p2, p3, p4, p5, p6, p7);
     }
 }
 

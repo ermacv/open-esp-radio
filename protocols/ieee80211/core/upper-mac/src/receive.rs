@@ -130,7 +130,7 @@ impl<'a> AdmittedData<'a> {
         RxDropReason,
     > {
         let frames =
-            decapsulate_payload(self.header, self.payload).map_err(|_| RxDropReason::Payload)?;
+            decapsulate_payload(&self.header, self.payload).map_err(|_| RxDropReason::Payload)?;
         Ok(frames.map(|frame| frame.map_err(|_| RxDropReason::Payload)))
     }
 }

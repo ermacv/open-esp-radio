@@ -51,7 +51,25 @@ impl Queue {
     }
 }
 
+/// The queues of a set, by their places.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Held([bool; QUEUES]);
+
+impl TxQueueSet<Queue> for Held {
+    const EMPTY: Self = Self([false; QUEUES]);
+
+    fn insert(&mut self, queue: Queue) {
+        *queue.place().slot(&mut self.0) = true;
+    }
+
+    fn remove(&mut self, queue: Queue) {
+        *queue.place().slot(&mut self.0) = false;
+    }
+}
+
 impl TxQueue for Queue {
+    type Set = Held;
+
     fn contender(self) -> TxContender {
         TxContender::Category(self.category)
     }
@@ -92,7 +110,7 @@ impl<T> ByQueue<T> {
 }
 
 /// `book` with the device's memory: buffers of `B` octets, none of them a frame's.
-fn with_memory<Q, R, const N: usize, const H: usize, const QUEUES: usize, const B: usize>(
+fn with_memory<Q: TxQueue, R, const N: usize, const H: usize, const QUEUES: usize, const B: usize>(
     book: &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>,
 ) -> &mut Book<Q, R, Memory<B>, Stamp, N, H, QUEUES>
 where
@@ -926,7 +944,7 @@ fn walk<const N: usize, const H: usize>(
         .collect()
 }
 
-/// Every buffer in exactly one list; each category's length.
+/// Every buffer in exactly one list, and every queue that holds one of the set; each category's length.
 fn each_in_one_list<const N: usize, const H: usize>(
     book: &Book<Queue, Rec, Memory, Stamp, N, H, QUEUES>,
 ) -> ByQueue<usize> {
@@ -954,6 +972,14 @@ fn each_in_one_list<const N: usize, const H: usize>(
     }
     assert_eq!(seen, [1; N], "every buffer is in exactly one list or lent");
     assert_eq!(book.queues.map(|line| line.lent), out, "each queue's lent");
+    let holds = Queue::all().fold(Held::EMPTY, |mut holds, queue| {
+        let place = queue.place();
+        if place.read(&lengths) != 0 || place.read(&out) != 0 {
+            holds.insert(queue);
+        }
+        holds
+    });
+    assert_eq!(book.held(), holds, "the queues that hold something");
     ByQueue(lengths)
 }
 

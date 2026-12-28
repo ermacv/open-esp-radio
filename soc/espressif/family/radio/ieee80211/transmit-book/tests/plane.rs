@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
     PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxHeld, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, StationModel};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
@@ -433,6 +433,10 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
         self.book.settle(ended)
+    }
+
+    fn held(&self) -> TxHeld<1> {
+        TxPort::<TxList<1>, _, ModelCaps, BYTES, BUFFERS>::held(&self.book)
     }
 
     fn queue(&self, queue: TxList<1>) -> QueueNow<BUFFERS> {

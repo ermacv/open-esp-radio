@@ -2720,7 +2720,7 @@ impl<
 
     /// Whether one of them is owed to `peer`.
     fn owes_reply(&self, peer: PeerOf<I, COUNT>) -> bool {
-        self.agreements.replies(peer.index()).next().is_some()
+        self.agreements.owes_reply(peer.index())
             || matches!(
                 self.query(peer),
                 Query::Waits(Question::Association(_) | Question::Ends(_), _)
@@ -2876,6 +2876,15 @@ impl<
             | Says::Written
             | Says::Ended(_) => {}
         }
+        // Nothing is owed to most peers most of the time: whom, each says by itself.
+        let bar = self.plane.bar_owed(peer);
+        let owed = bar.is_some()
+            || self.agreements.owes_reply(peer.index())
+            || matches!(self.query(peer), Query::Waits(..))
+            || self.poll(peer) == Some(Retrieval::Empty);
+        if !owed {
+            return None;
+        }
         let goes = self.goes(peer);
         let sealed = self.sealed(peer);
         let mut replies = self.agreements.replies(peer.index());
@@ -2912,7 +2921,7 @@ impl<
         if reply.is_some() {
             return reply;
         }
-        let (tid, head) = self.plane.bar_owed(peer)?;
+        let (tid, head) = bar?;
         Some(Owed::Request(tid, head))
     }
 
@@ -3298,9 +3307,7 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        if self.lines().any(|line| line.lies().is_some())
-            || own_now(port, I::ROLE, |now| now.laid.get() != 0)
-        {
+        if self.lines().any(|line| line.lies().is_some()) || !port.held().own(I::ROLE).is_empty() {
             OwnFrames::Lie
         } else {
             OwnFrames::None
@@ -3761,7 +3768,7 @@ where
     now.laid.get() == 0 && now.lent.get() == 0
 }
 
-/// Whether of a list of the own ones of the interface of `role` `is` holds.
+/// Whether of a list of the own ones of the interface of `role` that holds something `is` does.
 fn own_now<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     role: VifRole,
@@ -3770,7 +3777,9 @@ fn own_now<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    TxList::own(role).any(|list| is(port.queue(list)))
+    let held = port.held().own(role);
+    let mut lists = OwnList::every().filter(|list| held.has(*list));
+    lists.any(|list| is(port.queue(TxList::Own(role, list))))
 }
 
 /// What is lent for `peer` is nobody's: each buffer is free as it comes back.
@@ -3817,7 +3826,10 @@ fn quiet<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
+    let held = port.held().data;
     WmmUserPriority::ALL
         .into_iter()
-        .all(|tid| port.queue(QueueId::new(peer, tid).list()).out.get() == 0)
+        .map(|tid| QueueId::new(peer, tid))
+        .filter(|queue| held.has(*queue))
+        .all(|queue| port.queue(queue.list()).out.get() == 0)
 }

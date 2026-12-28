@@ -329,7 +329,7 @@ fn decapsulation_never_panics_full() {
 fn run_amsdu_body(count: usize) {
     let amsdu = amsdu_mpdu();
     crate::fuzz::inputs(&[&amsdu[26..]], count, 128, |body| {
-        if let Ok(subframes) = aggregate_payload(body) {
+        if let Ok(subframes) = amsdu_of_body(body) {
             for subframe in subframes {
                 let _ = subframe.map(|subframe| subframe.payload.len());
             }
