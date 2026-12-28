@@ -600,7 +600,7 @@ fn a_weaker_link_starts_at_a_slower_rate() {
     let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
     let weakest = first(&control(&peer, metric(i8::MIN)));
     let strong = first(&control(&peer, metric(60)));
-    assert!(weakest.nominal_kbps() < strong.nominal_kbps());
+    assert!(weakest.data_rate() < strong.data_rate());
 }
 
 #[test]
@@ -638,7 +638,10 @@ fn every_ht_schedule_rate_takes_the_short_guard_interval_exactly_where_the_peer_
 fn an_association_at_the_long_guard_mcs7_record_sends_with_the_short_guard_interval() {
     let decode = control(&ht_peer_at_40_mhz(HtGuardInterval::Short), metric(60)).decode;
     let schedule = crate::rate_schedule::record(RateScheduleKind::Dot11N, 1);
-    assert_eq!(decode.rate(schedule, Width::Mhz40).nominal_kbps(), 150_000);
+    assert_eq!(
+        decode.rate(schedule, Width::Mhz40).data_rate().kbps(),
+        150_000
+    );
 }
 
 #[test]
@@ -652,24 +655,24 @@ fn an_ht_association_at_40_mhz_reaches_mcs7_at_40_mhz_with_the_short_guard_inter
                 _ => None,
             })
             .inspect(|rate| assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz40))
-            .max_by_key(|rate| PhyRate::Ht(*rate).nominal_kbps())
+            .max_by_key(|rate| PhyRate::Ht(*rate).data_rate())
             .expect("an HT schedule rate")
     };
     let short = fastest(&ht_peer_at_40_mhz(HtGuardInterval::Short));
     assert_eq!(short.mcs(), HtMcs::SINGLE_STREAM_MAX);
     assert!(short.short_gi());
-    assert_eq!(PhyRate::Ht(short).nominal_kbps(), 150_000);
+    assert_eq!(PhyRate::Ht(short).data_rate().kbps(), 150_000);
     // A peer without the 40 MHz short guard interval gets the long one.
     let long = fastest(&ht_peer_at_40_mhz(HtGuardInterval::Normal));
     assert_eq!(long.mcs(), HtMcs::SINGLE_STREAM_MAX);
     assert!(!long.short_gi());
-    assert_eq!(PhyRate::Ht(long).nominal_kbps(), 135_000);
+    assert_eq!(PhyRate::Ht(long).data_rate().kbps(), 135_000);
 }
 
 #[test]
 fn retry_pressure_lowers_the_rate() {
     let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
-    let before = first(&control).nominal_kbps();
+    let before = first(&control).data_rate();
     // Exchanges of ten attempts each add two to the retry pressure; past
     // six the controller moves to the next, slower schedule.
     for _ in 0..4 {
@@ -680,7 +683,7 @@ fn retry_pressure_lowers_the_rate() {
             None,
         );
     }
-    assert!(first(&control).nominal_kbps() < before);
+    assert!(first(&control).data_rate() < before);
 }
 
 #[test]

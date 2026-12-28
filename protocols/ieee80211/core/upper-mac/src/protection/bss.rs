@@ -53,6 +53,11 @@ impl BasicRates {
         Self(of_rate_elements(supported, extended, RateSelection::Basic))
     }
 
+    /// The rates of `basic`.
+    pub const fn of_set(basic: Set<SupportedRate>) -> Self {
+        Self(basic)
+    }
+
     /// Whether no requirement or rate is present.
     pub const fn is_empty(self) -> bool {
         self.0.is_empty()

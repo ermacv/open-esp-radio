@@ -97,10 +97,7 @@ fn link<'r, 'e, 'p, 'id>(
 
 /// What the network advertises. Nobody joins by it: the host tells each board its peers.
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
-    LegacyRates::new(
-        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
-        [0x6c, 0x12, 0x24, 0x48],
-    ),
+    LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 0x03, 0xff, 0x01),
     match WmmParameters::new(
         4,

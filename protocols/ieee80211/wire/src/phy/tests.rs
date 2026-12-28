@@ -33,7 +33,7 @@ fn a_rate_s_minimum_subframe_is_what_it_sends_in_the_spacing_rounded_up() {
         let (bits, over, symbol) = match rate {
             PhyRate::Legacy(_) => continue,
             PhyRate::Ht(rate) => (
-                u64::from(rate.parameters().2),
+                u64::from(rate.parameters().bits_per_symbol),
                 1,
                 if rate.short_gi() { 3_600 } else { 4_000 },
             ),
@@ -108,7 +108,10 @@ fn he_dcm_is_limited_to_its_standard_mcs_and_streams() {
 fn legacy_rates_report_their_modulation_and_rate() {
     assert!(!LegacyRate::Cck11M(DsssPreamble::Short).is_ofdm());
     assert!(LegacyRate::Ofdm6M.is_ofdm());
-    assert_eq!(LegacyRate::Cck5M5(DsssPreamble::Long).kbps(), 5_500);
+    assert_eq!(
+        LegacyRate::Cck5M5(DsssPreamble::Long).data_rate().kbps(),
+        5_500
+    );
     assert_eq!(
         PhyRate::Legacy(LegacyRate::Ofdm54M).bandwidth(),
         PpduBandwidth::Mhz20
@@ -121,19 +124,27 @@ fn nominal_rates_follow_the_standard_tables() {
         PhyRate::Ht(HtRate::new(HtMcs::new(mcs).unwrap(), bandwidth, guard_interval).unwrap())
     };
     assert_eq!(
-        ht(0, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Normal).nominal_kbps(),
+        ht(0, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Normal)
+            .data_rate()
+            .kbps(),
         6_500
     );
     assert_eq!(
-        ht(7, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Short).nominal_kbps(),
+        ht(7, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Short)
+            .data_rate()
+            .kbps(),
         72_200
     );
     assert_eq!(
-        ht(7, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Normal).nominal_kbps(),
+        ht(7, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Normal)
+            .data_rate()
+            .kbps(),
         135_000
     );
     assert_eq!(
-        ht(15, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Short).nominal_kbps(),
+        ht(15, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Short)
+            .data_rate()
+            .kbps(),
         300_000
     );
 
@@ -152,23 +163,33 @@ fn nominal_rates_follow_the_standard_tables() {
     };
     // 117 bits per 13.6 µs symbol.
     assert_eq!(
-        he(0, HeGiLtf::Ltf2xGi800Ns, crate::phy::Dcm::NotUsed).nominal_kbps(),
+        he(0, HeGiLtf::Ltf2xGi800Ns, crate::phy::Dcm::NotUsed)
+            .data_rate()
+            .kbps(),
         8_602
     );
     assert_eq!(
-        he(9, HeGiLtf::Ltf2xGi800Ns, crate::phy::Dcm::NotUsed).nominal_kbps(),
+        he(9, HeGiLtf::Ltf2xGi800Ns, crate::phy::Dcm::NotUsed)
+            .data_rate()
+            .kbps(),
         114_705
     );
     assert_eq!(
-        he(11, HeGiLtf::Ltf4xGi3200Ns, crate::phy::Dcm::NotUsed).nominal_kbps(),
+        he(11, HeGiLtf::Ltf4xGi3200Ns, crate::phy::Dcm::NotUsed)
+            .data_rate()
+            .kbps(),
         121_875
     );
     assert_eq!(
-        he(1, HeGiLtf::Ltf2xGi1600Ns, crate::phy::Dcm::Used).nominal_kbps(),
+        he(1, HeGiLtf::Ltf2xGi1600Ns, crate::phy::Dcm::Used)
+            .data_rate()
+            .kbps(),
         8_125
     );
     assert_eq!(
-        PhyRate::Legacy(LegacyRate::Cck5M5(DsssPreamble::Short)).nominal_kbps(),
+        PhyRate::Legacy(LegacyRate::Cck5M5(DsssPreamble::Short))
+            .data_rate()
+            .kbps(),
         5_500
     );
 }
@@ -335,9 +356,12 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
                 .unwrap();
                 let streams = u32::from(index / 8 + 1);
                 let row = if short_gi { short } else { long };
-                assert_eq!(rate.nominal_kbps(), row[usize::from(index % 8)] * streams);
                 assert_eq!(
-                    rate.parameters().2,
+                    rate.data_rate().kbps(),
+                    row[usize::from(index % 8)] * streams
+                );
+                assert_eq!(
+                    rate.parameters().bits_per_symbol,
                     long[usize::from(index % 8)] * streams * 4 / 1_000
                 );
             }
@@ -399,7 +423,7 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
                             let denominator = coding_denominator * if dcm { 2 } else { 1 };
                             assert_eq!(rate.data_bits_wide(), (numerator, denominator));
                             assert_eq!(
-                                u64::from(rate.nominal_kbps()),
+                                u64::from(rate.data_rate().kbps()),
                                 numerator * 1_000_000
                                     / (denominator * (12_800 + gi.guard_interval().get()))
                             );
@@ -598,7 +622,7 @@ fn every_he_rate_keeps_its_nominal_rate_and_its_data_bits_per_symbol() {
                                 continue;
                             };
                             rates += 1;
-                            assert_eq!(rate.nominal_kbps(), reference_kbps(rate), "{rate:?}");
+                            assert_eq!(rate.data_rate().kbps(), reference_kbps(rate), "{rate:?}");
                             assert_eq!(rate.data_bits_wide(), reference_fraction(rate), "{rate:?}");
                         }
                     }

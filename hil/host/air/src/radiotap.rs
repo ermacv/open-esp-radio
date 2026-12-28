@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use oer_portable_values_wire::Reader;
 use oer_protocols_ieee80211_wire::phy::{
-    Dcm, DsssPreamble, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate,
-    LegacyRate, PhyRate, PpduBandwidth, SpatialStreams,
+    Dcm, DsssPreamble, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, PhyRate,
+    PpduBandwidth, SpatialStreams,
 };
+use oer_protocols_ieee80211_wire::rates::SupportedRate;
 
 oer_portable_values_wire::bitfield! {
     /// SOURCE: radiotap.org, "Flags".
@@ -156,8 +157,8 @@ pub fn read(octets: &[u8]) -> Option<Received<'_>> {
             DsssPreamble::Long
         };
         legacy
-            .and_then(|units| LegacyRate::of_500_kbps(units, preamble))
-            .map(PhyRate::Legacy)
+            .and_then(SupportedRate::of_units)
+            .map(|rate| PhyRate::Legacy(rate.with_preamble(preamble)))
     };
     Some(Received {
         rate,

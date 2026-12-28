@@ -233,20 +233,20 @@ fn every_basic_set_selects_the_required_control_rate() {
                 let expected = candidates
                     .rates()
                     .filter(eligible)
-                    .map(LegacyRate::kbps)
-                    .filter(|kbps| *kbps <= data.kbps())
+                    .map(LegacyRate::data_rate)
+                    .filter(|kbps| *kbps <= data.data_rate())
                     .max()
                     .unwrap_or_else(|| {
                         candidates
                             .rates()
                             .filter(eligible)
-                            .map(LegacyRate::kbps)
+                            .map(LegacyRate::data_rate)
                             .min()
                             .unwrap()
                     });
                 let actual = policy.control_rate(PhyRate::Legacy(data));
                 assert_eq!(
-                    actual.kbps(),
+                    actual.data_rate(),
                     expected,
                     "set {mask:#x}, ERP {dsss_only}, data {data:?}"
                 );
@@ -439,7 +439,7 @@ fn the_erp_mandatory_rates_are_the_seven_every_erp_station_supports() {
     // SOURCE: IEEE Std 802.11-2024, 18.1.2 (Introduction): what an ERP station must send and receive.
     let kbps: std::vec::Vec<u32> = BasicRates::ERP_MANDATORY
         .rates()
-        .map(LegacyRate::kbps)
+        .map(|rate| rate.data_rate().kbps())
         .collect();
     assert_eq!(kbps, [1000, 2000, 5500, 11_000, 6000, 12_000, 24_000]);
 }

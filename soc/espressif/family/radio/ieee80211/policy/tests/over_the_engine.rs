@@ -42,6 +42,7 @@ use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::ht_peer_capabilities;
+use oer_protocols_ieee80211_wire::phy::DataRate;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -189,7 +190,7 @@ macro_rules! turn {
 impl World<'_, '_> {
     /// `chains` chains end by `air`, one a millisecond, and the next goes behind each. The rate of
     /// the last.
-    fn ends(&mut self, air: Air, chains: usize) -> u32 {
+    fn ends(&mut self, air: Air, chains: usize) -> DataRate {
         for _ in 0..chains {
             self.micros += 1_000;
             self.net.raised = true;
@@ -203,9 +204,9 @@ impl World<'_, '_> {
 
     /// The fastest rate of the last chains: behind a loss a frame goes slower than the rate that
     /// the controller holds.
-    fn went_at(&self) -> u32 {
+    fn went_at(&self) -> DataRate {
         let last = self.port.published().iter().rev().take(16);
-        last.map(|went| went.rate.nominal_kbps()).max().unwrap()
+        last.map(|went| went.rate.data_rate()).max().unwrap()
     }
 }
 
@@ -339,9 +340,17 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
 fn losses_of_frames_alone_lower_the_rate_and_answers_raise_it() {
     linked(|mut world| {
         let best = world.ends(Air::Ack, 32);
-        assert_eq!(best, 72_200, "MCS 7 with the short guard interval");
+        assert_eq!(
+            best,
+            DataRate::from_kbps(72_200),
+            "MCS 7 with the short guard interval"
+        );
         let lowest = world.ends(Air::NoAck, 4_000);
-        assert_eq!(lowest, 1_000, "the slowest that both sides have");
+        assert_eq!(
+            lowest,
+            DataRate::from_kbps(1_000),
+            "the slowest that both sides have"
+        );
         assert_eq!(world.ends(Air::NoAck, 4_000), lowest, "it falls no more");
         assert_eq!(world.ends(Air::Ack, 40_000), best, "it rose");
     });

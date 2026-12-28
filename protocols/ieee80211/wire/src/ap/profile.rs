@@ -5,6 +5,8 @@
 //! WMM advertisements use the extension's wire codec and the same typed
 //! category selector as received parameter sets.
 
+use oer_portable_values_bounded::Set;
+
 use crate::{
     channel::{Band, Channel},
     extensions::wmm::{
@@ -13,15 +15,15 @@ use crate::{
     ht::HtLocalCapabilities,
     phy::LegacyRate,
     qos::WmmAccessCategory,
-    rates::{RateField, SupportedRate},
+    rates::{AdvertisedRate, SupportedRate},
     security::LinkProtection,
 };
 
 /// The Supported Rates and Extended Supported Rates records of this AP.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LegacyRates {
-    supported: [u8; Self::SUPPORTED],
-    extended: [u8; Self::EXTENDED],
+    supported: [AdvertisedRate; Self::SUPPORTED],
+    extended: [AdvertisedRate; Self::EXTENDED],
 }
 
 impl LegacyRates {
@@ -31,20 +33,69 @@ impl LegacyRates {
     pub(crate) const SUPPORTED_LEN: u8 = crate::encoding::octet::<{ Self::SUPPORTED }>();
     pub(crate) const EXTENDED_LEN: u8 = crate::encoding::octet::<{ Self::EXTENDED }>();
 
-    /// Rates use 500-kbit/s units, with bit seven marking a basic rate.
-    pub const fn new(supported: [u8; 8], extended: [u8; 4]) -> Self {
+    /// The twelve non-HT rates of 2.4 GHz, those of DSSS and HR/DSSS basic.
+    pub const DSSS_BASIC: Self = {
+        use AdvertisedRate::{Basic, Other};
+        use SupportedRate::{
+            Cck5M5, Cck11M, Dsss1M, Dsss2M, Ofdm6M, Ofdm9M, Ofdm12M, Ofdm18M, Ofdm24M, Ofdm36M,
+            Ofdm48M, Ofdm54M,
+        };
+        Self::new(
+            [
+                Basic(Cck5M5),
+                Basic(Cck11M),
+                Basic(Dsss1M),
+                Basic(Dsss2M),
+                Other(Ofdm6M),
+                Other(Ofdm12M),
+                Other(Ofdm24M),
+                Other(Ofdm48M),
+            ],
+            [
+                Other(Ofdm54M),
+                Other(Ofdm9M),
+                Other(Ofdm18M),
+                Other(Ofdm36M),
+            ],
+        )
+    };
+
+    /// The rates of the two elements, in the order in which they go.
+    pub const fn new(
+        supported: [AdvertisedRate; Self::SUPPORTED],
+        extended: [AdvertisedRate; Self::EXTENDED],
+    ) -> Self {
         Self {
             supported,
             extended,
         }
     }
 
-    pub const fn supported(&self) -> &[u8; 8] {
-        &self.supported
+    /// The Supported Rates element's value.
+    pub(crate) fn supported(&self) -> [u8; Self::SUPPORTED] {
+        self.supported.map(AdvertisedRate::octet)
     }
 
-    pub const fn extended(&self) -> &[u8; 4] {
-        &self.extended
+    /// The Extended Supported Rates element's value.
+    pub(crate) fn extended(&self) -> [u8; Self::EXTENDED] {
+        self.extended.map(AdvertisedRate::octet)
+    }
+
+    /// The rates that it names.
+    pub fn all(&self) -> Set<SupportedRate> {
+        Set::of_each(self.advertised().map(AdvertisedRate::rate))
+    }
+
+    /// Those of them that every station of the BSS has.
+    pub fn basic(&self) -> Set<SupportedRate> {
+        Set::of_each(self.advertised().filter_map(|advertised| match advertised {
+            AdvertisedRate::Basic(rate) => Some(rate),
+            AdvertisedRate::Other(_) => None,
+        }))
+    }
+
+    fn advertised(&self) -> impl Iterator<Item = AdvertisedRate> {
+        self.supported.into_iter().chain(self.extended)
     }
 }
 
@@ -62,7 +113,7 @@ impl ApChannel {
     /// or 11 Mbit/s) that the advertisement names.
     pub const fn new(channel: Channel, advertisement: &Advertisement) -> Option<Self> {
         let rates = &advertisement.legacy_rates;
-        let (supported, extended) = (rates.supported(), rates.extended());
+        let (supported, extended) = (&rates.supported, &rates.extended);
         match channel.band() {
             Band::Ghz2_4 => {}
             Band::Ghz5 if names_dsss(supported) || names_dsss(extended) => return None,
@@ -86,30 +137,27 @@ impl ApChannel {
 }
 
 /// Whether an element's rates name a DSSS or HR/DSSS one.
-const fn names_dsss(mut octets: &[u8]) -> bool {
-    while let [octet, rest @ ..] = octets {
-        if let Some(rate) = SupportedRate::of_units(RateField::from_bytes([*octet]).rate())
-            && !rate.rate().is_ofdm()
-        {
+const fn names_dsss(mut rates: &[AdvertisedRate]) -> bool {
+    while let [advertised, rest @ ..] = rates {
+        if !advertised.rate().rate().is_ofdm() {
             return true;
         }
-        octets = rest;
+        rates = rest;
     }
     false
 }
 
 /// The lowest of `lowest` and an element's basic rates.
-const fn lowest_basic(mut octets: &[u8], mut lowest: Option<LegacyRate>) -> Option<LegacyRate> {
-    while let [octet, rest @ ..] = octets {
-        octets = rest;
-        let field = RateField::from_bytes([*octet]);
-        if !field.basic() {
-            continue;
-        }
-        if let Some(rate) = SupportedRate::of_units(field.rate()) {
+const fn lowest_basic(
+    mut rates: &[AdvertisedRate],
+    mut lowest: Option<LegacyRate>,
+) -> Option<LegacyRate> {
+    while let [advertised, rest @ ..] = rates {
+        rates = rest;
+        if let AdvertisedRate::Basic(rate) = advertised {
             let rate = rate.rate();
             lowest = match lowest {
-                Some(other) if other.kbps() <= rate.kbps() => Some(other),
+                Some(other) if other.data_rate().kbps() <= rate.data_rate().kbps() => Some(other),
                 Some(_) | None => Some(rate),
             };
         }

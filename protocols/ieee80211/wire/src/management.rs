@@ -3,6 +3,7 @@
 use crate::channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses};
 use crate::element::ElementId;
 use crate::ht::HT_CAPABILITY_IE_LEN;
+use crate::rates::AdvertisedRate;
 use crate::status::{ReasonCode, StatusCode};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
@@ -37,7 +38,8 @@ pub struct ProbeRequest<'a> {
     pub bssid: Eui48,
     pub sequence_number: SequenceNumber,
     pub ssid: &'a [u8],
-    pub supported_rates: &'a [u8],
+    /// The first eight in Supported Rates, the rest in Extended Supported Rates.
+    pub supported_rates: &'a [AdvertisedRate],
     /// The operating classes of the station, which follows an extended channel switch and says so.
     pub operates: SupportedOperatingClasses,
     /// The HT Capabilities element of an HT station.
@@ -48,23 +50,26 @@ impl ProbeRequest<'_> {
     /// Encode a wildcard or directed Probe Request into `output`.
     ///
     /// `sequence_number` is the 12-bit 802.11 sequence number; the fragment
-    /// number is emitted as zero. Rate bytes use the standard 500 kbit/s
-    /// representation, including any basic-rate bit supplied by the caller.
+    /// number is emitted as zero.
     pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], ProbeRequestError> {
         let ssid_len = Length::<MAX_SSID_LEN>::new(self.ssid.len())
             .map_err(|_| ProbeRequestError::SsidTooLong)?;
         if self.supported_rates.is_empty() {
             return Err(ProbeRequestError::NoSupportedRates);
         }
-        if self.supported_rates.len() > MAX_SUPPORTED_RATES_LEN {
-            return Err(ProbeRequestError::TooManySupportedRates);
+        let mut octets = [0; MAX_SUPPORTED_RATES_LEN];
+        let rates = octets
+            .get_mut(..self.supported_rates.len())
+            .ok_or(ProbeRequestError::TooManySupportedRates)?;
+        for (octet, rate) in rates.iter_mut().zip(self.supported_rates) {
+            *octet = rate.octet();
         }
 
         let first_rates_len = self
             .supported_rates
             .len()
             .min(SUPPORTED_RATES_ELEMENT_CAPACITY);
-        let mut reader = oer_portable_values_wire::Reader::new(self.supported_rates);
+        let mut reader = oer_portable_values_wire::Reader::new(rates);
         let first_rates = reader
             .take(first_rates_len)
             .map_err(|_| ProbeRequestError::TooManySupportedRates)?;

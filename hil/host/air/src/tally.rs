@@ -77,7 +77,7 @@ impl std::fmt::Display for Rate {
         match self.0 {
             None => write!(formatter, "an unknown rate"),
             Some(PhyRate::Legacy(rate)) => {
-                let kbps = rate.kbps();
+                let kbps = rate.data_rate().kbps();
                 write!(formatter, "{}.{} Mb/s", kbps / 1_000, kbps % 1_000 / 100)
             }
             Some(PhyRate::Ht(rate)) => write!(
@@ -244,7 +244,7 @@ impl Aggregate {
         let own = rate
             .and_then(|rate| {
                 bits.saturating_mul(1_000_000)
-                    .checked_div(rate.nominal_kbps().into())
+                    .checked_div(rate.data_rate().kbps().into())
             })
             .map_or(Duration::ZERO, Duration::from_nanos);
         at.checked_sub(last)
@@ -471,7 +471,7 @@ impl Counting {
             Frame::Again => more(&mut self.row.retries),
         }
         let rate = Rate(received.rate);
-        let speed = received.rate.map_or(0, PhyRate::nominal_kbps);
+        let speed = received.rate.map_or(0, |rate| rate.data_rate().kbps());
         let at_rate = self
             .rates
             .entry((speed, rate.to_string()))

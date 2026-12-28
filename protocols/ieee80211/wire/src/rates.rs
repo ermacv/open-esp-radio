@@ -89,11 +89,16 @@ impl SupportedRate {
 
     /// The rate, DSSS and CCK with their long preamble.
     pub const fn rate(self) -> LegacyRate {
+        self.with_preamble(DsssPreamble::Long)
+    }
+
+    /// The rate, with `preamble` where it has a choice.
+    pub const fn with_preamble(self, preamble: DsssPreamble) -> LegacyRate {
         match self {
             Self::Dsss1M => LegacyRate::Dsss1M,
-            Self::Dsss2M => LegacyRate::Dsss2M(DsssPreamble::Long),
-            Self::Cck5M5 => LegacyRate::Cck5M5(DsssPreamble::Long),
-            Self::Cck11M => LegacyRate::Cck11M(DsssPreamble::Long),
+            Self::Dsss2M => LegacyRate::Dsss2M(preamble),
+            Self::Cck5M5 => LegacyRate::Cck5M5(preamble),
+            Self::Cck11M => LegacyRate::Cck11M(preamble),
             Self::Ofdm6M => LegacyRate::Ofdm6M,
             Self::Ofdm9M => LegacyRate::Ofdm9M,
             Self::Ofdm12M => LegacyRate::Ofdm12M,
@@ -103,6 +108,34 @@ impl SupportedRate {
             Self::Ofdm48M => LegacyRate::Ofdm48M,
             Self::Ofdm54M => LegacyRate::Ofdm54M,
         }
+    }
+}
+
+/// A rate that a device of ours names in its elements, with its mark.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdvertisedRate {
+    /// Every station of the BSS has it: a member of the BSSBasicRateSet.
+    Basic(SupportedRate),
+    /// The device has it, and nobody else must.
+    Other(SupportedRate),
+}
+
+impl AdvertisedRate {
+    /// The rate, whatever its mark.
+    pub const fn rate(self) -> SupportedRate {
+        match self {
+            Self::Basic(rate) | Self::Other(rate) => rate,
+        }
+    }
+
+    /// Its octet in either element.
+    pub const fn octet(self) -> u8 {
+        let field = match self {
+            Self::Basic(rate) => rate.field().with_basic(true),
+            Self::Other(rate) => rate.field(),
+        };
+        let [octet] = field.to_bytes();
+        octet
     }
 }
 

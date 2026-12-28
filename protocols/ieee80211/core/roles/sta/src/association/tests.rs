@@ -370,7 +370,7 @@ mod associated_peer {
                 (ANY, NegotiatedPhy::Ht { width, peer }),
                 on(Channel::ghz2_4(6, on_air).unwrap()),
             );
-            link.unwrap().legacy_rates.slowest().kbps()
+            link.unwrap().legacy_rates.slowest().data_rate().kbps()
         };
         assert_eq!(slowest(false, Width::Mhz40), 12_000);
         assert_eq!(slowest(true, Width::Mhz40), 1_000);
@@ -403,7 +403,7 @@ mod associated_peer {
             .unwrap();
         let floor = |channel| {
             let peer = derive(&access_point, channel).unwrap();
-            peer.legacy_rates.slowest().kbps()
+            peer.legacy_rates.slowest().data_rate().kbps()
         };
         assert_eq!(floor(in_5ghz), 12_000);
         assert_eq!(floor(channel_6()), 1_000);

@@ -1,4 +1,5 @@
 use super::*;
+use oer_protocols_ieee80211_wire::phy::DataRate;
 
 fn tally(attempted: u16, acknowledged: u16) -> BlockAckTally {
     BlockAckTally::new(NonZeroU16::new(attempted).unwrap(), acknowledged).unwrap()
@@ -660,11 +661,11 @@ fn the_last_record_of_every_table_is_the_slowest() {
         RateScheduleKind::P2pDot11G,
         RateScheduleKind::P2pDot11N,
     ];
-    let kbps = |kind, index| {
+    let speed = |kind, index| {
         let code = schedule_state(crate::rate_schedule::record(kind, index)).rate;
         match code.get() {
-            0x29 => return 250,
-            0x2a => return 500,
+            0x29 => return DataRate::from_kbps(250),
+            0x2a => return DataRate::from_kbps(500),
             _ => {}
         }
         crate::rate_code::phy_rate(
@@ -673,14 +674,14 @@ fn the_last_record_of_every_table_is_the_slowest() {
             PpduBandwidth::Mhz20,
             oer_protocols_ieee80211_wire::phy::HeGiLtf::Ltf2xGi800Ns,
         )
-        .map(|rate| rate.nominal_kbps())
+        .map(|rate| rate.data_rate())
         .unwrap_or_else(|| panic!("{kind:?} record {index} code {code:?} has no rate"))
     };
     for kind in KINDS {
         let last = (crate::rate_schedule::record_count(kind) - 1) as u8;
         for index in 0..last {
             assert!(
-                kbps(kind, last) <= kbps(kind, index),
+                speed(kind, last) <= speed(kind, index),
                 "{kind:?}: record {index} is slower than the last"
             );
         }

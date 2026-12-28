@@ -22,7 +22,7 @@ pub fn management_rate(band: Band, basic_rates: Option<&BasicRates>) -> Option<L
         Some(rates) => rates
             .rates()
             .filter(|rate| band == Band::Ghz2_4 || rate.is_ofdm())
-            .min_by_key(|rate| rate.kbps()),
+            .min_by_key(|rate| rate.data_rate()),
     }
 }
 

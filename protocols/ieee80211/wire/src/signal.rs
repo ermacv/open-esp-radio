@@ -14,6 +14,8 @@ oer_portable_values_wire::bitfield! {
         pub mcs, with_mcs: u8 = 3..7;
         pub dcm, with_dcm: bool = 7..8;
         pub bss_color, with_bss_color: u8 = 8..14;
+        /// Sent as one.
+        pub reserved, with_reserved: bool = 14..15;
         pub spatial_reuse, with_spatial_reuse: u8 = 15..19;
         pub bandwidth, with_bandwidth: u8 = 19..21;
         pub guard_interval_and_ltf, with_guard_interval_and_ltf: u8 = 21..23;
