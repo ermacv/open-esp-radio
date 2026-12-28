@@ -2,12 +2,13 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::Key;
+use oer_hil_services_wifi_port::{Hears, Key};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ManagementTxPlan, Station, StationReceive, SupportedFilter, TxPort as _,
+    ManagementTxPlan, ReceiveRule as AdmissionRule, Station, StationReceive, SupportedFilter,
+    TxPort as _,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
@@ -65,12 +66,10 @@ fn peer<'a, 'r, 'e, 'p, 'id>(
 
 /// What is received: the BSS of `peer`.
 fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
-    SupportedFilter::new(oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER).map(
-        |filter| StationReceive::Bss {
-            bssid: peer,
-            filter,
-        },
-    )
+    SupportedFilter::new(AdmissionRule::BSS_MEMBER).map(|filter| StationReceive::Bss {
+        bssid: peer,
+        filter,
+    })
 }
 
 /// Link the peer.
@@ -90,6 +89,32 @@ fn link<'r, 'e, 'p, 'id>(
         rates: link_rates()?,
     };
     Some(free.link(link, Carrying::Carrying, turn))
+}
+
+/// The station receives by the rule `to` from now on, its data open.
+pub(crate) fn listens(on: On<'_, '_, '_, '_, '_>, to: Hears) -> Result<(), Refusal> {
+    let network = || {
+        let peer = super::numbered(0)?;
+        let address = on.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
+        super::individual(address).ok_or(Refusal::Address)
+    };
+    let rule = match to {
+        Hears::Others => StationReceive::OtherBssManagement,
+        Hears::Network => rule(network()?).ok_or(Refusal::StepFailed)?,
+        Hears::Both => StationReceive::Bss {
+            bssid: network()?,
+            filter: SupportedFilter::new(
+                AdmissionRule::BSS_MEMBER.union(AdmissionRule::OtherBssManagement.set()),
+            )
+            .ok_or(Refusal::StepFailed)?,
+        },
+    };
+    let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+    match data.rule() {
+        ReceiveRule::Off(off) => off.set(&rule, InterfaceProtection::Open, on.port),
+        ReceiveRule::Set(mut set) => set.change(&rule, InterfaceProtection::Open, on.port),
+    }
+    Ok(())
 }
 
 /// The rates that a Probe Request names, in units of 500 kb/s: the basic ones of 802.11g.

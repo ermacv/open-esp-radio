@@ -80,6 +80,14 @@ pub(crate) const fn probe(
     Err(Refusal::Role)
 }
 
+/// An access point has no station's rule.
+pub(crate) const fn listens(
+    _on: On<'_, '_, '_, '_, '_>,
+    _to: oer_hil_services_wifi_port::Hears,
+) -> Result<(), Refusal> {
+    Err(Refusal::Role)
+}
+
 /// None is under way.
 pub(crate) const fn probed(_on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     (Rest::Event, None)
