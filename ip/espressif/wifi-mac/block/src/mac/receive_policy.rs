@@ -173,18 +173,30 @@ impl<P: Placement> Mac<P> {
         self.check_station_unicast_bssid(UnicastBssidCheck::On);
     }
 
-    /// The station's policy of a scan: the second mode, and a unicast frame's BSSID
-    /// not checked, so that a Probe Response to the station reaches memory though
-    /// its BSSID is none the station holds. It covers a background scan away from
-    /// its home channel too; the visit home keeps the check.
+    /// The policy of a scan of a station without a network: the second mode, and a unicast
+    /// frame's BSSID not checked, so that a Probe Response to the station reaches memory though
+    /// its BSSID is none the station holds. The BSSID's words keep what they hold.
     ///
     /// SOURCE(esp32s31): `libnet80211.a[ieee80211_scan.o]::scan_start_handler` calls
     /// `wifi_set_rx_policy(3)`, whose case runs `ic_set_rx_policy(0, 2, 1, 1)` and
     /// `ic_set_rx_policy_ubssid_check(0, false)`. A stand run confirmed that the
     /// Probe Response reaches memory only with the dump check clear.
-    pub fn receive_as_scanning_station(&mut self, bssid: MacBssid) {
-        self.set_station_policy(bssid, StationPolicyMode::Mode2);
+    pub fn receive_as_scanning_station(&mut self) {
+        self.set_receive_context(
+            Interface::Station,
+            StationPolicyMode::Mode2,
+            Admission::Admitted,
+        );
         self.check_station_unicast_bssid(UnicastBssidCheck::Off);
+    }
+
+    /// The same of a station of `bssid`, which it publishes first: a background scan away from
+    /// its home channel; the visit home keeps the check. The vendor's scan leaves the BSSID to the
+    /// rule before it; a rule of ours says all that it needs, since the one before it may be none.
+    /// The pair is `scan-rule`.
+    pub fn receive_as_scanning_station_of(&mut self, bssid: MacBssid) {
+        self.publish_bssid(Interface::Station, bssid);
+        self.receive_as_scanning_station();
     }
 
     /// The access point's address and BSSID, then its context admitted. Unlike the

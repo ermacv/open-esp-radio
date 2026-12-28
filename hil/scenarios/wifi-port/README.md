@@ -26,6 +26,7 @@ frames: the host names the boards to each other. Every case boots all three afre
 | `second-installation` | a sealed run; then three times the stop of all three, the release of each board's installation, the next one over the same memory, and the same frames, sealed and open in turn | a running radio's installation is not released; each stop as above; the board counts its releases in one boot; every run as below |
 | `both-roles` | `b` built `both`: a station of `ap`'s network and the access point of `c`'s; 200 frames each way of each link, then `ap` and `c` sending to it at once; open, then under two different keys | each way as below; at once, the frames of each sender whole under its own peer |
 | `probe-requests` | 50 Probe Requests of `c` to everybody for the network of `ap`, then for that of `b`, each an access point that does not know it | `c` gets 45 Probe Responses of each at the least, and no more than it asked |
+| `scans` | `c` asks 50 times for a network while `b`'s own BSS answers: without a network; linked to `ap`, by the rule of a scan away from it; linked, by its network's rule and a scan's together, `ap` sending it 200 frames meanwhile. Behind the last two its network's rule again and the frames of `each-way` with `ap` | 45 Probe Responses each time at the least; of `ap`'s frames each acknowledged one whole; each way as below |
 | `one-key-id` | `b` holds two group keys of one Key ID, `ap`'s and its own: 50 frames of `ap`'s group, with the first key alone, written first and written second; then 50 of `b`'s own group to `c`, and 200 each way between the two | 45 of each group's frames come whole at the least, none mismatched; each way as below |
 | `one-interface-ends` | `b` as in `both-roles`, sealed, its own BSS running; each interface in its turn ends whole five times and begins again under a new key, while the other's peer sends 200 frames, one in 4 ms, and `b` sends that peer 40, half of them before the end; behind each turn 200 frames each way of each link | the end is told; the other's stream comes whole and in its order both ways, some of it before the new beginning and some behind, no frame refused; each way as below |
 
@@ -43,5 +44,5 @@ right behind the one before it, but the first, whose code is the coldest: a valu
 difference of the least.
 
 Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
---features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests`,
+--features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests`, `scans`,
 `one-key-id` and `one-interface-ends` run too, and the other cases run over that image's station.

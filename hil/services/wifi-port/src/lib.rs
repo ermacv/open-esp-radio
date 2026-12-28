@@ -64,6 +64,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
+    endpoint Listen = "port/listen" => Listening;
+    topic Listening = "port/listening";
     endpoint Agree = "port/agree" => Agreed;
     topic Agreed = "port/agreed";
     endpoint Renew = "port/renew" => Renewed;
@@ -232,6 +234,32 @@ pub enum GroupSent {
 pub struct Probe {
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+}
+
+/// What the station's interface receives from now on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Listen {
+    pub to: Hears,
+}
+
+/// Whose frames a station's rule asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Hears {
+    /// The beacons and the Probe Responses of every network, as in a scan, and no more.
+    Others,
+    /// Its access point's network, once it is linked, with its data open.
+    Network,
+    /// Both.
+    Both,
+}
+
+/// What became of a [`Listen`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Listening {
+    /// The rule holds.
+    Listens,
+    /// It stands as it was.
+    Refused(Refusal),
 }
 
 /// What became of a [`Probe`].
@@ -931,6 +959,7 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Listen(Listen) => command listen,
         Agree(Agree) => command agree,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,

@@ -12,9 +12,9 @@ use core::{
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent,
-    InterfaceEnded, Join, Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed,
-    Queues, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent,
-    Settled, Stay, Stopped, Taken, TakenBack,
+    InterfaceEnded, Join, Joined, Leave, Left, Level, LinesTaken, Listening, Moved, MovedUnder,
+    Pace, Probed, Queues, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed,
+    Sent, Settled, Stay, Stopped, Taken, TakenBack,
 };
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
@@ -327,6 +327,13 @@ async fn live<'id, 'w>(
                         Answer::Renewed(match radio.renew(renew, timer.now()) {
                             Ok(()) => Renewed::Renewed,
                             Err(refusal) => Renewed::Refused(refusal),
+                        })
+                    }
+                    Command::Listen(asked) => {
+                        let now = timer.now();
+                        Answer::Listening(match role::listens(radio.on(now), asked.to) {
+                            Ok(()) => Listening::Listens,
+                            Err(refusal) => Listening::Refused(refusal),
                         })
                     }
                     Command::Agree(asked) => Answer::Agreed(radio.agree(asked.at, timer).await),
@@ -1238,6 +1245,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
     match command {
         Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
         Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
+        Command::Listen(_) => Answer::Listening(Listening::Refused(refusal)),
         Command::Agree(_) => Answer::Agreed(Agreed::Refused(refusal)),
         Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
         Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
