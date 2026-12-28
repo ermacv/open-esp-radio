@@ -613,11 +613,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         "762/7",
     ),
     (
-        "soc/espressif/esp32s31/drivers/radio/phy/src/tracking.rs",
-        1,
-        "762/7",
-    ),
-    (
         "soc/espressif/family/platform/executor/src/lib.rs",
         1,
         "764/4",
