@@ -1,10 +1,20 @@
 //! Volatile access through valid Rust borrows.
 
-/// Read `value` with a volatile load, which the compiler neither folds into
-/// an earlier read nor removes: for memory that a DMA engine may write
-/// behind the borrow, such as a received frame whose bytes are checked for a
-/// foreign write.
-pub fn read_volatile<T: Copy>(value: &T) -> T {
+/// Read `value` with a volatile load, which the compiler neither folds into an earlier read nor
+/// removes: for a word that something outside of the program gave its value before the borrow
+/// began, such as a record that the last boot left, a word that the image's pipeline writes
+/// behind the link, or a page of the flash.
+///
+/// Every bit pattern of `T` is a value of it, so whatever lies there is one:
+///
+/// ```compile_fail,E0277
+/// let stood: &bool = &true;
+/// oer_portable_machine_mmio::read_volatile(stood);
+/// ```
+///
+/// Nothing writes the place while it is borrowed, a DMA engine neither: a word that the hardware
+/// changes is `oer-portable-memory-dma`'s `VolatileCell`, a buffer that it writes the arena's there.
+pub fn read_volatile<T: bytemuck::AnyBitPattern>(value: &T) -> T {
     #[expect(unsafe_code, reason = "a volatile load of a shared borrow")]
     // SAFETY: `value` is a shared borrow, so the place is valid, aligned and
     // initialized for the read; a volatile read only reads it.

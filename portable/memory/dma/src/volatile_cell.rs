@@ -7,7 +7,12 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 /// A word in memory the hardware may change: volatile access only.
 ///
-/// It is not `Sync`; its zero bytes are a valid value.
+/// It is not `Sync`; its zero bytes are a valid value. It holds a `u32` alone, whose every bit
+/// pattern is a value, so whatever the hardware wrote is read as one:
+///
+/// ```compile_fail,E0308
+/// oer_portable_memory_dma::VolatileCell::new(true);
+/// ```
 #[cfg(target_pointer_width = "32")]
 #[repr(transparent)]
 #[derive(bytemuck::Zeroable)]
@@ -41,7 +46,11 @@ impl VolatileCell {
 /// A word that a model of the hardware may change: on a host, which has no other hardware, an
 /// atomic, so that the model has the word by a shared reference of its own.
 ///
-/// Its zero bytes are a valid value.
+/// Its zero bytes are a valid value. It holds a `u32` alone, as on the chip:
+///
+/// ```compile_fail,E0308
+/// oer_portable_memory_dma::VolatileCell::new(true);
+/// ```
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(transparent)]
 #[derive(bytemuck::Zeroable)]

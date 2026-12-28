@@ -206,6 +206,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
 
 extern crate self as oer_portable_machine_riscv;
 extern crate self as oer_portable_machine_mmio;
+extern crate self as bytemuck;
 extern crate self as oer_soc_espressif_family_interrupt_table;
 extern crate self as oer_soc_espressif_family_contracts_platform;
 // The platform port's constant, from the chip's facts.
@@ -218,6 +219,9 @@ pub use architecture::*;
 #[path = {volatile:?}]
 mod volatile;
 pub use volatile::read_volatile;
+// The bound of that read, bytemuck's trait, for the one type that the layout reads.
+pub trait AnyBitPattern: Copy {{}}
+impl AnyBitPattern for u32 {{}}
 #[path = {tcontrol:?}]
 mod tcontrol;
 mod trap {{

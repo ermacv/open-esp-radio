@@ -62,7 +62,7 @@ Source:    https://w1.fi/hostap, hostap_2_11 at
            https://github.com/openwrt/openwrt, package/network/services/hostapd
 License:   BSD-3-Clause (text below)
 
-- protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs follows the
+- protocols/ieee80211/core/roles/sta/src/machine/waiting_keys.rs follows the
   behaviour of src/rsn_supp/wpa.c;
 - protocols/ieee80211/core/security/cipher/tests/ccmp_vectors.rs holds vectors
   measured with wlantest/ccmp.c and src/crypto/aes-ccm.c;
