@@ -2,6 +2,7 @@
 //! frames of several clients beside each other, and the question that waits for a client that
 //! sleeps.
 
+use super::receive::{meta, ps_poll};
 use super::sleep::{Beside, Two, polls, says};
 use super::*;
 use core::num::NonZeroU8;
@@ -446,6 +447,30 @@ fn a_question_waits_for_a_client_that_sleeps() {
         answers(engine, &mut around, Air::NoAck);
         let unheard = [End::Asked(0, FrameEnd::NotAcknowledged)];
         assert_eq!(ends(engine, &mut around), unheard, "its plan is two");
+    });
+}
+
+/// The question that a poll was to bring is over in the poll's own section: the data answers it there.
+#[test]
+fn a_question_that_is_over_leaves_the_poll_to_the_data() {
+    on_clients(|engine, mut around| {
+        for (client, id) in [(CLIENT_B, 11), (CLIENT_A, 1)] {
+            around.net.offer(id, UP0, client);
+            let _ = engine.offered(&mut around.turn());
+        }
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(&mut around.turn());
+        asks(engine, &mut around, (A, WHETHER), 500);
+        assert_eq!(around.port.published().len(), 1);
+        around.micros = 600;
+        around
+            .port
+            .land(&ps_poll(1, ACCESS_POINT_ADDRESS, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        let last = around.port.published().last().unwrap();
+        assert_eq!(named(&last.frames[0]), Some(1));
     });
 }
 
