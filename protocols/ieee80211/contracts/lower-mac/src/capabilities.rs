@@ -282,7 +282,7 @@ impl LowerMacCapabilities {
                     .includes(width.set()),
                 None => false,
             }
-            && rate.bandwidth().mhz() <= channel.bandwidth_mhz()
+            && rate.bandwidth().width().fits(channel.bandwidth())
     }
 
     /// The largest minimum subframe an aggregate at a rate the backend sends

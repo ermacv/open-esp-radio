@@ -1,6 +1,7 @@
 //! The router's 2.4 GHz channel with its width: the type of
 //! `oer-protocols-ieee80211-wire`, and the words OpenWrt and `iw` have for it.
 
+use oer_protocols_ieee80211_wire::channel::Frequency;
 pub use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 use crate::ssh::Result;
@@ -120,7 +121,7 @@ impl Tuned {
         let number = number.parse::<u8>().ok().filter(|number| *number <= 13)?;
         let narrow = Ghz2_4Channel::mhz20(number).ok()?;
         let frequency = rest.strip_prefix('(')?.split_once(" MHz)")?.0;
-        if frequency.parse::<u16>().ok()? != narrow.primary_frequency_mhz() {
+        if frequency.parse().ok().map(Frequency::from_mhz)? != narrow.primary_frequency() {
             return None;
         }
         let mut fields = rest.split_once("width: ")?.1.split(',');
@@ -131,11 +132,12 @@ impl Tuned {
                 let centre = fields
                     .find_map(|field| field.trim().strip_prefix("center1: "))
                     .and_then(|centre| centre.strip_suffix(" MHz"))
-                    .and_then(|centre| centre.parse::<u16>().ok());
+                    .and_then(|centre| centre.parse().ok())
+                    .map(Frequency::from_mhz);
                 [ChannelWidth::Mhz40Above, ChannelWidth::Mhz40Below]
                     .into_iter()
                     .filter_map(|width| Ghz2_4Channel::new(number, width).ok())
-                    .find(|channel| Some(channel.center_frequency_mhz()) == centre)
+                    .find(|channel| Some(channel.center_frequency()) == centre)
                     .map_or(Self::Other(narrow), Self::On)
             }
             _ => Self::Other(narrow),
@@ -148,8 +150,8 @@ pub fn describe(channel: Ghz2_4Channel) -> String {
     format!(
         "channel {}, {} MHz centred on {} MHz",
         channel.primary(),
-        channel.bandwidth_mhz(),
-        channel.center_frequency_mhz()
+        channel.bandwidth().mhz(),
+        channel.center_frequency().mhz()
     )
 }
 

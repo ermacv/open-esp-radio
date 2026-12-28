@@ -3,16 +3,16 @@ use super::*;
 #[test]
 fn channel_fourteen_has_its_nonuniform_frequency() {
     let channel = Ghz2_4Channel::mhz20(14).unwrap();
-    assert_eq!(channel.primary_frequency_mhz(), 2_484);
-    assert_eq!(channel.center_frequency_mhz(), 2_484);
+    assert_eq!(channel.primary_frequency().mhz(), 2_484);
+    assert_eq!(channel.center_frequency().mhz(), 2_484);
 }
 
 #[test]
 fn forty_megahertz_geometry_is_bounded_to_real_secondary_channels() {
     let above = Ghz2_4Channel::new(9, ChannelWidth::Mhz40Above).unwrap();
     let below = Ghz2_4Channel::new(5, ChannelWidth::Mhz40Below).unwrap();
-    assert_eq!(above.center_frequency_mhz(), 2_462);
-    assert_eq!(below.center_frequency_mhz(), 2_422);
+    assert_eq!(above.center_frequency().mhz(), 2_462);
+    assert_eq!(below.center_frequency().mhz(), 2_422);
     assert_eq!(
         Ghz2_4Channel::new(10, ChannelWidth::Mhz40Above),
         Err(Ghz2_4ChannelError::InvalidSecondary {
@@ -45,8 +45,8 @@ fn every_2_4_ghz_channel_converts_both_ways() {
                 assert_eq!(Ghz2_4Channel::try_from(channel), Ok(legacy));
                 assert_eq!(channel.band(), Band::Ghz2_4);
                 assert_eq!(
-                    channel.center_frequency_mhz(),
-                    legacy.center_frequency_mhz()
+                    channel.center_frequency().mhz(),
+                    legacy.center_frequency().mhz()
                 );
             }
         }
@@ -78,13 +78,16 @@ fn five_gigahertz_channels_follow_the_global_operating_classes() {
         let (lower, upper) = (pair[0], pair[1]);
         let above = Channel::ghz5(lower, ChannelWidth::Mhz40Above).unwrap();
         let below = Channel::ghz5(upper, ChannelWidth::Mhz40Below).unwrap();
-        assert_eq!(above.center_frequency_mhz(), below.center_frequency_mhz());
+        assert_eq!(
+            above.center_frequency().mhz(),
+            below.center_frequency().mhz()
+        );
         assert!(Channel::ghz5(lower, ChannelWidth::Mhz40Below).is_err());
         assert!(Channel::ghz5(upper, ChannelWidth::Mhz40Above).is_err());
     }
     let channel = Channel::ghz5(36, ChannelWidth::Mhz40Above).unwrap();
-    assert_eq!(channel.primary_frequency_mhz(), 5_180);
-    assert_eq!(channel.center_frequency_mhz(), 5_190);
+    assert_eq!(channel.primary_frequency().mhz(), 5_180);
+    assert_eq!(channel.center_frequency().mhz(), 5_190);
     assert_eq!(channel.ghz2_4_channel(), None);
     assert!(Ghz2_4Channel::try_from(channel).is_err());
 }
@@ -181,4 +184,14 @@ fn a_channels_primary_is_its_number_at_20_mhz() {
         }
     }
     assert!(channels > 28 + 25);
+}
+
+/// A frequency and a width say the same in the two units, and a width fits itself and a wider one.
+#[test]
+fn frequencies_and_widths_convert_and_order() {
+    let channel = Channel::ghz5(177, ChannelWidth::Mhz40Below).unwrap();
+    assert_eq!(channel.center_frequency().khz(), 5_875_000);
+    assert_eq!(channel.bandwidth().khz(), 40_000);
+    let (narrow, wide) = (Bandwidth::from_mhz(20), channel.bandwidth());
+    assert!(narrow.fits(wide) && wide.fits(wide) && !wide.fits(narrow));
 }

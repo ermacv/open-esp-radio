@@ -12,6 +12,55 @@
 
 use core::fmt;
 
+/// A radio frequency, of whole megahertz, as every channel's are.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Frequency(u16);
+
+impl Frequency {
+    /// `mhz` MHz.
+    pub const fn from_mhz(mhz: u16) -> Self {
+        Self(mhz)
+    }
+
+    /// In MHz.
+    pub const fn mhz(self) -> u16 {
+        self.0
+    }
+
+    /// In kHz, in which a regulatory domain counts.
+    pub const fn khz(self) -> u32 {
+        // A u16's thousandfold is far below 2^32.
+        (self.0 as u32).wrapping_mul(1_000)
+    }
+}
+
+/// How wide a channel or a PPDU is, of whole megahertz.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Bandwidth(u16);
+
+impl Bandwidth {
+    /// `mhz` MHz.
+    pub const fn from_mhz(mhz: u16) -> Self {
+        Self(mhz)
+    }
+
+    /// In MHz.
+    pub const fn mhz(self) -> u16 {
+        self.0
+    }
+
+    /// In kHz, in which a regulatory domain counts.
+    pub const fn khz(self) -> u32 {
+        // A u16's thousandfold is far below 2^32.
+        (self.0 as u32).wrapping_mul(1_000)
+    }
+
+    /// Whether it is no wider than `other`.
+    pub const fn fits(self, other: Self) -> bool {
+        self.0 <= other.0
+    }
+}
+
 /// Channel width and secondary-channel relationship of one channel.
 ///
 /// Forty-megahertz channels name the side of the primary channel their
@@ -27,11 +76,12 @@ pub enum ChannelWidth {
 }
 
 impl ChannelWidth {
-    pub const fn bandwidth_mhz(self) -> u16 {
-        match self {
+    /// The megahertz of it.
+    pub const fn bandwidth(self) -> Bandwidth {
+        Bandwidth(match self {
             Self::Mhz20 => 20,
             Self::Mhz40Above | Self::Mhz40Below => 40,
-        }
+        })
     }
 }
 
@@ -140,14 +190,17 @@ impl Channel {
     pub const fn width(self) -> ChannelWidth {
         self.0.entry().width
     }
-    pub const fn bandwidth_mhz(self) -> u16 {
-        self.width().bandwidth_mhz()
+    /// How wide it is.
+    pub const fn bandwidth(self) -> Bandwidth {
+        self.width().bandwidth()
     }
-    pub const fn primary_frequency_mhz(self) -> u16 {
-        self.0.entry().primary_mhz
+    /// The centre of its primary 20 MHz.
+    pub const fn primary_frequency(self) -> Frequency {
+        self.0.entry().primary
     }
-    pub const fn center_frequency_mhz(self) -> u16 {
-        self.0.entry().center_mhz
+    /// The centre of its whole width.
+    pub const fn center_frequency(self) -> Frequency {
+        self.0.entry().center
     }
 }
 
@@ -157,8 +210,8 @@ struct ChannelEntry {
     band: Band,
     number: u8,
     width: ChannelWidth,
-    primary_mhz: u16,
-    center_mhz: u16,
+    primary: Frequency,
+    center: Frequency,
 }
 
 macro_rules! channel_table {
@@ -192,7 +245,7 @@ macro_rules! channel_table {
             };
             ChannelEntry {
                 index: ChannelIndex::$index, band, number, width,
-                primary_mhz, center_mhz,
+                primary: Frequency(primary_mhz), center: Frequency(center_mhz),
             }
         },)+];
 
@@ -261,7 +314,7 @@ macro_rules! channel_table {
                     ChannelWidth::Mhz40Above => primary + 10,
                     ChannelWidth::Mhz40Below => primary - 10,
                 };
-                if !(entry.primary_mhz == primary && entry.center_mhz == center) { panic!("channel frequencies disagree with its geometry"); };
+                if !(entry.primary.0 == primary && entry.center.0 == center) { panic!("channel frequencies disagree with its geometry"); };
                 let mut others = remaining;
                 while let Some((other, tail)) = others.split_first() {
                     if !(entry.band as u8 != other.band as u8
@@ -472,14 +525,17 @@ impl Ghz2_4Channel {
     pub const fn width(self) -> ChannelWidth {
         self.0.entry().width
     }
-    pub const fn bandwidth_mhz(self) -> u16 {
-        self.width().bandwidth_mhz()
+    /// How wide it is.
+    pub const fn bandwidth(self) -> Bandwidth {
+        self.width().bandwidth()
     }
-    pub const fn primary_frequency_mhz(self) -> u16 {
-        self.0.entry().primary_mhz
+    /// The centre of its primary 20 MHz.
+    pub const fn primary_frequency(self) -> Frequency {
+        self.0.entry().primary
     }
-    pub const fn center_frequency_mhz(self) -> u16 {
-        self.0.entry().center_mhz
+    /// The centre of its whole width.
+    pub const fn center_frequency(self) -> Frequency {
+        self.0.entry().center
     }
 }
 

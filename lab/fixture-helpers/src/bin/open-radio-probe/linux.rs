@@ -148,7 +148,7 @@ pub fn run(parent: Parent) -> Result<()> {
         .map(|v| u8::from_str_radix(v, 16))
         .collect::<std::result::Result<_, _>>()?;
     let bssid: [u8; 6] = bytes.try_into().map_err(|_| "invalid BSSID")?;
-    let frequency = config.validate()?.primary_frequency_mhz();
+    let frequency = config.validate()?.primary_frequency().mhz();
     if !link
         .lines()
         .any(|s| s.trim() == format!("freq: {frequency}"))

@@ -83,14 +83,14 @@ impl std::fmt::Display for Rate {
             Some(PhyRate::Ht(rate)) => write!(
                 formatter,
                 "HT{} MCS {} {} ns",
-                rate.bandwidth().mhz(),
+                rate.bandwidth().width().mhz(),
                 rate.mcs().index(),
                 if rate.short_gi() { 400 } else { 800 }
             ),
             Some(PhyRate::He(rate)) => write!(
                 formatter,
                 "HE{} MCS {} x{} {} ns",
-                rate.bandwidth().mhz(),
+                rate.bandwidth().width().mhz(),
                 rate.mcs().index(),
                 rate.spatial_streams().count(),
                 rate.gi_ltf().guard_interval().get()
