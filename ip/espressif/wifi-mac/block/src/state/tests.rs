@@ -2,12 +2,14 @@
 //! reset's line stands among the accesses as a mark.
 
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_portable_machine_mmio::{Block, Fence, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Fence, Placement, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, JournalLog, Read, compare_runs};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
 use oer_portable_time_values::Duration;
 
-use super::{Addresses, AtReset, Beside, Look, Open, Prepared, Ready, Starting, Unreset};
+use super::{
+    Addresses, AtReset, Beside, BusClocked, Look, Open, Prepared, Ready, Starting, Unreset,
+};
 use crate::receive::tests::region;
 use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
 use crate::registers::{RxDma, dictionaries::Interface, resets, rx_control::WalkerEnable};
@@ -115,12 +117,12 @@ fn priorities() -> ColdPriorities {
     }
 }
 
-impl Beside for Asked<'_> {
+impl<P: Placement> Beside<P> for Asked<'_> {
     fn delay(&mut self) -> DelaySlot {
         self.0.mark(Line::Delay);
         DELAY
     }
-    fn low_rate_off(&mut self) {
+    fn low_rate_off(&mut self, _bus: BusClocked<'_, P>) {
         self.0.mark(Line::LowRateOff);
     }
     fn follow_slow_clock(&mut self) {

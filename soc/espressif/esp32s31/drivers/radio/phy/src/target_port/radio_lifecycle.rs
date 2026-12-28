@@ -50,9 +50,10 @@ pub fn power_off_rf<
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::analog_i2c;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock};
-    agc::disable(registers);
-    clock::clear_rf_baseband_control(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as power;
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).disable();
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(registers)
+        .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
     let closed = crate::analog::i2c::write_byte(
         counter,
@@ -230,7 +231,7 @@ async fn wake_body<R: CalibrationAccess>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyFault> {
     use crate::wake::bus;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, frequency, prelude};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::prelude;
 
     let init_parameters = state.rf_init_parameter_snapshot();
     let crate::channel::ChannelRequest {
@@ -284,20 +285,25 @@ async fn wake_body<R: CalibrationAccess>(
         calibrating.registers(),
         crate::calibration::baseband::REGISTER_INIT,
     );
-    agc::update_post_initialization(calibrating.registers());
-    agc::update_baseband_registers(calibrating.registers());
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(calibrating.registers())
+        .update_post_initialization();
+    crate::hardware::configure_phy_bb_agc_register_update(calibrating.registers());
     // `phy_set_chan_reg`: the BSS bandwidth, the RX compensation, the TX
     // capacitance as `phy_set_txcap_reg` writes it (the channel group's low
     // nibble under `0xc0`), the NRX's frequency.
     crate::hardware::configure_phy_bss_bandwidth(calibrating.registers(), width);
-    agc::configure_rx_compensation(calibrating.registers());
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(calibrating.registers())
+        .configure_rx_compensation();
     bus::tx_capacitance(
         &mut calibrating,
         timer,
         capacitance.command(),
         state.record_mut(),
     )?;
-    frequency::configure_nrx_frequency(calibrating.registers(), u32::from(tuned.mhz()));
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(calibrating.registers())
+        .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
+            tuned.mhz(),
+        ));
     // `phy_set_txcap_reset`: both nibbles of the channel group.
     bus::tx_capacitance(
         &mut calibrating,
@@ -305,8 +311,8 @@ async fn wake_body<R: CalibrationAccess>(
         capacitance.both(),
         state.record_mut(),
     )?;
-    frequency::configure_channel_cbw(calibrating.registers(), width);
-    agc::enable(calibrating.registers());
+    crate::hardware::configure_phy_channel_bandwidth(calibrating.registers(), width);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(calibrating.registers()).enable();
     // The synthesizer's readiness: a 20 µs edge deadline, retried at the
     // vendor's 10 µs cadence through the timer.
     use crate::record::{Transaction, WaitSite};

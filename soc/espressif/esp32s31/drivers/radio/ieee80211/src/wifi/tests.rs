@@ -1440,7 +1440,7 @@ cases! {
             let rules = scan().unwrap();
             let _set = off.set(&mut stand.port, address(), &rules, InterfaceProtection::Open);
             for floor in [96, 91] {
-                set_word(&stand.session, |mac| mac.noise_floor(), CODE_OF_ZERO - 16 * floor);
+                set_word(&stand.session, |mac| mac.noise_floor().level(), CODE_OF_ZERO - 16 * floor);
                 suite::Harness::land(&mut stand, &beacon);
                 let mut round = Round::open(&mut stand.port, Instant::EPOCH);
                 let unit = round.staged().expect("the beacon is handed");

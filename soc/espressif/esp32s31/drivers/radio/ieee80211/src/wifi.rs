@@ -899,7 +899,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),
-            noise: Dbm::new(mac.noise_floor().dbm()),
+            noise: Dbm::new(mac.noise_floor().level().dbm()),
             mac,
         };
         let served = &mut runs.served;

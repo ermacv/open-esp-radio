@@ -5,11 +5,11 @@
 mod cold;
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
-use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiRxDmaRegisters};
-use crate::types::PhyLowRate;
+use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus, WifiRxDmaRegisters};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
+use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, Starting,
+    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Ready, Starting,
 };
 
 pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
@@ -76,12 +76,15 @@ struct Around<'c, M: MacPlacement, S> {
     slow_clock: SlowClockPeriod,
 }
 
-impl<M: MacPlacement, S: MacColdSources> Beside for Around<'_, M, S> {
+impl<M: MacPlacement, S: MacColdSources> Beside<M::Mac> for Around<'_, M, S> {
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(self.platform.mac_delay_random())
     }
-    fn low_rate_off(&mut self) {
-        self.beside.configure_phy_low_rate(PhyLowRate::Disabled);
+    fn low_rate_off(&mut self, bus: BusClocked<'_, M::Mac>) {
+        self.beside
+            .baseband_rx
+            .clocked(&WifiBus::of(bus))
+            .set_low_rate(LowRate::Disabled);
     }
     fn follow_slow_clock(&mut self) {
         self.beside

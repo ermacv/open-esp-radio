@@ -722,7 +722,6 @@ mod rx_saturation {
 
     #[test]
     fn the_rx_saturation_forces_samples_and_takes_the_debug_mode_down() {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
         for stuck in [None, Some(0), Some(5), Some(10)] {
             for active in [0, 1, 42, 100, 200] {
                 let pbus = stuck.map_or(PbusScript::Idle(HostIdle::AtFirstRead), |stuck| {
@@ -756,9 +755,11 @@ mod rx_saturation {
                             oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
                         );
                         settle(counter, 1);
-                        agc::configure_pbus_work_mode_pulse(hardware);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+                            .configure_pbus_work_mode_pulse();
                         settle(counter, 2);
-                        agc::clear_pbus_work_mode_pulse(hardware);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+                            .clear_pbus_work_mode_pulse();
                     },
                 );
                 match stuck {
@@ -1098,7 +1099,6 @@ mod crystal_duty {
         stuck: crate::journal_runs::Ends,
     ) {
         use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
-        use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
         counter.label("the pass's take-down");
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
             .stop_calibration_tone(
@@ -1116,9 +1116,11 @@ mod crystal_duty {
             oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
         );
         settle(counter, 1);
-        agc::configure_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .configure_pbus_work_mode_pulse();
         settle(counter, 2);
-        agc::clear_pbus_work_mode_pulse(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .clear_pbus_work_mode_pulse();
     }
 
     /// The vendor's `phy_xtal_duty_cal`: the initial duty read, the path

@@ -363,3 +363,48 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
         );
     }
 }
+
+/// The baseband's settings, each operation against the word's accessors; the rest of the word is kept.
+///
+/// SOURCE: S31_MODEM_SYSCON_STRUCT, ROM_REV0_PHY_REGISTER_INITIALIZATION, ROM_REV0_PHY_AGC, and rev0
+/// ROM `phy_mac_enable_bb` for the last.
+#[test]
+fn the_baseband_s_settings_are_written_field_by_field() {
+    for fill in [0, u32::MAX] {
+        let run = |operation: &dyn Fn(&mut BasebandConfig<Placed<'_>>)| {
+            let mut log = JournalLog::new(AsWritten);
+            let memory = log.block(REGION, fill);
+            let block = Block::hooked(&log, memory).expect("the memory holds the block");
+            operation(&mut BasebandConfig::new(ModemSysconRadio::new(block)));
+            let accesses = log.accesses();
+            accesses
+                .iter()
+                .filter(|access| access.direction == Direction::Write)
+                .map(|access| access.value)
+                .collect::<Vec<_>>()
+        };
+        let enable = 1 << 1;
+        let side = 1 << 28;
+        assert_eq!(run(&|config| config.clear_cold_start()), [fill & !0b11]);
+        assert_eq!(
+            run(&|config| config.set_wifi(WifiEnable::Enabled)),
+            [fill | enable]
+        );
+        assert_eq!(
+            run(&|config| config.set_wifi(WifiEnable::Disabled)),
+            [fill & !enable]
+        );
+        assert_eq!(
+            run(&|config| config.set_agc_update(AgcUpdate::Initialization)),
+            [fill | 0x800]
+        );
+        assert_eq!(
+            run(&|config| config.set_agc_update(AgcUpdate::RegisterUpdatesEnabled)),
+            [fill | 0x3800]
+        );
+        assert_eq!(
+            run(&|config| config.enable_mac_side()),
+            [fill | side, (fill | side) & !enable, fill | side | enable]
+        );
+    }
+}

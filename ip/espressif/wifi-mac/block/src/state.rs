@@ -111,7 +111,7 @@ pub struct AtReset<P: Placement>(Mac<P>);
 /// ```compile_fail,E0599
 /// use oer_ip_espressif_wifi_mac_block::{Addresses, Beside, Prepared, Starting, receive::ReceiveWalker};
 /// use oer_portable_machine_mmio::Placement;
-/// fn unanswered<P: Placement, B: Beside>(
+/// fn unanswered<P: Placement, B: Beside<P>>(
 ///     mac: Starting<P>, walker: &mut ReceiveWalker<P>, beside: &mut B, addresses: Addresses,
 /// ) -> Prepared<P> {
 ///     mac.configure(walker, beside, addresses)
@@ -146,16 +146,22 @@ pub struct Addresses {
     pub access_point: MacAddress,
 }
 
+/// The register bus of a MAC has its clock: only a MAC whose clocks were shown to be on
+/// ([`Off::clocked`]) lends one, for as long as it is borrowed.
+pub struct BusClocked<'m, P: Placement> {
+    _mac: &'m Mac<P>,
+}
+
 /// What a configuration asks of what lies beside the MAC, each answered where it stands in the
 /// vendor's order: two answers of the platform, and two writes of other blocks' words, which this
 /// unit does not name.
-pub trait Beside {
+pub trait Beside<P: Placement> {
     /// The slot of the MAC's delay, by a random number: the vendor has it of its system's `_random`,
     /// in the on-chip branch of `hal_he_set_mac_delay`.
     fn delay(&mut self) -> DelaySlot;
     /// The baseband takes no low rate: `phy_disable_low_rate`, which `hal_mac_disable_low_rate`
-    /// calls.
-    fn low_rate_off(&mut self);
+    /// calls. `bus` shows the clock that the MAC's register bus shares with the baseband's.
+    fn low_rate_off(&mut self, bus: BusClocked<'_, P>);
     /// The MAC's timer follows the slow clock: `hal_timer_update_by_rtc`.
     fn follow_slow_clock(&mut self);
     /// The coexistence's priorities.
@@ -291,7 +297,7 @@ impl<P: Placement> Ready<P> {
     pub fn configure(
         self,
         walker: &mut ReceiveWalker<P>,
-        beside: &mut impl Beside,
+        beside: &mut impl Beside<P>,
         addresses: Addresses,
     ) -> Prepared<P> {
         let Self(mut mac) = self;
@@ -323,7 +329,7 @@ impl<P: Placement> Ready<P> {
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
         mac.init_last_rx_buffer();
 
-        beside.low_rate_off();
+        beside.low_rate_off(BusClocked { _mac: &mac });
         // REDUNDANT: the baseband's hang time again: the three callbacks above
         // wrote this value, and nothing between changes it. SOURCE(esp32s31): the pinned
         // `libpp.a`, whose `hal_mac_disable_low_rate` ends in

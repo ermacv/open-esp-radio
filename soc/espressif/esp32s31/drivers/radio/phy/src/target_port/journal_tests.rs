@@ -256,7 +256,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
     use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{agc, analog_i2c as rf, clock, i2c},
+        radio::phy::{analog_i2c as rf, i2c},
         types::PhyBbpllCalibration,
     };
     let mut record = crate::record::PhyRecord::CLEAN;
@@ -275,8 +275,9 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
             .set_hardware_control(PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
         crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
-        agc::disable(hardware);
-        clock::clear_rf_baseband_control(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable();
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
+            .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
         crate::wait::short_settle(timer, crate::wait::SETTLE_ONE_MICRO);
         bus(
             hardware,

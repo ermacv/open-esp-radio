@@ -368,7 +368,8 @@ where
     // this write nor the wake's (HW_S31_PHY_MARKS_20261223) held the bit
     // after the registration and after five wakes, and received as the
     // others. Not known: other boards; it stays until the owner's word.
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut clocked.hardware())
+        .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled);
     *rf = RfState::Open(channel);
     Ok(phy)
 }
@@ -546,7 +547,8 @@ where
             // times with the same temperature DAC, words and traffic. Not
             // known: other boards, and a frame in the air at the close's start;
             // it stays until the owner's word.
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
+            oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut registers)
+                .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
@@ -611,9 +613,8 @@ where
             // the registration's (HW_S31_PHY_MARKS_20261223) held the bit
             // after five wakes (`register`'s mark). Not known: other boards;
             // it stays until the owner's word.
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(
-                &mut clocked.hardware(),
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(&mut clocked.hardware())
+                .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled);
         }
         place.rf = RfState::Open(channel);
         Ok(RfOpen { place, channel })

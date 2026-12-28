@@ -283,8 +283,7 @@ const fn at(celsius: i16) -> crate::PhyTemperatureOutcome {
 /// the transmit branch's bandwidth 0 departs from and returns to.
 const TUNED: ChannelRequest = ChannelRequest {
     frequency: crate::analog::rfpll::table_frequency!(11),
-    width:
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 /// A state whose common reference is the temperature: only the transmit
@@ -361,7 +360,6 @@ fn common_forced<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
     crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
@@ -375,9 +373,10 @@ fn common_forced<A: Answers>(
         WaitSite::TrackingDcode,
     )?;
     state.set_dcodes(codes);
-    frequency::disable_wifi(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
+        .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
     let inner = common_inner(timer, hardware, state);
-    frequency::enable_mac_baseband(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware).enable_mac_side();
     inner
 }
 
@@ -415,7 +414,6 @@ fn transmit_gained<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
     crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
@@ -423,11 +421,12 @@ fn transmit_gained<A: Answers>(
         WaitSite::TrackingPbusClear,
     )?;
     let width = TUNED.width;
-    frequency::disable_wifi(hardware);
-    frequency::configure_channel_cbw(hardware, crate::PhyChannelWidth::Mhz20);
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware)
+        .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
+    crate::hardware::configure_phy_channel_bandwidth(hardware, crate::PhyChannelWidth::Mhz20);
     let inner = transmit_inner(timer, hardware, state);
-    frequency::configure_channel_cbw(hardware, width);
-    frequency::enable_mac_baseband(hardware);
+    crate::hardware::configure_phy_channel_bandwidth(hardware, width);
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware).enable_mac_side();
     inner
 }
 

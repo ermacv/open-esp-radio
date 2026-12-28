@@ -17,7 +17,7 @@
 
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::{frequency, i2c, i2c::Host, prelude},
+    radio::phy::{i2c, i2c::Host, prelude},
     system::owner::CalibrationAccess,
     types::PhyBbpllCalibration,
 };
@@ -71,7 +71,8 @@ where
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        frequency::prepare_common_phy_control(self.registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
+            .clear_cold_start();
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Hold);
         Ok(())
     }

@@ -467,7 +467,6 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
         .start_channel_switch(frequency.index());
     crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
@@ -484,6 +483,9 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
         record.exhausted(site, Transaction::FrequencyReady);
         return Err(PhyFault);
     }
-    frequency::configure_nrx_frequency(registers, u32::from(frequency.mhz()));
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(registers)
+        .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
+            frequency.mhz(),
+        ));
     Ok(())
 }

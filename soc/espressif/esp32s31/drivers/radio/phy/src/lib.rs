@@ -140,7 +140,7 @@ pub use analog::pbus::pbus_clear;
 pub use calibration::iq::IqCorrection;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
-pub use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+pub use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 pub use rx::dc_offset::ControlCleared;
 pub use scope::{Level, within};
 pub use state::{
