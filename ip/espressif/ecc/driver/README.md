@@ -36,6 +36,10 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
   level. The multiplication was measured from 40 MHz up, and a chip that says it runs
   the block slower does not build. A turn of eight multiplications then holds its executor for
   0.4 ms from the crystal at that level, 0.14 ms without a protection, and 0.8 ms at the limit.
+- **A product's time tells a little of its scalar**, in the constant-time mode too: up to some 3 us of 7.4 ms
+  from 240 MHz, the same each time for the same scalar, and nothing of the point that was tried
+  (`HW730_S31_ECC_SCALARS_20261228`). So an asker does not multiply again and again by one secret
+  scalar where somebody can time it.
 - **A stop** ends the one operation. Its asker sees `EngineStopped`; what the
   block showed is the driver's record (`EccCurve::last_stop`), and the next
   operation begins as the first did.
