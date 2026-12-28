@@ -12,6 +12,7 @@
       "owner",
       "preempt",
       "router",
+      "phone",
       "discover",
       "doctor",
       "init",
@@ -87,6 +88,38 @@
       "stand",
       "owner",
       "forget"
+    ],
+    "subcommands": [],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "phone"
+    ],
+    "subcommands": [
+      "state",
+      "check"
+    ],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "phone",
+      "check"
+    ],
+    "subcommands": [],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "phone",
+      "state"
     ],
     "subcommands": [],
     "flags": [],

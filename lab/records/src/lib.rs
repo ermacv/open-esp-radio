@@ -3,7 +3,7 @@
 //! resource's readiness ([`readiness`]), the board journal's events
 //! ([`journal`]), a board's health ([`health`]), the lease history
 //! ([`history`], [`preempt`]), boards out of service ([`maintenance`]),
-//! the stand's report ([`status`]), and the lab router's operations
+//! the stand's report ([`status`]), the lab phone's operations ([`phone`]) and the lab router's
 //! ([`router`]) and what it reads of a station's link ([`station_link`]). A
 //! record's span of time is a number of its field's unit ([`spans`]), and so is
 //! its moment of the wall clock ([`moments`]).
@@ -21,6 +21,7 @@ pub mod journal;
 pub mod maintenance;
 pub mod moments;
 pub mod owner;
+pub mod phone;
 pub mod preempt;
 pub mod readiness;
 pub mod router;

@@ -18,6 +18,7 @@ oer-board-identity = { path = "../../board/identity" }
 oer-lab-board = { path = "../board" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
+oer-lab-phone = { path = "../phone" }
 oer-lab-router = { path = "../router" }
 oer-os-clock = { path = "../../os/clock" }
 oer-os-files = { path = "../../os/files" }

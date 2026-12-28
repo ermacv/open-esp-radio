@@ -1,0 +1,23 @@
+[package]
+name = "oer-lab-phone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The lab's phone: its Wi-Fi settings over ADB, and what of ours lies on it"
+
+[dependencies]
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-os-files = { path = "../../os/files", features = ["test-support"] }
+
+[lints]
+workspace = true

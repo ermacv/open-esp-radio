@@ -402,6 +402,7 @@ fn drivers(fs: &Memory) -> StandDrivers {
         PathBuf::from("/repository"),
         PathBuf::from(STAND_FILE),
         Journal::at(fs, "/state/journal.jsonl"),
+        PathBuf::from("/state/phone.json"),
     )
 }
 
@@ -508,4 +509,48 @@ fn a_port_stays_off_no_longer_than_the_bound_and_no_shorter_than_a_second() {
     }
     let unknown = drivers.hub_port("top", port, LONGEST_OFF, &[]).unwrap_err();
     assert!(!unknown.contains("at most"), "{unknown}");
+}
+
+/// A stand file with a phone, which nothing here ever asks: `adb` is not run.
+fn with_a_phone(fs: &Memory) {
+    fs.create_dir(Path::new("/config")).unwrap();
+    fs.create_dir(Path::new("/state")).unwrap();
+    fs.create_new(Path::new(STAND_FILE), 0o600)
+        .unwrap()
+        .write_all(b"schema = 2\n[phone]\nkind = \"slate\"\nadb-serial = \"0a1b2c3d\"\n")
+        .unwrap();
+}
+
+#[test]
+fn the_phone_is_a_resource_that_a_lease_of_the_whole_stand_does_not_need() {
+    let fs = Memory::new();
+    with_a_phone(&fs);
+    let drivers = drivers(&fs);
+    assert_eq!(Drivers::resources(&drivers), Ok(vec![PHONE.to_owned()]));
+    assert_eq!(drivers.prepare(PHONE, &[Claim::stand()]), Ok(()));
+    // One that names it hears why it cannot be had, and not its serial number.
+    let refused = drivers
+        .prepare(PHONE, &[Claim::exclusive(PHONE)])
+        .unwrap_err();
+    assert!(refused.contains("slate"), "{refused}");
+    let stand = format!("{:?}", drivers.stand().unwrap());
+    assert!(!stand.contains("0a1b2c3d"), "{stand}");
+}
+
+#[test]
+fn a_phone_operation_needs_the_phone_and_the_air_where_it_sends() {
+    use oer_lab_records::router::EchoCount;
+    let ping = Operation::Phone {
+        request: PhoneOperation::Ping {
+            address: std::net::Ipv4Addr::LOCALHOST,
+            count: EchoCount::Ten,
+        },
+    };
+    let state = Operation::Phone {
+        request: PhoneOperation::State,
+    };
+    let phone = Claim::exclusive(PHONE);
+    assert!(air_refusal(&ping, std::slice::from_ref(&phone)).is_some());
+    assert!(air_refusal(&ping, &[phone.clone(), Claim::shared(AIR)]).is_none());
+    assert!(air_refusal(&state, &[phone]).is_none());
 }
