@@ -1,10 +1,12 @@
-//! Vendor modem clock devices driven on one reference-count edge.
+//! The modem's clocks as the accounting switches them: what each dependency opens and closes.
 //!
-//! Each variant is one ESP-IDF `modem_clock_*_configure(enable)` action for
-//! ESP32-S31, applied only at a zero-to-one or one-to-zero dependency edge by
-//! the HAL clock executor. The platform-owned halves of two devices stay
-//! outside the PAC: the upstream 160 MHz source acquired around the PLL-source
-//! gate, and the analog-I2C master clock.
+//! The accounting ([`crate::power::clock`]) keeps which modules are held and says which dependency's
+//! edge is due, once on and once off, so nothing here keeps a state. An opening writes the gate, a
+//! closing its known value at rest; nothing is read first and kept, none can refuse, and none waits:
+//! a gate takes effect with its write.
+//!
+//! The 160 MHz reference behind the PLL's source is not the radio's: the bootstrap opens it, with
+//! the PLL that it comes from, and nobody closes it.
 //!
 //! SOURCE: reviewed evidence `ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK`
 //! (`modem_clock_impl.c` configure actions, `modem_clock_hal.c`,
@@ -13,55 +15,106 @@
 
 #![forbid(unsafe_code)]
 
-use crate::radio::phy::RadioPhyRegisters;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
+use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::ClockGate, modem_syscon::clk_conf::ClkI2cMstSel160m,
+};
+use oer_soc_espressif_family_radio_modem_clock::execution::RegisterPort;
 
-/// One modem clock device whose gate the PAC drives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModemClockDevice {
+use crate::power::clock::Dependency;
+use crate::radio::phy::{RadioPhyRegisters, registers::RadioPlacement};
+
+/// What a dependency switches.
+enum Device {
     /// Gates of `MODEM_SYSCON` that the vendor switches together. It never disables the front end's;
     /// ours close at their last release: a set-up has its take-down.
     Gates(Gates),
     /// The Wi-Fi baseband's clock group; enabling first pulses the baseband's reset.
     WifiBaseband,
-    /// Modem clock source (`HP_SYS_CLKRST.MODEM_CONF` images): the PLL while on.
-    PllSourceGate,
+    /// The modem clock's source: the PLL while on, the crystal at rest.
+    PllSource,
+    /// The analog-I2C master's gate, with its source.
+    AnalogMaster,
+    Coexistence,
 }
 
-use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
-use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
+impl Device {
+    const fn of(dependency: Dependency) -> Self {
+        use Dependency as D;
+        Self::Gates(match dependency {
+            D::ModemAdcCommonFe => Gates::FrontEndCommon,
+            D::ModemPrivateFe => Gates::FrontEndPrivate,
+            D::WifiApb => Gates::WifiApb,
+            D::WifiBb44m => Gates::WifiBaseband44m,
+            D::WifiMac => Gates::WifiMac,
+            D::WifiBb80x1 => Gates::WifiBaseband80x1,
+            D::Etm => Gates::Etm,
+            D::BtMac => Gates::BluetoothMac,
+            D::BtPeripheral => Gates::BluetoothPeripheral,
+            D::BtApbAndSecurity => Gates::BluetoothApb,
+            D::BtIeee802154CommonBaseband => Gates::BluetoothBaseband,
+            D::Ieee802154ApbAndMac => Gates::Ieee802154Mac,
+            D::WifiBb => return Self::WifiBaseband,
+            D::Pll160AndModemSource => return Self::PllSource,
+            D::AnalogI2cMaster => return Self::AnalogMaster,
+            D::Coexistence => return Self::Coexistence,
+        })
+    }
+}
 
-impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
-    /// Apply one vendor modem clock device's enabling action, in the vendor's
-    /// write order.
-    #[doc(hidden)]
-    pub fn enable_modem_clock_device(&mut self, device: ModemClockDevice) {
+impl<P: RadioPlacement> RegisterPort<Dependency> for RadioPhyRegisters<P> {
+    fn publish_power_state(&mut self) {
+        self.publish_modem_power_state();
+    }
+
+    fn withdraw_power_state(&mut self) {
+        self.withdraw_modem_power_state();
+    }
+
+    /// The vendor's enabling action of the dependency's device, in his write order. The
+    /// analog-I2C master's gate opens before its 160 MHz source is selected.
+    fn open(&mut self, dependency: Dependency) {
         let parts = &mut self.peripherals;
-        match device {
-            ModemClockDevice::Gates(gates) => {
-                parts.modem_syscon_clocks.set(gates, ClockGate::Enabled);
-            }
-            ModemClockDevice::WifiBaseband => parts
+        match Device::of(dependency) {
+            Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Enabled),
+            Device::WifiBaseband => parts
                 .modem_syscon_clocks
                 .open_wifi_baseband(&mut parts.modem_syscon_resets),
-            ModemClockDevice::PllSourceGate => {
-                parts.modem_clocks.run_from_pll();
+            Device::PllSource => parts.modem_clocks.run_from_pll(),
+            Device::AnalogMaster => {
+                parts
+                    .modem_lpcon_gates
+                    .set_analog_master(ClockGate::Enabled);
+                parts
+                    .modem_syscon_clocks
+                    .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
             }
+            Device::Coexistence => parts.modem_lpcon_gates.set_coexistence(ClockGate::Enabled),
         }
     }
 
-    /// Apply one vendor modem clock device's disabling action, in the vendor's
-    /// write order.
-    #[doc(hidden)]
-    pub fn disable_modem_clock_device(&mut self, device: ModemClockDevice) {
+    /// Its disabling action. The analog-I2C master's source goes to its reset value before its gate
+    /// closes.
+    fn close(&mut self, dependency: Dependency) {
         let parts = &mut self.peripherals;
-        match device {
-            ModemClockDevice::Gates(gates) => {
-                parts.modem_syscon_clocks.set(gates, ClockGate::Disabled);
+        match Device::of(dependency) {
+            Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Disabled),
+            Device::WifiBaseband => parts.modem_syscon_clocks.close_wifi_baseband(),
+            Device::PllSource => parts.modem_clocks.run_from_crystal(),
+            Device::AnalogMaster => {
+                // SOURCE: S31_ESP_PACS_SVD and the IDF header (the select's
+                // reset value 0, `ClkI2cMstSel160m::Default`).
+                parts
+                    .modem_syscon_clocks
+                    .select_analog_master_source(ClkI2cMstSel160m::Default);
+                parts
+                    .modem_lpcon_gates
+                    .set_analog_master(ClockGate::Disabled);
             }
-            ModemClockDevice::WifiBaseband => parts.modem_syscon_clocks.close_wifi_baseband(),
-            ModemClockDevice::PllSourceGate => {
-                parts.modem_clocks.run_from_crystal();
-            }
+            Device::Coexistence => parts.modem_lpcon_gates.set_coexistence(ClockGate::Disabled),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

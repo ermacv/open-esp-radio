@@ -488,7 +488,8 @@ fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// What the console runs on as the ROM and the bootloader hand it over: the program had not to
-/// set its block up, and the 160 MHz reference has its reset value in the model.
+/// set its block up, and the 160 MHz reference, whose gate the bootstrap opens, has its reset value in
+/// the model.
 /// SOURCE: HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129.
 const CONSOLE_AS_RECEIVED: [(service::Item, u32); 2] = [
     (service::Item::ConsoleKept, 1),

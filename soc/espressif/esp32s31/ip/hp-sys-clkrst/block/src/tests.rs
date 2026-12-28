@@ -170,3 +170,15 @@ fn the_reset_s_dividers_give_the_crystal_s_rates() {
     // A branch without a whole hertz has no rate.
     assert_eq!(rates(Hertz::constant::<1>(), RESET_DIVIDERS), None);
 }
+
+/// The gate opens alone: its word, `+0x180`, keeps its divider, and no other word is written.
+#[test]
+fn the_160_mhz_reference_s_gate_is_one_bit() {
+    for (found, opened) in [(0x102, 0x102), (0x002, 0x102), (u32::MAX, u32::MAX)] {
+        let mut memory = words(found);
+        let mut expected = memory.clone();
+        expected[0x180 / 4] = opened;
+        device(&mut memory).open_reference_160m();
+        assert_eq!(memory, expected);
+    }
+}

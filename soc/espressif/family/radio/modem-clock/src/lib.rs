@@ -18,7 +18,7 @@
 //! dependencies.
 //!
 //! The facts are the vendor's: which module needs which clock, the devices'
-//! order, and that a source opens before its gate and closes after it. The
+//! order. The
 //! accounting, its set and its edges, is this crate's own.
 //!
 //! SOURCE: ESP-IDF `4d59230ddff16327812782151ef0afef202dc6d7`,

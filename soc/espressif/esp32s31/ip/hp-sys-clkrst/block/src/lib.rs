@@ -299,6 +299,20 @@ impl<P: Placement> BootClocks<P> {
         self.part.root_clk_ctrl0_reg_soc_clk_update_busy()
     }
 
+    /// Open the gate of the 160 MHz reference, a third of the 480 MHz PLL; its divider stays at its
+    /// reset's. Three run from it: the console's chain, the loop of the automatic voltage and the
+    /// radio. The chip's reset leaves it open (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`), and
+    /// that says nothing of who answers for it, so the owner of the PLL's chain writes it once,
+    /// before any share is out, and nobody closes it (`HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128`).
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
+    pub fn open_reference_160m(&mut self) {
+        self.part.modify_ref_160m_ctrl0(|w| {
+            w.set_reg_ref_160m_clk_en();
+        });
+    }
+
     /// Let the CPU PLL's calibration run: `CPU_PLL_CAL_STOP` cleared.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2 `clk_tree_ll.h:458-479` (calibration started

@@ -220,18 +220,11 @@ fn domain<'l, A: Answers, M: Copy>(
             memories.wifi_mac,
         )?),
     };
-    let platform = crate::power::platform::PlatformClocks::of_parts(
-        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
-            pac::modem_lpcon::ModemLpconChipClocks::new(Block::hooked(log, memories.modem_lpcon)?),
-        ),
-        pac::hp_sys_clkrst::HpSysClkrstPll160::new(Block::hooked(log, memories.hp_sys_clkrst)?),
-    );
     Ok(crate::radio::domain::RadioDomain::new(
         crate::radio::modem::SharedRadioRegisters {
             radio_phy: registers,
             coexistence,
             shared_radio,
-            platform,
         },
         PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
     ))
@@ -299,6 +292,7 @@ fn parts<A: Answers, M: Copy>(
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel @ wifi_bb,
         phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset @ wifi_mac,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio @ hp_sys_clkrst,
+        modem_lpcon_chip_clocks: modem_lpcon::ModemLpconChipClocks @ modem_lpcon,
         pmu_radio: pmu::PmuRadio @ pmu,
         pmu_active_ck_power: pmu::PmuActiveCkPower @ pmu,
         modem_syscon_radio: modem_syscon::ModemSysconRadio @ modem_syscon,
@@ -347,6 +341,9 @@ fn parts<A: Answers, M: Copy>(
             phy_frequency_channel_oracle_wifi_mac,
             modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
                 hp_sys_clkrst_radio,
+            ),
+            modem_lpcon_gates: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
+                modem_lpcon_chip_clocks,
             ),
             radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(pmu_radio),
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(

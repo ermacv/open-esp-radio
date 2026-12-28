@@ -20,7 +20,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     DcodePair, PhyCalibrationSnapshot, PhyObserver, Rf,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, SensorSupply};
-use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
 /// The most power, clock and reset words one reading of them holds.
@@ -303,14 +302,9 @@ pub(crate) async fn counted<F: core::future::Future>(
 
 /// The power, clock and reset words written into `readings`, emptied
 /// first: a power turn's and a wake's, in the place they are kept.
-fn words_into(
-    readings: &mut PowerReadings,
-    observed: (RadioPowerWords, ModemBus<'_>),
-    sar: u32,
-    platform: ChipClockWords,
-) {
+fn words_into(readings: &mut PowerReadings, observed: (RadioPowerWords, ModemBus<'_>), sar: u32) {
     readings.clear();
-    power(readings, observed, sar, platform);
+    power(readings, observed, sar);
 }
 
 fn signed(readings: &mut Readings, item: Item, values: impl IntoIterator<Item = i32>) {
@@ -508,13 +502,11 @@ pub(crate) fn up(
     {
         let radio = phy.radio();
         let observed = radio.observe_power();
-        let platform = radio.observe_platform_clocks(&observed.1);
         cause_and_power(
             readings,
             reset_cause,
             observed,
             sensor.supply().observe_power_word(),
-            platform,
         );
     }
     let (calibration, frequency) = match phy.rf() {
@@ -628,8 +620,7 @@ pub(crate) fn power_words_into<'s>(
 /// The same, written behind what `readings` holds.
 fn read_words_into(readings: &mut PowerReadings, radio: &Radio, sar: u32) {
     let observed = radio.observe_power();
-    let platform = radio.observe_platform_clocks(&observed.1);
-    words_into(readings, observed, sar, platform);
+    words_into(readings, observed, sar);
 }
 
 /// The power words after a take-down. The last release leaves the modem's

@@ -12,7 +12,6 @@ use oer_soc_espressif_esp32s31_hal::{
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::Found;
-use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 
 /// The most readings a snapshot holds: the bring-up's registers, the
@@ -55,18 +54,23 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
 }
 
 /// The snapshot before the bring-up into `readings`, which are empty: the
-/// reset cause, the radio's and the platform clocks' power, clock and reset
-/// words as the previous run left them, and how the console was found.
+/// reset cause, the radio's power, clock and reset words and the 160 MHz reference's as the previous run left them, and how the console was found.
 pub(crate) fn cold(
     readings: &mut Readings,
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
     agc_disable: Value,
-    platform: ChipClockWords,
+    reference_160m: u32,
     (console, debugger): (Found, Attached),
 ) {
-    cause_and_power(readings, reset_cause, observed, sar, platform);
+    cause_and_power(readings, reset_cause, observed, sar);
+    push(
+        readings,
+        Item::HpSysClkrstRef160mCtrl0,
+        0,
+        Value::Word(reference_160m),
+    );
     // Before the first registration: the AGC's disable gate as the boot
     // left it, beside the reset's cause.
     push(readings, Item::AgcDisableGate, 0, agc_disable);
@@ -137,29 +141,20 @@ pub(crate) fn cause_and_power(
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
-    platform: ChipClockWords,
 ) {
     push(readings, Item::ResetCause, 0, Value::Word(reset_cause));
-    power(readings, observed, sar, platform);
+    power(readings, observed, sar);
 }
 
 /// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]),
 /// the temperature sensor's SAR power and reset word `sar` as its owner
-/// observes it, and the platform clocks' ([`Radio::observe_platform_clocks`]):
-/// a modem block's word unreadable while its register bus is closed.
+/// observes it: a modem block's word unreadable while its register bus is closed.
 pub(crate) fn power<const N: usize>(
     readings: &mut heapless::Vec<Reading, N>,
     observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
-    platform: ChipClockWords,
 ) {
     let (words, bus) = observed;
-    let pll = Value::Word(platform.hp_sys_clkrst_ref_160m_ctrl0);
-    let lpcon = platform
-        .modem_lpcon_clk_conf
-        .map_or(Value::Unreadable, Value::Word);
-    push(readings, Item::HpSysClkrstRef160mCtrl0, 0, pll);
-    push(readings, Item::ModemLpconClkConf, 0, lpcon);
     for (item, word) in [
         (Item::PmuHpActiveIcgModem, words.pmu_hp_active_icg_modem),
         (Item::PmuHpActiveHpCkPower, words.pmu_hp_active_hp_ck_power),
@@ -189,6 +184,7 @@ pub(crate) fn power<const N: usize>(
             Item::ModemSysconWifiBbCfg,
             modem.map(|m| m.syscon_wifi_bb_cfg),
         ),
+        (Item::ModemLpconClkConf, modem.map(|m| m.lpcon_clk_conf)),
         (
             Item::ModemLpconLpTimerConf,
             modem.map(|m| m.lpcon_lp_timer_conf),

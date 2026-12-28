@@ -72,7 +72,7 @@ impl Clocks {
         let (trunk, shares) = clocks.share_out();
         (
             RunningClocks {
-                _tree: SharedClockTree {
+                tree: SharedClockTree {
                     trunk,
                     divider,
                     memory_divider,
@@ -87,5 +87,12 @@ impl Clocks {
 
 /// The clock tree while somebody runs from it. It stays with the start.
 pub struct RunningClocks {
-    _tree: SharedClockTree,
+    tree: SharedClockTree,
+}
+
+impl RunningClocks {
+    /// The word of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> u32 {
+        self.tree.trunk.observe_reference_160m()
+    }
 }

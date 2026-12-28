@@ -19,14 +19,12 @@
 //! neither can refuse. The authority to hold and release the PHY's and its
 //! calibration's modules is the PHY's one right ([`PhyStateRight`]), which
 //! the PHY's handle keeps for its life; Wi-Fi's is its partition's owner.
-//! The domain's own platform clocks
-//! ([`crate::power::platform`]) give the upstream 160 MHz source, the
-//! analog-I2C master clock and coexistence's clock.
+//! What each edge writes is [`crate::radio::modem`]'s.
 //!
 //! The domain is not a coexistence grant: it serializes register access, not
 //! air time.
 
-use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution};
+use crate::power::clock::{ModemClockModule, ModemClocks};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
@@ -152,10 +150,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         oer_soc_espressif_family_radio_modem_clock::execution::acquire(
             &mut state.clocks,
             module,
-            &mut ModemExecution {
-                port: &mut state.registers.radio_phy,
-                platform: &mut state.registers.platform,
-            },
+            &mut state.registers.radio_phy,
         );
     }
 
@@ -164,10 +159,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         oer_soc_espressif_family_radio_modem_clock::execution::release(
             &mut state.clocks,
             module,
-            &mut ModemExecution {
-                port: &mut state.registers.radio_phy,
-                platform: &mut state.registers.platform,
-            },
+            &mut state.registers.radio_phy,
         );
     }
 
@@ -241,7 +233,13 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
     /// SOURCE: HW_S31_WIFI_START_WITHOUT_THE_COMMON_PULSE_20261225.
     pub(crate) fn power_up(self) -> WifiPowered<'r, P> {
         let registers = &mut self.radio.state_mut().registers;
-        registers.platform.open_wifi_power();
+        // SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
+        // and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
+        registers
+            .radio_phy
+            .peripherals
+            .modem_lpcon_gates
+            .set_wifi_power(ClockGate::Enabled);
         oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
             &mut registers.radio_phy,
         );
@@ -251,13 +249,9 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
     /// Wi-Fi's power-down: its low-power clock deselected to its reset
     /// values, and its power gate closes last.
     pub(crate) fn power_down(&mut self) {
-        let registers = &mut self.radio.state_mut().registers;
-        registers
-            .radio_phy
-            .peripherals
-            .modem_lpcon_power
-            .deselect_wifi();
-        registers.platform.close_wifi_power();
+        let parts = &mut self.radio.state_mut().registers.radio_phy.peripherals;
+        parts.modem_lpcon_power.deselect_wifi();
+        parts.modem_lpcon_gates.set_wifi_power(ClockGate::Disabled);
     }
 
     /// Release the module (`modem_clock_module_disable(PERIPH_WIFI_MODULE)`): with the last hold of
@@ -297,16 +291,6 @@ impl<P: RadioPlacement> RadioDomain<P> {
         self.state().phy.registration_epoch()
     }
 
-    /// The platform clock words as the hardware has them, the modem
-    /// low-power word only behind the open modem register bus `bus`
-    /// ([`Self::observe_power`]). Writes nothing.
-    pub fn observe_platform_clocks(
-        &self,
-        bus: &crate::radio::phy::power_words::ModemBus<'_>,
-    ) -> crate::power::ChipClockWords {
-        self.state().registers.platform.observe(bus)
-    }
-
     /// Whether each modem clock dependency `module` lists is on, for a test
     /// of the accounting.
     #[cfg(test)]
@@ -343,3 +327,4 @@ mod tests;
 use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;

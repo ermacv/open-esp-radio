@@ -29,7 +29,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// This is the source and divider half of
     /// `modem_clock_select_lp_clock_source(PERIPH_WIFI_MODULE, src, 0)` as run
     /// by `esp_perip_clk_init`. The Wi-Fi power gate is not here: Wi-Fi's
-    /// power-up opens it first (`PlatformClocks::open_wifi_power`).
+    /// power-up opens it first (`WifiClocked::power_up`).
     #[doc(hidden)]
     pub fn select_wifi_low_power_clock(&mut self, source: WifiLowPowerClockSource) {
         self.peripherals

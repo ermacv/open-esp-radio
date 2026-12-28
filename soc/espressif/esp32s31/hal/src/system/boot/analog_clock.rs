@@ -20,8 +20,8 @@
 //! opens the master's map and the active code instead. Whether the bus answers
 //! under a loader that does neither has not been seen.
 //!
-//! In stage two the radio's platform clocks are these fields' one writer
-//! (`power/platform.rs`); the bootstrap's image holds them alone.
+//! In stage two the radio's domain is these fields' one writer
+//! (`radio/modem/clock_device.rs`); the bootstrap's image holds them alone.
 //!
 //! SOURCE: ESP-IDF 9a97f6c5
 //! `components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:54-58`
