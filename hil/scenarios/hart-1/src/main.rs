@@ -911,7 +911,8 @@ fn ends_under_a_looking_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
 const STRAY_LINE: u8 = 30;
 
 fn a_line_without_a_handler(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    for hart in [Which::Hart0, Which::Hart1] {
+    for (number, hart) in [Which::Hart0, Which::Hart1].into_iter().enumerate() {
+        cx.raises_unserved(number, STRAY_LINE)?;
         // Twice: the hart that went on is entered again.
         for _ in 0..2 {
             let strayed = cx.call(Stray { hart }, ANSWER)?;

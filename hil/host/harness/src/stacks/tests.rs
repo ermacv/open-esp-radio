@@ -7,6 +7,7 @@ use super::*;
 use crate::run::{self, Verdict};
 use crate::tests::{SCENARIO, hello};
 use crate::{Case, Failure, fakes};
+use oer_protocols_hil_protocol::{GetUnservedLines, UnservedLines};
 
 fn measured(bounds: &[(&str, u64, bool)]) -> Measurements {
     let mut measured = Measurements::default();
@@ -34,13 +35,24 @@ fn proven() -> Measurements {
     ])
 }
 
-/// Run a case that ends as `run` does over a device whose stacks went `task` and 1 088 octets
-/// deep, its image measured as `measured`; `None`: it does not say.
+/// [`verdicts`] of one case, no interrupt of whose device has no handler.
 fn verdict(
     measured: &Measurements,
     task: Option<u32>,
     run: fn(&mut crate::Cx<'_>) -> Result<(), Failure>,
 ) -> (Verdict, serde_json::Value) {
+    let (mut verdicts, told) = verdicts(measured, task, [0; 2], &[Case { name: "case", run }]);
+    (verdicts.remove(0), told)
+}
+
+/// Run `cases` over a device whose stacks went `task` and 1 088 octets deep, its image measured as
+/// `measured`; `None`: it does not say. The lines `harts` raised an interrupt that nobody serves.
+fn verdicts(
+    measured: &Measurements,
+    task: Option<u32>,
+    harts: [u64; 2],
+    cases: &[Case],
+) -> (Vec<Verdict>, serde_json::Value) {
     let (mut device, link) = Device::new(7);
     let server = thread::spawn(move || {
         device.hello(hello());
@@ -59,30 +71,32 @@ fn verdict(
                     );
                 }
                 (Some(GetStackDepths), None) => device.unanswered(),
+                (None, _) if request.decode() == Some(GetUnservedLines) => {
+                    device.send(request.request_id, &UnservedLines { harts });
+                }
                 (None, _) => crate::tests::answer_one(&mut device, &request),
             }
         }
     });
     let board = fakes::FakeBoard::new(Vec::new());
     let mut dut = [crate::tests::dut(link, &board).with_bounds(Bounds::of(measured))];
-    let case = Case { name: "case", run };
+    let cases = cases.iter().collect::<Vec<_>>();
     let ran = run::cases(
         &mut dut,
         &SCENARIO,
-        &[&case],
+        &cases,
         &fakes::NO_EQUIPMENT,
         &mut Vec::new(),
         &mut Vec::new(),
     );
     drop(dut);
     server.join().expect("the device");
-    let verdict = ran
+    let verdicts = ran
         .outcomes
         .iter()
-        .find(|outcome| outcome.case.is_some())
-        .expect("the case's outcome")
-        .verdict
-        .clone();
+        .filter(|outcome| outcome.case.is_some())
+        .map(|outcome| outcome.verdict.clone())
+        .collect();
     let told = ran
         .measurements
         .iter()
@@ -90,7 +104,7 @@ fn verdict(
         .expect("what the stacks came to")
         .value
         .clone();
-    (verdict, told)
+    (verdicts, told)
 }
 
 #[test]
@@ -159,4 +173,27 @@ fn a_failure_stays_one_where_nothing_was_compared() {
         Err(Failure::Fail("its own".to_owned()))
     });
     assert_eq!(verdict, Verdict::Fail("its own".to_owned()));
+}
+
+/// An interrupt without a handler fails the case that it was told in, whatever the case said, and none
+/// behind it; one that a case raises itself fails none.
+#[test]
+fn an_interrupt_that_nobody_serves_fails_one_case() {
+    let quiet = Case {
+        name: "quiet",
+        run: |_| Ok(()),
+    };
+    let raises = Case {
+        name: "raises",
+        run: |cx| cx.raises_unserved(1, 30),
+    };
+    let told = [1 << 5, 1 << 30];
+    let (verdicts, _) = verdicts(&proven(), Some(40), told, &[raises, quiet]);
+    assert_eq!(
+        verdicts,
+        [
+            Verdict::Fail("line 5 of hart 0 raised an interrupt that nobody serves".to_owned()),
+            Verdict::Pass,
+        ]
+    );
 }

@@ -21,6 +21,8 @@ oer_protocols_host_link_wire::messages! {
     topic BootEvidence = "base/boot";
     endpoint GetStackDepths = "base/stacks/get" => StackDepths;
     topic StackDepths = "base/stacks";
+    endpoint GetUnservedLines = "base/unserved/get" => UnservedLines;
+    topic UnservedLines = "base/unserved";
 }
 
 /// Query the current boot without changing any radio state.
@@ -43,6 +45,18 @@ pub struct StackDepths {
 pub struct HartStacks {
     pub task: u32,
     pub interrupt: u32,
+}
+
+/// Ask which interrupts came though nobody serves them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct GetUnservedLines;
+
+/// The lines of each hart's interrupt controller that raised an interrupt since the chip's reset though
+/// the image has no handler for them, by the hart's number: a bit a line, the first line's the lowest.
+/// Each was closed at its first entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct UnservedLines {
+    pub harts: [u64; 2],
 }
 
 #[cfg(test)]
