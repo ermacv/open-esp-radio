@@ -8,7 +8,7 @@
 //! address. Whether the loop [waits](Turns::Wait) or [counts](Turns::Count)
 //! is asked of the registers it carries: one that moves by itself from turn
 //! to turn ends the loop whatever the load reads. So does a branch that
-//! constants of the loop itself turn out of it ([`Ring::is_spent`]): it is
+//! constants, of the loop itself and from before it, turn out of it ([`Ring::is_spent`]): it is
 //! passed for a few turns at most. What a load or a CSR gives
 //! moves nothing by itself, so a poll up to a deadline waits. An atomic update made of
 //! `lr` and `sc` does neither: it goes round only where the word [changed](Turns::Change)
@@ -27,6 +27,7 @@ use oer_analysis_riscv_decode::{
     AccessKind, Comparison, Computation, Extensions, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, decode,
 };
+use oer_analysis_riscv_model::CallAbi;
 use oer_portable_values_address_space::{Address, Image};
 
 /// What the value analysis knows of the address one load reads.
@@ -379,30 +380,86 @@ fn turns_on_a_change(
 /// The values that a register may hold.
 type Values = BTreeSet<u32>;
 
-/// The computations followed back from a branch, one of another, at the most.
-const DEPTH: usize = 8;
+/// The most values that a computation of the loop is followed for: a counter has one or two.
+const VALUES: usize = 64;
+
+/// A function as a whole, for what a loop of it finds in a register that it never writes.
+struct Whole {
+    backward: Graph,
+    start: Address<Image>,
+    /// Every jump of the function is known by its targets, so no way in is missing.
+    closed: bool,
+}
+
+impl Whole {
+    /// What `register` holds at `at`: the constants that its writes give, on every way back. None
+    /// where another value may stand there: a way back to the function's start, a write that is
+    /// no constant, a call that may lose the register.
+    fn constants(&self, code: &Code, register: Reg, at: Address<Image>) -> Option<Values> {
+        if !self.closed {
+            return None;
+        }
+        let kept = CallAbi::RiscvInteger.preserved().contains(&register);
+        let mut values = Values::new();
+        let mut seen = BTreeSet::from([at]);
+        let mut work = vec![at];
+        while let Some(to) = work.pop() {
+            if to == self.start {
+                return None;
+            }
+            for &from in self.backward.get(&to)? {
+                let &instruction = code.get(&from)?;
+                if writes(instruction).any(|written| written == register) {
+                    let computation = instruction.value().single()?;
+                    values.insert(without_zero(computation).constant(from)?);
+                } else if !kept && calls(instruction) {
+                    return None;
+                } else if seen.insert(from) {
+                    work.push(from);
+                }
+            }
+        }
+        (!values.is_empty()).then_some(values)
+    }
+}
+
+/// Whether `instruction` calls: a jump that links.
+fn calls(instruction: Instruction) -> bool {
+    matches!(instruction.flow(), Flow::Jump { link, .. } if link.written().is_some())
+}
+
+/// `computation` with the zero register's value in its place.
+fn without_zero(computation: Computation) -> Computation {
+    let zero = |input| match input {
+        Input::Register(Reg::ZERO) => Input::Immediate(0),
+        other => other,
+    };
+    Computation {
+        left: zero(computation.left),
+        right: zero(computation.right),
+        ..computation
+    }
+}
 
 /// The nodes `part` of a function's loops.
 struct Ring<'a> {
     code: &'a Code,
     forward: &'a Graph,
     backward: &'a Graph,
+    whole: &'a Whole,
     part: &'a BTreeSet<Address<Image>>,
 }
 
-impl Ring<'_> {
-    /// The one node of the ring that leads to `at`, if there is one alone.
-    fn before(&self, at: Address<Image>) -> Option<Address<Image>> {
-        let mut inside = self
-            .backward
-            .get(&at)
-            .into_iter()
-            .flatten()
-            .filter(|from| self.part.contains(from));
-        let first = inside.next().copied();
-        first.filter(|_| inside.next().is_none())
-    }
+/// What a question of a branch found on its way.
+#[derive(Default)]
+struct Followed {
+    /// The registers whose writes in the ring were followed.
+    registers: BTreeSet<Reg>,
+    /// What each write gives: none while it is asked, so one made of itself gives nothing.
+    writes: BTreeMap<(Reg, Address<Image>), Option<Values>>,
+}
 
+impl Ring<'_> {
     /// The nodes of the ring that write `register`.
     fn writers(&self, register: Reg) -> impl Iterator<Item = Address<Image>> {
         self.part.iter().copied().filter(move |at| {
@@ -412,79 +469,79 @@ impl Ring<'_> {
         })
     }
 
-    /// The constants that the ring writes into `register`, where it writes nothing else into
-    /// it and writes it at all.
-    fn constants(&self, register: Reg) -> Option<Values> {
-        let values: Values = self
-            .writers(register)
-            .map(|at| {
-                let computation = self.code.get(&at)?.value().single()?;
-                let zero = |input| match input {
-                    Input::Register(Reg::ZERO) => Input::Immediate(0),
-                    other => other,
-                };
-                Computation {
-                    left: zero(computation.left),
-                    right: zero(computation.right),
-                    ..computation
+    /// The writes of `register` that reach `at` on the ways round.
+    fn reaching(&self, register: Reg, at: Address<Image>) -> BTreeSet<Address<Image>> {
+        let writers: BTreeSet<_> = self.writers(register).collect();
+        let mut reaching = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut work = vec![at];
+        while let Some(to) = work.pop() {
+            for &from in self.backward.get(&to).into_iter().flatten() {
+                if writers.contains(&from) {
+                    reaching.insert(from);
+                } else if self.part.contains(&from) && seen.insert(from) {
+                    work.push(from);
                 }
-                .constant(at)
-            })
-            .collect::<Option<_>>()?;
-        (!values.is_empty()).then_some(values)
+            }
+        }
+        reaching
     }
 
     /// What `register` holds as the ring comes to `at`, once each of the registers that it is
-    /// made of, which go to `made_of`, has had a write of the ring: followed back while one
-    /// node alone leads on, and from there the constants that the ring writes.
-    fn values(
-        &self,
-        register: Reg,
-        at: Address<Image>,
-        depth: usize,
-        made_of: &mut BTreeSet<Reg>,
-    ) -> Option<Values> {
+    /// made of has had a write of the ring: the values that the writes reaching `at` give, on all
+    /// the ways round, or the constants that stood in it before the ring, which never writes it.
+    fn values(&self, register: Reg, at: Address<Image>, followed: &mut Followed) -> Option<Values> {
         if register == Reg::ZERO {
             return Some([0].into());
         }
-        let mut to = at;
-        // As many steps as the ring has nodes: one more would go round it.
-        for _ in self.part {
-            let Some(from) = self.before(to) else {
-                break;
-            };
-            let &instruction = self.code.get(&from)?;
-            if writes(instruction).any(|written| written == register) {
-                let computation = instruction.value().single()?;
-                let mut input = |input| match input {
-                    Input::Register(input) => {
-                        self.values(input, from, depth.checked_sub(1)?, made_of)
-                    }
-                    Input::Immediate(value) => Some([value].into()),
-                    Input::Pc => Some([from.get()].into()),
-                };
-                let (left, right) = (input(computation.left)?, input(computation.right)?);
-                return Some(
-                    left.iter()
-                        .flat_map(|&left| {
-                            right
-                                .iter()
-                                .map(move |&right| computation.op.evaluate(left, right))
-                        })
-                        .collect(),
-                );
-            }
-            to = from;
+        if self.writers(register).next().is_none() {
+            return self.whole.constants(self.code, register, at);
         }
-        made_of.insert(register);
-        self.constants(register)
+        followed.registers.insert(register);
+        let mut values = Values::new();
+        for from in self.reaching(register, at) {
+            values.extend(self.written(register, from, followed)?);
+        }
+        (!values.is_empty() && values.len() <= VALUES).then_some(values)
+    }
+
+    /// What the write of `register` at `from` gives.
+    fn written(
+        &self,
+        register: Reg,
+        from: Address<Image>,
+        followed: &mut Followed,
+    ) -> Option<Values> {
+        if let Some(known) = followed.writes.get(&(register, from)) {
+            return known.clone();
+        }
+        followed.writes.insert((register, from), None);
+        let computation = self.code.get(&from)?.value().single()?;
+        let mut input = |input| match input {
+            Input::Register(input) => self.values(input, from, followed),
+            Input::Immediate(value) => Some([value].into()),
+            Input::Pc => Some([from.get()].into()),
+        };
+        let (left, right) = (input(computation.left)?, input(computation.right)?);
+        let values: Values = left
+            .iter()
+            .flat_map(|&left| {
+                right
+                    .iter()
+                    .map(move |&right| computation.op.evaluate(left, right))
+            })
+            .collect();
+        followed
+            .writes
+            .insert((register, from), Some(values.clone()));
+        Some(values)
     }
 
     /// Whether the node `at` is a branch that the ring passes for a few turns at most. What
-    /// it compares is made of registers into which the ring writes constants alone; no way
-    /// round through the branch goes past the writes of one of them; and with any of those
-    /// constants it leaves the ring. So once a turn has written them the branch is not passed
-    /// again.
+    /// it compares is made of constants alone, the ring's and those that stood before it; no way
+    /// round through the branch goes past the writes of a register that the ring makes them in;
+    /// and with any of those values it leaves the ring. So once a turn has written them, each of
+    /// the next, the branch is not passed again.
     fn is_spent(&self, at: Address<Image>) -> bool {
         let Some(&instruction) = self.code.get(&at) else {
             return false;
@@ -498,10 +555,10 @@ impl Ring<'_> {
         else {
             return false;
         };
-        let mut made_of = BTreeSet::new();
+        let mut followed = Followed::default();
         let (Some(left), Some(right)) = (
-            self.values(left, at, DEPTH, &mut made_of),
-            self.values(right, at, DEPTH, &mut made_of),
+            self.values(left, at, &mut followed),
+            self.values(right, at, &mut followed),
         ) else {
             return false;
         };
@@ -522,7 +579,7 @@ impl Ring<'_> {
             })
         });
         leaves
-            && made_of.into_iter().all(|register| {
+            && followed.registers.into_iter().all(|register| {
                 let writers: BTreeSet<_> = self.writers(register).collect();
                 let past = |at| self.part.contains(&at) && !writers.contains(&at);
                 cycle(self.forward, self.backward, at, &past).is_empty()
@@ -538,6 +595,7 @@ fn turns(
     code: &Code,
     forward: &Graph,
     backward: &Graph,
+    whole: &Whole,
     site: Address<Image>,
     open: &impl Fn(Address<Image>) -> bool,
 ) -> Option<Turns> {
@@ -551,6 +609,7 @@ fn turns(
             code,
             forward,
             backward,
+            whole,
             part: &part,
         };
         let spent: BTreeSet<_> = part
@@ -582,12 +641,14 @@ fn turns(
 
 /// The loads of the function at `start` of `bytes`, whose graph is `edges`, that read one
 /// address at every turn of a loop past no store, call, fence or `wfi`; `addresses` is what
-/// the value analysis knows of each load.
+/// the value analysis knows of each load, and `closed` whether it knows where each of the
+/// function's jumps goes.
 pub(crate) fn polls(
     bytes: &[u8],
     start: Address<Image>,
     set: Extensions,
     edges: &[(Address<Image>, Address<Image>)],
+    closed: bool,
     addresses: &BTreeMap<Address<Image>, LoadAddress>,
 ) -> Vec<Poll> {
     // No edge leads back: no loop.
@@ -598,7 +659,13 @@ pub(crate) fn polls(
     let plain = |at: Address<Image>| code.get(&at).is_some_and(|&at| !breaks(at));
     let mut forward = Graph::new();
     let mut backward = Graph::new();
+    let mut whole = Whole {
+        backward: Graph::new(),
+        start,
+        closed,
+    };
     for &(from, to) in edges {
+        whole.backward.entry(to).or_default().insert(from);
         if plain(from) && plain(to) {
             forward.entry(from).or_default().insert(to);
             backward.entry(to).or_default().insert(from);
@@ -621,7 +688,7 @@ pub(crate) fn polls(
                 .get(&at)
                 .is_some_and(|&at| !writes(at).any(|register| register == base))
         };
-        if let Some(turns) = turns(&code, &forward, &backward, site, &stays) {
+        if let Some(turns) = turns(&code, &forward, &backward, &whole, site, &stays) {
             polls.push(Poll {
                 site,
                 address,

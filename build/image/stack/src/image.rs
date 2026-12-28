@@ -269,6 +269,8 @@ pub(crate) struct Observation {
     /// The function's own control flow: each edge from an instruction to
     /// one inside the function, a call's excepted ([`FunctionFacts::edges`]).
     pub edges: Vec<(Address<Image>, Address<Image>)>,
+    /// Whether each jump inside the function is among [`Self::edges`] by all its targets.
+    pub jumps_known: bool,
     pub(crate) open_graph: OpenGraph,
 }
 
@@ -661,11 +663,10 @@ pub(crate) fn observing<R>(
         let dynamic = observer
             .dynamic
             .is_some_and(|first| !hands_back(code, function.address, first, set));
-        let complete = summary.coverage.decoding
+        let jumps_known = summary.coverage.decoding
             && observer.open_graph.closed()
-            && observer.unexpanded.is_empty()
-            && !dynamic
-            && !observer.expression_limited;
+            && observer.unexpanded.is_empty();
+        let complete = jumps_known && !dynamic && !observer.expression_limited;
         let depth = (!dynamic)
             .then(|| Offset::of_field("deepest sp", observer.deepest.unsigned_abs()))
             .transpose()?;
@@ -686,6 +687,7 @@ pub(crate) fn observing<R>(
             site_registers: observer.site_registers,
             loads: observer.loads,
             predecessors: observer.predecessors,
+            jumps_known,
             edges: {
                 let mut edges = observer.edges;
                 edges.sort_unstable();
