@@ -54,3 +54,8 @@ pub(crate) fn transmit_targets()
 
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}
+
+/// A measure: the image's size moved past one that its encoder refuses.
+#[cfg(target_arch = "riscv32")]
+#[used]
+static MOVES_THE_SIZE: [u8; 8_192] = [1; 8_192];
