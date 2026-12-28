@@ -102,10 +102,9 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
         RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
-        RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
-        RsnPairwiseRenewal, RsnStaAnswer, RsnStaAssociation, RsnStaDeadlineEvent, RsnStaEapol,
-        RsnStaEnd, RsnStaError, RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline,
-        RsnStaResponseWait,
+        RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest, RsnPairwiseKeys,
+        RsnStaAnswer, RsnStaAssociation, RsnStaConnected, RsnStaDeadlineEvent, RsnStaEapol,
+        RsnStaEnd, RsnStaError, RsnStaHandshake, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
@@ -923,7 +922,7 @@ enum Change<T: StaTypes, C: InstanceChannel> {
     Idle,
     Scan(Scan<C>),
     Join(NewJoin<C>),
-    Handshake(NewHandshake<T, C>),
+    Handshake(Handshake<T, C>),
     Leave {
         reason: StaDisconnectReason,
         step: LeaveStep,
@@ -1033,22 +1032,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
                     step: JoinStep::NeedLease,
                 });
             }
-            Change::Handshake(new) => {
-                *self = Self::Handshake(Handshake {
-                    bssid: new.bssid,
-                    channel: new.channel,
-                    rate: new.rate,
-                    association_id: new.association_id,
-                    qos: new.qos,
-                    peer: new.peer,
-                    edca: new.edca,
-                    supplicant: new.supplicant,
-                    spp: new.spp,
-                    pmk: new.pmk,
-                    deadline: new.deadline,
-                    step: HandshakeStep::Await,
-                })
-            }
+            Change::Handshake(new) => *self = Self::Handshake(new),
             Change::Report(reason) => *self = Self::Report(reason),
             Change::Leave { reason, step } => self.leave(reason, step),
             Change::Confirm {
@@ -1397,23 +1381,6 @@ impl AssociationKey {
 }
 
 /// The WPA2 four-way handshake with the joined access point.
-struct NewHandshake<T: StaTypes, C: InstanceChannel> {
-    bssid: Bssid,
-    channel: C,
-    /// The rate of the station's own frames, which every station of the BSS receives.
-    rate: LegacyRate,
-    association_id: AidField,
-    qos: PeerQos,
-    peer: Peer<T::RxMeta>,
-    /// The EDCA set in force, checked where it entered.
-    edca: SupportedEdca<C::Caps>,
-    supplicant: RsnStaHandshake,
-    spp: oer_protocols_ieee80211_wire::security::Spp,
-    pmk: Pmk,
-    /// The deadline of the message the station waits for.
-    deadline: RsnStaResponseDeadline,
-}
-
 struct Handshake<T: StaTypes, C: InstanceChannel> {
     bssid: Bssid,
     channel: C,
@@ -1429,16 +1396,6 @@ struct Handshake<T: StaTypes, C: InstanceChannel> {
     pmk: Pmk,
     /// The deadline of the message the station waits for.
     deadline: RsnStaResponseDeadline,
-    step: HandshakeStep,
-}
-
-/// The handshake's step.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HandshakeStep {
-    /// Waiting for the access point's next message.
-    Await,
-    /// Message 2 is owed.
-    Send,
 }
 
 /// The connected station.
@@ -1874,7 +1831,7 @@ impl ConnectedRsn {
     /// The keys of a renewal's Message 3, verified at `now`: what the station
     /// still owed of an earlier handshake is obsolete, since the access point
     /// now takes what the new PTK authenticates.
-    fn renewed(&mut self, keys: RsnPairwiseRenewal, (now, within): (Instant, Duration)) {
+    fn renewed(&mut self, keys: RsnPairwiseKeys, (now, within): (Instant, Duration)) {
         let deadline = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, within, now);
         self.deferred = DeferredEapol::Empty;
         if self.pairwise.owed() {
@@ -2024,10 +1981,9 @@ const fn end_code<S>(end: &RsnStaEnd<S>) -> ReasonCode {
             | RsnFrameError::MissingRsnxe
             | RsnFrameError::UnexpectedRsnxe,
         ) => ReasonCode::HANDSHAKE_ELEMENT_MISMATCH,
-        RsnStaEnd::KeyDataTooLong
-        | RsnStaEnd::KeyUnwrap(_)
-        | RsnStaEnd::KeyData(_)
-        | RsnStaEnd::Unrequested => ReasonCode::UNSPECIFIED,
+        RsnStaEnd::KeyDataTooLong | RsnStaEnd::KeyUnwrap(_) | RsnStaEnd::KeyData(_) => {
+            ReasonCode::UNSPECIFIED
+        }
     }
 }
 
@@ -2107,7 +2063,7 @@ struct EapolResponse {
 /// The pairwise key's renewal, from its verified Message 3 to the group key
 /// that came with it.
 struct Renewal {
-    keys: RsnPairwiseRenewal,
+    keys: RsnPairwiseKeys,
     /// Message 4, which brings the keys as it is delivered.
     answer: RenewalAnswer,
     /// It is delivered by this deadline, or the station leaves.
@@ -3602,17 +3558,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     ReasonCode::DEAUTH_LEAVING,
                 )
             }
-            (State::Handshake(handshake), done) => match (handshake.step, done) {
-                (_, Done::Tick)
-                    if matches!(
-                        handshake.deadline.poll(now),
-                        RsnStaDeadlineEvent::Expired { .. }
-                    ) =>
-                {
-                    leave_handshake(handshake, ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT)
-                }
-                _ => Change::Keep,
-            },
+            (State::Handshake(handshake), Done::Tick)
+                if matches!(
+                    handshake.deadline.poll(now),
+                    RsnStaDeadlineEvent::Expired { .. }
+                ) =>
+            {
+                leave_handshake(handshake, ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT)
+            }
             (State::Leave(leave), done) => {
                 leave.step = match (leave.step, done) {
                     (
@@ -4855,9 +4808,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         protection: EapolProtection,
         aes: &mut E,
     ) -> Change<T, C> {
-        if handshake.step != HandshakeStep::Await {
-            return Change::Keep;
-        }
         // Message 3's key data is unwrapped here, in the step that takes it.
         let received = handshake.supplicant.on_eapol(eapol, &handshake.pmk, aes);
         match received {
@@ -4871,14 +4821,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         now,
                     );
                 }
-                handshake.step = HandshakeStep::Send;
                 Change::Keep
             }
-            Ok(RsnStaEapol::Install(request)) => self.install_first(handshake, request, protection),
+            Ok(RsnStaEapol::Connected(connected)) => {
+                self.install_first(handshake, connected, protection)
+            }
             // The handshake ended: the role takes down what it installed.
             Ok(RsnStaEapol::End(end)) => leave_handshake(handshake, end_code(&end)),
             // A peer frame the handshake refuses changes nothing.
-            Ok(RsnStaEapol::None) | Err(RsnStaError::Rejected(_)) => Change::Keep,
+            Err(RsnStaError::Rejected(_)) => Change::Keep,
             Err(RsnStaError::Engine(_)) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
         }
     }
@@ -4890,24 +4841,20 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         handshake: &mut Handshake<T, C>,
         aes: &mut E,
     ) -> ActionStep<T, C> {
-        if handshake.step != HandshakeStep::Send {
-            return (Change::Keep, ActionProgress::Wait);
-        }
-        // None is owed of a handshake that no Message 1 began.
-        let Some(message) = handshake.supplicant.message2() else {
+        let Some(owed) = handshake.supplicant.owed() else {
             return (Change::Keep, ActionProgress::Wait);
         };
         let sent = self.encode_eapol(
             (handshake.bssid, handshake.qos),
             AcAdmission::from_edca(handshake.peer.associated.edca),
-            (EapolProtection::Open, &message),
+            (EapolProtection::Open, &owed.message()),
             (handshake.rate, handshake.deadline.deadline()),
             TxPurpose::HandshakeResponse,
             aes,
         );
         let unsent = match sent {
             Ok(transmit) => {
-                handshake.step = HandshakeStep::Await;
+                owed.said();
                 return (
                     Change::Keep,
                     ActionProgress::Action(Owed::Command(transmit)),
@@ -4915,7 +4862,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             // The access point says its Message 1 again.
             Err(EapolUnsent::NotGiven(NotGiven::NotMade)) => {
-                handshake.step = HandshakeStep::Await;
+                owed.said();
                 return (Change::Keep, ActionProgress::Wait);
             }
             Err(unsent) => unsent,
@@ -4942,39 +4889,34 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn install_first(
         &mut self,
         handshake: &Handshake<T, C>,
-        request: RsnStaKeyInstallRequest,
+        connected: RsnStaConnected,
         protection: EapolProtection,
     ) -> Change<T, C> {
-        let (pairwise, request) = request.into_parts();
-        let Ok(group) = self.group_word(request.group()) else {
+        let RsnStaConnected {
+            supplicant,
+            keys: RsnPairwiseKeys { pairwise, group },
+        } = connected;
+        let Ok(group_word) = self.group_word(group.group()) else {
             return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-        };
-        let brings = Brings {
-            link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
-            group_word: group,
         };
         let management = handshake.supplicant.group_management().map(|_| {
             let mut management = ManagementProtection::new();
-            if let Some(igtk) = request.igtk() {
+            if let Some(igtk) = group.igtk() {
                 management.install_igtk(igtk);
             }
             management
         });
-        match handshake
-            .supplicant
-            .complete::<core::convert::Infallible>(request.installed())
-        {
-            Ok(connected) => Change::Confirm {
-                response: EapolResponse {
-                    answer: connected.message4,
-                    protection,
-                },
-                supplicant: connected.supplicant,
-                management,
-                brings,
+        Change::Confirm {
+            response: EapolResponse {
+                answer: group.response(),
+                protection,
             },
-            // The handshake ended, and its keys go nowhere.
-            Err(_) => leave_handshake(handshake, ReasonCode::UNSPECIFIED),
+            supplicant,
+            management,
+            brings: Brings {
+                link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
+                group_word,
+            },
         }
     }
 
@@ -6234,7 +6176,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     management,
                     tx,
                 ));
-                Change::Handshake(NewHandshake {
+                Change::Handshake(Handshake {
                     spp: rsn.spp,
                     bssid,
                     channel,

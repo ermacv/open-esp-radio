@@ -64,12 +64,6 @@ fn message3_plain() -> RsnPlainKeyData<64> {
     RsnPlainKeyData::<64>::build(&RSN, &[], &gtk, None).unwrap()
 }
 
-/// The installation `request` leaves once both its keys are installed.
-fn installed(request: RsnStaKeyInstallRequest) -> RsnStaInstalled {
-    let (_pairwise, group) = request.into_parts();
-    group.installed()
-}
-
 const REFUSED: oer_portable_crypto_modes::rfc3394::KeyUnwrapError<
     oer_portable_crypto_contracts_engine::block::EngineStopped,
 > = oer_portable_crypto_modes::rfc3394::KeyUnwrapError::Engine(
@@ -188,12 +182,9 @@ fn resign_eapol_key_variant(
 fn completed_connected() -> (RsnConnectedSupplicant, Packet, Ptk) {
     let (mut handshake, message3, pmk, expected_ptk) = awaiting_encrypted_message3();
     let duplicate = message3.clone();
-    let RsnStaEapol::Install(request) = process(&mut handshake, message3, &pmk).unwrap() else {
+    let RsnStaEapol::Connected(connected) = process(&mut handshake, message3, &pmk).unwrap() else {
         panic!("Message 3 must produce one key transaction")
     };
-    let connected = handshake
-        .complete::<Infallible>(installed(request))
-        .unwrap();
     (connected.supplicant, duplicate, expected_ptk)
 }
 
@@ -217,11 +208,11 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
         ANONCE,
     )
     .unwrap();
-    assert!(handshake.message2().is_none());
+    assert!(handshake.owed().is_none());
     let RsnStaEapol::Answer = process(&mut handshake, owned(&message1), &pmk).unwrap() else {
         panic!("Message 1 must produce Message 2")
     };
-    let message2 = written(&handshake.message2().unwrap());
+    let message2 = written(&handshake.owed().unwrap().message());
     let key = message2.key_frame().unwrap();
     assert_eq!(key.replay_counter().get(), 1);
     assert_eq!(key.key_data(), &RSN);
@@ -230,26 +221,23 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     let plain = message3_plain();
     let rsc = [7, 6, 5, 4, 3, 2, 1, 0];
     let message3 = encrypted_message3(&expected_ptk, rsc, plain.as_bytes());
-    let RsnStaEapol::Install(request) = process(&mut handshake, message3, &pmk).unwrap() else {
+    let RsnStaEapol::Connected(connected) = process(&mut handshake, message3, &pmk).unwrap() else {
         panic!("Message 3 must produce one key transaction")
     };
-    assert_eq!(request.replay_counter().get(), 2);
-    assert_eq!(request.pairwise().peer(), Eui48::new(AP));
+    assert_eq!(connected.keys.group.replay_counter().get(), 2);
+    assert_eq!(connected.keys.pairwise.peer(), Eui48::new(AP));
     assert_eq!(
-        request.pairwise().key().as_bytes(),
+        connected.keys.pairwise.key().as_bytes(),
         expected_ptk.temporal_key().as_bytes()
     );
     assert_eq!(
-        request.group().kind(),
+        connected.keys.group.group().kind(),
         RsnKeyKind::Group(oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap())
     );
-    assert_eq!(request.group().receive_sequence(), &rsc);
-    assert_eq!(request.group().key().as_bytes(), &[0x5a; 16]);
+    assert_eq!(connected.keys.group.group().receive_sequence(), &rsc);
+    assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
 
-    let connected = handshake
-        .complete::<Infallible>(installed(request))
-        .unwrap();
-    let message4 = written(&connected.supplicant.answer(connected.message4));
+    let message4 = written(&connected.supplicant.answer(connected.keys.group.response()));
     assert_eq!(
         message4.key_frame().unwrap().message(),
         crate::EapolKeyMessage::PairwiseMessage4
@@ -279,10 +267,11 @@ fn invalid_message3_mic_is_refused_and_valid_retry_can_install() {
     ));
     // The forged frame stored nothing: the real one installs.
     let valid_retry = encrypted_message3(&expected_ptk, [0; 8], message3_plain().as_bytes());
-    let RsnStaEapol::Install(request) = process(&mut handshake, valid_retry, &pmk).unwrap() else {
+    let RsnStaEapol::Connected(connected) = process(&mut handshake, valid_retry, &pmk).unwrap()
+    else {
         panic!("valid M3 retry must retain the original join")
     };
-    assert_eq!(request.replay_counter().get(), 2);
+    assert_eq!(connected.keys.group.replay_counter().get(), 2);
 }
 
 /// A Message 3 that was taken is dropped as it comes again, whatever it holds and before its MIC
@@ -569,63 +558,69 @@ fn awaiting_encrypted_message3() -> (RsnStaHandshake, Packet, Pmk, Ptk) {
     (handshake, message3, pmk, ptk)
 }
 
+/// **A pairwise key is installed once.** The handshake that a Message 3 ended keeps no key and takes no message: the
+/// recorded one gives nothing, as it was and under other counters, nor does it behind a Message 1 that anybody
+/// can send, though the handshake's SNonce would verify it.
 #[test]
-fn message3_key_data_unwraps_in_the_step_into_install() {
-    let (mut handshake, message3, pmk, _) = awaiting_encrypted_message3();
-    let RsnStaEapol::Install(install) = process(&mut handshake, message3.clone(), &pmk).unwrap()
+fn a_recorded_message3_installs_nothing_behind_the_first() {
+    let (mut handshake, message3, pmk, ptk) = awaiting_encrypted_message3();
+    let Ok(RsnStaEapol::Connected(connected)) = process(&mut handshake, message3.clone(), &pmk)
     else {
-        panic!("initial key installation")
+        panic!("the first one connects")
     };
-    assert_eq!(install.replay_counter().get(), 2);
-    assert_eq!(install.group().key().as_bytes(), &[0x5a; 16]);
-    // While its keys are installed, a repeat of the same Message 3 does
-    // nothing, an older one is stale and a newer one unexpected.
-    assert!(matches!(
-        process(&mut handshake, message3.clone(), &pmk),
-        Ok(RsnStaEapol::None)
-    ));
-    let ptk = test_pmk().derive_ptk(crate::Akm::Psk, context());
+    let key = connected.keys.pairwise.key().as_bytes();
+    assert_eq!(key, ptk.temporal_key().as_bytes());
+    assert_eq!(connected.keys.group.replay_counter().get(), 2);
+    assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
+    let refused = |handshake: &mut RsnStaHandshake, packet: Packet| {
+        // The engine that refuses shows that no MIC is computed.
+        let refused = handshake.on_eapol(packet.key_frame(), &pmk, &mut Refusing);
+        assert!(matches!(
+            refused,
+            Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
+        ));
+        assert!(handshake.owed().is_none());
+    };
     let at = |counter: u64| {
         resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| {
             bytes[9..17].copy_from_slice(&counter.to_be_bytes());
         })
     };
-    assert!(matches!(
-        process(&mut handshake, at(1), &pmk),
-        Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
-    ));
-    assert!(matches!(
-        process(&mut handshake, at(3), &pmk),
-        Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
-    ));
-    // A Message 1 at or below the accepted one does nothing; a newer one is
-    // unexpected: the PTK being installed is not replaced.
-    let message1 = |counter| {
-        owned(
-            &RsnTxFrame::<512>::message1(
-                crate::Akm::Psk,
-                Eui48::new(LOCAL),
-                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
-                oer_protocols_ieee80211_wire::eapol::Nonce::new([9; 32]),
-            )
-            .unwrap(),
-        )
+    let other = Nonce::new([9; 32]);
+    for packet in [
+        message3.clone(),
+        at(1),
+        at(3),
+        unsigned_message1(1, ANONCE),
+        message3.clone(),
+        unsigned_message1(5, other),
+        message3.clone(),
+    ] {
+        refused(&mut handshake, packet);
+    }
+}
+
+/// A Message 2 is owed until it is said, and the last Message 1 is the one that it answers.
+#[test]
+fn a_message2_is_owed_until_it_is_said() {
+    let pmk = test_pmk();
+    let mut handshake = handshake();
+    let hears = |handshake: &mut RsnStaHandshake, counter| {
+        let answer = process(handshake, unsigned_message1(counter, ANONCE), &pmk);
+        assert!(matches!(answer, Ok(RsnStaEapol::Answer)));
     };
-    assert!(matches!(
-        process(&mut handshake, message1(1), &pmk),
-        Ok(RsnStaEapol::None)
-    ));
-    assert!(matches!(
-        process(&mut handshake, message1(5), &pmk),
-        Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
-    ));
-    let connected = handshake
-        .complete::<Infallible>(installed(install))
-        .unwrap();
-    assert_eq!(
-        connected.message4,
-        RsnStaAnswer::Message4(ReplayCounter::new(2))
-    );
+    let counter = |handshake: &mut RsnStaHandshake| {
+        let owed = handshake.owed().unwrap();
+        let message2 = written(&owed.message());
+        message2.key_frame().unwrap().replay_counter().get()
+    };
+    hears(&mut handshake, 1);
+    hears(&mut handshake, 2);
+    assert_eq!([(); 2].map(|()| counter(&mut handshake)), [2, 2]);
+    handshake.owed().unwrap().said();
+    assert!(handshake.owed().is_none());
+    hears(&mut handshake, 2);
+    assert_eq!(counter(&mut handshake), 2);
 }
 
 #[test]
@@ -906,22 +901,20 @@ fn a_forged_message1_keeps_nothing_out() {
                     process(&mut handshake, unsigned_message1(counter, nonce), &pmk),
                     Ok(RsnStaEapol::Answer)
                 ));
-                let answered = written(&handshake.message2().unwrap());
+                let answered = written(&handshake.owed().unwrap().message());
                 let counter = oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter);
                 assert_eq!(answered.key_frame().unwrap().replay_counter(), counter);
             }
             let message3 = encrypted_message3(&ptk, [0; 8], message3_plain().as_bytes());
-            let Ok(RsnStaEapol::Install(request)) = process(&mut handshake, message3, &pmk) else {
+            let Ok(RsnStaEapol::Connected(connected)) = process(&mut handshake, message3, &pmk)
+            else {
                 panic!("the access point's Message 3 installs: {order:?}")
             };
             assert_eq!(
-                request.pairwise().key().as_bytes(),
+                connected.keys.pairwise.key().as_bytes(),
                 ptk.temporal_key().as_bytes()
             );
-            let connected = handshake
-                .complete::<Infallible>(installed(request))
-                .unwrap();
-            let message4 = written(&connected.supplicant.answer(connected.message4));
+            let message4 = written(&connected.supplicant.answer(connected.keys.group.response()));
             let message4 = message4.key_frame().unwrap();
             assert!(message4.check_mic(&ptk, &mut SoftwareAes128).is_ok());
             assert_eq!(connected.supplicant.replay_counter().get(), 2);
@@ -950,7 +943,7 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
         let RsnStaEapol::Answer = process(handshake, message1, &pmk).unwrap() else {
             panic!("a Message 1 is answered")
         };
-        written(&handshake.message2().unwrap())
+        written(&handshake.owed().unwrap().message())
     };
     let first = answer(&mut handshake, message1(5, ANONCE));
     let again = answer(&mut handshake, message1(5, ANONCE));
@@ -980,7 +973,7 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
         Err(RsnStaError::Rejected(RsnStateError::InvalidMic))
     ));
     assert_eq!(
-        written(&handshake.message2().unwrap()).as_bytes(),
+        written(&handshake.owed().unwrap().message()).as_bytes(),
         restart.as_bytes()
     );
 }
@@ -1013,7 +1006,7 @@ fn message3_comes_behind_a_message1_and_is_taken_by_its_mic() {
     ));
     assert!(matches!(
         process(&mut handshake, at_message1, &pmk),
-        Ok(RsnStaEapol::Install(_))
+        Ok(RsnStaEapol::Connected(_))
     ));
 }
 
@@ -1060,14 +1053,12 @@ fn a_refused_message4_mic_ends_the_handshake() {
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let RsnStaEapol::Install(request) = process(&mut handshake, owned(&message3), &pmk).unwrap()
+    let RsnStaEapol::Connected(connected) =
+        process(&mut handshake, owned(&message3), &pmk).unwrap()
     else {
         panic!("Message 3 installs")
     };
-    let connected = handshake
-        .complete::<Infallible>(installed(request))
-        .unwrap();
-    let message4 = connected.supplicant.answer(connected.message4);
+    let message4 = connected.supplicant.answer(connected.keys.group.response());
     assert_eq!(
         message4.write(&mut [0; 512], &mut Refusing),
         Err(crate::frames::RsnUnwritten::Engine(
@@ -1131,7 +1122,7 @@ fn a_message1_with_another_anonce_under_the_same_counter_restarts() {
         process(&mut handshake, message1(newer_nonce), &pmk),
         Ok(RsnStaEapol::Answer)
     ));
-    let restart = written(&handshake.message2().unwrap());
+    let restart = written(&handshake.owed().unwrap().message());
     let newer_ptk = pmk.derive_ptk(
         crate::Akm::Psk,
         PtkContext {

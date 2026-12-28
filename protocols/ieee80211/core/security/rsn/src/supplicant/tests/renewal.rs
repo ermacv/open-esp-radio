@@ -78,7 +78,7 @@ fn begin(
 fn renew(
     connected: &mut RsnConnectedSupplicant,
     frame: Packet,
-) -> Result<Option<RsnPairwiseRenewal>, RsnConnectedSupplicantError<Infallible>> {
+) -> Result<Option<RsnPairwiseKeys>, RsnConnectedSupplicantError<Infallible>> {
     connected
         .on_message3(frame.key_frame(), &mut SoftwareAes128)
         .map(|message3| match message3 {

@@ -3812,13 +3812,7 @@ fn associated_is_the_first_action_after_the_association_response() {
                 assert!(world.link.is_none());
                 assert!(poll!(world, at(31)).is_none());
                 assert_eq!(world.link_actions, [LinkSeen::HandOver]);
-                assert!(matches!(
-                    world.station.state,
-                    State::Handshake(Handshake {
-                        step: HandshakeStep::Await,
-                        ..
-                    })
-                ));
+                assert!(matches!(world.station.state, State::Handshake(_)));
                 assert!(
                     world.station.poll_deadline().is_some(),
                     "waiting for M1 has a deadline"
@@ -5216,6 +5210,7 @@ fn test_he_power() -> crate::association::StaHePower {
 mod block_ack;
 mod deadlines;
 mod engine;
+mod first_handshake;
 mod he_join;
 mod key_unwrap;
 mod lent;
