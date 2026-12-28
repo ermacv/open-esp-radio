@@ -497,11 +497,9 @@ impl Negotiator {
         }
     }
 
-    /// From when on the peer is owed a frame, a DELBA or a request; [`Instant::EPOCH`]: at once.
-    pub fn owes_at(&self) -> Option<Instant> {
-        if self.delba().is_some() {
-            return Some(Instant::EPOCH);
-        }
+    /// From when on a request may go ([`Self::asks`]). A DELBA is owed as soon as it is there
+    /// ([`Self::delba`]), so no moment is said of it: what is owed now is taken before one waits.
+    pub fn asks_at(&self) -> Option<Instant> {
         match self.negotiation {
             // The engine hears of the last end first ([`Self::asks`]).
             Negotiation::Due(_, at) if self.untold == Priorities::EMPTY => Some(at),

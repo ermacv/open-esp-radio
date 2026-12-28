@@ -317,7 +317,7 @@ impl<'id> World<'id> {
             link.bss,
             rts,
         );
-        plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), ());
+        plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), (), Instant::EPOCH);
         let single = PhyRate::Legacy(LegacyRate::Ofdm24M);
         Self {
             port,
@@ -351,10 +351,12 @@ impl<'id> World<'id> {
 
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = self.next(tid);
-        self.plane.agreement(
-            QueueOf::of_tid(tid),
-            TxWindow::new(head, BlockAckWindow::new(size).unwrap()),
-        );
+        let window = TxWindow::new(head, BlockAckWindow::new(size).unwrap());
+        self.linked().agreement(tid, window);
+    }
+
+    fn linked(&mut self) -> &mut Linked<()> {
+        self.plane.linked_mut(ACCESS_POINT_PEER).unwrap()
     }
 
     /// The number `tid`'s next MPDU takes.
@@ -488,7 +490,7 @@ impl<'id> World<'id> {
             .into_iter()
             .find(|tid| self.plane.bar_owed(QueueOf::of_tid(*tid)).is_some())?;
         let head = self.plane.bar_owed(QueueOf::of_tid(tid))?;
-        self.plane.bar_written(QueueOf::of_tid(tid));
+        self.linked().bar_written(tid);
         Some((tid, head))
     }
 
@@ -629,7 +631,7 @@ fn expired_owes(model: Installed<'_>) {
         Some(2)
     );
     // Sent, it is owed no more; the window stays.
-    world.plane.bar_written(QueueOf::of_tid(BE));
+    world.linked().bar_written(BE);
     assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
     assert_eq!(
         world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
@@ -1413,7 +1415,9 @@ fn round_trip(model: Installed<'_>) {
     assert!(world.listed().is_empty());
     assert_eq!(told.lost, [DataLoss::LeftBehind; 3]);
     // The next link has numbers of its own.
-    world.plane.link(ACCESS_POINT_PEER, linking(link, 7), ());
+    world
+        .plane
+        .link(ACCESS_POINT_PEER, linking(link, 7), (), Instant::EPOCH);
     world.taken(3, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
@@ -1481,10 +1485,9 @@ fn agreement_end(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     world.publish();
-    let queue = QueueOf::of_tid(BE);
     let mut told = Told::default();
-    let plane = &mut world.plane;
-    plane.agreement_ended(queue, &mut world.port, &mut told);
+    let linked = world.plane.linked_mut(ACCESS_POINT_PEER).unwrap();
+    linked.agreement_ended(QueueOf::of_tid(BE).id(), &mut world.port, &mut told);
     assert!(told.lost.is_empty(), "all of it is on the air");
     world.block_ack(positions(&[0]));
     let settled = world.settle();
@@ -1968,7 +1971,9 @@ fn ended_link_head(model: Installed<'_>) {
     world
         .plane
         .stop(ACCESS_POINT_PEER, &mut world.port, &mut ());
-    world.plane.link(ACCESS_POINT_PEER, linking(data, 1), ());
+    world
+        .plane
+        .link(ACCESS_POINT_PEER, linking(data, 1), (), Instant::EPOCH);
     world.answer(Air::Ack);
     let settled = world.settle();
     assert!(
@@ -2400,14 +2405,14 @@ fn a_links_number_is_no_other_linked_peers() {
     };
     let [a, b, c] = [0, 1, 2].map(|at| PeerOf::of_index(Index::residue(at)));
     // Two that stay, linked first.
-    plane.link(a, new(), ());
-    plane.link(b, new(), ());
+    plane.link(a, new(), (), Instant::EPOCH);
+    plane.link(b, new(), (), Instant::EPOCH);
     let mut serials = Vec::new();
     for from in [u16::MAX - 1, 0] {
         plane.generation = LinkSerial::of(from);
-        plane.link(c, new(), ());
+        plane.link(c, new(), (), Instant::EPOCH);
         serials.push(plane.linked(c).unwrap().serial());
-        plane.link(c, new(), ());
+        plane.link(c, new(), (), Instant::EPOCH);
         serials.push(plane.linked(c).unwrap().serial());
     }
     assert_eq!(serials, [u16::MAX, 3, 4, 5].map(LinkSerial::of));

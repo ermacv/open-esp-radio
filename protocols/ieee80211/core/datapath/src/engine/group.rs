@@ -224,8 +224,8 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         self.linked().map(|linked| &linked.link)
     }
 
-    /// Link the group as `link` says.
-    pub(super) fn link(&mut self, link: NewGroupLink) {
+    /// Link the group as `link` says, from `now` on.
+    pub(super) fn link(&mut self, link: NewGroupLink, now: Instant) {
         let NewGroupLink { access_point, rate } = link;
         self.generation = self.generation.next();
         let link = NewLink {
@@ -245,7 +245,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         };
         // COPY: built here and moved into its variant, some 150 octets once a run, for the
         // audit of copies and frames.
-        self.link = GroupLink::Linked(Linked::new(link, self.generation, kept));
+        self.link = GroupLink::Linked(Linked::new(link, self.generation, kept, now));
     }
 
     /// The group's link ends: what waits of it in the port is withdrawn, and its key leaves

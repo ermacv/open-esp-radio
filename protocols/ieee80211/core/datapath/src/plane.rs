@@ -532,14 +532,14 @@ pub(crate) struct Linked<X> {
     wants: Priorities,
     /// Of each TID's agreement; without one there is nothing to end.
     idle: [Idle; 8],
-    /// When its data was let go last, after it waited: no frame's lifetime counts from
-    /// before ([`Frame::could_go`]).
+    /// When it was made, or its data was let go last, after it waited: no frame's lifetime
+    /// counts from before ([`Frame::could_go`]).
     pub(crate) let_go: Instant,
 }
 
 impl<X> Linked<X> {
-    /// The peer of `link`, of `generation`, whose holder keeps `kept` of it.
-    pub(crate) fn new(link: NewLink, generation: LinkSerial, kept: X) -> Self {
+    /// The peer of `link`, of `generation`, made at `now`, whose holder keeps `kept` of it.
+    pub(crate) fn new(link: NewLink, generation: LinkSerial, kept: X, now: Instant) -> Self {
         let NewLink { data, first } = link;
         Self {
             numbers: LinkNumbers::new(data.ends.peer_qos(), first),
@@ -550,8 +550,7 @@ impl<X> Linked<X> {
             given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
             wants: Priorities::EMPTY,
             idle: [Idle::Never; 8],
-            // Nothing of it is laid: each frame's own time is later.
-            let_go: Instant::EPOCH,
+            let_go: now,
         }
     }
 
@@ -925,6 +924,160 @@ impl<X> Linked<X> {
         }
     }
 
+    /// The BlockAckReq owed `tid`'s recipient was written, to the window's head.
+    pub(crate) fn bar_written(&mut self, tid: WmmUserPriority) {
+        self.request_is(tid, BlockAckReq::Settled);
+    }
+
+    /// The BlockAckReq that was written for `tid` came to `fate`. One that never went is
+    /// owed again, and one that nobody answered as soon as its peer answers anything; unless the
+    /// window moved since, whose BlockAckReq is owed already. Of an ended agreement none is.
+    pub(crate) fn request_ended(&mut self, tid: WmmUserPriority, fate: Fate) {
+        let next = match fate {
+            Fate::Answered => return,
+            Fate::Unanswered => BlockAckReq::Unanswered,
+            Fate::Unsent | Fate::CutShort => BlockAckReq::Owed,
+        };
+        if let Some(window) = tid.select_mut(&mut self.link.windows)
+            && window.request == BlockAckReq::Settled
+        {
+            window.request = next;
+        }
+    }
+
+    /// The frames that wait in `queue`, written under the key its link had, go
+    /// on under the one whose `numbers` these are: each takes the next of them,
+    /// in the order it goes, its record says so, and it keeps its Sequence Number, its Retry
+    /// bit and
+    /// its attempts. A frame whose number is nobody's stays as it is: an open link's, whose
+    /// controller may hold a key all the same, and an open frame of the controller's.
+    /// Its caller waited for every chain written under the key to end, so no
+    /// aggregate has frames of both. A frame that has no buffer to be written in is
+    /// lost, and the TID's window moves past it.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.3 (a packet number is used once with
+    /// one temporal key) and 9.7.3 (the MPDUs of an A-MPDU have one Key ID,
+    /// which two pairwise keys share).
+    ///
+    /// # Errors
+    ///
+    /// [`NotRenumbered`]: some may still have a number of the old key, and none
+    /// of the queue may go.
+    pub(crate) fn renumber<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        numbers: &mut KeyNumbers,
+        events: &mut E,
+    ) -> Result<(), NotRenumbered>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
+        let mut spent = Ok(());
+        let _: Rewritten = self.rewrite(queue, port, events, |ends, record, mpdu| {
+            match record.number {
+                PacketNumberOf::Nobody => {}
+                PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
+                    Ok(drawn) => {
+                        ends.renumber(mpdu, drawn.ccmp);
+                        record.number = PacketNumberOf::Key(drawn.under);
+                    }
+                    Err(_) => spent = Err(NotRenumbered),
+                },
+            }
+        });
+        spent
+    }
+
+    /// The number `back` makes of `tid`'s next one is its next: the numbers
+    /// from it on named no frame that was transmitted. Without one the
+    /// numbers stay. `own` is the interface's sequence space.
+    pub(crate) fn rewind(
+        &mut self,
+        tid: WmmUserPriority,
+        own: &mut SequenceCounter,
+        back: impl FnOnce(SequenceNumber) -> Option<SequenceNumber>,
+    ) {
+        let counter = self.numbers.counter(tid, own);
+        if let Some(next) = back(counter.peek()) {
+            *counter = SequenceCounter::new(next);
+        }
+    }
+
+    /// The oldest frame of `tid`, of the number `sequence`, was withdrawn while the link
+    /// goes on, none of the TID on the air: the window moves past it, and a BlockAckReq to
+    /// its new head is owed.
+    pub(crate) fn gave_up(&mut self, tid: WmmUserPriority, sequence: SequenceNumber) {
+        self.passed(tid, sequence.wrapping_add(1));
+    }
+
+    /// A frame of `tid` that was transmitted went home unsent again, the
+    /// port holding nothing of it: the window moves past it to the TID's
+    /// next number, and a BlockAckReq to that head is owed.
+    pub(crate) fn rehead(&mut self, tid: WmmUserPriority) {
+        if let Some(next) = self.numbers.next(tid) {
+            self.passed(tid, next);
+        }
+    }
+
+    /// A transmit agreement of `tid` runs from now on, with `window`. It may be idle for as long as
+    /// it is ([`Self::idles`]).
+    pub(crate) fn agreement(&mut self, tid: WmmUserPriority, window: TxWindow) {
+        *tid.select_mut(&mut self.link.windows) = Some(window);
+        self.wants = self.wants.without(tid);
+        *tid.select_mut(&mut self.idle) = Idle::Never;
+    }
+
+    /// The agreement of `tid`, which begins at `now`, may be idle for so long.
+    pub(crate) const fn idles(&mut self, tid: WmmUserPriority, idle: Idleness, now: Instant) {
+        *tid.select_mut(&mut self.idle) = Idle::begins(idle, now);
+    }
+
+    /// The transmit agreement of `queue`, which is the link's, ended, whoever ended it: what was sent
+    /// under it and is not acknowledged is not sent again. What waits for its retry is withdrawn here,
+    /// and a chain that is on the air leaves at its end. What was never sent goes on, alone.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.3.4 (the procedure at the originator). It lets the last MPDU
+    /// be tried once more, first and alone; that is left out here.
+    pub(crate) fn agreement_ended<
+        'id,
+        P,
+        E,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
+    {
+        let tid = queue.tid();
+        if tid.select_mut(&mut self.link.windows).take().is_none() {
+            return;
+        }
+        *tid.select_mut(&mut self.idle) = Idle::Never;
+        let list = queue.list();
+        if port.queue(list).out.get() != 0 {
+            *tid.select_mut(&mut self.under) = Under::Ended;
+        }
+        withdraw_sent(port, list, events);
+    }
+
+    /// `tid`, whose agreement began at the number its request named, has nothing in
+    /// the port: what went since, a frame of the controller's, is behind the window.
+    pub(crate) fn begins(&mut self, tid: WmmUserPriority) {
+        if let Some(next) = self.numbers.next(tid)
+            && window_head(self, tid).is_some_and(|head| head != next)
+        {
+            self.passed(tid, next);
+        }
+    }
+
     /// The TIDs whose data was laid and that have no agreement.
     pub(crate) const fn wants(&self) -> Priorities {
         self.wants
@@ -1280,6 +1433,12 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.links.each().map(PeerOf::of_index)
     }
 
+    /// Each linked peer, in their order.
+    pub(crate) fn each(&self) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<X>)> {
+        self.links()
+            .filter_map(|peer| Some((peer, self.linked(peer)?)))
+    }
+
     /// `peer`, when it is linked.
     pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<X>> {
         match peer.index().entry(&self.peers) {
@@ -1312,12 +1471,10 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.linked(peer).map(|linked| &linked.link)
     }
 
-    /// The linked peer at `address`, with its link.
-    pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &PeerLink)> {
-        self.links().find_map(|peer| {
-            let link = self.link_of(peer)?;
-            (link.ends.receiver() == address).then_some((peer, link))
-        })
+    /// The linked peer at `address`.
+    pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &Linked<X>)> {
+        self.each()
+            .find(|(_, linked)| linked.link.ends.receiver() == address)
     }
 
     /// The same peer, lent.
@@ -1387,38 +1544,18 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             .map(|window| window.head)
     }
 
-    /// The BlockAckReq owed `queue`'s recipient was written, to the window's head.
-    pub(crate) fn bar_written(&mut self, queue: QueueOf<I, COUNT>) {
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            linked.request_is(queue.tid(), BlockAckReq::Settled);
-        }
-    }
-
-    /// The BlockAckReq that was written for `queue` came to `fate`. One that never went is
-    /// owed again, and one that nobody answered as soon as its peer answers anything; unless the
-    /// window moved since, whose BlockAckReq is owed already. Of an ended agreement none is.
-    pub(crate) fn request_ended(&mut self, queue: QueueOf<I, COUNT>, fate: Fate) {
-        let tid = queue.tid();
-        let next = match fate {
-            Fate::Answered => return,
-            Fate::Unanswered => BlockAckReq::Unanswered,
-            Fate::Unsent | Fate::CutShort => BlockAckReq::Owed,
-        };
-        if let Some(linked) = self.linked_mut(queue.peer())
-            && tid
-                .select(&linked.link.windows)
-                .is_some_and(|window| window.request == BlockAckReq::Settled)
-        {
-            linked.request_is(tid, next);
-        }
-    }
-
     /// The peer whose link is of the generation `serial`, while it holds.
     pub(crate) fn of_serial(&self, serial: LinkSerial) -> Option<(PeerOf<I, COUNT>, &Linked<X>)> {
-        self.links().find_map(|peer| {
-            let linked = self.linked(peer)?;
-            (linked.generation == serial).then_some((peer, linked))
-        })
+        self.each().find(|(_, linked)| linked.generation == serial)
+    }
+
+    /// The same peer, lent.
+    pub(crate) fn of_serial_mut(
+        &mut self,
+        serial: LinkSerial,
+    ) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
+        let (peer, _) = self.of_serial(serial)?;
+        Some((peer, self.linked_mut(peer)?))
     }
 
     /// The BSS the interface's chains contend by.
@@ -1440,9 +1577,9 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
-    /// `peer` has `link`, its holder keeping `kept` of it: every frame laid for it before is of an
+    /// `peer` has `link` from `now` on, its holder keeping `kept` of it: every frame laid for it before is of an
     /// ended link. Its caller links a peer that is free, and ends the link ([`Self::stop`]) before it frees it.
-    pub fn link(&mut self, peer: PeerOf<I, COUNT>, link: NewLink, kept: X) {
+    pub fn link(&mut self, peer: PeerOf<I, COUNT>, link: NewLink, kept: X, now: Instant) {
         // The numbers wrap. One that a linked peer has, linked for so long, is passed over, and so
         // is the one before any, which names no link: of the numbers behind this one no more are
         // passed than there are peers and that one.
@@ -1454,7 +1591,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         }
         self.generation = next;
         *peer.index().slot(&mut self.peers) =
-            Linkage::Linked(Linked::new(link, self.generation, kept));
+            Linkage::Linked(Linked::new(link, self.generation, kept, now));
         self.links.insert(peer.index());
     }
 
@@ -1529,154 +1666,6 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     {
         // `ALL` is in `select`'s order: the array is each TID's.
         WmmUserPriority::ALL.map(|tid| withdraw_queue(peer.queue(tid).id(), port, events))
-    }
-
-    /// The frames that wait in `queue`, written under the key its link had, go
-    /// on under the one whose `numbers` these are: each takes the next of them,
-    /// in the order it goes, its record says so, and it keeps its Sequence Number, its Retry
-    /// bit and
-    /// its attempts. A frame whose number is nobody's stays as it is: an open link's, whose
-    /// controller may hold a key all the same, and an open frame of the controller's.
-    /// Its caller waited for every chain written under the key to end, so no
-    /// aggregate has frames of both. A frame that has no buffer to be written in is
-    /// lost, and the TID's window moves past it.
-    ///
-    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.3 (a packet number is used once with
-    /// one temporal key) and 9.7.3 (the MPDUs of an A-MPDU have one Key ID,
-    /// which two pairwise keys share).
-    ///
-    /// # Errors
-    ///
-    /// [`NotRenumbered`]: some may still have a number of the old key, and none
-    /// of the queue may go.
-    pub(crate) fn renumber<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        queue: QueueOf<I, COUNT>,
-        port: &mut P,
-        numbers: &mut KeyNumbers,
-        events: &mut E,
-    ) -> Result<(), NotRenumbered>
-    where
-        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-        E: EventSink<DataEvent>,
-    {
-        // Without a link nothing of the peer waits.
-        let Some(linked) = self.linked_mut(queue.peer()) else {
-            return Ok(());
-        };
-        let mut spent = Ok(());
-        let _: Rewritten =
-            linked.rewrite(
-                queue.id(),
-                port,
-                events,
-                |ends, record, mpdu| match record.number {
-                    PacketNumberOf::Nobody => {}
-                    PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
-                        Ok(drawn) => {
-                            ends.renumber(mpdu, drawn.ccmp);
-                            record.number = PacketNumberOf::Key(drawn.under);
-                        }
-                        Err(_) => spent = Err(NotRenumbered),
-                    },
-                },
-            );
-        spent
-    }
-
-    /// The number `back` makes of `queue`'s next one is its next: the numbers
-    /// from it on named no frame that was transmitted. Without one the
-    /// numbers stay.
-    pub(crate) fn rewind(
-        &mut self,
-        queue: QueueOf<I, COUNT>,
-        back: impl FnOnce(SequenceNumber) -> Option<SequenceNumber>,
-    ) {
-        let Self { peers, own, .. } = self;
-        if let Linkage::Linked(linked) = queue.peer().index().slot(peers) {
-            let counter = linked.numbers.counter(queue.tid(), own);
-            if let Some(next) = back(counter.peek()) {
-                *counter = SequenceCounter::new(next);
-            }
-        }
-    }
-
-    /// The oldest frame of `queue`, of the number `sequence`, was withdrawn while its link
-    /// goes on, none of the queue on the air: the window moves past it, and a BlockAckReq to
-    /// its new head is owed.
-    pub(crate) fn gave_up(&mut self, queue: QueueOf<I, COUNT>, sequence: SequenceNumber) {
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            linked.passed(queue.tid(), sequence.wrapping_add(1));
-        }
-    }
-
-    /// A frame of `queue` that was transmitted went home unsent again, the
-    /// port holding nothing of it: the window moves past it to the TID's
-    /// next number, and a BlockAckReq to that head is owed.
-    pub(crate) fn rehead(&mut self, queue: QueueOf<I, COUNT>) {
-        if let Some(linked) = self.linked_mut(queue.peer())
-            && let Some(next) = linked.numbers.next(queue.tid())
-        {
-            linked.passed(queue.tid(), next);
-        }
-    }
-
-    /// A transmit agreement of `queue` runs from now on, with `window`.
-    pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: TxWindow) {
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            *queue.tid().select_mut(&mut linked.link.windows) = Some(window);
-            linked.wants = linked.wants.without(queue.tid());
-            *queue.tid().select_mut(&mut linked.idle) = Idle::Never;
-        }
-    }
-
-    /// The agreement of `queue`, which begins at `now`, may be idle for so long.
-    pub(crate) fn idles(&mut self, queue: QueueOf<I, COUNT>, idle: Idleness, now: Instant) {
-        if let Some(linked) = self.linked_mut(queue.peer()) {
-            *queue.tid().select_mut(&mut linked.idle) = Idle::begins(idle, now);
-        }
-    }
-
-    /// The transmit agreement of `queue` ended, whoever ended it: what was sent under it and is not
-    /// acknowledged is not sent again. What waits for its retry is withdrawn here, and a chain that is
-    /// on the air leaves at its end. What was never sent goes on, alone.
-    ///
-    /// SOURCE: IEEE Std 802.11-2024, 11.5.3.4 (the procedure at the originator). It lets the last MPDU
-    /// be tried once more, first and alone; that is left out here.
-    pub fn agreement_ended<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        queue: QueueOf<I, COUNT>,
-        port: &mut P,
-        events: &mut E,
-    ) where
-        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-        E: EventSink<DataEvent>,
-    {
-        let tid = queue.tid();
-        let Some(linked) = self.linked_mut(queue.peer()) else {
-            return;
-        };
-        if tid.select_mut(&mut linked.link.windows).take().is_none() {
-            return;
-        }
-        *tid.select_mut(&mut linked.idle) = Idle::Never;
-        let list = queue.id::<PEERS>().list();
-        if port.queue(list).out.get() != 0 {
-            *tid.select_mut(&mut linked.under) = Under::Ended;
-        }
-        withdraw_sent(port, list, events);
-    }
-
-    /// The TID of `queue`, whose agreement began at the number its request named, has nothing in
-    /// the port: what went since, a frame of the controller's, is behind the window.
-    pub(crate) fn begins(&mut self, queue: QueueOf<I, COUNT>) {
-        let tid = queue.tid();
-        if let Some(linked) = self.linked_mut(queue.peer())
-            && let Some(next) = linked.numbers.next(tid)
-            && window_head(linked, tid).is_some_and(|head| head != next)
-        {
-            linked.passed(tid, next);
-        }
     }
 
     /// Whether a buffer may be lent for the next frame of `queue`, and how long its

@@ -153,7 +153,7 @@ fn an_association_that_admits_no_agreement_asks_for_none() {
     for mut tx in [Negotiator::new(&POLICY), refused] {
         assert_eq!(tx.watch(), None);
         tx.wants(of(&[UP0]), at(0));
-        assert_eq!((tx.asks(at(0)), tx.owes_at()), (None, None));
+        assert_eq!((tx.asks(at(0)), tx.asks_at()), (None, None));
     }
 }
 
@@ -199,15 +199,15 @@ fn attempts_without_an_answer_close_the_tid() {
     tx.tick(at(99));
     assert_eq!(tx.tells(), None);
     tx.tick(at(100));
-    assert_eq!(tx.owes_at(), None, "the engine has not heard of the end");
+    assert_eq!(tx.asks_at(), None, "the engine has not heard of the end");
     assert_eq!(tx.asks(at(110)), None);
     assert_eq!(told(&mut tx), [(UP0, Agreed::Nothing)]);
-    assert_eq!(tx.owes_at(), Some(at(110)));
+    assert_eq!(tx.asks_at(), Some(at(110)));
     assert_eq!(tx.asks(at(109)), None);
     assert!(tx.asks(at(110)).is_some());
     tx.asked(RequestEnd::Unanswered, at(111));
     assert_eq!(told(&mut tx), [(UP0, Agreed::Nothing)]);
-    assert_eq!((tx.owes_at(), tx.deadline()), (None, None));
+    assert_eq!((tx.asks_at(), tx.deadline()), (None, None));
     let others = of(&WmmUserPriority::ALL).without(UP0);
     assert_eq!(tx.watch(), Some(others));
     tx.wants(of(&[UP0]), at(200));
@@ -226,7 +226,7 @@ fn a_request_that_did_not_go_costs_no_attempt() {
         assert!(tx.asks(at(turn)).is_some(), "{turn}");
         tx.asked(RequestEnd::NotSent, at(turn));
         assert_eq!(told(&mut tx), [(UP0, Agreed::Nothing)]);
-        assert_eq!((tx.owes_at(), tx.deadline()), (None, None));
+        assert_eq!((tx.asks_at(), tx.deadline()), (None, None));
         assert_eq!(tx.watch(), Some(of(&WmmUserPriority::ALL)));
     }
 }
@@ -245,7 +245,7 @@ fn an_answer_may_come_before_the_end_of_its_request() {
         tx.heard(Answer::to(ask).action());
         tx.asked(end, at(1));
         assert!(matches!(told(&mut tx)[..], [(UP0, Agreed::Window(..))]));
-        assert_eq!((tx.deadline(), tx.owes_at()), (None, None));
+        assert_eq!((tx.deadline(), tx.asks_at()), (None, None));
     }
 }
 
@@ -314,7 +314,7 @@ fn a_grant_that_cannot_be_used_is_ended() {
         assert_eq!(told(&mut tx), [(UP0, Agreed::Nothing)]);
         let owed = tx.delba().unwrap();
         assert_eq!((owed.tid, owed.reason), (UP0, ReasonCode::END_BLOCK_ACK));
-        assert_eq!((tx.watch(), tx.owes_at()), (None, Some(Instant::EPOCH)));
+        assert_eq!((tx.watch(), tx.asks_at()), (None, None));
         tx.delba_went(UP0);
         assert_eq!(tx.delba(), None);
         assert!(!tx.watch().unwrap().has(UP0));

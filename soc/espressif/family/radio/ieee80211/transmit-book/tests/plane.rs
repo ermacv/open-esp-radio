@@ -680,14 +680,14 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
                 },
                 brand: PhantomData,
             };
-            let (bss, link) = link();
+            let (bss, mut link) = link();
             let mut peers = PlaneRoom::EMPTY;
             let mut plane = DataPlane::new(&mut peers, bss, RtsThreshold::Off);
-            plane.link(OF_PEER.peer(), link, ());
-            plane.agreement(
-                OF_PEER,
-                TxWindow::new(SequenceNumber::ZERO, BlockAckWindow::constant::<8>()),
-            );
+            *OF_PEER.tid().select_mut(&mut link.data.windows) = Some(TxWindow::new(
+                SequenceNumber::ZERO,
+                BlockAckWindow::constant::<8>(),
+            ));
+            plane.link(OF_PEER.peer(), link, (), Instant::EPOCH);
             body(Bench { plane, tx, gate });
         }
     ));

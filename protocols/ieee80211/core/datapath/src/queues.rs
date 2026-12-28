@@ -557,15 +557,23 @@ const CATEGORIES: [WmmAccessCategory; 4] = [
     WmmAccessCategory::Background,
 ];
 
-/// An access category's precedence: voice first, then video, best effort,
-/// background.
-pub(crate) const fn rank(tid: WmmUserPriority) -> u8 {
+/// The access categories by precedence, the last first of all.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Precedence {
+    Background,
+    BestEffort,
+    Video,
+    Voice,
+}
+
+/// The precedence of `tid`'s access category.
+pub(crate) const fn precedence(tid: WmmUserPriority) -> Precedence {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     match tid.access_category() {
-        Ac::Voice => 3,
-        Ac::Video => 2,
-        Ac::BestEffort => 1,
-        Ac::Background => 0,
+        Ac::Voice => Precedence::Voice,
+        Ac::Video => Precedence::Video,
+        Ac::BestEffort => Precedence::BestEffort,
+        Ac::Background => Precedence::Background,
     }
 }
 

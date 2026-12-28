@@ -126,7 +126,7 @@ use crate::plane::{
     BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, TxWindow,
     Withdrawn, rest_chains, withdraw_queue,
 };
-use crate::queues::{QueueId, QueueSet, TxList, TxQueues, rank};
+use crate::queues::{QueueId, QueueSet, TxList, TxQueues, precedence};
 use crate::record::{Attempt, Settled, What, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
 
@@ -664,6 +664,71 @@ struct Kept<Pace> {
     rates: Pace,
     /// The slowest rate that both sides have.
     slowest: LegacyRate,
+}
+
+impl<Pace> Kept<Pace> {
+    /// The poll of a peer that sleeps is `next`; of one that listens nothing changes.
+    const fn poll_is(&mut self, next: Retrieval) {
+        if let Sleep::Asleep { poll, .. } = &mut self.sleep {
+            *poll = next;
+        }
+    }
+
+    /// The MSDU of `tid` left: a poll that it answered is over.
+    fn answered(&mut self, tid: WmmUserPriority) {
+        if let Sleep::Asleep { poll, .. } = &mut self.sleep
+            && *poll == Retrieval::Sent(tid)
+        {
+            *poll = Retrieval::Nothing;
+        }
+    }
+
+    /// A chain of the peer was delivered. While its poll is owed an answer that chain is from before
+    /// the client slept: it takes it for the answer, and dozes when no more was said to wait. So
+    /// the poll is over: an MSDU that went now would go to nobody, through its whole plan. If the
+    /// client had heard it before it polled, it polls again at the next beacon.
+    fn answered_by_another(&mut self) {
+        if let Sleep::Asleep { poll, .. } = &mut self.sleep
+            && *poll == Retrieval::Owed
+        {
+            *poll = Retrieval::Nothing;
+        }
+    }
+
+    /// A reply to the peer came to `fate`: the poll that it answered is over. One that was delivered
+    /// from before the client slept answers a poll as a chain of data does
+    /// ([`Self::answered_by_another`]).
+    fn replied(&mut self, fate: Fate) {
+        if let Sleep::Asleep { poll, .. } = &mut self.sleep
+            && (matches!(*poll, Retrieval::Reply | Retrieval::Empty)
+                || (*poll == Retrieval::Owed && fate == Fate::Answered))
+        {
+            *poll = Retrieval::Nothing;
+        }
+    }
+
+    /// The question to the peer, which waited, was written.
+    const fn question_written(&mut self) {
+        if let Query::Waits(question, how) = self.query {
+            self.query = Query::Written(question, how);
+        }
+    }
+
+    /// The ADDBA Request of `tid` came to `fate`, while of the peer's data what `goes` says goes. One
+    /// that did not end before its peer fell asleep or its link rests waits again, and its TID's data
+    /// goes until it may go itself, with another number.
+    fn ask_ended(&mut self, tid: WmmUserPriority, fate: Fate, goes: Goes) {
+        let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
+        self.query = match self.query {
+            Query::Written(question, how)
+                if cut && goes != Goes::All && self.hold.tid() == Some(tid) =>
+            {
+                self.hold = Hold::Nothing;
+                Query::Waits(question, how)
+            }
+            _ => Query::Ended(fate),
+        };
+    }
 }
 
 /// Where the watch of a peer's TIDs stands, by which its controller learns that one wants an agreement
@@ -1438,7 +1503,7 @@ where
             .into_iter()
             .map(|tid| QueueId::new(peer, tid))
             .filter(|queue| waiting.has(*queue) || here(port, *queue) != 0)
-            .max_by_key(|queue| (rank(queue.tid()), here(port, *queue) != 0))
+            .max_by_key(|queue| (precedence(queue.tid()), here(port, *queue) != 0))
     }
 
     /// Each poll that nothing is left to answer: one that found nothing, or whose frame was gone
@@ -1935,7 +2000,7 @@ where
             slowest: rates.legacy_rates.slowest(),
         };
         let (station, sleeps) = (link.data.ends.receiver(), link.data.sleeps);
-        self.part_mut().plane.link(peer, link, kept);
+        self.part_mut().plane.link(peer, link, kept, turn.now);
         turn.network.linked(peer.peer(), station, sleeps);
         self.0.intake(turn)
     }
@@ -2519,15 +2584,16 @@ where
     }
 
     /// The TID's transmit agreement ended: what was sent under it and not acknowledged is not sent
-    /// again ([`DataPlane::agreement_ended`]).
+    /// again ([`Linked::agreement_ended`]).
     pub fn tx_agreement_ended<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         tid: WmmUserPriority,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        let queue = self.peer.queue(tid);
-        let plane = &mut self.engine.part_mut().plane;
-        plane.agreement_ended(queue, turn.port, turn.events);
+        let queue = self.peer.queue(tid).id();
+        if let Some(linked) = self.engine.part_mut().plane.linked_mut(self.peer) {
+            linked.agreement_ended(queue, turn.port, turn.events);
+        }
         self.engine.0.intake(turn)
     }
 
@@ -2711,7 +2777,9 @@ where
         } = self;
         let window = TxWindow::new(number, size);
         let plane = &mut engine.part_mut().plane;
-        plane.agreement(peer.queue(tid), window);
+        if let Some(linked) = plane.linked_mut(peer) {
+            linked.agreement(tid, window);
+        }
         engine.unhold(peer, turn)
     }
 }
@@ -3570,7 +3638,7 @@ where
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self(mut engine, _) = self;
-        engine.part_mut().link(link);
+        engine.part_mut().link(link, turn.now);
         turn.network
             .linked(names::group(), GROUP_ADDRESS, Duration::ZERO);
         engine.0.intake(turn)
@@ -3746,7 +3814,7 @@ where
                 let now = port.queue(queue.list());
                 !going.has(*queue) && now.waiting().get() != 0 && now.out.get() == 0
             })
-            .min_by_key(|queue| rank(queue.tid()))
+            .min_by_key(|queue| precedence(queue.tid()))
     };
     let peers = parts.links_now().each().map(Peer::of_index);
     let longest = peers
