@@ -1034,6 +1034,7 @@ fn aggregated(
     name: &str,
 ) -> Result<(), Failure> {
     take(cx, to)?;
+    take(cx, from)?;
     let send = Send {
         to: 0,
         first,
@@ -1045,6 +1046,13 @@ fn aggregated(
     let received = take(cx, to)?;
     keep(cx, from, &format!("{name}/sent-to-{to}"), &sent);
     keep(cx, to, &format!("{name}/received-from-{from}"), &received);
+    let at_the_sender = take(cx, from)?;
+    keep(
+        cx,
+        from,
+        &format!("{name}/steps-of-the-sender"),
+        &at_the_sender,
+    );
     let settled = settled(from, sent)?;
     let [of, others @ ..] = received.from;
     check(

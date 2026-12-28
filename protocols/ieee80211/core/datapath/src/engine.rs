@@ -1953,12 +1953,25 @@ where
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
+        // One look at them for the three turns: a publication writes none.
+        let lie = part(6, || parts.own_frames(turn.port));
+        let publish_own = |parts: &mut S, port: &mut P, starting: &mut Turns<'_, _>, turn| {
+            if lie == OwnFrames::None {
+                #[cfg(test)]
+                assert_eq!(
+                    parts.publish_own(port, &gate, starting, turn, &more),
+                    Publishing::Nothing
+                );
+                return Publishing::Nothing;
+            }
+            parts.publish_own(port, &gate, starting, turn, &more)
+        };
         let beacon = part(14, || {
-            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more)
+            publish_own(parts, turn.port, &mut starting, OwnTurn::Beacon)
         });
         parts.rest_behind(&mut going, turn.now);
         let own = part(15, || {
-            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more)
+            publish_own(parts, turn.port, &mut starting, OwnTurn::First)
         });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
@@ -1992,21 +2005,17 @@ where
             }
         }
         let missed = part(16, || {
-            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more)
+            publish_own(parts, turn.port, &mut starting, OwnTurn::Missed)
         });
         let did = beacon.and(own).and(data).and(missed);
         // The clients go behind the last of the group's window, a client that sleeps is brought the next
         // when what its poll chose was dropped, and an own frame goes one at a time.
-        let again = part(6, || {
-            if first.is_some()
-                || self.parts.sleeper() == Sleeper::One
-                || self.parts.own_frames(turn.port) == OwnFrames::Lie
-            {
+        let again =
+            if first.is_some() || self.parts.sleeper() == Sleeper::One || lie == OwnFrames::Lie {
                 Again::Anyway
             } else {
                 Again::ByAFrame
-            }
-        });
+            };
         (did, again)
     }
 

@@ -1872,16 +1872,6 @@ where
         if turn == OwnTurn::Beacon {
             return self.1.publish_own(port, gate, starting, (turn, None), more);
         }
-        if self.own_frames(port) == OwnFrames::None {
-            #[cfg(test)]
-            for did in [
-                self.0.publish_own(port, gate, starting, (turn, None), more),
-                self.1.publish_own(port, gate, starting, (turn, None), more),
-            ] {
-                assert_eq!(did, Publishing::Nothing);
-            }
-            return Publishing::Nothing;
-        }
         // The group's frames go first behind a DTIM beacon: of the station's those of its category
         // wait, as its data does.
         let group = self.behind(port) != QueueSet::EMPTY;
