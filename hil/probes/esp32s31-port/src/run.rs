@@ -1102,8 +1102,13 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let kept = &oer_portable_machine_riscv::steps::KEPT;
             if kept.iter().any(|of| of.load(Relaxed) != 0) {
                 let places = steps.iter_mut().flatten().chain(&mut why);
+                // Each by the time since the one before it: a short number.
+                let mut last = kept.first().map_or(0, |of| of.load(Relaxed) >> 4);
                 for (place, of) in places.zip(kept) {
-                    *place = of.load(Relaxed);
+                    let event = of.load(Relaxed);
+                    let at = event >> 4;
+                    *place = at.wrapping_sub(last).min(0xffff) << 4 | event & 15;
+                    last = at;
                 }
             }
             why
