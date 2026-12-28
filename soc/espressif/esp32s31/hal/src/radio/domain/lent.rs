@@ -23,7 +23,7 @@ use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 ///
 /// `C` says whether the calibration module's clocks are held for the length of
 /// the loan: [`Calibrating`](super::Calibrating) alone lends it
-/// [`WithCalibration`]. The baseband's receive block (`WIFI_BB_BRX`) answers no
+/// [`WithCalibration`]. The baseband's receive block (`WIFI_BB` from `+0x1000` on) answers no
 /// load without one of them, `WifiApb`, which the PHY's module does not hold:
 /// the hart stands at it until the watchdog
 /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), so the operations that reach it are

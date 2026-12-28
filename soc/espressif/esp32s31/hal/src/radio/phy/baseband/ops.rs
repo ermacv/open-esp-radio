@@ -100,7 +100,7 @@ pub fn configure_watchdog<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_watchdog_enable(|w| {
         w.set_watchdog_reset_enable(
-            oer_soc_espressif_esp32s31_pac::wifi_bb::baseband_watchdog_enable::WatchdogResetEnable::Enabled,
+            oer_ip_espressif_wifi_bb_block::registers::baseband_watchdog_enable::WatchdogResetEnable::Enabled,
         );
     });
 }
@@ -136,7 +136,9 @@ pub fn configure_tx_pa_on_control<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 
 /// The PA-on configuration's table and its timing, between the front end's writes.
 pub fn configure_tx_pa_on_table<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    bb.wifi_bb.initialize_tx_pa_table();
+    bb.wifi_bb.write_word_0c6c_opaque(|w| {
+        w.set_bits_0_31_opaque(0x0661_a45f);
+    });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_tx_pa_timing(|w| {
         w.set_bits_0_9_opaque(U32::constant::<0x1e>());

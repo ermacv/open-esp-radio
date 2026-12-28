@@ -18,7 +18,6 @@ impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
     type Mac = Hooked<'a, JournalLog<A, M>>;
     type Power = Hooked<'a, JournalLog<A, M>>;
     type Baseband = Hooked<'a, JournalLog<A, M>>;
-    type BasebandRx = Hooked<'a, JournalLog<A, M>>;
 }
 
 impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Mac, WifiPowered<'_, JournalPlacement<'a, A, M>>>

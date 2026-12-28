@@ -9,6 +9,7 @@
 use oer_ip_espressif_modem_pwr_block::{
     MacLocalTime, MacPowerInterruptRegisters, MacTime, WifiPowerWords,
 };
+use oer_ip_espressif_wifi_bb_block::registers::{LowRateReceiver, NoiseFloor};
 use oer_ip_espressif_wifi_mac_block::{
     ClockedBy, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
@@ -21,8 +22,6 @@ use oer_soc_espressif_esp32s31_pac::{
     ownership::{
         MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
     },
-    wifi_bb::WifiPhyRateOracleWifiBb,
-    wifi_bb_brx::WifiPhyRateOracleWifiBbBrx,
 };
 
 use crate::layouts::DmaWindow;
@@ -60,8 +59,6 @@ pub trait MacPlacement: sealed::Sealed {
     type Power: Placement;
     /// The placement of the parts of `WIFI_BB`.
     type Baseband: Placement;
-    /// The placement of the parts of `WIFI_BB_BRX`.
-    type BasebandRx: Placement;
 }
 
 impl MacPlacement for Chip {
@@ -69,7 +66,6 @@ impl MacPlacement for Chip {
     type Mac = At<instances::WifiMac>;
     type Power = At<instances::ModemPwr>;
     type Baseband = At<instances::WifiBb>;
-    type BasebandRx = At<instances::WifiBbBrx>;
 }
 
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.
@@ -128,8 +124,8 @@ impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
         Ok(Self {
             mac: Open::of_modelled(Mac::hooked(log, memories.wifi_mac)?),
             power: WifiPowerWords::new(WifiWords::new(Block::hooked(log, memories.modem_pwr)?)),
-            baseband: WifiPhyRateOracleWifiBb::new(Block::hooked(log, memories.wifi_bb)?),
-            baseband_rx: WifiPhyRateOracleWifiBbBrx::new(Block::hooked(log, memories.wifi_bb_brx)?),
+            baseband: NoiseFloor::new(Block::hooked(log, memories.wifi_bb)?),
+            baseband_rx: LowRateReceiver::new(Block::hooked(log, memories.wifi_bb)?),
             power_interrupts: MacPowerInterruptRegisters::new(
                 InterruptEnable::new(Block::hooked(log, memories.modem_pwr)?),
                 InterruptEvents::new(Block::hooked(log, memories.modem_pwr)?),
@@ -169,10 +165,10 @@ pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac
     pub(crate) mac: S,
     /// Wi-Fi's words of `MODEM_PWR`.
     pub(crate) power: WifiPowerWords<M::Power>,
-    /// The low-rate gate's word of the baseband.
-    pub(crate) baseband: WifiPhyRateOracleWifiBb<M::Baseband>,
-    /// The noise floor's words of the baseband's receiver.
-    pub(crate) baseband_rx: WifiPhyRateOracleWifiBbBrx<M::BasebandRx>,
+    /// The baseband's noise floor.
+    pub(crate) baseband: NoiseFloor<M::Baseband>,
+    /// The baseband's receiver of the low rates.
+    pub(crate) baseband_rx: LowRateReceiver<M::Baseband>,
     /// The WDEVPWR interrupt bank: closed as Wi-Fi comes up.
     pub(crate) power_interrupts: MacPowerInterruptRegisters<M::Power>,
     pub(crate) local_time: MacLocalTime<M::Power>,

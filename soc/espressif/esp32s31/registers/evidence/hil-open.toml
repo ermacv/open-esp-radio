@@ -1,11 +1,6 @@
 # Reviewed register evidence: hil open.
 
 [[sources]]
-id = "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"
-kind = "unattested-hil-observation"
-description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and nearby FRITZ HE20 peer, 2026-07-30. The generated PAC plus complete ROM/wDev transform read -92 dBm, scan RSSI was -20 dBm and the blob-compatible signed-byte metric was 72. The Rust-owned association selected Dot11Ax schedule 1, rate code 0x19, maximum schedule 13, 16 entries and BF report mode/rate 1/16. WPA2/CCMP, TID0/TID7/TID5 AddBA, a three-subframe TX A-MPDU and DHCP completed; 100/100 ICMP packets completed with 3.692 ms mean RTT and zero driver RX drops or duplicates."
-
-[[sources]]
 id = "hil-open-ieee802154-ed-done-selected-write-2026-08-25"
 kind = "unattested-hil-observation"
 description = "ESP32-S31 rev0 hardware run at repository commit d26e70ee37355d485b989b19c1734170e890b071 on 2026-08-25. The diagnostic-ieee802154-ed-event application had SHA-256 f0d7b2f4db196e63753bf3e04992d8afdbac27e64dd8b86890eecfa4a83a5607 and runtime CRC32 fc2624b2; the schema-1 result had SHA-256 b437528fd9d6f4837c8ee92f12d7bab4f48ca1e0fcb28f110b51c9994f66ddce and passed 3/3 reset-isolated boots. In the bounded event window, EVENT_STATUS 0x0140 became 0x0100 after writing the exact selected image 0x0040, then became zero after the separate TIMER0 write. This qualifies only the literal ED_DONE selected write in that serialized transaction, not whole-register W1C, other event bits, concurrent same-bit arrival, IRQ behavior, STOP, or production PHY/RF readiness."

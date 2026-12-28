@@ -200,7 +200,9 @@ fn the_pa_on_configuration_s_two_parts_write_their_words() {
             ops::configure_tx_pa_on_table(bb);
         },
         |bb| {
-            bb.wifi_bb.initialize_tx_pa_table();
+            bb.wifi_bb.write_word_0c6c_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0661_a45f);
+            });
             bb.wifi_bb.modify_baseband_tx_pa_timing(|w| {
                 w.set_bits_0_9_opaque(U32::constant::<0x1e>());
             });

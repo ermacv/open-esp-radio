@@ -2,8 +2,9 @@
 //! operation against the PAC's accessors with literal values on a second
 //! journal, over memory of no bits and of every bit set.
 
+use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
+use oer_ip_espressif_wifi_bb_block::registers::agc_shared_control::ForcedGainEnable;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
 
 use super::ops;
 use crate::{
@@ -73,28 +74,44 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
     );
 }
 
-/// The two RX 11b path words are stored whole, without a read, with the
-/// ROM's values (SOURCE: ROM_REV0_PHY_AGC).
+/// The update's twelve whole words by their numbers, in the ROM's order: each is stored without a
+/// read, and two fields are read and written between them (SOURCE: ROM_REV0_PHY_AGC).
 #[test]
-fn the_baseband_update_stores_the_rx_11b_path_words_whole() {
-    let mut log =
-        oer_portable_machine_model::JournalLog::new(oer_portable_machine_model::AsWritten);
+fn the_baseband_update_stores_its_twelve_words_whole() {
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    let mut log = JournalLog::new(AsWritten);
     crate::radio::phy::on_journal::on_journal(&mut log, 0, |hardware| {
         super::update_baseband_registers(hardware);
     });
-    let touched: std::vec::Vec<_> = log
-        .accesses()
+    let accesses = log.accesses();
+    let baseband = accesses
         .iter()
-        .filter(|access| {
-            access.region.name() == "wifi_bb" && [0x044, 0x124].contains(&access.offset.get())
-        })
+        .filter(|access| access.region.name() == "wifi_bb");
+    let touched: std::vec::Vec<_> = baseband
+        .clone()
+        .filter(|access| ![0x1004, 0x1078].contains(&access.offset.get()))
         .map(|access| (access.offset.get(), access.direction, access.value))
         .collect();
-    let write = oer_portable_machine_model::Direction::Write;
+    let write = Direction::Write;
     assert_eq!(
         touched,
-        [(0x044, write, 0xfe3f_e1fe), (0x124, write, 0xb220_8553)]
+        [
+            (0x1070, write, 0x0000_08c7),
+            (0x08a4, write, 0x0001_721f),
+            (0x1010, write, 0x0008_52a1),
+            (0x1018, write, 0x0060_0030),
+            (0x101c, write, 0x0100_00a0),
+            (0x1020, write, 0x0000_0180),
+            (0x1028, write, 0xc040_3020),
+            (0x102c, write, 0x0100_0080),
+            (0x0044, write, 0xfe3f_e1fe),
+            (0x0048, write, 0xff7d_a4f3),
+            (0x0104, write, 0x06ac_c7c8),
+            (0x0124, write, 0xb220_8553),
+        ]
     );
+    // The two fields' words: a read and a write each.
+    assert_eq!(baseband.count(), 12 + 4);
 }
 
 #[test]
@@ -105,24 +122,60 @@ fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
             ops::update_baseband_registers(agc);
         },
         |agc| {
-            agc.wifi_bb_brx.initialize_agc_update_8070();
-            agc.wifi_bb.initialize_agc_update_78a4();
+            agc.wifi_bb_brx.write_word_1070_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0000_08c7);
+            });
+            agc.wifi_bb.write_word_08a4_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0001_721f);
+            });
             agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
                 w.clear_bit_26_opaque();
             });
-            agc.wifi_bb_brx.initialize_agc_update_8010();
-            agc.wifi_bb_brx.initialize_agc_update_8018();
-            agc.wifi_bb_brx.initialize_agc_update_801c();
-            agc.wifi_bb_brx.initialize_agc_update_8020();
-            agc.wifi_bb_brx.initialize_agc_update_8028();
-            agc.wifi_bb_brx.initialize_agc_update_802c();
+            agc.wifi_bb_brx.write_word_1010_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0008_52a1);
+            });
+            agc.wifi_bb_brx.write_word_1018_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0060_0030);
+            });
+            agc.wifi_bb_brx.write_word_101c_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0100_00a0);
+            });
+            agc.wifi_bb_brx.write_word_1020_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0000_0180);
+            });
+            agc.wifi_bb_brx.write_word_1028_opaque(|w| {
+                w.set_bits_0_31_opaque(0xc040_3020);
+            });
+            agc.wifi_bb_brx.write_word_102c_opaque(|w| {
+                w.set_bits_0_31_opaque(0x0100_0080);
+            });
             agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
                 w.set_bits_20_22_opaque(U32::constant::<0x7>());
             });
-            agc.wifi_bb.update_rx_11b_path_control_0();
-            agc.wifi_bb.initialize_agc_update_7048();
-            agc.wifi_bb.initialize_rx_11b_window_control();
-            agc.wifi_bb.update_rx_11b_path_control_1();
+            agc.wifi_bb
+                .store_rx_11b_path_control_0(wifi_bb::rx_11b_path_control_0::Whole {
+                    rx_sense: 0xfe,
+                    bits_8_13_opaque: U32::constant::<0x21>(),
+                    bits_14_15_opaque: U32::constant::<0x3>(),
+                    bits_16_21_opaque: U32::constant::<0x3f>(),
+                    bits_22_31_opaque: U32::constant::<0x3f8>(),
+                });
+            agc.wifi_bb.write_word_0048_opaque(|w| {
+                w.set_bits_0_31_opaque(0xff7d_a4f3);
+            });
+            agc.wifi_bb
+                .store_rx_11b_window_control(wifi_bb::rx_11b_window_control::Whole {
+                    bits_0_8_opaque: U32::constant::<0x1c8>(),
+                    bits_9_31_opaque: U32::constant::<0x35663>(),
+                });
+            agc.wifi_bb
+                .store_rx_11b_path_control_1(wifi_bb::rx_11b_path_control_1::Whole {
+                    bits_0_3_opaque: U32::constant::<0x3>(),
+                    bits_4_9_opaque: U32::constant::<0x15>(),
+                    bits_10_15_opaque: U32::constant::<0x21>(),
+                    rx_sense: 0x20,
+                    bits_24_31_opaque: 0xb2,
+                });
         },
     );
 }
@@ -228,7 +281,9 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
             ops::enable_rf_rx_saturation(agc);
         },
         |agc| {
-            agc.wifi_bb.initialize_rf_rx_saturation_config();
+            agc.wifi_bb.write_rf_rx_saturation_config(|w| {
+                w.set_value(0x0404);
+            });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
                 w.set_bit_19_opaque()
                     .set_bit_24_opaque()
@@ -245,7 +300,9 @@ fn the_saturation_s_enable_and_disable_differ_in_their_bits_and_threshold() {
             ops::disable_rf_rx_saturation(agc);
         },
         |agc| {
-            agc.wifi_bb.initialize_rf_rx_saturation_config();
+            agc.wifi_bb.write_rf_rx_saturation_config(|w| {
+                w.set_value(0x0404);
+            });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
                 w.clear_bit_19_opaque()
                     .clear_bit_24_opaque()

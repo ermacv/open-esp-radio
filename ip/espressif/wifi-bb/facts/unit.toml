@@ -1,0 +1,119 @@
+# How the words of the Wi-Fi baseband divide among their owners, what the block asks of
+# the SoC around it, and the accesses no field's accessor expresses. A chip binds the
+# roles for its instance, and says which divisions of it have an owner.
+#
+# The words from 0x1000 on are the receive block's, which answers on a condition of its
+# own: no division holds words of both.
+
+[inputs]
+clocks = ["f22m", "f40m", "f44m", "f80m", "f40x", "f80x", "f40x1", "f80x1", "f160x1"]
+resets = ["block"]
+sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"]
+
+[[divisions]]
+name = "NoiseFloor"
+description = "The measured noise floor, which Wi-Fi's link policy reads."
+registers = ["NOISE_FLOOR_MEASUREMENT"]
+sources = ["ROM_REV0_PHY_READ_NOISE_FLOOR"]
+
+[[divisions]]
+name = "LowRateReceiver"
+description = "The receiver of the low rates of Espressif's long range. Words of the receive block: an operation asks for the proof that the baseband's bus clock is on."
+registers = ["LOW_RATE_PRIMARY_CONTROL", "LOW_RATE_SECONDARY_CONTROL"]
+sources = ["ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+
+[[divisions]]
+name = "Agc"
+description = "The receiver's gain control: its limits, its forced gain, its saturation, the antenna and the paths of 11b."
+registers = ["AGC_SHARED_CONTROL", "AGC_ANTENNA_CONTROL", "DC_MEMORY_CONTROL", "RX_11B_PATH_CONTROL_0", "WORD_0048_OPAQUE", "AGC_SATURATION_CONTROL", "SATURATION_GAIN_LOW", "RF_RX_SATURATION_CONFIG", "AGC_GAIN_LIMIT_LOW", "RX_COMPENSATION_HIGH_CONTROL", "CSI_DUMP_FORCE_CONTROL", "RX_11B_WINDOW_CONTROL", "SATURATION_GAIN_HIGH", "ANTENNA_CONTROL_0", "ANTENNA_CONTROL_2", "RX_11B_PATH_CONTROL_1", "AGC_INIT_HIGH_CONTROL", "RX_GAIN_LIMIT_CONTROL", "WORD_08A4_OPAQUE", "POST_INIT_RX_CONTROL", "FTM_CONTROL"]
+sources = ["ROM_REV0_PHY_AGC"]
+
+[[divisions]]
+name = "ReceiverAgc"
+description = "The gain control's and 11b's words of the receive block: an operation asks for the proof that the baseband's bus clock is on."
+registers = ["RX_11B_MODE_CONTROL", "WORD_1010_OPAQUE", "WORD_1018_OPAQUE", "WORD_101C_OPAQUE", "WORD_1020_OPAQUE", "WORD_1028_OPAQUE", "WORD_102C_OPAQUE", "WORD_1070_OPAQUE", "AGC_UPDATE_8078_CONTROL"]
+sources = ["ROM_REV0_PHY_AGC", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+
+[[divisions]]
+name = "ReceiveSense"
+description = "The thresholds of the receiver's sense and of a busy channel, the RSSI and the noise floor, and the channel's frequency beside them. No operation reaches them."
+registers = ["WORD_0010_OPAQUE", "WORD_0014_OPAQUE", "WORD_001C_OPAQUE", "WORD_0020_OPAQUE", "WORD_0024_OPAQUE", "WORD_0028_OPAQUE", "WORD_0050_OPAQUE", "WORD_006C_OPAQUE", "WORD_0074_OPAQUE", "WORD_00CC_OPAQUE", "WORD_00F4_OPAQUE", "WORD_0108_OPAQUE", "WORD_0430_OPAQUE", "WORD_0434_OPAQUE", "WORD_0438_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+
+[[divisions]]
+name = "Configuration"
+description = "The baseband's settings: the noise floor's automatic run, the tracking of the transmit power, the amplifier's times, the watchdog and the words of the start."
+registers = ["WORD_004C_OPAQUE", "NOISE_FLOOR_CONTROL", "WORD_0400_OPAQUE", "WORD_0428_OPAQUE", "WORD_043C_OPAQUE", "TX_OUTPUT_FILTER_CONTROL", "TX_POWER_TRACK_CONTROL_0", "TX_POWER_TRACK_CONTROL_1", "TX_POWER_TRACK_CONTROL_2", "TX_POWER_TRACK_CONTROL_3", "HCCFR_CONTROL", "HCCFR_VALUE", "ICCFR_FORCE_CONTROL", "ICCFR_ENABLE_CONTROL", "WORD_0808_OPAQUE", "WORD_0890_OPAQUE", "WORD_08DC_OPAQUE", "WORD_08E4_OPAQUE", "WORD_090C_OPAQUE", "WORD_0980_OPAQUE", "WORD_0A28_OPAQUE", "BASEBAND_TX_PA_CONTROL", "BASEBAND_WATCHDOG_STATUS", "BASEBAND_TX_PA_TIMING", "BASEBAND_WATCHDOG_CONTROL", "BASEBAND_WATCHDOG_ENABLE", "NOISE_FLOOR_ENABLE_0", "NOISE_FLOOR_ENABLE_1", "WORD_0C6C_OPAQUE", "WORD_0CA8_OPAQUE", "WORD_0CD0_OPAQUE"]
+sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_BASEBAND_CONFIG"]
+
+[[divisions]]
+name = "ChannelCounters"
+description = "The counters of a busy channel, a spur's removal and the channel's frequency beside them. No operation reaches them."
+registers = ["WORD_0C14_OPAQUE", "CCA_COUNTER_CONTROL", "CCA_COUNTER_RESULT_0", "CCA_COUNTER_RESULT_1", "CCA_COUNTER_RESULT_2", "WORD_0CE8_OPAQUE", "WORD_0CEC_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+
+[[divisions]]
+name = "ReceiverFrequency"
+description = "The receive block's word of the carrier's correction. No operation reaches it."
+registers = ["WORD_1050_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+
+[[divisions]]
+name = "Clock"
+description = "The baseband's own clock gate."
+registers = ["WORD_0C80_OPAQUE"]
+sources = ["ROM_REV0_PHY_OPEN_FE_BB_CLK", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK"]
+
+[[divisions]]
+name = "SampleDump"
+description = "The baseband's word of a dump of received samples."
+registers = ["WORD_00B8_OPAQUE"]
+sources = ["BLOB_LIBRFTEST_SET_DUMP_MODE"]
+
+[[divisions]]
+name = "Channel"
+description = "The channel: the receiver's frequency and the primary's place in 40 MHz."
+registers = ["NRX_FREQUENCY_CONTROL", "CHANNEL_CBW_CONTROL_0", "CHANNEL_CBW_CONTROL_1"]
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"]
+
+[[divisions]]
+name = "ReceiveChain"
+description = "The receive chain's words of the Fourier transform's scale, the spurs, the carrier's correction and the channel's filter. No operation reaches them."
+registers = ["WORD_0800_OPAQUE", "WORD_080C_OPAQUE", "WORD_0830_OPAQUE", "WORD_0898_OPAQUE", "WORD_08B8_OPAQUE", "WORD_0904_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+
+[undivided]
+registers = ["WORD_00DC_OPAQUE", "WORD_01D4_OPAQUE", "WORD_0414_OPAQUE", "WORD_0418_OPAQUE", "WORD_0C2C_OPAQUE"]
+reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
+
+[[narrowings]]
+name = "set_wifi_max_gain_index_low_bits"
+field = "AGC_SHARED_CONTROL.WIFI_MAX_GAIN_INDEX"
+value = "u8"
+arithmetic = "low-bits"
+description = "phy_agc_reg_init and phy_set_rx_gain_table store the low seven bits of the parameter byte (`& 0x7f`)."
+sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
+
+[[narrowings]]
+name = "set_agc_initial_gain_index_low_bits"
+field = "AGC_GAIN_LIMIT_LOW.INITIAL_GAIN_INDEX"
+value = "u8"
+arithmetic = "low-bits"
+description = "phy_agc_reg_init and phy_set_rx_gain_table store the low seven bits of the parameter byte (`& 0x7f`)."
+sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
+
+[[narrowings]]
+name = "set_rx_initial_gain_index_low_bits"
+field = "RX_GAIN_LIMIT_CONTROL.INITIAL_GAIN_INDEX"
+value = "u8"
+arithmetic = "low-bits"
+description = "phy_agc_reg_init and phy_set_rx_gain_table store the low seven bits of the parameter byte (`& 0x7f`)."
+sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"]
+
+[[narrowings]]
+name = "set_nrx_quotient_low_bits"
+field = "NRX_FREQUENCY_CONTROL.FREQUENCY_RECIPROCAL"
+value = "u32"
+arithmetic = "low-bits"
+description = "phy_nrx_freq_set masks its signed quotient to the low 24 bits before the store."
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"]

@@ -33,7 +33,7 @@ impl<P: Placement> ModemResets<P> {
     /// SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
     pub(crate) fn pulse_wifi_baseband(&mut self) {
         for state in [Reset::Asserted, Reset::Released] {
-            self.0.lend().wifi_bb.set_baseband_reset(state);
+            self.0.lend().wifi_bb.set_block_reset(state);
         }
     }
 

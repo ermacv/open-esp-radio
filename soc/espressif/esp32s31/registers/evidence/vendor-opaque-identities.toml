@@ -1,10 +1,6 @@
 # SOURCE: direct vendor identities and explicitly qualified cross-format inferences.
 
 [[sources]]
-id = "VENDOR_NRX_QUOTIENT_SHIFT"
-description = "esp-rom-elfs 20260528 esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, phy_nrx_freq_set at 0x2f8280ec: loads NRX+0x848 at +0x4/+0x8, forms 80 shifted by the first high byte, signed-divides by frequency, masks low 24 bits and stores at +0x2c preserving the second high byte. RV32 variable shifts consume only bits 28:24; bits 31:29 have no established quotient role."
-
-[[sources]]
 id = "VENDOR_BLE_NAMED_IDENTITIES"
 description = "esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196 libble_app.a sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6. Named same-chip 31c30949541a5d3abd4043a1cb66d55aa55577dd BLE archive sha256 ec10a20eaf869f7cd2300100fe54826980525911f8417206af5a0745a9f85f63 provides accessor-role names; current bodies independently prove masks and accesses. ble_radio_crc_config role sym_ble_4XaXjpmqvjOMHEb2H4Aw+0x10 writes BT_MAC+0x538=0x65b; packet-error-mask set/clear roles sym_ble_RLVLyTT9fe5VBSIexDJ5+0x8/+0x14 and sym_ble_H2YnFWtQL1AZhlNAxiD6+0x8/+0x18 modify +0x85c. ble_radio_cte_enable role sym_ble_0QLTh7jLx8xIT9qMwPJP+0x14/+0x22 controls +0x800 bit 21. conn_4.o::sym_conn_9o4sfTJUuO7muCutlmpa+0x10/+0x14/+0x1e (setDefaultAbortedOpcode role) and connSim_1.o::sym_connSim_Dzx5u6gHUrhrEF6GLX1p+0x38/+0x44/+0x4e (setAbortedOpcode role) identify +0x8a4/+0x8a8 as byte-wide aborted-opcode selectors; hardware matching effects remain unqualified. ble_38.o::r_sym_ble_i9ueDYrYDxBz0nBLKKMM+0x32/+0x36 inserts 0x80000000 in the resolving head, links the software successor at +4 and publishes the head; historical r_ble_ll_resolv_insert_eof_head and terminal-entry handling identify bit31 as end-of-list."
 
