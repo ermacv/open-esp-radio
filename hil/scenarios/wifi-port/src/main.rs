@@ -627,6 +627,8 @@ fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         let sent = cx.device(station)?.call(send, STEP)?;
         keep(cx, station, "apart/sent", &sent);
+        let seen = take(cx, station)?;
+        keep(cx, station, "apart/seen", &seen);
         let settled = settled(station, sent)?;
         check(
             settled.acknowledged == 0,

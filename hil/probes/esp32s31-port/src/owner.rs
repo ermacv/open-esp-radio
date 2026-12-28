@@ -275,6 +275,7 @@ impl Owner {
             group,
             lent,
             copied,
+            seen,
         }) = self.network(Order::Take).await?
         else {
             return Ok(Taken::Refused(Refusal::StepFailed));
@@ -285,6 +286,11 @@ impl Owner {
                 group,
                 lent,
                 copied,
+                seen: {
+                    let mut all = took.seen;
+                    all[..8].copy_from_slice(&seen);
+                    all
+                },
                 ..*took
             }),
             other => Taken::Refused(other.refusal()),

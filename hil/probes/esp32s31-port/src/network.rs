@@ -17,6 +17,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopyPlace, EthernetFrame as _, EthernetFrameView, FramePort as _,
     FrameSource as _, Holding, Keep, Lent, More, PortWakes as _, Priority, Slot, Taken,
+    Way as RaisedTo,
 };
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 
@@ -91,6 +92,8 @@ pub(crate) struct Came {
     /// The frames that were read where the hardware wrote them, and those that were copied.
     pub(crate) lent: u16,
     pub(crate) copied: u16,
+    /// Turns, raises, written, unused, the ticks that a relayed frame waited, the longest, not lendable, full.
+    pub(crate) seen: [u32; 8],
 }
 
 /// The answering end of the network's orders.
@@ -370,23 +373,37 @@ impl Network {
         for (at, side) in sides.iter_mut().enumerate() {
             let own = side.own;
             loop {
+                came.seen[0] = came.seen[0].wrapping_add(1);
                 side.port.take_places(|| spare.pop());
                 while reads(side, (peers, work, came), spare) {}
                 match work {
                     Work::Offers(offers) if offers.side == at && offers.goes(now) => {
-                        let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
+                        let way = side.port.raise(Eui48::new(offers.to), offers.priority);
+                        let at = if matches!(way, RaisedTo::Raised(_)) {
+                            1
+                        } else {
+                            2
+                        };
+                        came.seen[at] = came.seen[at].wrapping_add(1);
                     }
                     Work::Relays(relays) => {
                         for (_, to, priority) in relays.waits() {
                             let _way = side.port.raise(Eui48::new(to), priority);
+                            came.seen[1] = came.seen[1].wrapping_add(1);
                         }
                     }
                     Work::Offers(_) | Work::Nothing => {}
                 }
-                while side
-                    .port
-                    .lend(|asked, slot| work.write(own, asked, slot, now))
-                    == Lent::One
+                while side.port.lend(|asked, slot| {
+                    let answer = work.write(own, asked, slot, now);
+                    let at = if matches!(answer, Answer::Unused) {
+                        4
+                    } else {
+                        3
+                    };
+                    came.seen[at] = came.seen[at].wrapping_add(1);
+                    answer
+                }) == Lent::One
                 {}
                 side.port.flush();
                 if side.port.register(cx).is_pending() {
@@ -530,6 +547,11 @@ fn reads(
             return Keep::Drop;
         };
         way.counts.came = way.counts.came.saturating_add(1);
+        if !matches!(holding, Holding::Lendable) {
+            came.seen[5] = came.seen[5].wrapping_add(1);
+        } else if way.waiting.is_full() {
+            came.seen[6] = came.seen[6].wrapping_add(1);
+        }
         if matches!(holding, Holding::Lendable) && !way.waiting.is_full() {
             Keep::Keep
         } else {
@@ -565,6 +587,7 @@ fn reads(
             match way {
                 // One that was copied goes no further.
                 Some(way) => {
+                    came.seen[7] = came.seen[7].wrapping_add(1);
                     way.counts.came = way.counts.came.saturating_add(1);
                     way.counts.dropped = way.counts.dropped.saturating_add(1);
                 }

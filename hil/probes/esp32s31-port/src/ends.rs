@@ -147,8 +147,8 @@ impl Ends {
 pub(crate) struct Net {
     bridge: NetEnd,
     peers: [Option<[u8; 6]>; PEERS],
-    /// Whether the port asks for its stop.
     pub(crate) needs_stop: bool,
+    pub(crate) seen: [u32; 4],
 }
 
 impl Net {
@@ -157,6 +157,7 @@ impl Net {
             bridge,
             peers: [None; PEERS],
             needs_stop: false,
+            seen: [0; 4],
         }
     }
 
@@ -224,15 +225,24 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn raised(&mut self) -> QueueSet<PEERS> {
-        self.bridge.raised()
+        let raised = self.bridge.raised();
+        if raised != QueueSet::EMPTY {
+            self.seen[0] = self.seen[0].wrapping_add(1);
+        }
+        raised
     }
 
     fn grant(&mut self, grant: Grant<Buffer, PEERS, MSDU>) {
+        self.seen[1] = self.seen[1].wrapping_add(1);
         self.bridge.grant(grant);
     }
 
     fn answer(&mut self) -> Option<Answer<Buffer, PEERS, MSDU>> {
-        self.bridge.answer()
+        let answer = self.bridge.answer();
+        if answer.is_some() {
+            self.seen[2] = self.seen[2].wrapping_add(1);
+        }
+        answer
     }
 }
 

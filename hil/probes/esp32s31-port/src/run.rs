@@ -588,6 +588,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
+        turn.network.seen[3] = turn.network.seen[3].wrapping_add(1);
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
         self.lines.pass(ends());
     }
@@ -997,6 +998,22 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.refusals = now;
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let queue = role::numbered(0).map(|peer| {
+            let now = self.port.queue(QueueId::new(peer, PRIORITY).list());
+            u32::from(now.lent.to_u16())
+                | (u32::from(now.laid.to_u16()) << 8)
+                | (count(now.out.get()) << 16)
+        });
+        let gate = match self.engine.gate_now() {
+            EngineGate::Open(_) => 1_u32 << 24,
+            EngineGate::Closing => 2 << 24,
+            EngineGate::Shut(_) => 3 << 24,
+        };
+        let net = core::mem::take(&mut self.ends.net.seen);
+        let mut seen = [0; 14];
+        seen[8..12].copy_from_slice(&net);
+        seen[12] = queue.unwrap_or(u32::MAX) | gate;
+        seen[13] = ends();
         Received {
             probe_responses,
             beacons,
@@ -1004,6 +1021,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             needs_stop: self.ends.net.needs_stop,
+            seen,
             ..Received::default()
         }
     }
