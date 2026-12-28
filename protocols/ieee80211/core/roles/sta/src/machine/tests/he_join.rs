@@ -31,7 +31,7 @@ const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
 
 /// The station's own elements, each distinct, so a request shows which
 /// one it carries.
-static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
+pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
     ht: oer_protocols_ieee80211_wire::station::HtCapabilityElements {
         mhz20: ht_element(0x11),
         mhz40: ht_element(0x22),
@@ -138,7 +138,7 @@ fn associating<'id>(
 
 /// Connect from idle at `start` ms with command tag `tag`, hear `beacon`
 /// and authenticate: the Association Request sent.
-fn join(world: &mut World<'_>, start: u32, tag: u64, beacon: &[u8]) -> Vec<u8> {
+pub(super) fn join(world: &mut World<'_>, start: u32, tag: u64, beacon: &[u8]) -> Vec<u8> {
     let sent = world.frames.len();
     world.command(at(start), tag, StaCommand::Connect).unwrap();
     world.run(at(start));
@@ -287,7 +287,9 @@ fn a_probe_says_what_the_station_is() {
                 };
                 assert_eq!(of(45), ht, "{formats:?} with {access_point:?}");
                 assert_eq!(of(59), Some(&std::vec![81, 81]));
-                assert_eq!(of(127), Some(&std::vec![0x04]));
+                // Its reports of overlapping networks are of a station that is able of 40 MHz.
+                let reports = ht.map_or(0, |ht| (ht[0] >> 1) & 1);
+                assert_eq!(of(127), Some(&std::vec![0x04 | reports]));
             };
             check(&world, scanning);
             world.station.config.policy = waits(crate::link_monitor::tests::POLICY);

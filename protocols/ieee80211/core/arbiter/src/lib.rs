@@ -772,6 +772,12 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
         }
     }
 
+    /// For how long the longest absence listens, where nothing delays it: what its two ways leave of it.
+    pub const fn longest_listening(&self) -> Duration {
+        let ways = self.policy.way().saturating_mul(2);
+        self.policy.absence.saturating_sub(ways)
+    }
+
     /// Lease `channel` for `dwell` to a station connected by `home`. It starts a preparation window
     /// later, once the station said [`Self::ready`], and the port returns to the stay's channel.
     ///

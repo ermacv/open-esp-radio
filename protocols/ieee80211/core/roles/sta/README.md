@@ -628,6 +628,25 @@ where it has none, those that were run on a board:
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `link` | in [the Espressif policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md) | |
 
+## The search for overlapping networks
+
+A link in the 2.4 GHz band whose station and access point are both able of 40 MHz looks for the networks that stand
+against that width, and reports them (IEEE Std 802.11-2024, 11.15.5 and 11.15.12; `overlap`). It is a duty of the
+link: the machine does it by itself, and neither the application nor the controller hears of it.
+
+- **It goes by the last beacon**: the access point is able of 40 MHz, also while it runs at 20, and takes 20/40 BSS
+  Coexistence Management frames. Where it takes none there is no search, a departure that its site marks.
+- **One search lasts the interval** that the access point gives, 300 s where it gives none. Its visits are spread
+  evenly over it, each one absence, on every configured channel of the band but the own. At its end the report goes,
+  if anybody was heard. An access point that asks is answered at once.
+- **The absences begin 400 ms apart at the least**, whatever a beacon asks: anybody can send one. What has no room is not
+  looked at.
+- **A visit asks by a Probe Request that names no network.** A network that hides its name does not answer one. On a
+  channel where the domain lets one only listen, and for an access point that asks for longer stretches than an absence
+  holds, the stretches are shorter than the standard's and their sum is kept.
+- **A report names only configured channels**, whatever number a neighbour's beacon says.
+- **The one place of an absence is shared** with the application's background scan, which waits for one visit at the most.
+
 ## Design decisions
 
 - **Modem sleep.** Split first: `Connected` keeps only the deciding half, as

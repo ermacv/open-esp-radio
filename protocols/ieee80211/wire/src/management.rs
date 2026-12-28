@@ -1,6 +1,6 @@
 //! Allocation-free IEEE 802.11 management-frame construction.
 
-use crate::channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses};
+use crate::channel_switch::{SupportedOperatingClasses, station_extended_capabilities};
 use crate::element::ElementId;
 use crate::ht::HT_CAPABILITY_IE_LEN;
 use crate::rates::AdvertisedRate;
@@ -108,7 +108,7 @@ impl ProbeRequest<'_> {
             extended_rates,
             self.operates.as_bytes(),
             self.ht_capability.map_or(&[], |element| element.as_slice()),
-            &EXTENDED_CHANNEL_SWITCHING,
+            &station_extended_capabilities(self.ht_capability),
         ])
         .write(output)
         .map_err(|required| ProbeRequestError::OutputTooSmall { required })
