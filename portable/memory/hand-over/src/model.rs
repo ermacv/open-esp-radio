@@ -127,6 +127,35 @@ fn no_wait_of_a_queue_is_forgotten() {
     });
 }
 
+/// The same where the receiver takes a burst and tells of the room once, behind it.
+#[test]
+fn no_wait_for_a_burst_s_room_is_forgotten() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 1>::new());
+        let (mut sender, mut receiver) = queue.split();
+        run(sender.ready()).send(0);
+        run(receiver.ready());
+        assert_eq!(receiver.try_receive_held(), Some(0));
+        receiver.tell_room();
+        let other = thread::spawn(move || {
+            sender.try_send(1).unwrap();
+            run(sender.ready()).send(2);
+            sender
+        });
+        run(async {
+            for value in 1..=2 {
+                receiver.ready().await;
+                assert_eq!(receiver.try_receive_held(), Some(value));
+                receiver.tell_room();
+            }
+        });
+        let mut sender = other.join().unwrap();
+        leave_none(receiver.ready());
+        sender.try_send(3).unwrap();
+        leave_none(sender.ready());
+    });
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Bits(u32);
 

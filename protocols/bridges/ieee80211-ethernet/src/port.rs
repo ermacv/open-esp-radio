@@ -245,7 +245,13 @@ impl<
     fn pull(&mut self) {
         while self.front.is_lane() {
             match self.lane.try_receive() {
-                None => return,
+                None => {
+                    // The network has read all there is: the radio is told of the cells once, for
+                    // each telling is a round of its engine, which brings as many units as there
+                    // are cells.
+                    self.units.tell_room();
+                    return;
+                }
                 Some(Down::Link { peer, to }) => self.linked(peer, to),
                 Some(Down::Grant(grant)) => {
                     let link = grant.peer().index().read(self.links);
@@ -253,7 +259,7 @@ impl<
                 }
                 Some(Down::Unit) => {
                     // It lay there before its word did.
-                    let Some(data) = self.units.try_receive() else {
+                    let Some(data) = self.units.try_receive_held() else {
                         continue;
                     };
                     self.front = Front::Unit {
