@@ -98,41 +98,52 @@ fn a_group_rekey_unwraps_each_frame_in_its_step_and_answers_each() {
     });
 }
 
-#[test]
-fn key_data_that_fails_its_integrity_check_is_a_counted_drop_and_the_link_stays() {
+/// The MIC of a Group Message 1 verifies and its key data is none: it draws no answer and the link stays, and its
+/// counter is used. What comes under it again is refused, whole as it may be, and the next one is answered.
+fn brings_no_key(refuses: bool, first: KeyData) {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let before = world.losses.rsn;
         let frames = world.frames.len();
-        world.receive_verified(at(50), &group_message1_at(&ptk, 3, 2, 3, KeyData::Corrupt));
+        let keys = world.groups();
+        world.aes.refuse = refuses;
+        let none = world.deliver(
+            at(50),
+            &group_message1_at(&ptk, 3, 2, 3, first),
+            verified_meta(),
+        );
+        world.aes.refuse = false;
+        assert!(matches!(
+            none,
+            Err(StaRxError::Security(
+                RsnConnectedSupplicantError::KeyUnwrap(_)
+            ))
+        ));
         world.run(at(50));
-        assert_eq!(world.losses.rsn, before + 1);
-        assert_eq!(world.frames.len(), frames, "no GM2 for refused key data");
-        assert!(world.station.is_connected());
-        // The next valid group message still installs and answers.
-        world.receive_verified(at(51), &group_message1_at(&ptk, 4, 1, 4, KeyData::Intact));
+        let again = group_message1_at(&ptk, 3, 2, 4, KeyData::Intact);
+        assert_eq!(
+            world.deliver(at(51), &again, verified_meta()),
+            Err(StaRxError::Security(
+                RsnConnectedSupplicantError::StaleReplayCounter
+            ))
+        );
         world.run(at(51));
+        assert_eq!(world.frames.len(), frames, "no Group Message 2");
+        assert_eq!(world.groups(), keys);
+        assert!(world.station.is_connected());
+        world.receive_verified(at(52), &group_message1_at(&ptk, 4, 2, 5, KeyData::Intact));
         assert_eq!(world.frames.len(), frames + 1);
+        assert!(world.groups().contains(&(2, 0x77)));
     });
 }
 
 #[test]
-fn an_engine_that_refuses_the_unwrap_is_a_counted_drop_and_the_link_stays() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let before = world.losses.rsn;
-        let frames = world.frames.len();
-        world.aes.refuse = true;
-        world.receive_verified(at(50), &group_message1_at(&ptk, 3, 2, 3, KeyData::Intact));
-        world.run(at(50));
-        assert_eq!(world.losses.rsn, before + 1);
-        assert_eq!(world.frames.len(), frames, "no GM2 for an engine refusal");
-        assert!(world.station.is_connected());
-        world.aes.refuse = false;
-        world.receive_verified(at(51), &group_message1_at(&ptk, 4, 1, 4, KeyData::Intact));
-        world.run(at(51));
-        assert_eq!(world.frames.len(), frames + 1);
-    });
+fn key_data_that_is_none_draws_no_answer_and_uses_its_counter() {
+    brings_no_key(false, KeyData::Corrupt);
+}
+
+#[test]
+fn an_engine_that_refuses_the_unwrap_draws_no_answer_and_uses_the_counter() {
+    brings_no_key(true, KeyData::Intact);
 }
 
 /// Octets behind the packet of Message 3, more than an EAPOL buffer has room

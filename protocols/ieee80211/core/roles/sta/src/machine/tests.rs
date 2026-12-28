@@ -420,7 +420,6 @@ struct GroupHeld {
 /// Counts the station's RSN input drops, each test's own.
 #[derive(Default)]
 struct Losses {
-    rsn: u32,
     scan: Option<crate::events::ScanOutcome>,
     /// Each change of the connect's step.
     steps: Vec<(ConnectStep, Option<u8>)>,
@@ -434,7 +433,6 @@ struct Losses {
 impl EventSink<StaEvent> for Losses {
     fn event(&mut self, event: StaEvent) {
         match event {
-            StaEvent::RsnInputDropped(_) => self.rsn += 1,
             StaEvent::ScanBssObserved(outcome) => self.scan = Some(outcome),
             StaEvent::ConnectStep { step, channel, .. } => {
                 let channel = channel.map(Channel::number);
@@ -4274,9 +4272,9 @@ fn a_message3_that_comes_again_is_answered_once_it_counts_on() {
             let copy = world.deliver(at(50), &retry_message3(&ptk, 2, 0x99), meta());
             assert_eq!(
                 copy,
-                Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+                Err(StaRxError::Security(
                     RsnConnectedSupplicantError::StaleReplayCounter
-                )))
+                ))
             );
             world.run(at(50));
             assert_eq!(world.frames.len(), before);
@@ -4382,9 +4380,7 @@ fn connected_eapol_rejects_changed_m3_and_unprotected_group_message1() {
         ] {
             assert_eq!(
                 world.deliver(at(50), &frame, meta()),
-                Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
-                    reason
-                )))
+                Err(StaRxError::Security(reason))
             );
             world.run(at(50));
             assert!(world.station.is_connected());

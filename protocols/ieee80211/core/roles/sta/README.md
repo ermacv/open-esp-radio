@@ -35,7 +35,7 @@ start): the station forgets its keys, an operation out included, which
 has no end, its configuration and its HE association. A frame out at the finish keeps its place until
 its end arrives, across a restart; an operation of the curve engine is not
 the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
-ends and the one lifecycle notice. The EAPOL frames that its RSN deferred ended with their link.
+ends and the one lifecycle notice. The group keys that waited ended with their link.
 
 The finish may lie before the arbiter's end of the run or behind it. A lease whose end is not told yet is
 the arbiter's until its notice, and the notice goes to the finished station as to every other
@@ -510,12 +510,12 @@ refused (`RxDropReason::Data`).
 Malformed A-MSDU subframes retain their error instead of disappearing from
 an iterator.
 
-M3 and protected GM1 authenticate before entering the exchange. Each kind has
-one place for the frame that is deferred; a newer valid
-counter replaces its predecessor. Invalid MICs and counters no greater than
-the processed or same-kind deferred frontier are counted protocol drops, not
-lifecycle refusals. M3 and GM1 share one replay frontier; deferred frames
-run in ascending counter order at successive M4/GM2 TX terminals, whatever
+M3 and protected GM1 are verified and unwrapped in the step that takes them, and the keys go before the answer. While an earlier
+answer is out or a renewal runs, the keys wait, in two places, one a kind of message (`waiting_keys.rs`): a third message takes
+the place of the waiting one of its own kind and never the other's. An invalid MIC, a counter that was used and key data that is
+none are refused by the call's result, which the caller counts, and are no lifecycle refusals. M3 and GM1 share one replay
+frontier, which moves as a MIC verifies; the last of each kind is answered in the order in which the two came, at successive
+M4/GM2 TX terminals, whatever
 their delivery outcomes. A key message whose counter was used is dropped, however
 often it is played, and draws no answer. Every M4 mirrors the received
 M3's MAC protection; an open M3 produces an open M4 even with an installed PTK.
@@ -560,11 +560,11 @@ for no renewal itself.
 
 Every AES operation of the station runs in the step over the synchronous
 AES-128 engine that the step is lent (`StaLent`, beside the source of its nonces): the key-data unwrap
-(RFC 3394, `oer-portable-crypto-modes`'s `rfc3394::unwrap`), Message 3's when the
-handshake takes it and a connected rekey's in the action turn that follows;
+(RFC 3394, `oer-portable-crypto-modes`'s `rfc3394::unwrap`), in the step that
+takes the message, in a handshake and in a connected station alike;
 the AES-CMAC EAPOL-Key MIC of PSK-SHA256 and SAE; and the BIP of
 received management frames to the group. Those to the station alone the port opened and the data
-engine engine counted. A refusal drops such a frame like one
+engine engine counted. A refusal of a MIC drops such a frame like one
 that does not verify and leaves its replay state unchanged. The machine stays sans-IO: it names
 no hardware type, and a composition may supply a software block or a chip's
 accelerator behind the same trait. An engine's refusal fails the unwrap like
@@ -573,12 +573,12 @@ inputs.
 
 The installed-key phase before connection uses the same group-only exchange,
 under the original D4 M1/M3 deadline. Only a delivered M4 opens the station's application
-data. Replacing a deferred frame never extends that deadline. Connected has
+data. Replacing the keys that wait never extends that deadline. Connected has
 no group rekey or repeated-M3 timeout, the renewal's apart: the port guarantees a finite TX terminal,
 including watchdog Indeterminate. The AP ends an unsuccessful exchange by
 deauthentication. Disabled enters Leave, and no cleanup
 operation is sent to a disabled port. The rustdoc of
-[`deferred_eapol`](src/machine/deferred_eapol.rs) links the pinned vendor replay,
+[`waiting_keys`](src/machine/waiting_keys.rs) links the pinned vendor replay,
 group-exchange and TX-callback paths and its empty auth-timeout cancellation.
 
 Station alone issues `LinkEpoch`, before starting Connect: a value its own
@@ -592,7 +592,7 @@ nobody acknowledged. Without a link for it (`Unsent::NoLink`) M2 and M4 end the 
 removal and the normal leave path, a join frame ends its join, and a connected station's frame is
 as undelivered. Without its key, or with that key's packet numbers spent (`Unsent::NoKey`), every
 later frame would be refused too: the link ends without a farewell under it. An unsent connected
-group response releases its stage and permits the deferred successor without
+group response releases its stage and permits the waiting successor without
 a local disconnect.
 M4 establishes Connected only as it is delivered: acknowledged, or, while it is out, shown by the access
 point's first frame under the key ([the data plane](../../datapath/README.md)). Other
