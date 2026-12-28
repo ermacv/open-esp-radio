@@ -111,7 +111,8 @@ pub struct Asks<'d, K> {
     pub connect: Asking<'d, (), ConnectEnd>,
     /// End its link, and its Connect.
     pub disconnect: Asking<'d, (), ()>,
-    /// End the installation, and take down all that is under the port.
+    /// End the installation, and take down all that is under the port. The network it was named is forgotten
+    /// with it: the next installation is as the first, and is named one before a Connect.
     pub stop: Asking<'d, (), ()>,
     /// Where the station stands, once that is not what was answered last: the last state alone, of those
     /// that came between.

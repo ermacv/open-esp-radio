@@ -13,7 +13,7 @@ router.
 | `again` | A disconnect and a connect give the same link, and the same behind the radio's end and its second start, with the same address |
 | `an-hour` | 36 series of a hundred pings, one a second: the link never falls, no more than 36 echoes are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
 
-Read out and not judged: how long a secret takes, the time to an address, the round trips, and what the radio
+Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be
 lent is lost, since the network gives no place to copy into: an A-MSDU over several buffers, an MSDU of
 fragments.

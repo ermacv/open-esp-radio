@@ -4,6 +4,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure};
+use serde_json::json;
+
 use oer_hil_services_station::{
     Connect, Connected, Linked, NameNetwork, Named, Read, Security, Stands,
 };
@@ -56,6 +58,13 @@ pub fn leases(cx: &mut Cx<'_>, limit: Duration) -> Result<Ipv4Addr, Failure> {
     loop {
         let now = stands(cx)?;
         if let Some(address) = now.address {
+            // A lease outlives its link, and is asked for again behind the next one: only the first one's
+            // time says anything.
+            let took = now.leased_us.checked_sub(now.linked_us);
+            cx.measure(
+                "link-to-a-lease",
+                took.map_or(json!("kept"), |us| json!({ "us": us })),
+            );
             return Ok(address.into());
         }
         if begun.elapsed() > limit {

@@ -137,6 +137,7 @@ fn joined_by(
         expected,
         format!("it is protected so: {:?}", linked.protection),
     )?;
+    leases(cx, LINK)?;
     leaves(cx)?;
     // The ear shows that a frame was, and never that none was.
     let whole = |ways: oer_hil_host_air::Ways| ways.from_station >= 2 && ways.to_station >= 2;
@@ -152,13 +153,8 @@ fn joined_by(
 
 /// An address, echoes of the router and of this host, and a stream there and back.
 fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let begun = Instant::now();
     let (_network, _) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
-    cx.measure(
-        "to-an-address",
-        json!({ "ms": begun.elapsed().as_millis() }),
-    );
     let answered = traffic::pings(cx, "pings", address)?;
     let datagrams = traffic::datagrams(address)?;
     let took = traffic::stream(address, STREAM)?;
@@ -186,7 +182,7 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// A link that ends and is made again; then the radio's end, and its second start.
 fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (_network, first) = in_a_network(cx)?;
+    let (network, first) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
     leaves(cx)?;
     check(
@@ -198,6 +194,8 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let behind = leases(cx, LINK)?;
     traffic::answers(cx, "behind-a-disconnect", behind)?;
     ends(cx)?;
+    // The radio's end forgot the network too.
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
     let third = joins(cx, LINK)?;
     check(
         third == first,

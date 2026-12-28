@@ -2,7 +2,7 @@
 
 use oer::station::{
     self, Asker, ConnectEnd, Named as Taken, Network, NetworkName, Passphrase, Password,
-    RxRefusals, SaePassword, StaPhyRequest, StaProfile,
+    RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
@@ -115,6 +115,7 @@ impl<K, N: QueueNotify, C: Clock> Commander for Commands<'_, K, N, C> {
             Some(Ok(station::Connected::Linked(link))) => Connected::Linked(linked(&link)),
             Some(Ok(station::Connected::GivenUp(reason))) => Connected::GivenUp(why(reason)),
             Some(Ok(station::Connected::Replaced)) => Connected::Replaced,
+            Some(Err(StationRefusal::NoNetwork)) => Connected::NoNetwork,
             Some(Err(_)) | None => Connected::Refused,
         }
     }

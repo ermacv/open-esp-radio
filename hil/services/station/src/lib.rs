@@ -70,7 +70,9 @@ pub struct Connect;
 pub enum Connected {
     Linked(Linked),
     GivenUp(Why),
-    /// It was not taken: no network was named, a link stands, or the controller is gone.
+    /// It knows no network: none was named since the radio began.
+    NoNetwork,
+    /// It was not taken: a link stands, or the controller is gone.
     Refused,
     /// Another command took its place.
     Replaced,
