@@ -13,7 +13,8 @@
 //! busy until the value is given back, which is never refused: a teardown of the peer and the end of
 //! the association ([`IndividualTwtRequester::leaves`]) say of a busy flow that it ends, and it does
 //! as its value comes back. So a flow is free only when neither the air nor the hardware has
-//! anything of it, and no late answer meets a flow that began anew. A value given to another
+//! anything of it, and no late answer meets a flow that began anew. The access point's answer may be
+//! read before the setup that it answers comes back: the flow keeps it, and it counts as that does. A value given to another
 //! requester changes nothing there.
 //!
 //! The requester lies in a room that it borrows, and each value of its borrows that room as long:
@@ -227,6 +228,9 @@ pub enum IndividualTwtService<'r> {
     Remove(IndividualTwtRemoval<'r>),
     Transmit(IndividualTwtTransmission<'r>),
     Event(IndividualTwtRequesterEvent),
+    /// What an answer came to that was read before its setup came back
+    /// ([`IndividualTwtAnswer::Early`]).
+    Answer(IndividualTwtAnswer<'r>),
 }
 
 /// What an Action frame of the access point came to.
@@ -234,6 +238,9 @@ pub enum IndividualTwtService<'r> {
 pub enum IndividualTwtAnswer<'r> {
     /// It answers nothing that is asked.
     Stale,
+    /// It answers a setup that did not come back yet. What it came to is owed as that does
+    /// ([`IndividualTwtService::Answer`]).
+    Early,
     /// It ended these flows, each at once or as its value comes back.
     TornDown(IndividualTwtTeardown),
     Rejected {
@@ -248,7 +255,8 @@ pub enum IndividualTwtAnswer<'r> {
     Install(IndividualTwtInstall<'r>),
     /// It accepted an explicit agreement, which this requester cannot follow: a teardown is queued.
     ExplicitUnsupported(IndividualTwtAgreement),
-    /// It accepted a Demand with other parameters than the demanded: the flow is idle.
+    /// It accepted a Demand with other parameters than the demanded, and believes in an agreement: a
+    /// teardown is queued.
     DemandNotMet {
         flow_id: IndividualTwtFlowId,
     },
@@ -278,6 +286,10 @@ enum Flow {
     SetupQueued(IndividualTwtSetup, NonZeroU8, Instant),
     /// Its [`IndividualTwtTransmission`] is out, and so many attempts are left.
     SetupSent(IndividualTwtSetup, u8, Then),
+    /// It is out still, and this answers it: so it went, whatever comes back.
+    SentAnswered(IndividualTwtSetup, IndividualTwtSetup),
+    /// It came back, and what its answer came to is owed.
+    Answered(IndividualTwtSetup, IndividualTwtSetup),
     /// It was delivered, and is answered until this time.
     AwaitsResponse(IndividualTwtSetup, u8, Instant),
     /// Its [`IndividualTwtInstall`] is out.
@@ -299,9 +311,11 @@ impl Flow {
         *self = match *self {
             Self::Idle
             | Self::SetupQueued(..)
+            | Self::Answered(..)
             | Self::AwaitsResponse(..)
             | Self::TeardownQueued(..) => Self::Idle,
             Self::SetupSent(setup, left, _) => Self::SetupSent(setup, left, Then::Ends),
+            Self::SentAnswered(setup, _) => Self::SetupSent(setup, 0, Then::Ends),
             Self::Installs(agreement, _) => Self::Installs(agreement, Then::Ends),
             Self::Active(_) | Self::Leaves(_) => Self::Leaves(Freed::Idle),
             Self::Removes(_) => Self::Removes(Freed::Idle),
@@ -349,7 +363,8 @@ pub enum IndividualTwtFlow<'a> {
     Idle(IndividualTwtIdleFlow<'a>),
     /// It has an agreement, asks for one or ends one.
     Held(IndividualTwtHeldFlow<'a>),
-    /// A value of it is out, or owed to the hardware: nothing, until that comes back.
+    /// A value of it is out, or owed ([`IndividualTwtRequester::service`]): nothing, until that
+    /// comes back.
     Busy,
 }
 
@@ -446,6 +461,8 @@ impl<'r> IndividualTwtRequester<'r> {
                 attempts: policy.teardown_attempts,
             }),
             Flow::SetupSent(..)
+            | Flow::SentAnswered(..)
+            | Flow::Answered(..)
             | Flow::Installs(..)
             | Flow::Leaves(_)
             | Flow::Removes(_)
@@ -453,12 +470,13 @@ impl<'r> IndividualTwtRequester<'r> {
         }
     }
 
-    /// What is owed at `now`: what the hardware is to let go first, then the ends of the waits for
-    /// an answer, then the frames that are due. One is given a call.
+    /// What is owed at `now`: what the hardware is to let go first, then the answers that were read
+    /// early, then the ends of the waits for one, then the frames that are due. One is given a call.
     pub fn service(&mut self, now: Instant) -> IndividualTwtService<'r> {
         FLOWS
             .into_iter()
             .find_map(|flow| self.removal(flow))
+            .or_else(|| FLOWS.into_iter().find_map(|flow| self.answered(flow, now)))
             .or_else(|| {
                 FLOWS
                     .into_iter()
@@ -478,6 +496,18 @@ impl<'r> IndividualTwtRequester<'r> {
             flow: id,
             of: PhantomData,
         }))
+    }
+
+    fn answered(
+        &mut self,
+        id: IndividualTwtFlowId,
+        now: Instant,
+    ) -> Option<IndividualTwtService<'r>> {
+        let Flow::Answered(asked, response) = *id.select(&self.room.flows) else {
+            return None;
+        };
+        let answer = self.answers(asked, response, now);
+        Some(IndividualTwtService::Answer(answer))
     }
 
     fn unanswered(
@@ -543,7 +573,8 @@ impl<'r> IndividualTwtRequester<'r> {
         event
     }
 
-    /// The frame `sent` came to `outcome` at `now`. `None`: its flow ended meanwhile, and is idle.
+    /// The frame `sent` came to `outcome` at `now`. `None`: its flow ended meanwhile and is idle, or
+    /// its answer was read before, and what that came to is owed ([`IndividualTwtService::Answer`]).
     pub fn complete(
         &mut self,
         sent: IndividualTwtTransmission<'r>,
@@ -588,6 +619,10 @@ impl<'r> IndividualTwtRequester<'r> {
                 *flow = Flow::Idle;
                 return None;
             }
+            Flow::SentAnswered(asked, response) => {
+                *flow = Flow::Answered(asked, response);
+                return None;
+            }
             // No frame of it is out: `sent` is another requester's.
             _ => return None,
         };
@@ -596,12 +631,14 @@ impl<'r> IndividualTwtRequester<'r> {
     }
 
     /// The frame `unsent` never went, and does not: the hardware takes no such agreement, or
-    /// the radio left. Its flow is idle.
+    /// the radio left. Its flow is idle. One that was answered did go, and its answer counts.
     pub fn not_sent(&mut self, unsent: IndividualTwtTransmission<'r>) {
         let flow = unsent.flow.select_mut(&mut self.room.flows);
-        if let Flow::SetupSent(..) | Flow::TeardownSent(..) = *flow {
-            *flow = Flow::Idle;
-        }
+        *flow = match *flow {
+            Flow::SetupSent(..) | Flow::TeardownSent(..) => Flow::Idle,
+            Flow::SentAnswered(asked, response) => Flow::Answered(asked, response),
+            other => other,
+        };
     }
 
     /// The hardware holds the agreement of `install`. A flow that ended meanwhile lets it go again
@@ -659,15 +696,32 @@ impl<'r> IndividualTwtRequester<'r> {
         now: Instant,
     ) -> IndividualTwtAnswer<'r> {
         let parameters = response.parameters();
-        let flow_id = parameters.flow_id();
-        let attempts = self.room.policy.teardown_attempts;
-        let flow = flow_id.select_mut(&mut self.room.flows);
-        let Flow::AwaitsResponse(asked, ..) = *flow else {
+        let flow = parameters.flow_id().select_mut(&mut self.room.flows);
+        let (Flow::AwaitsResponse(asked, ..) | Flow::SetupSent(asked, _, Then::GoesOn)) = *flow
+        else {
             return IndividualTwtAnswer::Stale;
         };
         if response.dialog_token() != asked.dialog_token() || parameters.requesting_sta() {
             return IndividualTwtAnswer::Stale;
         }
+        if let Flow::SetupSent(..) = *flow {
+            *flow = Flow::SentAnswered(asked, response);
+            return IndividualTwtAnswer::Early;
+        }
+        self.answers(asked, response, now)
+    }
+
+    /// What the `response` to the setup `asked`, which came back, came to at `now`.
+    fn answers(
+        &mut self,
+        asked: IndividualTwtSetup,
+        response: IndividualTwtSetup,
+        now: Instant,
+    ) -> IndividualTwtAnswer<'r> {
+        let parameters = response.parameters();
+        let flow_id = parameters.flow_id();
+        let attempts = self.room.policy.teardown_attempts;
+        let flow = flow_id.select_mut(&mut self.room.flows);
         // A response is an Accept, an Alternate, a Dictate or a Reject, which alone may have no
         // schedule.
         let agreement = match (parameters.setup_command(), response.schedule()) {
@@ -692,7 +746,7 @@ impl<'r> IndividualTwtRequester<'r> {
         if asked.parameters().setup_command() == IndividualTwtSetupCommand::Demand
             && !meets(asked, response)
         {
-            *flow = Flow::Idle;
+            *flow = Flow::TeardownQueued(attempts, now);
             return IndividualTwtAnswer::DemandNotMet { flow_id };
         }
         *flow = Flow::Installs(agreement, Then::GoesOn);

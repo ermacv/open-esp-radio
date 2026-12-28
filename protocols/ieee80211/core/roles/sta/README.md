@@ -321,7 +321,8 @@ The TWT requester gives out three values that nobody can copy: a frame to send
 is given back once with what came of it, and that is never refused. Its flow is
 busy until then: no setup is taken in it. A teardown of the access point, and
 the end of the association (`leaves`), end a busy flow as its value comes back,
-and an agreement that the hardware took meanwhile is let go again. A flow that
+and an agreement that the hardware took meanwhile is let go again. An answer that
+is read before its setup is back counts as that comes, however it did. A flow that
 is ended by us lets the hardware go first and tells the access point then. The
 requester lies in an `IndividualTwtRoom` that it and its values borrow, so
 another is made there when the last of them is gone. A value that is dropped
