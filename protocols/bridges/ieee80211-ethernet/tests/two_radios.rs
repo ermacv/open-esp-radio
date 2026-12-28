@@ -36,7 +36,7 @@ use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_protocols_network_core::{
-    Age, Arrival, Block, BlockStorage, Brand, CopyPlaces, Interface, Ipv4, LeaseTable, LeaseTime,
+    Age, Arrival, Away, BlockStorage, Brand, CopyPlaces, Interface, Ipv4, LeaseTable, LeaseTime,
     Link, Mtu, NetworkClaim, NetworkOwner, PrefixLength, Probe, Remote, Server, Servers, Serving,
     ServingMtu, Terms, claim, with_local_network,
 };
@@ -98,7 +98,7 @@ type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     BLOCKS,
     8,
     4,
-    Port<'n, Block<'n, B, SIZE>, PEERS, LANE>,
+    Port<'n, Away<'n, B, SIZE>, PEERS, LANE>,
     (),
     (),
     Server<'n>,
@@ -339,7 +339,7 @@ fn network<'n, B: Brand + 'n, const PEERS: usize, const LANE: usize>(
     of: bridge::Interface,
     remote: Option<Remote>,
     notes: &'n Notes,
-) -> Ours<'n, Block<'n, B, SIZE>, PEERS, LANE> {
+) -> Ours<'n, Away<'n, B, SIZE>, PEERS, LANE> {
     let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::starting_at(Instant::EPOCH)));
     let waker = AtomicWaker::new;
     let lanes = Box::leak(Box::new(Lanes::new(

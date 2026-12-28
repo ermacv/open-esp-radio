@@ -26,7 +26,8 @@ is told whether more waits that the same buffer could have held.
 **A port that cannot lend copies into a block of the network's** (`give_places`, `input_block`). The
 packet lies there from the first octet on, and a datagram's block goes to its socket as it is, with
 its data where they lie; it counts toward the socket's group from then on. For any other frame the
-block goes home. The right to give blocks (`CopyPlaces`) is made of the interface's MTU, so each
+block goes home. The port has the block's place alone (`Away`), without its way home, so it may copy on another
+level; whoever drops one loses it to the pool. The right to give blocks (`CopyPlaces`) is made of the interface's MTU, so each
 holds a whole packet, and the pool's last one is never given. They stay the port's over a run's
 end, counted apart (`Pool::at_port`), and come home before the port is taken down (`Service::recall`).
 

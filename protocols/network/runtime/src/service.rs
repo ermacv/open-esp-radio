@@ -1629,7 +1629,13 @@ impl<
     pub async fn recall(&mut self, port: &mut P) {
         self.copies = Copies::None;
         let pool = self.owner.pool();
-        poll_fn(|cx| port.poll_home(cx, |place| pool.give(place.into_block()))).await;
+        poll_fn(|cx| {
+            port.poll_home(cx, |place| {
+                let block = place.into_block(pool);
+                pool.give(block);
+            })
+        })
+        .await;
     }
 
     /// End what is open, and leave what a first run begins from: the next [`Self::run`] is as that

@@ -82,10 +82,10 @@ pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
     pub use oer_soc_espressif_esp32s31_ieee80211::{
-        Asks, Caps, Identity, On, Random, Settings, scanned,
+        Asks, COPIES, Caps, Identity, On, Random, Settings, scanned,
     };
     pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
-        Curve, Devices, OfProgram, Rows, Station, Table, start,
+        BLOCK, Curve, Devices, NetworkBrand, OfProgram, Rows, Station, Table, start,
     };
     /// The radio's session and its controller, each for its task.
     pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;

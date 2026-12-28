@@ -25,6 +25,8 @@ station = [
     "dep:oer-portable-memory-hand-over",
     "dep:oer-portable-memory-placement",
     "dep:oer-portable-time-contracts-clock",
+    "dep:oer-protocols-ieee802-wire",
+    "dep:oer-protocols-network-core",
 ]
 
 # The table is the chip target's only.
@@ -34,6 +36,8 @@ oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over", optional = true }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement", optional = true }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock", optional = true }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire", optional = true }
+oer-protocols-network-core = { path = "../../../../protocols/network/core", optional = true }
 oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime", optional = true }
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211", optional = true }

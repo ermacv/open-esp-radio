@@ -42,6 +42,6 @@ sizes that hang on the image's table, the engine's and the port's, are constants
 ## What it does not do
 
 - HE: the port's set is HT at 20 and 40 MHz (`Caps`).
-- A frame that cannot be lent to the network is lost: a joined A-MSDU, an MSDU of fragments, and any frame
-  while the network holds four units. The network gives no place to copy into, since a block of its stays with
-  the tasks of its executor and the copy is made on the radio's level.
+- A frame that cannot be lent to the network is copied on the radio's level into one of four places of the
+  network's: a joined A-MSDU, an MSDU of fragments, and any frame while the network holds four units. An
+  A-MSDU is copied whole or not at all, so one of more MSDUs than there are places is lost.
