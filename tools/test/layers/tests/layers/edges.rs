@@ -1079,11 +1079,14 @@ fn testing_role(role: Role) -> bool {
 }
 
 /// The normal or build edges by which a package other than a testing
-/// package reaches one; dev dependencies are outside `Member`.
+/// package reaches one; dev dependencies are outside `Member`. A tool may:
+/// nothing of it reaches a product ([`product_reaches_a_tool`]).
 fn testing_edges(members: &[Member], roles: &BTreeMap<String, Role>) -> BTreeSet<Edge> {
     members
         .iter()
-        .filter(|member| !role(&member.path).is_some_and(testing_role))
+        .filter(|member| {
+            !role(&member.path).is_some_and(|role| testing_role(role) || role == Role::Tool)
+        })
         .flat_map(|member| {
             member
                 .dependencies
@@ -1130,6 +1133,12 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
         Built::Library,
         &["oer-protocols-ieee80211-testing-conformance"],
     );
+    let tool = member(
+        "tools/test/passes/program",
+        "oer-tools-test-passes-program",
+        Built::Executable,
+        &["oer-protocols-ieee80211-testing-model"],
+    );
     let roles = BTreeMap::from([
         (
             "oer-protocols-ieee80211-testing-conformance".to_owned(),
@@ -1145,7 +1154,7 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
         ),
     ]);
     assert_eq!(
-        testing_edges(&[model, runtime, core], &roles),
+        testing_edges(&[model, runtime, core, tool], &roles),
         [
             (
                 "protocols/ieee80211/core/upper-mac",
