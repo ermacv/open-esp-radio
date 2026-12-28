@@ -359,7 +359,8 @@ impl Came {
             && (to_all || frame.destination.octets() == own)
             && frame.ether_type.octets() == service::ETHERTYPE
             && if cfg!(feature = "gate") {
-                frame.payload.get(2..) == service::FULL_FRAME.get(2..)
+                frame.payload.len() == service::FULL
+                    && frame.payload.get(2..18) == service::FULL_FRAME.get(2..18)
             } else {
                 frame.payload == service::payload(number)
             };
