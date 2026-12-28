@@ -177,9 +177,9 @@ fn request_parameters(count: u8) -> FtmRequestParameters {
 fn config(count: u8, attempts: u8) -> FtmRequesterConfig {
     FtmRequesterConfig::new(
         request_parameters(count),
-        NonZeroDomainDuration::constant::<1_000>(),
-        NonZeroDomainDuration::constant::<100>(),
-        NonZeroDomainDuration::constant::<10_000>(),
+        NonZeroDuration::constant::<1_000>(),
+        NonZeroDuration::constant::<100>(),
+        NonZeroDuration::constant::<10_000>(),
         NonZeroU8::new(attempts).unwrap(),
     )
     .unwrap()
@@ -311,9 +311,9 @@ fn config_rejects_unbounded_or_scheduled_profiles() {
     assert_eq!(
         FtmRequesterConfig::new(
             multiple,
-            NonZeroDomainDuration::constant::<1>(),
-            NonZeroDomainDuration::constant::<1>(),
-            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
             NonZeroU8::MIN
         ),
         Err(FtmRequesterConfigError::MultipleBurstsUnsupported)
@@ -332,9 +332,9 @@ fn config_rejects_unbounded_or_scheduled_profiles() {
     assert_eq!(
         FtmRequesterConfig::new(
             unbounded,
-            NonZeroDomainDuration::constant::<1>(),
-            NonZeroDomainDuration::constant::<1>(),
-            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
+            NonZeroDuration::constant::<1>(),
             NonZeroU8::MIN
         ),
         Err(FtmRequesterConfigError::NoMeasurementCountPreferenceUnsupported)

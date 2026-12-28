@@ -10,15 +10,15 @@ use oer_protocols_ieee80211_wire::{
     },
 };
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 
 /// The times of an association, the application's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociationPolicy {
     /// How long the answer is awaited, from the first request on.
-    pub answer: Duration,
+    pub answer: NonZeroDuration,
     /// The time from one request to the next, while the answer is awaited.
-    pub retry: Duration,
+    pub retry: NonZeroDuration,
     /// The longest comeback time of a temporary refusal that is waited for.
     pub comeback: ComebackTime,
     /// How long after the named comeback time the station comes back.
@@ -34,8 +34,9 @@ impl StaAssociationPolicy {
         }
         let offset = self
             .retry
+            .get()
             .saturating_mul((ordinal as u64).saturating_sub(1));
-        if offset.is_shorter_than(self.answer) {
+        if offset.is_shorter_than(self.answer.get()) {
             Some(offset)
         } else {
             None
@@ -127,7 +128,7 @@ impl RequestEpoch {
     const fn new(start: Instant, policy: &StaAssociationPolicy) -> Self {
         Self {
             start,
-            deadline: start.saturating_add(policy.answer),
+            deadline: start.saturating_add(policy.answer.get()),
             sent: 0,
         }
     }

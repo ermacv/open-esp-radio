@@ -16,7 +16,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -213,23 +213,23 @@ pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<Model
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
-            association: Duration::from_secs(15),
-            handshake_first: Duration::from_millis(100),
-            handshake_later: Duration::from_secs(1),
+            association: NonZeroDuration::constant::<15_000_000>(),
+            handshake_first: NonZeroDuration::constant::<100_000>(),
+            handshake_later: NonZeroDuration::constant::<1_000_000>(),
             handshake_repeats: Index::constant::<3>(),
-            inactivity: Duration::from_secs(300),
-            sleep: Duration::from_secs(3),
-            frame: Duration::from_millis(500),
-            answer: Duration::from_millis(4),
+            inactivity: NonZeroDuration::constant::<300_000_000>(),
+            sleep: NonZeroDuration::constant::<3_000_000>(),
+            frame: NonZeroDuration::constant::<500_000>(),
+            answer: NonZeroDuration::constant::<4_000>(),
             group_window: GroupWindow::new(NonZeroU8::new(4).unwrap()),
             sae: SaePolicy {
                 open: 2,
-                kept: Duration::from_secs(15),
-                token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+                kept: NonZeroDuration::constant::<15_000_000>(),
+                token_period: SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>()),
             },
             sa_query: SaQueryNumbers {
-                retry: Duration::from_millis(200),
-                timeout: Duration::from_millis(1_024),
+                retry: NonZeroDuration::constant::<200_000>(),
+                timeout: NonZeroDuration::constant::<1_024_000>(),
             },
             agreements: match talks {
                 0 => ClientAgreements::Nothing,
@@ -568,9 +568,9 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                                 4,
                                                 ReceivePolicy {
                                                     late: Duration::from_millis(10),
-                                                    first: Duration::from_millis(60),
-                                                    gap: NonZeroDomainDuration::constant::<100_000>(
-                                                    ),
+                                                    first: NonZeroDuration::constant::<60_000>()
+                                                        .get(),
+                                                    gap: NonZeroDuration::constant::<100_000>(),
                                                     reassembly: Duration::from_millis(500),
                                                 },
                                                 (addresses, interface(rate), interface(slow)),

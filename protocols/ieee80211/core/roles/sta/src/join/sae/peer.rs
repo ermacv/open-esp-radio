@@ -6,7 +6,7 @@ use std::vec::Vec;
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};
@@ -139,8 +139,8 @@ impl AccessPoint {
                 address(local),
                 SaePolicy {
                     open: 9,
-                    kept: Duration::from_secs(15),
-                    token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+                    kept: NonZeroDuration::constant::<15_000_000>(),
+                    token_period: SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>()),
                 },
             ),
             credential,

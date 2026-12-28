@@ -533,6 +533,9 @@ pub type Instant = DomainInstant<Monotonic>;
 /// A non-negative span of monotonic time, in microseconds.
 pub type Duration = DomainDuration<Monotonic>;
 
+/// A span of monotonic time that is some time.
+pub type NonZeroDuration = NonZeroDomainDuration<Monotonic>;
+
 /// The domain of a clock whose instants are deadlines, held by the one that waits:
 /// its owner says so, and only such a domain's arithmetic saturates. The others'
 /// never does:

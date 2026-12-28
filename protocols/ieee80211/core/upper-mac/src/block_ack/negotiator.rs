@@ -15,7 +15,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, AddbaParameters, AmsduSupport, BlockAckAction, BlockAckPolicy,
     BlockAckTimeout, BlockAckWindow, BufferSize, DELBA_ACTION_BODY_LEN, DelbaInitiator,
@@ -50,7 +50,7 @@ pub struct TxBlockAckPolicyValues {
     /// The window that every request asks for: at most what the port's aggregates carry.
     pub window: BlockAckWindow,
     /// How long a request that was delivered waits for the peer's ADDBA Response.
-    pub negotiation_timeout: Duration,
+    pub negotiation_timeout: NonZeroDuration,
     pub retry: TxBlockAckRetry,
     /// When an agreement ends that the peer named no timeout for, or a longer one.
     pub idle: Idleness,
@@ -64,8 +64,6 @@ pub struct TxBlockAckPolicyValues {
 pub enum TxBlockAckPolicyError {
     /// A window wider than [`MAX_TX_BLOCK_ACK_WINDOW`].
     InvalidWindow(BlockAckWindow),
-    /// A negotiation would wait for no time.
-    ZeroTimeout,
     /// An idle agreement would end at once.
     ZeroIdleness,
 }
@@ -77,14 +75,14 @@ pub enum TxBlockAckPolicyError {
 ///
 /// ```compile_fail,E0080
 /// use core::num::NonZeroU8;
-/// use oer_portable_time_values::Duration;
+/// use oer_portable_time_values::{Duration, NonZeroDuration};
 /// use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 ///     Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 /// };
 /// use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 /// const POLICY: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
 ///     window: BlockAckWindow::constant::<65>(),
-///     negotiation_timeout: Duration::from_millis(100),
+///     negotiation_timeout: NonZeroDuration::constant::<100_000>(),
 ///     retry: TxBlockAckRetry {
 ///         attempts: NonZeroU8::MIN,
 ///         interval: Duration::from_secs(1),
@@ -105,14 +103,10 @@ impl TxBlockAckPolicy {
     ///
     /// # Errors
     ///
-    /// The window is wider than [`MAX_TX_BLOCK_ACK_WINDOW`], or a time in which something is waited
-    /// for is none.
+    /// The window is wider than [`MAX_TX_BLOCK_ACK_WINDOW`], or an idle agreement ends at once.
     pub const fn new(values: TxBlockAckPolicyValues) -> Result<Self, TxBlockAckPolicyError> {
         if values.window.get() > MAX_TX_BLOCK_ACK_WINDOW {
             return Err(TxBlockAckPolicyError::InvalidWindow(values.window));
-        }
-        if values.negotiation_timeout.is_zero() {
-            return Err(TxBlockAckPolicyError::ZeroTimeout);
         }
         if let Idleness::After(idle) = values.idle
             && idle.get() == 0
@@ -368,7 +362,7 @@ impl Negotiator {
         };
         match end {
             RequestEnd::Delivered => {
-                let until = now.saturating_add(self.policy.0.negotiation_timeout);
+                let until = now.saturating_add(self.policy.0.negotiation_timeout.get());
                 self.negotiation = Negotiation::Awaits(attempt, token, until);
             }
             RequestEnd::Unanswered => self.failed(attempt, now),

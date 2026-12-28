@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
-use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -175,7 +175,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     ReceivePolicy {
                         late: Duration::from_millis(10),
                         first: Duration::from_millis(60),
-                        gap: NonZeroDomainDuration::constant::<100_000>(),
+                        gap: NonZeroDuration::constant::<100_000>(),
                         reassembly: Duration::from_millis(500),
                     },
                     (

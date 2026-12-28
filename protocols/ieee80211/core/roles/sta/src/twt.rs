@@ -10,7 +10,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration, NonZeroDuration};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::tsf::{TsfDuration, TsfInstant};
@@ -27,16 +27,16 @@ const FLOW_IDS: [IndividualTwtFlowId; INDIVIDUAL_TWT_FLOW_CAPACITY] = Individual
 /// Association-scoped retry and deadline policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtRequesterConfig {
-    response_timeout: NonZeroDomainDuration<Monotonic>,
-    retry_interval: NonZeroDomainDuration<Monotonic>,
+    response_timeout: NonZeroDuration,
+    retry_interval: NonZeroDuration,
     setup_attempt_limit: NonZeroU8,
     teardown_attempt_limit: NonZeroU8,
 }
 
 impl IndividualTwtRequesterConfig {
     pub const fn new(
-        response_timeout: NonZeroDomainDuration<Monotonic>,
-        retry_interval: NonZeroDomainDuration<Monotonic>,
+        response_timeout: NonZeroDuration,
+        retry_interval: NonZeroDuration,
         setup_attempt_limit: NonZeroU8,
         teardown_attempt_limit: NonZeroU8,
     ) -> Self {

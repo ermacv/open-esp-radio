@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 
 static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
     window: BlockAckWindow::constant::<8>(),
-    negotiation_timeout: Duration::from_millis(100),
+    negotiation_timeout: NonZeroDuration::constant::<100_000>(),
     retry: TxBlockAckRetry {
         attempts: core::num::NonZeroU8::new(2).unwrap(),
         interval: Duration::from_millis(10),
@@ -121,7 +121,7 @@ fn a_client_grants_an_agreement_and_ends_it() {
             assert_eq!(bench.watch_says(Watched::Wants(of(UP5))), "0: asks for 5");
             assert_eq!(
                 bench.until,
-                Some(at(bench.now).saturating_add(POLICY.frame))
+                Some(at(bench.now).saturating_add(POLICY.frame.get()))
             );
             assert_eq!(bench.question_ended(Delivered), "");
             let answer = says(client, protected, &grants(bench));

@@ -58,7 +58,7 @@ fn ingest(
     receiver: &mut RxBlockAckSession<8, 8>,
     now: Instant,
     frame: RxReorderMpdu,
-    gap: NonZeroDomainDuration<Monotonic>,
+    gap: NonZeroDuration,
 ) -> Result<Released<RxReorderMoved>, RxReorderError> {
     let admitted = receiver.admit(now, frame, gap)?;
     Ok(listed(|out| admitted.take(Stay::Allowed, out)))
@@ -223,7 +223,7 @@ fn a_window_goes_to_a_newer_frame_and_by_the_vendors_rule_to_an_unnumbered_one()
     }
     // Moved past the negotiated start, the older format's goes back to it.
     let mut moved = session(&clock, 0);
-    let gap = NonZeroDomainDuration::constant::<1>();
+    let gap = NonZeroDuration::constant::<1>();
     let _ = moved
         .block_ack_request(clock.now(), at(100), gap, |_| {})
         .unwrap();
@@ -251,7 +251,7 @@ fn a_window_goes_to_a_newer_frame_and_by_the_vendors_rule_to_an_unnumbered_one()
 fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
-    let gap = NonZeroDomainDuration::constant::<10>();
+    let gap = NonZeroDuration::constant::<10>();
     for (sequence, slot) in [(1, 3), (4095, 1)] {
         ingest(&mut receiver, clock.now(), frame(sequence, slot), gap).unwrap();
     }
@@ -279,7 +279,7 @@ fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
 fn reorder_wraparound_duplicate_and_stop_return_each_owner_once() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
-    let gap = NonZeroDomainDuration::constant::<100_000>();
+    let gap = NonZeroDuration::constant::<100_000>();
     assert!(
         ingest(&mut receiver, clock.now(), frame(0, 0), gap)
             .unwrap()
@@ -309,7 +309,7 @@ fn reorder_wraparound_duplicate_and_stop_return_each_owner_once() {
 fn a_hole_expires_even_with_continuous_out_of_order_rx() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
-    let gap = NonZeroDomainDuration::constant::<100_000>();
+    let gap = NonZeroDuration::constant::<100_000>();
     ingest(&mut receiver, clock.now(), frame(4095, 1), gap).unwrap();
     let deadline = receiver.deadline().unwrap();
     clock.advance(Duration::from_millis(99)).unwrap();
@@ -336,7 +336,7 @@ fn a_hole_expires_even_with_continuous_out_of_order_rx() {
 /// then, whether the late frame let others go or was alone.
 #[test]
 fn a_second_hole_has_its_own_time_once_a_frame_closed_the_first() {
-    let gap = NonZeroDomainDuration::constant::<100_000>();
+    let gap = NonZeroDuration::constant::<100_000>();
     // 4094 is missing, and behind it 0 (4095 waits) or 4095 itself.
     for held in [&[(4095, 1), (1, 3)][..], &[(0, 2)][..]] {
         let clock = VirtualClock::new();
@@ -364,7 +364,7 @@ fn a_second_hole_has_its_own_time_once_a_frame_closed_the_first() {
 fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 20);
-    let gap = NonZeroDomainDuration::constant::<100_000>();
+    let gap = NonZeroDuration::constant::<100_000>();
     let initial = receiver.deadline().unwrap();
     clock.advance(Duration::from_millis(10)).unwrap();
     receiver.heard(clock.now());

@@ -459,7 +459,9 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, T, K, CLIENTS> {
             class,
             sealed,
             plan: unicast(self.rate),
-            until: self.now.saturating_add(self.config.policy.values().frame),
+            until: self
+                .now
+                .saturating_add(self.config.policy.values().frame.get()),
             goes: FrameGoes::Home,
         }
     }
@@ -1576,7 +1578,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 interval: air.interval,
                 dtim: self.dtim_period,
                 security: security.advertisement(),
-                answers: config.policy.values().answer,
+                answers: config.policy.values().answer.get(),
             },
         }
     }
@@ -1719,7 +1721,9 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             Owes::Agreements(settles) => {
                 let how = SaysHow {
                     plan: unicast(desk.rate),
-                    until: desk.now.saturating_add(desk.config.policy.values().frame),
+                    until: desk
+                        .now
+                        .saturating_add(desk.config.policy.values().frame.get()),
                 };
                 let ask = |courier: &mut Courier<T, K, CLIENTS>, question| {
                     Owed::question(courier.ask(client, QueryWord { question, how }))
@@ -1814,7 +1818,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         address: IndividualAddress,
         heard: SequenceControl,
     ) -> ApReceived {
-        let until = now.saturating_add(self.config.policy.values().association);
+        let until = now.saturating_add(self.config.policy.values().association.get());
         if let Some(client) = client_of(self.places, address.get()) {
             return match &mut client.slot(self.places).client {
                 // What it proved by SAE stays, and its time with it.
@@ -1878,7 +1882,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             SaeReceived::Dropped(drop) => return ApReceived::Dropped(ApDrop::Sae(drop)),
             SaeReceived::Proven(proven) => proven,
         };
-        let until = now.saturating_add(self.config.policy.values().association);
+        let until = now.saturating_add(self.config.policy.values().association.get());
         match client_of(self.places, peer.address.get()) {
             Some(client) => client.slot(self.places).proven(until),
             None => {
@@ -1983,7 +1987,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let start = admit(&self.admission, &place.client, address, security)
             .and_then(|admitted| {
                 let facts = facts.ok_or(StatusCode::DENIED_RATES)?;
-                if facts.sleeps > policy.sleep {
+                if facts.sleeps > policy.sleep.get() {
                     // SOURCE: IEEE Std 802.11-2024, 9.4.1.6: the interval says for how long the
                     // access point keeps the client's frames, and it cannot answer a shorter one.
                     return Err(StatusCode::DENIED_LISTEN_INTERVAL_TOO_LARGE);
@@ -2007,7 +2011,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             // (`hostap_new_assoc_sta`: the present state machine is dropped
             // and a new one starts).
             Ok((facts, start)) => {
-                place.associate(asked, facts, start, now.saturating_add(policy.association));
+                place.associate(
+                    asked,
+                    facts,
+                    start,
+                    now.saturating_add(policy.association.get()),
+                );
                 if let Admission::Wpa3 { exchanges, .. } = &mut self.admission {
                     exchanges.associated(address);
                 }

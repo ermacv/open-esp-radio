@@ -42,7 +42,7 @@ use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
     RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu, Stay,
 };
-use oer_portable_time_values::{Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot,
     Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck, SupportedTid,
@@ -393,7 +393,7 @@ pub struct RxBlockAckStorage<
     const FRAMES: usize,
     const WINDOW: usize,
 > {
-    gap_timeout: NonZeroDomainDuration<Monotonic>,
+    gap_timeout: NonZeroDuration,
     share: BankShare,
     banks: [Occupied<'r, Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>>; BANKS],
     tables: Occupied<'r, Tables<T::Frame, PEERS, FRAMES>>,
@@ -523,7 +523,7 @@ impl<
     pub fn new(
         room: &'r mut RxBlockAckRoom<'id, I, T, PEERS, BANKS, FRAMES, WINDOW>,
         slots: [AgreementSlot<'id, I>; BANKS],
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
         share: BankShare,
     ) -> Self {
         let RxBlockAckRoom { banks, tables } = room;

@@ -6,6 +6,7 @@ use super::*;
 use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association_response};
 use core::mem::MaybeUninit;
 use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_time_values::NonZeroDuration;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
@@ -502,16 +503,15 @@ impl Switches {
 }
 
 /// How long a frame waits that has no deadline of its own.
-const LIFETIME: Duration = Duration::from_millis(200);
+const LIFETIME: NonZeroDuration = NonZeroDuration::constant::<200_000>();
 
 /// The application's numbers with this watch over the link.
 fn waits(link: crate::link_monitor::StaLinkPolicy) -> StaPolicy {
-    StaPolicy::new(crate::policy::StaPolicyValues {
+    StaPolicy {
         frame: LIFETIME,
         link,
         ..crate::policy::tests::VALUES
-    })
-    .unwrap()
+    }
 }
 
 /// The loop the thin service runs, with the test as the port.
@@ -609,7 +609,7 @@ enum LinkSeen {
 /// The policy of the tests' agreements.
 static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
     window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
-    negotiation_timeout: Duration::from_millis(100),
+    negotiation_timeout: NonZeroDuration::constant::<100_000>(),
     retry: TxBlockAckRetry {
         attempts: core::num::NonZeroU8::new(2).unwrap(),
         interval: Duration::from_millis(10),
@@ -782,7 +782,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             tx_block_ack: None,
             // None is lost but where a test says so.
             policy: waits(crate::link_monitor::StaLinkPolicy {
-                silence: Duration::from_micros(u64::MAX),
+                silence: NonZeroDuration::constant::<{ u64::MAX }>(),
                 ..crate::link_monitor::tests::POLICY
             }),
         };
@@ -1065,7 +1065,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             StationCommand::Ask(ticket, ask, how) => {
                 assert_eq!(
                     how.until,
-                    now.saturating_add(self.station.config.policy.values().frame)
+                    now.saturating_add(self.station.config.policy.frame.get())
                 );
                 self.link_actions.push(LinkSeen::Ask(ask.tid.value()));
                 self.asks.push(ask);
@@ -3732,7 +3732,10 @@ fn a_farewell_goes_behind_the_frame_that_is_out() {
         assert!(poll!(world, at(50)).is_none());
         world.end_transmission(at(51), query, FrameEnd::NotSent(Unsent::Over));
         let farewell = given!(world, at(51), "the Deauthentication");
-        assert_eq!(farewell.order().until, at(51).saturating_add(LIFETIME));
+        assert_eq!(
+            farewell.order().until,
+            at(51).saturating_add(LIFETIME.get())
+        );
         world.transmitted(farewell);
         world.run(at(51));
         assert_eq!(world.deauthentications, [ReasonCode::DEAUTH_LEAVING]);

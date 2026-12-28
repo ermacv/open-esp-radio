@@ -376,7 +376,7 @@ ends as the application says, and the library has no value of its own:
 - **The scan behind a join that came to no link goes to the last channel**, whatever the policy: a short one would find
   the access point that refused first each time. A link makes the next scan short again.
 
-**A silent access point is asked for, and then lost** (`StaPolicyValues::link`). Its beacons and its Probe Responses
+**A silent access point is asked for, and then lost** (`StaPolicy::link`). Its beacons and its Probe Responses
 say that it is there. Behind `silence` the station sends up to `probes` Probe Requests, one every `probe`, each
 with the network's name, since a hidden one answers no other: the first `directed` to the access point alone and
 the rest to everybody. An answer ends that, and the next silence is `answered` long until a beacon comes. A
@@ -606,7 +606,7 @@ withdrawal.
 
 ## The application's numbers
 
-The core names none of them (`StaPolicyValues`; `StaPolicy::new` refuses a zero time). The vendor's, and
+The core names none of them (`StaPolicy`; no time is zero, by its type). The vendor's, and
 where it has none, those that were run on a board:
 
 | Value | Vendor | Source |

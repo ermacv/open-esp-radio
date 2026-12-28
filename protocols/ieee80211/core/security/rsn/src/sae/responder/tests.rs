@@ -24,8 +24,8 @@ const AP: [u8; 6] = [2, 0, 0, 0, 0, 0xa0];
 const PLACES: usize = 2;
 const POLICY: SaePolicy = SaePolicy {
     open: 2,
-    kept: Duration::from_secs(15),
-    token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+    kept: NonZeroDuration::constant::<15_000_000>(),
+    token_period: SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>()),
 };
 const METHODS: [SaePwe; 2] = [SaePwe::HashToElement, SaePwe::HuntingAndPecking];
 
@@ -515,7 +515,7 @@ fn our_commit_waits_for_the_keys_and_a_confirm_at_any_point_harms_nothing() {
         bench.commit(&station);
         bench.compute();
         let ours = bench.responder.reply().unwrap();
-        bench.now += POLICY.kept.as_micros() - 1;
+        bench.now += POLICY.kept.get().as_micros() - 1;
         bench.responder.settle(at(bench.now));
         let keys = station.keys(ours.body.as_bytes());
         assert_eq!(
@@ -1078,7 +1078,7 @@ fn an_exchange_that_does_not_go_on_ends_in_time() {
     assert_eq!(bench.responder.deadline(), None, "a computation ends");
     bench.now = 1_000;
     bench.compute();
-    let kept = POLICY.kept.as_micros();
+    let kept = POLICY.kept.get().as_micros();
     assert_eq!(bench.responder.deadline(), Some(at(1_000 + kept)));
     let ours = bench.responder.reply().unwrap();
     let keys = station.keys(ours.body.as_bytes());

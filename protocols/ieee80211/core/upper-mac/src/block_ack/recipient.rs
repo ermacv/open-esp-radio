@@ -7,7 +7,7 @@ use super::{
     AdmittedMpdu, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
 };
 use crate::sequence::SequenceSpace;
-use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDuration};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport;
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -446,7 +446,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         sequence: SequenceNumber,
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
     ) -> Passage {
         let next = now.saturating_add(gap_timeout.get());
         let passage = self.reorder.pass(sequence);
@@ -465,7 +465,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         frame: RxReorderMpdu,
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
     ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxReorderError> {
         let next_gap = now.saturating_add(gap_timeout.get());
         Ok(AdmittedFrame {
@@ -477,7 +477,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn expire_gap(
         &mut self,
         now: Instant,
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
         out: impl FnMut(RxReorderMpdu),
     ) -> Option<RxReorderMoved> {
         match self.gap {
@@ -493,7 +493,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn give_up_hole(
         &mut self,
         now: Instant,
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
         out: impl FnMut(RxReorderMpdu),
     ) -> RxReorderMoved {
         let next = now.saturating_add(gap_timeout.get());
@@ -516,7 +516,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         starting_sequence: SequenceNumber,
-        gap_timeout: NonZeroDomainDuration<Monotonic>,
+        gap_timeout: NonZeroDuration,
         out: impl FnMut(RxReorderMpdu),
     ) -> Option<RxReorderMoved> {
         let next = now.saturating_add(gap_timeout.get());

@@ -1,7 +1,10 @@
 use super::*;
 
-const fn ms(milliseconds: u32) -> Duration {
-    Duration::from_millis(milliseconds)
+const fn ms(milliseconds: u32) -> NonZeroDuration {
+    NonZeroDuration::new(oer_portable_time_values::Duration::from_millis(
+        milliseconds,
+    ))
+    .unwrap()
 }
 
 fn at(milliseconds: u64) -> Instant {
@@ -37,7 +40,7 @@ fn a_silent_access_point_is_asked_for_and_then_lost() {
             Some(LinkDue::Lost) => break,
             None => panic!("it is due"),
         }
-        now = now.saturating_add(ms(500));
+        now = now.saturating_add(ms(500).get());
     }
     assert_eq!(now, at(6_100 + 5 * 500));
     // That it is lost waits for no frame.

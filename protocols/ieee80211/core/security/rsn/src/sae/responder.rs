@@ -52,7 +52,7 @@ use core::mem::MaybeUninit;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
@@ -85,7 +85,7 @@ pub struct SaePolicy {
     pub open: u8,
     /// How long an exchange awaits its Confirm, and how long an accepted one
     /// answers a repeated Confirm. The vendor keeps a station's node 15 s.
-    pub kept: Duration,
+    pub kept: NonZeroDuration,
     /// A token is good in its period and in the next one.
     pub token_period: SaeTokenPeriod,
 }
@@ -680,7 +680,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                     },
                     scalar: keys.peer.scalar,
                     confirm: keys.own_confirm(SEND_CONFIRM),
-                    until: now.saturating_add(policy.kept),
+                    until: now.saturating_add(policy.kept.get()),
                     exchange,
                 }),
                 // DEPARTURE: IEEE Std 802.11-2024, 12.4.8.6.5 ends an exchange whose Confirm does not
@@ -902,7 +902,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         now: Instant,
         lent: SaeLent<'_, R>,
     ) {
-        let until = now.saturating_add(self.policy.kept);
+        let until = now.saturating_add(self.policy.kept.get());
         let local = self.local.get();
         for exchange in self.exchanges.iter_mut() {
             let peer = exchange.peer();

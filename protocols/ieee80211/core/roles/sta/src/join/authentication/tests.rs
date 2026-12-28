@@ -31,10 +31,10 @@ fn the_requests_stop_at_the_limit() {
         for left in (0..POLICY.authentications.get()).rev() {
             let ends = if heard {
                 assert_eq!(
-                    authentication.request_heard(NOW, POLICY.authentication),
+                    authentication.request_heard(NOW, POLICY.authentication.get()),
                     StaAuthenticationEvent::Going
                 );
-                let until = NOW.saturating_add(POLICY.authentication);
+                let until = NOW.saturating_add(POLICY.authentication.get());
                 assert_eq!(authentication.next_deadline(), Some(until));
                 let before = until.checked_sub(Duration::from_micros(1)).unwrap();
                 assert_eq!(
@@ -74,7 +74,7 @@ fn another_frame_changes_nothing_and_the_answer_ends_it() {
         StaAuthenticationEvent::Authenticated
     );
     // It is over: the end of its request, a second answer and time say nothing.
-    let _ = authentication.request_heard(NOW, POLICY.authentication);
+    let _ = authentication.request_heard(NOW, POLICY.authentication.get());
     assert_eq!(
         takes(&mut authentication, &answer),
         StaAuthenticationEvent::Going
