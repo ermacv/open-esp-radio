@@ -438,7 +438,7 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
         return None;
     }
     let sequence = SequenceControl::from_bytes([s0, s1]);
-    if sequence.fragment() != 0 {
+    if sequence.fragment().get() != 0 {
         return None;
     }
     Some(CompressedBlockAckRequest {
@@ -522,11 +522,8 @@ impl BlockAckTimeout {
     }
 
     /// After how long without a frame exchange of it the agreement ends; `None`: never.
-    pub const fn after(self) -> Option<crate::tsf::TimeUnits> {
-        match self.time_units() {
-            0 => None,
-            units => Some(crate::tsf::TimeUnits::new(units)),
-        }
+    pub const fn after(self) -> Option<crate::tsf::NonZeroTimeUnits> {
+        crate::tsf::NonZeroTimeUnits::new(crate::tsf::TimeUnits::new(self.time_units()))
     }
 }
 

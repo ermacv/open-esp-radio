@@ -57,6 +57,45 @@ impl TimeUnits {
     }
 }
 
+/// A count of time units that is no zero.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NonZeroTimeUnits(NonZeroU16);
+
+impl NonZeroTimeUnits {
+    /// `units` time units; `None` when they are zero.
+    pub const fn new(units: TimeUnits) -> Option<Self> {
+        match NonZeroU16::new(units.get()) {
+            Some(units) => Some(Self(units)),
+            None => None,
+        }
+    }
+
+    /// `UNITS` time units; zero does not build.
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
+    /// let _ = NonZeroTimeUnits::constant::<0>();
+    /// ```
+    pub const fn constant<const UNITS: u16>() -> Self {
+        const {
+            match Self::new(TimeUnits::new(UNITS)) {
+                Some(units) => units,
+                None => panic!("these time units are not zero"),
+            }
+        }
+    }
+
+    /// The count.
+    pub const fn get(self) -> TimeUnits {
+        TimeUnits::new(self.0.get())
+    }
+
+    /// The span of the domain `D` these units last ([`TimeUnits::span`]).
+    pub const fn span<D>(self) -> DomainDuration<D> {
+        self.get().span()
+    }
+}
+
 /// The interval between an access point's target beacon transmission times:
 /// at least one time unit (IEEE Std 802.11-2024, 9.4.1.3 and 11.1.3.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

@@ -3,10 +3,10 @@
 use super::tests::Lists;
 use super::*;
 
-fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
+fn frame<const S: usize>(sequence: u16, slot: u8) -> RxReorderMpdu<S> {
     RxReorderMpdu {
         sequence: SequenceNumber::new(sequence).unwrap(),
-        slot,
+        slot: Index::new(slot.into()).unwrap(),
     }
 }
 
@@ -29,15 +29,24 @@ fn in_order_frames_are_released_immediately() {
 fn an_mpdu_passes_at_once_only_without_a_buffered_successor() {
     let mut reorder =
         RxReorderBuffer::<64, 65>::new(SequenceNumber::new(100).unwrap(), window::<16, _>());
-    assert_eq!(reorder.pass(frame(100, 64).sequence), Passage::AtOnce);
+    assert_eq!(
+        reorder.pass(SequenceNumber::new(100).unwrap()),
+        Passage::AtOnce
+    );
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
     assert_eq!(reorder.occupied().get(), 0);
 
-    assert_eq!(reorder.pass(frame(103, 64).sequence), Passage::Admission);
+    assert_eq!(
+        reorder.pass(SequenceNumber::new(103).unwrap()),
+        Passage::Admission
+    );
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(101).unwrap());
 
     assert!(reorder.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
-    assert_eq!(reorder.pass(frame(101, 64).sequence), Passage::Admission);
+    assert_eq!(
+        reorder.pass(SequenceNumber::new(101).unwrap()),
+        Passage::Admission
+    );
     let release = reorder.ingest(frame(101, 64)).unwrap();
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
@@ -106,57 +115,16 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
     );
     assert_eq!(
         reorder.ingest(frame(0x0fff, 2)),
-        Err(RxReorderError::Behind(frame(0x0fff, 2).sequence))
+        Err(RxReorderError::Behind(SequenceNumber::new(0x0fff).unwrap()))
     );
 }
 
 #[test]
-fn a_slot_index_cannot_be_owned_twice() {
-    let mut reorder =
-        RxReorderBuffer::<64, 34>::new(SequenceNumber::new(1).unwrap(), window::<8, _>());
-    reorder.ingest(frame(2, 4)).unwrap();
-    assert_eq!(
-        reorder.ingest(frame(3, 4)),
-        Err(RxReorderError::SlotAlreadyOwned(4))
-    );
-}
-
-#[test]
-fn backing_slot_id_is_independent_of_reorder_window_index() {
+fn a_slot_is_independent_of_the_position_in_the_window() {
     let mut reorder =
         RxReorderBuffer::<64, 34>::new(SequenceNumber::new(1).unwrap(), window::<64, _>());
-    let highest_valid = u8::try_from(34 - 1).unwrap();
-    let first_invalid = 34_u8;
-    assert_eq!(
-        reorder
-            .ingest(frame(1, highest_valid))
-            .unwrap()
-            .iter()
-            .collect::<std::vec::Vec<_>>(),
-        [frame(1, highest_valid)]
-    );
-    assert_eq!(
-        reorder.ingest(frame(2, first_invalid)),
-        Err(RxReorderError::InvalidSlot(first_invalid))
-    );
-}
-
-#[test]
-fn integration_can_bind_the_reorder_to_its_exact_slot_domain() {
-    let mut reorder =
-        RxReorderBuffer::<64, 40>::new(SequenceNumber::new(1).unwrap(), window::<8, _>());
-    assert_eq!(
-        reorder
-            .ingest(frame(1, 39))
-            .unwrap()
-            .iter()
-            .collect::<std::vec::Vec<_>>(),
-        [frame(1, 39)]
-    );
-    assert_eq!(
-        reorder.ingest(frame(2, 40)),
-        Err(RxReorderError::InvalidSlot(40))
-    );
+    let release = reorder.ingest(frame(1, 33)).unwrap();
+    assert_eq!(release.iter().collect::<std::vec::Vec<_>>(), [frame(1, 33)]);
 }
 
 #[test]

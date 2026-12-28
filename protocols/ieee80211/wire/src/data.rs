@@ -526,6 +526,7 @@ fn data_header(
     if control.more_fragments()
         || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_bytes())
             .fragment()
+            .get()
             != 0
     {
         return Err(DataDecapError::Fragmented);

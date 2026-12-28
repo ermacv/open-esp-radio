@@ -37,10 +37,10 @@ fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<8, 8> {
     RxBlockAckSession::activate(negotiation)
 }
 
-fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
+fn frame(sequence: u16, slot: u8) -> RxReorderMpdu<8> {
     RxReorderMpdu {
         sequence: SequenceNumber::new(sequence).unwrap(),
-        slot,
+        slot: oer_portable_values_bounded::Index::new(slot.into()).unwrap(),
     }
 }
 
@@ -48,16 +48,16 @@ fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
 type Released<T> = (T, std::vec::Vec<u8>);
 
 /// `operation` with what it releases in a list.
-fn listed<T>(operation: impl FnOnce(&mut dyn FnMut(RxReorderMpdu)) -> T) -> Released<T> {
+fn listed<T>(operation: impl FnOnce(&mut dyn FnMut(RxReorderMpdu<8>)) -> T) -> Released<T> {
     let mut slots = std::vec::Vec::new();
-    let done = operation(&mut |mpdu| slots.push(mpdu.slot));
+    let done = operation(&mut |mpdu| slots.push(mpdu.slot.to_u8()));
     (done, slots)
 }
 
 fn ingest(
     receiver: &mut RxBlockAckSession<8, 8>,
     now: Instant,
-    frame: RxReorderMpdu,
+    frame: RxReorderMpdu<8>,
     gap: NonZeroDuration,
 ) -> Result<Released<RxReorderMoved>, RxReorderError> {
     let admitted = receiver.admit(now, frame, gap)?;
@@ -255,10 +255,10 @@ fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
     for (sequence, slot) in [(1, 3), (4095, 1)] {
         ingest(&mut receiver, clock.now(), frame(sequence, slot), gap).unwrap();
     }
-    assert!(receiver.hole().is_some());
+    assert!(receiver.hole_until().is_some());
     let start = SequenceNumber::new(50).unwrap();
     assert_eq!(listed(|out| receiver.restart(start, out)).1, [1, 3]);
-    assert_eq!(receiver.hole(), None);
+    assert_eq!(receiver.hole_until(), None);
     assert_eq!(
         receiver.pass(clock.now(), frame(50, 1).sequence, gap),
         Passage::AtOnce

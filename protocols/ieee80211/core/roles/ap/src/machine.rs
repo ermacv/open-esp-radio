@@ -2078,7 +2078,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             || !control.fields().to_ds()
             || control.fields().from_ds()
             || control.more_fragments()
-            || header.sequence_control().fragment() != 0
+            || header.sequence_control().fragment().get() != 0
         {
             return ApReceived::Dropped(ApDrop::NotServed);
         }

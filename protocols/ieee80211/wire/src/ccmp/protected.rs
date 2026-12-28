@@ -162,7 +162,6 @@ impl<'a> ProtectedMpdu<'a> {
             // The Fragment Number, the Sequence Number masked to zero.
             &SequenceControl::from_bytes([0; 2])
                 .with_fragment(sequence.fragment())
-                .ok()?
                 .to_bytes(),
             address4.as_ref().map_or(&[], |address| address.as_octets()),
             qos.as_ref().map_or(&[], |qos| qos.as_slice()),

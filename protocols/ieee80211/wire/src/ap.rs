@@ -326,7 +326,10 @@ pub fn parse_ap_management_request<'a>(
             || frame_control.ds() != 0
             || frame_control.more_fragments()
             || frame_control.protected())
-            || crate::sequence::SequenceControl::from_bytes([sc0, sc1]).fragment() != 0
+            || crate::sequence::SequenceControl::from_bytes([sc0, sc1])
+                .fragment()
+                .get()
+                != 0
             || (destination != access_point && destination != Eui48::BROADCAST)
             || (bssid != access_point && bssid != Eui48::BROADCAST)
         {

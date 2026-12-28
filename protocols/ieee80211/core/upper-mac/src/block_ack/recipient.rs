@@ -371,7 +371,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn restart(
         &mut self,
         start: SequenceNumber,
-        out: impl FnMut(RxReorderMpdu),
+        out: impl FnMut(RxReorderMpdu<SLOTS>),
     ) -> RxReorderMoved {
         let released = self.reorder.stop(out);
         self.reorder = RxReorderBuffer::new(start, self.negotiation.window);
@@ -419,9 +419,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         }
     }
 
-    /// Since when the window waits for its hole, by the instant the wait
-    /// ends: the earliest is the oldest hole's. `None` while none is open.
-    pub fn hole(&self) -> Option<Instant> {
+    /// When the window's wait for its hole ends. `None` while none is open.
+    pub const fn hole_until(&self) -> Option<Instant> {
         match self.gap {
             GapWait::Idle => None,
             GapWait::Until(deadline) => Some(deadline),
@@ -464,7 +463,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn admit(
         &mut self,
         now: Instant,
-        frame: RxReorderMpdu,
+        frame: RxReorderMpdu<SLOTS>,
         gap_timeout: NonZeroDuration,
     ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxReorderError> {
         let next_gap = now.saturating_add(gap_timeout.get());
@@ -478,7 +477,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         gap_timeout: NonZeroDuration,
-        out: impl FnMut(RxReorderMpdu),
+        out: impl FnMut(RxReorderMpdu<SLOTS>),
     ) -> Option<RxReorderMoved> {
         match self.gap {
             GapWait::Idle => return None,
@@ -494,7 +493,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         gap_timeout: NonZeroDuration,
-        out: impl FnMut(RxReorderMpdu),
+        out: impl FnMut(RxReorderMpdu<SLOTS>),
     ) -> RxReorderMoved {
         let next = now.saturating_add(gap_timeout.get());
         let moved = self.reorder.expire_gap(out);
@@ -504,7 +503,10 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
 
     /// Stop waiting for every hole: what is retained is released in order, and
     /// the window begins after it. `None`: nothing is retained.
-    pub fn give_up_holes(&mut self, out: impl FnMut(RxReorderMpdu)) -> Option<RxReorderMoved> {
+    pub fn give_up_holes(
+        &mut self,
+        out: impl FnMut(RxReorderMpdu<SLOTS>),
+    ) -> Option<RxReorderMoved> {
         let moved = self.reorder.give_up_holes(out)?;
         self.gap = GapWait::Idle;
         Some(moved)
@@ -517,7 +519,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         now: Instant,
         starting_sequence: SequenceNumber,
         gap_timeout: NonZeroDuration,
-        out: impl FnMut(RxReorderMpdu),
+        out: impl FnMut(RxReorderMpdu<SLOTS>),
     ) -> Option<RxReorderMoved> {
         let next = now.saturating_add(gap_timeout.get());
         let moved = self.reorder.move_window_to(starting_sequence, out);
@@ -529,7 +531,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
 
     /// Give every retained frame to `out` in order: the session holds none after
     /// it.
-    pub fn stop(&mut self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn stop(&mut self, out: impl FnMut(RxReorderMpdu<SLOTS>)) -> RxReorderMoved {
         self.reorder.stop(out)
     }
 }
@@ -547,7 +549,7 @@ impl GapWait {
 
     /// The wait at a window's new start, which holds `held` behind it: with none no hole is open.
     const fn of_another_hole(
-        held: Length<{ super::MAX_RX_REORDER_WINDOW as usize }>,
+        held: Length<{ super::MAX_RX_REORDER_WINDOW }>,
         next: Instant,
     ) -> Self {
         match held.get() {
@@ -568,7 +570,7 @@ pub struct AdmittedFrame<'s, const WINDOW: usize, const SLOTS: usize> {
 
 impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
     /// Take it ([`AdmittedMpdu::take`]).
-    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu<SLOTS>)) -> RxReorderMoved {
         let Self { mpdu, hole } = self;
         let moved = mpdu.take(stay, out);
         hole.0.after(&moved, hole.1);
@@ -578,7 +580,7 @@ impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
 
 /// The inactivity timeout on the station's own clock: the recipient counts
 /// it on the image's monotonic time (IEEE Std 802.11-2024 10.25.6.4).
-fn inactivity_duration(timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Duration {
+fn inactivity_duration(timeout: oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits) -> Duration {
     timeout.span::<Monotonic>()
 }
 

@@ -625,9 +625,9 @@ impl<'payload> EspNowV2Frame<'payload> {
         }
         let sequence_control =
             crate::sequence::SequenceControl::from_bytes([header[22], header[23]]);
-        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
+        if frame_control.more_fragments() || sequence_control.fragment().get() != 0 {
             return Err(EspNowV2WireError::FragmentedFrame(
-                sequence_control.fragment(),
+                sequence_control.fragment().get(),
             ));
         }
         let action = EspNowV2Action::parse(action)?;

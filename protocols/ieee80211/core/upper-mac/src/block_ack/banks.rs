@@ -13,7 +13,7 @@
 //! Every agreement is granted the whole window; the frames all of them
 //! retain are one pool. The pool's places are the caller's: where a frame
 //! that is kept took the last one ([`RxDisposition::Retained`]), its caller
-//! makes the agreement whose hole is the oldest ([`RxBlockAckStorage::hole`]) stop
+//! makes the agreement whose hole is the oldest ([`RxBlockAckStorage::hole_until`]) stop
 //! waiting for it ([`RxBlockAckStorage::hole_gives_way`]): what its gap's
 //! timeout would do later. A frame that its caller cannot keep at all ([`Stay::Never`]) is
 //! never retained: behind a hole its window begins at it.
@@ -40,7 +40,7 @@ use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode}
 
 use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
-    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMoved, RxReorderMpdu, Stay,
+    RxBlockAckNegotiation, RxBlockAckSession, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
 };
 use oer_portable_time_values::{Instant, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -121,8 +121,8 @@ pub enum ReorderCause {
     Stop,
     /// A buffered duplicate.
     Duplicate,
-    /// Other rejected or stale input.
-    Rejected,
+    /// A frame behind the window.
+    Behind,
     /// A frame took the last place of the pool: this agreement's hole was
     /// the oldest, and it stopped waiting.
     LastPlace,
@@ -161,8 +161,8 @@ const fn most_of(max_window: Option<BlockAckWindow>) -> usize {
 
 /// What is wrong with a receive window of `window` over `frames` retained
 /// frames under a capability of `max_window`, if anything: the window is 1
-/// to the capability, the retained frames hold a whole window, and each has
-/// a cell a byte names.
+/// to the capability, the retained frames hold a whole window, and a byte
+/// numbers them ([`Cell::Released`]).
 pub(crate) const fn window_refusal(
     window: usize,
     frames: usize,
@@ -172,15 +172,12 @@ pub(crate) const fn window_refusal(
         Some("the receive window is 1 to the capabilities' rx_block_ack_max_window")
     } else if frames < window {
         Some("the retained frames hold a whole window: WINDOW <= FRAMES")
-    } else if frames > CELLS {
-        Some("a retained frame's cell is named by a byte: FRAMES <= 256")
+    } else if frames > 1 << u8::BITS {
+        Some("a byte numbers the released frames: FRAMES <= 256")
     } else {
         None
     }
 }
-
-/// The cells a byte names ([`RxReorderMpdu::slot`]).
-const CELLS: usize = 1 << u8::BITS;
 
 /// The types an integration gives the receive agreements.
 pub trait RxBlockAckTypes {
@@ -305,20 +302,21 @@ enum Cell<F> {
 
 /// What takes the frames that the window releases: each goes behind what was released before it, in
 /// the delivery order. The cells are counted once, at the first.
-fn deliver<F>(cells: &mut [Cell<F>]) -> impl FnMut(RxReorderMpdu) {
+fn deliver<F, const FRAMES: usize>(
+    cells: &mut [Cell<F>; FRAMES],
+) -> impl FnMut(RxReorderMpdu<FRAMES>) {
     let mut waits: Option<u8> = None;
     move |mpdu| {
         let before = waits.unwrap_or_else(|| released(cells));
-        if let Some(cell) = cells.get_mut(usize::from(mpdu.slot))
-            && let Some(frame) = cell.take()
-        {
+        let cell = mpdu.slot.slot(cells);
+        if let Some(frame) = cell.take() {
             *cell = Cell::Released(frame, before);
             waits = Some(before.saturating_add(1));
         }
     }
 }
 
-/// The frames that wait in delivery order: at most a cell each, and a byte names a cell.
+/// The frames that wait in delivery order: at most a cell each, which a byte numbers.
 fn released<F>(cells: &[Cell<F>]) -> u8 {
     cells.iter().fold(0, |released: u8, cell| match cell {
         Cell::Released(..) => released.saturating_add(1),
@@ -358,7 +356,7 @@ type Bank<'id, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usiz
 
 /// The running agreement's data of `bank`, if one runs.
 fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
-    bank: &'b Bank<'_, I, K, PEERS, FRAMES, WINDOW>,
+    bank: &'b Occupied<'_, Bank<'_, I, K, PEERS, FRAMES, WINDOW>>,
 ) -> Option<&'b Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data() {
         AgreementData::Running(active) => Some(active),
@@ -368,7 +366,7 @@ fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize
 
 /// The same, lent.
 fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
-    bank: &'b mut Bank<'_, I, K, PEERS, FRAMES, WINDOW>,
+    bank: &'b mut Occupied<'_, Bank<'_, I, K, PEERS, FRAMES, WINDOW>>,
 ) -> Option<&'b mut Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data_mut() {
         AgreementDataMut::Running(active) => Some(active),
@@ -624,10 +622,10 @@ impl<
     }
 
     /// The bank of `lane`'s running agreement.
-    fn bank(&self, lane: RxLane<PEERS>) -> Option<usize> {
-        self.banks
-            .iter()
-            .position(|bank| active(bank).is_some_and(|active| active.lane() == lane))
+    fn bank(&self, lane: RxLane<PEERS>) -> Option<Index<BANKS>> {
+        Index::every().find(|index: &Index<BANKS>| {
+            active(index.entry(&self.banks)).is_some_and(|active| active.lane() == lane)
+        })
     }
 
     /// Whether a running agreement orders the frames of `lane`.
@@ -640,8 +638,7 @@ impl<
     pub fn heard(&mut self, now: Instant, lane: RxLane<PEERS>) {
         if let Some(active) = self
             .bank(lane)
-            .and_then(|index| self.banks.get_mut(index))
-            .and_then(|bank| active_mut(bank))
+            .and_then(|index| active_mut(index.slot(&mut self.banks)))
         {
             active.session.heard(now);
         }
@@ -673,13 +670,8 @@ impl<
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        for index in 0..BANKS {
-            let of = self
-                .banks
-                .get(index)
-                .and_then(|bank| active(bank))
-                .map(|bank| bank.peer);
-            if of == Some(peer) {
+        for index in Index::<BANKS>::every() {
+            if active(index.entry(&self.banks)).is_some_and(|active| active.peer == peer) {
                 self.stop(index, AgreementStop::LinkEnded, port, events);
             }
         }
@@ -699,9 +691,9 @@ impl<
         peer: Index<PEERS>,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        for index in 0..BANKS {
+        for index in Index::<BANKS>::every() {
             let frames = &mut self.tables.frames;
-            if let Some(active) = self.banks.get_mut(index).and_then(|bank| active_mut(bank))
+            if let Some(active) = active_mut(index.slot(&mut self.banks))
                 && active.peer == peer
                 && let Some(moved) = active.session.give_up_holes(deliver(frames))
             {
@@ -782,9 +774,7 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> Result<AddbaOutcome, AddbaResponse> {
         let runs = self.bank(lane);
-        if let Some(active) = runs
-            .and_then(|index| self.banks.get(index))
-            .and_then(|bank| active(bank))
+        if let Some(active) = runs.and_then(|index| active(index.entry(&self.banks)))
             && let Some(response) = active.session.repeated_request(asked)
         {
             return match response.status {
@@ -857,14 +847,12 @@ impl<
     /// and begins anew through `port` at once. What was retained is released.
     fn restart(
         &mut self,
-        index: usize,
+        index: Index<BANKS>,
         start: SequenceNumber,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        let Some(bank) = self.banks.get_mut(index) else {
-            return;
-        };
+        let bank = index.slot(&mut self.banks);
         let mut begun = None;
         let frames = &mut self.tables.frames;
         bank.write(
@@ -888,14 +876,12 @@ impl<
     /// who ended it.
     fn stop(
         &mut self,
-        index: usize,
+        index: Index<BANKS>,
         reason: AgreementStop,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) {
-        let Some(bank) = self.banks.get_mut(index) else {
-            return;
-        };
+        let bank = index.slot(&mut self.banks);
         let mut stopped = None;
         let frames = &mut self.tables.frames;
         bank.write(
@@ -937,7 +923,7 @@ impl<
             let reply = match tid.select(replies) {
                 Owed::Nothing | Owed::Written(_) => return None,
                 Owed::Yet(Reply::Acceptance) => {
-                    let bank = self.banks.get(self.bank(lane)?)?;
+                    let bank = self.bank(lane)?.entry(&self.banks);
                     response(active(bank)?.session.response())
                 }
                 Owed::Yet(Reply::Decline(declined)) => response(*declined),
@@ -996,8 +982,8 @@ impl<
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> RxReplyOwed {
         let mut owed = RxReplyOwed::Nothing;
-        for index in 0..BANKS {
-            let Some(active) = self.banks.get_mut(index).and_then(|bank| active_mut(bank)) else {
+        for index in Index::<BANKS>::every() {
+            let Some(active) = active_mut(index.slot(&mut self.banks)) else {
                 continue;
             };
             let lane = active.lane();
@@ -1034,19 +1020,13 @@ impl<
         let Some(index) = self.bank(lane) else {
             return RxDisposition::Deliver(frame);
         };
-        let start = self
-            .banks
-            .get_mut(index)
-            .and_then(|bank| active_mut(bank))
+        let start = active_mut(index.slot(&mut self.banks))
             .and_then(|active| active.session.arrives(arrival));
         if let Some(start) = start {
             self.restart(index, start, port, events);
         }
-        let Some(session) = self
-            .banks
-            .get_mut(index)
-            .and_then(|bank| active_mut(bank))
-            .map(|active| &mut active.session)
+        let Some(session) =
+            active_mut(index.slot(&mut self.banks)).map(|active| &mut active.session)
         else {
             return RxDisposition::Deliver(frame);
         };
@@ -1081,14 +1061,14 @@ impl<
         };
         let mpdu = RxReorderMpdu {
             sequence: arrival.sequence,
-            slot: cell.to_u8(),
+            slot: cell,
         };
         let admitted = match session.admit(now, mpdu, self.gap_timeout) {
             Ok(admitted) => admitted,
             Err(refusal) => {
                 let cause = match refusal {
-                    super::RxReorderError::DuplicateSequence(_) => ReorderCause::Duplicate,
-                    _ => ReorderCause::Rejected,
+                    RxReorderError::DuplicateSequence(_) => ReorderCause::Duplicate,
+                    RxReorderError::Behind(_) => ReorderCause::Behind,
                 };
                 report(events, || refused(cause));
                 return RxDisposition::Recycle(frame);
@@ -1106,12 +1086,12 @@ impl<
         }
     }
 
-    /// Since when the oldest hole of the agreements is open; `None` without
-    /// one.
-    pub fn hole(&self) -> Option<Instant> {
+    /// When the wait for the oldest hole of the agreements ends; `None` without one. Every
+    /// hole waits for one time, so the oldest is the one whose wait ends first.
+    pub fn hole_until(&self) -> Option<Instant> {
         self.banks
             .iter()
-            .filter_map(|bank| active(bank)?.session.hole())
+            .filter_map(|bank| active(bank)?.session.hole_until())
             .min()
     }
 
@@ -1127,8 +1107,8 @@ impl<
             .banks
             .iter_mut()
             .filter_map(|bank| active_mut(bank))
-            .filter_map(|active| Some((active.session.hole()?, active)))
-            .min_by_key(|(since, _)| *since);
+            .filter_map(|active| Some((active.session.hole_until()?, active)))
+            .min_by_key(|(until, _)| *until);
         if let Some((_, active)) = oldest {
             let lane = active.lane();
             let frames = &mut self.tables.frames;

@@ -49,7 +49,7 @@ impl<'frame> Management<'frame> {
         !fields.to_ds_bit()
             && !fields.from_ds_bit()
             && !fields.more_fragments()
-            && self.0.sequence_control().fragment() == 0
+            && self.0.sequence_control().fragment().get() == 0
             && self.0.ht_control().is_none()
             && self.0.transmitter() == bssid.get()
             && self.0.address3() == bssid.get()

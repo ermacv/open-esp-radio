@@ -7,7 +7,7 @@ fn pn(value: u64) -> CcmpPacketNumber {
 
 #[test]
 fn a_frontier_refuses_a_repeat_and_a_rollback_without_moving() {
-    let mut frontier = CcmpReplayFrontier::default();
+    let mut frontier = CcmpReplayFrontier::new(CcmpPacketNumber::ZERO);
     // A frontier starts at zero, which no frame carries.
     assert_eq!(
         frontier.commit_immediate(CcmpPacketNumber::ZERO),

@@ -94,7 +94,7 @@ impl<'a> AdmittedData<'a> {
         {
             return Err(RxDropReason::Address);
         }
-        if control.more_fragments() || header.sequence_control().fragment() != 0 {
+        if control.more_fragments() || header.sequence_control().fragment().get() != 0 {
             return Err(RxDropReason::Fragmented);
         }
         let mut payload = header.body();

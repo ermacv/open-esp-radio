@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Priorities;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 use std::vec;
 
 /// The world's first moment, before any frame's last.
@@ -35,7 +35,7 @@ const NOW: u64 = 1_000;
 /// So late that no move of a search comes there: what ends then ends as the search lets all end.
 const FAR: u64 = 10_000_000;
 /// How long an agreement of a search may be idle.
-const IDLE: TimeUnits = TimeUnits::new(50);
+const IDLE: NonZeroTimeUnits = NonZeroTimeUnits::constant::<50>();
 const UP6: WmmUserPriority = WmmUserPriority::UP6;
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 

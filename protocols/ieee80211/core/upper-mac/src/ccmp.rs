@@ -144,12 +144,6 @@ impl CcmpReplayFrontier {
     }
 }
 
-impl Default for CcmpReplayFrontier {
-    fn default() -> Self {
-        Self::new(CcmpPacketNumber::ZERO)
-    }
-}
-
 /// A packet number that does not exceed its frontier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CcmpReplayed {
@@ -258,12 +252,6 @@ impl CcmpRxReplayState {
 
     pub const fn highest(&self, lane: Tid) -> CcmpPacketNumber {
         lane.select(&self.lanes).highest()
-    }
-}
-
-impl Default for CcmpRxReplayState {
-    fn default() -> Self {
-        Self::new(CcmpPacketNumber::ZERO)
     }
 }
 

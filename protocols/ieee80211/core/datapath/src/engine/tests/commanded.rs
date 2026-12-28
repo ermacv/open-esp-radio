@@ -13,7 +13,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindo
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 use std::vec;
 
 pub(super) const UP0: WmmUserPriority = WmmUserPriority::UP0;
@@ -610,7 +610,7 @@ fn watched_agreement<'id>(
     engine: &mut Station<'_, 'id>,
     around: &mut Beside<'id>,
     tid: WmmUserPriority,
-    after: TimeUnits,
+    after: NonZeroTimeUnits,
 ) {
     let asks = requests(tid);
     let _ = engine.command(asks, &mut around.turn());
@@ -631,7 +631,7 @@ fn watched_agreement<'id>(
 #[test]
 fn a_watch_says_which_agreement_is_idle() {
     on_open(|engine, mut around| {
-        watched_agreement(engine, &mut around, UP0, TimeUnits::new(50));
+        watched_agreement(engine, &mut around, UP0, NonZeroTimeUnits::constant::<50>());
         let first = engine.deadline().unwrap();
         around.micros = 20_000;
         for id in 1..=3 {
@@ -660,7 +660,12 @@ fn a_watch_says_which_agreement_is_idle() {
 #[test]
 fn the_answer_to_a_block_ack_request_holds_an_agreement() {
     on_open(|engine, mut around| {
-        watched_agreement(engine, &mut around, UP6, TimeUnits::new(u16::MAX));
+        watched_agreement(
+            engine,
+            &mut around,
+            UP6,
+            NonZeroTimeUnits::constant::<{ u16::MAX }>(),
+        );
         let first = engine.deadline().unwrap();
         let block = around.port.lend_block().unwrap();
         let eapol = FrameClass::Eapol(UP6, PeerQos::Qos);
