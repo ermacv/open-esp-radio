@@ -138,6 +138,7 @@ type OfRx = Next<OfKeeperEnd>;
 type OfRxTable = Next<OfRx>;
 type OfRing = Next<OfRxTable>;
 pub(crate) type OfQueues = Next<OfRing>;
+pub(crate) type OfQuestion = Next<OfQueues>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 oer_soc_espressif_family_contracts_layout::uncached_static! {
     /// Where the ring is published: its services run without the cache.
@@ -2148,14 +2149,15 @@ impl RingParts {
         let (rx, dma) = dma.next();
         let (rx_table, rights) = dma.next();
         let (ring, rights) = rights.next();
-        let (queues, _left) = rights.next();
+        let (queues, rights) = rights.next();
+        let (asked, _left) = rights.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim(rx);
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let (line, resting, pend, places) = keeper;
         // Every spare put to rest, once an image.
         let (receive, keeper, question) =
-            crate::receive::claim(line, resting, pend, places, (queues, fresh))
+            crate::receive::claim(line, resting, pend, places, (queues, asked), fresh)
                 .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE.take(ring).into_mut();
         Ok(Self {
@@ -2677,7 +2679,7 @@ async fn running<'x>(
                 answer(id, || service::Expecting::Expecting)
             }
             ReceiverCommand::Window(request) => {
-                window_asked(id, request, &mut up.running, kept).await
+                apart!(window_asked(id, request, &mut up.running, kept))
             }
             ReceiverCommand::Agreement(request) => {
                 let agreed = match kept.stored.sender {
