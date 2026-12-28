@@ -205,14 +205,6 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
             ]),
         ),
         (
-            "partition_image",
-            owned(&[(
-                "policy.toml",
-                "chip = \"testchip\"\n",
-                "chip = \"testchip\"\n\n[[partition-image-reads]]\nname = \"second_image\"\npartition = \"SecondPeripherals\"\nsources = [\"SRC_DRIVER\"]\n",
-            )]),
-        ),
-        (
             "linked",
             owned(&[
                 (
