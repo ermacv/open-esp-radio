@@ -72,7 +72,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
 }
 
 /// The samples that wait for the host.
-const SAMPLES: usize = 341;
+const SAMPLES: usize = 2_400;
 type OfSampler = Next<OfLane>;
 oer_soc_espressif_family_platform_runtime::placed_static! {
     static SAMPLER: Place<OfSampler, Memory43> = Place::new(Memory43::new()), in critical_data "sampler";
