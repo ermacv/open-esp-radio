@@ -78,6 +78,5 @@ regions! {
     trng,
     usb_device,
     wifi_bb,
-    wifi_bb_brx,
     wifi_mac,
 }

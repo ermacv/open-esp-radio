@@ -5,6 +5,7 @@
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
 use oer_ip_espressif_ecc_driver::Waits;
+use oer_portable_crypto_contracts_engine::engines::Pair;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
@@ -58,6 +59,22 @@ pub const fn sha_engine<'a>(
         ShaSupply::new(clock),
         counter,
     )
+}
+
+/// AES and SHA as the one set of engines that a step of a protocol is lent.
+pub type Engines<'a> = Pair<AesEngine<'a>, ShaEngine<'a>>;
+
+/// Both accelerators, each on the clock that the owner of the crypto clocks lends. The set is made and lives in
+/// that owner's task.
+pub const fn engines<'a>(
+    (aes, aes_clock): (&'a mut AesPolled, AesClock<'a>),
+    (sha, sha_clock): (&'a mut ShaPolled, ShaClock<'a>),
+    counter: CycleCounter,
+) -> Engines<'a> {
+    Pair {
+        aes: aes_engine(aes, aes_clock, counter),
+        hash: sha_engine(sha, sha_clock, counter),
+    }
 }
 
 /// The curve's engine: the ECC accelerator, on, whose handler is entry `I`'s of

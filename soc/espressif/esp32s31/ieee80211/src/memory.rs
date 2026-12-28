@@ -26,8 +26,10 @@ use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{RADIO_TICKETS, RadioEndWord, RadioWord};
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
+use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
 use oer_protocols_ieee80211_runtime::heard::UnitLane;
+use oer_protocols_ieee80211_runtime::secret;
 use oer_protocols_ieee80211_runtime::station::StationTicket;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     ArbiterOf, Composed, ControllerOf, Desk, MachineOf,
@@ -152,9 +154,6 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 impl Home for Lent {
     type Brand = Buffers;
     const SET: UncachedRef<HandleSet<Buffers>> = HOME.shared();
-    /// The port's next round takes it. The network tells of its room once it read all there was, the
-    /// controller that it read, and a level that waits for the last units looks by the clock.
-    fn came() {}
 }
 
 /// The ring, where its order lies.
@@ -364,6 +363,8 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) blocks: WakingSpscQueue<OwnFrame, 1>,
     pub(crate) desk: Desk<Caps>,
     pub(crate) curve: Exchange<Question<StationAsker>, Completion<StationAsker>>,
+    pub(crate) secret: secret::Desk,
+    pub(crate) token: Exchange<Question<TokenAsker>, Completion<TokenAsker>>,
     pub(crate) down: Exchange<Release, ()>,
     /// Tells the controller's task of what goes up its lanes.
     pub(crate) told: AtomicWaker,
@@ -397,6 +398,8 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             blocks: WakingSpscQueue::new(),
             desk: Desk::new(),
             curve: Exchange::new(),
+            secret: secret::Desk::new(),
+            token: Exchange::new(),
             down: Exchange::new(),
             told: AtomicWaker::new(),
             arbiter: zeroed(),

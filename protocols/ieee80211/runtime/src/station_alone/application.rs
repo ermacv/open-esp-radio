@@ -45,13 +45,16 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError, StaTypes, Station,
     StationLeft, StationPermits, StationResources, StationRoom,
 };
+use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
 use crate::controller::{Above, Beside, StationLanes, turn};
 use crate::heard::ControllerUnits;
 use crate::radio::{self, RadioTicket};
+use crate::secret::{self, Making};
 use crate::station::{self, StationTicket};
+use crate::turns::give_way;
 
 /// Whether a station took its network's name and secret; else they come back.
 pub type Named<K> = Result<(), StaProfileRefused<K>>;
@@ -493,6 +496,11 @@ pub struct Program<'p, X: Composed, const UNITS: usize> {
     /// The first block of each installation, from the radio's level.
     pub blocks: WakingSpscReceiver<'p, X::Block, 1>,
     pub answers: Answers<'p, Caps<X>>,
+    /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
+    pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
+    /// How many rounds of a pre-shared key a turn of the task takes: what its engine takes for them holds off the
+    /// others of its level.
+    pub rounds: RoundsATurn,
     /// What the owner of all under the port is asked, to take it down.
     pub down: X::Down,
 }
@@ -544,6 +552,8 @@ where
         mut rest,
         mut blocks,
         mut answers,
+        secrets: (secrets, token_curve),
+        rounds,
         down,
     } = program;
     // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
@@ -551,16 +561,22 @@ where
         // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
         let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
         let mut book = Book::new();
+        // The secrets are made beside all of it, also where there is no installation.
+        let mut secrets = Making::new(secrets, token_curve, rounds);
         loop {
-            let block = loop {
-                if let Some(block) = blocks.try_receive() {
-                    break block;
-                }
-                blocks.ready().await;
-            };
+            let block = secrets
+                .beside(&mut *lent.engines, async {
+                    loop {
+                        if let Some(block) = blocks.try_receive() {
+                            break block;
+                        }
+                        blocks.ready().await;
+                    }
+                })
+                .await;
             rest = {
                 let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
-                let (curve, under) = (&mut curve, &mut under);
+                let (curve, under, secrets) = (&mut curve, &mut under, &mut secrets);
                 let (config, policies) = (&config, policies);
                 let (engines, random, events) =
                     (&mut *lent.engines, &mut *lent.random, &mut *lent.events);
@@ -689,10 +705,11 @@ where
                                 return (((), ()), rest);
                             }
                             tells(answers, book).await;
-                            match turned.again {
+                            let made = poll_fn(|cx| Poll::Ready(secrets.turn(engines, cx))).await;
+                            match (turned.again, made) {
                                 // Others of this level have their turn first.
-                                Signal::Raised => give_way().await,
-                                Signal::Quiet => {
+                                (Signal::Raised, _) | (_, Signal::Raised) => give_way().await,
+                                (Signal::Quiet, Signal::Quiet) => {
                                     woken_or(async {
                                         match turned.until {
                                             Some(at) => timer.wait_until(at).await,
@@ -708,7 +725,8 @@ where
                 installed.await
             };
             // An owner that is gone took all of it down as it went.
-            let (_, end) = rest.under_the_port.ask(down).answered().await;
+            let asked = rest.under_the_port.ask(down);
+            let (_, end) = secrets.beside(&mut *lent.engines, asked.answered()).await;
             rest.under_the_port = end;
             book.stands(Book::new().standing);
             give(&mut answers.stop, ());
@@ -759,20 +777,6 @@ async fn woken_or(time: impl Future<Output = ()>) {
             return Poll::Ready(());
         }
         asleep = true;
-        Poll::Pending
-    })
-    .await;
-}
-
-/// Let the others of this task's executor have their turn.
-async fn give_way() {
-    let mut gave = false;
-    poll_fn(|cx| {
-        if gave {
-            return Poll::Ready(());
-        }
-        gave = true;
-        cx.waker().wake_by_ref();
         Poll::Pending
     })
     .await;

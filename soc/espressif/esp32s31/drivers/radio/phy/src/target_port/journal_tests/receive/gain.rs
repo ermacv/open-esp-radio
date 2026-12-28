@@ -384,7 +384,6 @@ fn bank_set_up<A: Answers>(
 ) -> Run {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
     use oer_ip_espressif_fe_block::registers::rx_gain_dc_control::Bits5_6Opaque as PhyRxGainDcCalibration;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
         .enable_calibration_clock();
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
@@ -411,7 +410,10 @@ fn bank_set_up<A: Answers>(
         counter.ran_out();
         return Err(());
     }
-    frequency::configure_nrx_frequency(hardware, 2_484);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)
+        .configure_receiver_frequency(oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(
+            2_484,
+        ));
     crate::analog::pbus::debug_mode(hardware);
     forced(counter, hardware, &rx_on(PATH))?;
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
@@ -586,7 +588,6 @@ fn vendor<A: Answers>(
     receiver: Receiver,
     tables: [[u16; 2]; 2],
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
     let run = calibrate(counter, hardware, receiver);
     oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
@@ -601,7 +602,8 @@ fn vendor<A: Answers>(
         .zip(memory::SHARED)
         .map(|(index, (encoded, mixer))| (index, 0, encoded, mixer));
     publish(counter, hardware, shared, [0x100; 2], index_dc)?;
-    agc::configure_rx_gain_limits(hardware, 0x47);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+        .configure_rx_gain_limits(oer_portable_values_bounded::Index::constant::<0x47>());
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .enable_iq_correction_modes();
     Ok(())

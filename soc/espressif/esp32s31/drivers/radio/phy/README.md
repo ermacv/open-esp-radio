@@ -222,7 +222,7 @@ tracking pass is measured, decided by the application's policy on the
 measurement, and executed by `track` (`src/tracking/README.md`).
 
 `MODEM_SYSCON.WIFI_BB_CFG` is the PHY's word, as at the vendor, where every
-writer of it is a `phy_*` function (`hal::radio::phy::wifi_baseband`). The
+writer of it is a `phy_*` function (`hal::radio::phy::modem_baseband` lends it). The
 PHY's open sets `WIFI_ENABLE` inside the registration and the wake and again
 at their end, and the close clears it at its start and again inside
 `phy_xpd_rf_new`: the second writes are ESP-IDF's adapter's, marked

@@ -127,7 +127,6 @@ fn vendor_order<A: Answers>(
         frequency_parameter_1_status::BasebandMode,
         table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
     };
-    use oer_soc_espressif_esp32s31_hal::{radio::phy::baseband, types::PhyTxPowerTracking};
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
         .enable_calibration_clock();
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
@@ -155,7 +154,10 @@ fn vendor_order<A: Answers>(
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
         .set_baseband_mode(BasebandMode::Idle);
     crate::hardware::configure_phy_i2c_tx_rate(hardware);
-    baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(hardware)
+        .configure_tx_power_tracking(
+        oer_ip_espressif_wifi_bb_block::registers::tx_power_track_control_0::TrackEnable::Enabled,
+    );
     Ok(())
 }
 
@@ -273,7 +275,6 @@ fn vendor_receive<A: Answers>(
         calibration::baseband::{PhyRegisterInitParameters, PhyRxTableInitParameters},
         record::WaitSite,
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     let temperature = crate::analog::temperature::temperature(
         timer,
         hardware,
@@ -288,11 +289,11 @@ fn vendor_receive<A: Answers>(
     crate::hardware::configure_phy_rx_table(
         hardware,
         PhyRxTableInitParameters {
-            wifi: crate::calibration::baseband::TableLimit::number(79),
+            wifi: crate::calibration::baseband::TableLimit::constant::<79>(),
         },
     );
-    agc::set_saturation_bit_26(hardware);
-    agc::disable_rf_rx_saturation(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).set_saturation_bit_26();
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable_rf_rx_saturation();
     let saturation = crate::rx::saturation::rx_saturation::<_>(
         timer,
         hardware,
@@ -304,16 +305,16 @@ fn vendor_receive<A: Answers>(
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)?;
     state.commit_rx_gain_tables();
-    agc::enable_rf_rx_saturation(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable_rf_rx_saturation();
     crate::hardware::configure_phy_registers(
         hardware,
         PhyRegisterInitParameters {
-            wifi: crate::calibration::baseband::TableLimit::number(71),
-            shared: crate::calibration::baseband::TableLimit::number(75),
+            wifi: crate::calibration::baseband::TableLimit::constant::<71>(),
+            shared: crate::calibration::baseband::TableLimit::constant::<75>(),
         },
     );
-    agc::update_baseband_registers(hardware);
-    agc::update_post_initialization(hardware);
+    crate::hardware::configure_phy_bb_agc_register_update(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).update_post_initialization();
     Ok(())
 }
 
@@ -736,9 +737,13 @@ impl Atom {
 /// is told by what it left in the word it modifies last.
 #[test]
 fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
-    let off = Atom::of(|hardware| agc::disable_rf_rx_saturation(hardware));
-    let on = Atom::of(|hardware| agc::enable_rf_rx_saturation(hardware));
+    let off = Atom::of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .disable_rf_rx_saturation()
+    });
+    let on = Atom::of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable_rf_rx_saturation()
+    });
     assert_eq!((off.marker, off.word), (on.marker, on.word));
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
@@ -790,9 +795,13 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
 /// atom over the word it found.
 #[test]
 fn the_saturation_control_s_bit_26_is_set_before_the_check() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
-    let off = Atom::of(|hardware| agc::disable_rf_rx_saturation(hardware));
-    let bit = Atom::of(|hardware| agc::set_saturation_bit_26(hardware));
+    let off = Atom::of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
+            .disable_rf_rx_saturation()
+    });
+    let bit = Atom::of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).set_saturation_bit_26()
+    });
     assert_eq!(bit.word, off.word);
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {

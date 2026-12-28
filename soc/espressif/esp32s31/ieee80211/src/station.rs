@@ -2,6 +2,7 @@
 //! session and of the controller.
 
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_ip_espressif_wifi_mac_block::receive::RxRingParts;
@@ -28,9 +29,12 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
+use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
+use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::TxBlockAckPolicy;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits};
+use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     self, AtRest, Ends, Grounds, Lent as Lending, Policies, Program,
 };
@@ -117,6 +121,10 @@ impl Settings {
     }
 }
 
+/// How much of a pre-shared key a turn of the controller's task takes: 82 us of the hash engine from its
+/// 240 MHz reference, and the whole key 45 ms of turns (`HW726_S31_PASSWORD_KEY_20261228`).
+const ROUNDS_A_TURN: RoundsATurn = RoundsATurn::new(const { NonZeroU16::new(16).unwrap() });
+
 /// The rates of 802.11b and 802.11g, which the port sends and receives.
 const RATES: Set<SupportedRate> = Set::all();
 /// Those that a station of 2.4 GHz marks as basic.
@@ -168,8 +176,9 @@ pub struct Found {
 
 /// The application's ends.
 pub type Asks = application::Asks<'static, Caps>;
-/// The end of the curve engine's owner.
-pub type CurveAnswers = Answering<'static, Question<StationAsker>, Completion<StationAsker>>;
+/// The ends of the curve engine's owner: a handshake, for which an access point waits, before a token.
+pub type CurveAnswers = (CurveAnswer<StationAsker>, (CurveAnswer<TokenAsker>, ()));
+type CurveAnswer<A> = Answering<'static, Question<A>, Completion<A>>;
 
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
@@ -181,6 +190,8 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub curve: CurveAnswers,
     /// The application's ends.
     pub asks: Asks,
+    /// The application's end for the secret of a network.
+    pub secrets: Asker<'static>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
 }
@@ -314,6 +325,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     let (block, blocks) = places.blocks.split();
     let (asks, answers) = places.desk.split();
     let (ask_curve, curve) = places.curve.split();
+    let (secrets, secret_answers) = places.secret.split();
+    let (ask_token, token) = places.token.split();
     let (ask_down, release) = places.down.split();
     let told: &'static AtomicWaker = &places.told;
 
@@ -371,6 +384,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 },
                 blocks,
                 answers,
+                secrets: (secret_answers, ask_token),
+                rounds: ROUNDS_A_TURN,
                 down: Release,
             },
             grounds: Grounds {
@@ -383,8 +398,9 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             settings,
             identity,
         },
-        curve,
+        curve: (curve, (token, ())),
         asks,
+        secrets,
         net,
     })
 }
@@ -491,6 +507,6 @@ impl<T: Table> Controller<T> {
 }
 
 /// Serve the questions for the curve's engine for good.
-pub async fn curve(engine: &mut impl CurveEngine, answers: CurveAnswers) {
-    curve::serve(engine, &mut (answers, ())).await
+pub async fn curve(engine: &mut impl CurveEngine, mut answers: CurveAnswers) {
+    curve::serve(engine, &mut answers).await
 }

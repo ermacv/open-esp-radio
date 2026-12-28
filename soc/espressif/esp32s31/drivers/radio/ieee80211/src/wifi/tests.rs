@@ -377,8 +377,11 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
     fn came(&mut self, served: &mut Self::Serving) {
         self.side.came(served);
     }
-    fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal {
-        self.side.has_work(served)
+    fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
+        self.side.has_work(served, cx)
+    }
+    fn waits_home(&self, cx: &Context<'_>) {
+        self.side.waits_home(cx);
     }
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
         self.side.home()
@@ -795,8 +798,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         &mut self.port
     }
     fn task(&mut self) -> Waker {
-        // The port's task polls at every entry of its line, and its waker is nobody's.
-        Waker::noop().clone()
+        Asks::waker()
     }
     fn asked(&mut self) -> suite::Asked {
         Asks::taken()
@@ -1040,9 +1042,6 @@ macro_rules! home {
                     static SET: HandleSet<Rx> = HandleSet::new();
                     oer_portable_memory_placement::UncachedRef::host(&SET)
                 };
-                fn came() {
-                    Asks::ask();
-                }
             }
     };
 }
@@ -1260,6 +1259,8 @@ cases! {
         |stand, rights| suite::the_receive_fact_stands_while_a_round_has_work(&mut stand, rights);
     a_loan_that_frees_the_only_place_is_told: StationModel, "wifi_test_only_place",
         |stand, rights| suite::a_loan_that_frees_the_only_place_is_told(&mut stand, rights);
+    a_loan_that_nobody_waits_for_asks_nobody: StationModel, "wifi_test_nobody_waits",
+        |stand, rights| suite::a_loan_that_nobody_waits_for_asks_nobody(&mut stand, rights);
     a_loan_that_a_stop_waits_for_is_told: StationModel, "wifi_test_stop_waits",
         |stand, rights| suite::a_loan_that_a_stop_waits_for_is_told(&mut stand, rights);
     // The ring's units take every spare while the network holds what it was lent.
@@ -1439,7 +1440,7 @@ cases! {
             let rules = scan().unwrap();
             let _set = off.set(&mut stand.port, address(), &rules, InterfaceProtection::Open);
             for floor in [96, 91] {
-                set_word(&stand.session, |mac| mac.noise_floor(), CODE_OF_ZERO - 16 * floor);
+                set_word(&stand.session, |mac| mac.noise_floor().level(), CODE_OF_ZERO - 16 * floor);
                 suite::Harness::land(&mut stand, &beacon);
                 let mut round = Round::open(&mut stand.port, Instant::EPOCH);
                 let unit = round.staged().expect("the beacon is handed");
@@ -1605,6 +1606,5 @@ fn an_engine_runs_on_the_port() {
             static SET: HandleSet<Rx> = HandleSet::new();
             oer_portable_memory_placement::UncachedRef::host(&SET)
         };
-        fn came() {}
     }
 }

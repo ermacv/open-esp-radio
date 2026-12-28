@@ -3,8 +3,9 @@
 //! its resets (`reset`), its flash (`flash`, `image`), and its JTAG by OpenOCD
 //! (`openocd`). A board is named by its MAC ([`DeviceId`]).
 //!
-//! Nothing here knows who else uses a board, or how its power is switched:
-//! that is a laboratory's (`lab`), which stands on this crate.
+//! Whoever uses a board holds it (`hold`), so that two programs that do not know each other do not meet on
+//! it. Whose turn it is, and how a board's power is switched, is a laboratory's (`lab`), which stands
+//! on this crate.
 //!
 //! A write goes through `image::write`, which invalidates the board's receipt
 //! before the flash changes and publishes the whole bundle's receipt after:
@@ -27,6 +28,7 @@ pub mod console;
 pub mod device;
 pub mod discovery;
 pub mod flash;
+pub mod hold;
 pub mod host;
 pub mod image;
 pub mod openocd;

@@ -17,7 +17,7 @@
 //! access point's; [`radio::pass`] is the pass of a level that serves the radio's own, with the move that
 //! is under way. [`controller::turn`] is the turn of the application's level: the one place that says in
 //! which order the lanes are read. [`heard`] is the lane by which received frames go up to either's controller. [`curve`] is the task that
-//! serves those that ask the curve's engine.
+//! serves those that ask the curve's engine, and [`secret`] makes the secret of a network of its password.
 
 pub mod access_point;
 pub mod controller;
@@ -27,5 +27,7 @@ pub mod heard;
 pub mod installation;
 mod mover;
 pub mod radio;
+pub mod secret;
 pub mod station;
 pub mod station_alone;
+mod turns;

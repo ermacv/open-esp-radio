@@ -2,15 +2,16 @@
 //! borrowed apart from the PHY.
 #![forbid(unsafe_code)]
 use crate::radio::modem::values::{CoexTimerClientValue, CoexTimerPtiValue};
+use oer_ip_espressif_coex_block::registers::GrantProtect;
 use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{coex::PhyGrantProtectTimer, instances};
+use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The grant-protect timer's words.
 pub struct CoexGrantTimerRegisters<'a, P: Placement = At<instances::Coex>> {
-    grant: &'a mut PhyGrantProtectTimer<P>,
+    grant: &'a mut GrantProtect<P>,
 }
 impl<'a, P: Placement> CoexGrantTimerRegisters<'a, P> {
-    pub(crate) fn new(grant: &'a mut PhyGrantProtectTimer<P>) -> Self {
+    pub(crate) fn new(grant: &'a mut GrantProtect<P>) -> Self {
         Self { grant }
     }
     // SOURCE: BLOB_LIBCOEX_HW_TIMER, S31_ESP_PACS_SVD. Fresh-read edges stay separate.
@@ -65,7 +66,7 @@ mod tests {
         ] {
             let mut grant_memory = vec![fill; instances::coex::SIZE.div_ceil(4)];
             let mut expected = grant_memory.clone();
-            let mut grant = PhyGrantProtectTimer::host(&mut grant_memory).expect("host bank fits");
+            let mut grant = GrantProtect::host(&mut grant_memory).expect("host bank fits");
             let mut timer = CoexGrantTimerRegisters::new(&mut grant);
             timer.configure(
                 CoexTimerClientValue::new(2).expect("two-bit client"),

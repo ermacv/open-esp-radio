@@ -1,13 +1,15 @@
 extern crate std;
 
 use core::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::task::{Wake, Waker};
 use std::vec::Vec;
 
 use super::*;
 use crate::arena::{Arena, tests::Ln};
 use oer_portable_memory_placement::{OfOneTest, Own};
 
-/// The tests' home: its set, and how often it was told.
+/// The tests' home: its set, and how often who waits was told.
 struct Port;
 
 static SET: HandleSet<Ln> = HandleSet::new();
@@ -16,8 +18,13 @@ static TOLD: AtomicU32 = AtomicU32::new(0);
 impl Home for Port {
     type Brand = Ln;
     const SET: UncachedRef<HandleSet<Ln>> = UncachedRef::host(&SET);
+}
 
-    fn came() {
+/// Who waits for a loan.
+struct Waits;
+
+impl Wake for Waits {
+    fn wake(self: Arc<Self>) {
         // The handle rests already when its home is told.
         assert_ne!(SET.resting(), 0);
         TOLD.fetch_add(1, Ordering::Relaxed);
@@ -83,6 +90,7 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
 
     // Dropped in another thread: home, told once, and nobody else's buffer touched.
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (0, 0));
+    SET.wait(&Waker::from(Arc::new(Waits)));
     std::thread::spawn(move || drop(second)).join().unwrap();
     assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 1));
     assert_eq!((first.bytes(), whole.bytes()), (&[1; 5][..], &[3; 24][..]));
@@ -90,6 +98,7 @@ fn a_loan_gives_its_own_bytes_and_comes_home_whole_by_its_drop() {
     let home = SET.pick().unwrap();
     assert_eq!(arena.bytes(&home)[..5], [2, 2, 2, 2, 9]);
     assert_eq!(arena.bytes(&home).len(), 24);
+    // Nobody waits any more, so nobody is told.
     drop(first);
-    assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 2));
+    assert_eq!((SET.resting(), TOLD.load(Ordering::Relaxed)), (1, 1));
 }

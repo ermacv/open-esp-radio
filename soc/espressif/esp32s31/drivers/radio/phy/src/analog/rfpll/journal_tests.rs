@@ -654,18 +654,17 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
     assert!(done.len() > not.len());
 }
 
-/// The last access of a table run, or of the HAL's NRX write for `mhz`
+/// The last access of a table run, or of the baseband's NRX write for `mhz`
 /// alone, on a baseband whose initialization set the NRX's shift.
-fn nrx_write(mhz: Option<u32>) -> Access {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::{
-        configure_nrx_frequency, initialize_nrx_baseband,
-    };
+fn nrx_write(mhz: Option<u16>) -> Access {
+    use oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel;
     let mut log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = &log;
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(&log, memories, |hardware| {
-        initialize_nrx_baseband(hardware);
+        baseband_channel(hardware).initialize_receiver_frequency();
         match mhz {
             None => set_table_frequency::<_>(
                 counter,
@@ -675,7 +674,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
                 WaitSite::RxGainFrequency,
             ),
             Some(mhz) => {
-                configure_nrx_frequency(hardware, mhz);
+                baseband_channel(hardware).configure_receiver_frequency(ReceiverMhz::new(mhz));
                 Ok(())
             }
         }
@@ -690,7 +689,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
 
 #[test]
 fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
-    let mhz = u32::from(table_frequency!(6).mhz());
+    let mhz = table_frequency!(6).mhz();
     assert_eq!(nrx_write(None), nrx_write(Some(mhz)));
     // The next frequency's NRX word differs: the test tells them apart.
     assert_ne!(nrx_write(None), nrx_write(Some(mhz + 1)));

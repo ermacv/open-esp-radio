@@ -186,7 +186,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// on.
     pub(crate) fn reset_wifi_mac_block<T>(
         &mut self,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
+        width: crate::radio::phy::PhyChannelWidth,
         pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::ModemSyscon>) -> T,
     ) -> T {
         let registers = &mut self.state_mut().registers;
@@ -221,7 +221,7 @@ pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
 
 /// Wi-Fi's clocks held and its power gate open: the proof by which its MAC, and Wi-Fi's words of the
 /// blocks beside it, are reached at all
-/// ([`ClockedBy`](oer_ip_espressif_wifi_mac_block::ClockedBy)). Only the domain makes one, and it
+/// ([`ClockedBy`](oer_portable_machine_mmio::ClockedBy)). Only the domain makes one, and it
 /// borrows the domain, whose accounting keeps the clocks.
 pub struct WifiPowered<'r, P: RadioPlacement> {
     _radio: &'r RadioDomain<P>,

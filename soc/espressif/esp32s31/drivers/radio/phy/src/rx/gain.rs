@@ -69,12 +69,14 @@ pub struct PhyRxGainInitParameters {
 /// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
 /// of the build, evaluated here at compile time.
 pub(crate) const WIFI_TABLE_LIMIT: crate::calibration::baseband::TableLimit =
-    crate::calibration::baseband::TableLimit::of(
-        crate::calibration::baseband::WIFI_RX_GAIN_TABLE.last,
+    crate::calibration::baseband::TableLimit::clamped(
+        crate::calibration::baseband::WIFI_RX_GAIN_TABLE.last.get(),
     );
 pub(crate) const SHARED_TABLE_LIMIT: crate::calibration::baseband::TableLimit =
-    crate::calibration::baseband::TableLimit::of(
-        crate::calibration::baseband::SHARED_RX_GAIN_TABLE.last,
+    crate::calibration::baseband::TableLimit::clamped(
+        crate::calibration::baseband::SHARED_RX_GAIN_TABLE
+            .last
+            .get(),
     );
 
 /// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
@@ -158,10 +160,8 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         publish::<K, R>(counter, registers, parameters.memory, tables, bank, record)?;
     }
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::configure_rx_gain_limits(
-        registers,
-        generated_table(PhyRxGainBank::Wifi).last.to_u8(),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
+        .configure_rx_gain_limits(generated_table(PhyRxGainBank::Wifi).last.widen());
     // REDUNDANT: the IQ correction's enable, the second of three in a
     // registration's baseband: the RX table's init's `phy_reg_init` wrote it
     // before, the register init's `phy_reg_init` writes it after

@@ -3,7 +3,7 @@
 
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
-use crate::radio::phy::frequency::PhyChannelWidth;
+use crate::radio::phy::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories, with_domain, with_phy_module,
 };

@@ -9,11 +9,7 @@ pub use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 
 /// The generated names the HAL's public functions and fields take, under
 /// the HAL's own names where the PAC's are generic.
-pub use oer_soc_espressif_esp32s31_pac::{
-    i2c_ana_mst::ana_conf0::BbpllCalMode as PhyBbpllCalibration,
-    wifi_bb::tx_power_track_control_0::TrackEnable as PhyTxPowerTracking,
-    wifi_bb_brx::dictionaries::LowRate as PhyLowRate,
-};
+pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::ana_conf0::BbpllCalMode as PhyBbpllCalibration;
 
 pub use crate::radio::modem::values::{
     CoexTimerClientValue, CoexTimerPtiValue, PhyForcedPowerIndex,

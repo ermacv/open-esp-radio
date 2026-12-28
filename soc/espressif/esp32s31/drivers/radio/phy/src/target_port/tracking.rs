@@ -136,12 +136,14 @@ impl<R: PhyInitializationAccess> Level for BasebandOff<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(self.registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
+            .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_mac_baseband(self.registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(self.registers)
+            .enable_mac_side();
         Ok(())
     }
 }
@@ -221,7 +223,7 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
 /// at its take-down.
 struct BandwidthZero<'r, R> {
     registers: &'r mut R,
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 }
 
 impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
@@ -229,18 +231,15 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
+        crate::hardware::configure_phy_channel_bandwidth(
             self.registers,
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+            oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
         );
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
-            self.registers,
-            self.width,
-        );
+        crate::hardware::configure_phy_channel_bandwidth(self.registers, self.width);
         Ok(())
     }
 }

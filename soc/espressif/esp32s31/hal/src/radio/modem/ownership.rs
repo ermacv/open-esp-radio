@@ -21,8 +21,7 @@ pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
 /// of them: the PHY's grant-protect timer.
 pub trait CoexistenceBlocks<C: oer_portable_machine_mmio::Placement> {
     /// The PHY's grant-protect timer.
-    fn grant_timer(&mut self)
-    -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C>;
+    fn grant_timer(&mut self) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<C>;
 }
 
 /// On the chip, the generated partition's whole coexistence blocks, which
@@ -34,7 +33,7 @@ impl
 {
     fn grant_timer(
         &mut self,
-    ) -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<
+    ) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<
         oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
     > {
         &mut self.phy_grant_protect_timer
@@ -44,14 +43,11 @@ impl
 /// Off the chip (a host test's placement), the one coexistence block the
 /// domain reads.
 pub struct GrantTimerBlock<C: oer_portable_machine_mmio::Placement> {
-    pub(crate) phy_grant_protect_timer:
-        oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C>,
+    pub(crate) phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect<C>,
 }
 
 impl<C: oer_portable_machine_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
-    fn grant_timer(
-        &mut self,
-    ) -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C> {
+    fn grant_timer(&mut self) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<C> {
         &mut self.phy_grant_protect_timer
     }
 }
@@ -98,9 +94,8 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
     /// - The PHY's channel nibble of `CHANNEL_TX_OFFSET_CONTROL`, by the
     ///   first write of the channel change's own last writer of it,
     ///   `phy_bb_cbw_chan_cfg`
-    ///   ([`crate::radio::phy::frequency::ops::write_channel_tx_offset`],
-    ///   which [`crate::radio::phy::frequency::ops::configure_channel_cbw`]
-    ///   calls), with the tuned channel's width. The channel's three
+    ///   ([`PhyChannelWidth::primary_offset`](crate::radio::phy::PhyChannelWidth::primary_offset)),
+    ///   with the tuned channel's width. The channel's three
     ///   baseband fields are outside the block and are not written.
     /// - The low twelve bits of `RADIO_INIT_CONTROL`, `0x0f0`, which
     ///   `mac_txrx_init` writes; the Bluetooth baseband's bit 31 is cleared
@@ -119,13 +114,13 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
     /// `foreign-words` (`tools/vendor/run`).
     pub(crate) fn write_back_wifi_mac_foreign_words(
         &mut self,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
+        width: crate::radio::phy::PhyChannelWidth,
     ) {
         let parts = &mut self.radio_phy.peripherals;
         write_back_wifi_mac_foreign_words(
-            &mut parts.phy_frequency_channel_oracle.wifi_mac,
+            &mut parts.phy_frequency_channel_oracle_wifi_mac,
             &mut self.shared_radio.shared_radio_init_control,
-            &parts.phy_agc_oracle.wifi_bb,
+            &parts.phy_agc_oracle_wifi_bb,
             width,
         );
     }
@@ -154,11 +149,11 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 >(
     channel: &mut oer_ip_espressif_wifi_mac_block::registers::ChannelOffset<M>,
     init: &mut oer_ip_espressif_wifi_mac_block::registers::RadioInit<M>,
-    agc: &oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcOracleWifiBb<B>,
-    width: crate::radio::phy::frequency::PhyChannelWidth,
+    agc: &oer_ip_espressif_wifi_bb_block::registers::Agc<B>,
+    width: crate::radio::phy::PhyChannelWidth,
 ) {
     use oer_ip_espressif_wifi_mac_block::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
-    crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, width);
+    channel.set_primary(width.primary_offset());
     // `mac_txrx_init` comes before `hal_he_init`.
     init.modify_radio_init_control(|w| {
         w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
@@ -178,57 +173,47 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 #[cfg(test)]
 mod foreign_word_tests {
     use super::write_back_wifi_mac_foreign_words;
-    use crate::radio::phy::registers::FrequencyRegisters;
-    use oer_ip_espressif_wifi_mac_block::registers::RadioInit;
-    use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb::PhyAgcOracleWifiBb};
+    use oer_ip_espressif_wifi_bb_block::registers::{Agc, Channel};
+    use oer_ip_espressif_wifi_mac_block::registers::{ChannelOffset, RadioInit};
+    use oer_soc_espressif_esp32s31_pac::instances;
 
     #[test]
     fn the_write_back_sets_the_channels_nibble_wifis_constants_and_nothing_of_bluetooth() {
         for fill in [0, u32::MAX] {
-            let mut frequency_words = std::vec![fill; 0x10000];
+            let mut offset_words = std::vec![fill; instances::wifi_mac::SIZE.div_ceil(4)];
+            let mut channel_words = std::vec![fill; instances::wifi_bb::SIZE.div_ceil(4)];
             let mut init_words = std::vec![fill; instances::wifi_mac::SIZE.div_ceil(4)];
             let mut agc_words = std::vec![fill; instances::wifi_bb::SIZE.div_ceil(4)];
             let agc_before = agc_words.clone();
             {
-                let mut frequency =
-                    FrequencyRegisters::host(&mut frequency_words).expect("host block");
+                let mut offset =
+                    ChannelOffset::host(&mut offset_words).expect("the part's host words");
+                let channel = Channel::host(&mut channel_words).expect("the part's host words");
                 let mut init = RadioInit::host(&mut init_words).expect("the part's host words");
-                let agc = PhyAgcOracleWifiBb::host(&mut agc_words).expect("the part's host words");
+                let agc = Agc::host(&mut agc_words).expect("the part's host words");
                 let baseband = (
-                    frequency
-                        .wifi_bb
-                        .read_channel_cbw_control_0()
-                        .primary_position(),
-                    frequency.wifi_bb.read_channel_cbw_control_1().width_mode(),
-                    frequency
-                        .wifi_bb
-                        .read_channel_cbw_control_1()
-                        .channel_width(),
+                    channel.read_channel_cbw_control_0().primary_position(),
+                    channel.read_channel_cbw_control_1().width_mode(),
+                    channel.read_channel_cbw_control_1().channel_width(),
                 );
                 // HT40 with the secondary below, as the radio system lowers it.
                 write_back_wifi_mac_foreign_words(
-                    &mut frequency.wifi_mac,
+                    &mut offset,
                     &mut init,
                     &agc,
-                    crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
+                    crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
                 );
                 // The baseband's channel fields are outside the MAC's block:
                 // the write-back leaves what the channel's selection wrote.
                 assert_eq!(
                     (
-                        frequency
-                            .wifi_bb
-                            .read_channel_cbw_control_0()
-                            .primary_position(),
-                        frequency.wifi_bb.read_channel_cbw_control_1().width_mode(),
-                        frequency
-                            .wifi_bb
-                            .read_channel_cbw_control_1()
-                            .channel_width(),
+                        channel.read_channel_cbw_control_0().primary_position(),
+                        channel.read_channel_cbw_control_1().width_mode(),
+                        channel.read_channel_cbw_control_1().channel_width(),
                     ),
                     baseband
                 );
-                let offsets = frequency.wifi_mac.read_channel_tx_offset_control();
+                let offsets = offset.read_channel_tx_offset_control();
                 assert_eq!(offsets.primary_20_channel_offset().get(), 1);
                 assert_eq!(offsets.minimum_power_low().get(), 5);
                 assert_eq!(offsets.minimum_power_high().get(), 3);

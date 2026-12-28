@@ -142,7 +142,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     let log = &log;
     let pulsed = with_domain(log, memories, |mut domain| {
         domain.reset_wifi_mac_block(
-            crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
+            crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
             |line| {
                 assert!(log.accesses().is_empty());
                 ResetLine::<resets::Mac>::assert(line);

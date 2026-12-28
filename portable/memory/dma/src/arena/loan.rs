@@ -1,8 +1,8 @@
 //! A held buffer lent to another owner, with its way home in its type.
 //!
 //! A [`Loan`] is the CPU's: its owner reads and writes the bytes and lets them go in its own time,
-//! in any task of any hart. Its drop puts the handle to rest in the set of its [`Home`] and says so
-//! ([`Home::came`]). Nothing else brings it back, and nothing else has to be told.
+//! in any task of any hart. Its drop puts the handle to rest in the set of its [`Home`], which
+//! wakes who waits for one ([`HandleSet::wait`]). Nothing else brings it back, and nothing else has to be told.
 
 use core::marker::PhantomData;
 
@@ -10,19 +10,16 @@ use oer_portable_memory_placement::UncachedRef;
 
 use super::{ArenaPlace, Brand, Handle, HandleSet, Whole};
 
-/// Where the loans of a brand come home to, and who is told.
+/// Where the loans of a brand come home to.
 ///
-/// The composition writes one: the set is a static of its own, and `came` its pend of whoever waits
-/// for the buffers. `came` runs wherever a loan is dropped, so it neither waits nor blocks.
+/// The composition writes one: the set is a static of its own. Who waits for a buffer says so to the set
+/// ([`HandleSet::wait`]), and the loan that comes home next wakes it.
 pub trait Home: Sized + 'static {
     /// The brand of the buffers lent.
     type Brand: Brand;
     /// The set where their handles rest, in memory that is not cached: who takes them from it may
     /// run without the cache.
     const SET: UncachedRef<HandleSet<Self::Brand>>;
-
-    /// A [`Loan`]'s handle has come to rest in [`Self::SET`].
-    fn came();
 }
 
 /// The bytes asked for lie beyond the loan's: nothing changed.
@@ -32,8 +29,8 @@ pub struct Beyond;
 /// A held buffer that finds its own way home: let go, its handle rests in the set of its [`Home`].
 ///
 /// It is the handle's size and gives no bytes itself: [`Arena::held_bytes`](super::Arena::held_bytes)
-/// does. Whoever is to be told that it came home is told by who lets it go: [`Home::came`] is a
-/// [`Loan`]'s, which is let go where nobody looks.
+/// does. Whoever is to be told that it came home is told by who lets it go: the set tells who waits of
+/// a [`Loan`], which is let go where nobody looks.
 #[must_use = "a buffer that is let go is home"]
 pub struct Held<H: Home> {
     pub(super) handle: Handle<H::Brand>,
@@ -51,7 +48,7 @@ struct Came<H: Home>(PhantomData<H>);
 
 impl<H: Home> Drop for Came<H> {
     fn drop(&mut self) {
-        H::came();
+        H::SET.tell();
     }
 }
 

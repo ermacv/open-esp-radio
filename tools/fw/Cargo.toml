@@ -19,16 +19,13 @@ oer-build-image-build = { path = "../../build/image/build" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-build-image-report = { path = "../../build/image/report" }
 oer-build-image-esp-idf = { path = "../../build/image/esp-idf" }
-oer-lab-client = { path = "../../lab/client" }
+oer-lab-access = { path = "../../lab/access" }
 oer-os-clock = { path = "../../os/clock" }
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
 oer-board-host-link = { path = "../../board/host-link" }
 oer-protocols-host-link-line = { path = "../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../protocols/host-link/wire" }
-oer-build-repository-checkout = { path = "../../build/repository/checkout" }
-oer-lab-model = { path = "../../lab/model" }
-oer-lab-records = { path = "../../lab/records" }
 serde_json = { workspace = true }
 oer-os-command-line = { path = "../../os/command-line" }
 clap = { workspace = true, features = ["derive"] }

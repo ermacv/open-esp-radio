@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
-use crate::radio::phy::frequency::PhyChannelWidth;
+use crate::radio::phy::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 type Model = MacActivityModel<AsWritten>;

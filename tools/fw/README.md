@@ -1,7 +1,8 @@
 # `cargo fw`
 
-Builds the staged images, writes them into a stand board's flash and runs
-them to a verdict. An image is named by its directory: an example
+Builds the staged images, writes them into a board's flash and runs
+them to a verdict: the board plugged into this computer, with nothing installed and nothing
+configured, or one of a laboratory. An image is named by its directory: an example
 (`examples/<name>` is `<name>`), a probe (`hil/probes/esp32s31-rx-ring`
 is `esp32s31-rx-ring`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
 `hil-aes`). A path is refused, so a bundle stays below `target/fw/`. An image
@@ -15,11 +16,11 @@ cargo fw decode-console <console.raw.txt> [--image <image>] [--texts <texts.json
 cargo fw build <image> [--no-default-features] [--features <a,b>] [--layout-seed <number>]
 cargo fw cfgs <package> [--no-default-features] [--features <a,b>]
 cargo fw build <probe-image> --bin <binary> --diagnostic
-cargo fw flash <image> --board <id|MAC> [--diagnostic] [--layout-seed <number>]
-cargo fw run <image> --board <id|MAC> [--timeout <duration>] [--diagnostic] [--layout-seed <number>]
-cargo fw monitor [<image>] --board <id|MAC> [--start] [--level <level>] [--texts <texts.json>]
-cargo fw boards
-cargo fw power-cycle --board <id|MAC>
+cargo fw flash <image> [--board <board>] [--direct] [--diagnostic] [--layout-seed <number>]
+cargo fw run <image> [--board <board>] [--direct] [--timeout <time>] [--diagnostic] [--layout-seed <number>]
+cargo fw monitor [<image>] [--board <board>] [--direct] [--start] [--for <time>] [--until <text>] [--level <level>] [--texts <texts.json>]
+cargo fw reset [--board <board>] [--direct]
+cargo fw boards [--direct]
 ```
 
 ## Build
@@ -55,7 +56,7 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 
 **One set of checks holds an image back from a board, whoever builds it**: `build`, `run` and
 `cargo hil run` refuse the image that breaks one of them, `flash` the bundle whose record says that
-it did, each before the board is leased, and name the check, what broke it and by how much. They
+it did, each before the board is held, and name the check, what broke it and by how much. They
 are the frames of functions, the interrupt stacks, the task stacks and the bootstrap's, the
 placement, the runtime's large copies, what its futures hold of their own and its loops that wait on cached memory
 (`Enforced::for_a_board` of [the image checks](../../build/image/checks/README.md)). The panic budgets
@@ -108,19 +109,25 @@ that level. A program whose log waits to be asked says nothing until then, so na
 to join it. **A plain terminal shows the lines of the ROM and of the second stage, and noise between
 them.**
 
-Boards and hubs come from the owner's stand file,
-`~/.config/open-esp-radio/stand.toml` (or `OER_STAND_FILE`, mode 0600),
-which `oer-lab-router` reads ([lab/router/README.md](../../lab/router/README.md): its
-schema, what each command reads of it, which values are secret). Attached
-boards are found by the LAB service in sysfs as Espressif USB Serial/JTAG
-devices (`303a:1001`), whose serial number is the chip's MAC. Only ESP32-S31
-boards are reset or written; other chips are only listed.
+**Which board.** One that fits needs no name. Of several, `--board` names one by its MAC, its port or,
+where this user has a [stand file](../../lab/router/README.md), its name there. `boards` lists them, and resets
+none for it: a chip that nobody asked yet is `?`.
 
-Every board command leases the board from the LAB
-service ([lab/service/README.md](../../lab/service/README.md)), which
-runs each operation on the board: the board is used by one lease at a time,
-for every checkout. When the command ends it finishes the lease: the service
-resets the board into its image, which stops what the command left running.
+```
+BOARD  MAC                CHIP      PORT
+-      02:00:00:00:00:0A  esp32s31  /dev/ttyACM0
+-      02:00:00:00:00:0B  ?         /dev/ttyACM1
+```
+
+Only an ESP32-S31 is written or reset. A console that resets nothing is any board's.
+
+**Which way.** On a computer without a laboratory the command opens the board's own port. Where the [LAB
+service](../../lab/service/README.md) is installed it goes through it: under a lease, one user at a time for every
+checkout, and in its turn. A service that does not answer is a refusal, which says why; `--direct` goes past it, on
+purpose, and is refused for a board that the service lent. The whole table is [the way's](../../lab/access/README.md).
+
+A board is held by the command from its first act on it to its last, on either way. What was written runs on behind it. A
+lease's end resets the board into its image, which stops what the command left running.
 
 - `flash` writes the segments through one espflash connection, skipping each
   one whose flash contents already match (MD5), the OTA selection last, and
@@ -138,20 +145,15 @@ resets the board into its image, which stops what the command left running.
   gave nothing. The line `fw: the console closed and was opened again` stands where it was; what
   the board wrote meanwhile is lost. A program that fails by its record at every start
   makes such a reset at the second failure behind another, the fourth, the eighth and so on.
-- `flash`, `run` and `power-cycle` end their lease after the work and print
+- A command that had a lease ends it after the work and prints
   the end beside its result: an end that left a resource unavailable, or
   was not heard, turns an exit 0 into 3 and leaves every other code as the
   work gave it.
 - `monitor` opens the console without a reset: RTS is released before DTR.
-  `--start` resets it into its flashed image first.
-- `boards` lists each attached board, as the LAB service finds it, with the
-  hub port found on the host and whether that port may be power-cycled (or
-  why not).
-- `power-cycle` switches the board's hub port off and on with `uhubctl`. The
-  port is found on the host and switched only when the board is the one
-  device below it and the stand file's hub policy allows it (the stand file,
-  in `lab/router`). The board must leave USB while the port is off, or the
-  port "did not cut power"; then it waits for the board to return.
+  `--start` resets it into its flashed image first. `--for` ends it after a time (`10s`, `2m`), `--until` at the
+  first line with a text, and exits 1 where none came. A watch with either is kept, as a `run` is.
+- `reset` starts the flashed image again by an RTS pulse and prints the ROM's reset line. Its other ways, over JTAG or by a
+  hub's power, are a laboratory's: `cargo stand board reset <board> --via <path>`.
 
 ## Instrumentation cfgs
 

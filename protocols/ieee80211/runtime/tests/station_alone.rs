@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_testing_model::engines::software;
 use std::sync::Arc;
 use std::task::Wake;
 
+use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{
     AtomicWaker, Circulating, Circulation, Grant, WakingSpscQueue, WakingSpscSender,
@@ -41,13 +42,16 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity;
+use oer_protocols_ieee80211_core_security_rsn::{NetworkName, Passphrase, RoundsATurn};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_runtime::curve;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::radio;
+use oer_protocols_ieee80211_runtime::secret::{self, Asker, Password, Secret};
 use oer_protocols_ieee80211_runtime::station;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     self, ArbiterOf, Asks, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent, LinkStands,
@@ -55,8 +59,8 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Between, Up};
 use oer_protocols_ieee80211_testing_model::{
-    Loans, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
+    ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
 };
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
 use oer_protocols_ieee80211_testing_radios::network::{Air, BSSID, NETWORK_ON, Network, OWN};
@@ -68,14 +72,14 @@ use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
 
 type On = StationChannel<ModelCaps>;
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
-type Engine<'e, 'id, T> = EngineOfStation<
+type DataEngine<'e, 'id, T> = EngineOfStation<
     'e,
     'id,
     Port<'id>,
@@ -213,6 +217,32 @@ struct World {
     air: RefCell<Air>,
     says: Cell<bool>,
     kept: RefCell<Vec<LentData<ModelLent, 1>>>,
+    gate: Gate,
+}
+
+/// Whether the radio's level lends the first block of an installation, and what is under the port goes down.
+struct Gate {
+    open: Cell<bool>,
+    /// Those that wait at it.
+    waits: [AtomicWaker; 2],
+}
+
+impl Gate {
+    fn set(&self, open: bool) {
+        self.open.set(open);
+        self.waits.iter().for_each(AtomicWaker::wake);
+    }
+
+    async fn passes(&self, who: usize) {
+        poll_fn(|cx| {
+            self.waits[who].register(cx.waker());
+            match self.open.get() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            }
+        })
+        .await;
+    }
 }
 
 /// A data frame of the network's to the station, of LLC and SNAP and a few octets.
@@ -258,13 +288,13 @@ async fn radio_level<T: Once>(
             async move |mint, _grant| {
                 let install: Install<'_, _> = mint.into_pools();
                 let mut port = Port::new(install.key, port_on(1));
-                port.set_loans(Loans::Silent);
                 let block = port.lend_block().expect("nobody has one yet");
+                world.gate.passes(0).await;
                 assert!(blocks.try_send(block).is_ok(), "the last one was taken");
                 let mut behind = Keeps(&world.kept);
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut place = MaybeUninit::uninit();
-                let mut engine = Engine::<'_, '_, T>::place(
+                let mut engine = DataEngine::<'_, '_, T>::place(
                     &mut place,
                     8,
                     ReceivePolicy {
@@ -429,11 +459,28 @@ enum Does {
     SaysData,
     /// The network behind the station lets go of what it keeps.
     LetsGo,
+    /// The radio's level and what is under the port rest where they are, or go on.
+    Holds,
+    GoesOn,
+}
+
+/// The software's curve.
+struct Software;
+
+impl Engine for Software {
+    fn start<'e, A>(
+        &'e mut self,
+        operation: Operation<'_, A>,
+    ) -> impl Future<Output = Completion<A>> + use<'e, A> {
+        core::future::ready(oer_portable_crypto_software_curve::run(operation))
+    }
 }
 
 /// Answer each question for what is under the port, and count them.
-async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
+async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>, gate: &Gate) {
     loop {
+        asked.arrived().await;
+        gate.passes(1).await;
         asked.next().await.give(());
         downs.set(downs.get() + 1);
     }
@@ -444,6 +491,16 @@ async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
 fn station_of<T: Once>(
     by: By,
     script: impl AsyncFnOnce(Asks<'_, ModelCaps>, &VirtualClock, &dyn Fn(Does)),
+) -> (Vec<Shown>, u32) {
+    with_secrets::<T>(by, async |asks, _, clock, does| {
+        script(asks, clock, does).await;
+    })
+}
+
+/// The same with the end that asks for secrets.
+fn with_secrets<T: Once>(
+    by: By,
+    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, Asker<'_>, &VirtualClock, &dyn Fn(Does)),
 ) -> (Vec<Shown>, u32) {
     let (radio_lane, station_lane) = (&mut RadioLane::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
@@ -504,6 +561,9 @@ fn station_of<T: Once>(
     let (asks, answers) = desk.split();
     let (ask_curve, _nobody_asks) = curve.split();
     let (ask_down, asked_down) = down.split();
+    let (secrets, token) = (&mut secret::Desk::new(), &mut Exchange::new());
+    let (asker, secret_answers) = secrets.split();
+    let (ask_token, token) = token.split();
 
     let clock = VirtualClock::new();
     let (level_told, controller_told) = (AtomicWaker::new(), AtomicWaker::new());
@@ -511,6 +571,10 @@ fn station_of<T: Once>(
         air: RefCell::new(Air::new(Network::Open, Duration::ZERO)),
         says: Cell::new(false),
         kept: RefCell::default(),
+        gate: Gate {
+            open: Cell::new(true),
+            waits: [const { AtomicWaker::new() }; 2],
+        },
     };
     let (shown, downs) = (RefCell::default(), Cell::new(0));
     {
@@ -569,6 +633,8 @@ fn station_of<T: Once>(
                     },
                     blocks: block_out,
                     answers,
+                    secrets: (secret_answers, ask_token),
+                    rounds: RoundsATurn::new(core::num::NonZeroU16::new(16).unwrap()),
                     down: Down,
                 },
                 Grounds {
@@ -598,7 +664,7 @@ fn station_of<T: Once>(
             )
             .await {}
         });
-        let under = pin!(under_the_port(asked_down, &downs));
+        let under = pin!(under_the_port(asked_down, &downs, &world.gate));
         let does = |does| match does {
             Does::SaysData => {
                 world.says.set(true);
@@ -608,9 +674,14 @@ fn station_of<T: Once>(
                 let kept = world.kept.take();
                 assert!(!kept.is_empty(), "it keeps a unit");
             }
+            Does::Holds => world.gate.set(false),
+            Does::GoesOn => world.gate.set(true),
         };
-        let script = pin!(script(asks, &clock, &does));
-        runs(&clock, &mut [script, level, controller, under]);
+        let owner = pin!(async {
+            curve::serve(&mut Software, &mut (token, ())).await;
+        });
+        let script = pin!(script(asks, asker, &clock, &does));
+        runs(&clock, &mut [script, level, controller, under, owner]);
     }
     (shown.into_inner(), downs.get())
 }
@@ -740,8 +811,8 @@ fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
     assert_eq!(shown.len(), 2);
 }
 
-/// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. The
-/// release looks by itself, so the stop ends soon behind that, and no sooner.
+/// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. That wakes
+/// the release, so the stop ends at once behind that, and no sooner.
 #[test]
 fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
     let (shown, _) = station_of::<Keeping>(By::Test, async |asks, clock, does| {
@@ -756,7 +827,50 @@ fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
         does(Does::LetsGo);
         let (ended, _) = stop.answered().await;
         assert_eq!(ended, Ok(()));
-        assert!(clock.now() <= lets_go.saturating_add(ms(5)));
+        assert_eq!(clock.now(), lets_go, "no clock moved it");
     });
     assert_eq!(shown.len(), 1);
+}
+
+/// Ask for a network's secret for both WPA2 and WPA3.
+async fn secret_of(asker: &mut Asker<'_>) {
+    let secret = asker.secret(secret::Network {
+        name: NetworkName::new(b"open-net").unwrap(),
+        password: Password::Wpa2AndWpa3(Passphrase::new(b"a long password").unwrap(), None),
+    });
+    assert!(matches!(secret.await, Ok(Secret::Wpa2AndWpa3 { .. })));
+}
+
+/// A secret needs no radio: it is made before the first installation, beside a link, which stands, and while a
+/// stop is out.
+#[test]
+fn a_secret_is_made_whatever_the_radio_does() {
+    let (shown, downs) = with_secrets::<Secrets>(By::Test, async |asks, mut asker, _, does| {
+        does(Does::Holds);
+        secret_of(&mut asker).await;
+        does(Does::GoesOn);
+        let (came, asks) = connects(asks, true).await;
+        let Ok(Connected::Linked(link)) = came else {
+            panic!("{came:?}");
+        };
+        secret_of(&mut asker).await;
+        let (stands, standing) = asks.standing.ask(()).answered().await;
+        assert_eq!(stands.unwrap().link, LinkStands::Linked(link));
+        does(Does::Holds);
+        let stop = asks.stop.ask(());
+        secret_of(&mut asker).await;
+        let stop = stop.try_answered().err().expect("the port is not down yet");
+        does(Does::GoesOn);
+        let (ended, stop) = stop.answered().await;
+        assert_eq!(ended, Ok(()));
+        let asks = Asks {
+            stop,
+            standing,
+            ..asks
+        };
+        let (came, asks) = connects(asks, true).await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+        stops(asks).await;
+    });
+    assert_eq!((shown.len(), downs), (2, 2));
 }

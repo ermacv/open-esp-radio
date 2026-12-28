@@ -112,7 +112,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   | Source | Held by |
   |---|---|
   | the MAC's handler, for a receive, a chain's end and what closes its line | the suite's `what_rises_asks_whoever_polled_last_to_run` over the port whole, whose stand enters `wifi_interrupt` by an interrupt table; each cause by `mac/tests.rs` |
-  | a loan that comes home (`Home::came`) | the same case |
+  | a loan that comes home, where the port wrote its task to the set as it waited for one (`HandleSet::wait`): no staging place was free, or the memory of a stopped radio was asked for | the suite's `a_loan_that_frees_the_only_place_is_told`, `a_ring_that_stands_goes_on_as_a_loan_comes_home`, `a_loan_that_a_stop_waits_for_is_told`; that nobody is asked where nobody waits, `a_loan_that_nobody_waits_for_asks_nobody` |
   | the session, by its answers and its indication | the same case, and `a_start_a_move_and_a_stop_ask_before_they_go_on` |
   | the ring's server where it is a level of its own | `port/tests.rs`: the raises of its fixture; where the port's task serves the ring the MAC's handler asks it |
 

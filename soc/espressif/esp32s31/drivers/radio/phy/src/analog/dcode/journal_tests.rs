@@ -126,9 +126,7 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{
-        frequency::configure_nrx_frequency, registers::analog_master,
-    };
+    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
     for (label, index, mhz) in [
@@ -146,7 +144,10 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         settle(counter, 10);
         let _ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .frequency_ready();
-        configure_nrx_frequency(hardware, mhz);
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)
+            .configure_receiver_frequency(
+                oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz::new(mhz),
+            );
         let reset = routed_field(DCODE_CKGEN_RESET).expect("a host serves the block");
         for value in [
             routed_field(DCODE_0_SOURCE_SELECT)

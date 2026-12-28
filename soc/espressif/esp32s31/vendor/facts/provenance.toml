@@ -5844,12 +5844,6 @@ code = "919d6f19e01b41c24cbee40f884fb3a65001b94e06b44a04fbc07e7f9064883b"
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
-symbol = "lmacIsLongFrame"
-code = "538b802b5418b0d03a21bea7fadcac3f6046f679081780a09cfe08a36db7efb5"
-
-[[function]]
-artifact = "libpp"
-member = "lmac.o"
 symbol = "lmacMSDUAged"
 code = "07e43ca95c237dc9fbbb106380fed4cd19d995f8e5d633877d489923ed4c8217"
 

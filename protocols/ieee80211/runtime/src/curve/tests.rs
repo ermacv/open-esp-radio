@@ -1,7 +1,6 @@
 extern crate std;
 
 use super::*;
-use oer_protocols_ieee80211_testing_model::engines::software;
 
 use core::cell::{Cell, RefCell};
 use core::pin::pin;
@@ -9,11 +8,12 @@ use core::task::Waker;
 
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{Map, Operation, Request, Step};
-use oer_portable_memory_hand_over::exchange::Exchange;
+use oer_portable_memory_hand_over::exchange::{Exchange, LetGo};
 use std::vec::Vec;
 
 struct Station;
 struct Responder;
+struct Token;
 
 /// A step that maps the value of its number.
 struct Of([u8; 48]);
@@ -50,7 +50,6 @@ struct Slow {
     held: Cell<bool>,
     /// The first octet of each map's value, as it began.
     began: RefCell<Vec<u8>>,
-    others: Cell<usize>,
 }
 
 impl<'s> Engine for &'s Slow {
@@ -58,10 +57,10 @@ impl<'s> Engine for &'s Slow {
         &'e mut self,
         operation: Operation<'_, A>,
     ) -> impl Future<Output = Completion<A>> + use<'e, 's, A> {
-        match &operation {
-            Operation::Map { value, .. } => self.began.borrow_mut().push(value[0]),
-            _ => self.others.set(self.others.get() + 1),
-        }
+        let Operation::Map { value, .. } = &operation else {
+            panic!("the test asks for maps");
+        };
+        self.began.borrow_mut().push(value[0]);
         let mut ended = Some(oer_portable_crypto_software_curve::run(operation));
         let slow: &Slow = self;
         poll_fn(move |_| match slow.held.get() {
@@ -84,7 +83,7 @@ fn a_handshake_goes_before_a_token_and_waits_for_one_operation_at_the_most() {
     let (mut station, mut responder, mut token) = (
         Between::<Station>::new(),
         Between::<Responder>::new(),
-        Between::<TokenAsker>::new(),
+        Between::<Token>::new(),
     );
     let (station, station_ends) = station.split();
     let (responder, responder_ends) = responder.split();
@@ -92,11 +91,10 @@ fn a_handshake_goes_before_a_token_and_waits_for_one_operation_at_the_most() {
     let mut askers = (station_ends, (responder_ends, (token_ends, ())));
     let mut engine = &slow;
     let mut owner = pin!(serve(&mut engine, &mut askers));
-    let password = SaePassword::new(b"a made-up password").unwrap();
-    let mut engines = software();
-    let mut token = pin!(derive(token, b"ssid", (&password, None), &mut engines));
+    let of_token = Of::new(3);
+    let asks_token = || Question::of(of_token.ask((), &Token).into_operation());
+    let token = token.ask(asks_token());
     slow.held.set(true);
-    assert!(poll(token.as_mut()).is_pending());
     assert!(poll(owner.as_mut()).is_pending());
     assert_eq!(slow.began.borrow().len(), 1, "the token's first");
     // Two peers begin while it runs, the access point's before the station's.
@@ -105,10 +103,9 @@ fn a_handshake_goes_before_a_token_and_waits_for_one_operation_at_the_most() {
     let own = station.ask(Question::of(first.ask((), &Station).into_operation()));
     assert!(poll(owner.as_mut()).is_pending());
     assert_eq!(slow.began.borrow().len(), 1, "it is not broken off");
-    assert!(poll(token.as_mut()).is_pending());
     slow.held.set(false);
     assert!(poll(owner.as_mut()).is_pending());
-    assert_eq!(slow.began.borrow()[1..], [1, 2]);
+    assert_eq!(*slow.began.borrow(), [3, 1, 2]);
     let Ok((Ok(own), _)) = own.try_answered() else {
         panic!("the station is answered");
     };
@@ -117,17 +114,15 @@ fn a_handshake_goes_before_a_token_and_waits_for_one_operation_at_the_most() {
         panic!("the access point is answered");
     };
     assert_eq!(coordinates(ours, &second).unwrap(), expected(&second));
-    // The token's next operation comes behind them, and it ends.
-    for _ in 0..4 {
-        if let Poll::Ready((token, _asks)) = poll(token.as_mut()) {
-            assert!(token.is_ok());
-            assert_eq!(slow.began.borrow().len(), 4, "two maps of the token");
-            assert_eq!(slow.others.get(), 1, "and their sum");
-            return;
-        }
-        assert!(poll(owner.as_mut()).is_pending());
-    }
-    panic!("the token has no end");
+    // The token's was the first to begin, and its next one comes behind them.
+    let Ok((Ok(ended), token)) = token.try_answered() else {
+        panic!("the token is answered");
+    };
+    assert_eq!(coordinates(ended, &of_token).unwrap(), expected(&of_token));
+    let token = token.ask(asks_token());
+    assert!(poll(owner.as_mut()).is_pending());
+    assert_eq!(*slow.began.borrow(), [3, 1, 2, 3]);
+    assert!(token.try_answered().is_ok());
 }
 
 /// An owner that is let go in the middle of an operation gives the question back, and its asker hears of an
@@ -161,22 +156,4 @@ fn an_owner_that_is_let_go_loses_no_question() {
         panic!("the next one is answered");
     };
     assert_eq!(coordinates(answer, &step).unwrap(), expected(&step));
-}
-
-/// A token whose engine's owner is gone for good ends without one, and its end comes back.
-#[test]
-fn a_token_without_an_engine_ends() {
-    let mut between = Between::<TokenAsker>::new();
-    let (asks, ends) = between.split();
-    drop(ends);
-    let password = SaePassword::new(b"a made-up password").unwrap();
-    let mut engines = software();
-    let mut token = pin!(derive(asks, b"ssid", (&password, None), &mut engines));
-    let Poll::Ready((token, _asks)) = poll(token.as_mut()) else {
-        panic!("nobody waits for ever");
-    };
-    assert_eq!(
-        token.unwrap_err(),
-        SaeFailure::EngineStopped(StoppedEngine::Curve)
-    );
 }

@@ -27,14 +27,20 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
 };
 /// The secrets of a network, and how an access point is asked about an association.
 pub use oer_protocols_ieee80211_core_security_rsn::{
-    Pmk,
+    NetworkName, Passphrase, Pmk,
     sa_query::SaQueryNumbers,
-    sae::{SaePassword, computation::SaeCredential, token::SaeNetworkToken},
+    sae::{
+        SaePassword, SaePasswordIdentifier,
+        computation::{SaeCredential, SaeFailure, StoppedEngine},
+        token::SaeNetworkToken,
+    },
 };
 /// The agreements that the station asks for.
 pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
+/// The secret of a network made of its password: the question, its answer and the end that asks.
+pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Password, Secret};
 /// Where the station stands, and its answers.
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
     Asks, ConnectEnd, LinkStands, Named, Standing, Transition,

@@ -7,7 +7,7 @@ use oer_portable_memory_hand_over::{QueueNotify, Ticket};
 use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffSource, PortBase, PortWake, RadioPort, Released, Signal, TxTypes,
 };
@@ -90,12 +90,10 @@ impl<Lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize> Told<'_, L
 pub struct Between {
     /// What the data is owed.
     pub data: Rest,
-    /// When a move that is under way wants its turn, or a release that waits for memory looks again.
+    /// When a move that is under way wants its turn.
     pub until: Option<Instant>,
     /// The network was asked to stop, and did.
     network: Signal,
-    /// What a release waits for, as it said last.
-    waits: Waited,
 }
 
 impl Between {
@@ -104,7 +102,6 @@ impl Between {
         data: Rest::Event,
         until: None,
         network: Signal::Quiet,
-        waits: Waited::Nothing,
     };
 
     /// Whether the next pass has work already.
@@ -113,26 +110,17 @@ impl Between {
     }
 }
 
-/// How often a release looks whether the last units came home. A unit wakes nobody as it is let go: while the
-/// radio runs the next round takes it, and here is none.
-const LOOKS_EVERY: Duration = Duration::from_millis(5);
-
 /// A network that has nothing of the port's once its links have ended: it answers each buffer that it was
 /// lent and lets go of each unit as it hears of that. So a release has nothing to ask it for, and waits
 /// for the buffers and the units themselves.
-struct EndsWithItsLinks {
-    stopped: Signal,
-    waits: Waited,
-}
+struct EndsWithItsLinks(Signal);
 
 impl Beside for EndsWithItsLinks {
     fn stop_network(&mut self) {
-        self.stopped = Signal::Raised;
+        self.0 = Signal::Raised;
     }
     fn end_binding(&mut self) {}
-    fn held(&mut self, waits: Waited) {
-        self.waits = waits;
-    }
+    fn held(&mut self, _: Waited) {}
 }
 
 /// What a pass did.
@@ -200,10 +188,7 @@ where
     // A controller that gave the port its block back has every ticket and every room: a release finds
     // nothing of its commands in the engine.
     let mut others = Others {
-        parties: EndsWithItsLinks {
-            stopped: Signal::Quiet,
-            waits: between.waits,
-        },
+        parties: EndsWithItsLinks(Signal::Quiet),
         end: |_| {},
         room: |_| {},
     };
@@ -211,12 +196,8 @@ where
     let given = give_ends(engine, station, served.data, turn);
     let between = Between {
         data: given.data,
-        until: match others.parties.waits {
-            Waited::Nothing => served.until,
-            Waited::Memory => Some(turn.now.saturating_add(LOOKS_EVERY)),
-        },
-        network: others.parties.stopped,
-        waits: others.parties.waits,
+        until: served.until,
+        network: others.parties.0,
     };
     let controller = either(served.controller, given.station);
     Passed {

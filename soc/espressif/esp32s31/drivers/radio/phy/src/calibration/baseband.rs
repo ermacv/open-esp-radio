@@ -69,41 +69,16 @@ pub const PHY_RX_TABLE_ENTRY_COUNT: u8 = 0x4f;
 
 /// The last index of a receive gain table as the register init takes it: at most
 /// [`PHY_RX_TABLE_ENTRY_COUNT`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TableLimit(u8);
+pub type TableLimit = Index<{ PHY_RX_TABLE_ENTRY_COUNT as usize + 1 }>;
 
-impl TableLimit {
-    /// The RX table's entry count, before the RX gain made the tables.
-    pub(crate) const ENTRIES: Self = Self(PHY_RX_TABLE_ENTRY_COUNT);
-
-    /// `last`, capped at the entry count.
-    ///
-    /// SOURCE(esp32s31): libphy `phy_set_rx_gain_table`.
-    pub(crate) const fn of(last: Index<PHY_WIFI_RX_GAIN_GENERATED_CAPACITY>) -> Self {
-        let last = last.to_u8();
-        Self(if last < PHY_RX_TABLE_ENTRY_COUNT {
-            last
-        } else {
-            PHY_RX_TABLE_ENTRY_COUNT
-        })
-    }
-
-    /// The limit.
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-
-    /// The limit `value`, for a test.
-    #[cfg(test)]
-    pub(crate) const fn number(value: u8) -> Self {
-        Self(value)
-    }
-}
+/// The RX table's entry count, before the RX gain made the tables.
+pub(crate) const TABLE_ENTRIES: TableLimit =
+    TableLimit::constant::<{ PHY_RX_TABLE_ENTRY_COUNT as usize }>();
 
 /// The RX table's init: its entry count, which the vendor also stores as
 /// both last indices before the RX gain replaces them.
 pub(crate) const RX_TABLE_INIT: PhyRxTableInitParameters = PhyRxTableInitParameters {
-    wifi: TableLimit::ENTRIES,
+    wifi: TABLE_ENTRIES,
 };
 
 /// The register init after the RX gain: the generated tables' last

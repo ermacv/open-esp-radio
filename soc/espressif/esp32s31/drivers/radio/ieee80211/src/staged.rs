@@ -12,6 +12,7 @@
 //! learns from each step whether something went up.
 
 use core::marker::PhantomData;
+use core::task::Context;
 
 use oer_ip_espressif_modem_pwr_block::MacTime;
 use oer_ip_espressif_wifi_mac_block::receive::FLOOR;
@@ -210,6 +211,21 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             0 => Signal::Quiet,
             _ => Signal::Raised,
         }
+    }
+
+    /// A task waits for a buffer from now on: the next that comes home wakes it. It looks behind this.
+    pub fn waits(&self, cx: &Context<'_>) {
+        H::SET.wait(cx.waker());
+    }
+
+    /// [`Self::came_home`], of a task that waits for one: where none came, the next that does wakes it.
+    pub fn waits_for_one(&self, cx: &Context<'_>) -> Signal {
+        if self.came_home().is_raised() {
+            return Signal::Raised;
+        }
+        self.waits(cx);
+        // One that came before it was written there told nobody.
+        self.came_home()
     }
 
     /// Whether a place is free for the next unit.

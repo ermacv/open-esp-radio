@@ -161,7 +161,6 @@ impl<
     /// # impl Home for Port {
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
-    /// #     fn came() {}
     /// # }
     /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
     /// // Eight buffers: two in the ring, two staging places, one more, and three rooms of the
@@ -199,7 +198,6 @@ impl<
     /// # impl Home for Port {
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
-    /// #     fn came() {}
     /// # }
     /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
     /// // A cell too few in the queue down.
@@ -317,10 +315,13 @@ pub trait ReceiveSide {
     /// Whether a round has work: a place is free for a unit that is down, or a loan came home that
     /// somebody waits for ([`Facts::rx`](oer_protocols_ieee80211_contracts_lower_mac::Facts::rx)). The
     /// ring of a port that serves it itself is served for the answer where a walk is owed
-    /// ([`Receive::look`]); `None`: no ring is served.
-    fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal;
+    /// ([`Receive::look`]); `None`: no ring is served. Of a loan that is waited for and did not come, the
+    /// one that comes next wakes `cx`.
+    fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal;
     /// [`Staging::home`], what came home taken first.
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
+    /// [`Staging::waits`], of a task that looks at [`Self::home`] behind it.
+    fn waits_home(&self, cx: &Context<'_>);
     /// [`Staging::open`].
     fn open(&mut self) -> usize;
     /// The ring served, and what is down staged ([`Staging::stage`]) as `staged` says; whether the queue down is
@@ -432,18 +433,18 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
+    fn has_work(&mut self, served: Option<&mut V::Serving>, cx: &Context<'_>) -> Signal {
         // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
         // run whoever waits for all of its memory. A ring that stands without a spare waits for a
         // place too: the arena has a buffer a staging place beyond the ring's (`RxSide::new`), so
         // with no spare and no unit down every place holds one. Nobody else waits: the next round
         // takes it.
         if !self.staging.has_room().is_raised() {
-            return self.staging.came_home();
+            return self.staging.waits_for_one(cx);
         }
         let nobody_down = match &served {
             Some(_) => Signal::Quiet,
-            None => self.staging.came_home(),
+            None => self.staging.waits_for_one(cx),
         };
         if let Some(served) = served {
             self.receive.look(served);
@@ -457,6 +458,10 @@ impl<
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
         self.staging.open(self.receive.ends.spares);
         self.staging.home()
+    }
+
+    fn waits_home(&self, cx: &Context<'_>) {
+        self.staging.waits(cx);
     }
 
     #[oer_portable_memory_hot::uncached]
@@ -894,7 +899,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),
-            noise: Dbm::new(mac.noise_floor().dbm()),
+            noise: Dbm::new(mac.noise_floor().level().dbm()),
             mac,
         };
         let served = &mut runs.served;
@@ -1170,8 +1175,9 @@ where
     Q: TxQueuePlace<QUEUES>,
     R: Copy,
 {
-    /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
-    fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
+    /// The facts. What rises pends the task's line, but for a loan that comes home: that wakes who waits for
+    /// it, by `cx`.
+    fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
@@ -1182,12 +1188,12 @@ where
                     self.parts.rx.came(served);
                 }
                 (
-                    self.parts.rx.has_work(Some(served)),
+                    self.parts.rx.has_work(Some(served), cx),
                     self.parts.rx.needs_stop(served),
                 )
             }
             // A start owes a walk, whatever was said before it.
-            None => (self.parts.rx.has_work(None), Signal::Quiet),
+            None => (self.parts.rx.has_work(None, cx), Signal::Quiet),
         };
         let (needs_stop, is) = self.parts.needs.look(ring, seen, &mut self.parts.session);
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {

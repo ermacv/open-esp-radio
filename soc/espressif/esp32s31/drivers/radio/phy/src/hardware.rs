@@ -15,15 +15,22 @@ use oer_ip_espressif_fe_block::{
 };
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digital};
 
-/// Complete rev0 ROM `phy_bb_agc_reg_update`, size `0xa6`.
+/// Complete rev0 ROM `phy_bb_agc_reg_update` at `0x2f82_860e`, size `0xa6`: the baseband's fourteen
+/// updates, then the modem's.
+///
+/// SOURCE: ROM_REV0_PHY_AGC.
 pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl CalibrationAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_receiver_agc, modem_baseband};
+    let (mut receiver, agc) = baseband_receiver_agc(registers);
+    receiver.update(agc);
+    modem_baseband(registers).set_agc_update(AgcUpdate::RegisterUpdatesEnabled);
 }
 
 /// Complete rev0 ROM `phy_enable_agc`, size `0x28`.
 pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).enable();
 }
 
 /// Complete `phy_agc_reg_init`, its ten updates: the baseband's limits, the front end's two
@@ -34,11 +41,11 @@ pub(crate) fn initialize_phy_agc(
     registers: &mut impl SharedPhyAccess,
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, front_end_agc};
-    let wifi = parameters.wifi.get();
-    agc::initialize_limits(registers, wifi);
-    front_end_agc(registers).set_gain_parameters(wifi, parameters.shared.get());
-    agc::initialize_forced_gain(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_agc;
+    let wifi = parameters.wifi.widen();
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).initialize_limits(wifi);
+    front_end_agc(registers).set_gain_parameters(wifi, parameters.shared.widen());
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).initialize_forced_gain();
 }
 
 /// Complete rev0 ROM `phy_tx_paon_set` at `0x2f82_764c`, size `0x78`: its six edges, the
@@ -46,18 +53,20 @@ pub(crate) fn initialize_phy_agc(
 ///
 /// SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION.
 pub(crate) fn configure_phy_tx_pa_on(registers: &mut impl SharedPhyAccess) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, front_end_baseband};
-    baseband::configure_tx_pa_on_control(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
+        .configure_tx_pa_on_control();
     front_end_baseband(registers).configure_tx_pa_on();
-    baseband::configure_tx_pa_on_table(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
+        .configure_tx_pa_on_table();
     front_end_baseband(registers).configure_tx_pa_on_delays();
 }
 
 /// Complete rev0 ROM `phy_i2c_txrate_init` at `0x2f82_86d0`, size `0x38`: the MAC's two rate
 /// fields, then the front end's gain compensation, complete pinned `phy_txgain_comp_pacfg_new(1)`.
 pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, front_end_baseband};
-    baseband::configure_i2c_tx_rate(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
+    oer_soc_espressif_esp32s31_hal::radio::phy::mac_i2c_tx_rate(registers).configure();
     front_end_baseband(registers).restore_tx_gain_compensation();
 }
 
@@ -70,8 +79,15 @@ pub(crate) fn configure_phy_bss_bandwidth(
     width: crate::PhyChannelWidth,
 ) {
     use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{frequency, front_end_frequency};
-    frequency::configure_bss_cbw(registers, width);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{
+        front_end_frequency, mac_channel_offset, modem_baseband,
+    };
+    mac_channel_offset(registers).set_primary(width.bss_primary_offset());
+    modem_baseband(registers).set_40mhz(match width {
+        crate::PhyChannelWidth::Mhz20 => BssCbw40Digital::Disabled,
+        crate::PhyChannelWidth::Mhz40SecondaryAbove
+        | crate::PhyChannelWidth::Mhz40SecondaryBelow => BssCbw40Digital::Enabled,
+    });
     front_end_frequency(registers).configure_bss_filter(match width {
         crate::PhyChannelWidth::Mhz20 => FilterBandwidth::Mhz20,
         crate::PhyChannelWidth::Mhz40SecondaryAbove
@@ -79,14 +95,64 @@ pub(crate) fn configure_phy_bss_bandwidth(
     });
 }
 
+/// Complete rev0 ROM `phy_bb_cbw_chan_cfg`: the channel's place in the MAC, then the baseband's three
+/// fields.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+pub(crate) fn configure_phy_channel_bandwidth(
+    registers: &mut impl SharedPhyAccess,
+    width: crate::PhyChannelWidth,
+) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_channel, mac_channel_offset};
+    mac_channel_offset(registers).set_primary(width.primary_offset());
+    baseband_channel(registers).configure_width(width);
+}
+
+/// Complete rev0 ROM `phy_i2c_master_mem_txcap`: TXRF's register 2 with the read-back `value` of the
+/// transmit capacitance in the command memory's slot one.
+///
+/// SOURCE: ROM_REV0_PHY_I2C.
+pub(crate) fn publish_phy_tx_cap(registers: &mut impl SharedPhyAccess, value: u8) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{Address, analog_i2c};
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).write_command_slot(
+        oer_portable_values_bounded::Index::constant::<1>(),
+        Address::new(analog_i2c::blocks::TXRF.code(), 2),
+        value,
+    );
+}
+
+/// Complete rev0 ROM `phy_bb_reg_init` at `0x2f82_79c6`, size `0x140`: the baseband's configuration,
+/// with its receiver's frequency and the modem's update of the gain control in their places.
+///
+/// SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION.
+pub(crate) fn initialize_phy_baseband(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{
+        baseband_channel, baseband_configuration, modem_baseband,
+    };
+    baseband_configuration(registers).initialize_baseband_prefix();
+    baseband_channel(registers).initialize_receiver_frequency();
+    baseband_configuration(registers).initialize_baseband_middle();
+    modem_baseband(registers).set_agc_update(AgcUpdate::Initialization);
+    baseband_configuration(registers).initialize_baseband_tail();
+}
+
+/// Complete rev0 ROM `phy_rx_11b_opt`, size `0xc4`, its enabling branch.
+///
+/// SOURCE: ROM_REV0_PHY_AGC.
+pub(crate) fn configure_phy_11b_optimization(registers: &mut impl CalibrationAccess) {
+    let (mut receiver, agc) =
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband_receiver_agc(registers);
+    receiver.enable_11b_optimization(agc);
+}
+
 /// The first three operations of complete rev0 ROM `phy_open_fe_bb_clk`: the front end's two clock
 /// gates, then the baseband's. The fourth is the power unit's, which the caller makes.
 ///
 /// SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
 pub(crate) fn open_phy_front_end_clocks(registers: &mut impl SharedPhyAccess) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{clock, front_end_clocks};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks;
     front_end_clocks(registers).open();
-    clock::open_baseband(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_clock(registers).open();
 }
 
 /// Complete pinned `libphy.a[phy_init.o]::phy_close_fe_bb_clk`: the front end's two clock gates,
@@ -94,9 +160,9 @@ pub(crate) fn open_phy_front_end_clocks(registers: &mut impl SharedPhyAccess) {
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
 pub(crate) fn close_phy_front_end_clocks(registers: &mut impl SharedPhyAccess) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{clock, front_end_clocks};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks;
     front_end_clocks(registers).close();
-    clock::close_baseband(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_clock(registers).close();
 }
 
 /// Complete rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`: the front end's five
@@ -145,18 +211,20 @@ pub(crate) fn configure_phy_registers(
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
         .enable_iq_correction_modes();
     initialize_phy_agc(registers, parameters);
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::set_saturation_gain(registers, 0x0008_1825);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::initialize_baseband(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_watchdog(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
+        .initialize_saturation_gain();
+    initialize_phy_baseband(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
+        .configure_watchdog();
     configure_phy_tx_pa_on(registers);
-    // Complete rev0 ROM `phy_rx_11b_opt` (size `0xc4`), its enabling branch.
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable_rx_11b_optimization(registers);
+    configure_phy_11b_optimization(registers);
     configure_phy_power_detector_background(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_noise_floor_auto(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::configure_antenna(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
+        .configure_noise_floor_auto();
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).configure_antenna();
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
         .configure_bt_filter();
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_mac_baseband(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(registers).enable_mac_side();
 }
 
 /// Complete pinned `libphy.a[phy_rx_gain.o]::phy_rx_table_init`, size `0x7c`.
@@ -179,7 +247,7 @@ pub(crate) fn configure_phy_rx_table(
         registers,
         crate::calibration::baseband::PhyRegisterInitParameters {
             wifi: parameters.wifi,
-            shared: crate::calibration::baseband::TableLimit::ENTRIES,
+            shared: crate::calibration::baseband::TABLE_ENTRIES,
         },
     );
     configure_phy_bb_agc_register_update(registers);

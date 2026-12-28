@@ -80,7 +80,19 @@ a stop and a second start.
 
 `curve::serve` is the task that owns the curve's engine, over the contract's `Engine`: each asker (the station, the access
 point's exchanges, a password's token) has an exchange of its own, and the first of the list that asks is served first,
-one operation at a time. `curve::derive` makes a network's token over such an exchange.
+one operation at a time.
+
+`secret` makes the secret of a network of its password, in the task that has the controller: `Making` lies beside the
+controller and not in an installation. An application asks by `Asker::secret` (the network's name, the password, its
+identifier if it has one, and for which of WPA2 and WPA3) and is answered with the secret as a profile takes it; it
+names no hash and no curve. A turn takes as many rounds of a pre-shared key as the composition says (`RoundsATurn`),
+and the controller and the others of the level have theirs before the next one. The token's hashes are taken at once,
+and its three operations go to the curve's owner over an exchange of their own. **It needs no radio**:
+`application::serve` gives it its turns also while it waits for an installation and while a stop is out
+(`Making::beside`). **A question whose future is dropped is over**: `Asker` says so by a second exchange, the task
+erases the question and what it made of it in its next turn, and a next question waits for that. An operation of the
+curve's that is on its way then is ended by its owner, and its answer is dropped. The module knows no role but for the
+way of a `Secret` into a station's profile; an access point's program has the same task beside its controller.
 
 `tests/controller` runs it, with the [radios of a test](../testing/radios/README.md), over the real lanes and an access point of the test's own, open or with WPA2, with one of two
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two

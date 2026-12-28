@@ -261,10 +261,6 @@ id = "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"
 description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_rx_gain.o phy_rxiq_cal_init body, size 0x198"
 
 [[sources]]
-id = "BLOB_LIBPHY_REGISTER_CHIPV7_PHY"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_init.o register_chipv7_phy body, size 0x1e6, and relocation graph"
-
-[[sources]]
 id = "BLOB_LIBPHY_PHY_RFPLL_CHANNEL"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_rfpll.o phy_chip_set_chan body, size 0x122, and its finite ROM leaf call graph"
 
@@ -277,32 +273,8 @@ id = "BLOB_LIBPHY_PHY_REG_UPDATE_NEW"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_reg_update_new body, size 0x68, which no longer tail-calls phy_set_ftm_en, and complete rev0 ROM phy_wifi_agc_sat_gain at 0x2f827db0 size 0x0c"
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_rx_gain.o phy_set_rx_gain_table body, size 0x28a, including the final two register limit writes"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_set_rx_comp_new body, size 0x28"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_DC_MEM_CLR"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_dc_mem_clr body, size 0x1c"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK"
-description = "_oracles/libphy.a phy_init.o phy_close_fe_bb_clk, complete 0x20-byte body"
-
-[[sources]]
 id = "BLOB_LIBPHY_PHY_BB_INIT"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; phy_init.o phy_bb_init, complete 0x18e-byte body and relocation graph"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_BASEBAND_CONFIG"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_reg.o phy_bb_txpwr_track size 0xf4 and phy_txgain_comp_pacfg_new size 0x5c"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_CFR_CONTROL"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_iccfr_en size 0x2c, phy_force_iccfr size 0x7a and phy_config_hccfr size 0x38"
 
 [[sources]]
 id = "BLOB_LIBCOEX_PHY_GRANT_PROTECT"
@@ -436,22 +408,6 @@ id = "BLOB_LIBRFTEST_FORCE_RX_GAIN"
 description = "librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o force_rx_gain(enable, gain, path), size 0x10c. A nonzero path writes the caller's gain into 0x20102840 bits 31:24 and then its flag bit into bit 23 in separate fresh-read RMWs, the same layout as ROM phy_rx_gain_force. Path zero applies the same order to 0x2010702c: it replaces bits 31:24 with the gain while keeping bits 23:0, clears bit 23, waits 5 us and then replaces bit 23 with the low bit of the enable argument."
 
 [[sources]]
-id = "BLOB_LIBRFTEST_RX_MAX_GAIN"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o rx_max_gain(path), size 0x1c. Path zero returns bits 14:8 of 0x2010702c; a nonzero path returns bits 20:14 of 0x20102850. It has no other effect."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_RX_INIT_GAIN"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete wifi.o rx_init_gain(gain), size 0x36. Two fresh-read RMWs write the same seven-bit argument into 0x2010713c bits 24:18 and then 0x20107094 bits 8:2, preserving every other bit; it has no other effect."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; check_noise_floor clears bit 23 of 0x20107018, raises and lowers bit 25, sets bit 23, polls bit 24, and behind it reads 0x20107050 as the noise floor and holds it between -0x188 and -0x160; set_noise_floor holds its argument between the same two, writes it to bits 14:5 and sets bit 4. Neither names a field."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_RF_RX_SATURATION_PROBES"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o get_rfrx_sat, size 0x2c, reads 0x2010708c one hundred times and returns how many reads had bits 18:12 equal to 49. Complete phy_test.o phy_rx_sat_test, size 0x136, forces receive gain, then records bits 18:12 of 0x2010708c in one hundred samples and prints them. Neither body names the field or assigns a unit to its value."
-
-[[sources]]
 id = "BLOB_LIBRFTEST_ADCTRIG"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete mac_common.o adctrig, size 0x48c, the receive sample-dump trigger. It replaces bits 24:21 of 0x20109008 with half its fourth argument (zero below two), stores 0xffffffff to 0x20109c04, sets bit 2 of 0x20100800, replaces bits 16:0 of 0x20109004 with its first argument plus one and clears bit 17 there. It programs 0x20109018 as four six-bit selectors in bits 5:0, 11:6, 17:12 and 23:18, defaulting to 24, 25, 26 and 27, with alternative values for selector arguments 11 and 12, and sets bit 24. It clears bits 21:20 of 0x20109004. One path of its selector jump table, whose case values the static analysis does not resolve, clears bit 0 of 0x201020b4 and replaces bits 20:17 of 0x20109008 with the selector argument. It sets bit 31 of 0x20109004, pulses bit 19 there only for selector zero (selector twelve starts Bluetooth reception instead), polls bit 18 of 0x20109004 against a 1,000,000-count bound of 0x2010d800, then reads 0x20109008, clears bit 31 of 0x20109004 and prints the low sixteen bits of that read together with the constants 0x2f060000 and 0x20000. Optional gain arguments are written to 0x2010702c bits 31:24 with bit 23 set, alternating between two gains while polling in mode three."
 
@@ -490,7 +446,3 @@ description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf424830
 [[sources]]
 id = "BLOB_LIBPHY_PHY_TXIQ_CAL_INIT"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_txiq_cal_init body, size 0x14c: after phy_set_channel_dcode(6) it reads bit 6 of analog-I2C block 0x62 register 0x13 (phy_i2c_readReg_Mask(0x62, 1, 0x13, 6, 6)); non-zero, it reads the external codes, bits 5:0 of registers 0x13 and 0x14; zero, the internal codes of registers 0x11 and 0x12 (Blobray function-records, 2026-12-18)."
-
-[[sources]]
-id = "BLOB_LIBCOEX_SEVENTH_TIMER"
-description = "SOURCE: esp-coex-lib 5c9ffdeae3c0ec601c59cf740c950ab558dfe1ab, esp32s31/libcoexist.a sha256 8806b9ce293d79e99be94e1c1b1ed72a9e725fb7692f27bf29c27421f2f6b191. The 48-byte switch table of libcoexist[coexist_core.o]::coex_core_timer_idx_get, libcoexist[coexist_core.o]::CSWTCH.31, gives event 9 the timer index 6; at fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9 it gave 0xff, and its other 47 octets are the same. coexist_hw.o, whose leaves address 0x2010f400 + index * 0x10, is the same file in both, so index 6 is the seventh entry, at 0x2010f460. The commit's own words: 'set hw timer pti for null data tx'."

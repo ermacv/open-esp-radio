@@ -15,10 +15,12 @@ oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
 oer-ip-espressif-fe-block = { path = "../../../../../../ip/espressif/fe/block" }
+oer-ip-espressif-wifi-bb-block = { path = "../../../../../../ip/espressif/wifi-bb/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../ip/modem-syscon/block" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
 

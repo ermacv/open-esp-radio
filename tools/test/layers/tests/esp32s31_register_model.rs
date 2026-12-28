@@ -255,7 +255,7 @@ fn curated_registers_keep_their_absolute_words() {
     );
     // A positional opaque name takes its offset from the block's base.
     assert_eq!(
-        address("WIFI_BB_BRX.WORD_0010_OPAQUE"),
+        address("WIFI_BB.WORD_1010_OPAQUE"),
         Location::Mmio {
             address: 0x2010_8010
         }
@@ -388,7 +388,8 @@ fn the_esp32s31_policy_loads_over_the_root() {
     for timer in 0..timer_count {
         let expected = match timer {
             5 => Some("PhyGrantProtectTimer"),
-            // The vendor's for a transmitted Null, which nothing of ours sets.
+            // The vendor's for a transmitted Null, which nothing of ours sets: the unit's facts leave
+            // it undivided, so the chip has no owner to name.
             6 => None,
             _ => Some("CoexPolicyTimers"),
         };
@@ -401,13 +402,7 @@ fn the_esp32s31_policy_loads_over_the_root() {
             let word = format!("COEX.{register}{timer}");
             match expected {
                 Some(expected) => assert_eq!(word_owner(&word), expected, "{word}"),
-                None => assert!(
-                    matches!(
-                        policy.claim(&word),
-                        Some(Claim::Whole(Holder::Unclaimed(_)))
-                    ),
-                    "{word}"
-                ),
+                None => assert!(policy.claim(&word).is_none(), "{word}"),
             }
         }
     }

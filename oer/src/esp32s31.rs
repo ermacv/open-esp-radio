@@ -77,6 +77,8 @@ pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;
 #[cfg(feature = "station")]
 pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
+    /// The engines that the controller's task is lent.
+    pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         Asks, Caps, Identity, On, Random, Settings, scanned,

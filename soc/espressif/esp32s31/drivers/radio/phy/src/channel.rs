@@ -119,7 +119,7 @@ pub(crate) fn next_wifi_tx_gain(generator: &mut gain::Generator) -> Gain {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChannelRequest {
     pub frequency: TableFrequency,
-    pub width: oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth,
+    pub width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 }
 
 /// Channel 14's frequency, 2 484 MHz, where channel 14's branch writes its
@@ -133,7 +133,7 @@ pub(crate) const CHANNEL_14: TableFrequency = crate::analog::rfpll::table_freque
 /// before its call of `phy_chip_set_chan`.
 pub const REGISTRATION_CHANNEL: ChannelRequest = ChannelRequest {
     frequency: crate::analog::rfpll::table_frequency!(11),
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
 };
 
 /// The number of a frequency's channel, as rev0 ROM `phy_mhz2ieee` gives

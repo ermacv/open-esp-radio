@@ -130,6 +130,9 @@ by the run that commands a radio (a HIL scenario declares it). A router
 operation turns the router's own radio on and needs a lease that holds
 the air, shared at least.
 
+- **A lent board is held** (`oer_board_device::hold`) from its grant to the end of its reset behind the lease, by the
+  lease's owner and work: `cargo fw --direct` is refused by that name, also while nothing has the board's port open. A
+  board that somebody uses past the service is not lent, by that one's name, and not reset either.
 - **Boards.** Each board has one owner in the service: its operations take
   turns in the order they asked (two operations of one lease never drive one
   board at once). After a lease, a board that resets over its USB

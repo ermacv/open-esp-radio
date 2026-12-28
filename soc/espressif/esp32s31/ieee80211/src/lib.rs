@@ -19,5 +19,6 @@ pub use channels::scanned;
 pub use level::{Start, radio_level};
 pub use memory::*;
 pub use network::Net;
+pub use oer_protocols_ieee80211_runtime::secret::Asker;
 pub use parts::{Identity, Random, SessionParts, split};
 pub use station::*;

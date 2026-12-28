@@ -20,9 +20,10 @@ use std::{
 
 use crate::Result;
 use oer_build_repository_checkout::Checkout;
+use oer_lab_model::units::{SERVICE as UNIT, SOCKET as SOCKET_UNIT};
 use oer_os_process as process;
 
-fn home() -> Result<PathBuf> {
+pub(crate) fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -33,10 +34,6 @@ fn home() -> Result<PathBuf> {
 pub fn tool_directory() -> Result<PathBuf> {
     oer_os_files::xdg::path(oer_os_files::xdg::Base::Data, "stand-tool")
 }
-
-/// The systemd user units of the LAB service.
-const UNIT: &str = "oer-lab.service";
-const SOCKET_UNIT: &str = "oer-lab.socket";
 
 /// What an install of the earlier form left in the tool's directory.
 const EARLIER: [&str; 5] = ["src", "stage", "target", "bin", "installed-commit"];
@@ -101,7 +98,7 @@ fn systemctl(parent: process::Parent, arguments: &[&str]) -> Result<()> {
 /// Install the units for this checkout's run, once.
 pub fn run(parent: process::Parent, _ctx: &Checkout) -> Result<()> {
     let tool = tool_directory()?;
-    let directory = home()?.join(".config/systemd/user");
+    let directory = oer_lab_model::units::directory(&home()?);
     let unit_path = directory.join(UNIT);
     if fs::read_to_string(&unit_path).is_ok_and(|text| earlier_unit(&text))
         && systemctl(parent, &["--quiet", "is-active", UNIT]).is_ok()

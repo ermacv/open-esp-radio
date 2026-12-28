@@ -5,7 +5,8 @@
 use core::cell::{Cell, RefCell};
 use core::task::Context;
 use std::boxed::Box;
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::task::{Wake, Waker};
 
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_protocols_ieee80211_testing_conformance::Asked;
@@ -37,12 +38,23 @@ impl Asks {
         ASKED.set(ASKED.get() + 1);
     }
 
+    /// The waker of the port's task, which pends its line.
+    pub(super) fn waker() -> Waker {
+        Waker::from(Arc::new(Self))
+    }
+
     /// Whether it was since this was asked last.
     pub(super) fn taken() -> Asked {
         match ASKED.take() {
             0 => Asked::Nothing,
             _ => Asked::ToRun,
         }
+    }
+}
+
+impl Wake for Asks {
+    fn wake(self: Arc<Self>) {
+        Self::ask();
     }
 }
 

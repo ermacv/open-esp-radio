@@ -2,9 +2,13 @@
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
 use oer_ip_espressif_fe_block::registers as fe;
+use oer_ip_espressif_wifi_bb_block::clocked::clocks;
+use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
-use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb, wifi_bb_brx};
+use oer_portable_machine_mmio::{At, ClockedBy, Placement};
+use oer_soc_espressif_esp32s31_pac::instances;
+
+use crate::radio::domain::WithCalibration;
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -14,8 +18,9 @@ pub mod journal;
 /// Placements of the physical blocks a PHY operation spans.
 pub trait PhyPlacement {
     type Fe: Placement;
-    type WifiBb: Placement;
-    type WifiBbBrx: Placement;
+    /// The placement of the baseband's parts, whose receive block's clock runs while the PHY's
+    /// calibration module holds it.
+    type WifiBb: Placement + ClockedBy<clocks::Bus, WithCalibration>;
     type WifiMac: Placement;
 }
 /// The chip's generated placements.
@@ -23,72 +28,19 @@ pub enum ChipPlacement {}
 impl PhyPlacement for ChipPlacement {
     type Fe = At<instances::Fe>;
     type WifiBb = At<instances::WifiBb>;
-    type WifiBbBrx = At<instances::WifiBbBrx>;
     type WifiMac = At<instances::WifiMac>;
 }
+/// The calibration module of the PHY's clocks holds `CLK_WIFI_APB_EN`.
+impl ClockedBy<clocks::Bus, WithCalibration> for At<instances::WifiBb> {}
+#[cfg(test)]
+impl ClockedBy<clocks::Bus, WithCalibration> for oer_portable_machine_mmio::Host<'_> {}
 #[cfg(test)]
 pub struct HostPlacement<'a>(core::marker::PhantomData<&'a mut [u32]>);
 #[cfg(test)]
 impl<'a> PhyPlacement for HostPlacement<'a> {
     type Fe = oer_portable_machine_mmio::Host<'a>;
     type WifiBb = oer_portable_machine_mmio::Host<'a>;
-    type WifiBbBrx = oer_portable_machine_mmio::Host<'a>;
     type WifiMac = oer_portable_machine_mmio::Host<'a>;
-}
-
-/// Exclusive parts used by the phy_agc_oracle operations.
-pub struct AgcRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::Agc<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyAgcOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx<P::WifiBbBrx>,
-}
-
-/// Exclusive parts used by the phy_baseband_config_oracle operations.
-pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::Baseband<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
-}
-
-/// Exclusive parts used by the phy_clock_oracle operations.
-pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::Clocks<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyClockOracleWifiBb<P::WifiBb>,
-}
-
-/// Exclusive parts used by the phy_frequency_channel_oracle operations.
-pub struct FrequencyRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::Frequency<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
-}
-
-#[cfg(test)]
-impl<'a> FrequencyRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(
-        words: &'a mut [u32],
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        const REQUIRED: usize = 7994;
-        if words.len() < REQUIRED {
-            return Err(oer_portable_machine_mmio::HostTooSmall {
-                required: REQUIRED * 4,
-                available: words.len() * 4,
-            });
-        }
-        let rest = words;
-        let (_, rest) = rest.split_at_mut(0);
-        let (fe, rest) = rest.split_at_mut(542);
-        let (_, rest) = rest.split_at_mut(3554);
-        let (wifi_mac, rest) = rest.split_at_mut(257);
-        let (_, rest) = rest.split_at_mut(2815);
-        let (wifi_bb, rest) = rest.split_at_mut(826);
-        let _ = rest;
-        Ok(Self {
-            fe: fe::Frequency::host(fe)?,
-            wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb::host(wifi_bb)?,
-            wifi_mac: wifi_mac::ChannelOffset::host(wifi_mac)?,
-        })
-    }
 }
 
 /// Placements of the shared modem, analog bus and low-power blocks.
@@ -143,10 +95,17 @@ impl<'a> RadioPlacement for HostPlacement<'a> {
 
 /// The physical PHY and modem parts retained by the shared radio owner.
 pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
-    pub(crate) phy_agc_oracle: AgcRegisters<P>,
-    pub(crate) phy_baseband_config_oracle: BasebandRegisters<P>,
-    pub(crate) phy_clock_oracle: ClockRegisters<P>,
-    pub(crate) phy_frequency_channel_oracle: FrequencyRegisters<P>,
+    pub(crate) phy_agc_oracle_fe: fe::Agc<P::Fe>,
+    pub(crate) phy_agc_oracle_wifi_bb: wifi_bb::Agc<P::WifiBb>,
+    pub(crate) phy_agc_oracle_wifi_bb_brx: wifi_bb::ReceiverAgc<P::WifiBb>,
+    pub(crate) phy_baseband_config_oracle_fe: fe::Baseband<P::Fe>,
+    pub(crate) phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration<P::WifiBb>,
+    pub(crate) phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
+    pub(crate) phy_clock_oracle_fe: fe::Clocks<P::Fe>,
+    pub(crate) phy_clock_oracle_wifi_bb: wifi_bb::Clock<P::WifiBb>,
+    pub(crate) phy_frequency_channel_oracle_fe: fe::Frequency<P::Fe>,
+    pub(crate) phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel<P::WifiBb>,
+    pub(crate) phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
     pub(crate) hp_sys_clkrst_radio:
         oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P::HpClock>,
     pub(crate) pmu_radio: oer_soc_espressif_esp32s31_pac::pmu::PmuRadio<P::Pmu>,
@@ -167,19 +126,19 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_agc_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiveSense<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_bb_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyBbRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ChannelCounters<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_brx_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb_brx::PhyBrxRecoveredGaps<P::WifiBbBrx>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiverFrequency<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -207,7 +166,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_adc_dump_recovered_wifi_bb:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAdcDumpRecoveredWifiBb<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::SampleDump<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -241,7 +200,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_nrx_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyNrxRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiveChain<P::WifiBb>,
     pub(crate) phy_pbus: oer_ip_espressif_fe_block::registers::Pbus<P::Fe>,
     pub(crate) phy_rx_dco_oracle: oer_ip_espressif_fe_block::registers::ReceiveDcOffset<P::Fe>,
 }
@@ -258,25 +217,17 @@ impl RadioPhyRegisters {
     ) -> Self {
         Self {
             peripherals: RadioPhyParts {
-                phy_agc_oracle: AgcRegisters {
-                    fe: parts.phy_agc_oracle_fe,
-                    wifi_bb: parts.phy_agc_oracle_wifi_bb,
-                    wifi_bb_brx: parts.phy_agc_oracle_wifi_bb_brx,
-                },
-                phy_baseband_config_oracle: BasebandRegisters {
-                    fe: parts.phy_baseband_config_oracle_fe,
-                    wifi_bb: parts.phy_baseband_config_oracle_wifi_bb,
-                    wifi_mac: parts.phy_baseband_config_oracle_wifi_mac,
-                },
-                phy_clock_oracle: ClockRegisters {
-                    fe: parts.phy_clock_oracle_fe,
-                    wifi_bb: parts.phy_clock_oracle_wifi_bb,
-                },
-                phy_frequency_channel_oracle: FrequencyRegisters {
-                    fe: parts.phy_frequency_channel_oracle_fe,
-                    wifi_bb: parts.phy_frequency_channel_oracle_wifi_bb,
-                    wifi_mac: parts.phy_frequency_channel_oracle_wifi_mac,
-                },
+                phy_agc_oracle_fe: parts.phy_agc_oracle_fe,
+                phy_agc_oracle_wifi_bb: parts.phy_agc_oracle_wifi_bb,
+                phy_agc_oracle_wifi_bb_brx: parts.phy_agc_oracle_wifi_bb_brx,
+                phy_baseband_config_oracle_fe: parts.phy_baseband_config_oracle_fe,
+                phy_baseband_config_oracle_wifi_bb: parts.phy_baseband_config_oracle_wifi_bb,
+                phy_baseband_config_oracle_wifi_mac: parts.phy_baseband_config_oracle_wifi_mac,
+                phy_clock_oracle_fe: parts.phy_clock_oracle_fe,
+                phy_clock_oracle_wifi_bb: parts.phy_clock_oracle_wifi_bb,
+                phy_frequency_channel_oracle_fe: parts.phy_frequency_channel_oracle_fe,
+                phy_frequency_channel_oracle_wifi_bb: parts.phy_frequency_channel_oracle_wifi_bb,
+                phy_frequency_channel_oracle_wifi_mac: parts.phy_frequency_channel_oracle_wifi_mac,
                 hp_sys_clkrst_radio: parts.hp_sys_clkrst_radio,
                 pmu_radio: parts.pmu_radio,
                 active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(

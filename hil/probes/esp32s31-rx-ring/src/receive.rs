@@ -2,6 +2,8 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the driver crate's operations run over.
 
+use core::sync::atomic::AtomicU32;
+
 use oer_ip_espressif_wifi_mac_block::receive::Standing;
 use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
@@ -27,7 +29,7 @@ use oer_soc_espressif_family_platform_executor::{
 };
 
 use crate::image::{
-    BYTES, COPY, KeeperTask, OfQueues, RING, RadioTask, RingRx, WakeToken, WifiIrq,
+    BYTES, COPY, KeeperTask, OfQuestion, OfQueues, RING, RadioTask, RingRx, WakeToken, WifiIrq,
 };
 
 /// The long places a chain is joined into.
@@ -87,16 +89,20 @@ fn keeper_future(start: Occupied<'static, KeeperStart>, own: OwnLevel) -> Keeper
     }
 }
 
-/// The most units one service took since the last window began: what the ring
-/// held completed at its start. A chain counts as one, though it holds more
-/// places. Written by the keeper, taken by the radio task's window, on hart 0.
-static MOST_TAKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// The most units one service took since the last window began: what the ring
+    /// held completed at its start. A chain counts as one, though it holds more
+    /// places. Written by the keeper, taken by the radio task's window, on hart 0.
+    static MOST_TAKEN: AtomicU32 = AtomicU32::new(0), shared, in "most_taken";
+}
 
 /// The fewest places of the ring that held no completed unit at a service's
 /// start since the last call, and the count begun anew.
 pub(crate) fn least_free() -> u8 {
     // ORDERING: Relaxed: the keeper writes it on this hart, and nothing is published with it.
-    let most = MOST_TAKEN.swap(0, core::sync::atomic::Ordering::Relaxed);
+    let most = MOST_TAKEN
+        .shared()
+        .swap(0, core::sync::atomic::Ordering::Relaxed);
     let ring = u32::try_from(RING).unwrap_or(u32::MAX);
     u8::try_from(ring.saturating_sub(most)).unwrap_or(u8::MAX)
 }
@@ -169,7 +175,7 @@ impl port::KeeperRing for Stamped {
         let spares = ends.spares.resting();
         let service = self.ring.serve(ends);
         // ORDERING: Relaxed: see `least_free`, which takes it on this hart.
-        MOST_TAKEN.fetch_max(
+        MOST_TAKEN.shared().fetch_max(
             service.served.rebound.saturating_add(service.served.joined),
             core::sync::atomic::Ordering::Relaxed,
         );
@@ -199,33 +205,61 @@ pub(crate) mod stamps {
     use crate::cells::{Between, Longest, Sum};
     use crate::stamp::{LongStamp, Stamp, held};
 
-    // The MAC handler's: its first entry since the last service, and the last
-    // statement of its last entry with a receive cause.
-    static CAUSE: Stamp = Stamp::new();
-    static EXIT: Stamp = Stamp::new();
-    // The first entry with `Auxiliary` alone since the last entry with
-    // `RxSuccess`, which the MAC handler alone reaches, and the spans from it to
-    // that next entry: minutes may lie between the two.
-    static AUXILIARY: LongStamp = LongStamp::new();
-    static SPANS: Between = Between::new();
-    // The last service of the poll in progress: its cycles and units.
-    static SERVICE: Longest = Longest::new();
-    static REBOUND: AtomicU32 = AtomicU32::new(0);
-    static JOINED: AtomicU32 = AtomicU32::new(0);
-    // The record, since the last take.
-    static SERVING: AtomicU32 = AtomicU32::new(0);
-    static UNITS: AtomicU32 = AtomicU32::new(0);
-    static SERVING_CYCLES: Sum = Sum::new();
-    static EXCHANGE_POLL: Longest = Longest::new();
-    static EXCHANGE_SERVICE: Longest = Longest::new();
-    static JOIN_POLL: Longest = Longest::new();
-    static JOIN_SERVICE: Longest = Longest::new();
-    static EMPTY: AtomicU32 = AtomicU32::new(0);
-    static EMPTY_CYCLES: Sum = Sum::new();
-    static EMPTY_LONGEST: Longest = Longest::new();
-    static WAIT_LONGEST: Longest = Longest::new();
-    static GAPS: Between = Between::new();
-    static LEAST_SPARES: AtomicU32 = AtomicU32::new(u32::MAX);
+    /// The words, all of them: the keeper's service writes them without the cache.
+    struct Kept {
+        // The MAC handler's: its first entry since the last service, and the last
+        // statement of its last entry with a receive cause.
+        cause: Stamp,
+        exit: Stamp,
+        // The first entry with `Auxiliary` alone since the last entry with
+        // `RxSuccess`, which the MAC handler alone reaches, and the spans from it to
+        // that next entry: minutes may lie between the two.
+        auxiliary: LongStamp,
+        spans: Between,
+        // The last service of the poll in progress: its cycles and units.
+        service: Longest,
+        rebound: AtomicU32,
+        joined: AtomicU32,
+        // The record, since the last take.
+        serving: AtomicU32,
+        units: AtomicU32,
+        serving_cycles: Sum,
+        exchange_poll: Longest,
+        exchange_service: Longest,
+        join_poll: Longest,
+        join_service: Longest,
+        empty: AtomicU32,
+        empty_cycles: Sum,
+        empty_longest: Longest,
+        wait_longest: Longest,
+        gaps: Between,
+        least_spares: AtomicU32,
+    }
+
+    oer_soc_espressif_family_contracts_layout::uncached_static! {
+        static KEPT: Kept = Kept {
+            cause: Stamp::new(),
+            exit: Stamp::new(),
+            auxiliary: LongStamp::new(),
+            spans: Between::new(),
+            service: Longest::new(),
+            rebound: AtomicU32::new(0),
+            joined: AtomicU32::new(0),
+            serving: AtomicU32::new(0),
+            units: AtomicU32::new(0),
+            serving_cycles: Sum::new(),
+            exchange_poll: Longest::new(),
+            exchange_service: Longest::new(),
+            join_poll: Longest::new(),
+            join_service: Longest::new(),
+            empty: AtomicU32::new(0),
+            empty_cycles: Sum::new(),
+            empty_longest: Longest::new(),
+            wait_longest: Longest::new(),
+            gaps: Between::new(),
+            least_spares: AtomicU32::new(u32::MAX),
+        }, shared, in "keeper_stamps";
+    }
 
     // ORDERING: Relaxed throughout: each word is the probe's diagnostic,
     // written by the MAC handler (P4) or the keeper (P3) and taken by the
@@ -239,9 +273,10 @@ pub(crate) mod stamps {
     /// `RxSuccess` entry is not timed: the empty service after that entry
     /// takes the stamp.
     pub(crate) fn cause(at: Reading<HartCycles, u64>) {
-        CAUSE.keep(at.low());
-        if let Some(auxiliary) = AUXILIARY.take() {
-            SPANS.with(held(at.since(auxiliary)));
+        let kept = KEPT.shared();
+        kept.cause.keep(at.low());
+        if let Some(auxiliary) = kept.auxiliary.take() {
+            kept.spans.with(held(at.since(auxiliary)));
         }
     }
 
@@ -249,41 +284,46 @@ pub(crate) mod stamps {
     /// `Auxiliary` without `RxSuccess`: kept, if none is, until the next
     /// entry with `RxSuccess`, which takes the span from it.
     pub(crate) fn auxiliary(at: Reading<HartCycles, u64>) {
-        AUXILIARY.keep(at);
+        let kept = KEPT.shared();
+        kept.auxiliary.keep(at);
     }
 
     /// The cause kept for the service about to begin: taken before its
     /// first count, so that an entry during the service stamps the next.
     pub(crate) fn take_cause() -> Option<Reading<HartCycles>> {
-        CAUSE.take()
+        let kept = KEPT.shared();
+        kept.cause.take()
     }
 
     /// The spans from an entry with `Auxiliary` alone to the next entry
     /// with `RxSuccess` since the last take, emptied.
     pub(crate) fn take_spans() -> oer_hil_services_radio_pair::Spans {
-        SPANS.take()
+        let kept = KEPT.shared();
+        kept.spans.take()
     }
 
     /// The last statement of a MAC handler's entry with a receive cause, which pends
     /// the keeper: the gap to its poll is short of the counter's word. An entry with none
     /// pends nobody, and the next poll may be minutes away.
     pub(crate) fn exit(at: Reading<HartCycles>) {
-        EXIT.set(at);
+        let kept = KEPT.shared();
+        kept.exit.set(at);
     }
 
     /// The keeper's poll's first statement, `now` its reading: the gap from the last
     /// statement of the handler's last entry with a receive cause, if one is kept.
     pub(crate) fn entered(now: impl FnOnce() -> Reading<HartCycles>) -> Reading<HartCycles> {
+        let kept = KEPT.shared();
         // The exit first: a handler that enters between the two leaves an exit for the next
         // poll, and never one later than the reading.
-        let exit = EXIT.take();
+        let exit = kept.exit.take();
         let at = now();
         if let Some(exit) = exit {
-            GAPS.with(at.since(exit));
+            kept.gaps.with(at.since(exit));
         }
-        SERVICE.set(Ticks::ZERO);
-        REBOUND.store(0, Relaxed);
-        JOINED.store(0, Relaxed);
+        kept.service.set(Ticks::ZERO);
+        kept.rebound.store(0, Relaxed);
+        kept.joined.store(0, Relaxed);
         at
     }
 
@@ -298,39 +338,42 @@ pub(crate) mod stamps {
         rebound: u32,
         joined: u32,
     ) {
-        SERVICE.set(ended.since(began));
-        REBOUND.store(rebound, Relaxed);
-        JOINED.store(joined, Relaxed);
-        LEAST_SPARES.fetch_min(u32::try_from(spares).unwrap_or(u32::MAX), Relaxed);
+        let kept = KEPT.shared();
+        kept.service.set(ended.since(began));
+        kept.rebound.store(rebound, Relaxed);
+        kept.joined.store(joined, Relaxed);
+        kept.least_spares
+            .fetch_min(u32::try_from(spares).unwrap_or(u32::MAX), Relaxed);
         if let Some(cause) = cause
             && rebound.saturating_add(joined) != 0
         {
-            WAIT_LONGEST.with(began.since(cause));
+            kept.wait_longest.with(began.since(cause));
         }
     }
 
     /// The keeper's poll that began at `entered` returned at `returned`.
     pub(crate) fn polled(entered: Reading<HartCycles>, returned: Reading<HartCycles>) {
+        let kept = KEPT.shared();
         // A handler's exit written during this poll preempted it: the next
         // poll does not follow it, so it is no gap.
-        let _preempted = EXIT.take();
+        let _preempted = kept.exit.take();
         let poll = returned.since(entered);
-        let service = SERVICE.get();
-        let (rebound, joined) = (REBOUND.load(Relaxed), JOINED.load(Relaxed));
+        let service = kept.service.get();
+        let (rebound, joined) = (kept.rebound.load(Relaxed), kept.joined.load(Relaxed));
         let units = rebound.saturating_add(joined);
         if units == 0 {
-            EMPTY.fetch_add(1, Relaxed);
-            EMPTY_CYCLES.with(poll);
-            EMPTY_LONGEST.with(poll);
+            kept.empty.fetch_add(1, Relaxed);
+            kept.empty_cycles.with(poll);
+            kept.empty_longest.with(poll);
             return;
         }
-        SERVING.fetch_add(1, Relaxed);
-        add(&UNITS, units);
-        SERVING_CYCLES.with(poll);
+        kept.serving.fetch_add(1, Relaxed);
+        add(&kept.units, units);
+        kept.serving_cycles.with(poll);
         let longest = if joined != 0 {
-            Some((&JOIN_POLL, &JOIN_SERVICE))
+            Some((&kept.join_poll, &kept.join_service))
         } else if rebound == 1 {
-            Some((&EXCHANGE_POLL, &EXCHANGE_SERVICE))
+            Some((&kept.exchange_poll, &kept.exchange_service))
         } else {
             // More than one unit rebound: counted, no longest of one.
             None
@@ -349,24 +392,25 @@ pub(crate) mod stamps {
 
     /// The record since the last take, the record emptied.
     pub(crate) fn take() -> oer_hil_services_radio_pair::KeeperTimes {
-        let gaps = GAPS.take();
-        let least = LEAST_SPARES.swap(u32::MAX, Relaxed);
+        let kept = KEPT.shared();
+        let gaps = kept.gaps.take();
+        let least = kept.least_spares.swap(u32::MAX, Relaxed);
         oer_hil_services_radio_pair::KeeperTimes {
-            serving: SERVING.swap(0, Relaxed),
-            units: UNITS.swap(0, Relaxed),
-            serving_cycles: SERVING_CYCLES.take().count(),
+            serving: kept.serving.swap(0, Relaxed),
+            units: kept.units.swap(0, Relaxed),
+            serving_cycles: kept.serving_cycles.take().count(),
             exchange: oer_hil_services_radio_pair::Longest {
-                poll: EXCHANGE_POLL.take().count(),
-                service: EXCHANGE_SERVICE.take().count(),
+                poll: kept.exchange_poll.take().count(),
+                service: kept.exchange_service.take().count(),
             },
             join: oer_hil_services_radio_pair::Longest {
-                poll: JOIN_POLL.take().count(),
-                service: JOIN_SERVICE.take().count(),
+                poll: kept.join_poll.take().count(),
+                service: kept.join_service.take().count(),
             },
-            empty: EMPTY.swap(0, Relaxed),
-            empty_cycles: EMPTY_CYCLES.take().count(),
-            empty_longest: EMPTY_LONGEST.take().count(),
-            wait_longest: WAIT_LONGEST.take().count(),
+            empty: kept.empty.swap(0, Relaxed),
+            empty_cycles: kept.empty_cycles.take().count(),
+            empty_longest: kept.empty_longest.take().count(),
+            wait_longest: kept.wait_longest.take().count(),
             gaps: gaps.count,
             gap_shortest: gaps.shortest,
             gap_longest: gaps.longest,
@@ -400,10 +444,12 @@ static ORDERS: static_cell::ConstStaticCell<Latch<Orders>> =
     static_cell::ConstStaticCell::new(Latch::new());
 static INDICATION: static_cell::ConstStaticCell<Latch<Indication>> =
     static_cell::ConstStaticCell::new(Latch::new());
-// Neither end waits by it: the keeper looks for a question at its service, and the reader for its
-// answer by a timer.
-static QUESTION: static_cell::ConstStaticCell<Exchange<(), [u32; REPORT]>> =
-    static_cell::ConstStaticCell::new(Exchange::new());
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// The question of the ring's state, which the keeper answers in its service. Neither end waits
+    /// by it: the keeper looks for a question at its service, and the reader for its answer by a
+    /// timer.
+    static QUESTION: Exchange<(), [u32; REPORT]> = Exchange::new(), for OfQuestion, in "ring_question";
+}
 
 /// Why the port's parts were not claimed: a static claimed twice, or a
 /// place with no slot, by its index.
@@ -417,19 +463,17 @@ pub(crate) fn claim(
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
     lies: KeeperPlaces,
-    (queues, spares): (Right<OfQueues>, impl Iterator<Item = Handle<RingRx>>),
+    (queues, question): (Right<OfQueues>, Right<OfQuestion>),
+    spares: impl Iterator<Item = Handle<RingRx>>,
 ) -> Result<(Receive, AtRest, StateQuestion), Unclaimed> {
-    let (Some(places), Some(orders), Some(indication), Some(question)) = (
-        PLACES.try_take(),
-        ORDERS.try_take(),
-        INDICATION.try_take(),
-        QUESTION.try_take(),
-    ) else {
+    let (Some(places), Some(orders), Some(indication)) =
+        (PLACES.try_take(), ORDERS.try_take(), INDICATION.try_take())
+    else {
         return Err(Unclaimed(0));
     };
     let (order, orders_taken) = orders.split();
     let (indicated, indications) = indication.split();
-    let (asking, answerer) = question.split();
+    let (asking, answerer) = QUESTION.take(question).into_mut().split();
     let (ends, port_ends) = ReceiveQueues::open(QUEUES.take(queues), places.each_mut(), spares);
     Ok((
         port::Receive::new(LevelServer::new(line, order, indications), port_ends),

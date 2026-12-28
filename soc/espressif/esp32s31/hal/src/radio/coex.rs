@@ -66,7 +66,7 @@ impl<'owner, P: RadioPlacement> PhyGrantProtect<'owner, P> {
     /// selection, so no clock sample is taken.
     pub fn protect(&mut self) -> PhyGrantProtected<'_, 'owner, P> {
         let client = CoexTimerClientValue::from(
-            oer_soc_espressif_esp32s31_pac::coex::configuration::Parameter1::PhyGrantProtect,
+            oer_ip_espressif_coex_block::registers::configuration::Parameter1::PhyGrantProtect,
         );
         self.timers.configure(client, PHY_GRANT_PROTECT_PTI);
         self.timers.set_primary_target(0);

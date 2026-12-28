@@ -238,8 +238,8 @@ fn the_register_init_takes_the_generated_tables_last_indices() {
     assert_eq!(
         crate::calibration::baseband::REGISTER_INIT,
         crate::calibration::baseband::PhyRegisterInitParameters {
-            wifi: crate::calibration::baseband::TableLimit::number(71),
-            shared: crate::calibration::baseband::TableLimit::number(75),
+            wifi: crate::calibration::baseband::TableLimit::constant::<71>(),
+            shared: crate::calibration::baseband::TableLimit::constant::<75>(),
         }
     );
 }

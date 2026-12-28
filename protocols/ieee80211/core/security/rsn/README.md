@@ -86,7 +86,8 @@ node kept 15 s, a token's key 60 s. Five departures are signed in the code
 its place to a station with a token, our stored Confirm answers any later one,
 a Confirm without keys is dropped, and the token is our own.
 
-`PmkDerivation::new` validates the password and keeps SHA-1's states behind its
+A password that a pre-shared key is derived of is a `Passphrase` and a network's name a `NetworkName`, whose lengths
+are checked as they are made. `PmkDerivation::new` keeps SHA-1's states behind its
 two HMAC pads in its place, with the SSID; `step` takes as many of the 8192 rounds (two blocks of
 4096) as its caller says (`RoundsATurn`), in one loan of the hash engine, at most to the end of a block, and
 yields the PMK once. How many is the composition's value: it knows what a round takes and whom a turn holds

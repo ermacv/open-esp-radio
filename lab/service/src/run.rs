@@ -109,7 +109,7 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
         run.clone(),
         arbiter,
         resources,
-        drivers,
+        (drivers, Arc::new(oer_board_device::hold::Files::open()?)),
         Box::new(clock),
         Arc::new(oer_os_clock::HostClock::new()),
         crate::service::AfterConfirmation::Returns,

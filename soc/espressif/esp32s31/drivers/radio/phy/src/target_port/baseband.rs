@@ -36,10 +36,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{CalibrationAccess, PhyInitializationAccess},
-    types::PhyTxPowerTracking,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, PhyInitializationAccess};
 
 use super::{PhyFault, PhyObserver, Timer};
 use crate::{
@@ -149,9 +146,9 @@ where
     );
     calibrated?;
     crate::hardware::configure_phy_i2c_tx_rate(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_tx_power_tracking(
-        registers,
-        PhyTxPowerTracking::Enabled,
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers)
+        .configure_tx_power_tracking(
+        oer_ip_espressif_wifi_bb_block::registers::tx_power_track_control_0::TrackEnable::Enabled,
     );
     Ok(())
 }
@@ -230,11 +227,11 @@ where
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
     // SOURCE: libphy `phy_bb_init` +0xf6..+0x104: bit 26 of the saturation
     // control set before the check (Blobray `function-records`).
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::set_saturation_bit_26(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).set_saturation_bit_26();
     // SOURCE: libphy `phy_bb_init` +0x10a, `phy_rfrx_sat_rst(0)` (Blobray
     // `call-arguments`, pin `esp32s31/libphy`): the ROM's branch for 0,
     // the disabling one, before the saturation check.
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).disable_rf_rx_saturation();
     let saturation = crate::rx::saturation::rx_saturation::<_>(
         timer,
         registers,
@@ -248,7 +245,7 @@ where
     state.commit_rx_gain_tables();
     // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
     // enabling branch, after the RX gain table.
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable_rf_rx_saturation(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).enable_rf_rx_saturation();
     // `phy_reg_init` again: the RX table's init ran it already
     // (`hardware::configure_phy_rx_table`) with other indices (0x4f/0x4f
     // there, the generated tables' 71/75 here), and the saturation's enable
@@ -260,13 +257,14 @@ where
     crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
     // REDUNDANT: the AGC's register update again: the RX table's init ran it
     // already (`hardware::configure_phy_rx_table`), and it takes no input
-    // (`agc::update_baseband_registers`). A build without this second one
+    // (`hardware::configure_phy_bb_agc_register_update`). A build without this second one
     // (HW_S31_PHY_MARKS_20261223) left the same words and received as the
     // others. Not known: other boards and temperatures, an effect of the
     // writes beyond their values, and whether the steps between (saturation
     // check, RX gain) need the first one; so both stay.
     crate::hardware::configure_phy_bb_agc_register_update(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers)
+        .update_post_initialization();
     Ok(())
 }
 

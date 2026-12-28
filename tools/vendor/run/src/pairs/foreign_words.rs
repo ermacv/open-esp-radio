@@ -14,7 +14,7 @@ use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     wifi_off, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 

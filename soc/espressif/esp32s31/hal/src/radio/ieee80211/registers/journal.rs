@@ -2,10 +2,11 @@
 //! MAC, the words of `MODEM_PWR` and of the baseband beside it, and the domain that resets it. The
 //! memories are the radio's ([`RadioMemories`]). What is the unit's alone is over a hook in the unit.
 
-use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
+use oer_portable_machine_mmio::{ClockedBy, HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 
-use oer_ip_espressif_wifi_mac_block::{ClockedBy, clocks};
+use oer_ip_espressif_wifi_bb_block::clocked::clocks as baseband;
+use oer_ip_espressif_wifi_mac_block::clocks;
 
 use super::{MacPlacement, RadioAccess, sealed};
 use crate::radio::domain::WifiPowered;
@@ -18,7 +19,6 @@ impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
     type Mac = Hooked<'a, JournalLog<A, M>>;
     type Power = Hooked<'a, JournalLog<A, M>>;
     type Baseband = Hooked<'a, JournalLog<A, M>>;
-    type BasebandRx = Hooked<'a, JournalLog<A, M>>;
 }
 
 impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Mac, WifiPowered<'_, JournalPlacement<'a, A, M>>>
@@ -26,6 +26,12 @@ impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Mac, WifiPowered<'_, JournalPlac
 {
 }
 impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Bus, WifiPowered<'_, JournalPlacement<'a, A, M>>>
+    for Hooked<'a, JournalLog<A, M>>
+{
+}
+
+impl<'a, A: Answers, M: Copy>
+    ClockedBy<baseband::Bus, super::WifiBus<'_, Hooked<'a, JournalLog<A, M>>>>
     for Hooked<'a, JournalLog<A, M>>
 {
 }

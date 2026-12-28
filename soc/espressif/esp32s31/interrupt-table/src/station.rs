@@ -176,6 +176,8 @@ pub struct Station {
     pub curve: Curve,
     /// The application's ends.
     pub asks: radio::Asks,
+    /// The application's end for the secret of a network.
+    pub secrets: radio::Asker<'static>,
     /// The port of the network behind the station.
     pub net: &'static mut radio::NetPort<Table>,
 }
@@ -294,6 +296,7 @@ pub fn start(
         controller,
         curve,
         asks,
+        secrets,
         net,
     } = made;
 
@@ -328,6 +331,7 @@ pub fn start(
             cycles,
         },
         asks,
+        secrets,
         net,
     };
     Ok((station, rights))

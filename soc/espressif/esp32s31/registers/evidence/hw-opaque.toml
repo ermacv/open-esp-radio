@@ -15,8 +15,3 @@ description = "SOURCE: s31-b rev0, hw15-20261027-opaque-07 P-I2C: probe power/re
 [[sources]]
 id = "HW11_S31_PLL_20261027"
 description = "SOURCE: stand s31-a rev0 run hw11-20261027-opaque-02, lease #848; ermacv/oer-notes research/hw-opaque-wave1.md P0. With CPU root XTAL, divider zero and fractional numerator zero, one six-field typed RMW per sourced image read back 0x3d,0x25 and 0x15,0x1d,0x2d,0x25. PMU active ICG code stayed 2. Closed six-bit images agree; the open images differ in XTAL-enable bit 5. No running modem-counter, PLL-lock or glitch-equivalence fact follows. Reserved high bits were preserved, not observed."
-
-[[sources]]
-id = "HW11_S31_BB_20261027"
-description = "SOURCE: stand s31-a rev0 run hw11-20261027-opaque-05, lease #852; ermacv/oer-notes research/hw-opaque-wave1.md BB-L. With CPU admission masked, without RF initialization, MAC disable code 15, XTAL modem source and digital BB clocks/interface enabled, control 0xc0010001 and IRQ30 set produced no status during 4096 CPU cycles. BB+0xc08 and +0x4c, MAC RAW/ST and matrix source120/123 read zero. Bit30 retained both levels. Bit29 read zero after setting it with IRQ30 enabled and disabled; this distinguishes readback from stored plain state but establishes neither a read-zero versus self-clear mechanism nor timeout clearing without a positive event. Reset31 remained zero; reset scope is untested."
-

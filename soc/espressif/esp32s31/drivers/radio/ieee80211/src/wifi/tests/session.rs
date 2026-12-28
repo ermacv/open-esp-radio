@@ -28,7 +28,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegist
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };

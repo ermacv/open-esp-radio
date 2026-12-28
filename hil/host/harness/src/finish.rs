@@ -1,7 +1,7 @@
 //! Ending a session: whether the device under test still runs the built
 //! image and left no request unconfirmed. The board's hardware end is the
-//! LAB service's alone: when the lease ends it brings the board to its end
-//! state (its ROM's download mode) and reports what it could not, so the
+//! LAB service's alone: when the lease ends it resets the board into its
+//! image and reports what it left unavailable, so the
 //! harness climbs no reset ladder of its own. The cleanup is kept apart
 //! from the cases' verdicts: it keeps a pass from passing and never turns a
 //! failed case into a pass.

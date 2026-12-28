@@ -15,8 +15,8 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Pti, TxPowerIndex, TxPowerPair,
-    TxPowerTable,
+    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, TxPowerIndex,
+    TxPowerPair, TxPowerTable,
     receive::{RxRingParts, RxTable},
     registers::{RxDma, rx_control::WalkerEnable, rx_descriptor_base},
 };
@@ -39,9 +39,9 @@ use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
-use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess};
-use crate::types::PhyLowRate;
+use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
+use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -171,12 +171,15 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
 /// What the configuration asks beside the MAC, each answer written out.
 struct Written<'c, M: MacPlacement>(&'c mut RadioAccess<M, ()>);
 
-impl<M: MacPlacement> Beside for Written<'_, M> {
+impl<M: MacPlacement> Beside<M::Mac> for Written<'_, M> {
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(3)
     }
-    fn low_rate_off(&mut self) {
-        self.0.configure_phy_low_rate(PhyLowRate::Disabled);
+    fn low_rate_off(&mut self, bus: BusClocked<'_, M::Mac>) {
+        self.0
+            .baseband_rx
+            .clocked(&WifiBus::of(bus))
+            .set_low_rate(LowRate::Disabled);
     }
     fn follow_slow_clock(&mut self) {
         self.0.power.start_timer_update_by_slow_clock(slow_clock());

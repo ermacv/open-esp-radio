@@ -9,10 +9,7 @@ use oer_portable_crypto_contracts_engine::{
 };
 use oer_portable_crypto_modes::{hash, hmac, pbkdf2};
 
-use super::{
-    PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN, PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN, Pmk,
-    PskDerivationError, Zeroize, ZeroizeOnDrop,
-};
+use super::{NetworkName, PSK_PBKDF2_ITERATIONS, Passphrase, Pmk, Zeroize, ZeroizeOnDrop};
 
 /// How many rounds of a key one turn takes, each two compressions of SHA-1: a value of the
 /// composition's, which knows what its engine takes for one and whom a turn holds off.
@@ -64,7 +61,7 @@ impl ZeroizeOnDrop for PmkDerivation {}
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct State {
     keyed: hmac::Key<Sha1>,
-    ssid: heapless::Vec<u8, PSK_SSID_MAX_LEN, u8>,
+    ssid: NetworkName,
     derived: pbkdf2::Block<Sha1>,
     first: [u32; 5],
     #[zeroize(skip)]
@@ -103,35 +100,27 @@ impl Zeroize for Rounds {
 }
 
 impl PmkDerivation {
-    /// The derivation of `password`'s key for the network `ssid`, no round of which is done.
+    /// The derivation of `passphrase`'s key for the network `ssid`, no round of which is done.
     ///
     /// # Errors
     ///
-    /// A length is none of the mapping's, or the engine stopped as the password was hashed.
+    /// The engine stopped as the password was hashed.
     pub fn new<E: Engines>(
-        password: &[u8],
-        ssid: &[u8],
+        passphrase: &Passphrase,
+        ssid: &NetworkName,
         engines: &mut E,
-    ) -> Result<Self, PskDerivationError<E::Stop>> {
-        if !(PSK_PASSPHRASE_MIN_LEN..=PSK_PASSPHRASE_MAX_LEN).contains(&password.len()) {
-            return Err(PskDerivationError::InvalidPassphraseLength);
-        }
-        if ssid.is_empty() || ssid.len() > PSK_SSID_MAX_LEN {
-            return Err(PskDerivationError::InvalidSsidLength);
-        }
-        let ssid =
-            heapless::Vec::from_slice(ssid).map_err(|_| PskDerivationError::InvalidSsidLength)?;
+    ) -> Result<Self, E::Stop> {
+        let password = passphrase.password().as_bytes();
         let mut state = State {
             keyed: hmac::Key::default(),
-            ssid,
+            ssid: ssid.clone(),
             derived: pbkdf2::Block::default(),
             first: [0; 5],
             block: Block::First,
             round: Rounds(0..PSK_PBKDF2_ITERATIONS),
         };
         HashEngine::<Sha1>::with_run(engines.hash(), |run| state.keyed.set(run, password))
-            .flatten()
-            .map_err(PskDerivationError::Engine)?;
+            .flatten()?;
         Ok(Self {
             work: Work::Derives(state),
         })
@@ -170,7 +159,8 @@ impl State {
         HashEngine::<Sha1>::with_run(engines.hash(), |run| {
             if begins {
                 let number = self.block.number();
-                self.derived.begin(run, &self.keyed, &self.ssid, number)?;
+                self.derived
+                    .begin(run, &self.keyed, self.ssid.as_bytes(), number)?;
             }
             // The block's first round is its beginning.
             let more = turn.saturating_sub(u32::from(begins));
@@ -226,6 +216,15 @@ mod tests {
             };
             state
         }
+    }
+
+    fn begin<E: Engines>(
+        password: &[u8],
+        ssid: &[u8],
+        engines: &mut E,
+    ) -> Result<PmkDerivation, E::Stop> {
+        let (password, ssid) = (Passphrase::new(password), NetworkName::new(ssid));
+        PmkDerivation::new(&password.unwrap(), &ssid.unwrap(), engines)
     }
 
     /// The software engine with its loans and compressions counted.
@@ -295,7 +294,7 @@ mod tests {
         // Of a turn that does not divide a block's rounds the last is shorter.
         for (turn, turns) in [(1, 8192), (16, 512), (100, 82), (u16::MAX, 2)] {
             let mut engines = counted();
-            let mut derive = PmkDerivation::new(b"password", b"salt", &mut engines).unwrap();
+            let mut derive = begin(b"password", b"salt", &mut engines).unwrap();
             assert_eq!((engines.hash.loans, engines.hash.compressions), (1, 2));
             for step in 1..=turns {
                 match derive.step(rounds(turn), &mut engines).done() {
@@ -327,7 +326,7 @@ mod tests {
         lengths.extend((1..32).map(|ssid| (63, ssid)));
         for (password, ssid) in lengths {
             let (password, ssid) = (&octets[..password], &octets[..ssid]);
-            let mut state = PmkDerivation::new(password, ssid, &mut software()).unwrap();
+            let mut state = begin(password, ssid, &mut software()).unwrap();
             // One round of each block, the padding's every case in it.
             let state = state.pending();
             state.round = Rounds(0..1);
@@ -352,7 +351,7 @@ mod tests {
         erased_on_drop::<PmkDerivation>();
         erased_on_drop::<State>();
         for steps in [0, 1, 255, 256, 257, 511] {
-            let mut derive = PmkDerivation::new(&[0xa5; 63], &[0x55; 32], &mut software()).unwrap();
+            let mut derive = begin(&[0xa5; 63], &[0x55; 32], &mut software()).unwrap();
             for _ in 0..steps {
                 assert!(matches!(
                     derive.step(rounds(16), &mut software()).done(),
@@ -364,7 +363,7 @@ mod tests {
             let state = derive.pending();
             state.zeroize();
             assert!(state.keyed.is_erased());
-            assert!(state.ssid.is_empty());
+            assert!(state.ssid.as_bytes().is_empty());
             assert!(state.derived.is_erased());
             assert_eq!(state.first, [0; 5]);
             assert_eq!((state.round.0.start, state.round.0.end), (0, 0));
@@ -377,12 +376,12 @@ mod tests {
     #[test]
     fn a_stop_ends_the_derivation_and_leaves_nothing_of_it() {
         assert!(matches!(
-            PmkDerivation::new(b"password", b"salt", &mut refusing(0)),
-            Err(PskDerivationError::Engine(EngineStopped))
+            begin(b"password", b"salt", &mut refusing(0)),
+            Err(EngineStopped)
         ));
         for turns in [0, 1, 256, 300] {
             let mut engines = refusing(1 + turns);
-            let mut derive = PmkDerivation::new(b"password", b"salt", &mut engines).unwrap();
+            let mut derive = begin(b"password", b"salt", &mut engines).unwrap();
             for _ in 0..turns {
                 assert!(matches!(
                     derive.step(rounds(16), &mut engines),
@@ -402,18 +401,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_inputs_are_rejected_before_retaining_secrets() {
-        for length in [0, 7, 64] {
-            assert!(matches!(
-                PmkDerivation::new(&[0; 64][..length], b"ssid", &mut software()),
-                Err(PskDerivationError::InvalidPassphraseLength)
-            ));
+    fn a_password_and_a_name_have_the_lengths_of_the_mapping() {
+        for (length, is) in [(0, false), (7, false), (8, true), (63, true), (64, false)] {
+            assert_eq!(Passphrase::new(&[7; 64][..length]).is_some(), is);
         }
-        for length in [0, 33] {
-            assert!(matches!(
-                PmkDerivation::new(b"password", &[0; 33][..length], &mut software()),
-                Err(PskDerivationError::InvalidSsidLength)
-            ));
+        for (length, is) in [(0, false), (1, true), (32, true), (33, false)] {
+            assert_eq!(NetworkName::new(&[7; 33][..length]).is_some(), is);
         }
     }
 }

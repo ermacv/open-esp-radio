@@ -197,7 +197,7 @@ const EVERY: TrackingDecision = TrackingDecision {
 /// Channel 14 at 20 MHz.
 const FOURTEEN: ChannelRequest = ChannelRequest {
     frequency: crate::channel::CHANNEL_14,
-    width: oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20,
 };
 
 /// RF tuned to `request`.
