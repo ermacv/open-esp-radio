@@ -42,7 +42,8 @@
 //! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
-//! the chip HAL's fatal-path proof); the interrupt table's router writes the
+//! the chip HAL's fatal-path proof), built for size whatever the image's level is, since
+//! they lie in SRAM and nobody waits for a crash; the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
 #[doc(hidden)]

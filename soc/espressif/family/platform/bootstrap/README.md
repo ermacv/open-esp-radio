@@ -124,7 +124,10 @@ something. The first line names the texts (`Stage`), and so does the line that e
 bootstrap's one way out (`BootLog::last`), and any behind a loss: all within the wait of the line
 that they stand before. A start that ended says that line again each second (`LAST_LINE_EVERY`),
 the name of its texts with it, until the watchdog resets the chip, which nobody feeds: who opens
-the console later reads why. A bootstrap that enters the program leaves the program the name of its texts
+the console later reads why. It leaves the next start the step that refused and the reason too
+(`stage_word::refuse`), both as numbers of texts beside the name of their table, and that one says
+them behind its first line: in words, or, where its own texts are another image's, by the numbers.
+A bootstrap that enters the program leaves the program the name of its texts
 and the number of the next frame (`stage_word::said`), so that a start is one sequence.
 
 The panic handler has no console and is silent, and so is a hart that may not boot: the next

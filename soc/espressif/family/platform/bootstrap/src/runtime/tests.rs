@@ -399,6 +399,27 @@ fn told(reason: Text, rest: &str) -> std::string::String {
     std::format!("text {}{rest}", reason.number())
 }
 
+/// The next start says both in words where its texts are the refused one's, and by numbers with
+/// the table's name where they are another image's.
+#[test]
+fn a_refused_start_is_told_by_the_next_one() {
+    use oer_soc_espressif_family_contracts_layout::starts::Refused;
+    let (step, reason) = (text!("flash-tuning"), text!("boot-wait-timeout"));
+    let why = Refused {
+        table: 7,
+        step: step.number(),
+        reason: reason.number(),
+    };
+    assert_eq!(
+        values(&refused_before(Table(7), why)),
+        told(step, &std::format!(" {}", told(reason, "")))
+    );
+    assert_eq!(
+        values(&refused_before(Table(8), why)),
+        std::format!("{} {} 0x7", step.number(), reason.number())
+    );
+}
+
 #[test]
 fn a_failure_is_told_by_its_reason_and_what_it_observed() {
     use oer_soc_espressif_family_boot::{

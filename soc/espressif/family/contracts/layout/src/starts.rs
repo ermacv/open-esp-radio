@@ -12,6 +12,8 @@
 //! ROM kept it, and what it measured in this start: the slow clock's rate, and where the PSRAM
 //! is read ([`PsramRead`]). A start clears both as it is counted, so what is read is this start's.
 //! A start that the PSRAM refuses leaves its word too, for a host that asks a dark board.
+//! A start that refuses anywhere leaves its step and its reason ([`Refused`]), which the next
+//! one reads before it clears them.
 //!
 //! A word is checked by itself, since a reset may come between two of them and other
 //! words have another writer: it lies beside its complement ([`checked`]). Memory without
@@ -115,6 +117,7 @@ pub struct StartWords {
     /// The word of a [`PsramRead`], [`checked`].
     psram_read: [u32; 2],
     said: Said,
+    refused: RefusedWords,
 }
 
 include!(concat!(env!("OUT_DIR"), "/start-words.rs"));
@@ -145,6 +148,40 @@ impl Said {
     }
 }
 
+/// Why the bootstrap refused, under one check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::AnyBitPattern)]
+#[repr(C)]
+struct RefusedWords {
+    texts: u32,
+    step: u32,
+    reason: u32,
+    /// The complement of the three, each turned by another number of bits.
+    check: u32,
+}
+
+impl RefusedWords {
+    const NONE: Self = Self {
+        texts: 0,
+        step: 0,
+        reason: 0,
+        check: 0,
+    };
+
+    const fn check(texts: u32, step: u32, reason: u32) -> u32 {
+        !(texts ^ step.rotate_left(8) ^ reason.rotate_left(16))
+    }
+}
+
+/// The step of a start that refused and why, each by the number of its text in the
+/// bootstrap's table. The host has the words, the chip none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Refused {
+    /// The name of the table of texts, by which a later image tells whether it is its own.
+    pub table: u32,
+    pub step: u32,
+    pub reason: u32,
+}
+
 /// What the bootstrap leaves of the console's frames to the program that it enters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Spoken {
@@ -170,6 +207,7 @@ impl StartWords {
             lost: 0,
             check: 0,
         },
+        refused: RefusedWords::NONE,
     };
 
     /// The words of the start that finds these, the stage `found` and where each hart
@@ -204,6 +242,45 @@ impl StartWords {
         Self {
             psram_read: checked(found.word()),
             ..self
+        }
+    }
+
+    /// These with why this start refused.
+    pub const fn refused_with(
+        self,
+        Refused {
+            table,
+            step,
+            reason,
+        }: Refused,
+    ) -> Self {
+        Self {
+            refused: RefusedWords {
+                texts: table,
+                step,
+                reason,
+                check: RefusedWords::check(table, step, reason),
+            },
+            ..self
+        }
+    }
+
+    /// Why the start that wrote these refused; none where it did not, or was cut off.
+    pub const fn refused(self) -> Option<Refused> {
+        let RefusedWords {
+            texts,
+            step,
+            reason,
+            check,
+        } = self.refused;
+        if check == RefusedWords::check(texts, step, reason) {
+            Some(Refused {
+                table: texts,
+                step,
+                reason,
+            })
+        } else {
+            None
         }
     }
 
@@ -331,7 +408,7 @@ impl PsramRead {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, PsramRead, Spoken, Start, StartWords, checked, read};
+    use super::{Mark, PsramRead, Refused, RefusedWords, Spoken, Start, StartWords, checked, read};
     use crate::boot_stage::BootStage;
 
     #[test]
@@ -463,5 +540,45 @@ mod tests {
         let mut torn = told;
         torn.said.lost ^= 1;
         assert_eq!(torn.spoken(), None);
+    }
+
+    /// A start that refused tells the next one its step and its reason, which are gone with that
+    /// one's own words; what is torn or was never written tells nothing.
+    #[test]
+    fn why_a_start_refused_is_read_until_the_next_is_counted() {
+        let held = StartWords::NONE.started(None, [1, 2]).measured(152_286);
+        assert_eq!(held.refused(), None);
+        let why = Refused {
+            table: 0x5e01_a9c3,
+            step: 0x0102,
+            reason: 0x0304,
+        };
+        let told = held.refused_with(why);
+        assert_eq!(told.refused(), Some(why));
+        assert_eq!(told.slow_clock_hertz(), Some(152_286));
+        assert_eq!(told.started(Some(BootStage::Init), [0; 2]).refused(), None);
+        for torn in [
+            Refused { step: 0, ..why },
+            Refused { reason: 0, ..why },
+            Refused {
+                step: why.reason,
+                reason: why.step,
+                ..why
+            },
+        ] {
+            let mut held = told.refused_with(torn);
+            held.refused.check = told.refused.check;
+            assert_eq!(held.refused(), None, "{torn:?}");
+        }
+        let ones = StartWords {
+            refused: RefusedWords {
+                texts: u32::MAX,
+                step: u32::MAX,
+                reason: u32::MAX,
+                check: u32::MAX,
+            },
+            ..told
+        };
+        assert_eq!(ones.refused(), None);
     }
 }

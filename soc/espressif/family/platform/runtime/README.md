@@ -248,6 +248,8 @@ Every record printed is followed by the number of its start (`fatal start`).
 
 It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions-and-reset) asks:
 
+- Its code lies in SRAM and nobody waits for it: it is built for size (`#[optimize(size)]`)
+  whatever the image's level is.
 - `fatal::reset_recording` masks the local hart, tries to stop the other
   (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
   recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
