@@ -1,347 +1,425 @@
 use super::*;
-use crate::element::ElementId;
+use std::vec::Vec;
 
-fn request_parameters() -> FtmRequestParameters {
-    FtmRequestParameters::new(
-        0,
-        FtmBurstDuration::Millis8,
-        crate::ftm::MinDeltaFtm::new(2),
-        None,
-        FtmAsap::AsSoonAsPossible,
-        8,
-        FtmFormatAndBandwidth::HtMixed20Mhz,
-        crate::ftm::BurstPeriod::new(0),
-    )
-    .unwrap()
+const REQUEST: FtmRequestParameters = FtmRequestParameters {
+    bursts: Some(RequestedBursts::SINGLE),
+    burst_duration: Some(FtmBurstDuration::Millis8),
+    min_delta: Some(MinDeltaFtm::new(NonZeroU8::new(2).unwrap())),
+    first_burst: None,
+    asap: FtmAsap::AsSoonAsPossible,
+    ftms_per_burst: Some(FtmsPerBurst::constant::<8>()),
+    format_and_bandwidth: Some(FtmFormatAndBandwidth::HtMixed20Mhz),
+    burst_period: BurstPeriod::NONE,
+};
+
+const ALLOCATION: FtmAllocation = FtmAllocation {
+    bursts: BurstsExponent::SINGLE,
+    burst_duration: FtmBurstDuration::Millis8,
+    min_delta: Some(MinDeltaFtm::new(NonZeroU8::new(3).unwrap())),
+    first_burst: PartialTsf::from_field(0x1234),
+    asap_capable: FtmAsapCapability::Capable,
+    asap: FtmAsap::AsSoonAsPossible,
+    ftms_per_burst: FtmsPerBurst::constant::<8>(),
+    format_and_bandwidth: FtmFormatAndBandwidth::HtMixed20Mhz,
+    burst_period: BurstPeriod::NONE,
+};
+
+const GRANTED: [u8; FTM_PARAMETERS_ELEMENT_LEN] = [
+    0xce, 0x09, 0x01, 0x70, 0x03, 0x34, 0x12, 0x46, 0x24, 0x00, 0x00,
+];
+
+const FOLLOW_UP: FtmFollowUp = FtmFollowUp {
+    token: token(1),
+    departure: at(0x0102_0304_0506),
+    departure_error: FtmErrorExponent::new(U8::constant::<4>()),
+    time_base: FtmTimeBase::Continuous,
+    ack_arrival: Some(at(0x0a0b_0c0d_0e0f)),
+    ack_arrival_error: FtmErrorExponent::new(U8::constant::<5>()),
+};
+
+const fn token(value: u8) -> FtmDialogToken {
+    FtmDialogToken::new(NonZeroU8::new(value).unwrap())
 }
 
-fn response_parameters() -> FtmResponseParameters {
-    FtmResponseParameters {
-        status: FtmResponseStatus::Success,
-        number_of_bursts_exponent: 0,
-        burst_duration: FtmBurstDuration::Millis8,
-        min_delta_ftm: crate::ftm::MinDeltaFtm::new(3),
-        partial_tsf_timer: 0x1234,
-        asap_capable: FtmAsapCapability::Capable,
-        asap: FtmAsap::AsSoonAsPossible,
-        ftms_per_burst: 8,
-        format_and_bandwidth: FtmFormatAndBandwidth::HtMixed20Mhz,
-        burst_period: crate::ftm::BurstPeriod::new(0),
+const fn at<C>(picoseconds: u64) -> FtmInstant<C> {
+    match U64::new(picoseconds) {
+        Ok(picoseconds) => FtmInstant::new(picoseconds),
+        Err(_) => panic!("48 bits"),
+    }
+}
+
+/// `element` with `subelements` behind its fields.
+fn longer(element: [u8; FTM_PARAMETERS_ELEMENT_LEN], subelements: &[u8]) -> Vec<u8> {
+    let mut longer = element.to_vec();
+    longer.extend_from_slice(subelements);
+    longer[1] += u8::try_from(subelements.len()).unwrap();
+    longer
+}
+
+#[test]
+fn a_request_is_its_octets_both_ways() {
+    let body = encode_initial_request(REQUEST);
+    let element = [
+        0xce, 0x09, 0x00, 0x70, 0x02, 0x00, 0x00, 0x45, 0x24, 0x00, 0x00,
+    ];
+    assert_eq!(body[..3], [4, 32, 1]);
+    assert_eq!(body[3..], element);
+    let read = FtmRequest::decode_body(&body).unwrap();
+    assert_eq!(read.trigger, FtmTrigger::StartOrContinue);
+    assert_eq!(read.information_elements, element);
+    assert_eq!(read.parameters, Some(REQUEST));
+    // A period is of several bursts alone.
+    let period = FtmRequestParameters {
+        burst_period: BurstPeriod::new(0x0102),
+        ..REQUEST
+    };
+    assert_eq!(period.encode_element(), REQUEST.encode_element());
+    let several = FtmRequestParameters {
+        bursts: Some(RequestedBursts::new(Index::constant::<14>())),
+        first_burst: Some(PartialTsf::from_field(u16::MAX)),
+        asap: FtmAsap::AtPartialTsf,
+        ..period
+    };
+    let element = several.encode_element();
+    assert_eq!(element[9..], [2, 1]);
+    assert_eq!(FtmRequestParameters::decode_element(&element), Ok(several));
+}
+
+/// Each field without a preference has its own code.
+#[test]
+fn a_request_without_a_preference_says_so() {
+    let none = FtmRequestParameters {
+        bursts: None,
+        burst_duration: None,
+        min_delta: None,
+        first_burst: None,
+        asap: FtmAsap::AtPartialTsf,
+        ftms_per_burst: None,
+        format_and_bandwidth: None,
+        burst_period: BurstPeriod::NONE,
+    };
+    let element = none.encode_element();
+    assert_eq!(element, [0xce, 9, 0, 0xff, 0, 0, 0, 0x01, 0, 0, 0]);
+    assert_eq!(FtmRequestParameters::decode_element(&element), Ok(none));
+}
+
+/// What is reserved in a request says nothing: its status, the bit of secure ranging, ASAP Capable, the
+/// EDMG priority, the time it has no preference of, and a single burst's period.
+#[test]
+fn what_is_reserved_in_a_request_is_read_over() {
+    let mut element = REQUEST.encode_element();
+    element[2] = 0xff;
+    element[5] = 0x55;
+    element[6] = 0x55;
+    element[7] |= 0x02;
+    element[8] |= 0x03;
+    element[9] = 7;
+    assert_eq!(FtmRequestParameters::decode_element(&element), Ok(REQUEST));
+}
+
+#[test]
+fn an_answer_is_its_octets_both_ways() {
+    let granted = FtmResponse::Granted(ALLOCATION);
+    assert_eq!(granted.encode_element(), GRANTED);
+    assert_eq!(FtmResponse::decode_element(&GRANTED), Ok(granted));
+    let other = FtmResponse::Granted(FtmAllocation {
+        bursts: BurstsExponent::new(U8::ONES),
+        min_delta: None,
+        asap_capable: FtmAsapCapability::Incapable,
+        asap: FtmAsap::AtPartialTsf,
+        burst_period: BurstPeriod::new(1),
+        ..ALLOCATION
+    });
+    assert_eq!(
+        FtmResponse::decode_element(&other.encode_element()),
+        Ok(other)
+    );
+    for (refusal, status) in [
+        (FtmResponse::Incapable, 0x02),
+        (
+            FtmResponse::Failed(RetryAfter::new(U8::constant::<17>())),
+            0x47,
+        ),
+        (FtmResponse::Failed(RetryAfter::new(U8::ONES)), 0x7f),
+    ] {
+        let element = refusal.encode_element();
+        assert_eq!(element, [0xce, 9, status, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(FtmResponse::decode_element(&element), Ok(refusal));
+    }
+    assert_eq!(
+        RetryAfter::new(U8::constant::<17>()).span::<()>(),
+        DomainDuration::from_secs(17)
+    );
+}
+
+/// What is reserved in an answer says nothing, and what follows its fields is read over.
+#[test]
+fn what_is_reserved_in_an_answer_is_read_over() {
+    let mut element = GRANTED;
+    element[2] |= 0xfc;
+    element[7] |= 0x01;
+    element[8] |= 0x03;
+    element[10] = 9;
+    let granted = Ok(FtmResponse::Granted(ALLOCATION));
+    assert_eq!(FtmResponse::decode_element(&element), granted);
+    assert_eq!(
+        FtmResponse::decode_element(&longer(GRANTED, &[221, 1, 0])),
+        granted
+    );
+    // A refusal says nothing but itself: no other field is read.
+    let mut refusal = [0xff; FTM_PARAMETERS_ELEMENT_LEN];
+    refusal[..3].copy_from_slice(&[0xce, 9, 0xfe]);
+    assert_eq!(
+        FtmResponse::decode_element(&refusal),
+        Ok(FtmResponse::Incapable)
+    );
+}
+
+/// An answer that grants a session names each of what only a request leaves open.
+#[test]
+fn an_answer_that_names_no_session_is_refused() {
+    let with = |octet: usize, value: u8| {
+        let mut element = GRANTED;
+        element[octet] = value;
+        FtmResponse::decode_element(&element)
+    };
+    for (octet, value, error) in [
+        (0, 0xcd, FtmParameterError::WrongElementId),
+        (1, 8, FtmParameterError::WrongElementLength),
+        (1, 10, FtmParameterError::WrongElementLength),
+        (2, 0, FtmParameterError::ReservedStatus),
+        (3, 0xf0, FtmParameterError::ResponseNoPreference),
+        (3, 0x10, FtmParameterError::InvalidBurstDuration),
+        (3, 0xc0, FtmParameterError::InvalidBurstDuration),
+        (7, 0x06, FtmParameterError::ResponseNoPreference),
+        (8, 0x00, FtmParameterError::ResponseNoPreference),
+        (8, 0x04, FtmParameterError::InvalidFormatAndBandwidth),
+    ] {
+        assert_eq!(with(octet, value), Err(error), "{octet}: {value:#04x}");
+    }
+    let mut short = GRANTED[..10].to_vec();
+    short[1] = 8;
+    for element in [&short[..], &[0xce], &[]] {
+        assert_eq!(
+            FtmResponse::decode_element(element),
+            Err(FtmParameterError::WrongElementLength)
+        );
     }
 }
 
 #[test]
-fn initial_request_round_trips_exact_parameter_element() {
-    let body = encode_initial_request(request_parameters());
-    assert_eq!(&body[..3], &[4, 32, 1]);
-    assert_eq!(body[3], 206);
-    assert_eq!(body[4], 9);
-
-    let decoded = FtmRequest::decode_body(&body).unwrap();
-    assert_eq!(decoded.trigger, FtmTrigger::StartOrContinue);
-    assert_eq!(decoded.parameters, Some(request_parameters()));
-}
-
-#[test]
-fn reserved_request_fields_fail_closed() {
-    let mut element = request_parameters().encode_element();
-    element[2] = 1;
+fn a_measurement_is_its_octets_both_ways() {
+    let body = encode_measurement(Some(token(2)), Some(FOLLOW_UP));
     assert_eq!(
-        FtmRequestParameters::decode_element(&element),
-        Err(FtmParameterError::ReservedStatus)
+        body,
+        [
+            4, 33, 2, 1, 6, 5, 4, 3, 2, 1, 0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 4, 0, 5, 0
+        ]
     );
-    element = request_parameters().encode_element();
-    element[8] |= 1;
-    assert_eq!(
-        FtmRequestParameters::decode_element(&element),
-        Err(FtmParameterError::ReservedBitsSet)
-    );
-    element = request_parameters().encode_element();
-    element[5] = 1;
-    assert_eq!(
-        FtmRequestParameters::decode_element(&element),
-        Err(FtmParameterError::ReservedBitsSet)
-    );
-}
+    let read = FtmMeasurement::decode_body(&body).unwrap();
+    assert_eq!(read.dialog_token, Some(token(2)));
+    assert_eq!(read.follow_up, Some(FOLLOW_UP));
+    assert_eq!((read.information_elements, read.response), (&[][..], None));
 
-#[test]
-fn response_exponent_fifteen_is_a_finite_allocation_not_no_preference() {
-    let mut response = response_parameters();
-    response.number_of_bursts_exponent = 15;
-    response.burst_period = crate::ftm::BurstPeriod::new(1);
-    let element = response.encode_element().unwrap();
-    assert_eq!(
-        FtmResponseParameters::decode_element(&element),
-        Ok(response)
-    );
-
-    let mut reserved = response_parameters().encode_element().unwrap();
-    reserved[7] |= 1;
-    assert_eq!(
-        FtmResponseParameters::decode_element(&reserved),
-        Err(FtmParameterError::ReservedBitsSet)
-    );
-}
-
-#[test]
-fn measurement_uses_six_octet_picosecond_timestamps() {
-    let fields = FtmMeasurementFields {
-        dialog_token: DialogToken::new(2),
-        follow_up_dialog_token: DialogToken::new(1),
-        tod: FtmTimestampPs::new(0x0102_0304_0506).unwrap(),
-        toa: FtmTimestampPs::new(0x0a0b_0c0d_0e0f).unwrap(),
-        tod_error: FtmTodError {
-            max_error_exponent: 4,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 5,
-        },
+    let broken = FtmFollowUp {
+        time_base: FtmTimeBase::Broken,
+        ack_arrival: None,
+        ..FOLLOW_UP
     };
-    let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN];
-    assert_eq!(
-        encode_measurement(fields, &[], &mut body).map(|body| body.len()),
-        Ok(FTM_MEASUREMENT_PREFIX_LEN)
-    );
-    assert_eq!(&body[4..10], &[6, 5, 4, 3, 2, 1]);
-    assert_eq!(FtmMeasurement::decode_body(&body).unwrap().fields, fields);
+    let body = encode_measurement(None, Some(broken));
+    assert_eq!(body[10..], [0, 0, 0, 0, 0, 0, 4, 0x80, 0x25, 0]);
+    let read = FtmMeasurement::decode_body(&body).unwrap();
+    assert_eq!((read.dialog_token, read.follow_up), (None, Some(broken)));
 }
 
+/// The reserved bits of a frame's errors say nothing, nor does anything of the times of a frame that
+/// follows none. An arrival is valid by the one value that says so.
 #[test]
-fn initial_measurement_reserves_timestamp_fields_and_decodes_parameters() {
-    let fields = FtmMeasurementFields {
-        dialog_token: DialogToken::new(1),
-        follow_up_dialog_token: DialogToken::new(0),
-        tod: FtmTimestampPs::ZERO,
-        toa: FtmTimestampPs::ZERO,
-        tod_error: FtmTodError {
-            max_error_exponent: 0,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 0,
-        },
+fn what_is_reserved_in_a_measurement_is_read_over() {
+    let mut body = encode_measurement(Some(token(2)), Some(FOLLOW_UP));
+    body[16] |= 0xe0;
+    body[17] |= 0x7f;
+    body[18] |= 0x80;
+    body[19] = 0xff;
+    let read = |body: &[u8]| FtmMeasurement::decode_body(body).unwrap().follow_up;
+    assert_eq!(read(&body), Some(FOLLOW_UP));
+    for validity in 1..4 {
+        let mut invalid = body;
+        invalid[18] |= validity << 5;
+        let arrival = read(&invalid).unwrap().ack_arrival;
+        assert_eq!(arrival, None, "{validity}");
+    }
+    let mut initial = [0xff; FTM_MEASUREMENT_PREFIX_LEN];
+    initial[..4].copy_from_slice(&[4, 33, 1, 0]);
+    let mut initial = initial.to_vec();
+    initial.extend_from_slice(&GRANTED);
+    let initial = FtmMeasurement::decode_body(&initial).unwrap();
+    assert_eq!(
+        (initial.dialog_token, initial.follow_up),
+        (Some(token(1)), None)
+    );
+    assert_eq!(initial.response, Some(FtmResponse::Granted(ALLOCATION)));
+}
+
+/// The parameters are found among other elements, once. An element cut short is refused, wherever.
+#[test]
+fn elements_are_whole_and_the_parameters_are_one() {
+    let body = |elements: &[&[u8]]| {
+        let mut body = encode_measurement(Some(token(1)), None).to_vec();
+        for element in elements {
+            body.extend_from_slice(element);
+        }
+        body
     };
-    let parameters = response_parameters().encode_element().unwrap();
-    let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN + FTM_PARAMETERS_ELEMENT_LEN];
-    encode_measurement(fields, &parameters, &mut body).unwrap();
-    let decoded = FtmMeasurement::decode_body(&body).unwrap();
-    assert_eq!(decoded.parameters, Some(response_parameters()));
-
-    body[4] = 1;
+    let read =
+        |elements: &[&[u8]]| FtmMeasurement::decode_body(&body(elements)).map(|read| read.response);
+    let other: &[u8] = &[221, 2, 1, 2];
+    let granted = Some(FtmResponse::Granted(ALLOCATION));
+    assert_eq!(read(&[other, &GRANTED, other]), Ok(granted));
+    assert_eq!(read(&[other]), Ok(None));
+    let twice = Err(FtmWireError::DuplicateParametersElement);
+    assert_eq!(read(&[&GRANTED, &GRANTED]), twice);
+    let cut = Err(FtmWireError::MalformedInformationElement);
+    assert_eq!(read(&[&GRANTED, &[221, 1]]), cut);
+    assert_eq!(read(&[&GRANTED, &[221]]), cut);
     assert_eq!(
-        FtmMeasurement::decode_body(&body),
-        Err(FtmWireError::ReservedTimestampFields)
+        read(&[&[0xce, 1, 1]]),
+        Err(FtmWireError::Parameters(
+            FtmParameterError::WrongElementLength
+        ))
     );
 }
 
 #[test]
-fn duplicate_or_truncated_parameter_elements_are_rejected() {
-    let parameters = response_parameters().encode_element().unwrap();
-    let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN + 2 * FTM_PARAMETERS_ELEMENT_LEN];
-    let fields = FtmMeasurementFields {
-        dialog_token: DialogToken::new(1),
-        follow_up_dialog_token: DialogToken::new(0),
-        tod: FtmTimestampPs::ZERO,
-        toa: FtmTimestampPs::ZERO,
-        tod_error: FtmTodError {
-            max_error_exponent: 0,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 0,
-        },
-    };
-    let mut information_elements = [0_u8; 2 * FTM_PARAMETERS_ELEMENT_LEN];
-    information_elements[..FTM_PARAMETERS_ELEMENT_LEN].copy_from_slice(&parameters);
-    information_elements[FTM_PARAMETERS_ELEMENT_LEN..].copy_from_slice(&parameters);
-    assert_eq!(
-        encode_measurement(fields, &information_elements, &mut body),
-        Err(FtmWireError::DuplicateParametersElement)
-    );
-    body[..FTM_MEASUREMENT_PREFIX_LEN].fill(0);
-    body[0] = ActionCategory::PUBLIC.value();
-    body[1] = PublicAction::FTM.value();
-    body[2] = fields.dialog_token.value();
-    body[FTM_MEASUREMENT_PREFIX_LEN..].copy_from_slice(&information_elements);
-    assert_eq!(
-        FtmMeasurement::decode_body(&body),
-        Err(FtmWireError::DuplicateParametersElement)
-    );
-    assert_eq!(
-        FtmRequest::decode_body(&[4, 32, 1, 206, 9, 0]),
-        Err(FtmWireError::MalformedInformationElement)
-    );
-}
-
-#[test]
-fn trigger_requests_are_complete_without_parameters() {
+fn a_body_is_of_its_category_and_action() {
+    let body = encode_measurement(None, None);
+    let request = encode_request_trigger(FtmTrigger::Stop);
+    assert!(FtmMeasurement::decode_body(&body).is_ok());
+    for (octet, error) in [
+        (0, FtmWireError::WrongCategory),
+        (1, FtmWireError::WrongPublicAction),
+    ] {
+        let mut other = body;
+        other[octet] ^= 1;
+        assert_eq!(FtmMeasurement::decode_body(&other), Err(error));
+        let mut other = request;
+        other[octet] ^= 1;
+        assert_eq!(FtmRequest::decode_body(&other), Err(error));
+    }
+    for length in 0..body.len() {
+        let short = FtmMeasurement::decode_body(&body[..length]);
+        assert_eq!(short, Err(FtmWireError::BodyTooShort));
+    }
     for trigger in [FtmTrigger::Stop, FtmTrigger::StartOrContinue] {
         let body = encode_request_trigger(trigger);
-        let decoded = FtmRequest::decode_body(&body).unwrap();
-        assert_eq!(decoded.trigger, trigger);
-        assert!(decoded.information_elements.is_empty());
-        assert_eq!(decoded.parameters, None);
+        let read = FtmRequest::decode_body(&body).unwrap();
+        assert_eq!((read.trigger, read.parameters), (trigger, None));
     }
-}
-
-#[test]
-fn every_prefix_of_a_body_is_handled() {
-    let mut request = [0_u8; FTM_INITIAL_REQUEST_BODY_LEN];
-    request.copy_from_slice(&encode_initial_request(request_parameters()));
-    let mut measurement = [0_u8; FTM_MEASUREMENT_PREFIX_LEN + FTM_PARAMETERS_ELEMENT_LEN];
-    measurement[0] = ActionCategory::PUBLIC.value();
-    measurement[1] = PublicAction::FTM.value();
-    measurement[FTM_MEASUREMENT_PREFIX_LEN] = ElementId::FTM_PARAMETERS.value();
-    measurement[FTM_MEASUREMENT_PREFIX_LEN + 1] = FTM_PARAMETERS_FIELD_LEN as u8;
-    for len in 0..=measurement.len() {
-        let _ = FtmRequest::decode_body(request.get(..len).unwrap_or(&request));
-        let _ = FtmMeasurement::decode_body(&measurement[..len]);
-        let mut output = [0_u8; FTM_MEASUREMENT_PREFIX_LEN];
-        let _ = encode_measurement(
-            FtmMeasurementFields {
-                dialog_token: DialogToken::new(1),
-                follow_up_dialog_token: DialogToken::new(0),
-                tod: FtmTimestampPs::ZERO,
-                toa: FtmTimestampPs::ZERO,
-                tod_error: FtmTodError {
-                    max_error_exponent: 0,
-                    not_continuous: false,
-                },
-                toa_error: FtmToaError {
-                    max_error_exponent: 0,
-                },
-            },
-            &measurement[FTM_MEASUREMENT_PREFIX_LEN..len.max(FTM_MEASUREMENT_PREFIX_LEN)],
-            &mut output[..len.min(FTM_MEASUREMENT_PREFIX_LEN)],
-        );
-    }
-}
-
-#[test]
-fn a_response_element_has_the_bytes_of_its_fields() {
     assert_eq!(
-        response_parameters().encode_element(),
-        Ok([
-            0xce, 0x09, 0x01, 0x70, 0x03, 0x34, 0x12, 0x46, 0x24, 0x00, 0x00
-        ])
+        FtmRequest::decode_body(&[4, 32, 2]),
+        Err(FtmWireError::ReservedTrigger)
     );
 }
 
+/// A difference is of one clock, over its round, and only of what is less than half a round.
 #[test]
-fn clear_asap_bits_are_an_incapable_responder_at_the_partial_tsf() {
-    let mut response = response_parameters();
-    response.asap_capable = FtmAsapCapability::Incapable;
-    response.asap = FtmAsap::AtPartialTsf;
-    let element = response.encode_element().unwrap();
-    assert_eq!(
-        FtmResponseParameters::decode_element(&element),
-        Ok(response)
-    );
-}
-
-/// A request's Status Indication and Value each refuse it alone; their
-/// reserved bit is refused for every element (IEEE Std 802.11-2024,
-/// 9.4.2.166: zero in a request).
-#[test]
-fn each_status_bit_refuses_a_request() {
-    for status in [0x01, 0x04] {
-        let mut element = request_parameters().encode_element();
-        element[2] = status;
-        assert_eq!(
-            FtmRequestParameters::decode_element(&element),
-            Err(FtmParameterError::ReservedStatus),
-            "{status:#04x}"
-        );
-    }
-}
-
-/// The TOD and TOA Error fields' reserved bits and the TOA's continuity
-/// bit each refuse a measurement; in an initial one (follow-up token 0) a
-/// TOA, a TOD Error or a TOA Error each refuses it alone.
-#[test]
-fn each_reserved_timestamp_bit_refuses_a_measurement() {
-    let fields = FtmMeasurementFields {
-        dialog_token: DialogToken::new(2),
-        follow_up_dialog_token: DialogToken::new(1),
-        tod: FtmTimestampPs::new(0x0102_0304_0506).unwrap(),
-        toa: FtmTimestampPs::new(0x0a0b_0c0d_0e0f).unwrap(),
-        tod_error: FtmTodError {
-            max_error_exponent: 4,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 5,
-        },
+fn a_time_passes_forward_and_over_the_round() {
+    const ROUND: u64 = 1 << 48;
+    let since = |later: u64, earlier: u64| {
+        at::<FtmInitiatorClock>(later)
+            .since(at(earlier))
+            .map(FtmSpan::picoseconds)
     };
-    let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN];
-    encode_measurement(fields, &[], &mut body).unwrap();
-    assert!(FtmMeasurement::decode_body(&body).is_ok());
-    // TOD Error at 16..18, TOA Error at 18..20: bit 5 reserved, bit 15
-    // the TOA's not-continuous bit.
-    for (octet, bit) in [(16, 0x20), (18, 0x20), (19, 0x80)] {
-        let mut refused = body;
-        refused[octet] ^= bit;
-        assert_eq!(
-            FtmMeasurement::decode_body(&refused),
-            Err(FtmWireError::ReservedTimestampErrorBits),
-            "octet {octet} bit {bit:#04x}"
-        );
-    }
-
-    let initial = FtmMeasurementFields {
-        follow_up_dialog_token: DialogToken::new(0),
-        tod: FtmTimestampPs::ZERO,
-        toa: FtmTimestampPs::ZERO,
-        tod_error: FtmTodError {
-            max_error_exponent: 0,
-            not_continuous: false,
-        },
-        toa_error: FtmToaError {
-            max_error_exponent: 0,
-        },
-        ..fields
-    };
-    let parameters = response_parameters().encode_element().unwrap();
-    let mut body = [0_u8; FTM_MEASUREMENT_PREFIX_LEN + FTM_PARAMETERS_ELEMENT_LEN];
-    encode_measurement(initial, &parameters, &mut body).unwrap();
-    assert!(FtmMeasurement::decode_body(&body).is_ok());
-    // TOA, TOD Error, TOA Error.
-    for octet in [10, 16, 18] {
-        let mut refused = body;
-        refused[octet] = 1;
-        assert_eq!(
-            FtmMeasurement::decode_body(&refused),
-            Err(FtmWireError::ReservedTimestampFields),
-            "octet {octet}"
-        );
-    }
+    assert_eq!(since(120, 100), Some(20));
+    assert_eq!(since(100, 100), Some(0));
+    assert_eq!(since(20, ROUND - 10), Some(30));
+    assert_eq!(since(ROUND / 2 - 1, 0), Some(ROUND / 2 - 1));
+    assert_eq!(since(ROUND / 2, 0), None);
+    assert_eq!(since(100, 120), None);
+    let span = FtmSpan::<FtmInitiatorClock>::from_picoseconds;
+    assert_eq!(span(30).checked_sub(span(10)), Some(span(20)));
+    assert_eq!(span(10).checked_sub(span(30)), None);
 }
 
-/// Every Burst Duration and Format And Bandwidth name has its standard
-/// code, and the code reads back as the name; the timestamp holds 48 bits.
+/// Zero names no bound, 1 to 30 double it from a picosecond on, and 31 has no end.
+#[test]
+fn an_error_is_bounded_by_its_exponent() {
+    let bound =
+        |exponent| FtmErrorExponent::new(U8::new(exponent).unwrap()).bound::<FtmResponderClock>();
+    let span = FtmSpan::from_picoseconds;
+    assert_eq!(bound(0), FtmErrorBound::Unknown);
+    assert_eq!(bound(1), FtmErrorBound::Within(span(1)));
+    assert_eq!(bound(2), FtmErrorBound::Within(span(2)));
+    assert_eq!(bound(30), FtmErrorBound::Within(span(1 << 29)));
+    assert_eq!(bound(31), FtmErrorBound::AtLeast(span(1 << 30)));
+}
+
+/// The field is bits 25 to 10 of a TSF. A sender names a time ahead over the field's round, no farther
+/// than its receiver can tell from one that passed.
+#[test]
+fn a_partial_tsf_is_named_ahead_alone() {
+    let tsf = TsfInstant::from_micros;
+    for (micros, field) in [
+        (1_023, 0),
+        (1_024, 1),
+        (0xffff << 10, 0xffff),
+        (1 << 26, 0),
+        (0x0123_4567_89ab_cdef, 0x6af3),
+    ] {
+        assert_eq!(PartialTsf::of(tsf(micros)), PartialTsf::from_field(field));
+    }
+    let ahead = |units| PartialTsf::ahead_of(tsf(10 << 10), TimeUnits::new(units));
+    assert_eq!(ahead(0), Some(PartialTsf::from_field(10)));
+    assert_eq!(ahead(63_487), Some(PartialTsf::from_field(63_497)));
+    assert_eq!(ahead(63_488), None);
+    let late = PartialTsf::ahead_of(tsf(0xffff << 10), TimeUnits::new(3));
+    assert_eq!(late, Some(PartialTsf::from_field(2)));
+}
+
+#[test]
+fn a_dialog_token_is_followed_by_the_next_that_is_not_zero() {
+    assert_eq!(token(1).next(), token(2));
+    assert_eq!(token(255).next(), token(1));
+    assert_eq!(token(7).value().get(), 7);
+}
+
+#[test]
+fn the_fields_are_their_times() {
+    let micros = DomainDuration::<()>::from_micros;
+    let units = |units| MinDeltaFtm::new(NonZeroU8::new(units).unwrap());
+    assert_eq!(units(3).span(), micros(300));
+    assert_eq!(units(255).span(), micros(25_500));
+    assert_eq!(BurstPeriod::new(3).span(), micros(300_000));
+    assert_eq!(FtmsPerBurst::constant::<31>().exchanges(), 30);
+    assert_eq!(FtmsPerBurst::constant::<1>().exchanges(), 0);
+}
+
+/// Every Burst Duration and Format And Bandwidth name has its standard code, and the code reads back
+/// as the name.
 ///
-/// SOURCE: IEEE Std 802.11-2024, 9.4.2.166 (FTM Parameters element: the
-/// Burst Duration and Format And Bandwidth field encodings).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.166 (Tables 9-322 and 9-325).
 #[test]
-fn the_codes_and_the_timestamp_fill_their_fields() {
+fn the_codes_are_the_standards() {
     use FtmBurstDuration as D;
     use FtmFormatAndBandwidth as F;
     let durations = [
-        (D::Micros250, 2),
-        (D::Micros500, 3),
-        (D::Millis1, 4),
-        (D::Millis2, 5),
-        (D::Millis4, 6),
-        (D::Millis8, 7),
-        (D::Millis16, 8),
-        (D::Millis32, 9),
-        (D::Millis64, 10),
-        (D::Millis128, 11),
-        (D::NoPreference, 15),
+        (D::Micros250, 2, 250),
+        (D::Micros500, 3, 500),
+        (D::Millis1, 4, 1_000),
+        (D::Millis2, 5, 2_000),
+        (D::Millis4, 6, 4_000),
+        (D::Millis8, 7, 8_000),
+        (D::Millis16, 8, 16_000),
+        (D::Millis32, 9, 32_000),
+        (D::Millis64, 10, 64_000),
+        (D::Millis128, 11, 128_000),
     ];
+    for (duration, code, micros) in durations {
+        assert_eq!(duration.wire().get(), code, "{duration:?}");
+        assert_eq!(D::from_wire(code), Ok(duration));
+        assert_eq!(duration.span::<()>(), DomainDuration::from_micros(micros));
+    }
     let formats = [
-        (F::NoPreference, 0),
         (F::NonHt5Mhz, 4),
         (F::NonHt10Mhz, 6),
         (F::NonHt20Mhz, 8),
@@ -355,82 +433,23 @@ fn the_codes_and_the_timestamp_fill_their_fields() {
         (F::Vht160MhzSingleLo, 16),
         (F::Dmg2160Mhz, 31),
     ];
-    // A name added to either enum and missing from its table stops this
-    // test from building.
-    const fn listed_duration(duration: D) {
-        match duration {
-            D::Micros250
-            | D::Micros500
-            | D::Millis1
-            | D::Millis2
-            | D::Millis4
-            | D::Millis8
-            | D::Millis16
-            | D::Millis32
-            | D::Millis64
-            | D::Millis128
-            | D::NoPreference => {}
-        }
-    }
-    const fn listed_format(format: F) {
-        match format {
-            F::NoPreference
-            | F::NonHt5Mhz
-            | F::NonHt10Mhz
-            | F::NonHt20Mhz
-            | F::HtMixed20Mhz
-            | F::Vht20Mhz
-            | F::HtMixed40Mhz
-            | F::Vht40Mhz
-            | F::Vht80Mhz
-            | F::Vht80Plus80Mhz
-            | F::Vht160MhzSeparateLos
-            | F::Vht160MhzSingleLo
-            | F::Dmg2160Mhz => {}
-        }
-    }
-    for (duration, code) in durations {
-        listed_duration(duration);
-        assert_eq!(duration.wire().get(), code, "{duration:?}");
-        assert_eq!(FtmBurstDuration::from_wire(code), Ok(duration));
-    }
     for (format, code) in formats {
-        listed_format(format);
         assert_eq!(format.wire().get(), code, "{format:?}");
-        assert_eq!(FtmFormatAndBandwidth::from_wire(code), Ok(format));
+        assert_eq!(F::from_wire(code), Ok(format));
     }
-    let highest = FtmTimestampPs::new(FTM_TIMESTAMP_MASK).unwrap();
-    assert_eq!(FtmTimestampPs::decode(highest.encode()), highest);
-    assert_eq!(highest.get(), FTM_TIMESTAMP_MASK);
-    assert_eq!(highest.encode(), [0xff; 6]);
-    assert_eq!(
-        FtmTimestampPs::new(FTM_TIMESTAMP_MASK + 1),
-        Err(FtmWireError::TimestampOutOfRange)
-    );
-}
-
-/// A response's Status Indication names its status: 2 is incapable, 3 a
-/// failure whose Value is the seconds to wait.
-#[test]
-fn a_response_status_round_trips_with_its_retry_seconds() {
-    for status in [
-        FtmResponseStatus::Incapable,
-        FtmResponseStatus::Failed {
-            retry_after: crate::ftm::RetryAfter::new(17),
-        },
-    ] {
-        let element = FtmResponseParameters {
-            status,
-            ..response_parameters()
-        }
-        .encode_element()
-        .unwrap();
+    let known = |codes: &[u8], code: u8| codes.contains(&code);
+    let codes = durations.map(|(_, code, _)| code);
+    for code in (0..16).filter(|code| !known(&codes, *code)) {
         assert_eq!(
-            FtmResponseParameters::decode_element(&element).map(|parameters| parameters.status),
-            Ok(status)
+            D::from_wire(code),
+            Err(FtmParameterError::InvalidBurstDuration)
         );
     }
-    let retry = crate::ftm::RetryAfter::new(17);
-    assert_eq!(retry.seconds(), 17);
-    assert_eq!(retry.span::<()>().as_micros(), 17_000_000);
+    let codes = formats.map(|(_, code)| code);
+    for code in (0..64).filter(|code| !known(&codes, *code)) {
+        assert_eq!(
+            F::from_wire(code),
+            Err(FtmParameterError::InvalidFormatAndBandwidth)
+        );
+    }
 }

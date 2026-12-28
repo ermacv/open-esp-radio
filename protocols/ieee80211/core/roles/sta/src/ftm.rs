@@ -1,489 +1,334 @@
-//! Bounded, allocation-free FTM requester session policy.
+//! One fine timing measurement session of the station with a peer that answers, of a single burst
+//! that begins as soon as possible.
 //!
-//! This owner implements the single-burst ASAP subset. It owns retry and
-//! deadline state, peer/token identity and raw four-timestamp results, but it
-//! performs no I/O. In particular, a chip backend must prove antenna-point
-//! RX/TX timestamp capture before publishing the request returned by
-//! [`FtmSession::service`].
-//! One token set tracks all nonzero dialog tokens, including 255. Zero is
-//! the protocol's absent-token value and cannot be inserted into that set.
+//! The owner performs no I/O and reads no clock. A backend proves that it takes the times of a frame's
+//! arrival and of its Ack's departure at the antenna before it lets the first request be asked for.
+//!
+//! **The session lies in a room and stays there**: its samples are read where they were written. What
+//! goes out is one value that nobody can copy ([`FtmTransmission`]). The session is busy until it
+//! comes back, which is never refused: one that is cancelled meanwhile ends with it. The value borrows
+//! the room, so another requester is made there only when it is gone. A value given to another
+//! requester changes nothing there. The peer's first frame may be read before the request comes back:
+//! the session measures from then on, and its end is read when the request is back.
+//!
+//! **Each difference is of one clock.** t4 − t1 is of the answering station's, t3 − t2 of ours, and
+//! the types keep them apart. They meet in one place, [`as_if_ours`], which says what it assumes.
 
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
-use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
-use oer_protocols_ieee80211_wire::management::DialogToken;
 
 use heapless::Vec;
-use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
+use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::{Instant, NonZeroDuration};
+use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::ftm::{
-    FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmAsap, FtmAsapCapability, FtmBurstDuration,
-    FtmFormatAndBandwidth, FtmMeasurement, FtmRequestParameters, FtmResponseParameters,
-    FtmResponseStatus, FtmTimestampPs, FtmToaError, FtmTodError, encode_initial_request,
+    BurstPeriod, FTM_INITIAL_REQUEST_BODY_LEN, FtmAllocation, FtmAsap, FtmAsapCapability,
+    FtmBurstDuration, FtmDialogToken, FtmFollowUp, FtmFormatAndBandwidth, FtmInitiatorClock,
+    FtmInstant, FtmMeasurement, FtmRequestParameters, FtmResponderClock, FtmResponse, FtmSpan,
+    FtmTimeBase, FtmsPerBurst, MinDeltaFtm, RequestedBursts, RetryAfter, encode_initial_request,
 };
 
-/// Half the timestamp space: the horizon of modular timestamp differences.
-const FTM_TIMESTAMP_HALF_RANGE: u64 = FTM_TIMESTAMP_MASK / 2 + 1;
-const MAX_REQUEST_ATTEMPTS: u8 = 8;
-const MAX_TRACKED_INFORMATION_ELEMENTS_LEN: usize = 64;
+/// The formats that this requester measures in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmRequestFormat {
+    /// Either of the two: the peer chooses.
+    Any,
+    NonHt20Mhz,
+    HtMixed20Mhz,
+}
 
-/// A session's seen nonzero wire tokens, with one word-selection rule for
-/// reads and writes. Eight words cover the entire u8 token space.
-struct TokenSet([u32; 8]);
-
-impl TokenSet {
-    const EMPTY: Self = Self([0; 8]);
-
-    fn contains(&self, token: DialogToken) -> bool {
-        NonZeroU8::new(token.value())
-            .is_some_and(|token| *Self::word(token, self.0.each_ref()) & Self::bit(token) != 0)
-    }
-
-    fn insert(&mut self, token: NonZeroU8) {
-        *Self::word(token, self.0.each_mut()) |= Self::bit(token);
-    }
-
-    fn word<T>(token: NonZeroU8, words: [T; 8]) -> T {
-        let [a, b, c, d, e, f, g, h] = words;
-        // Discarding five bits of a u8 leaves exactly the indices 0..=7.
-        match token.get() >> 5 {
-            0 => a,
-            1 => b,
-            2 => c,
-            3 => d,
-            4 => e,
-            5 => f,
-            6 => g,
-            _ => h,
+impl FtmRequestFormat {
+    const fn field(self) -> Option<FtmFormatAndBandwidth> {
+        match self {
+            Self::Any => None,
+            Self::NonHt20Mhz => Some(FtmFormatAndBandwidth::NonHt20Mhz),
+            Self::HtMixed20Mhz => Some(FtmFormatAndBandwidth::HtMixed20Mhz),
         }
     }
 
-    const fn bit(token: NonZeroU8) -> u32 {
-        1_u32 << (token.get() & 31)
+    const fn admits(self, format: FtmFormatAndBandwidth) -> bool {
+        matches!(
+            (self, format),
+            (
+                Self::Any | Self::NonHt20Mhz,
+                FtmFormatAndBandwidth::NonHt20Mhz
+            ) | (
+                Self::Any | Self::HtMixed20Mhz,
+                FtmFormatAndBandwidth::HtMixed20Mhz
+            )
+        )
     }
 }
 
+/// What a session asks for and how long it waits, before the check of [`FtmPolicy::new`]: the
+/// application's policy. `None` is no preference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmRequesterConfigError {
+pub struct FtmPolicyValues {
+    pub burst_duration: Option<FtmBurstDuration>,
+    pub min_delta: Option<MinDeltaFtm>,
+    pub ftms_per_burst: FtmsPerBurst,
+    pub format: FtmRequestFormat,
+    /// From a delivered request to the peer's first frame.
+    pub response_timeout: NonZeroDuration,
+    /// From an attempt that failed to the next.
+    pub retry_interval: NonZeroDuration,
+    /// From a delivered request to the session's last frame.
+    pub session_timeout: NonZeroDuration,
+    pub request_attempts: NonZeroU8,
+}
+
+/// Why values are no policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmPolicyError {
+    /// The session would be over before its first answer is.
     SessionShorterThanResponse,
-    TooManyRequestAttempts,
-    MultipleBurstsUnsupported,
-    ScheduledBurstUnsupported,
-    PartialTsfPreferenceUnsupported,
-    NoMeasurementCountPreferenceUnsupported,
-    UnsupportedRequestFormat,
+    /// A burst has more exchanges than there is room for.
+    NoRoom { exchanges: u8 },
 }
 
-/// One association-scoped request and retry policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FtmRequesterConfig {
-    parameters: FtmRequestParameters,
-    response_timeout: NonZeroDuration,
-    retry_interval: NonZeroDuration,
-    session_timeout: NonZeroDuration,
-    request_attempt_limit: NonZeroU8,
-}
-
-impl FtmRequesterConfig {
-    pub const fn new(
-        parameters: FtmRequestParameters,
-        response_timeout: NonZeroDuration,
-        retry_interval: NonZeroDuration,
-        session_timeout: NonZeroDuration,
-        request_attempt_limit: NonZeroU8,
-    ) -> Result<Self, FtmRequesterConfigError> {
-        if session_timeout
-            .get()
-            .is_shorter_than(response_timeout.get())
-        {
-            return Err(FtmRequesterConfigError::SessionShorterThanResponse);
-        }
-        if request_attempt_limit.get() > MAX_REQUEST_ATTEMPTS {
-            return Err(FtmRequesterConfigError::TooManyRequestAttempts);
-        }
-        if parameters.number_of_bursts_exponent() != 0 {
-            return Err(FtmRequesterConfigError::MultipleBurstsUnsupported);
-        }
-        if !matches!(
-            parameters.asap(),
-            oer_protocols_ieee80211_wire::ftm::FtmAsap::AsSoonAsPossible
-        ) {
-            return Err(FtmRequesterConfigError::ScheduledBurstUnsupported);
-        }
-        if parameters.partial_tsf_timer().is_some() {
-            return Err(FtmRequesterConfigError::PartialTsfPreferenceUnsupported);
-        }
-        if parameters.ftms_per_burst() == 0 {
-            return Err(FtmRequesterConfigError::NoMeasurementCountPreferenceUnsupported);
-        }
-        match parameters.format_and_bandwidth() {
-            FtmFormatAndBandwidth::NoPreference
-            | FtmFormatAndBandwidth::NonHt20Mhz
-            | FtmFormatAndBandwidth::HtMixed20Mhz => {}
-            _ => return Err(FtmRequesterConfigError::UnsupportedRequestFormat),
-        }
-        Ok(Self {
-            parameters,
-            response_timeout,
-            retry_interval,
-            session_timeout,
-            request_attempt_limit,
-        })
-    }
-
-    pub const fn parameters(self) -> FtmRequestParameters {
-        self.parameters
-    }
-
-    /// Number of successfully transmitted FTM frames requested on the wire.
-    pub const fn requested_ftms_per_burst(self) -> u8 {
-        self.parameters.ftms_per_burst()
-    }
-
-    /// Maximum complete four-timestamp exchanges deliverable by that burst.
-    ///
-    /// The first FTM frame has no predecessor and the final frame supplies the
-    /// responder timestamps for the preceding frame, so a single ASAP burst
-    /// can deliver at most one fewer sample than its FTM frame allocation.
-    pub const fn maximum_deliverable_samples(self) -> u8 {
-        self.parameters.ftms_per_burst().saturating_sub(1)
-    }
-
-    pub const fn response_timeout(self) -> Duration {
-        self.response_timeout.get()
-    }
-
-    pub const fn retry_interval(self) -> Duration {
-        self.retry_interval.get()
-    }
-
-    pub const fn session_timeout(self) -> Duration {
-        self.session_timeout.get()
-    }
-
-    pub const fn request_attempt_limit(self) -> NonZeroU8 {
-        self.request_attempt_limit
-    }
-}
-
-/// Timestamp capture for the just-received nonterminal FTM frame and its ACK.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FtmLocalExchangeTiming {
-    /// A nonterminal exchange always names a nonzero dialog token.
-    pub dialog_token: NonZeroU8,
-    pub arrival_t2_ps: FtmTimestampPs,
-    pub ack_departure_t3_ps: FtmTimestampPs,
-}
-
-impl FtmLocalExchangeTiming {
-    pub const fn new(
-        dialog_token: u8,
-        arrival_t2_ps: FtmTimestampPs,
-        ack_departure_t3_ps: FtmTimestampPs,
-    ) -> Result<Self, FtmRequesterError> {
-        let Some(dialog_token) = NonZeroU8::new(dialog_token) else {
-            return Err(FtmRequesterError::ZeroLocalDialogToken);
-        };
-        Ok(Self {
-            dialog_token,
-            arrival_t2_ps,
-            ack_departure_t3_ps,
-        })
-    }
-
-    /// The token of the exchange's frame.
-    const fn token(self) -> DialogToken {
-        DialogToken::new(self.dialog_token.get())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmTimestampArithmeticError {
-    ResponderClockDiscontinuous,
-    AmbiguousResponderWrap,
-    AmbiguousInitiatorWrap,
-    NegativeRawInterval,
-}
-
-/// Raw interval difference from the four protocol timestamps.
+/// A policy whose sessions have room for all `SAMPLES` exchanges that they ask for.
 ///
-/// This is not a calibrated RTT and cannot be converted to distance without a
-/// chip-specific antenna delay, clock and timestamp-capture contract.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FtmRawIntervalDifferencePs {
-    pub responder_round_trip_ps: u64,
-    pub initiator_turnaround_ps: u64,
-    pub difference_ps: u64,
-}
-
-/// One owned four-timestamp exchange.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FtmRawExchange {
-    pub dialog_token: DialogToken,
-    pub responder_departure_t1_ps: FtmTimestampPs,
-    pub initiator_arrival_t2_ps: FtmTimestampPs,
-    pub initiator_ack_departure_t3_ps: FtmTimestampPs,
-    pub responder_ack_arrival_t4_ps: FtmTimestampPs,
-    pub tod_error: FtmTodError,
-    pub toa_error: FtmToaError,
-}
-
-impl FtmRawExchange {
-    pub fn raw_interval_difference(
-        self,
-    ) -> Result<FtmRawIntervalDifferencePs, FtmTimestampArithmeticError> {
-        if self.tod_error.not_continuous {
-            return Err(FtmTimestampArithmeticError::ResponderClockDiscontinuous);
-        }
-        let responder_round_trip_ps = forward_timestamp_delta(
-            self.responder_departure_t1_ps,
-            self.responder_ack_arrival_t4_ps,
-        )
-        .ok_or(FtmTimestampArithmeticError::AmbiguousResponderWrap)?;
-        let initiator_turnaround_ps = forward_timestamp_delta(
-            self.initiator_arrival_t2_ps,
-            self.initiator_ack_departure_t3_ps,
-        )
-        .ok_or(FtmTimestampArithmeticError::AmbiguousInitiatorWrap)?;
-        let Some(difference_ps) = responder_round_trip_ps.checked_sub(initiator_turnaround_ps)
-        else {
-            return Err(FtmTimestampArithmeticError::NegativeRawInterval);
-        };
-        Ok(FtmRawIntervalDifferencePs {
-            responder_round_trip_ps,
-            initiator_turnaround_ps,
-            difference_ps,
-        })
-    }
-}
-
-const fn forward_timestamp_delta(start: FtmTimestampPs, end: FtmTimestampPs) -> Option<u64> {
-    let delta = end.get().wrapping_sub(start.get()) & FTM_TIMESTAMP_MASK;
-    if delta < FTM_TIMESTAMP_HALF_RANGE {
-        Some(delta)
-    } else {
-        None
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmSessionTermination {
-    PeerTerminalFrame,
-}
-
-/// Result returned by value so a later session cannot mutate old samples.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FtmSessionResult<const MAX_SAMPLES: usize> {
-    pub peer: IndividualAddress,
-    pub session_generation: u32,
-    pub negotiated: FtmResponseParameters,
-    pub termination: FtmSessionTermination,
-    samples: Vec<FtmRawExchange, MAX_SAMPLES>,
-}
-
-impl<const MAX_SAMPLES: usize> FtmSessionResult<MAX_SAMPLES> {
-    pub fn sample_count(&self) -> usize {
-        self.samples.len()
-    }
-
-    pub fn sample(&self, index: usize) -> Option<FtmRawExchange> {
-        self.samples.get(index).copied()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmSessionFailure {
-    RequestTxFailed,
-    InitialResponseTimedOut,
-    SessionTimedOut,
-    PeerIncapable,
-    PeerFailed {
-        retry_after: oer_protocols_ieee80211_wire::ftm::RetryAfter,
-    },
-    HardwareAdmissionRejected,
-    ProtocolViolation,
-}
-
-/// Refusals of the requester state machine. Encoding checked initial
-/// parameters into their fixed-size Action body is infallible.
+/// Values of a constant that are no policy do not build:
 ///
-/// ```compile_fail,E0599
-/// use oer_protocols_ieee80211_core_roles_sta::ftm::FtmRequesterError;
-/// let impossible = FtmRequesterError::RequestEncode;
+/// ```compile_fail,E0080
+/// use core::num::NonZeroU8;
+/// use oer_portable_time_values::NonZeroDuration;
+/// use oer_protocols_ieee80211_core_roles_sta::ftm::{FtmPolicy, FtmPolicyValues, FtmRequestFormat};
+/// use oer_protocols_ieee80211_wire::ftm::FtmsPerBurst;
+/// const POLICY: FtmPolicy<2> = match FtmPolicy::new(FtmPolicyValues {
+///     burst_duration: None,
+///     min_delta: None,
+///     ftms_per_burst: FtmsPerBurst::constant::<4>(),
+///     format: FtmRequestFormat::Any,
+///     response_timeout: NonZeroDuration::constant::<1_000>(),
+///     retry_interval: NonZeroDuration::constant::<1_000>(),
+///     session_timeout: NonZeroDuration::constant::<1_000>(),
+///     request_attempts: NonZeroU8::MIN,
+/// }) {
+///     Ok(policy) => policy,
+///     Err(_) => panic!("three exchanges have no room in two places"),
+/// };
+/// let _ = POLICY;
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmRequesterError {
-    CapacityTooSmall {
-        required_samples: u8,
-        capacity: usize,
-    },
-    ZeroLocalDialogToken,
-    MissingLocalTiming,
-    UnexpectedLocalTiming,
-    LocalDialogTokenMismatch,
-    MissingInitialParameters,
-    UnexpectedParameters,
-    UnexpectedInformationElements,
-    InformationElementsTooLong {
-        length: usize,
-        capacity: usize,
-    },
-    InitialRetransmissionMismatch,
-    UnsupportedNegotiation,
-    TooManyMeasurements,
-    DialogTokenReused,
-    DialogTokenOutOfSequence {
-        expected: DialogToken,
-        actual: DialogToken,
-    },
-    ConflictingDuplicate,
-}
+pub struct FtmPolicy<const SAMPLES: usize>(FtmPolicyValues);
 
-/// Diagnostic identity within one requester's sequence. Completion authority
-/// is the owned transmission, never these copyable numbers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FtmOperationId {
-    peer: IndividualAddress,
-    session_generation: u32,
-}
-
-impl FtmOperationId {
-    /// The individual peer validated before starting this request.
-    pub const fn peer(self) -> IndividualAddress {
-        self.peer
+impl<const SAMPLES: usize> FtmPolicy<SAMPLES> {
+    /// The policy of `values`.
+    ///
+    /// # Errors
+    ///
+    /// Why they are none.
+    pub const fn new(values: FtmPolicyValues) -> Result<Self, FtmPolicyError> {
+        let exchanges = values.ftms_per_burst.exchanges();
+        if exchanges as usize > SAMPLES {
+            return Err(FtmPolicyError::NoRoom { exchanges });
+        }
+        if values
+            .session_timeout
+            .get()
+            .is_shorter_than(values.response_timeout.get())
+        {
+            return Err(FtmPolicyError::SessionShorterThanResponse);
+        }
+        Ok(Self(values))
     }
 
-    /// Diagnostic sequence within this requester, which wraps; not completion authority.
-    pub const fn session_generation(self) -> u32 {
-        self.session_generation
-    }
-}
-
-/// The input that releases a competing application's request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmWaitSource {
-    /// The coordinator delivers this session's owned terminal, then may start
-    /// the returned requester. No retry timer can substitute for that terminal.
-    SessionTerminal(FtmOperationId),
-}
-
-/// A competing request remains with its caller until the named terminal.
-#[must_use]
-pub struct FtmOccupied<T> {
-    pub request: T,
-    pub wait: FtmWaitSource,
-}
-
-/// A refusal before anything changed, with the owner it was asked of.
-#[must_use]
-pub struct FtmRefusal<T> {
-    pub error: FtmRequesterError,
-    pub owner: T,
-}
-
-impl<T> core::fmt::Debug for FtmRefusal<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("FtmRefusal")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
-/// One transmission owns its complete session while the backend publishes it.
-/// Completion and pre-publication rejection consume this handle; there is no
-/// requester argument into which another session's terminal can be injected.
-#[must_use]
-pub struct FtmRequestTransmission<const MAX_SAMPLES: usize> {
-    owner: SessionData<MAX_SAMPLES>,
-    attempts_remaining: u8,
-    attempt: u8,
-    body: [u8; FTM_INITIAL_REQUEST_BODY_LEN],
-}
-
-impl<const N: usize> FtmRequestTransmission<N> {
-    pub const fn session_generation(&self) -> u32 {
-        self.owner.requester.session_generation
-    }
-    pub const fn transmission_generation(&self) -> u32 {
-        self.owner.requester.transmission_generation
-    }
-    pub const fn attempt(&self) -> u8 {
-        self.attempt
-    }
-    pub const fn body(&self) -> &[u8; FTM_INITIAL_REQUEST_BODY_LEN] {
-        &self.body
+    /// The request.
+    const fn parameters(&self) -> FtmRequestParameters {
+        let values = &self.0;
+        FtmRequestParameters {
+            bursts: Some(RequestedBursts::SINGLE),
+            burst_duration: values.burst_duration,
+            min_delta: values.min_delta,
+            first_burst: None,
+            asap: FtmAsap::AsSoonAsPossible,
+            ftms_per_burst: Some(values.ftms_per_burst),
+            format_and_bandwidth: values.format.field(),
+            burst_period: BurstPeriod::NONE,
+        }
     }
 
-    /// Finish this exact transmission.
-    pub fn complete(
-        self,
-        outcome: MpduOutcome,
-        now: Instant,
-    ) -> (FtmSession<N>, FtmRequesterEvent) {
-        let config = self.owner.requester.config;
-        let (phase, event) = if outcome == MpduOutcome::Acknowledged {
-            let response_deadline = now.saturating_add(config.response_timeout());
-            let session_deadline = now.saturating_add(config.session_timeout());
-            (
-                FtmRequesterPhase::AwaitingInitial {
-                    attempts_remaining: self.attempts_remaining,
-                    response_deadline,
-                    session_deadline,
-                },
-                FtmRequesterEvent::RequestPublished {
-                    response_deadline,
-                    session_deadline,
-                },
-            )
-        } else if self.attempts_remaining == 0 {
-            (
-                FtmRequesterPhase::Failed(FtmSessionFailure::RequestTxFailed),
-                FtmRequesterEvent::Failed(FtmSessionFailure::RequestTxFailed),
-            )
-        } else {
-            let retry_at = now.saturating_add(config.retry_interval());
-            (
-                FtmRequesterPhase::RequestQueued {
-                    ready_at: retry_at,
-                    attempts_remaining: self.attempts_remaining,
-                },
-                FtmRequesterEvent::RequestRetryScheduled { retry_at },
-            )
+    /// Whether `granted` is a session that was asked for.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.21.6.3 (the answering station's Min Delta FTM is no shorter
+    /// than the one that was asked for, and one burst stays one). What it did not name is longer than
+    /// nothing, and shorter than what was named.
+    fn admits(&self, granted: &FtmAllocation) -> bool {
+        let values = &self.0;
+        let longer = |asked: FtmBurstDuration| {
+            asked
+                .span::<()>()
+                .is_shorter_than(granted.burst_duration.span())
         };
-        (
-            FtmSession {
-                owner: self.owner,
-                phase,
-            },
-            event,
-        )
+        granted.bursts.is_single()
+            && granted.asap == FtmAsap::AsSoonAsPossible
+            && granted.asap_capable == FtmAsapCapability::Capable
+            && granted.ftms_per_burst <= values.ftms_per_burst
+            && granted.min_delta >= values.min_delta
+            && !values.burst_duration.is_some_and(longer)
+            && values.format.admits(granted.format_and_bandwidth)
     }
+}
 
-    /// No DMA publication took place; return this session's owned failure.
-    pub fn reject_hardware_admission(self) -> (FtmTerminal<N>, FtmRequesterEvent) {
-        let reason = FtmSessionFailure::HardwareAdmissionRejected;
-        (
-            FtmSession {
-                owner: self.owner,
-                phase: FtmRequesterPhase::Failed(reason),
-            }
-            .cancel(),
-            FtmRequesterEvent::Failed(reason),
-        )
-    }
+/// When a frame of the peer came and its Ack left, at our antenna.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FtmLocalTimes {
+    /// t2.
+    pub arrival: FtmInstant<FtmInitiatorClock>,
+    /// t3.
+    pub ack_departure: FtmInstant<FtmInitiatorClock>,
+}
 
-    /// Cancel an unpublished transmission, retaining all collected samples.
-    /// A backend that accepted publication must first supply its TX terminal.
-    pub fn cancel(self) -> FtmTerminal<N> {
-        let (requester, partial) = self.owner.into_parts();
-        FtmTerminal {
-            requester,
-            outcome: FtmOutcome::Cancelled(partial),
+/// One exchange with its four times, as each side took them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FtmExchange {
+    /// The peer's times, and how wrong they may be.
+    pub peer: FtmFollowUp,
+    pub local: FtmLocalTimes,
+}
+
+/// Why an exchange says nothing of the way between the two.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmNoRoundTrip {
+    /// The peer did not measure when the Ack came.
+    AckNotMeasured,
+    /// The peer's clock was not one between its times.
+    PeerClockBroke,
+    /// The Ack came to the peer before the frame left, or later than its counter can say.
+    PeerTimesAreNoSpan,
+    /// The same of ours.
+    LocalTimesAreNoSpan,
+    /// We held the frame for longer than the peer waited for the Ack.
+    Negative,
+}
+
+/// The times of an exchange, each of its own clock, and what they differ by.
+///
+/// The difference is no distance: it has the delays of both antennas in it, which a chip's calibration
+/// takes out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FtmRoundTrip {
+    /// t4 − t1: from the frame's departure to its Ack's arrival.
+    pub peer: FtmSpan<FtmResponderClock>,
+    /// t3 − t2: from the frame's arrival to its Ack's departure.
+    pub local: FtmSpan<FtmInitiatorClock>,
+    /// The way there and back.
+    pub flight: FtmSpan<FtmInitiatorClock>,
+}
+
+impl FtmExchange {
+    /// The time that the exchange was on its way.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.21.6.4.2.1, Equation (11-5).
+    ///
+    /// # Errors
+    ///
+    /// Why its times say none.
+    pub const fn round_trip(&self) -> Result<FtmRoundTrip, FtmNoRoundTrip> {
+        let Some(ack_arrival) = self.peer.ack_arrival else {
+            return Err(FtmNoRoundTrip::AckNotMeasured);
+        };
+        if matches!(self.peer.time_base, FtmTimeBase::Broken) {
+            return Err(FtmNoRoundTrip::PeerClockBroke);
+        }
+        let Some(peer) = ack_arrival.since(self.peer.departure) else {
+            return Err(FtmNoRoundTrip::PeerTimesAreNoSpan);
+        };
+        let Some(local) = self.local.ack_departure.since(self.local.arrival) else {
+            return Err(FtmNoRoundTrip::LocalTimesAreNoSpan);
+        };
+        match as_if_ours(peer).checked_sub(local) {
+            Some(flight) => Ok(FtmRoundTrip {
+                peer,
+                local,
+                flight,
+            }),
+            None => Err(FtmNoRoundTrip::Negative),
         }
     }
 }
 
+/// A span of the peer's clock taken for one of ours: the only passage between the two.
+///
+/// It assumes that both clocks run at one rate. They do not quite: a span is wrong by the share that
+/// one is faster by. Of a turnaround of some microseconds a part in a million is some picoseconds; the
+/// standard leaves the correction to whoever measures (IEEE Std 802.11-2024, 11.21.6.4.2.1), and here
+/// there is none.
+const fn as_if_ours(peer: FtmSpan<FtmResponderClock>) -> FtmSpan<FtmInitiatorClock> {
+    FtmSpan::from_picoseconds(peer.picoseconds())
+}
+
+/// What a session came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmRequesterEvent {
+pub enum FtmEnd {
+    /// The peer sent its last frame.
+    Complete(FtmAllocation),
+    Cancelled,
+    Failed(FtmFailure),
+}
+
+/// Why a session measured no more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmFailure {
+    /// The hardware did not take the request.
+    HardwareRefused,
+    /// No attempt of the request was delivered.
+    RequestNotDelivered,
+    /// The peer did not answer the last one.
+    NoResponse,
+    /// It did not end the session in its time.
+    TimedOut,
+    /// It answered that it cannot, and is not to be asked the same again.
+    PeerIncapable,
+    /// It answered that it does not now, and is not to be asked for so long.
+    PeerFailed(RetryAfter),
+    /// What it sent is of no session that was asked for.
+    Violation(FtmViolation),
+}
+
+/// What of the peer's frames is against its session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmViolation {
+    /// The first frame has no answer to the request.
+    NoResponse,
+    /// It grants what was not asked for.
+    OtherSession,
+    /// The first frame came again with something else.
+    OtherResponse,
+    /// More frames than it granted.
+    TooManyFrames,
+    /// A frame's token is not the one after the last.
+    TokenOutOfSequence {
+        expected: FtmDialogToken,
+        actual: FtmDialogToken,
+    },
+}
+
+/// What a frame of the peer was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmHeard {
+    /// Of another station.
+    Foreign,
+    /// Of no session that runs, or of an exchange that is over.
+    Stale,
+    /// The last one again.
+    Duplicate,
+    /// The peer grants the session, or grants it again, having missed our Ack.
+    Granted,
+    /// It gave the times of one more exchange.
+    Exchange,
+    /// It gave the last times again, having missed our Ack.
+    Repeated,
+    /// The session ended with it: it is read ([`FtmPlace::Ended`]) once its request is back.
+    Ended,
+}
+
+/// What came of the request, or of a wait.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmEvent {
     RequestPublished {
         response_deadline: Instant,
         session_deadline: Instant,
@@ -491,744 +336,515 @@ pub enum FtmRequesterEvent {
     RequestRetryScheduled {
         retry_at: Instant,
     },
-    Failed(FtmSessionFailure),
-}
-
-/// An owned step: either wait on the returned session's deadline/measurement,
-/// perform its transmission, observe an event, or deliver its final result.
-#[must_use]
-pub enum FtmRequesterService<const N: usize> {
-    Wait(FtmSession<N>),
-    Transmit(FtmRequestTransmission<N>),
-    Event {
-        session: FtmSession<N>,
-        event: FtmRequesterEvent,
-    },
-    Finished(FtmTerminal<N>),
-}
-
-/// Samples and the unmatched local timestamp pair survive failure/cancellation.
-#[derive(Debug)]
-pub struct FtmPartialResult<const N: usize> {
-    pub operation: FtmOperationId,
-    pub pending: Option<FtmLocalExchangeTiming>,
-    samples: Vec<FtmRawExchange, N>,
-}
-
-impl<const N: usize> FtmPartialResult<N> {
-    pub fn sample_count(&self) -> usize {
-        self.samples.len()
-    }
-    pub fn sample(&self, index: usize) -> Option<FtmRawExchange> {
-        self.samples.get(index).copied()
-    }
-}
-
-/// A terminal's complete outcome, including partial measurements on failure.
-#[derive(Debug)]
-pub enum FtmOutcome<const N: usize> {
-    Complete(FtmSessionResult<N>),
-    Failed {
-        reason: FtmSessionFailure,
-        partial: FtmPartialResult<N>,
-    },
-    Cancelled(FtmPartialResult<N>),
-}
-
-/// The only owner that returns the idle requester and its previous result.
-#[must_use]
-pub struct FtmTerminal<const N: usize> {
-    requester: FtmRequester<N>,
-    outcome: FtmOutcome<N>,
-}
-
-impl<const N: usize> FtmTerminal<N> {
-    pub fn outcome(&self) -> &FtmOutcome<N> {
-        &self.outcome
-    }
-    pub fn into_parts(self) -> (FtmRequester<N>, FtmOutcome<N>) {
-        (self.requester, self.outcome)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmMeasurementDisposition {
-    ForeignPeer,
-    Stale,
-    Duplicate,
-    InitialAccepted {
-        dialog_token: DialogToken,
-        allocated_ftms_per_burst: u8,
-        maximum_samples: u8,
-    },
-    InitialRetransmissionAccepted {
-        abandoned_dialog_token: DialogToken,
-        dialog_token: DialogToken,
-    },
-    SampleAccepted {
-        dialog_token: DialogToken,
-        sample_index: usize,
-    },
-    DuplicateSample {
-        dialog_token: DialogToken,
-    },
-    Complete {
-        samples: usize,
-    },
-    Failed(FtmSessionFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum FtmRequesterPhase {
-    RequestQueued {
-        ready_at: Instant,
-        attempts_remaining: u8,
-    },
-    AwaitingInitial {
-        attempts_remaining: u8,
-        response_deadline: Instant,
+    /// The peer's first frame was read before the request came back: the session measures, until this
+    /// moment at the latest.
+    Measures {
         session_deadline: Instant,
     },
-    Measuring {
-        session_deadline: Instant,
-        negotiated: FtmResponseParameters,
-    },
-    Complete {
-        negotiated: FtmResponseParameters,
-        termination: FtmSessionTermination,
-    },
-    Failed(FtmSessionFailure),
+    /// The session ended ([`FtmPlace::Ended`]).
+    Ended,
+}
+
+/// What the requester owes now.
+#[derive(Debug)]
+pub enum FtmService<'r> {
+    /// Nothing, until [`FtmRequester::next_deadline`] or an input.
+    Idle,
+    Transmit(FtmTransmission<'r>),
+    Event(FtmEvent),
+}
+
+/// A session's request, to be sent. It is given back with what came of it
+/// ([`FtmRequester::complete`]), or unsent ([`FtmRequester::not_sent`]).
+#[must_use = "its session is busy until it is given back"]
+#[derive(Debug)]
+pub struct FtmTransmission<'r> {
+    body: [u8; FTM_INITIAL_REQUEST_BODY_LEN],
+    /// It borrows the requester's room as long.
+    of: PhantomData<fn(&'r ()) -> &'r ()>,
+}
+
+impl FtmTransmission<'_> {
+    /// The Action body.
+    pub const fn body(&self) -> &[u8; FTM_INITIAL_REQUEST_BODY_LEN] {
+        &self.body
+    }
+}
+
+/// Where the session's [`FtmTransmission`] is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Request {
+    /// It is out: the session is busy, and nothing of it is read or told.
+    Out,
+    Back,
+}
+
+/// The last frame that was taken and has a token: its times wait for those of the peer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Pending {
+    token: FtmDialogToken,
+    local: FtmLocalTimes,
+    /// What that frame said of the one before; `None` of the first.
+    follow_up: Option<FtmFollowUp>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct LastMeasurement {
-    fields: oer_protocols_ieee80211_wire::ftm::FtmMeasurementFields,
-    parameters: Option<FtmResponseParameters>,
-    information_elements: OwnedInformationElements,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct OwnedInformationElements {
-    bytes: [u8; MAX_TRACKED_INFORMATION_ELEMENTS_LEN],
-    len: u8,
-}
-
-impl OwnedInformationElements {
-    /// No element.
-    const EMPTY: Self = Self {
-        bytes: [0; MAX_TRACKED_INFORMATION_ELEMENTS_LEN],
-        len: 0,
-    };
-
-    fn new(bytes: &[u8]) -> Result<Self, FtmRequesterError> {
-        if bytes.len() > MAX_TRACKED_INFORMATION_ELEMENTS_LEN {
-            return Err(FtmRequesterError::InformationElementsTooLong {
-                length: bytes.len(),
-                capacity: MAX_TRACKED_INFORMATION_ELEMENTS_LEN,
-            });
-        }
-        let mut owned = [0_u8; MAX_TRACKED_INFORMATION_ELEMENTS_LEN];
-        for (to, from) in owned.iter_mut().zip(bytes) {
-            *to = *from;
-        }
-        Ok(Self {
-            bytes: owned,
-            len: bytes.len() as u8,
-        })
-    }
-
-    fn matches(self, bytes: &[u8]) -> bool {
-        usize::from(self.len) == bytes.len()
-            && self
-                .bytes
-                .iter()
-                .take(usize::from(self.len))
-                .eq(bytes.iter())
-    }
-}
-
-/// An idle requester. Starting consumes it; only the terminal of that session
-/// returns it for another request. Numerical IDs are diagnostic, not authority.
-pub struct FtmRequester<const MAX_SAMPLES: usize> {
-    config: FtmRequesterConfig,
-    session_generation: u32,
-    transmission_generation: u32,
-}
-
-struct SessionData<const N: usize> {
-    requester: FtmRequester<N>,
-    peer: IndividualAddress,
-    dialog_tokens: TokenSet,
-    pending: Option<FtmLocalExchangeTiming>,
-    last_measurement: Option<LastMeasurement>,
-    samples: Vec<FtmRawExchange, N>,
-}
-
-impl<const N: usize> SessionData<N> {
-    fn into_parts(self) -> (FtmRequester<N>, FtmPartialResult<N>) {
-        let partial = FtmPartialResult {
-            operation: FtmOperationId {
-                peer: self.peer,
-                session_generation: self.requester.session_generation,
-            },
-            pending: self.pending,
-            samples: self.samples,
-        };
-        (self.requester, partial)
-    }
-}
-
-/// One active operation, including any result waiting for the consumer.
-#[must_use]
-pub struct FtmSession<const N: usize> {
-    owner: SessionData<N>,
-    phase: FtmRequesterPhase,
-}
-
-impl<const N: usize> FtmRequester<N> {
-    pub const fn new(config: FtmRequesterConfig) -> Self {
-        Self {
-            config,
-            session_generation: 0,
-            transmission_generation: 0,
-        }
-    }
-    pub const fn config(&self) -> FtmRequesterConfig {
-        self.config
-    }
-
-    pub fn start(
-        mut self,
+enum Session {
+    Idle,
+    /// The request goes at this time, one of so many.
+    Queued(IndividualAddress, NonZeroU8, Instant),
+    /// Its [`FtmTransmission`] is out, and so many attempts are left.
+    Sent(IndividualAddress, u8),
+    /// It was delivered. The peer's first frame comes until `response`, or the request goes again
+    /// while attempts are left.
+    Awaits {
         peer: IndividualAddress,
-        now: Instant,
-    ) -> Result<FtmSession<N>, FtmRefusal<Self>> {
-        let required_samples = self.config.maximum_deliverable_samples();
-        if usize::from(required_samples) > N {
-            return Err(FtmRefusal {
-                error: FtmRequesterError::CapacityTooSmall {
-                    required_samples,
-                    capacity: N,
-                },
-                owner: self,
-            });
-        }
-        self.session_generation = self.session_generation.wrapping_add(1);
-        let phase = FtmRequesterPhase::RequestQueued {
-            ready_at: now,
-            attempts_remaining: self.config.request_attempt_limit.get(),
-        };
-        Ok(FtmSession {
-            owner: SessionData {
-                requester: self,
-                peer,
-                dialog_tokens: TokenSet::EMPTY,
-                pending: None,
-                last_measurement: None,
-                samples: Vec::new(),
-            },
-            phase,
-        })
+        left: u8,
+        response: Instant,
+        session: Instant,
+    },
+    Measures {
+        peer: IndividualAddress,
+        granted: FtmAllocation,
+        until: Instant,
+        pending: Pending,
+        request: Request,
+    },
+    Ended(IndividualAddress, FtmEnd, Request),
+}
+
+/// What a requester is, in its room.
+struct Ftm<const SAMPLES: usize> {
+    policy: FtmPolicy<SAMPLES>,
+    session: Session,
+    /// The exchanges of the session that runs or ended; none while there is no session.
+    samples: Vec<FtmExchange, SAMPLES>,
+}
+
+/// The place of an [`FtmRequester`].
+pub struct FtmRoom<const SAMPLES: usize>(MaybeUninit<Ftm<SAMPLES>>);
+
+impl<const SAMPLES: usize> FtmRoom<SAMPLES> {
+    /// Nothing lies in it.
+    pub const EMPTY: Self = Self(MaybeUninit::uninit());
+}
+
+/// The station's one session at a time.
+pub struct FtmRequester<'r, const SAMPLES: usize> {
+    room: Occupied<'r, Ftm<SAMPLES>>,
+}
+
+/// What may be asked of the requester now.
+pub enum FtmPlace<'a, const SAMPLES: usize> {
+    /// No session, and none whose end was not read.
+    Idle(FtmIdle<'a, SAMPLES>),
+    /// One runs, or ended and has its request out.
+    Runs(FtmRunning<'a, SAMPLES>),
+    Ended(FtmEnded<'a, SAMPLES>),
+}
+
+/// A requester that is free. Its loan is consumed by the one start.
+pub struct FtmIdle<'a, const SAMPLES: usize>(&'a mut Ftm<SAMPLES>);
+
+impl<const SAMPLES: usize> FtmIdle<'_, SAMPLES> {
+    /// Ask `peer` for a session, from `now` on.
+    pub fn start(self, peer: IndividualAddress, now: Instant) {
+        self.0.session = Session::Queued(peer, self.0.policy.0.request_attempts, now);
     }
 }
 
-impl<const N: usize> FtmSession<N> {
-    pub const fn operation(&self) -> FtmOperationId {
-        FtmOperationId {
-            peer: self.owner.peer,
-            session_generation: self.owner.requester.session_generation,
-        }
-    }
+/// A session that runs.
+pub struct FtmRunning<'a, const SAMPLES: usize>(&'a mut Ftm<SAMPLES>);
 
-    /// Retain an external request and name the terminal that admits its retry.
-    pub fn refuse_request<T>(&self, request: T) -> FtmOccupied<T> {
-        FtmOccupied {
-            request,
-            wait: FtmWaitSource::SessionTerminal(self.operation()),
-        }
-    }
-
-    pub const fn next_deadline(&self) -> Option<Instant> {
-        match self.phase {
-            FtmRequesterPhase::RequestQueued { ready_at, .. } => Some(ready_at),
-            FtmRequesterPhase::AwaitingInitial {
-                response_deadline, ..
-            } => Some(response_deadline),
-            FtmRequesterPhase::Measuring {
-                session_deadline, ..
-            } => Some(session_deadline),
-            FtmRequesterPhase::Complete { .. } | FtmRequesterPhase::Failed(_) => None,
-        }
-    }
-
-    pub fn service(mut self, now: Instant) -> FtmRequesterService<N> {
-        match self.phase {
-            FtmRequesterPhase::Complete { .. } | FtmRequesterPhase::Failed(_) => {
-                return FtmRequesterService::Finished(self.cancel());
+impl<const SAMPLES: usize> FtmRunning<'_, SAMPLES> {
+    /// End it, with the exchanges that it has. One whose request is out ends as that comes back.
+    pub fn cancel(self) {
+        let session = &mut self.0.session;
+        *session = match *session {
+            Session::Sent(peer, _) => Session::Ended(peer, FtmEnd::Cancelled, Request::Out),
+            Session::Queued(peer, ..) | Session::Awaits { peer, .. } => {
+                Session::Ended(peer, FtmEnd::Cancelled, Request::Back)
             }
-            FtmRequesterPhase::AwaitingInitial {
-                attempts_remaining,
-                response_deadline,
-                ..
-            } if now >= response_deadline => {
-                if attempts_remaining == 0 {
-                    self.phase =
-                        FtmRequesterPhase::Failed(FtmSessionFailure::InitialResponseTimedOut);
-                    return FtmRequesterService::Finished(self.cancel());
-                }
-                let retry_at = now.saturating_add(self.owner.requester.config.retry_interval());
-                self.phase = FtmRequesterPhase::RequestQueued {
-                    ready_at: retry_at,
-                    attempts_remaining,
-                };
-                return FtmRequesterService::Event {
-                    session: self,
-                    event: FtmRequesterEvent::RequestRetryScheduled { retry_at },
-                };
+            Session::Measures { peer, request, .. } => {
+                Session::Ended(peer, FtmEnd::Cancelled, request)
             }
-            FtmRequesterPhase::Measuring {
-                session_deadline, ..
-            } if now >= session_deadline => {
-                self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::SessionTimedOut);
-                return FtmRequesterService::Finished(self.cancel());
-            }
-            _ => {}
-        }
-        let FtmRequesterPhase::RequestQueued {
-            ready_at,
-            attempts_remaining,
-        } = self.phase
-        else {
-            return FtmRequesterService::Wait(self);
+            other @ (Session::Idle | Session::Ended(..)) => other,
         };
-        if now < ready_at {
-            return FtmRequesterService::Wait(self);
+    }
+}
+
+/// A session that ended, until its end is read.
+pub struct FtmEnded<'a, const SAMPLES: usize> {
+    peer: IndividualAddress,
+    end: FtmEnd,
+    of: &'a mut Ftm<SAMPLES>,
+}
+
+impl<const SAMPLES: usize> FtmEnded<'_, SAMPLES> {
+    pub const fn peer(&self) -> IndividualAddress {
+        self.peer
+    }
+
+    pub const fn end(&self) -> FtmEnd {
+        self.end
+    }
+
+    /// Its exchanges, in their order: also of a session that did not complete.
+    pub fn exchanges(&self) -> &[FtmExchange] {
+        &self.of.samples
+    }
+
+    /// The end was read: another session may be started, and the exchanges are gone.
+    pub fn read(self) {
+        self.of.samples.clear();
+        self.of.session = Session::Idle;
+    }
+}
+
+impl<'r, const SAMPLES: usize> FtmRequester<'r, SAMPLES> {
+    /// A requester without a session, made in `room`.
+    pub fn new(FtmRoom(room): &'r mut FtmRoom<SAMPLES>, policy: FtmPolicy<SAMPLES>) -> Self {
+        let ftm = Ftm {
+            policy,
+            session: Session::Idle,
+            samples: Vec::new(),
+        };
+        Self {
+            room: Occupied::fill(room, ftm),
         }
-        let requester = &mut self.owner.requester;
-        requester.transmission_generation = requester.transmission_generation.wrapping_add(1);
-        let body = encode_initial_request(self.owner.requester.config.parameters);
-        let attempt = self
-            .owner
-            .requester
-            .config
-            .request_attempt_limit
-            .get()
-            .saturating_sub(attempts_remaining)
-            .saturating_add(1);
-        FtmRequesterService::Transmit(FtmRequestTransmission {
-            owner: self.owner,
-            attempts_remaining: attempts_remaining.saturating_sub(1),
-            attempt,
-            body,
+    }
+
+    /// What may be asked of it now.
+    pub fn place(&mut self) -> FtmPlace<'_, SAMPLES> {
+        let of = &mut *self.room;
+        match of.session {
+            Session::Idle => FtmPlace::Idle(FtmIdle(of)),
+            Session::Ended(peer, end, Request::Back) => FtmPlace::Ended(FtmEnded { peer, end, of }),
+            Session::Queued(..)
+            | Session::Sent(..)
+            | Session::Awaits { .. }
+            | Session::Measures { .. }
+            | Session::Ended(_, _, Request::Out) => FtmPlace::Runs(FtmRunning(of)),
+        }
+    }
+
+    /// What is owed at `now`: a request that is due, or the end of a wait.
+    pub fn service(&mut self, now: Instant) -> FtmService<'r> {
+        let Ftm {
+            policy, session, ..
+        } = &mut *self.room;
+        match *session {
+            Session::Queued(peer, attempts, at) if at <= now => {
+                *session = Session::Sent(peer, attempts.get().saturating_sub(1));
+                FtmService::Transmit(FtmTransmission {
+                    body: encode_initial_request(policy.parameters()),
+                    of: PhantomData,
+                })
+            }
+            Session::Awaits {
+                peer,
+                left,
+                response,
+                ..
+            } if response <= now => {
+                FtmService::Event(self.again(peer, left, now, FtmFailure::NoResponse))
+            }
+            Session::Measures {
+                peer,
+                until,
+                request: Request::Back,
+                ..
+            } if until <= now => {
+                let end = FtmEnd::Failed(FtmFailure::TimedOut);
+                *session = Session::Ended(peer, end, Request::Back);
+                FtmService::Event(FtmEvent::Ended)
+            }
+            Session::Idle
+            | Session::Queued(..)
+            | Session::Sent(..)
+            | Session::Awaits { .. }
+            | Session::Measures { .. }
+            | Session::Ended(..) => FtmService::Idle,
+        }
+    }
+
+    /// The request goes again after `now`, or was the last and `failed`.
+    fn again(
+        &mut self,
+        peer: IndividualAddress,
+        left: u8,
+        now: Instant,
+        failed: FtmFailure,
+    ) -> FtmEvent {
+        let retry_at = now.saturating_add(self.room.policy.0.retry_interval.get());
+        let (session, event) = match NonZeroU8::new(left) {
+            Some(left) => (
+                Session::Queued(peer, left, retry_at),
+                FtmEvent::RequestRetryScheduled { retry_at },
+            ),
+            None => (
+                Session::Ended(peer, FtmEnd::Failed(failed), Request::Back),
+                FtmEvent::Ended,
+            ),
+        };
+        self.room.session = session;
+        event
+    }
+
+    /// The request `sent` came to `outcome` at `now`. `None`: it is another requester's.
+    pub fn complete(
+        &mut self,
+        sent: FtmTransmission<'r>,
+        outcome: MpduOutcome,
+        now: Instant,
+    ) -> Option<FtmEvent> {
+        let FtmTransmission { .. } = sent;
+        let Session::Sent(peer, left) = self.room.session else {
+            return self.back();
+        };
+        if outcome != MpduOutcome::Acknowledged {
+            return Some(self.again(peer, left, now, FtmFailure::RequestNotDelivered));
+        }
+        let policy = &self.room.policy.0;
+        let response = now.saturating_add(policy.response_timeout.get());
+        let session = now.saturating_add(policy.session_timeout.get());
+        self.room.session = Session::Awaits {
+            peer,
+            left,
+            response,
+            session,
+        };
+        Some(FtmEvent::RequestPublished {
+            response_deadline: response,
+            session_deadline: session,
         })
     }
 
-    /// Cancellation delivers a result already completed by RX unchanged.
-    /// Otherwise it returns failure or partial samples and the unmatched local
-    /// timing pair, together with the requester for a later session.
-    pub fn cancel(self) -> FtmTerminal<N> {
-        let (requester, partial) = self.owner.into_parts();
-        let outcome = match self.phase {
-            FtmRequesterPhase::Complete {
-                negotiated,
-                termination,
-            } => FtmOutcome::Complete(FtmSessionResult {
-                peer: partial.operation.peer(),
-                session_generation: partial.operation.session_generation(),
-                negotiated,
-                termination,
-                samples: partial.samples,
-            }),
-            FtmRequesterPhase::Failed(reason) => FtmOutcome::Failed { reason, partial },
-            _ => FtmOutcome::Cancelled(partial),
-        };
-        FtmTerminal { requester, outcome }
+    /// The request `unsent` never went, and does not: the hardware takes none, and the session ended.
+    /// One that was answered did go, and goes on. `None`: it is another requester's.
+    pub fn not_sent(&mut self, unsent: FtmTransmission<'r>) -> Option<FtmEvent> {
+        let FtmTransmission { .. } = unsent;
+        if let Session::Sent(peer, _) = self.room.session {
+            let end = FtmEnd::Failed(FtmFailure::HardwareRefused);
+            self.room.session = Session::Ended(peer, end, Request::Out);
+        }
+        self.back()
     }
 
+    /// The request of a session that the peer answered, or that ended, is back.
+    fn back(&mut self) -> Option<FtmEvent> {
+        match &mut self.room.session {
+            Session::Measures { request, until, .. } if *request == Request::Out => {
+                *request = Request::Back;
+                Some(FtmEvent::Measures {
+                    session_deadline: *until,
+                })
+            }
+            Session::Ended(_, _, request) if *request == Request::Out => {
+                *request = Request::Back;
+                Some(FtmEvent::Ended)
+            }
+            Session::Idle
+            | Session::Queued(..)
+            | Session::Sent(..)
+            | Session::Awaits { .. }
+            | Session::Measures { .. }
+            | Session::Ended(..) => None,
+        }
+    }
+
+    /// When [`Self::service`] is due by the clock.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        match self.room.session {
+            Session::Queued(_, _, at) => Some(at),
+            Session::Awaits { response, .. } => Some(response),
+            Session::Measures {
+                until,
+                request: Request::Back,
+                ..
+            } => Some(until),
+            Session::Idle | Session::Sent(..) | Session::Measures { .. } | Session::Ended(..) => {
+                None
+            }
+        }
+    }
+
+    /// The frame `measurement` of `from` came at `now`, and our antenna took its times `local`.
     pub fn on_measurement(
         &mut self,
-        peer: IndividualAddress,
-        measurement: FtmMeasurement<'_>,
-        local_timing: Option<FtmLocalExchangeTiming>,
+        from: IndividualAddress,
+        measurement: &FtmMeasurement<'_>,
+        local: FtmLocalTimes,
         now: Instant,
-    ) -> Result<FtmMeasurementDisposition, FtmRequesterError> {
-        if peer != self.owner.peer {
-            return Ok(FtmMeasurementDisposition::ForeignPeer);
-        }
-        let session_deadline = match self.phase {
-            FtmRequesterPhase::AwaitingInitial {
-                session_deadline, ..
+    ) -> FtmHeard {
+        let Ftm {
+            policy,
+            session,
+            samples,
+        } = &mut *self.room;
+        let (peer, until, request) = match session {
+            Session::Awaits { peer, session, .. } => (*peer, *session, Request::Back),
+            Session::Measures {
+                peer,
+                until,
+                request,
+                ..
+            } => (*peer, *until, *request),
+            // It is an answer, so the request was delivered, however late that is told.
+            Session::Sent(peer, _) if measurement.response.is_some() => {
+                let until = now.saturating_add(policy.0.session_timeout.get());
+                (*peer, until, Request::Out)
             }
-            | FtmRequesterPhase::Measuring {
-                session_deadline, ..
-            } => session_deadline,
-            FtmRequesterPhase::Complete { .. } | FtmRequesterPhase::Failed(_) => {
-                return Ok(FtmMeasurementDisposition::Stale);
-            }
-            FtmRequesterPhase::RequestQueued { .. } => {
-                return Ok(FtmMeasurementDisposition::Stale);
+            Session::Idle | Session::Queued(..) | Session::Sent(..) | Session::Ended(..) => {
+                return FtmHeard::Stale;
             }
         };
-        if now >= session_deadline {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::SessionTimedOut);
-            return Ok(FtmMeasurementDisposition::Failed(
-                FtmSessionFailure::SessionTimedOut,
-            ));
+        if from != peer {
+            return FtmHeard::Foreign;
         }
-        if let Some(last) = self.owner.last_measurement
-            && last.fields.dialog_token == measurement.fields.dialog_token
-        {
-            if last.fields == measurement.fields
-                && last.parameters == measurement.parameters
-                && last
-                    .information_elements
-                    .matches(measurement.information_elements)
-                && local_timing == self.owner.pending
-            {
-                return Ok(FtmMeasurementDisposition::Duplicate);
-            }
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::ConflictingDuplicate);
-        }
-
-        if matches!(self.phase, FtmRequesterPhase::AwaitingInitial { .. }) {
-            return self.accept_initial(measurement, local_timing, session_deadline);
-        }
-        match self.phase {
-            FtmRequesterPhase::Measuring { negotiated, .. } => {
-                self.accept_follow_up(measurement, local_timing, negotiated)
-            }
-            _ => Ok(FtmMeasurementDisposition::Stale),
-        }
-    }
-
-    fn accept_initial(
-        &mut self,
-        measurement: FtmMeasurement<'_>,
-        local_timing: Option<FtmLocalExchangeTiming>,
-        session_deadline: Instant,
-    ) -> Result<FtmMeasurementDisposition, FtmRequesterError> {
-        if measurement.fields.follow_up_dialog_token != DialogToken::ZERO {
-            return Ok(FtmMeasurementDisposition::Stale);
-        }
-        let Some(negotiated) = measurement.parameters else {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::MissingInitialParameters);
+        let heard = match session {
+            _ if until <= now => Err(FtmEnd::Failed(FtmFailure::TimedOut)),
+            Session::Measures {
+                granted, pending, ..
+            } => follows(measurement, granted, pending, samples, local),
+            _ => match begins(measurement, policy) {
+                Ok(Some((granted, token))) => {
+                    *session = Session::Measures {
+                        peer,
+                        granted,
+                        until,
+                        pending: Pending {
+                            token,
+                            local,
+                            follow_up: None,
+                        },
+                        request,
+                    };
+                    Ok(FtmHeard::Granted)
+                }
+                Ok(None) => Ok(FtmHeard::Stale),
+                Err(end) => Err(end),
+            },
         };
-        match negotiated.status {
-            FtmResponseStatus::Incapable => {
-                self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::PeerIncapable);
-                return Ok(FtmMeasurementDisposition::Failed(
-                    FtmSessionFailure::PeerIncapable,
-                ));
-            }
-            FtmResponseStatus::Failed { retry_after } => {
-                let failure = FtmSessionFailure::PeerFailed { retry_after };
-                self.phase = FtmRequesterPhase::Failed(failure);
-                return Ok(FtmMeasurementDisposition::Failed(failure));
-            }
-            FtmResponseStatus::Success => {}
-        }
-        self.validate_negotiation(negotiated)?;
-        let information_elements =
-            self.own_information_elements(measurement.information_elements)?;
-        if measurement.fields.dialog_token == DialogToken::ZERO {
-            if local_timing.is_some() {
-                return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
-            }
-            self.owner.pending = None;
-            self.owner.last_measurement = Some(LastMeasurement {
-                fields: measurement.fields,
-                parameters: measurement.parameters,
-                information_elements,
-            });
-            self.phase = FtmRequesterPhase::Complete {
-                negotiated,
-                termination: FtmSessionTermination::PeerTerminalFrame,
-            };
-            return Ok(FtmMeasurementDisposition::Complete { samples: 0 });
-        }
-        if negotiated.ftms_per_burst == 1 {
-            return self.protocol_error(FtmRequesterError::TooManyMeasurements);
-        }
-        let local_timing = self.validate_new_local_timing(measurement, local_timing)?;
-        self.owner.dialog_tokens.insert(local_timing.dialog_token);
-        self.owner.pending = Some(local_timing);
-        self.owner.last_measurement = Some(LastMeasurement {
-            fields: measurement.fields,
-            parameters: measurement.parameters,
-            information_elements,
-        });
-        self.phase = FtmRequesterPhase::Measuring {
-            session_deadline,
-            negotiated,
-        };
-        Ok(FtmMeasurementDisposition::InitialAccepted {
-            dialog_token: measurement.fields.dialog_token,
-            allocated_ftms_per_burst: negotiated.ftms_per_burst,
-            maximum_samples: negotiated.ftms_per_burst.saturating_sub(1),
+        heard.unwrap_or_else(|end| {
+            *session = Session::Ended(peer, end, request);
+            FtmHeard::Ended
         })
     }
+}
 
-    fn accept_follow_up(
-        &mut self,
-        measurement: FtmMeasurement<'_>,
-        local_timing: Option<FtmLocalExchangeTiming>,
-        negotiated: FtmResponseParameters,
-    ) -> Result<FtmMeasurementDisposition, FtmRequesterError> {
-        if measurement.parameters.is_some() {
-            return self.accept_initial_retransmission(measurement, local_timing, negotiated);
+const fn violation(violation: FtmViolation) -> FtmEnd {
+    FtmEnd::Failed(FtmFailure::Violation(violation))
+}
+
+/// The first frame of a session under `policy`: what the peer grants and the frame's token. `None`: it
+/// follows another, so it is of no session that waits.
+///
+/// # Errors
+///
+/// How the session ends with it.
+fn begins<const SAMPLES: usize>(
+    measurement: &FtmMeasurement<'_>,
+    policy: &FtmPolicy<SAMPLES>,
+) -> Result<Option<(FtmAllocation, FtmDialogToken)>, FtmEnd> {
+    if measurement.follow_up.is_some() {
+        return Ok(None);
+    }
+    let granted = match measurement.response {
+        Some(FtmResponse::Granted(granted)) => granted,
+        Some(FtmResponse::Incapable) => return Err(FtmEnd::Failed(FtmFailure::PeerIncapable)),
+        Some(FtmResponse::Failed(after)) => {
+            return Err(FtmEnd::Failed(FtmFailure::PeerFailed(after)));
         }
-        if !measurement.information_elements.is_empty() {
-            return self.protocol_error(FtmRequesterError::UnexpectedInformationElements);
+        None => return Err(violation(FtmViolation::NoResponse)),
+    };
+    if !policy.admits(&granted) {
+        return Err(violation(FtmViolation::OtherSession));
+    }
+    match measurement.dialog_token {
+        None => Err(FtmEnd::Complete(granted)),
+        Some(_) if granted.ftms_per_burst.exchanges() == 0 => {
+            Err(violation(FtmViolation::TooManyFrames))
         }
-        let Some(pending) = self.owner.pending else {
-            return self.protocol_error(FtmRequesterError::MissingLocalTiming);
+        Some(token) => Ok(Some((granted, token))),
+    }
+}
+
+/// A frame behind the first of a session that was `granted`, the last with a token `pending`.
+///
+/// # Errors
+///
+/// How the session ends with it.
+fn follows<const SAMPLES: usize>(
+    measurement: &FtmMeasurement<'_>,
+    granted: &FtmAllocation,
+    pending: &mut Pending,
+    samples: &mut Vec<FtmExchange, SAMPLES>,
+    local: FtmLocalTimes,
+) -> Result<FtmHeard, FtmEnd> {
+    let FtmMeasurement {
+        dialog_token,
+        follow_up,
+        response,
+        ..
+    } = *measurement;
+    // The first frame again: it alone says what is granted, and follows none.
+    let first_again = pending.follow_up.is_none()
+        && follow_up.is_none()
+        && dialog_token.is_some()
+        && response == Some(FtmResponse::Granted(*granted));
+    if response.is_some() && !first_again {
+        return Err(violation(FtmViolation::OtherResponse));
+    }
+    if dialog_token == Some(pending.token) && follow_up == pending.follow_up {
+        return Ok(FtmHeard::Duplicate);
+    }
+    let exchange = follow_up.filter(|peer| peer.token == pending.token);
+    let heard = match (follow_up, dialog_token) {
+        // The last frame of a session names no token; with no follow-up either it says that alone.
+        (None, None) => return Err(FtmEnd::Complete(*granted)),
+        (None, Some(_)) if first_again => FtmHeard::Granted,
+        (Some(_), _) if exchange.is_some() => FtmHeard::Exchange,
+        // The peer sends a frame again as it was but for its token.
+        (Some(_), Some(_)) if follow_up == pending.follow_up => FtmHeard::Repeated,
+        (None | Some(_), _) => return Ok(FtmHeard::Stale),
+    };
+    if let Some(token) = dialog_token {
+        in_sequence(pending.token, token)?;
+    }
+    if let Some(peer) = exchange {
+        // The last exchange has its times in the last frame, which has no token.
+        let most = usize::from(granted.ftms_per_burst.exchanges())
+            .saturating_sub(usize::from(dialog_token.is_some()));
+        let exchange = FtmExchange {
+            peer,
+            local: pending.local,
         };
-
-        if measurement.fields.dialog_token == DialogToken::ZERO
-            && measurement.fields.follow_up_dialog_token == DialogToken::ZERO
-        {
-            if local_timing.is_some() {
-                return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
-            }
-            if let Err(error) = self.complete_with_terminal(measurement, negotiated) {
-                return self.protocol_error(error);
-            }
-            return Ok(FtmMeasurementDisposition::Complete {
-                samples: self.owner.samples.len(),
-            });
-        }
-
-        let sample = if measurement.fields.follow_up_dialog_token == pending.token() {
-            Some(FtmRawExchange {
-                dialog_token: pending.token(),
-                responder_departure_t1_ps: measurement.fields.tod,
-                initiator_arrival_t2_ps: pending.arrival_t2_ps,
-                initiator_ack_departure_t3_ps: pending.ack_departure_t3_ps,
-                responder_ack_arrival_t4_ps: measurement.fields.toa,
-                tod_error: measurement.fields.tod_error,
-                toa_error: measurement.fields.toa_error,
-            })
-        } else if self.is_last_body_retransmission(measurement) {
-            None
-        } else {
-            return Ok(FtmMeasurementDisposition::Stale);
-        };
-
-        if measurement.fields.dialog_token == DialogToken::ZERO {
-            if local_timing.is_some() {
-                return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
-            }
-            let Some(sample) = sample else {
-                return Ok(FtmMeasurementDisposition::Stale);
-            };
-            if self.owner.samples.len() >= usize::from(negotiated.ftms_per_burst.saturating_sub(1))
-            {
-                return self.protocol_error(FtmRequesterError::TooManyMeasurements);
-            }
-            self.push_sample(sample)?;
-            if let Err(error) = self.complete_with_terminal(measurement, negotiated) {
-                return self.protocol_error(error);
-            }
-            return Ok(FtmMeasurementDisposition::Complete {
-                samples: self.owner.samples.len(),
-            });
-        }
-
-        self.validate_next_dialog_token(pending.token(), measurement.fields.dialog_token)?;
-        let local_timing = self.validate_new_local_timing(measurement, local_timing)?;
-        let maximum_samples = usize::from(negotiated.ftms_per_burst.saturating_sub(1));
-        let disposition = if let Some(sample) = sample {
-            if self.owner.samples.len().saturating_add(1) >= maximum_samples {
-                return self.protocol_error(FtmRequesterError::TooManyMeasurements);
-            }
-            let sample_index = self.push_sample(sample)?;
-            FtmMeasurementDisposition::SampleAccepted {
-                dialog_token: pending.token(),
-                sample_index,
-            }
-        } else {
-            if self.owner.samples.len() >= maximum_samples {
-                return self.protocol_error(FtmRequesterError::TooManyMeasurements);
-            }
-            FtmMeasurementDisposition::DuplicateSample {
-                dialog_token: measurement.fields.follow_up_dialog_token,
-            }
-        };
-        self.owner.dialog_tokens.insert(local_timing.dialog_token);
-        self.owner.pending = Some(local_timing);
-        self.owner.last_measurement = Some(LastMeasurement {
-            fields: measurement.fields,
-            parameters: None,
-            information_elements: OwnedInformationElements::EMPTY,
-        });
-        Ok(disposition)
-    }
-
-    fn accept_initial_retransmission(
-        &mut self,
-        measurement: FtmMeasurement<'_>,
-        local_timing: Option<FtmLocalExchangeTiming>,
-        negotiated: FtmResponseParameters,
-    ) -> Result<FtmMeasurementDisposition, FtmRequesterError> {
-        let Some(pending) = self.owner.pending else {
-            return self.protocol_error(FtmRequesterError::MissingLocalTiming);
-        };
-        let Some(last) = self.owner.last_measurement else {
-            return self.protocol_error(FtmRequesterError::InitialRetransmissionMismatch);
-        };
-        if measurement.fields.dialog_token == DialogToken::ZERO
-            || measurement.fields.follow_up_dialog_token != DialogToken::ZERO
-            || measurement.parameters != Some(negotiated)
-            || last.parameters != Some(negotiated)
-            || last.fields.follow_up_dialog_token != DialogToken::ZERO
-            || !last
-                .information_elements
-                .matches(measurement.information_elements)
-        {
-            return self.protocol_error(FtmRequesterError::InitialRetransmissionMismatch);
-        }
-        self.validate_next_dialog_token(pending.token(), measurement.fields.dialog_token)?;
-        let local_timing = self.validate_new_local_timing(measurement, local_timing)?;
-        let information_elements =
-            self.own_information_elements(measurement.information_elements)?;
-        self.owner.dialog_tokens.insert(local_timing.dialog_token);
-        self.owner.pending = Some(local_timing);
-        self.owner.last_measurement = Some(LastMeasurement {
-            fields: measurement.fields,
-            parameters: measurement.parameters,
-            information_elements,
-        });
-        Ok(FtmMeasurementDisposition::InitialRetransmissionAccepted {
-            abandoned_dialog_token: pending.token(),
-            dialog_token: measurement.fields.dialog_token,
-        })
-    }
-
-    /// The session's end on its terminal frame.
-    ///
-    /// # Errors
-    ///
-    /// Information elements longer than the session keeps.
-    fn complete_with_terminal(
-        &mut self,
-        measurement: FtmMeasurement<'_>,
-        negotiated: FtmResponseParameters,
-    ) -> Result<(), FtmRequesterError> {
-        let information_elements = OwnedInformationElements::new(measurement.information_elements)?;
-        self.owner.pending = None;
-        self.owner.last_measurement = Some(LastMeasurement {
-            fields: measurement.fields,
-            parameters: measurement.parameters,
-            information_elements,
-        });
-        self.phase = FtmRequesterPhase::Complete {
-            negotiated,
-            termination: FtmSessionTermination::PeerTerminalFrame,
-        };
-        Ok(())
-    }
-
-    fn validate_negotiation(
-        &mut self,
-        negotiated: FtmResponseParameters,
-    ) -> Result<(), FtmRequesterError> {
-        let requested = self.owner.requester.config.parameters;
-        let request_format = requested.format_and_bandwidth();
-        let format_allowed = matches!(
-            negotiated.format_and_bandwidth,
-            FtmFormatAndBandwidth::NonHt20Mhz | FtmFormatAndBandwidth::HtMixed20Mhz
-        ) && (request_format == FtmFormatAndBandwidth::NoPreference
-            || request_format == negotiated.format_and_bandwidth);
-        if negotiated.number_of_bursts_exponent != 0
-            || negotiated.asap != FtmAsap::AsSoonAsPossible
-            || negotiated.asap_capable != FtmAsapCapability::Capable
-            || negotiated.ftms_per_burst == 0
-            || negotiated.ftms_per_burst > requested.ftms_per_burst()
-            || usize::from(negotiated.ftms_per_burst.saturating_sub(1)) > N
-            || negotiated.min_delta_ftm < requested.min_delta_ftm()
-            || negotiated.burst_duration == FtmBurstDuration::NoPreference
-            || negotiated.burst_duration.wire() > requested.burst_duration().wire()
-            || negotiated.burst_period != oer_protocols_ieee80211_wire::ftm::BurstPeriod::NONE
-            || !format_allowed
-        {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::UnsupportedNegotiation);
-        }
-        Ok(())
-    }
-
-    fn validate_next_dialog_token(
-        &mut self,
-        previous: DialogToken,
-        actual: DialogToken,
-    ) -> Result<(), FtmRequesterError> {
-        if self.owner.dialog_tokens.contains(actual) {
-            return self.protocol_error(FtmRequesterError::DialogTokenReused);
-        }
-        let expected = previous.next_nonzero();
-        if actual != expected {
-            return self
-                .protocol_error(FtmRequesterError::DialogTokenOutOfSequence { expected, actual });
-        }
-        Ok(())
-    }
-
-    fn own_information_elements(
-        &mut self,
-        bytes: &[u8],
-    ) -> Result<OwnedInformationElements, FtmRequesterError> {
-        match OwnedInformationElements::new(bytes) {
-            Ok(elements) => Ok(elements),
-            Err(error) => self.protocol_error(error),
+        if samples.len() >= most || samples.push(exchange).is_err() {
+            return Err(violation(FtmViolation::TooManyFrames));
         }
     }
+    let Some(token) = dialog_token else {
+        return Err(FtmEnd::Complete(*granted));
+    };
+    *pending = Pending {
+        token,
+        local,
+        follow_up,
+    };
+    Ok(heard)
+}
 
-    fn protocol_error<T>(&mut self, error: FtmRequesterError) -> Result<T, FtmRequesterError> {
-        self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-        Err(error)
+/// The tokens of a session's frames go up by one (IEEE Std 802.11-2024, 11.21.6.4.2.1).
+fn in_sequence(last: FtmDialogToken, actual: FtmDialogToken) -> Result<(), FtmEnd> {
+    let expected = last.next();
+    if actual == expected {
+        return Ok(());
     }
-
-    fn validate_new_local_timing(
-        &mut self,
-        measurement: FtmMeasurement<'_>,
-        local_timing: Option<FtmLocalExchangeTiming>,
-    ) -> Result<FtmLocalExchangeTiming, FtmRequesterError> {
-        if measurement.fields.dialog_token == DialogToken::ZERO {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::ZeroLocalDialogToken);
-        }
-        let Some(local_timing) = local_timing else {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::MissingLocalTiming);
-        };
-        if local_timing.token() != measurement.fields.dialog_token {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::LocalDialogTokenMismatch);
-        }
-        Ok(local_timing)
-    }
-
-    fn push_sample(&mut self, sample: FtmRawExchange) -> Result<usize, FtmRequesterError> {
-        let index = self.owner.samples.len();
-        if self.owner.samples.push(sample).is_err() {
-            self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
-            return Err(FtmRequesterError::TooManyMeasurements);
-        }
-        Ok(index)
-    }
-
-    fn is_last_body_retransmission(&self, measurement: FtmMeasurement<'_>) -> bool {
-        self.owner.last_measurement.is_some_and(|last| {
-            last.parameters.is_none()
-                && last.information_elements.matches(&[])
-                && last.fields.follow_up_dialog_token == measurement.fields.follow_up_dialog_token
-                && last.fields.tod == measurement.fields.tod
-                && last.fields.toa == measurement.fields.toa
-                && last.fields.tod_error == measurement.fields.tod_error
-                && last.fields.toa_error == measurement.fields.toa_error
-        })
-    }
+    Err(violation(FtmViolation::TokenOutOfSequence {
+        expected,
+        actual,
+    }))
 }
 
 #[cfg(test)]
