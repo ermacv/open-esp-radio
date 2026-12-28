@@ -20,6 +20,10 @@
 //! answering side keeps of a question it takes in the one step that answers it ([`Reply::answer`]): so an
 //! owner that went with a question is the asker's or the answerer's, and never lost between them.
 //!
+//! **Both places are erased as they are emptied**, by whoever takes a question or an answer out, the split that
+//! drops what an earlier pair left among them. So either may carry a secret that erases itself where it is
+//! taken to: none of its octets waits here for the next one.
+//!
 //! The ends wake through their notifies: `N` the answering end's (a question
 //! arrived), `M` the asking end's (its answer arrived). [`AtomicWaker`] is the
 //! default; which one an end takes says [`QueueNotify`].
@@ -106,7 +110,10 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Exchange<Q, A, N, M> {
     pub fn split(&mut self) -> Ends<'_, Q, A, N, M> {
         let (question, asked) = self.questions.split();
         let (answer, answered) = self.answers.split();
-        drop((asked.try_receive(), answered.try_receive()));
+        drop((
+            asked.try_receive_and_erase(),
+            answered.try_receive_and_erase(),
+        ));
         // ORDERING: Relaxed: no end exists yet, and what carries one to another context orders the two.
         self.side.stands.store(SERVED, Ordering::Relaxed);
         (
@@ -177,7 +184,7 @@ pub type Given<'a, Q, A, N, M> = (Result<A, LetGo<Q>>, Asking<'a, Q, A, N, M>);
 impl<Q, A, N, M> Asking<'_, Q, A, N, M> {
     /// What became of the question of this end, which is in work; `None` while it is.
     fn came(&self) -> Option<Result<A, LetGo<Q>>> {
-        if let Ok(answer) = self.answers.try_receive() {
+        if let Some(answer) = self.answers.try_receive_and_erase() {
             return Some(Ok(answer));
         }
         // ORDERING: Acquire: pairs with the answering side's `Release` store of either word, behind all
@@ -188,7 +195,7 @@ impl<Q, A, N, M> Asking<'_, Q, A, N, M> {
             return None;
         }
         // An answer that was given between the look above and that word.
-        if let Ok(answer) = self.answers.try_receive() {
+        if let Some(answer) = self.answers.try_receive_and_erase() {
             return Some(Ok(answer));
         }
         // Nobody answers it, and nobody took it: only an answer does.

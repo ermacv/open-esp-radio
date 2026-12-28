@@ -310,3 +310,34 @@ fn an_answer_outlives_its_end() {
     assert_eq!(came, Ok(2));
     assert_eq!(given!(asking.ask(3)).0, Err(LetGo(3)));
 }
+
+/// None of a question's octets waits in its place for the next one, nor any of an answer's, whoever took it out:
+/// the reply, the asker that has its question back, or the split behind a pair of ends that went.
+#[test]
+fn a_place_is_erased_as_it_is_emptied() {
+    const SECRET: [u8; 32] = [0xa5; 32];
+    const ERASED: [u8; 32] = [0; 32];
+    // Any octets are a value here, so an emptied place may be looked at.
+    let left = |end: &AffineSpscReceiver<'_, [u8; 32], 1>| end.look_in_turn(|octets| *octets);
+    let mut exchange = Exchange::<[u8; 32], [u8; 32]>::new();
+    {
+        let (asking, mut answering) = exchange.split();
+        let asked = asking.ask(SECRET);
+        assert_eq!(left(&answering.questions), SECRET);
+        let end = taken!(&mut answering).give(SECRET);
+        assert_eq!(left(&end.questions), ERASED);
+        assert_eq!(left(&asked.end.answers), SECRET);
+        let (came, asking) = given!(asked);
+        assert_eq!((came, left(&asking.answers)), (Ok(SECRET), ERASED));
+        // It is let go, and the asker takes it back.
+        let asked = asking.ask(SECRET);
+        drop(taken!(end));
+        let (came, asking) = given!(asked);
+        assert_eq!(came, Err(LetGo(SECRET)));
+        assert_eq!(left(&end.questions), ERASED);
+        // One is left behind with its ends.
+        drop(asking.ask(SECRET));
+    }
+    let (_asking, answering) = exchange.split();
+    assert_eq!(left(&answering.questions), ERASED);
+}

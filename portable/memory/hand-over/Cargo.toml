@@ -16,6 +16,7 @@ loom = ["dep:loom", "oer-portable-memory-waker/loom"]
 loom = { version = "0.7", optional = true, features = ["futures"] }
 oer-portable-values-bounded = { path = "../../values/bounded" }
 oer-portable-memory-waker = { path = "../waker" }
+zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
 static_assertions.workspace = true
