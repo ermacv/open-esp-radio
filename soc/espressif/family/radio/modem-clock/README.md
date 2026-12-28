@@ -7,8 +7,9 @@ facts alone: which module needs which clock, and the clocks' order. Radio module
 modem clock dependencies. `ModemClocks` keeps which modules are held, a place
 for each, and derives every dependency's edge from that: a module's acquire
 has the edges of the dependencies it lists that no other held module lists,
-its release the same, visiting them lowest vendor device first. A hold of a
-module held already and a release of one not held change nothing. For every
+its release the same, visiting them lowest vendor device first. Each hold is a guard of the
+chip's, so a module is held once and released once, and the accounting has no answer for
+anything else. For every
 module held once this is the vendor's count of each dependency, the
 analog-I2C master's (which the vendor keeps in another owner) included. The
 vendor's other exception, the Wi-Fi clock dependencies kept on while Wi-Fi is

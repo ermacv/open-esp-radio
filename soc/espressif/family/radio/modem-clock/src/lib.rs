@@ -6,8 +6,9 @@
 //! from that: a dependency is on while a held module lists it. Both an
 //! acquire and a release visit a module's dependencies from the lowest
 //! vendor device to the highest. A module's acquire has the edges of its
-//! dependencies that no other held module lists, its release the same; an
-//! acquire of a held module and a release of one not held change nothing.
+//! dependencies that no other held module lists, its release the same. Whether a
+//! module may be held or released now is not asked here and not answered: each hold is a guard of the
+//! chip's, which holds its module as it is made and releases it at its end.
 //!
 //! The vendor keeps a count a dependency, and the analog-I2C master's in
 //! another owner; a set of modules derives the same edges for every module
@@ -71,8 +72,6 @@ pub struct ModemClocks<T: ModemClockTable> {
 /// What a release did.
 #[derive(Eq, PartialEq)]
 pub enum Released<D> {
-    /// The module was not held: nothing changed.
-    NotHeld,
     /// Released, other modules still held: the dependencies whose release
     /// edge is due.
     Held { edges: Set<D> },
@@ -92,7 +91,6 @@ impl<D> Copy for Released<D> {}
 impl<D: Member + fmt::Debug> fmt::Debug for Released<D> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotHeld => formatter.write_str("NotHeld"),
             Self::Held { edges } => formatter
                 .debug_struct("Held")
                 .field("edges", edges)
@@ -147,8 +145,8 @@ impl<T: ModemClockTable> ModemClocks<T> {
 
     /// Hold `module`: the dependencies whose acquire edge is due, those it
     /// lists that no other held module lists. The first hold of anything
-    /// publishes the modem's power state first (`publish`). A module
-    /// already held changes nothing and has no edge.
+    /// publishes the modem's power state first (`publish`). The module is a guard's
+    /// that is being made, so nobody holds it.
     pub fn acquire(&mut self, module: T::Module, publish: impl FnOnce()) -> Set<T::Dependency> {
         if self.modules.is_empty() {
             publish();
@@ -160,11 +158,8 @@ impl<T: ModemClockTable> ModemClocks<T> {
 
     /// Release `module`: the dependencies whose release edge is due, those
     /// it lists that no module still held lists, and whether it was the
-    /// last held module.
+    /// last held module. The module is a guard's that ends, so it is held.
     pub fn release(&mut self, module: T::Module) -> Released<T::Dependency> {
-        if !self.modules.contains(module) {
-            return Released::NotHeld;
-        }
         let rest = self.modules.without(Set::of(module));
         let edges = T::dependencies(module).without(Self::listed_by(rest));
         self.modules = rest;

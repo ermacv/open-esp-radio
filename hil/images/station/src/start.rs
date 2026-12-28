@@ -116,6 +116,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
+    let (_clocks, shares) = chip.clocks.running();
     let (station, rights) = station::start(
         &hart,
         chip.rights,
@@ -127,6 +128,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
         station::Devices {
             radio: chip.radio,
+            reference: shares.radio,
             mac_events: chip.mac_events,
             alarm: chip.timg0_alarm,
             ecc: chip.ecc,
@@ -162,7 +164,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         (addresses.station.get(), u64::from(seed)),
     );
 
-    let (_clocks, shares) = chip.clocks.running();
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
     let mut clocks = clocks.on(CryptoSource::Reference240);
     let clocks = clocks.lend();

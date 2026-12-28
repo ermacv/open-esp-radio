@@ -106,11 +106,10 @@ fn edges(set: Set<Fixture>) -> Vec<Fixture> {
 }
 
 /// The edges of a release, and whether it was the last.
-fn released(released: Released<Fixture>) -> (Vec<Fixture>, Option<bool>) {
+fn released(released: Released<Fixture>) -> (Vec<Fixture>, bool) {
     match released {
-        Released::NotHeld => (Vec::new(), None),
-        Released::Held { edges: set } => (edges(set), Some(false)),
-        Released::Last { edges: set } => (edges(set), Some(true)),
+        Released::Held { edges: set } => (edges(set), false),
+        Released::Last { edges: set } => (edges(set), true),
     }
 }
 
@@ -190,7 +189,7 @@ fn a_dependency_two_held_modules_list_has_no_edge_at_a_third_lister() {
         assert!(clocks.on(dependency));
     }
     assert_eq!(out, [Fixture::Ieee802154ApbAndMac]);
-    assert_eq!(last, Some(false));
+    assert!(!last);
 }
 
 #[test]
@@ -209,21 +208,6 @@ fn the_analog_i2c_master_edge_follows_its_last_lister() {
             .0
             .contains(&Fixture::AnalogI2cMaster)
     );
-    assert!(none_on(&clocks));
-}
-
-#[test]
-fn a_held_module_held_again_and_a_free_one_released_change_nothing() {
-    let mut clocks = Clocks::new();
-    let mut publications = 0;
-    let first = clocks.acquire(Module::Phy, || publications += 1);
-    assert!(!edges(first).is_empty());
-    assert!(edges(clocks.acquire(Module::Phy, || publications += 1)).is_empty());
-    assert_eq!(publications, 1);
-    assert_eq!(clocks.release(Module::Wifi), Released::NotHeld);
-    assert!(clocks.holds(Module::Phy));
-    assert_eq!(clocks.release(Module::Phy), Released::Last { edges: first });
-    assert_eq!(clocks.release(Module::Phy), Released::NotHeld);
     assert!(none_on(&clocks));
 }
 
@@ -254,21 +238,17 @@ fn the_power_state_is_published_at_the_first_hold_and_withdrawn_at_the_last() {
     clocks.acquire(Module::Phy, || publications += 1);
     clocks.acquire(Module::Wifi, || publications += 1);
     assert_eq!(publications, 1, "a second holder does not publish again");
-    assert_eq!(released(clocks.release(Module::Phy)).1, Some(false));
-    assert_eq!(released(clocks.release(Module::Wifi)).1, Some(true));
+    assert!(!released(clocks.release(Module::Phy)).1);
+    assert!(released(clocks.release(Module::Wifi)).1);
     assert!(none_on(&clocks));
     clocks.acquire(Module::Wifi, || publications += 1);
     assert_eq!(publications, 2, "the next epoch publishes again");
-    assert_eq!(released(clocks.release(Module::Wifi)).1, Some(true));
+    assert!(released(clocks.release(Module::Wifi)).1);
 }
 
 #[test]
 fn a_release_shows_what_it_did() {
     let edges = Set::of_each([Fixture::WifiMac]);
-    assert_eq!(
-        std::format!("{:?}", Released::<Fixture>::NotHeld),
-        "NotHeld"
-    );
     assert_eq!(
         std::format!("{:?}", Released::Held { edges }),
         "Held { edges: {WifiMac} }"

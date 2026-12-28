@@ -23,6 +23,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
 use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
     AlarmInterrupt, AlarmParts, Group0,
 };
+use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
@@ -168,6 +169,8 @@ pub struct Rows {
 /// The devices.
 pub struct Devices {
     pub radio: RadioHardware,
+    /// The radio's share of the clock tree (`Shares::radio`).
+    pub reference: Reference,
     pub mac_events: MacInterruptEventRegisters,
     /// The timer of the radio's level.
     pub alarm: AlarmParts<Group0>,
@@ -239,6 +242,7 @@ pub fn start(
 ) -> Result<(Station, Rights<OfProgram>), StartFault> {
     let Devices {
         radio: hardware,
+        reference,
         mac_events,
         alarm,
         ecc,
@@ -294,6 +298,7 @@ pub fn start(
         dma,
         radio::Found {
             radio: hardware,
+            reference,
             seen,
             identity,
             cycles,
