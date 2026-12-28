@@ -22,9 +22,10 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold,
     Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
-    NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, Question, QueueId, RX_BLOCK_ACK_WINDOW,
-    Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Silence, Sleep, Told,
-    VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own, withdraw_queue,
+    NotLaid, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
+    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
+    Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
+    withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -630,6 +631,9 @@ pub trait Parts<
     /// Each interface looks at its two lines ([`Line::look`]), and writes what it owes a peer next,
     /// once what it wrote before left the port.
     fn write_own(&mut self, port: &mut P, now: Instant);
+
+    /// Whether a frame but the network's lies in the port ([`Part::own_frames`]).
+    fn own_frames(&self, port: &P) -> OwnFrames;
 
     /// The buffers that the port keeps from the network, for what the interfaces write themselves
     /// and for the blocks that their controllers are owed.
@@ -1404,6 +1408,10 @@ where
         self.0.write_own(port, now);
     }
 
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        self.0.own_frames(port)
+    }
+
     fn publish_own<D>(
         &mut self,
         port: &mut P,
@@ -1576,6 +1584,10 @@ where
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
+    }
+
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        self.0.own_frames(port)
     }
 
     fn publish_own<D>(
@@ -1837,6 +1849,13 @@ where
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
         self.1.write_own(port, now);
+    }
+
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        match self.0.own_frames(port) {
+            OwnFrames::None => self.1.own_frames(port),
+            OwnFrames::Lie => OwnFrames::Lie,
+        }
     }
 
     fn publish_own<D>(
@@ -3243,10 +3262,67 @@ impl<
         });
     }
 
+    /// Whether a frame of the interface's own lies in the port: one of a line, or one in a list that lost
+    /// its line ([`Line::given_up`]) and leaves as it comes to the head.
+    fn own_frames<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
+    ) -> OwnFrames
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        if self.lines().any(|line| line.lies().is_some())
+            || own_now(port, I::ROLE, |now| now.laid.get() != 0)
+        {
+            OwnFrames::Lie
+        } else {
+            OwnFrames::None
+        }
+    }
+
     /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free
     /// and `turn` is the frame's; none of the category `but`. `more` says whether data waits for a
     /// peer.
+    ///
+    /// An interface without a frame of its own answers at once: [`Self::write_own`] looked at its lines
+    /// in this section, at the same time.
     fn publish_own<D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        gate: &OpenGate<'_, 'id>,
+        starting: &mut Turns<'_, D>,
+        turn: (OwnTurn, Option<WmmAccessCategory>),
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
+    ) -> Publishing
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+        D: BackoffSource,
+    {
+        if self.own_frames(port) == OwnFrames::None {
+            #[cfg(test)]
+            self.finds_nothing(|part| part.publish_lying(port, gate, starting, turn, more));
+            return Publishing::Nothing;
+        }
+        self.publish_lying(port, gate, starting, turn, more)
+    }
+
+    /// The walk that was left out finds nothing, and leaves the lines, the questions and the station's word as
+    /// they are.
+    #[cfg(test)]
+    fn finds_nothing(&mut self, walk: impl FnOnce(&mut Self) -> Publishing) {
+        let stands = |part: &Self| {
+            let lines: std::vec::Vec<_> = part.lines().map(Line::key).collect();
+            let queries: std::vec::Vec<_> =
+                part.plane.links().map(|peer| part.query(peer)).collect();
+            (lines, queries, std::format!("{:?}", part.says))
+        };
+        let before = stands(self);
+        assert_eq!(walk(self), Publishing::Nothing);
+        assert_eq!(stands(self), before);
+    }
+
+    /// [`Self::publish_own`], of an interface that may have a frame there.
+    fn publish_lying<D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,

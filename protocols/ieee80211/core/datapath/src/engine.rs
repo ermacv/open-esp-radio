@@ -1073,6 +1073,30 @@ pub enum OwnTurn {
     Missed,
 }
 
+/// Whether a publication behind another one of the same section may find something.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Again {
+    /// It finds nothing until a frame is laid or written: this one went over each category until its
+    /// hardware queue was busy or no head of it was left to go, and nobody's turn hangs on what it sent.
+    ByAFrame,
+    Anyway,
+}
+
+/// Whether frames that are no data of the network's lie in the port.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnFrames {
+    Lie,
+    None,
+}
+
+/// Whether the network's answers brought a frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Answered {
+    /// One was laid at least.
+    Laid,
+    Nothing,
+}
+
 /// What a pass of grants did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Granting {
@@ -1405,7 +1429,11 @@ where
     /// data, and then it is nobody's and its frame is lost.
     ///
     /// Longest run: an answer a buffer out, `LENT` at most.
-    fn answers<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
+    fn answers<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Answered {
+        let mut answered = Answered::Nothing;
         while let Some(answer) = turn.network.answer() {
             let (peer, priorities, room, said) = answer.into_parts();
             let Said::Written { payload, more } = said else {
@@ -1416,7 +1444,7 @@ where
                 .parts
                 .lay::<MSDU>(turn.port, peer, room, payload, turn.now)
             {
-                Ok(()) => {}
+                Ok(()) => answered = Answered::Laid,
                 Err(NotLaid::Refused(reason)) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
                 }
@@ -1432,6 +1460,7 @@ where
                 }
             }
         }
+        answered
     }
 
     /// Take what the network raised. A bit for a peer
@@ -1715,17 +1744,23 @@ where
     /// What the network answers in the turn is laid before the publication, so a chain is as
     /// long as what waits lets it be; an answer that comes later is waited for by nobody.
     ///
+    /// The publication behind one is left out where it would find nothing ([`Again`]).
+    ///
     /// Longest run: `LENT` + budget lays, the budget's grants, a publication a hardware
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.budget;
+        let mut again = Again::Anyway;
         let rest = loop {
+            let mut answered = Answered::Nothing;
             if self.data == Data::Flowing {
                 self.parts.beat(turn.port, &self.queues, turn.now);
             }
             let granted = loop {
-                self.answers(turn);
+                if self.answers(turn) == Answered::Laid {
+                    answered = Answered::Laid;
+                }
                 self.raises(turn);
                 let asking = self.asking(turn.port);
                 self.queues.level(&asking);
@@ -1738,7 +1773,20 @@ where
             self.end_polls(turn.port);
             // Behind the grants: what the data left the port is the engine's own.
             self.parts.write_own(turn.port, turn.now);
-            if self.publish(turn) == Publishing::Nothing {
+            let did = if again == Again::ByAFrame
+                && answered == Answered::Nothing
+                && self.parts.own_frames(turn.port) == OwnFrames::None
+            {
+                self.parts.end_window(turn.port, &self.queues);
+                #[cfg(test)]
+                assert_eq!(self.publish(turn).0, Publishing::Nothing);
+                Publishing::Nothing
+            } else {
+                let (did, next) = self.publish(turn);
+                again = next;
+                did
+            };
+            if did == Publishing::Nothing {
                 break match granted {
                     Granting::Owed => Rest::Round,
                     Granting::Granted | Granting::Nothing => Rest::Event,
@@ -1798,6 +1846,22 @@ where
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
+        // Nobody asks, or nothing more may be lent: known before anything is worked out of either.
+        let lent = *budget != 0 && turn.port.rooms_out().get() >= LENT;
+        if lent || *self.queues.waits() == QueueSet::EMPTY {
+            #[cfg(test)]
+            assert_eq!(self.grants_among(turn, budget), Granting::Nothing);
+            return Granting::Nothing;
+        }
+        self.grants_among(turn, budget)
+    }
+
+    /// [`Self::grants`], of queues that something waits for.
+    fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+        budget: &mut u8,
+    ) -> Granting {
         // Whose frames stay when a buffer is short: also a poll's answer behind the window.
         let standing = self.going(turn.port);
         let going = self.going_now(turn.port);
@@ -1851,11 +1915,11 @@ where
     }
 
     /// Publish each access category's lists whose hardware queue is free:
-    /// what it did.
+    /// what it did, and whether another behind it may do anything.
     fn publish<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
-    ) -> Publishing {
+    ) -> (Publishing, Again) {
         self.parts.end_window(turn.port, &self.queues);
         let mut going = self.going_now(turn.port);
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
@@ -1865,7 +1929,7 @@ where
         }
         let first = self.first();
         let GateNow::Open(gate) = self.gate.now() else {
-            return Publishing::Nothing;
+            return (Publishing::Nothing, Again::Anyway);
         };
         let (queues, parts) = (&self.queues, &mut self.parts);
         let mut starting = Turns {
@@ -1879,9 +1943,22 @@ where
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
-        let beacon = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more);
+        // One look at them for the three turns: a publication writes none.
+        let lie = parts.own_frames(turn.port);
+        let publish_own = |parts: &mut S, port: &mut P, starting: &mut Turns<'_, _>, turn| {
+            if lie == OwnFrames::None {
+                #[cfg(test)]
+                assert_eq!(
+                    parts.publish_own(port, &gate, starting, turn, &more),
+                    Publishing::Nothing
+                );
+                return Publishing::Nothing;
+            }
+            parts.publish_own(port, &gate, starting, turn, &more)
+        };
+        let beacon = publish_own(parts, turn.port, &mut starting, OwnTurn::Beacon);
         parts.rest_behind(&mut going, turn.now);
-        let own = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more);
+        let own = publish_own(parts, turn.port, &mut starting, OwnTurn::First);
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
         let data = publish_chosen(
@@ -1902,13 +1979,24 @@ where
                 parts.attempt(port, &gate, queue, form, &mut starting, events)
             },
         );
-        for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
-            if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
-                parts.data_went(category);
+        if data == Publishing::Went {
+            for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
+                if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
+                    parts.data_went(category);
+                }
             }
         }
-        let missed = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more);
-        beacon.and(own).and(data).and(missed)
+        let missed = publish_own(parts, turn.port, &mut starting, OwnTurn::Missed);
+        let did = beacon.and(own).and(data).and(missed);
+        // The clients go behind the last of the group's window, a client that sleeps is brought the next
+        // when what its poll chose was dropped, and an own frame goes one at a time.
+        let again =
+            if first.is_some() || self.parts.sleeper() == Sleeper::One || lie == OwnFrames::Lie {
+                Again::Anyway
+            } else {
+                Again::ByAFrame
+            };
+        (did, again)
     }
 
     /// Settle every chain the port ended.
