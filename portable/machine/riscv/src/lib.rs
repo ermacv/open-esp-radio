@@ -311,6 +311,11 @@ mod tests {
 #[cfg(target_arch = "riscv32")]
 pub mod steps {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    #[expect(
+        unsafe_code,
+        reason = "a measure: beside the code that runs without the cache"
+    )]
+    #[unsafe(link_section = ".critical.bss.steps_of_ring")]
     pub static STEPS_OF_RING: [[AtomicU32; 2]; 16] =
         [const { [const { AtomicU32::new(0) }; 2] }; 16];
     /// The last events of the relay's queue: the time in us, shifted by four, and what: 0 and 1 a

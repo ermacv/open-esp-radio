@@ -643,7 +643,6 @@ region = "sram"
 requires = "strict-data"
 inputs = [
     [".critical.bss", ".critical.bss.*"],
-    [".bss.*STEPS_OF_RING*"],
     [".flash.critical.bss", ".flash.critical.bss.*"],
 ]
 
