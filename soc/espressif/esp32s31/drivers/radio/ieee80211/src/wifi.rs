@@ -34,6 +34,7 @@ use core::task::{Context, Poll};
 use crate::transmit::ResponseSnr;
 use oer_ip_espressif_modem_pwr_block::MacTime;
 use oer_ip_espressif_wifi_mac_block::{
+    ChannelBusy,
     events::MacInterruptSeen,
     transmit::{TxInstallation, TxRoom},
 };
@@ -640,6 +641,12 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// What was served in the last run that ended, and how.
     pub const fn last_run(&self) -> &LastRun<W::Ring> {
         &self.parts.last
+    }
+
+    /// How long the primary channel was busy, this board's own frames among it: two readings give the
+    /// time between them. `None`: no radio runs, whose MAC counts nothing.
+    pub fn channel_busy(&mut self) -> Option<Reading<ChannelBusy>> {
+        Some(self.parts.radio.runs()?.mac.open().mac().channel_busy())
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.

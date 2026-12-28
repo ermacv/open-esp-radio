@@ -6,10 +6,10 @@ use oer_hil_agent::{
     serve::{Ran, Run, Unanswered},
 };
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Category, Command, Ending, GroupHeard,
-    GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved, MovedUnder, Pace,
-    Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renewed, Sent, Settled,
-    Stopped, Taken,
+    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
+    GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Moved,
+    MovedUnder, Pace, Probed, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renewed,
+    Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
@@ -323,6 +323,9 @@ impl Owner {
             Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
             Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
             Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
+            Command::WatchChannel(asked) => {
+                self.whole(command, Ask::WatchChannel(asked.micros)).await?
+            }
             Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
             Command::Send(asked) => Answer::Sent(self.send(asked).await?),
             Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
@@ -395,6 +398,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
+        Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),

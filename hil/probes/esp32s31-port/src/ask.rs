@@ -34,6 +34,8 @@ pub(crate) enum Ask {
     Listen(Listen),
     Move(Move),
     SetRate(Rate),
+    /// Watch the channel in windows of so many microseconds.
+    WatchChannel(u32),
     Lines,
     /// Frames are to go: the counts of what settles begin anew.
     Begins(To),
