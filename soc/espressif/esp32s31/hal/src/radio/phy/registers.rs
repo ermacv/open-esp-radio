@@ -2,10 +2,10 @@
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
 use oer_ip_espressif_fe_block::registers as fe;
-use oer_ip_espressif_wifi_bb_block::clocked::{ClockedBy, clocks};
+use oer_ip_espressif_wifi_bb_block::clocked::clocks;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, ClockedBy, Placement};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::radio::domain::WithCalibration;

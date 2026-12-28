@@ -10,15 +10,15 @@ use oer_ip_espressif_modem_pwr_block::{
     MacLocalTime, MacPowerInterruptRegisters, MacTime, WifiPowerWords,
 };
 use oer_ip_espressif_wifi_bb_block::{
-    clocked as wifi_bb,
+    clocked::clocks as baseband,
     registers::{LowRateReceiver, NoiseFloor},
 };
 use oer_ip_espressif_wifi_mac_block::{
-    BusClocked, ClockedBy, Mac, Off, Open, Unreset, clocks,
+    BusClocked, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
     registers::resets,
 };
-use oer_portable_machine_mmio::{At, Placement, Reaches, ResetBy};
+use oer_portable_machine_mmio::{At, ClockedBy, Placement, Reaches, ResetBy};
 use oer_portable_values_counter::Reading;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -60,8 +60,7 @@ pub trait MacPlacement: sealed::Sealed {
     type Power: Placement;
     /// The placement of the parts of `WIFI_BB`, whose receive block's clock is the one of the MAC's
     /// register bus.
-    type Baseband: Placement
-        + for<'m> wifi_bb::ClockedBy<wifi_bb::clocks::Bus, WifiBus<'m, Self::Mac>>;
+    type Baseband: Placement + for<'m> ClockedBy<baseband::Bus, WifiBus<'m, Self::Mac>>;
 }
 
 impl MacPlacement for Chip {
@@ -85,10 +84,7 @@ impl<'m, P: Placement> WifiBus<'m, P> {
     }
 }
 
-impl wifi_bb::ClockedBy<wifi_bb::clocks::Bus, WifiBus<'_, <Chip as MacPlacement>::Mac>>
-    for At<instances::WifiBb>
-{
-}
+impl ClockedBy<baseband::Bus, WifiBus<'_, <Chip as MacPlacement>::Mac>> for At<instances::WifiBb> {}
 
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.
 impl ClockedBy<clocks::Mac, WifiPowered<'_, <Chip as MacPlacement>::Radio>>

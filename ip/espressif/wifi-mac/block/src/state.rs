@@ -22,7 +22,7 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
+use oer_portable_machine_mmio::{ClockedBy, Placement, ResetBy, ResetLine};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, hold, settle};
 
 use crate::mac::ColdStart;
@@ -38,13 +38,6 @@ pub mod clocks {
     /// Its register bus's.
     pub enum Bus {}
 }
-
-/// A placement whose clock of the role `R` runs as long as a value of `C` exists: the owner of the
-/// clock's word makes one, and says here of which instance it is the proof.
-///
-/// The block switches no clock on and does not say that it is on. It names what it needs, and what it
-/// is given shows it.
-pub trait ClockedBy<R, C>: Placement {}
 
 /// A MAC whose clocks are off, or are let go: nothing of it is read or written, for behind a closed
 /// clock a write is lost and says nothing of it.

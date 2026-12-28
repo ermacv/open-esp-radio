@@ -2,12 +2,12 @@
 //! compared, each on a journal of its own.
 
 use oer_ip_espressif_wifi_bb_block::{
-    clocked::{ClockedBy, clocks},
+    clocked::clocks,
     registers::{
         Agc, Channel, Clock as Gate, Configuration, LowRateReceiver, NoiseFloor, ReceiverAgc, SIZE,
     },
 };
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Region, compare_runs};
 use oer_portable_values_address_space::Address;
 
