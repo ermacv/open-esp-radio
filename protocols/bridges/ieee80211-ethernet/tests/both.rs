@@ -549,6 +549,8 @@ fn the_frames_of_two_interfaces_do_not_mix() {
         pass!(engine, both, model, &mut cx);
         assert_eq!((read(station), read(access_point)), (vec![4], vec![3]));
         pass!(engine, both, model, &mut cx);
+        // The next round takes what came home.
+        let _ = engine.received(&mut turn!(both, model));
         assert_eq!(model.places_held(), 0);
     });
 }
@@ -583,6 +585,8 @@ fn a_full_lane_of_one_stops_the_other_in_nothing() {
         pass!(engine, both, model, &mut cx);
         assert_eq!(read(station), [3]);
         pass!(engine, both, model, &mut cx);
+        // The next round takes what came home.
+        let _ = engine.received(&mut turn!(both, model));
         assert_eq!(model.places_held(), 0);
     });
 }
@@ -646,6 +650,8 @@ fn the_end_of_one_touches_nothing_of_the_other() {
             pass!(engine, both, model, &mut cx);
         }
         assert!(home && both.station().poll_end_copies(&mut cx).is_ready());
+        // The next round takes what came home.
+        let _ = engine.received(&mut turn!(both, model));
         assert_eq!(model.places_held(), 0, "the unread frame is home");
         assert_eq!(
             model.buffers_free().get(),

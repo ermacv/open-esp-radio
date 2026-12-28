@@ -313,7 +313,8 @@ pub trait ReceiveSide {
     fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal;
     /// [`Receive::came`].
     fn came(&mut self, served: &mut Self::Serving);
-    /// Whether a round has work: a loan came home, or a place is free for a unit that is down. The
+    /// Whether a round has work: a place is free for a unit that is down, or a loan came home that
+    /// somebody waits for ([`Facts::rx`](oer_protocols_ieee80211_contracts_lower_mac::Facts::rx)). The
     /// ring of a port that serves it itself is served for the answer where a walk is owed
     /// ([`Receive::look`]); `None`: no ring is served.
     fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal;
@@ -431,17 +432,23 @@ impl<
 
     #[oer_portable_memory_hot::uncached]
     fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
-        if self.staging.came_home().is_raised() {
-            return Signal::Raised;
-        }
+        // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
+        // run whoever waits for all of its memory. A ring that stands without a spare waits for a
+        // place too: the arena has a buffer a staging place beyond the ring's (`RxSide::new`), so
+        // with no spare and no unit down every place holds one. Nobody else waits: the next round
+        // takes it.
         if !self.staging.has_room().is_raised() {
-            return Signal::Quiet;
+            return self.staging.came_home();
         }
+        let nobody_down = match &served {
+            Some(_) => Signal::Quiet,
+            None => self.staging.came_home(),
+        };
         if let Some(served) = served {
             self.receive.look(served);
         }
         match self.receive.ends.down.is_empty() {
-            true => Signal::Quiet,
+            true => nobody_down,
             false => Signal::Raised,
         }
     }

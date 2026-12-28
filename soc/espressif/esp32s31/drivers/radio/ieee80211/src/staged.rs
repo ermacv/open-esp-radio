@@ -204,7 +204,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         }
     }
 
-    /// Whether a round has something to do before its queue is looked at: a buffer came home.
+    /// Whether a buffer came home that no round took.
     pub fn came_home(&self) -> Signal {
         match H::SET.resting() {
             0 => Signal::Quiet,

@@ -543,6 +543,25 @@ fn the_receive_fact_stands_while_a_round_has_work() {
 }
 
 #[test]
+fn a_loan_that_frees_the_only_place_is_told() {
+    installed(|mut model, rights| {
+        suite::a_loan_that_frees_the_only_place_is_told(&mut model, rights)
+    });
+}
+
+#[test]
+fn a_ring_that_stands_goes_on_as_a_loan_comes_home() {
+    installed(|mut model, rights| {
+        suite::a_ring_that_stands_goes_on_as_a_loan_comes_home(&mut model, rights, 6);
+    });
+}
+
+#[test]
+fn a_loan_that_a_stop_waits_for_is_told() {
+    installed(|mut model, rights| suite::a_loan_that_a_stop_waits_for_is_told(&mut model, rights));
+}
+
+#[test]
 fn a_unit_that_found_no_free_place_is_told_behind_the_round() {
     installed(|mut model, rights| {
         suite::a_unit_that_found_no_free_place_is_told_behind_the_round(&mut model, rights);
