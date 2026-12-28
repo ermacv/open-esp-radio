@@ -104,7 +104,7 @@ fn a_refused_adoption_never_reaches_the_context_or_the_image_callback() {
 #[test]
 fn context_failure_returns_the_original_observation_without_replaying_initialization() {
     let log = Log::new();
-    let failure = BootError::NoInterruptStack { hart: 1 };
+    let failure = BootError::NoInterruptStack;
     let result = complete::<Chip<'_>, NoBindings>(
         log.owners(),
         support::arm,
@@ -144,7 +144,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         class: Class::ConfigurationBoot,
         domain: Domain::Boot,
         reason: 1,
-        hart: 0,
+        hart: crate::fault_record::HartId::new(0),
         context: 0,
         start: 0,
     };
@@ -166,12 +166,12 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
                 output.borrow().as_slice(),
                 b"the reset, previous boot failure"
             );
-            Err(BootError::NoInterruptStack { hart: 1 })
+            Err(BootError::NoInterruptStack)
         },
     );
     assert!(matches!(
         result,
-        Err(Error::Context(BootError::NoInterruptStack { hart: 1 }))
+        Err(Error::Context(BootError::NoInterruptStack))
     ));
     assert!(previous.peek().is_err());
     assert!(!output.borrow().is_empty());

@@ -3,9 +3,11 @@
 /// What the start writes into each word of a stack.
 pub const PAINT: u32 = 0xa55a_a55a;
 
-/// The octets of a stack from its top down to the deepest word that was written.
+use oer_portable_values_address_space::Offset;
+
+/// How far a stack was written, from its top down to the deepest word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Depth(usize);
+pub struct Depth(Offset);
 
 /// The depths of one hart's two stacks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,14 +17,16 @@ pub struct HartDepths {
 }
 
 impl Depth {
-    /// Of a stack of `length` octets, whose `words` are given from its bottom up.
-    pub fn of(length: usize, words: impl Iterator<Item = u32>) -> Self {
-        let plain = words.take_while(|word| *word == PAINT).count();
-        Self(length.saturating_sub(plain.saturating_mul(size_of::<u32>())))
+    /// Of a stack of `length`, whose `words` are given from its bottom up.
+    pub fn of(length: Offset, words: impl Iterator<Item = u32>) -> Self {
+        Self(
+            words
+                .take_while(|word| *word == PAINT)
+                .fold(length, |rest, _| rest.saturating_sub(Offset::new(4))),
+        )
     }
 
-    /// Its octets.
-    pub const fn octets(self) -> usize {
+    pub const fn octets(self) -> Offset {
         self.0
     }
 }
@@ -31,8 +35,9 @@ impl Depth {
 mod tests {
     use super::*;
 
-    fn depth(stack: &[u32]) -> usize {
-        Depth::of(size_of_val(stack), stack.iter().copied()).octets()
+    fn depth(stack: &[u32]) -> u32 {
+        let length = Offset::of_usize(size_of_val(stack)).unwrap();
+        Depth::of(length, stack.iter().copied()).octets().get()
     }
 
     #[test]

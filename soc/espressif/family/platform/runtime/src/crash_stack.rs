@@ -14,7 +14,13 @@
 //! read.
 
 use crate::fault_record::{SUM, fold};
+#[cfg(any(test, target_arch = "riscv32"))]
+use crate::stacks::Stretch;
 use crate::starts::Start;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_values_address_space::Address;
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+use oer_portable_values_address_space::Image;
 
 /// How many addresses are kept, from `sp` up.
 ///
@@ -47,10 +53,10 @@ pub struct CrashStack {
 
 impl CrashStack {
     /// Keep the addresses among `stack`, the words from `sp` up, that lie in one of the
-    /// stretches of `code`, each from its first octet up to its end.
+    /// spans of `code`.
     #[cfg(any(test, target_arch = "riscv32"))]
     #[optimize(size)]
-    fn keep(&mut self, start: Start, stack: impl Iterator<Item = u32>, code: &[[u32; 2]]) {
+    fn keep(&mut self, start: Start, stack: impl Iterator<Item = u32>, code: &[Option<Stretch>]) {
         self.made_in = 0;
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.addresses = [0; ADDRESSES];
@@ -60,7 +66,8 @@ impl CrashStack {
             let is_code = word.is_multiple_of(2)
                 && code
                     .iter()
-                    .any(|[start, end]| (*start..*end).contains(&word));
+                    .flatten()
+                    .any(|span| span.contains(Address::new(word)));
             if !is_code {
                 continue;
             }
@@ -119,7 +126,11 @@ pub fn last(each: impl FnMut(Found)) {
 /// `sp` lies there.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 #[optimize(size)]
-pub(crate) fn keep(hart: usize, sp: usize, start: Option<Start>) {
+pub(crate) fn keep(
+    hart: oer_soc_espressif_family_contracts_platform::Hart,
+    sp: Address<Image>,
+    start: Option<Start>,
+) {
     if let (Some(start), Some(stack), Some(mut kept)) =
         (start, crate::stacks::above(hart, sp), KEPT.try_lock())
     {
@@ -131,7 +142,12 @@ pub(crate) fn keep(hart: usize, sp: usize, start: Option<Start>) {
 mod tests {
     use super::*;
 
-    const CODE: [[u32; 2]; 2] = [[0x5001_0000, 0x5001_1000], [0x2f00_0000, 0x2f00_0100]];
+    const CODE: [Option<Stretch>; 3] = [
+        Stretch::new(Address::new(0x5001_0000), Address::new(0x5001_1000)),
+        // An image without hot code.
+        None,
+        Stretch::new(Address::new(0x2f00_0000), Address::new(0x2f00_0100)),
+    ];
 
     fn start(number: u32) -> Start {
         Start::new(number).unwrap()
