@@ -544,7 +544,7 @@ impl<
 }
 
 /// A measure: a look without a reason walks too, and says what it found.
-const SHADOW: bool = true;
+const SHADOW: bool = false;
 /// When a look without a reason found a unit; zero: nothing waits for its word.
 static UNSAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
