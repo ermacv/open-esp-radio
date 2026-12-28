@@ -10,8 +10,8 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
     BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, GetUnservedLines, HartStacks,
-    LockupException, PlatformPanic, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
-    UnservedLines,
+    LockupException, PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation,
+    TrapState, UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -119,8 +119,13 @@ fn told(stood: stood::Stood) -> Stood {
 fn end(end: &start::End<Trapped>) -> End {
     match end {
         start::End::Unrecorded => End::Unrecorded,
-        start::End::Bootstrap(stage) => End::Bootstrap {
+        start::End::Bootstrap { stage, refused } => End::Bootstrap {
             stage: named(stage.name()),
+            refused: refused.map(|why| RefusedStep {
+                table: why.table,
+                step: why.step,
+                reason: why.reason,
+            }),
         },
         start::End::Panic(record) => End::Panic(PlatformPanic {
             hart: record.hart,

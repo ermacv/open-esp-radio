@@ -18,6 +18,8 @@ oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
 oer-ip-espressif-aes-driver = { path = "../../../../ip/espressif/aes/driver" }
 oer-soc-espressif-esp32s31-drivers-brownout = { path = "../drivers/brownout" }
 oer-ip-espressif-ecc-driver = { path = "../../../../ip/espressif/ecc/driver" }
+oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../../../../protocols/ieee80211/core/security/rsn" }
 embassy-futures = "0.1.2"
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
@@ -48,5 +50,6 @@ oer-soc-espressif-family-boot = { path = "../../family/boot" }
 workspace = true
 
 [dev-dependencies]
+oer-portable-crypto-software-curve = { path = "../../../../portable/crypto/software/curve" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

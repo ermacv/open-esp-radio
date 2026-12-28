@@ -146,6 +146,11 @@ impl<'a> Dut<'a> {
         }
     }
 
+    /// The texts of the image it runs, if they were read.
+    pub(crate) const fn texts(&self) -> Option<&'a oer_build_image_bundle::texts::Texts> {
+        self.texts
+    }
+
     /// The functions of its image's ELF files.
     pub(crate) const fn images(&self) -> &'a [oer_board_host_link::Functions] {
         self.images

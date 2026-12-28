@@ -12,6 +12,7 @@ use crate::{
     name,
 };
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+pub use oer_soc_espressif_family_contracts_layout::starts::Refused;
 
 use crate::{
     diagnostics::REASON,
@@ -24,8 +25,14 @@ use crate::{
 /// How a start ended. `E` is what is kept of a CPU exception.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End<E = PreviousException> {
-    /// Before the runtime: in the bootstrap, at this stage of it.
-    Bootstrap(BootStage),
+    /// Before the runtime: in the bootstrap.
+    Bootstrap {
+        /// The last stage that it reached.
+        stage: BootStage,
+        /// The step that refused and why; none where something else ended it, a watchdog or the
+        /// supply.
+        refused: Option<Refused>,
+    },
     /// By a panic.
     Panic(PanicRecord),
     /// By a CPU exception.
@@ -49,7 +56,7 @@ impl<E> End<E> {
     pub fn with<F>(self, more: impl FnOnce(E) -> F) -> End<F> {
         match self {
             Self::Exception(exception) => End::Exception(more(exception)),
-            Self::Bootstrap(stage) => End::Bootstrap(stage),
+            Self::Bootstrap { stage, refused } => End::Bootstrap { stage, refused },
             Self::Panic(panic) => End::Panic(panic),
             Self::InvalidHart { raw } => End::InvalidHart { raw },
             Self::Fault(fault) => End::Fault(fault),
@@ -93,7 +100,7 @@ impl Before {
             | End::Fault(_)
             | End::Refused(_)
             | End::Program(_)
-            | End::Bootstrap(_)
+            | End::Bootstrap { .. }
             | End::Restart
             | End::Unrecorded => Self::Other,
         }
@@ -176,15 +183,26 @@ impl Said {
 pub fn end() -> End {
     let slot = retained_fault::peek(&panic::SLOT);
     let view = slot.as_ref().and_then(|slot| slot.peek().ok());
-    told(starts::found(), starts::this(), view.as_ref())
+    told(
+        starts::found(),
+        starts::last_refused(),
+        starts::this(),
+        view.as_ref(),
+    )
 }
 
-/// The end that the found stage and the record tell, for the start `this`.
-fn told(found: Option<BootStage>, this: Option<Start>, record: Option<&View<'_>>) -> End {
+/// The end that the found stage, the bootstrap's own words and the record tell, for the start
+/// `this`.
+fn told(
+    found: Option<BootStage>,
+    refused: Option<Refused>,
+    this: Option<Start>,
+    record: Option<&View<'_>>,
+) -> End {
     match found {
         // Only a start whose runtime entered can have left a record.
         Some(BootStage::RuntimeEntered) => {}
-        Some(stage) => return End::Bootstrap(stage),
+        Some(stage) => return End::Bootstrap { stage, refused },
         None => return End::Unrecorded,
     }
     let last = this.and_then(Start::before);
@@ -252,11 +270,21 @@ mod tests {
         for other in [
             End::Restart,
             End::Unrecorded,
-            End::Bootstrap(BootStage::Psram),
+            End::Bootstrap {
+                stage: BootStage::Psram,
+                refused: Some(REFUSED),
+            },
         ] {
             assert_eq!(of(other, 5), Before::Other);
         }
     }
+
+    /// Why a start refused in its bootstrap, which tells nothing of one that entered its program.
+    const REFUSED: Refused = Refused {
+        table: 7,
+        step: 1,
+        reason: 2,
+    };
 
     /// What a start after `number` is told, whose memory holds `said` of `made`.
     fn ends(found: Option<BootStage>, number: u32, said: Said, made: u32) -> End {
@@ -271,6 +299,7 @@ mod tests {
         );
         told(
             found,
+            Some(REFUSED),
             Start::new(number).map(Start::next),
             Some(&record.peek().unwrap()),
         )
@@ -297,7 +326,7 @@ mod tests {
             |octets: &mut [u8; REASON + 1]| *octets = [b'x'; REASON + 1],
         );
         assert_eq!(
-            told(ENTERED, Start::new(8), Some(&record.peek().unwrap())),
+            told(ENTERED, None, Start::new(8), Some(&record.peek().unwrap())),
             End::Unrecorded
         );
     }
@@ -313,7 +342,8 @@ mod tests {
         let panicked = panic::tests::record(1, 7, &details);
         let frame = trap::tests::frame();
         let trapped = trap::tests::record(0, 7);
-        let tells = |record: Record| told(ENTERED, Start::new(8), Some(&record.peek().unwrap()));
+        let tells =
+            |record: Record| told(ENTERED, None, Start::new(8), Some(&record.peek().unwrap()));
         let End::Panic(record) = tells(panicked) else {
             panic!("a panic");
         };
@@ -336,15 +366,18 @@ mod tests {
         for made in [6, 8, 0] {
             assert_eq!(ends(ENTERED, 7, Said::Restart, made), End::Unrecorded);
         }
-        assert_eq!(told(ENTERED, Start::new(8), None), End::Unrecorded);
-        assert_eq!(told(ENTERED, None, None), End::Unrecorded);
+        assert_eq!(told(ENTERED, None, Start::new(8), None), End::Unrecorded);
+        assert_eq!(told(ENTERED, None, None, None), End::Unrecorded);
     }
 
     #[test]
     fn a_start_that_ended_in_the_bootstrap_is_told_before_any_record() {
         assert_eq!(
             ends(Some(BootStage::Psram), 7, Said::Restart, 7),
-            End::Bootstrap(BootStage::Psram)
+            End::Bootstrap {
+                stage: BootStage::Psram,
+                refused: Some(REFUSED),
+            }
         );
         assert_eq!(ends(None, 7, Said::Restart, 7), End::Unrecorded);
     }

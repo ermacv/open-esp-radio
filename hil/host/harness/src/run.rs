@@ -450,7 +450,7 @@ fn run_cases(
                         );
                         break 'cases;
                     }
-                    print_previous_boot(link, &next, dut.images(), out);
+                    print_previous_boot(link, &next, (dut.images(), dut.texts()), out);
                     *boot = next;
                     if let Some(slot) = unconfirmed.get_mut(index) {
                         *slot = None;
@@ -668,11 +668,14 @@ pub(crate) fn print_link_probe(
 
 /// Print to `out` how the boot before `next` ended: its reset reason, what
 /// it left for the next boot, how many starts came in a row, and the
-/// functions of `images` that hold the addresses it tells.
+/// functions of `images` that hold the addresses it tells, and by `texts` the step that refused.
 fn print_previous_boot(
     link: &Link,
     next: &Boot,
-    images: &[oer_board_host_link::Functions],
+    (images, texts): (
+        &[oer_board_host_link::Functions],
+        Option<&oer_build_image_bundle::texts::Texts>,
+    ),
     out: &mut dyn Write,
 ) {
     match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
@@ -687,7 +690,11 @@ fn print_previous_boot(
                 evidence.stood,
                 evidence.starts
             );
-            for line in crate::examine::told_by(&evidence, images) {
+            let refused = crate::examine::refused_by(&evidence, texts);
+            for line in crate::examine::told_by(&evidence, images)
+                .into_iter()
+                .chain(refused)
+            {
                 let _ = writeln!(out, "  {line}");
             }
         }

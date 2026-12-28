@@ -329,6 +329,7 @@ fn ended(view: &View<'_>) -> Option<EarlyLine> {
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
+#[optimize(size)]
 pub(crate) fn with_invalid_hart_record<R>(
     claim: &Claim<'_>,
     raw: u32,

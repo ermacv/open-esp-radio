@@ -454,35 +454,53 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let console = &mut console;
     crate::started(console, previous);
     if let Some(found) = found {
-        let found = checked(console, found);
+        let found = checked(console, text!("console"), found);
         crate::console_taken(console, found);
     }
-    checked(console, resources.pma.map_err(Into::into));
-    let (deadline, held) = checked(console, timed);
+    checked(console, text!("pma"), resources.pma.map_err(Into::into));
+    let (deadline, held) = checked(console, text!("clock"), timed);
     let deadline = &deadline;
-    checked(console, held.map_err(Into::into));
-    checked(console, B::select_lp_fast(&mut lp_fast, deadline));
+    checked(console, text!("lp-core"), held.map_err(Into::into));
+    checked(
+        console,
+        text!("lp-fast"),
+        B::select_lp_fast(&mut lp_fast, deadline),
+    );
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, deadline)
-        .unwrap_or_else(|_| fail(console, text!("soc-init")));
+        .unwrap_or_else(|_| fail(console, text!("soc"), text!("soc-init")));
     let watchdogs = B::take_watchdogs(watchdogs);
-    let slow_clock_rate = checked(console, B::slow_clock(&mut slow_clock, deadline));
+    let slow_clock_rate = checked(
+        console,
+        text!("slow-clock"),
+        B::slow_clock(&mut slow_clock, deadline),
+    );
     crate::slow_clock_measured(console, slow_clock_rate);
     crate::stage_word::slow_clock(slow_clock_rate);
-    let watchdogs = checked(console, B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
+    let watchdogs = checked(
+        console,
+        text!("watchdog"),
+        B::arm_rtc_watchdog(watchdogs, slow_clock_rate),
+    );
     let bias = checked(
         console,
+        text!("bias-reference"),
         B::bias_reference(&voltage, &mut B::analog_on(&mut analog), deadline),
     );
     crate::bias_taken(console, bias);
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
-        .unwrap_or_else(|_| fail(console, text!("brownout-policy")));
+        .unwrap_or_else(|_| fail(console, text!("brownout"), text!("brownout-policy")));
     crate::reached(console, BootStage::Brownout, Line::Brownout);
     crate::caches_taken(console, B::take_caches(&mut caches));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked(console, B::take_flash(&mut flash, &mut caches, deadline));
+    let flash_start = checked(
+        console,
+        text!("flash"),
+        B::take_flash(&mut flash, &mut caches, deadline),
+    );
     crate::flash_started(console, flash_start);
     let start = checked(
         console,
+        text!("cpu-clock"),
         B::cpu_clock(&mut clock, &mut active, &mut voltage, deadline),
     );
     crate::cpu_clock_started(console, start);
@@ -492,7 +510,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.
     // SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`pmu_init`).
-    let (driven, driving) = checked(console, B::automatic_voltage(&mut voltage, pll, deadline));
+    let (driven, driving) = checked(
+        console,
+        text!("core-voltage"),
+        B::automatic_voltage(&mut voltage, pll, deadline),
+    );
     crate::voltage_driven(console, driving);
     crate::reached(console, BootStage::Init, Line::Init);
     let (supply, taken) = B::psram_supply(&psram);
@@ -511,7 +533,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     if let Some(found) = crate::psram_told(found.map_err(|failure| *failure)) {
         crate::stage_word::psram_read(found);
     }
-    let (memory, taken) = checked(console, started);
+    let (memory, taken) = checked(console, text!("psram"), started);
     crate::psram_read_at(console, taken);
     // The analog bus's last use, the PSRAM's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
@@ -525,6 +547,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // leaves its own entries for the same pages.
     let mapped_image = checked(
         console,
+        text!("image-map"),
         B::map_image(
             &mut flash,
             flash_image,
@@ -533,7 +556,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         ),
     );
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
-        fail(console, text!("psram-init"));
+        fail(console, text!("psram"), text!("psram-init"));
     }
     // Before the staging, whose copy is the longest of a start and reads the flash all the while.
     // The image's checksum then says of the timing whether it reads right.
@@ -543,6 +566,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     // PSRAM and the copy into it).
     let tuning = checked(
         console,
+        text!("flash-tuning"),
         mapped_image
             .region(
                 core::ptr::from_ref(resources.tuning_reference).addr() as u32,
@@ -552,6 +576,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     );
     let timing = checked(
         console,
+        text!("flash-tuning"),
         B::tune_flash(
             &mut flash,
             &mut caches,
@@ -578,7 +603,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
                     resources.payload.as_ptr().addr() as u32,
                     resources.payload.len() as u32,
                 ) {
-                    crate::fail_boot(console, failure.into());
+                    crate::fail_boot(console, text!("staging"), failure.into());
                 }
             }
             crate::StageProgress::DestinationCrc => {
@@ -589,10 +614,12 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     .unwrap_or_else(|error| crate::fail_stage(console, error));
     let image = checked(
         console,
+        text!("publish"),
         image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
     );
     checked(
         console,
+        text!("secondary-fetch"),
         B::open_secondary_fetch(&mut caches, HARTS, deadline),
     );
     // SAFETY: this function's caller promises the image, its entry, the
@@ -608,9 +635,10 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
 #[cfg(target_arch = "riscv32")]
 fn checked<T>(
     console: &mut impl BootLog,
+    step: Text,
     result: Result<T, oer_soc_espressif_family_boot::BootFailure>,
 ) -> T {
-    result.unwrap_or_else(|error| crate::fail_boot(console, error))
+    result.unwrap_or_else(|error| crate::fail_boot(console, step, error))
 }
 
 #[cfg(test)]

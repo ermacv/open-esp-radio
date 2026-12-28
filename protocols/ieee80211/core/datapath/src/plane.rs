@@ -1536,12 +1536,14 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         *queue.tid().select(&self.link_of(queue.peer())?.windows)
     }
 
-    /// The head of `queue`'s window, when its recipient is owed a
-    /// BlockAckReq to it.
-    pub fn bar_owed(&self, queue: QueueOf<I, COUNT>) -> Option<SequenceNumber> {
-        self.window(queue)
-            .filter(|window| window.request == BlockAckReq::Owed)
-            .map(|window| window.head)
+    /// The first TID of `peer` whose recipient is owed a BlockAckReq, and the head of its window,
+    /// which the request goes to.
+    pub fn bar_owed(&self, peer: PeerOf<I, COUNT>) -> Option<(WmmUserPriority, SequenceNumber)> {
+        let windows = &self.link_of(peer)?.windows;
+        WmmUserPriority::ALL.into_iter().find_map(|tid| {
+            let window = (*tid.select(windows))?;
+            (window.request == BlockAckReq::Owed).then_some((tid, window.head))
+        })
     }
 
     /// The peer whose link is of the generation `serial`, while it holds.
