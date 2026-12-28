@@ -154,7 +154,7 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 >(
     channel: &mut oer_ip_espressif_wifi_mac_block::registers::ChannelOffset<M>,
     init: &mut oer_ip_espressif_wifi_mac_block::registers::RadioInit<M>,
-    agc: &oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcOracleWifiBb<B>,
+    agc: &oer_ip_espressif_wifi_bb_block::registers::Agc<B>,
     width: crate::radio::phy::frequency::PhyChannelWidth,
 ) {
     use oer_ip_espressif_wifi_mac_block::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
@@ -179,8 +179,9 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 mod foreign_word_tests {
     use super::write_back_wifi_mac_foreign_words;
     use crate::radio::phy::registers::FrequencyRegisters;
+    use oer_ip_espressif_wifi_bb_block::registers::Agc;
     use oer_ip_espressif_wifi_mac_block::registers::RadioInit;
-    use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb::PhyAgcOracleWifiBb};
+    use oer_soc_espressif_esp32s31_pac::instances;
 
     #[test]
     fn the_write_back_sets_the_channels_nibble_wifis_constants_and_nothing_of_bluetooth() {
@@ -193,7 +194,7 @@ mod foreign_word_tests {
                 let mut frequency =
                     FrequencyRegisters::host(&mut frequency_words).expect("host block");
                 let mut init = RadioInit::host(&mut init_words).expect("the part's host words");
-                let agc = PhyAgcOracleWifiBb::host(&mut agc_words).expect("the part's host words");
+                let agc = Agc::host(&mut agc_words).expect("the part's host words");
                 let baseband = (
                     frequency
                         .wifi_bb

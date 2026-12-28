@@ -255,7 +255,7 @@ fn curated_registers_keep_their_absolute_words() {
     );
     // A positional opaque name takes its offset from the block's base.
     assert_eq!(
-        address("WIFI_BB_BRX.WORD_0010_OPAQUE"),
+        address("WIFI_BB.WORD_1010_OPAQUE"),
         Location::Mmio {
             address: 0x2010_8010
         }

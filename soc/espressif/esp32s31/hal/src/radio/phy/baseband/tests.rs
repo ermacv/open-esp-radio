@@ -2,8 +2,8 @@
 //! accesses: each against the PAC's accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
+use oer_ip_espressif_wifi_bb_block::registers::baseband_watchdog_enable::WatchdogResetEnable;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::wifi_bb::baseband_watchdog_enable::WatchdogResetEnable;
 
 use super::ops;
 use crate::{

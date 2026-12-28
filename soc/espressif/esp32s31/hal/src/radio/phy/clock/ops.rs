@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_soc_espressif_esp32s31_pac::wifi_bb;
+use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 
 /// Open the baseband's undocumented clock gate.
 ///

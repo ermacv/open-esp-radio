@@ -1,0 +1,823 @@
+# What the facts of the Wi-Fi baseband cite.
+
+[[sources]]
+id = "BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027"
+description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_bb_agc_reg_update@0x2f82860e (size0xa6)+0x80 stores0x06acc7c8 to0x20107104. Positioned ones in31:9 are0x06acc600. Complete phy_rx_11b_opt+0x68 replaces only mask0x1ff with0x1c8. esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, SHA-256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2. libphy[phy_init.o]::phy_reg_update_new+0x36 replaces only mask0x1ff with0x1c0. Both preserve31:9 without assigning their meaning or reset."
+
+[[sources]]
+id = "BLOB_C3_CHANNEL_FILTER_ARGUMENTS_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/lib/esp32c3/libpp.a SHA-256 f837af6bd215d854a1f47b306a6cce7b47ea45d026d3ba1fd8c29ece7aaf0348, 2026-12-28: its ic_csi_set_config hands channel_filter_en and ltf_merge_en of wifi_csi_config_t (components/esp_wifi/include/local/esp_wifi_types_native.h, lines 95 to 102) to phy_chan_filt_set as the first and the second argument. rom[]::phy_chan_filt_set of the ESP32-S31 (esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87) sets bit 22 of 0x20107904 and clears its bits 2:0 where the first is zero, and sets bit 13 of 0x20107074 where the second is; else it clears the bit. That the bits do on the S31 what they do on the C3 is taken by the function's name."
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_BASEBAND_CONFIG"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_reg.o phy_bb_txpwr_track size 0xf4 and phy_txgain_comp_pacfg_new size 0x5c"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_BB_INIT"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; phy_init.o phy_bb_init, complete 0x18e-byte body and relocation graph"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_CFR_CONTROL"
+description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_iccfr_en size 0x2c, phy_force_iccfr size 0x7a and phy_config_hccfr size 0x38"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK"
+description = "_oracles/libphy.a phy_init.o phy_close_fe_bb_clk, complete 0x20-byte body"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_DC_MEM_CLR"
+description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_dc_mem_clr body, size 0x1c"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_debug.o phy_reg_check body, size 0x400. Its fixed loop bounds and block-name strings prove the half-open hardware dump ranges recorded in the project evidence catalogs; they do not name individual registers. Three blocks are dumped only while bit 10 or bit 16 of 0x20109c14 or bit 23 of 0x20109c04 is set, which leaves the ranges unchanged."
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_REG_UPDATE_NEW"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_reg_update_new body, size 0x68, which no longer tail-calls phy_set_ftm_en, and complete rev0 ROM phy_wifi_agc_sat_gain at 0x2f827db0 size 0x0c"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW"
+description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_set_rx_comp_new body, size 0x28"
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_rx_gain.o phy_set_rx_gain_table body, size 0x28a, including the final two register limit writes"
+
+[[sources]]
+id = "BLOB_LIBPHY_REGISTER_CHIPV7_PHY"
+description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_init.o register_chipv7_phy body, size 0x1e6, and relocation graph"
+
+[[sources]]
+id = "BLOB_LIBPP_BB_INTR_HANDL"
+description = "SOURCE: esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9 esp32s31/libpp.a [if_hwctrl.o]::bb_intr_handl+0x4 loads 0x2010704c; ermacv/oer-notes research/irq-blobray-wifi.md section Source 123. The loaded value is unused. A read-to-clear effect and the source-123 binding are unproved."
+
+[[sources]]
+id = "BLOB_LIBPP_CSI_CONFIGURATION_20261228"
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-28. libpp[if_hwctrl.o]::ic_csi_set_config hands bits 15:12 of its configuration, 1 and 0 to rom[]::phy_chan_dump_cfg, and 1 and bit 17 to rom[]::phy_lltf_mask_en. espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/include/esp_wifi_he_types.h, lines 46 to 63, calls the bits val_scale_cfg and lltf_bit_mode (0 : 12-bit, 1 : 8-bit). The first function writes its arguments to 0x2010790c 7:4, 0x20107c00 30 and 0x2010790c 11, the second to 0x2010790c 13 and 12."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_HE_INIT_PREFIX"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac_ctl.o hal_he_init offsets 0x00..0x66, complete hal_init_bf size 0xd4, complete libpp[hal_mac_ctl.o]::hal_he_set_bf_report_rate size 0x7c reached with arguments (1,0x10,0,0), and complete hal_init_tb_tx size 0x1e. This bounded graph stops immediately before the hal_init_tx_pwr call at parent offset 0x6a. It proves twenty-two separate fresh-read RMW edges and a final volatile read at 0x20107128. In particular, parent clears bit 31 and then bits 31:30 at 0x20104c80 separately; hal_init_bf replaces the entire low byte at 0x20104c78 rather than preserving bit zero; and hal_init_tb_tx clears bits 15 and 14 at 0x20104e04 through separate RMWs."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_ADCTRIG"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete mac_common.o adctrig, size 0x48c, the receive sample-dump trigger. It replaces bits 24:21 of 0x20109008 with half its fourth argument (zero below two), stores 0xffffffff to 0x20109c04, sets bit 2 of 0x20100800, replaces bits 16:0 of 0x20109004 with its first argument plus one and clears bit 17 there. It programs 0x20109018 as four six-bit selectors in bits 5:0, 11:6, 17:12 and 23:18, defaulting to 24, 25, 26 and 27, with alternative values for selector arguments 11 and 12, and sets bit 24. It clears bits 21:20 of 0x20109004. One path of its selector jump table, whose case values the static analysis does not resolve, clears bit 0 of 0x201020b4 and replaces bits 20:17 of 0x20109008 with the selector argument. It sets bit 31 of 0x20109004, pulses bit 19 there only for selector zero (selector twelve starts Bluetooth reception instead), polls bit 18 of 0x20109004 against a 1,000,000-count bound of 0x2010d800, then reads 0x20109008, clears bit 31 of 0x20109004 and prints the low sixteen bits of that read together with the constants 0x2f060000 and 0x20000. Optional gain arguments are written to 0x2010702c bits 31:24 with bit 23 set, alternating between two gains while polling in mode three."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_BASEBAND_COMMANDS_20261228"
+description = "SOURCE: esp-phy-lib@cecd9b993c353e8c14f8f48f28a9e8aa9ab6ae83, esp32s31/librftest.a SHA-256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a, 2026-12-28. librftest[phy_test.o]::check_noise_floor clears bit 23 of 0x20107018, pulses bit 25, sets bit 23 and waits for bit 24; rom[]::phy_noise_floor_auto_set sets bits 28 and 23. librftest[phy_test.o]::set_dump_mode writes 0x201070b8 2:0. librftest[phy_test.o]::rx_spur_remove writes a frequency over 80 in two parts, 0x20107c14 12:0 and 0x20107c2c 9:7, and its second and third argument to 0x201071d4 18 and 17:10. librftest[phy_test.o]::force_tx_seed writes 0x20107400 7 and 6:0. The command dig_11b_filter_sel of librftest[wifi.o]::run_rftest_case writes 0x20107400 14:13. librftest[wifi.o]::remove_11b_4p8G_spur writes the same two fields and bit 19 in 0x20107418 and 0x20107414, and bit 0 of the latter."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_FORCE_RX_GAIN"
+description = "librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o force_rx_gain(enable, gain, path), size 0x10c. A nonzero path writes the caller's gain into 0x20102840 bits 31:24 and then its flag bit into bit 23 in separate fresh-read RMWs, the same layout as ROM phy_rx_gain_force. Path zero applies the same order to 0x2010702c: it replaces bits 31:24 with the gain while keeping bits 23:0, clears bit 23, waits 5 us and then replaces bit 23 with the low bit of the enable argument."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; check_noise_floor clears bit 23 of 0x20107018, raises and lowers bit 25, sets bit 23, polls bit 24, and behind it reads 0x20107050 as the noise floor and holds it between -0x188 and -0x160; set_noise_floor holds its argument between the same two, writes it to bits 14:5 and sets bit 4. Neither names a field."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_PHY_11P_SET_1_20261226"
+description = "SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7, components/esp_phy/lib/esp32s31/librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a, complete librftest[phy_test.o]::phy_11p_set_1(enable, choice), read on 2026-12-26. Enabled, it replaces MODEM_SYSCON.WIFI_BB_CFG bits 4:2 with 4 for choice 0 and 5 for any other, and clears WIFI_BB 0x20107030 bit 5. Disabled, it writes 0 into bits 4:2 and sets bit 5. The name is 802.11p's, whose channels are 10 and 5 MHz wide; which value is which width is not known, and nothing of it was run on a board. The driver's own library does not reach the words: libphy::phy_11p_set (espressif/esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2) keeps its two arguments in phy_param at 0x28 and 0x29 and writes no register."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_PRINT_DUMP_DATA"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o print_dump_data, size 0x114, reads 160 dump words from 0x2f060000 and interprets bits 9:0 and 19:10 of each as signed ten-bit components whose squares it sums; complete wifi.o sampledeal, size 0x12, performs the same ten-bit sign extension."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_RF_RX_SATURATION_PROBES"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o get_rfrx_sat, size 0x2c, reads 0x2010708c one hundred times and returns how many reads had bits 18:12 equal to 49. Complete phy_test.o phy_rx_sat_test, size 0x136, forces receive gain, then records bits 18:12 of 0x2010708c in one hundred samples and prints them. Neither body names the field or assigns a unit to its value."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_RX_INIT_GAIN"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete wifi.o rx_init_gain(gain), size 0x36. Two fresh-read RMWs write the same seven-bit argument into 0x2010713c bits 24:18 and then 0x20107094 bits 8:2, preserving every other bit; it has no other effect."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_RX_MAX_GAIN"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o rx_max_gain(path), size 0x1c. Path zero returns bits 14:8 of 0x2010702c; a nonzero path returns bits 20:14 of 0x20102850. It has no other effect."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_SET_DUMP_MODE"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o set_dump_mode(mode), size 0x2a. It clears bits 22:19 of 0x201008cc, then replaces bits 2:0 of 0x201070b8 with one for mode zero and zero otherwise, in two fresh-read RMWs."
+
+[[sources]]
+id = "BX12_S31_BB_HANDLER_INSTALL_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. libpp[if_hwctrl.o]::ic_bb_check_noise_init+0x28/+0x32/+0x36 supplies bb_intr_handl to OS-table slot16 with external CPU ISR index9, then +0x40..+0x48 enables mask0x200 through slot20; this body has no source-route call. Complete bb_intr_handl+0x4 loads BB+0x4c and discards the result. ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d wifi_os_adapter.h:34..35 and esp_adapter.c:176..183,704..705 identify CPU-handler installation/enable. A source123 route and read-acknowledgement semantics remain unestablished."
+
+[[sources]]
+id = "BX12_S31_BB_WATCHDOG_API_LANES_20261027"
+description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_bb_wdt_int_enable@0x2f8285d0+0x1a replaces BB+0xc40[30], phy_bb_wdt_rst_enable@0x2f8285b4+0x16 replaces31, and phy_bb_wdt_timeout_clear@0x2f8285f0+0xe sets29. Complete phy_bb_wdt_get_status@0x2f828604+0x4 returns unrestricted BB+0xc08. Helper roles do not decode causes or prove source123 wiring, pending-clear effectiveness or reset extent."
+
+[[sources]]
+id = "ESP_IDF_25FE69F_S31_PHY_RETENTION"
+description = "Official ESP-IDF commit 25fe69f946311abdaf9ad56591f25fedbc20ac98. components/esp_phy/esp32s31/phy_init_data.c sha256 03176e75102562df905e7ec342860ddd120443c2bff043f06d66faef4285b217 defines the FECOEX, FEDATA, FECTRL, FEDATA_WIFI, AGC, NRX, BB and BRX retention bases and register counts. components/esp_phy/esp32s31/include/btbb_retention_reg.h sha256 8acdbdff2393e3d4dc15f1a6aedd240afeb95010e50446c9d596a878fc8af7f3 defines the BTAGC/BB_PART_1 base and count."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_PHY_ANTENNA_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_phy/include/esp_private/phy.h, line 188: ant_dft_cfg(bool default_ant); components/esp_phy/src/phy_common.c, lines 329 to 342: phy_ant_update makes the argument 0 of ESP_PHY_ANT_ANT0 and 1 of ESP_PHY_ANT_ANT1 of rx_ant_default, and hands rx_auto to ant_rx_cfg. rom[]::phy_ant_wifirx_cfg writes its first argument to bit 1 of 0x2010711c."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:283, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:429, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:435, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:441, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:453, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:459, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:465, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:471, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:477, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:483, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_SLEEP_PHY_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_hw_support/lowpower/port/esp32s31/sleep_phy.c, lines 32 and 33: FECOEX_AGC_CONF_REG is 0x20107030 and FECOEX_AGC_DIS its bit 29."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SET_BB_WDG_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/esp32s31/esp_adapter.c: set_bb_wdg(bool busy_chk, bool srch_chk, uint16_t max_busy, uint16_t max_srch, bool rst_en, bool int_en, bool clr). rom[]::phy_set_bb_wdg at 0x2f828486 writes its seven arguments in this order to 0x20107c3c 31, 30, 29:16, 15:0 and 0x20107c40 31, 30, 29."
+
+[[sources]]
+id = "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and nearby FRITZ HE20 peer, 2026-07-30. The generated PAC plus complete ROM/wDev transform read -92 dBm, scan RSSI was -20 dBm and the blob-compatible signed-byte metric was 72. The Rust-owned association selected Dot11Ax schedule 1, rate code 0x19, maximum schedule 13, 16 entries and BF report mode/rate 1/16. WPA2/CCMP, TID0/TID7/TID5 AddBA, a three-subframe TX A-MPDU and DHCP completed; 100/100 ICMP packets completed with 3.692 ms mean RTT and zero driver RX drops or duplicates."
+
+[[sources]]
+id = "HW11_S31_BB_20261027"
+description = "SOURCE: stand s31-a rev0 run hw11-20261027-opaque-05, lease #852; ermacv/oer-notes research/hw-opaque-wave1.md BB-L. With CPU admission masked, without RF initialization, MAC disable code 15, XTAL modem source and digital BB clocks/interface enabled, control 0xc0010001 and IRQ30 set produced no status during 4096 CPU cycles. BB+0xc08 and +0x4c, MAC RAW/ST and matrix source120/123 read zero. Bit30 retained both levels. Bit29 read zero after setting it with IRQ30 enabled and disabled; this distinguishes readback from stored plain state but establishes neither a read-zero versus self-clear mechanism nor timeout clearing without a positive event. Reset31 remained zero; reset scope is untested."
+
+[[sources]]
+id = "HW_S31_BASEBAND_WATCHDOG_TRACE_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0 receiving, s31-b sending 1 000-octet frames back to back at OFDM 6 Mbit/s before every second of its stops, channel 13, branch measure/740-after-a-stop at 5e2dc4508, 9703bbf25 and c62c9e482, images built from those commits, six stops a run (point 6: at 446db40d5), the baseband watchdog's words read and written with RF open. (1) WIFI_BB+0xc08 (BASEBAND_WATCHDOG_STATUS), sampled once a microsecond for 20 ms with the radio running: another value in 19 378 to 20 000 of 20 000 samples, so a live word; with the MAC halted, one value for 100 ms, 0 or 0x04100000 to 0x04700000. (2) With the period in +0xc3c put to 1 and the reset off, bits 28:0 of +0xc40 rose from 0 in 0.8 to 42 ms in five stops of six, bit 28 set (0x18603375, 0x186fa41e and the like); after the clear request bit 28 read 0 and the rest stayed. (3) With the period at 1 and the reset on they rose 6 to 9 times in 100 ms in the three stops without frames and read 0 at the end: the reset of a timeout clears its trace. Under frames, none or one. (4) After those timeouts and resets WIFI_BB+0xc00 and +0x018 held the registration's values, and the next run, with no wake and no registration of the PHY between, received 593 sealed frames, 289 of 289 kept ones deciphered. (5) With the registration's period, 0xaa, and the reset off no new timeout in 1.5 s, six of six. (6) At 446db40d5, the same period and the reset off, two runs of 27 minutes, every second minute under the frames (12 495 to 12 500 received a minute), the others silent: +0xc40 read 0 at the end of each of the 54 minutes, so no timeout in either. The vendor's functions that read or clear these words (bb_wdt_get_status, bb_wdt_timeout_clear) have no caller in its libphy, libpp or libnet80211. Not told by it: the period's unit, the bits of the snapshot, the relation to the interrupt source, the extent of the watchdog's reset. evidence/740/watchdog-5e2dc4508, watchdog-9703bbf25, watchdog-c62c9e482 and hour-446db40d5: results SHA-256 7b0e9ff1080a684ec030af394828b73ec155ecc3e5de917befccb0f7c255f46d, 7c1895c89fa43f5eba41e5e83e140e50a5d4d175b0cc3caa62b9c0ba09b07e51, a0ff86bb167c2777efaa138a23794083a26f99a52c5b813d6c1b2e0d19b26392, 67f064de65794bd3f4d396b4d704ce593fea84ac4320c117d58d7ddded435e5f, 67281a81ff1363c833c3a0dd39fca946bef71caa6b528e200e04ce24d22fa004."
+
+[[sources]]
+id = "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a and s31-b rev v0.0, the probe esp32s31-rx-ring at fe611bb08 (branch measure/743-registration, not merged), three boots a board, 2026-12-26, runs radio-pair-1798239505419720503 and -1798239841588586077, results SHA-256 fc83a3fcff69a605d85e549b9bf2b99add1749d1c60d56245a821f8307f8e879 and 37c7dc9f81454cfdde0f0544c56c11eab9f5fbdea97ddfdf2785ddc20510f9cc. The words that our registration writes, read twice at its end, the calibration module's clocks still held, against the end of the same registration over the device models (written.txt SHA-256 d6b0767e39f61ac9ae9478933eac5c603ef589baf8a36a835edea5f695b5ebeb) in the bits that our writes decide. Alike on both boards in every boot: WIFI_BB+0x120 bits 31:24, written 0x1e, read 0, bits 15:8, written the same by the same store, read 0x1e; WIFI_BB+0xc50 bit 0, written 1, reads 0; WIFI_BB+0xc80, written 0xffffffff, reads 0x3fffffff; FE+0x844 bits 20:19, written 1, read 0, bits 18:11 of the same store as written. oer-notes research/743-6c-runs-on-a-board-2026-12-25.md. Not shown: whether such a bit is held and does not read back, clears itself or is not there, and when."
+
+[[sources]]
+id = "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a and s31-b rev v0.0, the probe and the runs of HW_S31_REGISTRATION_WORDS_READ_BACK_20261226, a boot a block. A load of WIFI_BB_BRX is answered while the modem clock's calibration module is held and not once it is released and the PHY's module alone is held: the hart stands at the load until the RTC watchdog's reset, on both boards. The other blocks a registration writes (FE, WIFI_BB, WIFI_MAC, MODEM_SYSCON, MODEM_LPCON, the analog master and its memory) answer there. With Wi-Fi's module held the block answers: the MAC's cold start modifies three of its words at each start (configure_phy_low_rate). Of the clocks these two modules hold and the PHY's does not, three are common: WifiApb, WifiBb and WifiBb44m. So the block does not answer while none of the three is on. Which of them it needs: HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226. oer-notes research/743-6c-runs-on-a-board-2026-12-25.md"
+
+[[sources]]
+id = "HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a and s31-b rev v0.0, the probe esp32s31-rx-ring at f20eb59f2 (branch measure/743-6d-clock, not merged), a boot for each of the eight sets of three gates of MODEM_SYSCON.CLK_CONF1 on each board, 2026-12-26, runs radio-pair-1798249718963531470 and -1798249961338270043, results SHA-256 7dc4d0d5ced9a2821dd15b29a43ffbe15579bf0412886e1f95118c92e7e12522 and fac1dbe9422e0e00c7e14bb88220d9a1af8ce829ec79c5c2886fbb1d3f3304d4. Behind a registration, the PHY's module held and the calibration's released (CLK_CONF1 read 0x0038e080), the set's gates were opened, the word was read back with them, and WIFI_BB_BRX+0x010 was loaded. The load is answered in each of the four sets with CLK_WIFI_APB_EN and in none of the four without it: with it alone, not with CLK_WIFIBB_44M_EN, nor with the seven gates of WifiBb, nor with those eight together; there the hart stands until the RTC watchdog's reset. Alike on both boards. Not shown: a store, and the block's other words. oer-notes research/743-6d-the-clock-of-the-baseband-receiver-2026-12-26.md"
+
+[[sources]]
+id = "HW_WIFIBB_CCA_COUNTER_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/768, 2026-12-27, s31-b rev v0.0 asked and silent, on channel 13 with 9 below at 40 MHz: radio-pair-1798355430470452915.json (SHA-256 ba7dba35d3d66a41976b76da874224b3be03b0336234bba525cd7873b3a6af1c) and radio-pair-1798356447245891105.json (5583f9d8221d87ec39f310bc690040588931496f75f3ff1efe6ca9f5deb20779), and on 13 at 20 MHz: radio-pair-1798356311521717723.json (4839671eab1066899b437c3329de17e42167e3377cfc21a5d6b8ed02c721dba7); s31-c sends frames of 1500 octets at 6 Mb/s without a gap on 13 or on 9 at 20 MHz, s31-a says how loud it is on 13. WINDOW lengths of 4096, 65536, 262144 and 1048576 with CONTROL bit 27 raised FLAG after 61, 862, 3276 and 13155 us, polled every 50 us, and the first result then stood at the length: it counts at 80 MHz. Without bit 27 the last results were read; with bit 28 as well the second result read zero at the start. The second result is the time the channel was busy: median of 15 windows of 13 ms, 81 to 83 % with s31-c on 13 at -9, -28 and -30 dBm; 2.7 and 1.5 % with it on 9 at the powers that give -28 and -30 dBm on 13, where silence gave 2.3 and 1.5 %; 60 % with it on 9 at its own power, at which it is heard on 13 too. At 20 MHz the same picture. So neither result sees the second channel. Octets of wifi_bb+0x01c set one at a time to -20 and to -90: bits 7:0 at -90 gave 91 to 93 % in silence, and at -20 left s31-c at -28 dBm on 13 busy as before; each of the other three left the counter as it was. Not shown: that nothing else in the chip senses the second channel."
+
+[[sources]]
+id = "HW_WIFIBB_CCA_COUNTER_SEES_THE_SECOND_CHANNEL_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/768-3, 2026-12-27, s31-b rev v0.0 asked and silent: radio-pair-1798375682778908013.json (SHA-256 e3de7d1c728ce19df8aefb1e9d234da748d727ebe416c6e13d42ae4263797a0f) with the sender built for 40 MHz on channel 13 with 9 below, and radio-pair-1798375867192162597.json (250db78ae828430ec3231355571c401e696cabec7e141cbe823c513b880252d7) with it built for 20 MHz on 13; s31-c sends frames of 1500 octets at 6 Mb/s without a gap on 13, 9 or 5 at 20 MHz, at its own power and at three at which s31-a has it at -28, -30 and -28 dBm on 13. Windows of 1048576 ticks, control 3, fifteen a row; the share of the window, median and range. At 40 MHz the word behind the two results that phy_get_cca_cnt reads, wifi_bb+0x0c64, said 61 (48 to 67), 65 (39 to 68) and 57 % (44 to 81) with s31-c on 9 at the three lower powers, where the second result said 2.7, 1.8 and 2.6 %; with s31-c on 13 it said 0.0 to 0.1 and in silence 0.0 to 0.2 %; with it on 5 at the lower powers 0.0 to 0.4 %, and 33 % (27 to 58) at its own, at which s31-a has it at -9 dBm on 13. At 20 MHz it stood at zero in all 240 windows. With s31-c at 40 MHz on both channels it said 0.1 % and the second result 96: a frame that the primary channel's receiver takes is not in it. It counts in a window alone, and is a new count in each. wifi_bb+0x0c68 read 0x60000e40 throughout. Found among 2027 words that the model did not name, read 300 times each in these states: radio-pair-1798375134913242553.json (a540d0b85cf7d375d172fd3aa04879de4a489d56937dec0ddaa5da94c98a7022). 100 frames of s31-b's before and 100 behind the windows were all acknowledged. Not asked: its threshold, a level below -30 dBm, and whether anything in the MAC goes by it; a chain at 40 MHz does not wait for it (HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224)."
+
+[[sources]]
+id = "HW_WIFIBB_CCA_WORDS_BIT_BY_BIT_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/768-4, 2026-12-27: radio-pair-1798389932786791911.json at 5654d2abb (SHA-256 5f2b25a9e8e14c7a08cdf6643ffc4e73710dda21cc7ee0cdb65be479289530d5) for wifi_bb+0x0074, and radio-pair-1798390232059178928 at 5f249511e (34cfe3460f9e3959c2c1e9d538ac5c2f8120e927cc65c860bdd4ad260c1fa5c9) for the others, one turn a row. s31-b rev v0.0 sends chains of four frames to s31-a rev v0.0, on channel 13 with 9 below, at 20 and at 40 MHz; s31-c fills 13 or 9 with frames of 1500 octets at 6 Mb/s, at some -28 dBm. Each bit was written over the word as the start left it, read back, and put back behind its row; behind each fifth row a reference with nothing written, 20 chains of 20 answered in all of them. wifi_bb+0x0074 20:19: with 3 none of 20 chains went and each ended by its lifetime, with 1 each went in the time of an unanswered one and none was answered; 22:21 with 1 and with 3 changed nothing; the two pairs together did as 20:19 alone. wifi_bb+0x0018 bit 30 cleared: none of 20 went, and the CCA counter called both channels busy nearly always. wifi_bb+0x0024 bits 6 and 7, each turned: 5 to 14 of 20 answered, on a quiet channel too. MODEM_SYSCON+0x18 bit 28 cleared: the chains went and none was answered. wifi_bb+0x00cc, each of its three thresholds at 560, 594, 654 and 740: every chain answered. All of this at both widths. Of each other bit of wifi_bb+0x0018 27:26, +0x0020, +0x0024, +0x0028, MODEM_SYSCON+0x18 13:11 nothing was seen but what HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227 says. Not shown: what a bit is, what two do together, and what any does to the reception far away."
+
+[[sources]]
+id = "HW_WIFIBB_FRAME_OF_THE_SECOND_CHANNEL_TAKEN_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/768-4 at 51c0dda0a, 2026-12-27, three turns: radio-pair-1798390915647540821 (SHA-256 of its results dbbfdf38cfe4e4e822badd16766d36c069c2c1d4b7369ad293febdb4a87bd063). s31-b rev v0.0 sends chains of four frames to s31-a rev v0.0, on channel 13 with 9 below, at 20 and at 40 MHz; s31-c fills 13 or 9 with frames of 1500 octets at 6 Mb/s, at some -28 dBm. Each bit was written over the word as the start left it, read back, and put back behind its row; behind each fifth row a reference with nothing written, 20 chains of 20 answered in all of them. Seven bits, each turned from what the start leaves: wifi_bb+0x0020 bits 8, 18 and 23 (found one), +0x0024 bits 2, 4 and 5 (one), +0x0028 bit 28 (zero). With s31-c on 9 a chain at 40 MHz then took 1937 to 2570 us in the mean where the references took 1132 to 1153, and one at 20 MHz 2966 to 3675 where they took 2098 to 2106; in every turn, gone in each reference between the rows, and not with s31-c on 5. With +0x0024 bit 4 or 5 the times are those beside a neighbour on the primary channel. So the MAC waits for a frame on the second channel as for one on the primary, at both widths. Not shown: at which level it begins, what it costs the reception, whether a frame of another format is taken, what several bits do together."
+
+[[sources]]
+id = "HW_WIFI_NOISE_FLOOR_SETTLES_20261226"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-14-the-floor, 2026-12-26, s31-a, s31-b and s31-c, all rev v0.0: wifi-port-1798304505594438759.json at 79b26051e (SHA-256 42956ec1429c1b8c052de89d1ded280f00ab9fc7c5809fdaf161032f7a254a8a) and wifi-port-1798305012766687591.json at 3f7863258 (SHA-256 3c25fa6468917558cd704f2396b13640edf536e48cd24ef1b13068a2d6fdaacb). The word read by the port of a running MAC. The first read behind a boot's first start was -96.0 dBm on each of the three; the value rose by itself, within 1 dB of its last some ten seconds later and steady to a quarter of a dB from nineteen seconds to 164: -89.5 to -89.75, -90.75 to -90.5 and -89.25 dBm, so 5 to 7 dB in all. A stop and a start of the radio in the same boot did not repeat it: the first read behind them was the settled value on each board. Five moves between the channels 13 and 9, 200 reads behind each retune, and frames of the board's own and of others at 1 and 24 Mb/s changed nothing. So in the first seconds of a boot the floor is told too low, and a signal over it too high; the vendor's rate control reads the word as it stands too. Not asked: what begins the rise, a power cycle, a warm board, another width."
+
+[[sources]]
+id = "ROM_REV0_BB_WATCHDOG_LANES_20261026"
+description = "SOURCE: Blobray, esp-rom-elfs 20260528, esp32s31_rev0_rom.elf. phy_bb_wdt_rst_enable@0x2f8285b8/0x2f8285ca replaces WIFI_BB+c40[31], the reset-enable lane; phy_bb_wdt_int_enable@0x2f8285d4/0x2f8285ea replaces [30], the interrupt-enable gate; phy_bb_wdt_timeout_clear@0x2f8285f4/0x2f8285fe sets [29], the timeout-clear request. phy_bb_wdg_cfg@0x2f827864/0x2f827878/0x2f82787c/0x2f827886 sets reset-enable while preserving interrupt-enable. The hardware resets BB on timeout when reset-enable is set; reset extent has not been measured. No counter run gate or complete source123 service/ack relationship is established."
+
+[[sources]]
+id = "ROM_REV0_PHY_AGC"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_disable_agc at 0x2f827460 size 0x10, phy_enable_agc at 0x2f827470 size 0x28, phy_rx_11b_opt at 0x2f827588 size 0xc4, phy_agc_reg_init at 0x2f8278d8 size 0xd8, phy_bb_agc_reg_update at 0x2f82860e size 0xa6 and phy_rfrx_sat_rst at 0x2f828944 size 0x42"
+
+[[sources]]
+id = "ROM_REV0_PHY_ANT_DFT_CFG"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_ant_dft_cfg at 0x2f82508a size 0x22"
+
+[[sources]]
+id = "ROM_REV0_PHY_ANT_INIT"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_ant_init at 0x2f827df4 size 0x44"
+
+[[sources]]
+id = "ROM_REV0_PHY_BASEBAND_NAMES_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_disable_agc sets bit 29 of 0x20107030 and rom[]::phy_enable_agc clears it. libphy[phy_reg.o]::phy_set_rx_comp_new writes 0xed to 0x2010702c 7:0 and to 0x201070a0 31:24."
+
+[[sources]]
+id = "ROM_REV0_PHY_BLOBRAY_GAPS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_ant_btrx_cfg, phy_ant_bttx_cfg, phy_ant_wifirx_cfg, phy_ant_wifitx_cfg, phy_bt_gain_offset, phy_chan_filt_set, phy_dig_reg_backup, phy_fe_txrx_reset, phy_fft_scale_force, phy_freq_correct, phy_get_cca, phy_get_cca_cnt, phy_get_noise_floor, phy_get_rssi, phy_read_rf_freq_mem, phy_rx_filter_mode, phy_rx_gain_force, phy_rx_sense_set, phy_set_cca, phy_set_cca_cnt, phy_tx_state_set and phy_wifi_rifs_mode_en bodies. These bodies prove concrete word accesses and observed read/write behavior, but not undocumented hardware field names or reset values."
+
+[[sources]]
+id = "ROM_REV0_PHY_BTBB_WIFI_BB_CFG2"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_btbb_wifi_bb_cfg2 at 0x2f8279b0 size 0x16"
+
+[[sources]]
+id = "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"
+description = "Caller-authenticated ESP32-S31 ROM register-access evidence from complete phy_bb_cbw_chan_cfg, phy_vht_support, phy_csidump_force_lltf_cfg, phy_hemu_ru26_good_res, phy_freq_band_reg_set, phy_bbtx_outfilter, phy_bb_wdt_rst_enable, phy_bb_wdt_int_enable, phy_bb_wdt_timeout_clear, phy_bb_wdt_get_status and phy_lltf_mask_en bodies; machine comparison is outside this repository"
+
+[[sources]]
+id = "ROM_REV0_PHY_CCA_COUNTER"
+description = "SOURCE: complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; phy_set_cca_cnt at 0x2f8256cc size 0x2e and phy_get_cca_cnt at 0x2f8256fa size 0x24. The setter replaces +0x58 bits 26:0 from arg0 and, for nonzero arg1, sets bits 28:27 in a fresh RMW. The getter copies +0x5c bits 26:0 to out[0], +0x60 bits 26:0 to out[1], and returns +0x5c bit 27 as 0/1. These are descriptive names for window, control, results and flag; individual control-bit roles, flag meaning and physical window units are unknown."
+
+[[sources]]
+id = "ROM_REV0_PHY_CFO_SPUR_CONTROLS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete phy_bb_cfo_cfg at 0x2f828322 size 0x164, phy_spur_reg_write_one_tone at 0x2f829a5e size 0x25e and phy_spur_coef_cfg at 0x2f829d0c size 0xee. The bodies prove the listed word accesses and partial-write masks; opaque names retain the boundary where undocumented field semantics remain unknown."
+
+[[sources]]
+id = "ROM_REV0_PHY_CHANNEL_FREQUENCY_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_bb_cfo_cfg at 0x2f828322, of a band and a frequency f in MHz: for band 0 f * 2^22 / 80 to 0x20107430, 0x20107434 and 0x20107ce8 26:0, 5242880 / f to 0x20107438 and 0x20107cec 11:0, both rounded, and the band to 0x20107430 27 and 0x20107cec 12. rom[]::phy_nrx_freq_set writes (80 << (0x20107848 31:24)) / f to 0x20107848 23:0. rom[]::phy_freq_correct writes 2 d / 5 of its second argument to 0x20107898 9:0, and zero where its first is zero."
+
+[[sources]]
+id = "ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_bb_cbw_chan_cfg at 0x2f828238, of a code whose high four bits are zero: 0x20104400 3:0 and 0x20107ce0 1:0 have the code less two, not under zero; 0x20107ce4 4:2 is 1 where the code is not zero, and 1:0 where it is 2 or more. High bits that are not zero, less one, are the position instead."
+
+[[sources]]
+id = "ROM_REV0_PHY_CHAN_DUMP_CFG"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_chan_dump_cfg at 0x2f8251c0 size 0x50"
+
+[[sources]]
+id = "ROM_REV0_PHY_FE_REG_INIT"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_fe_reg_init at 0x2f827740 size 0xf6"
+
+[[sources]]
+id = "ROM_REV0_PHY_FORCE_RX_GAIN"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_force_rx_gain at 0x2f8281f4 size 0x2c"
+
+[[sources]]
+id = "ROM_REV0_PHY_FREQUENCY_CHANNEL"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_freq_module_resetn at 0x2f824abe size 0x1c, phy_freq_chan_en_sw at 0x2f824ada size 0x38, phy_freq_i2c_mem_write at 0x2f824bb6 size 0x3e, phy_freq_reg_init at 0x2f824c46 size 0x60, phy_freq_num_get_data at 0x2f824ca6 size 0x24, phy_freq_i2c_num_addr at 0x2f824cca size 0x6a, phy_en_hw_set_freq at 0x2f824f9e size 0x14, phy_dis_hw_set_freq at 0x2f824fb2 size 0x14, phy_bb_bss_cbw40 and child at 0x2f826052, phy_mac_tx_chan_offset at 0x2f827550 size 0x38, phy_mac_enable_bb at 0x2f827836 size 0x2a, phy_bb_reg_init at 0x2f8279c6 size 0x140, phy_wifi_fbw_sel at 0x2f827e38 size 0x58, phy_bt_filter_reg at 0x2f827e90 size 0x34, phy_nrx_freq_set at 0x2f8280ec size 0x32, phy_wifi_enable_set at 0x2f828220 size 0x18, phy_bb_cbw_chan_cfg at 0x2f828238 size 0x74 and phy_i2c_master_mem_txcap at 0x2f82a832 size 0x24"
+
+[[sources]]
+id = "ROM_REV0_PHY_IQ_COEFFICIENTS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_txiq_set_reg at 0x2f827c16 size 0x68 and phy_rxiq_set_reg at 0x2f827c7e size 0x54"
+
+[[sources]]
+id = "ROM_REV0_PHY_LOW_RATE"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_enable_low_rate at 0x2f825210 size 0x20 and phy_disable_low_rate at 0x2f825230 size 0x20. Each performs three fresh-read RMW edges: bits 10 and 11 at 0x20108060 separately, then bit 11 at 0x2010807c."
+
+[[sources]]
+id = "ROM_REV0_PHY_OPEN_FE_BB_CLK"
+description = "_oracles/esp32s31_rev0_rom.elf phy_open_fe_bb_clk at 0x2f823ec0, complete 0x38-byte body"
+
+[[sources]]
+id = "ROM_REV0_PHY_PBUS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_pbus_force_mode at 0x2f824102 size 0x90 and phy_pbus_force_test at 0x2f824228 size 0x42, plus phy_pbus_rd address/shift jump tables"
+
+[[sources]]
+id = "ROM_REV0_PHY_POWER_DETECTOR"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_pwdet_reg_init at 0x2f82634a size 0x5c, phy_pwdet_sar2_init at 0x2f8263a6 size 0x34, phy_en_pwdet at 0x2f8263da size 0x26, phy_tx_pwctrl_bg_init at 0x2f8267f6 size 0x1e, phy_get_fm_sar_dout at 0x2f8264b2 size 0x2a, phy_get_tone_sar_dout_ at 0x2f8266da size 0x40 and phy_txcal_debuge_mode_ at 0x2f8244fe size 0x56"
+
+[[sources]]
+id = "ROM_REV0_PHY_READ_NOISE_FLOOR"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_read_hw_noisefloor at 0x2f827d72, size 0x1a. It reads 0x2010708c, masks the low twelve bits, subtracts 0x1000, sign-extends and arithmetic-shifts right by two."
+
+[[sources]]
+id = "ROM_REV0_PHY_REGISTER_INITIALIZATION"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_reg_init at 0x2f823ef8 size 0x52, phy_tx_paon_set at 0x2f82764c size 0x78, phy_bb_wdg_cfg at 0x2f827860 size 0x2c, phy_bb_reg_init at 0x2f8279c6 size 0x140, phy_noise_floor_auto_set at 0x2f827d3c size 0x36, phy_iq_corr_enable at 0x2f827d8c size 0x24 and phy_i2c_txrate_init at 0x2f8286d0 size 0x38"
+
+[[sources]]
+id = "ROM_REV0_PHY_RX11BLR_CFG"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_rx11blr_cfg at 0x2f8253b8 size 0x38"
+
+[[sources]]
+id = "ROM_REV0_PHY_SET_RX_SENSE_THRESHOLDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_set_rx_sense at 0x2f825422: with s its argument and n the noise floor of rom[]::phy_read_hw_noisefloor in quarters of a dB, t = 2 s - (n + 1) / 2, a halfword. 0x20107010 31:23 has t, 12 at least; 0x20107014 31:23 t, 2 at least; 0x20107044 7:0 t, -2 at least; 0x20107124 23:16 t, 32 at least; 0x2010701c 23:16 is 32 where t is 32 or less, and 1 else. An argument of zero gives the least of each."
+
+[[sources]]
+id = "ROM_REV0_PHY_SPUR_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_spur_reg_write_one_tone at 0x2f829a5e, of a spur's number k and its frequency: the frequency to the low halfword of 0x20107c14 + 4 k and bit 13 there where it is not zero; the frequency over 32, rounded, to seven bits of 0x20107830 from bit 7 k on."
+
+[[sources]]
+id = "ROM_REV0_RADIO_ACCESSOR_FIELDS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete single-purpose accessor bodies whose argument or result is exactly one bit range. phy_get_noise_floor returns 0x20107050 bits 9:0 sign-extended by OR 0xfffffc00; phy_get_rssi adds 0x2010706c bits 15:8 to that noise floor shifted right by two. phy_get_cca returns 0x2010701c bits 7:0 sign-extended; phy_set_cca sets 0x20107018 bit 30 and replaces 0x2010701c bits 7:0 with its threshold argument, or with 0xbf (-65) when either argument is zero. phy_rx_sense_set(sense) replaces bits 31:23 of 0x20107010 and 0x20107014 and bits 7:0 of 0x20107044 with sense, and sets 0x20107108 bit 9 when sense is zero or clears it otherwise. phy_wifi_rifs_mode_en replaces 0x201070f4 bit 0 with its argument. phy_fft_scale_force(force, scale) replaces 0x20107800 bits 27:20 with scale and bit 19 with force. phy_wifi_agc_sat_gain stores its argument to both 0x20107064 and 0x20107114. phy_bt_gain_offset replaces bits 31:24 and 23:16 of both 0x20102848 and 0x20102868 with its argument. phy_bb_bss_cbw40_dig replaces 0x20109c18 bits 3:2 with its one-bit argument in bit 2 and zero in bit 3. rom[]::pwr_hal_set_beacon_filter_frame_crc_state replaces 0x201042b8 bits 31:30 with its argument."
+
+[[sources]]
+id = "ROM_REV0_WIFI_BB_RECEIVER_FIELDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28, complete bodies read in the disassembly. rom[]::phy_freq_correct at 0x2f827fae, of a switch and a signed offset d: switched on it stores to 0x20108050 14:9 the number 2 where 2 d > 504, 0x3d where 2 d < -504 and else 0x1f, then 2 d / 5 to its 8:0; switched off, 0x1f and zero. rom[]::phy_rx_11b_opt at 0x2f827588 stores 9 to 0x20108004 15:12 in its first branch and 6 in its second. No board was asked."
+
+[[sources]]
+id = "S31_ESP_PACS_SVD"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/include/modem/modem_syscon_reg.h (CLK_CONF at +0x4: CLK_DATA_DUMP_MUX bit21 defaults to one and PWDET_CLK_DIV_NUM bits8:1 defaults to one, giving 0x00200002), modem_lpcon_reg.h and i2c_ana_mst_reg.h; components/soc/esp32s31/register/soc/lp_clkrst_reg.h, lp_peri_clkrst_reg.h, tsens_reg.h, hp_sys_clkrst_reg.h and pmu_reg.h, with their corresponding *_struct.h files. These vendor declarations supply the selected register/field geometry and reset defaults. LP_AONCLKRST_ROOT_CLK_CONF is an exception: FAST_CLK_SEL defaults to one at bits27:26 (vendor word 0x04000000), whereas the curated read-only word retains resetValue zero; the published SLOW_CLK_SEL field defaults to zero in both. This evidence does not corroborate the curated whole-word zero reset."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107010"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_sense_set+0x2f827eda, word0x20107010 mask0xff800000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252aa, word0x20107010 mask0x007fffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107014"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_sense_set+0x2f827ee2, word0x20107014 mask0xff800000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252ae, word0x20107014 mask0x007fffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107018"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0xe, word0x20107018 mask0x00800000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0x1c, word0x20107018 mask0x02000000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::set_noise_floor+0x46, word0x20107018 mask0x00000010, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_noise_floor_auto_set+0x2f827d52, word0x20107018 mask0x10000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_cca+0x2f8253fc, word0x20107018 mask0x40000000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0x48, word0x20107018 mask0x017fffef, read Exact Branch; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252a2, word0x20107018 mask0xac000000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010701C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825470, word0x2010701c mask0x00ff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252a6, word0x2010701c mask0xff00ffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010702C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_rx_comp_new+0x14, word0x2010702c mask0x000000ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82529e, word0x2010702c mask0x007f8000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107030"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_band_reg_set+0x2f82831c, word0x20107030 mask0xffffffc0, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010703C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_dc_mem_clr+0xc, word0x2010703c mask0x00100000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107044"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_11b_opt+0x2f827596, word0x20107044 mask0x003f0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_11b_opt+0x2f8275aa, word0x20107044 mask0x00003f00, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252b2, word0x20107044 mask0xffc0c000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107050"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0x58, word0x20107050 mask0x000003ff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010705C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_agc_reg_init+0x2f827940, word0x2010705c mask0x0007ffff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rfrx_sat_rst+0x2f828958, word0x2010705c mask0xd1080000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_init+0x104, word0x2010705c mask0x04000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010706C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_get_rssi+0x2f825736, word0x2010706c mask0x0000ff00, read May Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107074"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_filt_set+0x2f825388, word0x20107074 mask0x00002000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825278, word0x20107074 mask0xffffdfff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010708C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::phy_rx_sat_test+0xcc, word0x2010708c mask0x0007f000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107094"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_init_gain+0x20, word0x20107094 mask0xfffffe03, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201070A0"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_rx_comp_new+0x22, word0x201070a0 mask0xff000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201070A4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_csidump_force_lltf_cfg+0x2f8282ca, word0x201070a4 mask0xffff7fff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201070CC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f8254c6, word0x201070cc mask0x000003ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f8254f2, word0x201070cc mask0x000ffc00, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825518, word0x201070cc mask0x3ff00000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252bc, word0x201070cc mask0xc0000000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201070DC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_force_txon+0x14, word0x201070dc mask0x00010000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201070F4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_wifi_rifs_mode_en+0x2f8280e6, word0x201070f4 mask0x00000001, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107104"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_reg_update_new+0x76, word0x20107104 mask0x000001ff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107108"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252b6, word0x20107108 mask0xffffffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010711C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_ant_init+0x2f827e04, word0x2010711c mask0x000017ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_ant_dft_cfg+0x2f8250a6, word0x2010711c mask0x00000800, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82527c, word0x2010711c mask0xffffe000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107120"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_ant_init+0x2f827e32, word0x20107120 mask0xff00ff00, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107124"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825556, word0x20107124 mask0x00ff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_11b_opt+0x2f8275c0, word0x20107124 mask0x0000fc00, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_rx_11b_opt+0x2f8275d4, word0x20107124 mask0x0000000f, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252c2, word0x20107124 mask0xff0003f0, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107128"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_agc_reg_init+0x2f8279aa, word0x20107128 mask0xff000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010713C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_rx_gain_table+0x222, word0x2010713c mask0x02000000, read May Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201071D4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x6a, word0x201071d4 mask0x0003fc00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x54, word0x201071d4 mask0x00040000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x58, word0x201071d4 mask0xfff803ff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107400"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x14, word0x20107400 mask0x0000007f, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_chan14_mic_cfg_new+0x20, word0x20107400 mask0x00006000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::WifiTxStart+0x8a, word0x20107400 mask0x00200000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x26, word0x20107400 mask0x00000080, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x18, word0x20107400 mask0xffdf9f00, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107414"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x62, word0x20107414 mask0x00007f00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x70, word0x20107414 mask0x00078000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x7c, word0x20107414 mask0x00080000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x88, word0x20107414 mask0x00000001, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x66, word0x20107414 mask0xfff000fe, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107418"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x22, word0x20107418 mask0x00007f00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x40, word0x20107418 mask0x00078000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::WifiTxStart+0x7a, word0x20107418 mask0x00100000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x52, word0x20107418 mask0x00080000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107428"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827afe, word0x20107428 mask0x00003f00, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827af2, word0x20107428 mask0x00004000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107430"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f8283ca, word0x20107430 mask0x08000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010743C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827adc, word0x2010743c mask0x000000c0, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827ae8, word0x2010743c mask0x00000100, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107440"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bbtx_outfilter+0x2f82857a, word0x20107440 mask0xffffff8f, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107454"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x24, word0x20107454 mask0x000003e0, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x18, word0x20107454 mask0x0000001e, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107458"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0xc0, word0x20107458 mask0x7f800000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0xd6, word0x20107458 mask0x007f8000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0xee, word0x20107458 mask0x00007f80, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x2e, word0x20107458 mask0x00000001, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x38, word0x20107458 mask0x00000002, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010745C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x76, word0x2010745c mask0xff000000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x8c, word0x2010745c mask0x00ff0000, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x9a, word0x2010745c mask0x0000ff00, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0xb0, word0x2010745c mask0x000000ff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107460"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x50, word0x20107460 mask0x0000ff00, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_bb_txpwr_track+0x66, word0x20107460 mask0x000000ff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107468"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_config_hccfr+0x4, word0x20107468 mask0xffbfffff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010746C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_config_hccfr+0x1e, word0x2010746c mask0xfffff000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107800"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_fft_scale_force+0x2f8281ca, word0x20107800 mask0xfff00000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_fft_scale_force+0x2f8281da, word0x20107800 mask0x00080000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_fft_scale_force+0x2f8281de, word0x20107800 mask0x0007ffff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107808"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a1c, word0x20107808 mask0x00003f80, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010780C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825268, word0x2010780c mask0xffffffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107830"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_spur_reg_write_one_tone+0x2f829c6a, word0x20107830 mask0xffffffff, read May Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107848"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f8279f4, word0x20107848 mask0x00ffffff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a0a, word0x20107848 mask0x1f000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_nrx_freq_set+0x2f8280f4, word0x20107848 mask0xe0000000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107890"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a82, word0x20107890 mask0x02000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a90, word0x20107890 mask0x01000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107898"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f828052, word0x20107898 mask0x000003ff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201078B8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f828468, word0x201078b8 mask0xe0000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201078C8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_reg_update_new+0x8c, word0x201078c8 mask0x0000007f, explicit write-replacement; libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_reg_update_new+0xa0, word0x201078c8 mask0x00003f80, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201078DC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a2a, word0x201078dc mask0x00003f80, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_201078E4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a3a, word0x201078e4 mask0x00400000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107904"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rftest_optimize+0x1e, word0x20107904 mask0x00000007, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rftest_optimize+0x10, word0x20107904 mask0x00400000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82526e, word0x20107904 mask0xffbffff8, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010790C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_dump_cfg+0x2f8251d4, word0x2010790c mask0x000000f0, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a5a, word0x2010790c mask0x00000800, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_lltf_mask_en+0x2f82871e, word0x2010790c mask0x00002000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_lltf_mask_en+0x2f828734, word0x2010790c mask0x00001000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825262, word0x2010790c mask0xffffc70f, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107980"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a78, word0x20107980 mask0x02000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107A28"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a9a, word0x20107a28 mask0x00400000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C00"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_tx_paon_set+0x2f827662, word0x20107c00 mask0x001ff800, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827aba, word0x20107c00 mask0x00000200, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_dump_cfg+0x2f82520a, word0x20107c00 mask0x40000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_dump_cfg+0x2f8251f4, word0x20107c00 mask0xbfe005ff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C14"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_spur_reg_write_one_tone+0x2f829a94, word0x20107c14 mask0xffffe000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x22, word0x20107c14 mask0x00001fff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C2C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x34, word0x20107c2c mask0x00000380, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C30"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f827fcc, word0x20107c30 mask0x000003ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a4a, word0x20107c30 mask0x000ff000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C3C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_wdg_cfg+0x2f827878, word0x20107c3c mask0x4000ffff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_bb_wdg+0x2f8284de, word0x20107c3c mask0x3fff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_bb_wdg+0x2f8284a0, word0x20107c3c mask0x80000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C40"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_wdt_int_enable+0x2f8285d4, word0x20107c40 mask0x1fffffff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C44"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_noise_floor_auto_set+0x2f827d60, word0x20107c44 mask0x00000001, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107C50"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_noise_floor_auto_set+0x2f827d6c, word0x20107c50 mask0x00000001, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107CA8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_reg_init+0x2f827a68, word0x20107ca8 mask0x00100000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107CD0"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtbb sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895::bt_agc_gain_set+0x10, word0x20107cd0 mask0x000f000f, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107CE4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_vht_support+0x2f8282b0, word0x20107ce4 mask0xffffffdf, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107CE8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f828420, word0x20107ce8 mask0xffffffff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20107CEC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f82844e, word0x20107cec mask0x00001000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20108004"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_agc_reg_update+0x2f82862e, word0x20108004 mask0x04000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20108050"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f828046, word0x20108050 mask0x000001ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f82808e, word0x20108050 mask0x00007e00, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20108060"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252d8, word0x20108060 mask0xfffff3ff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_20108078"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_agc_reg_update+0x2f82866c, word0x20108078 mask0x00700000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010807C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252dc, word0x2010807c mask0xfffff7ff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_201070B8"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x201070b8, mask0x7: Complete librftest set_dump_mode+0x18..0x24 explicitly replaces low3 with zero or one. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_20107C80"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20107c80, mask0xffffffff: ROM phy_open_fe_bb_clk at 0x2f823ee6 writes 0xffffffff; libphy phy_close_fe_bb_clk+0x1a writes zero. Every lane therefore has both observed values independently of an unknown reset. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_20107CE0"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20107ce0, mask0x3: ROM phy_bb_cbw_chan_cfg at 0x2f828276..0x2f828282 explicitly clears low2 and inserts the low2 of its derived channel argument. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_20108004"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20108004, mask0xf000: ROM phy_rx_11b_opt at 0x2f8275d8..0x2f8275e2 and 0x2f827640..0x2f82764a explicitly replaces mask0x0000f000 with 0x9000 or 0x6000. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MODEM_RADIO_CORE_LOW"
+description = "esp32s31 existing owned MMIO region modem-radio-core-low, 0x20100000..0x20109c00; sparse word views qualified individually by the cited pinned instructions. Only observed bus directions are exposed in the raw view; no safe transaction, read-side-effect, reset or modified-write assertion is added."
+
+[[sources]]
+id = "S31_MMIO_USE_20107010"
+description = "esp32s31 pinned vendor word0x20107010. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252aa, mask0x007fffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107014"
+description = "esp32s31 pinned vendor word0x20107014. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252ae, mask0x007fffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107018"
+description = "esp32s31 pinned vendor word0x20107018. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0x1c, mask0x02000000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::set_noise_floor+0x46, mask0x00000010, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_cca+0x2f8253fc, mask0x40000000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::check_noise_floor+0x48, mask0x017fffef, read Exact Branch; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252a2, mask0xac000000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010701C"
+description = "esp32s31 pinned vendor word0x2010701c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825470, mask0x00ff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252a6, mask0xff00ff00, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010702C"
+description = "esp32s31 pinned vendor word0x2010702c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82529e, mask0x007f8000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107030"
+description = "esp32s31 pinned vendor word0x20107030. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_band_reg_set+0x2f82831c, mask0xdffc07c0, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107044"
+description = "esp32s31 pinned vendor word0x20107044. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252b2, mask0xffc0c000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107074"
+description = "esp32s31 pinned vendor word0x20107074. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_filt_set+0x2f825388, mask0x00002000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825278, mask0xffffdfff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107094"
+description = "esp32s31 pinned vendor word0x20107094. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_init_gain+0x20, mask0xfffffe03, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_201070A4"
+description = "esp32s31 pinned vendor word0x201070a4. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_csidump_force_lltf_cfg+0x2f8282ca, mask0xffff7fff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_201070CC"
+description = "esp32s31 pinned vendor word0x201070cc. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f8254c6, mask0x000003ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f8254f2, mask0x000ffc00, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825518, mask0x3ff00000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252bc, mask0xc0000000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_201070DC"
+description = "esp32s31 pinned vendor word0x201070dc. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_force_txon+0x14, mask0x00010000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107108"
+description = "esp32s31 pinned vendor word0x20107108. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252b6, mask0xffffffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010711C"
+description = "esp32s31 pinned vendor word0x2010711c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82527c, mask0xffffe000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107124"
+description = "esp32s31 pinned vendor word0x20107124. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_rx_sense+0x2f825556, mask0x00ff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252c2, mask0xff0003f0, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010713C"
+description = "esp32s31 pinned vendor word0x2010713c. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_set_rx_gain_table+0x222, mask0x02000000, read May Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_201071D4"
+description = "esp32s31 pinned vendor word0x201071d4. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x6a, mask0x0003fc00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x54, mask0x00040000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x58, mask0xfff803ff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107400"
+description = "esp32s31 pinned vendor word0x20107400. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x14, mask0x0000007f, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::WifiTxStart+0x8a, mask0x00200000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x26, mask0x00000080, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::force_tx_seed+0x18, mask0xffdf9f00, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107414"
+description = "esp32s31 pinned vendor word0x20107414. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x62, mask0x00007f00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x70, mask0x00078000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x7c, mask0x00080000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x88, mask0x00000001, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x66, mask0xfff000fe, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107418"
+description = "esp32s31 pinned vendor word0x20107418. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x22, mask0x00007f00, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x40, mask0x00078000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::WifiTxStart+0x7a, mask0x00100000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::remove_11b_4p8G_spur+0x52, mask0x00080000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107430_TWO_DOMAIN"
+description = "esp32s31 word0x20107430. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f828386, mask0x07ffffff, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107434_TWO_DOMAIN"
+description = "esp32s31 word0x20107434. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f82839a, mask0x07ffffff, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107438_TWO_DOMAIN"
+description = "esp32s31 word0x20107438. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f8283fa, mask0x00000fff, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107440"
+description = "esp32s31 pinned vendor word0x20107440. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bbtx_outfilter+0x2f82857a, mask0xffffff8f, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107468"
+description = "esp32s31 pinned vendor word0x20107468. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_config_hccfr+0x4, mask0xffbfffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010746C"
+description = "esp32s31 pinned vendor word0x2010746c. Reviewed source-use facts: libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2::phy_config_hccfr+0x1e, mask0xfffff000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107800"
+description = "esp32s31 pinned vendor word0x20107800. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_fft_scale_force+0x2f8281ca, mask0xf0000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_fft_scale_force+0x2f8281de, mask0x0007ffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010780C"
+description = "esp32s31 pinned vendor word0x2010780c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825268, mask0xffffffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107830"
+description = "esp32s31 pinned vendor word0x20107830. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_spur_reg_write_one_tone+0x2f829c6a, mask0xffffffff, read May Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107898"
+description = "esp32s31 pinned vendor word0x20107898. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f828052, mask0x000003ff, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107904"
+description = "esp32s31 pinned vendor word0x20107904. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rftest_optimize+0x1e, mask0x00000007, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rftest_optimize+0x10, mask0x00400000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f82526e, mask0xffbffff8, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010790C"
+description = "esp32s31 pinned vendor word0x2010790c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f825262, mask0xffffc70f, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107C00"
+description = "esp32s31 pinned vendor word0x20107c00. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_chan_dump_cfg+0x2f8251f4, mask0xbfe005ff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107C14"
+description = "esp32s31 pinned vendor word0x20107c14. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_spur_reg_write_one_tone+0x2f829a94, mask0xffffc000, explicit write-replacement; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x22, mask0x00001fff, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107C2C"
+description = "esp32s31 pinned vendor word0x20107c2c. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::rx_spur_remove+0x34, mask0x00000380, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107C3C"
+description = "esp32s31 pinned vendor word0x20107c3c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_bb_wdg+0x2f8284de, mask0x3fff0000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_set_bb_wdg+0x2f8284a0, mask0x80000000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107C40"
+description = "esp32s31 pinned vendor word0x20107c40. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_wdt_int_enable+0x2f8285d4, mask0x1fffffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107CE4"
+description = "esp32s31 pinned vendor word0x20107ce4. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_vht_support+0x2f8282b0, mask0xffffffc0, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107CE8"
+description = "esp32s31 pinned vendor word0x20107ce8. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f828420, mask0xffffffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20107CEC_TWO_DOMAIN"
+description = "esp32s31 word0x20107cec. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_bb_cfo_cfg+0x2f828440, mask0x00000fff, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20108050"
+description = "esp32s31 pinned vendor word0x20108050. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f828046, mask0x000001ff, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_freq_correct+0x2f82808e, mask0x00007e00, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_20108060"
+description = "esp32s31 pinned vendor word0x20108060. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252d8, mask0xfffff3ff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010807C"
+description = "esp32s31 pinned vendor word0x2010807c. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::phy_dig_reg_backup+0x2f8252dc, mask0xfffff7ff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "VENDOR_NRX_QUOTIENT_SHIFT"
+description = "esp-rom-elfs 20260528 esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, phy_nrx_freq_set at 0x2f8280ec: loads NRX+0x848 at +0x4/+0x8, forms 80 shifted by the first high byte, signed-divides by frequency, masks low 24 bits and stores at +0x2c preserving the second high byte. RV32 variable shifts consume only bits 28:24; bits 31:29 have no established quotient role."

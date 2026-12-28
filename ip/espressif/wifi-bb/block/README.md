@@ -1,0 +1,13 @@
+# The Wi-Fi baseband
+
+`WIFI_BB` turns received samples into the frame's octets and the octets to be sent into samples:
+the receiver's gain control, the channel's width and frequency, the thresholds of a busy channel,
+the noise floor, the settings of the transmitter and the baseband's own watchdog.
+
+From `+0x1000` on lies its receive block, which vendors' headers name `WIFI_BB_BRX`. It answers on
+a condition of its own: behind the baseband's bus clock, whose lack a load of the rest does not
+feel, and without which a load of the receive block holds the hart. No division holds words of both.
+
+`registers` is rendered from the unit's facts (`../facts/`). The unit names no chip: a chip's
+register model makes the instance a type, binds the clocks and the reset, and says which divisions
+have an owner. No vendor header describes the block's words.

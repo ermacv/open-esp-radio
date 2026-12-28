@@ -2,9 +2,10 @@
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
 use oer_ip_espressif_fe_block::registers as fe;
+use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb, wifi_bb_brx};
+use oer_soc_espressif_esp32s31_pac::instances;
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -15,7 +16,6 @@ pub mod journal;
 pub trait PhyPlacement {
     type Fe: Placement;
     type WifiBb: Placement;
-    type WifiBbBrx: Placement;
     type WifiMac: Placement;
 }
 /// The chip's generated placements.
@@ -23,7 +23,6 @@ pub enum ChipPlacement {}
 impl PhyPlacement for ChipPlacement {
     type Fe = At<instances::Fe>;
     type WifiBb = At<instances::WifiBb>;
-    type WifiBbBrx = At<instances::WifiBbBrx>;
     type WifiMac = At<instances::WifiMac>;
 }
 #[cfg(test)]
@@ -32,34 +31,33 @@ pub struct HostPlacement<'a>(core::marker::PhantomData<&'a mut [u32]>);
 impl<'a> PhyPlacement for HostPlacement<'a> {
     type Fe = oer_portable_machine_mmio::Host<'a>;
     type WifiBb = oer_portable_machine_mmio::Host<'a>;
-    type WifiBbBrx = oer_portable_machine_mmio::Host<'a>;
     type WifiMac = oer_portable_machine_mmio::Host<'a>;
 }
 
 /// Exclusive parts used by the phy_agc_oracle operations.
 pub struct AgcRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::Agc<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyAgcOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx<P::WifiBbBrx>,
+    pub(crate) wifi_bb: wifi_bb::Agc<P::WifiBb>,
+    pub(crate) wifi_bb_brx: wifi_bb::ReceiverAgc<P::WifiBb>,
 }
 
 /// Exclusive parts used by the phy_baseband_config_oracle operations.
 pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::Baseband<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb<P::WifiBb>,
+    pub(crate) wifi_bb: wifi_bb::Configuration<P::WifiBb>,
     pub(crate) wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
 }
 
 /// Exclusive parts used by the phy_clock_oracle operations.
 pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::Clocks<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyClockOracleWifiBb<P::WifiBb>,
+    pub(crate) wifi_bb: wifi_bb::Clock<P::WifiBb>,
 }
 
 /// Exclusive parts used by the phy_frequency_channel_oracle operations.
 pub struct FrequencyRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::Frequency<P::Fe>,
-    pub(crate) wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb<P::WifiBb>,
+    pub(crate) wifi_bb: wifi_bb::Channel<P::WifiBb>,
     pub(crate) wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
 }
 
@@ -85,7 +83,7 @@ impl<'a> FrequencyRegisters<HostPlacement<'a>> {
         let _ = rest;
         Ok(Self {
             fe: fe::Frequency::host(fe)?,
-            wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb::host(wifi_bb)?,
+            wifi_bb: wifi_bb::Channel::host(wifi_bb)?,
             wifi_mac: wifi_mac::ChannelOffset::host(wifi_mac)?,
         })
     }
@@ -167,19 +165,19 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_agc_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiveSense<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_bb_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyBbRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ChannelCounters<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_brx_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb_brx::PhyBrxRecoveredGaps<P::WifiBbBrx>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiverFrequency<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -207,7 +205,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_adc_dump_recovered_wifi_bb:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAdcDumpRecoveredWifiBb<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::SampleDump<P::WifiBb>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -241,7 +239,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_nrx_recovered_gaps:
-        oer_soc_espressif_esp32s31_pac::wifi_bb::PhyNrxRecoveredGaps<P::WifiBb>,
+        oer_ip_espressif_wifi_bb_block::registers::ReceiveChain<P::WifiBb>,
     pub(crate) phy_pbus: oer_ip_espressif_fe_block::registers::Pbus<P::Fe>,
     pub(crate) phy_rx_dco_oracle: oer_ip_espressif_fe_block::registers::ReceiveDcOffset<P::Fe>,
 }

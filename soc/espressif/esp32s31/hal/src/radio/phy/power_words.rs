@@ -125,7 +125,7 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
     pub fn observe_agc_antenna_control(
         &self,
         _baseband: &BasebandOpen<'_>,
-    ) -> oer_soc_espressif_esp32s31_pac::wifi_bb::agc_antenna_control::R {
+    ) -> oer_ip_espressif_wifi_bb_block::registers::agc_antenna_control::R {
         self.peripherals
             .phy_agc_oracle
             .wifi_bb

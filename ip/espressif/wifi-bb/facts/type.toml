@@ -1,10 +1,10 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The Wi-Fi baseband of Espressif's radio with its receive block: no vendor header or SVD
+# describes it.
 
 [type]
 name = "WIFI_BB"
-description = "The Wi-Fi baseband at DR_REG_WIFI_BB_BASE: AGC, NRX and BB words. Known only from vendor binaries.\n\nWords 0x10-0x438: Sparse AGC words absent from the public platform PAC.\n\nWords 0x18-0xcd0: PHY/baseband configuration registers recovered from complete rev0 ROM bodies and complete pinned libphy leaves. Operation-derived fields keep UNKNOWN where neither public documentation nor an independent symbol establishes the electrical meaning.\n\nWords 0x2c-0xd4c: OPAQUE PHY AGC, PBus-pulse, antenna, RX-compensation, DC-memory, post-initialization and 11b-control registers recovered from complete, finite rev0 ROM/blob bodies. One physical register has one identity even when independent bodies prove different fields. Names describe their proven operation role, not an unevidenced electrical identity.\n\nWord 0x8c: Wi-Fi-owned PHY words: the noise-floor measurement read by Wi-Fi link policy and the low-rate receive gate of Wi-Fi rate control and 11b long-range RX. Only Wi-Fi touches these words: no PHY registration, calibration or tracking body and no Bluetooth or IEEE 802.15.4 body accesses them, so they belong to the Wi-Fi partition rather than the shared radio PHY. They share the radio-core base with the PHY oracles.\n\nWord 0xb8: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO.\n\nWords 0xdc-0xc2c: Sparse source-qualified word views in the existing owned MMIO aperture; individual meanings and side effects remain unknown.\n\nWords 0x800-0x904: Sparse NRX words absent from the public platform PAC.\n\nWords 0x848-0xce4: Frequency-memory, hardware channel-switch, NRX and channel-bandwidth registers recovered from complete finite ROM/blob bodies. Names retain UNKNOWN where the instructions prove a field but not its electrical meaning. One physical word has one identity even when a bit has different mode-dependent roles.\n\nWords 0xc14-0xcec: Sparse BB words absent from the public platform PAC.\n\nWord 0xc80: OPAQUE PHY clock-gate registers recovered from complete no-call ROM/blob leaves."
-sources = ["ESP_IDF_25FE69F_S31_PHY_RETENTION", "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_POWER_DETECTOR", "ROM_REV0_PHY_IQ_COEFFICIENTS", "BLOB_LIBPHY_PHY_BASEBAND_CONFIG", "ROM_REV0_PHY_AGC", "ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_ANT_INIT", "BLOB_LIBPHY_PHY_DC_MEM_CLR", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW", "ROM_REV0_PHY_READ_NOISE_FLOOR", "ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG", "BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "S31_MMIO_MODEM_RADIO_CORE_LOW", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT", "BLOB_LIBPHY_REGISTER_CHIPV7_PHY", "ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK"]
+description = "The Wi-Fi baseband at DR_REG_WIFI_BB_BASE: AGC, NRX and BB words. Known only from vendor binaries.\n\nWords 0x10-0x438: Sparse AGC words absent from the public platform PAC.\n\nWords 0x18-0xcd0: PHY/baseband configuration registers recovered from complete rev0 ROM bodies and complete pinned libphy leaves. Operation-derived fields keep UNKNOWN where neither public documentation nor an independent symbol establishes the electrical meaning.\n\nWords 0x2c-0xd4c: OPAQUE PHY AGC, PBus-pulse, antenna, RX-compensation, DC-memory, post-initialization and 11b-control registers recovered from complete, finite rev0 ROM/blob bodies. One physical register has one identity even when independent bodies prove different fields. Names describe their proven operation role, not an unevidenced electrical identity.\n\nWord 0x8c: Wi-Fi-owned PHY words: the noise-floor measurement read by Wi-Fi link policy and the low-rate receive gate of Wi-Fi rate control and 11b long-range RX. Only Wi-Fi touches these words: no PHY registration, calibration or tracking body and no Bluetooth or IEEE 802.15.4 body accesses them, so they belong to the Wi-Fi partition rather than the shared radio PHY. They share the radio-core base with the PHY oracles.\n\nWord 0xb8: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO.\n\nWords 0xdc-0xc2c: Sparse source-qualified word views in the existing owned MMIO aperture; individual meanings and side effects remain unknown.\n\nWords 0x800-0x904: Sparse NRX words absent from the public platform PAC.\n\nWords 0x848-0xce4: Frequency-memory, hardware channel-switch, NRX and channel-bandwidth registers recovered from complete finite ROM/blob bodies. Names retain UNKNOWN where the instructions prove a field but not its electrical meaning. One physical word has one identity even when a bit has different mode-dependent roles.\n\nWords 0xc14-0xcec: Sparse BB words absent from the public platform PAC.\n\nWord 0xc80: OPAQUE PHY clock-gate registers recovered from complete no-call ROM/blob leaves.\n\nWords 0x1004-0x107c: the receive block, at DR_REG_WIFI_BB_BRX_BASE, 0x1000 above DR_REG_WIFI_BB_BASE. It answers on a condition of its own: while none of the modem clocks WifiApb, WifiBb and WifiBb44m is on, a load of the block is not answered and the hart stands. Words 0x1004-0x1078 are the gain control's and 11b's, word 0x1050 is absent from the public platform PAC, and words 0x1060 and 0x107c are Wi-Fi's own, the receiver of its low rates."
+sources = ["ESP_IDF_25FE69F_S31_PHY_RETENTION", "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_POWER_DETECTOR", "ROM_REV0_PHY_IQ_COEFFICIENTS", "BLOB_LIBPHY_PHY_BASEBAND_CONFIG", "ROM_REV0_PHY_AGC", "ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_ANT_INIT", "BLOB_LIBPHY_PHY_DC_MEM_CLR", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW", "ROM_REV0_PHY_READ_NOISE_FLOOR", "ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG", "BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "S31_MMIO_MODEM_RADIO_CORE_LOW", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT", "BLOB_LIBPHY_REGISTER_CHIPV7_PHY", "ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
 
 [review]
 sources = ["BLOB_LIBPHY_PHY_CFR_CONTROL"]
@@ -398,6 +398,10 @@ completeness = "unknown"
 [review.entity."RX_11B_WINDOW_CONTROL"]
 sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027"]
 completeness = "unknown"
+
+[review.entity."RX_11B_WINDOW_CONTROL.BITS_9_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC", "BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027"]
+accuracy = "exact"
 
 [review.entity."RX_11B_WINDOW_CONTROL.BITS_0_8_OPAQUE"]
 sources = ["ROM_REV0_PHY_AGC", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "S31_MMIO_DECLARED_20107104"]
@@ -1251,6 +1255,128 @@ sources = ["ROM_REV0_PHY_SPUR_WORDS_20261228", "S31_MMIO_USE_20107830", "S31_MMI
 [review.entity."WORD_0830_OPAQUE.SPUR_0_COARSE_FREQUENCY"]
 sources = ["ROM_REV0_PHY_SPUR_WORDS_20261228", "S31_MMIO_USE_20107830", "S31_MMIO_DECLARED_20107830"]
 
+[review.entity."RX_11B_MODE_CONTROL"]
+sources = ["ROM_REV0_PHY_AGC"]
+completeness = "unknown"
+
+[review.entity."RX_11B_MODE_CONTROL.BITS_12_15_OPAQUE"]
+sources = ["ROM_REV0_WIFI_BB_RECEIVER_FIELDS_20261228", "S31_MMIO_MANUAL_20108004"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."RX_11B_MODE_CONTROL.BIT_26_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20108004"]
+
+[review.entity."WORD_1010_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1010_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1018_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1018_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_101C_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_101C_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1020_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1020_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1028_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1028_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_102C_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_102C_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1050_OPAQUE"]
+provenance = "derived"
+
+[review.entity."WORD_1050_OPAQUE.FREQUENCY_CORRECTION"]
+sources = ["ROM_REV0_WIFI_BB_RECEIVER_FIELDS_20261228", "S31_MMIO_USE_20108050", "S31_MMIO_DECLARED_20108050"]
+completeness = "partial"
+
+[review.entity."WORD_1050_OPAQUE.BITS_9_14_OPAQUE"]
+sources = ["ROM_REV0_WIFI_BB_RECEIVER_FIELDS_20261228", "S31_MMIO_USE_20108050", "S31_MMIO_DECLARED_20108050"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."LOW_RATE_PRIMARY_CONTROL"]
+sources = ["ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG"]
+
+[review.entity."LOW_RATE_PRIMARY_CONTROL.LOW_RATE_ENABLE_FIRST"]
+sources = ["ROM_REV0_PHY_LOW_RATE"]
+
+[review.entity."LOW_RATE_PRIMARY_CONTROL.LOW_RATE_ENABLE_SECOND"]
+sources = ["ROM_REV0_PHY_LOW_RATE"]
+
+[review.entity."LOW_RATE_PRIMARY_CONTROL.BITS_0_9_OPAQUE"]
+sources = ["S31_MMIO_USE_20108060", "S31_MMIO_DECLARED_20108060"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."LOW_RATE_PRIMARY_CONTROL.BITS_12_31_OPAQUE"]
+sources = ["S31_MMIO_USE_20108060", "S31_MMIO_DECLARED_20108060"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_1070_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."WORD_1070_OPAQUE.BITS_0_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_AGC"]
+accuracy = "exact"
+
+[review.entity."AGC_UPDATE_8078_CONTROL"]
+sources = ["ROM_REV0_PHY_AGC"]
+completeness = "unknown"
+
+[review.entity."AGC_UPDATE_8078_CONTROL.BITS_20_22_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20108078"]
+
+[review.entity."LOW_RATE_SECONDARY_CONTROL"]
+sources = ["ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG"]
+
+[review.entity."LOW_RATE_SECONDARY_CONTROL.LOW_RATE_ENABLE"]
+sources = ["ROM_REV0_PHY_LOW_RATE"]
+
+[review.entity."LOW_RATE_SECONDARY_CONTROL.BITS_0_10_OPAQUE"]
+sources = ["S31_MMIO_USE_2010807C", "S31_MMIO_DECLARED_2010807C"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."LOW_RATE_SECONDARY_CONTROL.BITS_12_31_OPAQUE"]
+sources = ["S31_MMIO_USE_2010807C", "S31_MMIO_DECLARED_2010807C"]
+accuracy = "exact"
+completeness = "partial"
+
 [[registers]]
 name = "WORD_0010_OPAQUE"
 offset = 0x10
@@ -1549,6 +1675,7 @@ description = "Instruction-exact set/clear pulse; the vendor symbol qualifies th
 [[registers]]
 name = "RX_11B_PATH_CONTROL_0"
 offset = 0x44
+store-without-read = { sources = ["ROM_REV0_PHY_AGC"] }
 description = "Complete phy_bb_agc_reg_update writes the full word; complete phy_rx_11b_opt later replaces two six-bit fields and complete phy_rx_sense_set the low byte."
 
 [[registers.fields]]
@@ -1870,6 +1997,7 @@ description = "Reduced-interframe-space receive mode enable that complete phy_wi
 [[registers]]
 name = "RX_11B_WINDOW_CONTROL"
 offset = 0x104
+store-without-read = { sources = ["ROM_REV0_PHY_AGC", "BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027"] }
 description = "Complete phy_bb_agc_reg_update writes the full word; phy_rx_11b_opt and phy_reg_update_new replace the same low nine-bit field with independently evidenced values. rom[]::phy_bb_agc_reg_update+0x80 stores 0x06acc7c8. The positioned ones in unassigned bits 31:9 are 0x06acc600; the remaining bits of that range are zero in this image. Later low-nine-bit replacements preserve the range without identifying its meaning."
 
 [[registers.fields]]
@@ -1878,6 +2006,12 @@ bits = "8:0"
 class = "plain"
 description = "Complete phy_rx_11b_opt writes 0x1c8 and complete phy_reg_update_new writes 0x1c0 into bits 8:0."
 write-range = { min = 0x0, max = 0x1ff }
+
+[[registers.fields]]
+name = "BITS_9_31_OPAQUE"
+bits = "31:9"
+class = "plain"
+description = "Complete phy_bb_agc_reg_update stores 0x06acc7c8 in the word; what the lanes hold is unknown."
 
 [[registers]]
 name = "WORD_0108_OPAQUE"
@@ -1967,6 +2101,7 @@ write-range = { min = 0x0, max = 0xff }
 [[registers]]
 name = "RX_11B_PATH_CONTROL_1"
 offset = 0x124
+store-without-read = { sources = ["ROM_REV0_PHY_AGC"] }
 description = "Complete phy_bb_agc_reg_update writes the full word; complete phy_rx_11b_opt later replaces two fields."
 
 [[registers.fields]]
@@ -3178,3 +3313,185 @@ values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "0"
 class = "plain"
 description = "One-bit FTM enable argument."
+
+[[registers]]
+name = "RX_11B_MODE_CONTROL"
+offset = 0x1004
+description = "Complete phy_bb_agc_reg_update clears bit 26; complete phy_rx_11b_opt replaces bits 15:12."
+
+[[registers.fields]]
+name = "BITS_12_15_OPAQUE"
+bits = "15:12"
+class = "plain"
+description = "Complete phy_rx_11b_opt stores 9 where its argument asks for the optimization and 6 where it does not; what the number is is unknown."
+write-range = { min = 0x0, max = 0xf }
+
+[[registers.fields]]
+name = "BIT_26_OPAQUE"
+bits = "26"
+class = "plain"
+description = "Complete phy_bb_agc_reg_update clears bit 26."
+
+[[registers]]
+name = "WORD_1010_OPAQUE"
+offset = 0x1010
+description = "Complete phy_bb_agc_reg_update writes 0x000852a1."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_1018_OPAQUE"
+offset = 0x1018
+description = "Complete phy_bb_agc_reg_update writes 0x00600030."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_101C_OPAQUE"
+offset = 0x101c
+description = "Complete phy_bb_agc_reg_update writes 0x010000a0."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_1020_OPAQUE"
+offset = 0x1020
+description = "Complete phy_bb_agc_reg_update writes 0x00000180."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_1028_OPAQUE"
+offset = 0x1028
+description = "Complete phy_bb_agc_reg_update writes 0xc0403020."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_102C_OPAQUE"
+offset = 0x102c
+description = "Complete phy_bb_agc_reg_update writes 0x01000080."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "WORD_1050_OPAQUE"
+offset = 0x1050
+description = "Complete phy_freq_correct read-modify-writes the word's two fields, the upper first."
+
+[[registers.fields]]
+name = "FREQUENCY_CORRECTION"
+bits = "8:0"
+class = "plain"
+description = "Two fifths of the offset that phy_freq_correct is given, signed, the number whose ten bits go to WORD_0898_OPAQUE too; zero where the correction is off."
+
+[[registers.fields]]
+name = "BITS_9_14_OPAQUE"
+bits = "14:9"
+class = "plain"
+description = "Complete phy_freq_correct stores 0x02 for an offset above 252, 0x3d for one below -252 and 0x1f between them and where the correction is off. As signed numbers of six bits these are 2, -3 and 31; what they are is unknown."
+
+[[registers]]
+name = "LOW_RATE_PRIMARY_CONTROL"
+offset = 0x1060
+description = "Complete phy_enable_low_rate sets bits 10 and 11 through separate fresh-read RMW edges; complete phy_disable_low_rate clears them in the same order; complete phy_rx11blr_cfg replaces both with its caller low bit."
+
+[[registers.fields]]
+name = "LOW_RATE_ENABLE_FIRST"
+bits = "10"
+class = "plain"
+description = "First independently updated low-rate enable bit."
+values = { dictionary = "LOW_RATE" }
+write-values-only = true
+
+[[registers.fields]]
+name = "LOW_RATE_ENABLE_SECOND"
+bits = "11"
+class = "plain"
+description = "Second independently updated low-rate enable bit."
+values = { dictionary = "LOW_RATE" }
+write-values-only = true
+
+[[registers.fields]]
+name = "BITS_0_9_OPAQUE"
+bits = "9:0"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_12_31_OPAQUE"
+bits = "31:12"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers]]
+name = "WORD_1070_OPAQUE"
+offset = 0x1070
+description = "Complete phy_bb_agc_reg_update writes 0x000008c7."
+
+[[registers.fields]]
+name = "BITS_0_31_OPAQUE"
+bits = "31:0"
+class = "write-only"
+
+[[registers]]
+name = "AGC_UPDATE_8078_CONTROL"
+offset = 0x1078
+description = "Complete phy_bb_agc_reg_update sets bits 22:20."
+
+[[registers.fields]]
+name = "BITS_20_22_OPAQUE"
+bits = "22:20"
+class = "plain"
+description = "Complete phy_bb_agc_reg_update sets all three bits."
+write-range = { min = 0x0, max = 0x7 }
+
+[[registers]]
+name = "LOW_RATE_SECONDARY_CONTROL"
+offset = 0x107c
+description = "Third and final fresh-read RMW in the complete low-rate leaves and phy_rx11blr_cfg."
+
+[[registers.fields]]
+name = "LOW_RATE_ENABLE"
+bits = "11"
+class = "plain"
+description = "Set by complete phy_enable_low_rate and cleared by complete phy_disable_low_rate."
+values = { dictionary = "LOW_RATE" }
+write-values-only = true
+
+[[registers.fields]]
+name = "BITS_0_10_OPAQUE"
+bits = "10:0"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "BITS_12_31_OPAQUE"
+bits = "31:12"
+class = "plain"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[dictionaries]]
+name = "LOW_RATE"
+description = "The PHY low-rate path, the receiver of Espressif's long range at 250 and 500 kb/s, whose frames the MAC sends by WIFI_MAC.PLCP1.RATE: complete phy_enable_low_rate sets its three control edges, complete phy_disable_low_rate clears them in the same order."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "Disable the selected PHY low-rate control edge.", sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "Enable the selected PHY low-rate control edge.", sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"] }]
+sources = ["ROM_REV0_PHY_LOW_RATE", "S31_ESP_PACS_SVD"]

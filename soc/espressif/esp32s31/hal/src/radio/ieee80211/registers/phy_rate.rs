@@ -50,7 +50,7 @@ impl<M: MacPlacement, S> RadioAccess<M, S> {
     /// and `phy_disable_low_rate` at `0x2f82_5230`, both size `0x20`.
     /// The two primary-word bits remain separate RMWs exactly as in ROM.
     ///
-    /// They lie in `WIFI_BB_BRX`, which answers with `WifiApb` alone
+    /// They lie in the baseband's receive block, which answers with `WifiApb` alone
     /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226). Wi-Fi's module holds it
     /// wherever these registers can be reached: a MAC is lent inside Wi-Fi's level
     /// ([`WifiOff::on`](crate::radio::ieee80211::client::WifiOff::on)) and nowhere else.

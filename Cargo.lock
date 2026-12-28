@@ -2819,6 +2819,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-wifi-bb-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-wifi-mac-block"
 version = "0.1.0"
 dependencies = [
@@ -4232,6 +4241,7 @@ dependencies = [
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-portable-bus-byte-registers",
@@ -4634,6 +4644,7 @@ dependencies = [
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",

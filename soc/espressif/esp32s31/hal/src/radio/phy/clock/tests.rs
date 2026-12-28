@@ -2,7 +2,8 @@
 //! accesses, each against the PAC's accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
-use oer_soc_espressif_esp32s31_pac::{modem_syscon::wifi_bb_cfg::WifiEnable, wifi_bb};
+use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
+use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
 
 use crate::{
     phy_blocks_mut,
