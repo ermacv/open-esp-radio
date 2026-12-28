@@ -80,6 +80,8 @@ oer_protocols_host_link_wire::messages! {
     topic Sent = "port/sent";
     endpoint SetRate = "port/set-rate" => RateSet;
     topic RateSet = "port/rate-set";
+    endpoint WatchChannel = "port/watch-channel" => ChannelWatched;
+    topic ChannelWatched = "port/channel-watched";
     endpoint Relay = "port/relay" => Relays;
     topic Relays = "port/relays";
     endpoint EndRelay = "port/end-relay" => Relayed;
@@ -517,6 +519,34 @@ pub enum RateSet {
     Set,
     /// It is not.
     Refused(Refusal),
+}
+
+/// Count how long the radio's channel is busy, in windows of `micros` each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WatchChannel {
+    /// A window's length.
+    pub micros: u32,
+}
+
+/// The windows of a [`WatchChannel`].
+pub const WINDOWS: usize = 16;
+
+/// What the channel was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ChannelWatched {
+    /// Of each window, how long it was and how long of it the channel was busy, in microseconds.
+    Watched([Window; WINDOWS]),
+    /// The radio is down.
+    Refused(Refusal),
+}
+
+/// A window of a watched channel, in microseconds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Window {
+    /// From its first reading to its last.
+    pub lasted: u32,
+    /// How long of it the primary channel was busy.
+    pub busy: u32,
 }
 
 /// Forward the frames of peer zero to peer one and those of peer one to peer zero, each copied behind a
@@ -980,6 +1010,7 @@ oer_protocols_host_link_device::service! {
         MoveUnder(MoveUnder) => command move_under,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
+        WatchChannel(WatchChannel) => command watch_channel,
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,

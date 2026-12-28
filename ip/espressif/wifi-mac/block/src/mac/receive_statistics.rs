@@ -1,9 +1,19 @@
 //! Typed snapshots of hardware RX counters recovered from the blob decoders.
 
 use oer_portable_machine_mmio::Placement;
+use oer_portable_time_values::CounterRate;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::{Hertz, Reading};
 
 use super::Mac;
+
+/// The MAC's count of the time in which the primary channel was busy, which wraps at 32 bits.
+#[derive(Clone, Copy, Debug)]
+pub enum ChannelBusy {}
+
+/// SOURCE(esp32s31): HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227: a count a microsecond, within 3 %.
+pub const CHANNEL_BUSY_RATE: CounterRate<ChannelBusy> =
+    CounterRate::new(Hertz::constant::<1_000_000>());
 
 /// Ordinary receive, completion and interface counters, each of sixteen bits: they go on from
 /// `0xffff` to zero, which stand runs of sustained HE20 traffic showed.
@@ -95,6 +105,15 @@ impl<P: Placement> Mac<P> {
     /// diagnostic register bank on every wake.
     pub fn receive_buffer_full_count(&self) -> u16 {
         self.words.read_buffer_full().count()
+    }
+
+    /// How long the primary channel was busy, this MAC's own frames among it, counted without end:
+    /// two readings give the time between them.
+    ///
+    /// SOURCE(esp32s31): HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227,
+    /// HW_WIFIMAC_PRIMARY_BUSY_HAS_OWN_FRAMES_20261228.
+    pub fn channel_busy(&self) -> Reading<ChannelBusy> {
+        Reading::new(self.words.read_primary_busy_micros().value())
     }
 
     /// Read every statistic decoded by the complete `dbg_read_rx_count`.

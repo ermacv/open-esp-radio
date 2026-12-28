@@ -28,14 +28,13 @@ use crate::radio::Identity;
 const EVERYBODY: [u8; 6] = [0xff; 6];
 /// An Ethernet header's octets.
 const HEADER: usize = 14;
-/// The received units that wait at the most to be forwarded, of one peer.
+/// The frames that wait at the most to be forwarded, of one peer.
 ///
-/// A peer sends one in 2 ms. The longest wait that the frames of a relay make for each other is by two
-/// queues: video's frame with its seven attempts, each 34 us and 15 slots of 9 us before it, 108 us
-/// on the air at OFDM 24 Mb/s and 44 us for its answer, is 2.3 ms; voice's seven before them, of
-/// seven slots, 1.8 ms. The peers' own frames take a third of the air meanwhile: 6 ms, three frames.
-/// By one queue a frame goes once, and the wait is under 1 ms. Six are 12 ms: the rest is for what
-/// this does not count, the channel's other users and the radio's level. The deepest is counted.
+/// A peer sends one in 2 ms, and a chain waits for the channel while others hold it: the longest such
+/// pause that was seen is 17.3 ms, nine frames (`HW_WIFIMAC_PRIMARY_BUSY_HAS_OWN_FRAMES_20261228`).
+const WAITING: usize = 16;
+/// Those of them that wait where the hardware wrote them. The others are copied, so that the ring
+/// has its places: a network of its own would copy or refuse them too.
 const HELD: usize = 6;
 const _: () = {
     // The two ways', those on their way to the network, and the place that the engine leaves free.
@@ -122,14 +121,12 @@ pub(crate) struct Network {
     spare: heapless::Vec<Block, { SIDES * COPIES }>,
     peers: [Option<[u8; 6]>; service::PEERS],
     work: Work,
+    /// The frames that go on, by the peer that they are of.
+    ways: &'static mut [Way; 2],
     came: Came,
 }
 
 /// What it has to send.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one value, which stays in the network's place: the frames that wait are there while a relay is"
-)]
 enum Work {
     Nothing,
     Offers(Offers),
@@ -148,18 +145,68 @@ struct Offers {
     due: Instant,
 }
 
-/// The frames that go on between two peers.
+/// The two peers whose frames go on to each other.
 struct Relays {
     over: Queues,
     between: [[u8; 6]; 2],
-    ways: [Way; 2],
 }
 
 /// The frames of one of the two that wait for the other's buffers.
-#[derive(Default)]
-struct Way {
-    waiting: heapless::Deque<Held, HELD>,
+pub(crate) struct Way {
+    waiting: heapless::Deque<Waits, WAITING>,
     counts: Forwarded,
+}
+
+impl Way {
+    /// No frame waits, and none was counted.
+    pub(crate) const fn new() -> Self {
+        Self {
+            waiting: heapless::Deque::new(),
+            counts: Forwarded {
+                came: 0,
+                copied: 0,
+                deepest: 0,
+                dropped: 0,
+            },
+        }
+    }
+
+    /// The frames that wait go home, and the counts begin anew: what they were.
+    fn ends(&mut self) -> Forwarded {
+        self.waiting.clear();
+        core::mem::take(&mut self.counts)
+    }
+
+    /// Whether one more may wait where it lies.
+    fn may_hold(&self) -> bool {
+        let held = |waits: &&Waits| matches!(waits, Waits::Held(_));
+        self.waiting.iter().filter(held).count() < HELD
+    }
+
+    /// A frame of `payload` waits copied; one that is none of a relay's is dropped.
+    fn copies(&mut self, payload: &[u8]) {
+        match payload.first_chunk::<{ service::PAYLOAD }>() {
+            Some(octets) if payload.len() == octets.len() => self.put(Waits::Copied(*octets)),
+            _ => self.counts.dropped = self.counts.dropped.saturating_add(1),
+        }
+    }
+
+    /// `waits` goes behind the others, or is dropped.
+    fn put(&mut self, waits: Waits) {
+        if self.waiting.push_back(waits).is_err() {
+            self.counts.dropped = self.counts.dropped.saturating_add(1);
+        }
+        let deep = u16::try_from(self.waiting.len()).unwrap_or(u16::MAX);
+        self.counts.deepest = self.counts.deepest.max(deep);
+    }
+}
+
+/// A frame that waits to be forwarded.
+enum Waits {
+    /// In the unit that it came in.
+    Held(Held),
+    /// Its payload, copied.
+    Copied([u8; service::PAYLOAD]),
 }
 
 /// The priority `number` of a frame.
@@ -244,31 +291,37 @@ impl Offers {
 
 impl Relays {
     /// The way of a frame from `source`.
-    fn of(&mut self, source: Eui48) -> Option<&mut Way> {
+    fn of<'w>(&self, source: Eui48, ways: &'w mut [Way; 2]) -> Option<&'w mut Way> {
         let from = |of: &[u8; 6]| Eui48::new(*of) == source;
         let at = self.between.iter().position(from)?;
-        self.ways.get_mut(at)
+        ways.get_mut(at)
     }
 
     /// Each way that has a frame, with the address and the priority that it goes to.
-    fn waits(&self) -> impl Iterator<Item = (Index<2>, [u8; 6], Priority)> {
+    fn waits(&self, ways: &[Way; 2]) -> impl Iterator<Item = (Index<2>, [u8; 6], Priority)> {
         Index::<2>::every().filter_map(|from| {
             let to = Index::<2>::every().find(|to| *to != from)?;
-            (!from.entry(&self.ways).waiting.is_empty())
+            (!from.entry(ways).waiting.is_empty())
                 .then(|| (from, to.read(&self.between), relayed_as(self.over, to)))
         })
     }
 
-    fn write(&mut self, own: [u8; 6], asked: Asked, slot: &mut Slot<'_>) -> Answer {
-        let mut waits = self.waits();
+    fn write(
+        &self,
+        ways: &mut [Way; 2],
+        own: [u8; 6],
+        asked: Asked,
+        slot: &mut Slot<'_>,
+    ) -> Answer {
+        let mut waits = self.waits(ways);
         let Some((from, to, _)) =
             waits.find(|(_, to, priority)| asked.has(Eui48::new(*to), *priority))
         else {
             return Answer::Unused;
         };
         drop(waits);
-        let way = from.slot(&mut self.ways);
-        let Some(mut held) = way.waiting.pop_front() else {
+        let way = from.slot(ways);
+        let Some(mut first) = way.waiting.pop_front() else {
             return Answer::Unused;
         };
         let more = if way.waiting.is_empty() {
@@ -276,24 +329,30 @@ impl Relays {
         } else {
             More::Yes
         };
-        let Ok(frame) = held.view() else {
-            return Answer::Unused;
+        let payload = match &mut first {
+            Waits::Held(held) => match held.view() {
+                Ok(frame) => frame.payload,
+                Err(_) => return Answer::Unused,
+            },
+            Waits::Copied(payload) => payload.as_slice(),
         };
         way.counts.copied = way.counts.copied.saturating_add(1);
-        write(slot, (to, own), frame.payload, more)
-    }
-
-    fn is_empty(&self) -> bool {
-        self.ways.iter().all(|way| way.waiting.is_empty())
+        write(slot, (to, own), payload, more)
     }
 }
 
 impl Work {
-    fn write(&mut self, own: [u8; 6], asked: Asked, slot: &mut Slot<'_>, now: Instant) -> Answer {
+    fn write(
+        &mut self,
+        ways: &mut [Way; 2],
+        (own, asked): ([u8; 6], Asked),
+        slot: &mut Slot<'_>,
+        now: Instant,
+    ) -> Answer {
         match self {
             Self::Nothing => Answer::Unused,
             Self::Offers(offers) => offers.write(own, asked, slot, now),
-            Self::Relays(relays) => relays.write(own, asked, slot),
+            Self::Relays(relays) => relays.write(ways, own, asked, slot),
         }
     }
 
@@ -359,7 +418,14 @@ impl Came {
 }
 
 impl Network {
-    pub(crate) fn new(identity: &Identity, Behind { ports, blocks }: Behind) -> Self {
+    pub(crate) fn new(
+        identity: &Identity,
+        Behind {
+            ports,
+            blocks,
+            ways,
+        }: Behind,
+    ) -> Self {
         let mut owns = crate::role::owns(identity).into_iter();
         Self {
             sides: ports.map(|port| Side {
@@ -370,6 +436,7 @@ impl Network {
             spare: blocks.iter_mut().map(Block).collect(),
             peers: [None; service::PEERS],
             work: Work::Nothing,
+            ways,
             came: Came::default(),
         }
     }
@@ -382,19 +449,20 @@ impl Network {
             spare,
             peers,
             work,
+            ways,
             came,
         } = self;
         for (at, side) in sides.iter_mut().enumerate() {
             let own = side.own;
             loop {
                 side.port.take_places(|| spare.pop());
-                while reads(side, (peers, work, came), spare) {}
+                while reads(side, (peers, work, ways, came), spare) {}
                 match work {
                     Work::Offers(offers) if offers.side == at && offers.goes(now) => {
                         let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
                     }
                     Work::Relays(relays) => {
-                        for (_, to, priority) in relays.waits() {
+                        for (_, to, priority) in relays.waits(ways) {
                             let _way = side.port.raise(Eui48::new(to), priority);
                         }
                     }
@@ -402,7 +470,7 @@ impl Network {
                 }
                 while side
                     .port
-                    .lend(|asked, slot| work.write(own, asked, slot, now))
+                    .lend(|asked, slot| work.write(ways, (own, asked), slot, now))
                     == Lent::One
                 {}
                 side.port.flush();
@@ -500,24 +568,21 @@ impl Network {
                 Said::Done
             }
             Order::Relay { over, between } => {
-                self.work = Work::Relays(Relays {
-                    over,
-                    between,
-                    ways: Default::default(),
-                });
+                let _none = self.ways.each_mut().map(Way::ends);
+                self.work = Work::Relays(Relays { over, between });
                 Said::Done
             }
             Order::EndRelay => {
-                let written = |net: &Self, _: &mut Context<'_>| match &net.work {
-                    Work::Relays(relays) => relays.is_empty(),
-                    Work::Nothing | Work::Offers(_) => true,
+                let written = |net: &Self, _: &mut Context<'_>| {
+                    net.ways.iter().all(|way| way.waiting.is_empty())
                 };
                 let written = self.turns(timer, bound, written).await;
                 // The units that wait go home.
+                let of = self.ways.each_mut().map(Way::ends);
                 match core::mem::replace(&mut self.work, Work::Nothing) {
                     Work::Relays(relays) if written => Said::Relayed {
                         over: relays.over,
-                        of: relays.ways.map(|way| way.counts),
+                        of,
                     },
                     Work::Relays(_) => Said::Hung,
                     Work::Nothing | Work::Offers(_) => Said::NoRelay,
@@ -530,15 +595,20 @@ impl Network {
 /// Show the next received frame of `side`: whether there was one.
 fn reads(
     side: &mut Side,
-    (peers, work, came): (&[Option<[u8; 6]>; service::PEERS], &mut Work, &mut Came),
+    (peers, work, ways, came): (
+        &[Option<[u8; 6]>; service::PEERS],
+        &Work,
+        &mut [Way; 2],
+        &mut Came,
+    ),
     spare: &mut heapless::Vec<Block, { SIDES * COPIES }>,
 ) -> bool {
     let own = side.own;
     let mut from = Eui48::new(EVERYBODY);
     let taken = side.port.take_frame(|frame, holding| {
         from = frame.source;
-        let way = match &mut *work {
-            Work::Relays(relays) => relays.of(frame.source),
+        let way = match work {
+            Work::Relays(relays) => relays.of(frame.source, ways),
             Work::Nothing | Work::Offers(_) => None,
         };
         let Some(way) = way else {
@@ -547,24 +617,20 @@ fn reads(
             return Keep::Drop;
         };
         way.counts.came = way.counts.came.saturating_add(1);
-        if matches!(holding, Holding::Lendable) && !way.waiting.is_full() {
-            Keep::Keep
-        } else {
-            way.counts.dropped = way.counts.dropped.saturating_add(1);
-            Keep::Drop
+        if matches!(holding, Holding::Lendable) && way.may_hold() {
+            return Keep::Keep;
         }
+        way.copies(frame.payload);
+        Keep::Drop
     });
     match taken {
         Taken::Empty => return false,
         Taken::Read => {}
         Taken::Kept(held) => {
             if let Work::Relays(relays) = work
-                && let Some(way) = relays.of(from)
+                && let Some(way) = relays.of(from, ways)
             {
-                // There was room as it was asked for.
-                let _full = way.waiting.push_back(held);
-                let deep = u16::try_from(way.waiting.len()).unwrap_or(u16::MAX);
-                way.counts.deepest = way.counts.deepest.max(deep);
+                way.put(Waits::Held(held));
             }
         }
         Taken::Copied(mut frame) => {
@@ -578,14 +644,13 @@ fn reads(
                 payload,
             };
             let way = match work {
-                Work::Relays(relays) => relays.of(frame.source),
+                Work::Relays(relays) => relays.of(frame.source, ways),
                 Work::Nothing | Work::Offers(_) => None,
             };
             match way {
-                // One that was copied goes no further.
                 Some(way) => {
                     way.counts.came = way.counts.came.saturating_add(1);
-                    way.counts.dropped = way.counts.dropped.saturating_add(1);
+                    way.copies(view.payload);
                 }
                 None => came.read(peers, own, &view),
             }

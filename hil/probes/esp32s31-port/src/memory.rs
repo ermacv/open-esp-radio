@@ -57,7 +57,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Ch
 
 use crate::ends::{Net, Steady};
 use crate::image::OfPort;
-use crate::network::Network;
+use crate::network::{Network, Way};
 use crate::radio::Identity;
 use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 
@@ -326,6 +326,8 @@ static BLOCKS: Place<OfBlocks, Blocks> = Place::new([[0; BLOCK]; SIDES * COPIES]
 pub(crate) struct Behind {
     pub(crate) ports: [&'static mut NetPort; SIDES],
     pub(crate) blocks: &'static mut Blocks,
+    /// Where the frames of a relay wait.
+    pub(crate) ways: &'static mut [Way; 2],
 }
 
 /// Which way a frame goes in each interface's network.
@@ -340,6 +342,8 @@ const WAYS: [Interface; SIDES] = {
 type OfBeside = Next<OfBlocks>;
 /// Where everybody beside the port and the engine lies: made on the port's task, whose alone they are.
 static ENDS: Place<OfBeside, Ground<ENDS_OCTETS>> = Place::new(zeroed());
+type OfRelay = Next<OfBeside>;
+static RELAY: Place<OfRelay, [Way; 2]> = Place::new([const { Way::new() }; 2]);
 pub(crate) const ENDS_OCTETS: usize = size_of::<crate::ends::Ends>();
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
@@ -433,7 +437,8 @@ impl Memory {
         let (marks, rights) = rights.next();
         let (net_ends, rights) = rights.next();
         let (blocks, rights) = rights.next();
-        let (ends, _left) = rights.next();
+        let (ends, rights) = rights.next();
+        let (ways, _left) = rights.next();
         let mut radios = heapless::Vec::<_, SIDES>::new();
         let mut ports = heapless::Vec::<_, SIDES>::new();
         let sides = LANES.take(lanes).iter_mut().zip(MARKS.take(marks));
@@ -448,7 +453,14 @@ impl Memory {
         let radios = radios.into_array().map_err(|_| name!("net-sides"; 32))?;
         let ports = ports.into_array().map_err(|_| name!("net-sides"; 32))?;
         let blocks = BLOCKS.take(blocks);
-        let network = network.write(Network::new(identity, Behind { ports, blocks }));
+        let network = network.write(Network::new(
+            identity,
+            Behind {
+                ports,
+                blocks,
+                ways: RELAY.take(ways),
+            },
+        ));
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
