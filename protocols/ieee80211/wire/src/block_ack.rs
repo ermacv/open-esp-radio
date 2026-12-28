@@ -3,7 +3,7 @@
 pub mod frame;
 
 pub use frame::{
-    ADDBA_ACTION_BODY_LEN, BLOCK_ACK_REQUEST_LEN, BlockAckAction, COMPRESSED_BAR_TYPE,
+    ADDBA_ACTION_BODY_LEN, BLOCK_ACK_REQUEST_LEN, BlockAckAction, BlockAckVariant,
     CompressedBlockAckRequest, DELBA_ACTION_BODY_LEN, RxAddbaResponseError, encode_addba_request,
     encode_addba_response, encode_block_ack_request, encode_delba, parse_block_ack_action,
     parse_compressed_block_ack_request, write_declined_addba_response,

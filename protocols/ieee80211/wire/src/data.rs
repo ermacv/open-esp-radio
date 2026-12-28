@@ -10,7 +10,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use crate::frame::QosControl;
+use crate::frame::{DataSubtype, FrameControlFields, FrameType, QosControl};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
@@ -32,25 +32,27 @@ pub const LLC_SNAP_HEADER_LEN: usize = 8;
 /// SOURCE: IEEE Std 802.11-2024, 9.3.2.2.2 (A-MSDU subframe header).
 pub const AMSDU_SUBFRAME_HEADER_LEN: usize = 14;
 
-const IEEE80211_DATA: u8 = 0x08;
-const IEEE80211_QOS_DATA: u8 = 0x88;
-const IEEE80211_TO_DS: u8 = 0x01;
-const IEEE80211_FROM_DS: u8 = 0x02;
-#[cfg(test)]
-const IEEE80211_QOS_AMSDU_PRESENT: u8 = 0x80;
+macro_rules! data_control {
+    ($subtype:ident) => {
+        match FrameControlFields::from_bytes([0; 2])
+            .with_kind(FrameType::Data)
+            .with_data_subtype(DataSubtype::$subtype)
+        {
+            Ok(control) => control,
+            Err(_) => panic!("a named subtype fits its field"),
+        }
+    };
+}
+/// The Frame Control of a data frame, every flag clear.
+const DATA: FrameControlFields = data_control!(Data);
+/// The Frame Control of a QoS data frame, every flag clear.
+const QOS_DATA: FrameControlFields = data_control!(QosData);
 oer_portable_values_wire::bitfield! {
     /// An A-MSDU subframe header's Length, big-endian.
     /// SOURCE: IEEE Std 802.11-2024, 9.3.2.2.2 (Basic A-MSDU subframe format,
     /// Figure 9-123).
     pub struct AmsduLength[2] (big) {
         pub value, with_value: {u16} = 0..16;
-    }
-}
-
-impl AmsduLength {
-    /// The field holding `length`.
-    pub const fn of(length: u16) -> Self {
-        Self::from_bytes([0; 2]).with_value(length)
     }
 }
 
@@ -105,10 +107,10 @@ pub struct DataEncapPlan {
 }
 
 impl DataEncapPlan {
-    const fn control(&self) -> crate::frame::FrameControlFields {
-        crate::frame::FrameControlFields::from_bytes([self.header[0], self.header[1]])
+    const fn control(&self) -> FrameControlFields {
+        FrameControlFields::from_bytes([self.header[0], self.header[1]])
     }
-    const fn set_control(&mut self, control: crate::frame::FrameControlFields) {
+    const fn set_control(&mut self, control: FrameControlFields) {
         let [low, high] = control.to_bytes();
         self.header[0] = low;
         self.header[1] = high;
@@ -120,14 +122,6 @@ impl DataEncapPlan {
     /// Set the Order bit: an HT Control field follows.
     pub(crate) const fn set_order(&mut self) {
         self.set_control(self.control().with_order(true));
-    }
-    /// Set the A-MSDU Present bit of the QoS Control field.
-    pub(crate) const fn set_amsdu(&mut self) {
-        let [low, high] = QosControl::from_bytes([self.header[24], self.header[25]])
-            .with_amsdu(true)
-            .to_bytes();
-        self.header[24] = low;
-        self.header[25] = high;
     }
 }
 
@@ -162,8 +156,8 @@ impl From<EthernetHeader> for MsduHeader {
     }
 }
 
-/// One MSDU borrowed from a validated data MPDU or A-MSDU subframe, or lent
-/// to an encoder: its addressing and the payload after its LLC/SNAP header.
+/// One MSDU borrowed from a validated data MPDU or A-MSDU subframe: its
+/// addressing and the payload after its LLC/SNAP header.
 ///
 /// Receive integrations copy these parts directly into their final owned
 /// network-queue slot. The view never outlives the bytes it borrows.
@@ -183,12 +177,6 @@ impl MsduParts<'_> {
             source: self.source,
             ether_type: self.ether_type,
         }
-    }
-
-    /// The octets of its MSDU, LLC/SNAP header and payload; `None` when the field that says so in an
-    /// A-MSDU has no room for them.
-    pub(crate) fn msdu_length(&self) -> Option<Length<{ u16::MAX as usize }>> {
-        Length::new(self.payload.len().checked_add(LLC_SNAP_HEADER_LEN)?).ok()
     }
 }
 
@@ -422,28 +410,23 @@ pub const fn plan_data_encapsulation(
     let group_from_access_point = matches!(role, DataInterfaceRole::AccessPoint)
         && matches!(destination.kind(), Eui48Kind::Group(_));
     let qos = matches!(peer_qos, PeerQos::Qos) && !group_from_access_point;
-    let (direction, addresses) = match role {
-        DataInterfaceRole::Station => (IEEE80211_TO_DS, [bssid, source, destination]),
-        DataInterfaceRole::AccessPoint => (IEEE80211_FROM_DS, [destination, interface_mac, source]),
+    let control = if qos { QOS_DATA } else { DATA };
+    let (control, addresses) = match role {
+        DataInterfaceRole::Station => (control.with_to_ds_bit(true), [bssid, source, destination]),
+        DataInterfaceRole::AccessPoint => (
+            control.with_from_ds_bit(true),
+            [destination, interface_mac, source],
+        ),
     };
-    let frame_control = [
-        if qos {
-            IEEE80211_QOS_DATA
-        } else {
-            IEEE80211_DATA
-        },
-        direction,
-    ];
     let qos_control = if qos {
         QosControl::from_bytes([0; 2])
             .with_tid(priority.tid())
             .with_ack_policy(ack_policy.field())
-            .to_bytes()
     } else {
-        [0, 0]
+        QosControl::from_bytes([0; 2])
     };
     DataEncapPlan {
-        header: data_header_bytes(frame_control, addresses, qos_control),
+        header: data_header_bytes(control, addresses, qos_control),
         header_len: if qos {
             QOS_HEADER_OCTETS
         } else {
@@ -461,15 +444,15 @@ pub const fn plan_data_encapsulation(
 /// A QoS-length data header: frame control, a zero duration, three
 /// addresses, a zero sequence control and the QoS control.
 const fn data_header_bytes(
-    frame_control: [u8; 2],
+    control: FrameControlFields,
     [address1, address2, address3]: [Eui48; 3],
-    qos_control: [u8; 2],
+    qos_control: QosControl,
 ) -> [u8; IEEE80211_QOS_DATA_HEADER_LEN] {
-    let [f0, f1] = frame_control;
+    let [f0, f1] = control.to_bytes();
     let [a0, a1, a2, a3, a4, a5] = address1.octets();
     let [b0, b1, b2, b3, b4, b5] = address2.octets();
     let [c0, c1, c2, c3, c4, c5] = address3.octets();
-    let [q0, q1] = qos_control;
+    let [q0, q1] = qos_control.to_bytes();
     [
         f0, f1, 0, 0, a0, a1, a2, a3, a4, a5, b0, b1, b2, b3, b4, b5, c0, c1, c2, c3, c4, c5, 0, 0,
         q0, q1,

@@ -208,8 +208,8 @@ fn invalid_commits_are_refused() {
     );
     // A body the wire format refuses keeps its kind as an SAE error.
     assert_eq!(
-        SaeError::from(SaeBodyError::UnsupportedGroup(20)),
-        SaeError::UnsupportedGroup(20)
+        SaeError::from(SaeBodyError::UnsupportedGroup(SaeGroup::new(20))),
+        SaeError::UnsupportedGroup(SaeGroup::new(20))
     );
     assert_eq!(SaeError::from(SaeBodyError::Malformed), SaeError::Malformed);
 }

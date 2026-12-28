@@ -1236,7 +1236,7 @@ oer_portable_values_wire::bitfield! {
         pub dynamic_fragmentation, with_dynamic_fragmentation: (u8) = 3..5;
         pub maximum_fragmented_msdus_exponent, with_maximum_fragmented_msdus_exponent: (u8) = 5..8;
         pub minimum_fragment_size, with_minimum_fragment_size: (u8) = 8..10;
-        pub trigger_frame_mac_padding, with_trigger_frame_mac_padding: (u8) = 10..12;
+        trigger_frame_mac_padding, with_trigger_frame_mac_padding: (u8) = 10..12;
         pub multi_tid_aggregation_rx, with_multi_tid_aggregation_rx: (u8) = 12..15;
         pub link_adaptation, with_link_adaptation: (u8) = 15..17;
         pub all_ack, with_all_ack: bool = 17..18;
@@ -1337,7 +1337,7 @@ oer_portable_values_wire::bitfield! {
         ///
         /// HE PHY capability byte 9 bit 1.
         pub non_triggered_cqi_feedback, with_non_triggered_cqi_feedback: bool = 73..74;
-        pub nominal_padding, with_nominal_padding: (u8) = 78..80;
+        nominal_padding, with_nominal_padding: (u8) = 78..80;
         pub mu_ppdu_more_than_one_ru_maximum_ltf, with_mu_ppdu_more_than_one_ru_maximum_ltf: bool = 80..81;
     }
 }

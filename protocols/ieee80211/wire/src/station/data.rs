@@ -1,17 +1,13 @@
 //! Station data encapsulation into caller-owned output.
 
 use super::{
-    CCMP_HEADER_LEN, DataHeControl, DataInterfaceRole, HT_AMSDU_BASELINE_MAX_LEN, SequenceNumber,
-    StationFrameError, WmmUserPriority, plan_data_encapsulation,
-    plan_data_encapsulation_with_he_control,
+    CCMP_HEADER_LEN, DataHeControl, DataInterfaceRole, SequenceNumber, StationFrameError,
+    WmmUserPriority, plan_data_encapsulation, plan_data_encapsulation_with_he_control,
 };
 use crate::address::{Bssid, OwnAddress};
 use crate::data::{MsduHeader, PeerQos};
 use crate::frame::QosAckPolicy;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
-
-mod amsdu;
-pub use amsdu::{StaProtectedAmsduFrame, sta_protected_amsdu_frame_length};
 
 /// One unprotected data MPDU sent by a station through its AP, QoS data
 /// when the access point negotiated QoS.

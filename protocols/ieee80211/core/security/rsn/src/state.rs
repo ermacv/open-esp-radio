@@ -4,11 +4,11 @@
 use crate::Akm;
 use crate::AkmKeys;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::eapol::KeyInformation;
+use oer_protocols_ieee80211_wire::eapol::{EapolLength, KeyInformation};
 
 pub const RSN_NONCE_LEN: usize = 32;
 
-pub(crate) const RSN_CCMP_TEMPORAL_KEY_LEN: u16 = 16;
+pub(crate) const RSN_CCMP_TEMPORAL_KEY_LEN: EapolLength = EapolLength::of(16);
 /// Key Information of an authenticator pairwise Message 3 for `akm`.
 pub(crate) fn pairwise_message3_key_info(akm: Akm) -> KeyInformation {
     KeyInformation::EMPTY

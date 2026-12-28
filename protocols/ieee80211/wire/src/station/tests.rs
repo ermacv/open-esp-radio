@@ -1,6 +1,5 @@
 use super::*;
 use crate::channel_switch::OperatingClassSaid;
-use crate::data::MsduParts;
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation, SaePwe, Spp};
 use crate::sequence::seq;
 use crate::station_beacon::HtOperationSaid;
@@ -8,29 +7,6 @@ use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
 const BSSID: [u8; 6] = [0x30, 0x05, 0x5c, 0x11, 0x22, 0x33];
-
-fn own(octets: [u8; 6]) -> crate::address::OwnAddress {
-    crate::address::OwnAddress::new(
-        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(octets)).unwrap(),
-    )
-}
-
-fn bss(octets: [u8; 6]) -> crate::address::Bssid {
-    crate::address::Bssid::new(
-        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(octets)).unwrap(),
-    )
-    .unwrap()
-}
-
-/// The MSDU fields of a fixture written as DA, SA, EtherType and payload.
-fn msdu(frame: &[u8]) -> MsduParts<'_> {
-    MsduParts {
-        destination: Eui48::new(frame[..6].try_into().unwrap()),
-        source: Eui48::new(frame[6..12].try_into().unwrap()),
-        ether_type: EtherType::new(u16::from_be_bytes([frame[12], frame[13]])),
-        payload: &frame[14..],
-    }
-}
 
 fn authentication_response(status_code: u16) -> [u8; 30] {
     let mut frame = [0_u8; 30];
@@ -481,143 +457,6 @@ fn protected_he_control_keeps_ccmp_immediately_after_qos() {
     assert_eq!(&output[26..34], &[3, 0, 0, 0x20, 0, 0, 0, 0]);
     assert_eq!(&output[34..42], &[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x06]);
     assert_eq!(&output[42..len], &[1, 2, 3]);
-}
-
-#[test]
-fn protected_amsdu_encodes_two_msdus_and_round_trips() {
-    let first = [
-        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 2, 3, 4, 5, 6, 7, 0x08, 0x00, 1, 2, 3,
-    ];
-    let second = [
-        0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 8, 9, 10, 11, 12, 13, 0x88, 0xb5, 4, 5, 6,
-    ];
-    let msdus = [msdu(&first), msdu(&second)];
-    let mut output = [0_u8; 96];
-    assert_eq!(sta_protected_amsdu_frame_length(&msdus), Ok(87));
-    let length = StaProtectedAmsduFrame {
-        source: own([2, 3, 4, 5, 6, 7]),
-        bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
-        sequence_number: seq(0x123),
-        user_priority: crate::qos::WmmUserPriority::UP7,
-        ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
-        msdus: &msdus,
-    }
-    .encode(&mut output)
-    .unwrap()
-    .len();
-
-    assert_eq!(length, 87);
-    assert_eq!(&output[..2], &[0x88, 0x41]);
-    assert_eq!(&output[24..26], &[0x87, 0]);
-    assert_eq!(&output[26..34], &[3, 0, 0, 0x20, 0, 0, 0, 0]);
-    assert_eq!(&output[34..40], &first[..6]);
-    assert_eq!(&output[40..46], &first[6..12]);
-    assert_eq!(&output[46..48], &[0, 11]);
-    assert_eq!(&output[48..56], &[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]);
-    assert_eq!(&output[56..59], &[1, 2, 3]);
-    assert_eq!(&output[59..62], &[0, 0, 0]);
-
-    let mut subframes =
-        crate::data::decapsulate_data_frames(DataInterfaceRole::AccessPoint, &output[..length])
-            .unwrap();
-    let first_decoded = subframes.next().unwrap().unwrap();
-    assert_eq!(first_decoded.destination.octets(), first[..6]);
-    assert_eq!(first_decoded.source.octets(), first[6..12]);
-    assert_eq!(first_decoded.ether_type, EtherType::new(0x0800));
-    assert_eq!(first_decoded.payload, &[1, 2, 3]);
-    let second_decoded = subframes.next().unwrap().unwrap();
-    assert_eq!(second_decoded.destination.octets(), second[..6]);
-    assert_eq!(second_decoded.source.octets(), second[6..12]);
-    assert_eq!(second_decoded.ether_type, EtherType::new(0x88b5));
-    assert_eq!(second_decoded.payload, &[4, 5, 6]);
-    assert!(subframes.next().is_none());
-}
-
-#[test]
-fn protected_amsdu_fully_overwrites_a_reused_output_slot() {
-    let first = [
-        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 2, 3, 4, 5, 6, 7, 0x08, 0x00, 1, 2, 3,
-    ];
-    let second = [
-        0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 8, 9, 10, 11, 12, 13, 0x88, 0xb5, 4, 5, 6,
-    ];
-    let msdus = [msdu(&first), msdu(&second)];
-    let encoded = StaProtectedAmsduFrame {
-        source: own([2, 3, 4, 5, 6, 7]),
-        bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
-        sequence_number: seq(0x123),
-        user_priority: crate::qos::WmmUserPriority::UP7,
-        ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
-        msdus: &msdus,
-    };
-    let mut zeroed = [0_u8; 96];
-    let mut reused = [0xa5_u8; 96];
-    let zeroed_length = encoded.encode(&mut zeroed).unwrap().len();
-    let reused_length = encoded.encode(&mut reused).unwrap().len();
-
-    assert_eq!(zeroed_length, reused_length);
-    assert_eq!(
-        &zeroed[..zeroed_length],
-        &reused[..reused_length],
-        "every returned byte, including A-MSDU padding, must be initialized"
-    );
-    assert_eq!(&reused[59..62], &[0, 0, 0]);
-    assert!(
-        reused[reused_length..].iter().all(|byte| *byte == 0xa5),
-        "the encoder must not touch capacity beyond the returned frame"
-    );
-
-    let previous = reused;
-    let refreshed_length = StaProtectedAmsduFrame {
-        sequence_number: seq(0x456),
-        ccmp_header: [9, 0, 0, 0x20, 0, 0, 0, 0],
-        ..encoded
-    }
-    .refresh_header(&mut reused)
-    .unwrap()
-    .len();
-    assert_eq!(refreshed_length, reused_length);
-    assert_eq!(&reused[22..24], &(0x456_u16 << 4).to_le_bytes());
-    assert_eq!(&reused[26..34], &[9, 0, 0, 0x20, 0, 0, 0, 0]);
-    assert_eq!(
-        &reused[34..reused_length],
-        &previous[34..reused_length],
-        "refresh must retain the already encoded A-MSDU body"
-    );
-}
-
-#[test]
-fn protected_amsdu_rejects_the_unadvertised_large_class() {
-    let payload = [0_u8; 1_986];
-    let large = MsduParts {
-        destination: Eui48::new([0; 6]),
-        source: Eui48::new([0; 6]),
-        ether_type: EtherType::new(0),
-        payload: &payload,
-    };
-    let frames = [large, large];
-    assert_eq!(
-        sta_protected_amsdu_frame_length(&frames),
-        Err(StationFrameError::AmsduTooLong {
-            length: 4_016,
-            maximum: HT_AMSDU_BASELINE_MAX_LEN,
-        })
-    );
-    assert_eq!(
-        StaProtectedAmsduFrame {
-            source: own([2, 3, 4, 5, 6, 7]),
-            bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
-            sequence_number: seq(1),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            ccmp_header: [0; CCMP_HEADER_LEN],
-            msdus: &frames,
-        }
-        .encode(&mut [0_u8; 4_096]),
-        Err(StationFrameError::AmsduTooLong {
-            length: 4_016,
-            maximum: HT_AMSDU_BASELINE_MAX_LEN,
-        })
-    );
 }
 
 #[test]

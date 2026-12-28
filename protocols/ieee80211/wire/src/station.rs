@@ -45,16 +45,11 @@ const PMKID_LIST_LEN: usize = 2 + 16;
 const HE_UL_MU_POWER_CAPABILITY_IE_LEN: usize = 14;
 const POWER_CAPABILITY_IE_LEN: usize = 4;
 
-/// Baseline HT A-MSDU limit selected when HT Capabilities Info bit 11 is
-/// clear. The 7,935-byte extension remains deliberately unadvertised.
-const HT_AMSDU_BASELINE_MAX_LEN: usize = 3_839;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StationFrameError {
     SsidTooLong,
     NoSupportedRates,
     TooManySupportedRates,
-    NoAmsduFrames,
-    AmsduTooLong { length: usize, maximum: usize },
     HeControlRequiresQos,
     OutputTooSmall { required: usize },
 }
@@ -70,10 +65,7 @@ pub use association::{
     HeUlMuPowerCapabilityError, HtCapabilityElements, ResponseHeElements, StaPowerCapability,
     StaPowerCapabilityError, parse_association_response,
 };
-pub use data::{
-    StaOpenDataFrame, StaProtectedAmsduFrame, StaProtectedDataFrame,
-    sta_protected_amsdu_frame_length,
-};
+pub use data::{StaOpenDataFrame, StaProtectedDataFrame};
 pub use management::{
     OpenAuthenticationRequest, OpenAuthenticationResponse, SaeAuthentication,
     SaeAuthenticationFrame, StaDisconnect, StaDisconnectKind, StaManagementFrame,

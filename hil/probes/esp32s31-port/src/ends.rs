@@ -823,7 +823,7 @@ pub(crate) struct Crossings {
 /// The Timestamp of a beacon of `octets`, in microseconds.
 fn timestamp_of(octets: &[u8]) -> Option<u64> {
     let field = octets.get(MANAGEMENT_HEADER_LEN..)?.first_chunk()?;
-    Some(TimestampField::from_bytes(*field).micros())
+    Some(TimestampField::from_bytes(*field).instant().as_micros())
 }
 
 /// The network that a beacon or a Probe Response of `octets` names.

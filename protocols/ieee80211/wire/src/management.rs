@@ -481,7 +481,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.3 (Beacon Interval field), in
     /// time units.
     pub struct BeaconIntervalField[2] (little) {
-        pub time_units, with_time_units: {u16} = 0..16;
+        time_units, with_time_units: {u16} = 0..16;
     }
 }
 
@@ -500,7 +500,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.6 (Listen Interval field), in
     /// beacon intervals.
     pub struct ListenIntervalField[2] (little) {
-        pub intervals, with_intervals: {u16} = 0..16;
+        intervals, with_intervals: {u16} = 0..16;
     }
 }
 
@@ -538,18 +538,40 @@ impl ListenInterval {
 oer_portable_values_wire::bitfield! {
     /// A Timeout Interval element's Timeout Interval Value.
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.47 (Timeout Interval element).
-    pub struct TimeoutIntervalValue[4] (little) {
-        pub value, with_value: {u32} = 0..32;
+    struct TimeoutIntervalValue[4] (little) {
+        value, with_value: {u32} = 0..32;
     }
 }
 
-/// The Timeout Interval Type of an association comeback time.
-///
-/// SOURCE: IEEE Std 802.11-2024, 9.4.2.47 (Timeout Interval element).
-pub(crate) const TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK: u8 = 3;
+oer_portable_values_wire::bitfield! {
+    /// What a Timeout Interval element's value is, and so its unit.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.47 (Timeout Interval element).
+    enum TimeoutIntervalType: u8 {
+        /// In time units.
+        AssociationComeback = 3,
+    }
+}
 
 /// The octets of a Timeout Interval element.
 pub(crate) const TIMEOUT_INTERVAL_ELEMENT_LEN: usize = 7;
+
+/// How long an access point asks the station to wait before it associates
+/// again, of a whole Timeout Interval element: `None` of one of another type,
+/// whose value is another quantity, of a short one, and of no time.
+pub(crate) const fn association_comeback(element: &[u8]) -> Option<crate::tsf::ComebackTime> {
+    let [_, _, kind, a, b, c, d, ..] = *element else {
+        return None;
+    };
+    match TimeoutIntervalType::from_encoding(kind) {
+        TimeoutIntervalType::AssociationComeback => {
+            match TimeoutIntervalValue::from_bytes([a, b, c, d]).value() {
+                0 => None,
+                units => Some(crate::tsf::ComebackTime::new(units)),
+            }
+        }
+        TimeoutIntervalType::Reserved(_) => None,
+    }
+}
 
 /// The element that asks a station to come back after `time`.
 pub(crate) fn association_comeback_element(
@@ -561,7 +583,7 @@ pub(crate) fn association_comeback_element(
     [
         ElementId::TIMEOUT_INTERVAL.value(),
         crate::encoding::octet::<{ TIMEOUT_INTERVAL_ELEMENT_LEN - 2 }>(),
-        TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK,
+        TimeoutIntervalType::AssociationComeback.encoding(),
         a,
         b,
         c,

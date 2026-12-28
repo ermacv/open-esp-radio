@@ -148,10 +148,12 @@ fn association_response(count: usize) {
         221, 24, 0x00, 0x50, 0xf2, 0x02, 1, 1, 3, 0, 0x03, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42,
         0x43, 94, 0, 0x62, 0x32, 47, 0,
     ]);
-    // A temporary refusal naming its association comeback time, and HE.
+    // A temporary refusal naming its association comeback time, a Key Lifetime
+    // behind it, which is another quantity, and HE.
     let mut comeback =
         from_access_point(ASSOCIATION_RESPONSE_FRAME_CONTROL, &[0x11, 0, 30, 0, 0, 0]);
-    comeback.extend_from_slice(&[56, 5, 3, 0xe8, 0x03, 0, 0, 255, 2, 35, 0, 255, 2, 36, 0]);
+    comeback.extend_from_slice(&[56, 5, 3, 0xe8, 0x03, 0, 0, 56, 5, 2, 1, 0, 0, 0]);
+    comeback.extend_from_slice(&[255, 2, 35, 0, 255, 2, 36, 0]);
     for seed in [&ht, &wmm, &comeback] {
         assert!(parse_association_response(seed, Eui48::new(LOCAL), Eui48::new(BSSID)).is_some());
     }

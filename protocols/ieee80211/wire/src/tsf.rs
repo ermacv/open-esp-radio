@@ -148,7 +148,7 @@ oer_portable_values_wire::bitfield! {
     /// sender's TSF timer in microseconds when the frame's first data
     /// symbol reached the antenna.
     pub struct TimestampField[8] (little) {
-        pub micros, with_micros: {u64} = 0..64;
+        micros, with_micros: {u64} = 0..64;
     }
 }
 

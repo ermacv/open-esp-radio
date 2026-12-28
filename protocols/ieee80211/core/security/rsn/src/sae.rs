@@ -21,6 +21,7 @@ use hmac::Mac;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{
     SAE_CONFIRM_LEN, SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeBodyError, SaeCommitValues, SaeConfirm,
+    SaeGroup,
 };
 use oer_protocols_ieee80211_wire::security::{Pmkid, rsn::RSN_PMKID_LEN};
 use subtle::ConstantTimeEq;
@@ -54,7 +55,7 @@ pub enum SaeError {
     /// Hunting and pecking found no password element.
     NoPasswordElement,
     /// A commit message of another group.
-    UnsupportedGroup(u16),
+    UnsupportedGroup(SaeGroup),
     /// A commit or confirm body of the wrong length.
     Malformed,
     /// A peer scalar outside 1 < scalar < r.

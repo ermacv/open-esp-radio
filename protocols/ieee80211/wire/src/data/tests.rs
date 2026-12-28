@@ -101,8 +101,8 @@ fn station_decapsulation_reverses_from_ds_rfc1042_data() {
 fn protected_station_decapsulation_accepts_a_separate_ccmp_header() {
     let payload = [1, 2, 3, 4];
     let mut mpdu = [0_u8; 64];
-    mpdu[0] = IEEE80211_DATA;
-    mpdu[1] = IEEE80211_FROM_DS | 0x40;
+    mpdu[0] = 0x08;
+    mpdu[1] = 0x02 | 0x40;
     mpdu[4..10].copy_from_slice(&DESTINATION);
     mpdu[10..16].copy_from_slice(&BSSID);
     mpdu[16..22].copy_from_slice(&SOURCE);
@@ -128,9 +128,9 @@ fn protected_station_decapsulation_accepts_a_separate_ccmp_header() {
 #[test]
 fn station_amsdu_iterator_removes_subframe_length_llc_and_padding() {
     let mut mpdu = [0_u8; 96];
-    mpdu[0] = IEEE80211_QOS_DATA;
-    mpdu[1] = IEEE80211_FROM_DS;
-    mpdu[24] = IEEE80211_QOS_AMSDU_PRESENT;
+    mpdu[0] = 0x88;
+    mpdu[1] = 0x02;
+    mpdu[24] = 0x80;
     let mut offset = IEEE80211_QOS_DATA_HEADER_LEN;
 
     mpdu[offset..offset + 6].copy_from_slice(&DESTINATION);
@@ -162,7 +162,7 @@ fn station_amsdu_iterator_removes_subframe_length_llc_and_padding() {
 
     // Payload iteration is shared; only the DS direction is role policy.
     let mut ap_mpdu = mpdu;
-    ap_mpdu[1] = IEEE80211_TO_DS;
+    ap_mpdu[1] = 0x01;
     let mut ap_frames =
         decapsulate_data_frames(DataInterfaceRole::AccessPoint, &ap_mpdu[..offset]).unwrap();
     assert!(ap_frames.is_amsdu());
@@ -174,12 +174,12 @@ fn station_amsdu_iterator_removes_subframe_length_llc_and_padding() {
 #[test]
 fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
     for (role, direction) in [
-        (DataInterfaceRole::Station, IEEE80211_FROM_DS),
-        (DataInterfaceRole::AccessPoint, IEEE80211_TO_DS),
+        (DataInterfaceRole::Station, 0x02),
+        (DataInterfaceRole::AccessPoint, 0x01),
     ] {
         for protected in [false, true] {
             let mut mpdu = [0_u8; 96];
-            mpdu[0] = IEEE80211_QOS_DATA;
+            mpdu[0] = 0x88;
             mpdu[1] = direction | if protected { 0x40 } else { 0 };
             mpdu[4..10].copy_from_slice(&DESTINATION);
             mpdu[10..16].copy_from_slice(&BSSID);
@@ -208,7 +208,7 @@ fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
             );
             assert!(ordinary.next().is_none());
 
-            mpdu[24] = IEEE80211_QOS_AMSDU_PRESENT;
+            mpdu[24] = 0x80;
             assert!(matches!(
                 decapsulate_data_frames(role, &mpdu[..offset + 48]),
                 Err(DataDecapError::InvalidAmsduDestination)
@@ -229,8 +229,8 @@ fn amsdu_bit_flip_cannot_inject_a_second_msdu() {
 #[test]
 fn decapsulation_rejects_role_mismatch_and_non_snap_payload() {
     let mut mpdu = [0_u8; 40];
-    mpdu[0] = IEEE80211_QOS_DATA;
-    mpdu[1] = IEEE80211_FROM_DS;
+    mpdu[0] = 0x88;
+    mpdu[1] = 0x02;
     mpdu[26..34].copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
     let refused = |role, mpdu: &[u8]| decapsulate_data_frames(role, mpdu).err();
     assert_eq!(
@@ -264,7 +264,7 @@ fn ordinary_mpdu() -> std::vec::Vec<u8> {
 
 /// A protected non-QoS MSDU from the AP with its CCMP header.
 fn protected_mpdu() -> std::vec::Vec<u8> {
-    let mut mpdu = std::vec![IEEE80211_DATA, IEEE80211_FROM_DS | 0x40, 0, 0];
+    let mut mpdu = std::vec![0x08, 0x02 | 0x40, 0, 0];
     for address in [DESTINATION, BSSID, SOURCE] {
         mpdu.extend_from_slice(&address);
     }
@@ -275,11 +275,11 @@ fn protected_mpdu() -> std::vec::Vec<u8> {
 
 /// A QoS A-MSDU from the AP with two subframes, the first padded.
 fn amsdu_mpdu() -> std::vec::Vec<u8> {
-    let mut mpdu = std::vec![IEEE80211_QOS_DATA, IEEE80211_FROM_DS, 0, 0];
+    let mut mpdu = std::vec![0x88, 0x02, 0, 0];
     for address in [DESTINATION, BSSID, SOURCE] {
         mpdu.extend_from_slice(&address);
     }
-    mpdu.extend_from_slice(&[0, 0, IEEE80211_QOS_AMSDU_PRESENT, 0]);
+    mpdu.extend_from_slice(&[0, 0, 0x80, 0]);
     mpdu.extend_from_slice(&DESTINATION);
     mpdu.extend_from_slice(&SOURCE);
     mpdu.extend_from_slice(&[0, 10, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00, 1, 2]);

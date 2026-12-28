@@ -394,13 +394,21 @@ pub struct CompressedBlockAckRequest {
     pub starting_sequence: SequenceNumber,
 }
 
-/// BAR Type of a Compressed BlockAckReq.
-///
-/// SOURCE: IEEE Std 802.11-2024, 9.3.1.7.1, Figure 9-47 and Table 9-36
-/// (BAR Control field, BlockAckReq frame variant encoding): the Multi-TID,
-/// Compressed Bitmap and GCR Mode subfields read as one number, of which
-/// Compressed Bitmap alone set is 2.
-pub const COMPRESSED_BAR_TYPE: u8 = 2;
+oer_portable_values_wire::bitfield! {
+    /// The variant of a BlockAckReq, and of a BlockAck, whose BA Type names
+    /// these alike.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.7.1 and Table 9-36 (BlockAckReq
+    /// frame variant encoding); 9.3.1.8.1 and Table 9-37 (BlockAck frame
+    /// variant encoding).
+    pub enum BlockAckVariant: u8 {
+        ExtendedCompressed = 1,
+        Compressed = 2,
+        MultiTid = 3,
+        Gcr = 6,
+        GlkGcr = 10,
+    }
+}
 
 /// Parse a Compressed BlockAckReq of protocol version 0.
 ///
@@ -426,7 +434,7 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
     let (&transmitter, rest) = rest.split_first_chunk::<{ Eui48::LEN }>()?;
     let (&[c0, c1, s0, s1], _) = rest.split_first_chunk::<4>()?;
     let parameters = BarControlFields::from_bytes([c0, c1]);
-    if parameters.bar_type() != COMPRESSED_BAR_TYPE {
+    if parameters.bar_type() != BlockAckVariant::Compressed {
         return None;
     }
     let sequence = SequenceControl::from_bytes([s0, s1]);
@@ -500,7 +508,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.1.14 (Block Ack Timeout Value
     /// field), in time units.
     pub struct BlockAckTimeout[2] (little) {
-        pub time_units, with_time_units: {u16} = 0..16;
+        time_units, with_time_units: {u16} = 0..16;
     }
 }
 
@@ -536,7 +544,7 @@ oer_portable_values_wire::bitfield! {
     /// bit 0, the BAR Ack Policy of earlier editions, is reserved there.
     pub struct BarControlFields[2] (little) {
         pub ack_policy, with_ack_policy: bool = 0..1;
-        pub bar_type, with_bar_type: u8 = 1..5;
+        pub bar_type, with_bar_type: [BlockAckVariant] = 1..5;
         pub tid, with_tid: (Tid) = 12..16;
     }
 }
