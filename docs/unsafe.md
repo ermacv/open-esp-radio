@@ -414,7 +414,7 @@ shows a wrong text and touches no memory.
 
 A descriptor has one owner. `socket_activation` takes the one a launcher passed
 across `exec`, for the process it names, and only where this process did not open
-it; `linux_socket` reads a link-layer address; `os/serial` takes an open port's
+it; `os/serial` takes an open port's
 descriptor, and is a package of its own so that what needs `os/process` does not
 link `serialport`.
 

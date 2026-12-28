@@ -22,8 +22,6 @@ pub mod foreground;
 pub mod grace;
 mod group;
 pub mod heap;
-#[cfg(all(target_os = "linux", feature = "linux-socket"))]
-pub mod linux_socket;
 #[cfg(unix)]
 pub mod lock;
 pub mod owned;

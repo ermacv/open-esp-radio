@@ -80,8 +80,9 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     let provenance = place.join("provenance.json");
     if let (Ok(old), Ok(bytes)) = (fs::read(&provenance), fs::read(&binary))
         && let Ok(old) = serde_json::from_slice::<serde_json::Value>(&old)
-        && old["inputs"] == inputs
-        && old["binary_sha256"] == oer_os_files::sha256_bytes(&bytes)
+        && old.get("inputs") == Some(&inputs)
+        && old.get("binary_sha256").and_then(serde_json::Value::as_str)
+            == Some(oer_os_files::sha256_bytes(&bytes).as_str())
     {
         return Ok(());
     }
