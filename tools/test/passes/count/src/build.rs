@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_build_chip_facts::MisalignedAccess;
 use oer_build_image_build::instrumentation::Instrumentation;
 use oer_build_image_build::target_features::TargetFeatures;
 use oer_build_image_build::{Level, cargo, compiler};
@@ -15,8 +16,15 @@ use crate::Result;
 const CHIP: &str = "esp32s31";
 const PACKAGE: &str = "oer-tools-test-passes-program";
 
-/// The ELF of the checkout at `root`, built now; none where it has no such package.
-pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Vec<u8>>> {
+/// The program of a checkout, and what the harts that it is compiled for do with a misaligned
+/// access.
+pub(crate) struct Program {
+    pub(crate) elf: Vec<u8>,
+    pub(crate) misaligned: MisalignedAccess,
+}
+
+/// The program of the checkout at `root`, built now; none where it has no such package.
+pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Program>> {
     if !root.join("tools/test/passes/program/Cargo.toml").is_file() {
         return Ok(None);
     }
@@ -40,7 +48,7 @@ pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Vec<u8>>> {
         policy.max_move_bytes,
         &linker,
         &Instrumentation::default(),
-        TargetFeatures::of(&profile.facts.isa, &target)?,
+        TargetFeatures::of(&profile.facts.isa, profile.facts.misaligned_access, &target)?,
     )?;
     let cache: PathBuf = root.join("target/passes");
     let level = Level::Size.profile();
@@ -57,6 +65,9 @@ pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Vec<u8>>> {
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     oer_os_process::run(parent, &mut command)?;
     let elf = cache.join(&target).join(level).join(PACKAGE);
-    let bytes = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;
-    Ok(Some(bytes))
+    let elf = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;
+    Ok(Some(Program {
+        elf,
+        misaligned: profile.facts.misaligned_access,
+    }))
 }

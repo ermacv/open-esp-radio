@@ -326,6 +326,7 @@ fn runtime_command(
             &profile.facts.rust_target,
             crate::target_features::TargetFeatures::of(
                 &profile.facts.isa,
+                profile.facts.misaligned_access,
                 &profile.facts.rust_target,
             )?,
         ),

@@ -16,6 +16,8 @@ use oer_analysis_riscv_execute::{
     Stop, Stored, Watch, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei,
 };
 
+use oer_build_chip_facts::MisalignedAccess;
+
 use crate::Result;
 use crate::image::{self, At, Image};
 use crate::names::{Writer, path, short, writer};
@@ -315,10 +317,18 @@ fn written_at(image: &Image, back: u32) -> Option<String> {
     })
 }
 
-/// `case` of `image`, run and counted.
-pub(crate) fn count(image: &Image, case: &image::Case) -> Result<Case> {
+/// `case` of `image`, run and counted on a hart whose misaligned accesses are `misaligned`.
+pub(crate) fn count(
+    image: &Image,
+    case: &image::Case,
+    misaligned: MisalignedAccess,
+) -> Result<Case> {
+    let runs = match misaligned {
+        MisalignedAccess::Fast => RUNS.with_misaligned(),
+        MisalignedAccess::Avoided => RUNS,
+    };
     let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
-    let mut machine = Machine::new(memory, case.entry, At::new(SENTINEL), RUNS)
+    let mut machine = Machine::new(memory, case.entry, At::new(SENTINEL), runs)
         .map_err(|error| format!("{error:?}"))?;
     for register in Reg::every() {
         if register != Reg::RA {

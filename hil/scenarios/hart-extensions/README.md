@@ -26,8 +26,9 @@ case. An interrupt ends only `control-take` as expected.
 | `zcmp-push-masked` | returned, `MIE` still 0 after the push, no interrupt, the line still raised |
 | `registers-hart-0`, `registers-hart-1` | `misa` and `mhartid` read, the number that is no register's ends in an illegal instruction, and no read ends otherwise; what each register read, or that it is absent, is the record |
 | `mtvt-low-bits` | returned, no interrupt, and `mtvt` after its restore equal to the address before; the value read back is a record (`reported`), the fact of which of its low bits `mtvt` keeps |
+| `misaligned-hart-0`, `misaligned-hart-1` | each load gives the octets of its place and each store changes them alone, and none traps, at every misalignment inside a line of 64 octets and over the end of a word, a line and a page, in SRAM, the PSRAM and, loads alone, the flash; the cycles of 32 in a row, and what a word over the end of each memory left, are the record |
 
-A failed case refutes the chip facts' claim for its extension, or, for
+A failed case refutes the chip facts' claim for its extension or for its misaligned accesses (`misaligned-access`), or, for
 `zcmp-push-masked`, shows the vendor's warning on hart 1. Every record is a
 measure of the results file, with its verdict, and for a trap its code and
 whether it was an interrupt.

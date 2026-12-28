@@ -148,6 +148,8 @@ pub struct Facts {
     /// names the vendor's toolchain gives them (`xesploop`): facts of the
     /// hart that no tool of ours decodes.
     pub vendor_extensions: Vec<String>,
+    /// What a load or a store of a half or a word off its alignment does on every hart.
+    pub misaligned_access: MisalignedAccess,
     /// The Rust target triple of its firmware: a bare-metal RV32 target
     /// whose single-letter extensions the harts' ISA holds.
     pub rust_target: String,
@@ -229,6 +231,19 @@ impl Widths {
     }
 }
 
+/// What the harts do with a load or a store of a half or a word off its alignment, which the ISA
+/// leaves to the chip.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MisalignedAccess {
+    /// It is not known to be made: code for the chip makes none. What a chip that states nothing
+    /// has.
+    #[default]
+    Avoided,
+    /// It is made in the memories, faster than by octets: a board showed both.
+    Fast,
+}
+
 /// The facts as the layers state them, before what follows from them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -237,6 +252,8 @@ struct Stated {
     family: String,
     isa: String,
     vendor_extensions: Vec<String>,
+    #[serde(default)]
+    misaligned_access: MisalignedAccess,
     rust_target: String,
     boot: Boot,
     espflash_chip: String,
@@ -484,6 +501,7 @@ impl Facts {
             widths,
             isa: stated.isa,
             vendor_extensions: stated.vendor_extensions,
+            misaligned_access: stated.misaligned_access,
             rust_target: stated.rust_target,
             boot: stated.boot,
             espflash_chip: stated.espflash_chip,
@@ -810,6 +828,20 @@ pub(crate) mod tests {
         vendor-extensions = []\nrust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
         revisions = []\n[properties]\nwifi-bands = []\nbluetooth = []\nieee802154 = false\n\
         cores = 1\n";
+
+    #[test]
+    fn a_misaligned_access_is_avoided_unless_the_chip_says_that_it_is_fast() {
+        let of = |line: &str| {
+            let stated = format!("misaligned-access = '{line}'\n{CHIP}");
+            facts(&stated).map(|facts| facts.misaligned_access)
+        };
+        assert_eq!(
+            facts(CHIP).unwrap().misaligned_access,
+            MisalignedAccess::Avoided
+        );
+        assert_eq!(of("fast").unwrap(), MisalignedAccess::Fast);
+        assert!(of("slow").is_err());
+    }
 
     #[test]
     fn the_lp_fast_source_reads_xtal_alone() {

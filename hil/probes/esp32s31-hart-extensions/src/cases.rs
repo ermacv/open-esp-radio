@@ -31,9 +31,11 @@
 //! Hart 1 runs the cases, and either hart reads a register ([`read`]), one at a time:
 //! `EXT_AREA` is one, and hart 0 reads only while hart 1 has nothing to do.
 
+use core::sync::atomic::AtomicU32;
+
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case, End, LBU_WORD, MSTATUS_MIE, RA_MARK, REGISTERS, Record, S0_MARK, S1_MARK,
-    S2_MARK,
+    Access, Buffers, CALLEE_A0, Case, End, LBU_WORD, LINE, Look, MSTATUS_MIE, PAGE, RA_MARK,
+    REGISTERS, Record, S0_MARK, S1_MARK, S2_MARK, SIDE, STORED, TIMED, is_around, middle, pattern,
 };
 use oer_portable_values_bounded::Index;
 
@@ -230,6 +232,167 @@ ext_restore:
     call ext_registers
     END ext_case_register
 
+    // One access at `a1`, of the value `a2` for a store, then, unless `a3` is zero, as many
+    // as are timed in a row. A refused access is told some instructions late: they pass before
+    // the case ends.
+    .macro TOLD
+    fence
+    .rept 32
+    nop
+    .endr
+    .endm
+    // The cycles of what `\access` does, each waiting for the one before it by `t1`, if it
+    // loads there.
+    .macro TIMED access:vararg
+    beqz a3, 3f
+    csrr t3, mcycle
+    .rept {timed}
+    \access
+    .endr
+    csrr t4, mcycle
+    sub t4, t4, t3
+    sw t4, 12(t6)
+3:
+    .endm
+    .macro WAITED
+    and t1, t1, zero
+    add a1, a1, t1
+    .endm
+    .macro LOAD_HALF
+    lhu t1, 0(a1)
+    WAITED
+    .endm
+    .macro LOAD_WORD
+    lw t1, 0(a1)
+    WAITED
+    .endm
+    .macro LOAD_FLOAT
+    flw fa0, 0(a1)
+    fmv.x.w t1, fa0
+    WAITED
+    .endm
+
+    // What our compiler makes of a half and of a word where it holds a misaligned access for
+    // none (rustc 1.101.0, `opt-level=s`).
+    .macro OCTETS_LOAD_HALF
+    lbu t2, 1(a1)
+    lbu t1, 0(a1)
+    slli t2, t2, 8
+    or t1, t1, t2
+    .endm
+    .macro OCTETS_LOAD_WORD
+    lbu t2, 1(a1)
+    lbu t4, 2(a1)
+    lbu t5, 3(a1)
+    lbu t1, 0(a1)
+    slli t2, t2, 8
+    slli t4, t4, 16
+    slli t5, t5, 24
+    or t1, t1, t2
+    or t4, t4, t5
+    or t1, t1, t4
+    .endm
+    .macro OCTETS_STORE_HALF
+    srli t1, a2, 8
+    sb a2, 0(a1)
+    sb t1, 1(a1)
+    .endm
+    .macro OCTETS_STORE_WORD
+    srli t1, a2, 24
+    srli t2, a2, 16
+    srli t4, a2, 8
+    sb a2, 0(a1)
+    sb t4, 1(a1)
+    sb t2, 2(a1)
+    sb t1, 3(a1)
+    .endm
+    .macro WAITED_OCTETS_LOAD_HALF
+    OCTETS_LOAD_HALF
+    WAITED
+    .endm
+    .macro WAITED_OCTETS_LOAD_WORD
+    OCTETS_LOAD_WORD
+    WAITED
+    .endm
+
+    .global ext_case_load_half_by_octets
+    CASE ext_case_load_half_by_octets
+    OCTETS_LOAD_HALF
+    mv a0, t1
+    TOLD
+    TIMED WAITED_OCTETS_LOAD_HALF
+    END ext_case_load_half_by_octets
+
+    .global ext_case_load_word_by_octets
+    CASE ext_case_load_word_by_octets
+    OCTETS_LOAD_WORD
+    mv a0, t1
+    TOLD
+    TIMED WAITED_OCTETS_LOAD_WORD
+    END ext_case_load_word_by_octets
+
+    .global ext_case_store_half_by_octets
+    CASE ext_case_store_half_by_octets
+    OCTETS_STORE_HALF
+    TOLD
+    TIMED OCTETS_STORE_HALF
+    END ext_case_store_half_by_octets
+
+    .global ext_case_store_word_by_octets
+    CASE ext_case_store_word_by_octets
+    OCTETS_STORE_WORD
+    TOLD
+    TIMED OCTETS_STORE_WORD
+    END ext_case_store_word_by_octets
+
+    .global ext_case_load_half
+    CASE ext_case_load_half
+    lhu a0, 0(a1)
+    TOLD
+    TIMED LOAD_HALF
+    END ext_case_load_half
+
+    .global ext_case_load_word
+    CASE ext_case_load_word
+    lw a0, 0(a1)
+    TOLD
+    TIMED LOAD_WORD
+    END ext_case_load_word
+
+    .global ext_case_load_float
+    CASE ext_case_load_float
+    li t0, {fs}
+    csrs mstatus, t0
+    flw fa0, 0(a1)
+    fmv.x.w a0, fa0
+    TOLD
+    TIMED LOAD_FLOAT
+    END ext_case_load_float
+
+    .global ext_case_store_half
+    CASE ext_case_store_half
+    sh a2, 0(a1)
+    TOLD
+    TIMED sh a2, 0(a1)
+    END ext_case_store_half
+
+    .global ext_case_store_word
+    CASE ext_case_store_word
+    sw a2, 0(a1)
+    TOLD
+    TIMED sw a2, 0(a1)
+    END ext_case_store_word
+
+    .global ext_case_store_float
+    CASE ext_case_store_float
+    li t0, {fs}
+    csrs mstatus, t0
+    fmv.w.x fa0, a2
+    fsw fa0, 0(a1)
+    TOLD
+    TIMED fsw fa0, 0(a1)
+    END ext_case_store_float
+
     .global ext_case_zba
     CASE ext_case_zba
     li a1, 3
@@ -414,6 +577,8 @@ ext_record:
     lbu_word = const LBU_WORD,
     mie = const MIE,
     mpie = const MPIE,
+    fs = const FS,
+    timed = const TIMED,
     mtvt = const oer_portable_machine_riscv::clic::MTVT,
     clic_mode = const oer_portable_machine_riscv::machine::MTVEC_CLIC_MODE,
     vector_words = const VECTOR_WORDS,
@@ -448,6 +613,9 @@ oer_hil_services_hart_extensions::registers!(reads);
 /// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
 const MIE: u32 = MSTATUS_MIE;
 const MPIE: u32 = 1 << 7;
+/// The lower bit of `mstatus.FS` (privileged ISA, `mstatus`): with it the hart has its
+/// floating-point registers.
+const FS: u32 = 1 << 13;
 /// One hart's vector table, its length and alignment in words.
 const VECTOR_WORDS: usize = oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_WORDS;
 
@@ -458,6 +626,16 @@ unsafe extern "C" {
     fn ext_case_misa(out: *mut [u32; 4]) -> u64;
     fn ext_case_mtvt_low(out: *mut [u32; 4]) -> u64;
     fn ext_case_register(out: *mut [u32; 4], at: usize) -> u64;
+    fn ext_case_load_half(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_word(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_float(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_half(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_word(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_float(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_half_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_load_word_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_half_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
+    fn ext_case_store_word_by_octets(out: *mut [u32; 4], at: usize, value: u32, timed: u32) -> u64;
     fn ext_case_zba(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbb(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbs(out: *mut [u32; 4]) -> u64;
@@ -558,6 +736,111 @@ pub fn read(at: Index<{ REGISTERS.len() }>) -> Record {
     unsafe { ext_record(&raw mut record) };
     // SAFETY: nothing was raised; `MIE` returns as `ext_mask` found it.
     unsafe { ext_unmask() };
+    recorded(result, words, record)
+}
+
+const SRAM_WORDS: usize = ((LINE + 2 * SIDE) / 4) as usize;
+const PSRAM_WORDS: usize = ((PAGE + 2 * SIDE) / 4) as usize;
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    static SRAM: [AtomicU32; SRAM_WORDS] = zeroed in critical_bss "misaligned";
+}
+static PSRAM: [AtomicU32; PSRAM_WORDS] = [const { AtomicU32::new(0) }; PSRAM_WORDS];
+
+/// The address of `buffer`, whose octets the cases reach by their numbers.
+fn start(buffer: &'static [AtomicU32]) -> u32 {
+    u32::from_ne_bytes(buffer.as_ptr().expose_provenance().to_ne_bytes())
+}
+
+pub fn buffers() -> Buffers {
+    Buffers {
+        sram: middle(start(&SRAM), LINE),
+        psram: middle(start(&PSRAM), PAGE),
+    }
+}
+
+/// Whether the twelve octets around `at` lie in one of the buffers.
+pub fn is_ours(at: u32) -> bool {
+    let Buffers { sram, psram } = buffers();
+    is_around(sram, at) || is_around(psram, at)
+}
+
+/// The case of `access`, called.
+///
+/// # Safety
+///
+/// `MIE` is clear, `out` is four words of the caller's, and a store's place at `at` is nobody
+/// else's.
+unsafe fn made(access: Access, out: *mut [u32; 4], at: usize, timed: u32) -> u64 {
+    match access {
+        // SAFETY: the caller's.
+        Access::LoadHalf => unsafe { ext_case_load_half(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadWord => unsafe { ext_case_load_word(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadFloat => unsafe { ext_case_load_float(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::StoreHalf => unsafe { ext_case_store_half(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::StoreWord => unsafe { ext_case_store_word(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::StoreFloat => unsafe { ext_case_store_float(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadHalfByOctets => unsafe { ext_case_load_half_by_octets(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::LoadWordByOctets => unsafe { ext_case_load_word_by_octets(out, at, STORED, timed) },
+        // SAFETY: the caller's.
+        Access::StoreHalfByOctets => unsafe {
+            ext_case_store_half_by_octets(out, at, STORED, timed)
+        },
+        // SAFETY: the caller's.
+        Access::StoreWordByOctets => unsafe {
+            ext_case_store_word_by_octets(out, at, STORED, timed)
+        },
+    }
+}
+
+/// Make `access` at `at` on the running hart, with `MIE` clear, as [`read`] reads a register. The
+/// caller has a store go to the buffers alone.
+pub fn reach(access: Access, at: u32, look: Look) -> Record {
+    let first = at.wrapping_sub(4);
+    if is_ours(at) {
+        for address in first..at.wrapping_add(8) {
+            // SAFETY: an octet of the probe's own buffer, whose statics lend it for writing by
+            // their atomics, and which nobody else reads or writes while this case runs.
+            unsafe {
+                core::ptr::with_exposed_provenance_mut::<u8>(address as usize)
+                    .write_volatile(pattern(address));
+            }
+        }
+    }
+    let mut words = [0_u32; 4];
+    let mut record = [0_u32; 4];
+    let out = &raw mut words;
+    let place = at as usize;
+    let timed = u32::from(look == Look::Around);
+    // SAFETY: the masking pair is defined above; between them the code touches no lock and
+    // makes no call that waits.
+    unsafe { ext_mask() };
+    // SAFETY: `MIE` is clear and `out` is four words of this frame's. A load changes no memory:
+    // it gives a word or faults, which the probe's handler takes. A store goes to the
+    // probe's own buffers.
+    let result = unsafe { made(access, out, place, timed) };
+    // SAFETY: `record` is this frame's own four words.
+    unsafe { ext_record(&raw mut record) };
+    // SAFETY: nothing was raised; `MIE` returns as `ext_mask` found it.
+    unsafe { ext_unmask() };
+    if look == Look::Around {
+        for (word, from) in words.iter_mut().zip([0, 4, 8]) {
+            let octets = [0, 1, 2, 3].map(|octet: u32| {
+                let address = first.wrapping_add(from).wrapping_add(octet) as usize;
+                // SAFETY: an octet in a memory that is mapped, as who asked to look around says;
+                // the load changes nothing.
+                unsafe { core::ptr::with_exposed_provenance::<u8>(address).read_volatile() }
+            });
+            *word = u32::from_le_bytes(octets);
+        }
+    }
     recorded(result, words, record)
 }
 

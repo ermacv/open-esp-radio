@@ -2525,3 +2525,79 @@ fn two_reads_of_one_loop_are_compared_each_with_its_own_last_arrival() {
         [C, C, C, U, U, U, U, C]
     );
 }
+
+/// A hart that reaches misaligned words of its memory, beside one that does not; neither reaches
+/// one of a device.
+#[test]
+fn a_misaligned_access_is_made_only_by_a_hart_that_does_so_and_only_in_its_memory() {
+    let lw = |offset| {
+        Instruction::I(Base::Lw {
+            offset: imm(offset),
+            dest: A0,
+            base: A1,
+        })
+    };
+    let store_half = Instruction::I(Base::Sh {
+        offset: imm(3),
+        src: A0,
+        base: A1,
+    });
+    let program = [lw(1), store_half, lw(0), RET];
+    let data = vec![1, 2, 3, 4, 5, 6, 7, 8];
+    let does = RUNS.with_misaligned();
+    let set = [(A1, DATA)];
+    let registers = returned(run_under(
+        does,
+        encode(
+            &program[..1]
+                .iter()
+                .copied()
+                .chain([RET])
+                .collect::<Vec<_>>(),
+        ),
+        data.clone(),
+        &set,
+        &mut NoBus,
+    ));
+    assert_eq!(registers.get(A0), Some(0x0504_0302));
+    // The half at 3 is of the word that was loaded: 02, 03.
+    let registers = returned(run_under(
+        does,
+        encode(&program),
+        data.clone(),
+        &set,
+        &mut NoBus,
+    ));
+    assert_eq!(registers.get(A0), Some(0x0203_0201));
+    let misaligned = |address| {
+        (
+            CODE,
+            Stop::Misaligned {
+                address: at(address),
+                attempt: Attempt::Load,
+            },
+            0,
+        )
+    };
+    assert_eq!(
+        stopped(run_under(
+            RUNS,
+            encode(&program),
+            data.clone(),
+            &set,
+            &mut NoBus
+        )),
+        misaligned(DATA + 1)
+    );
+    let device = 0x6000_0000;
+    assert_eq!(
+        stopped(run_under(
+            does,
+            encode(&program),
+            data,
+            &[(A1, device)],
+            &mut NoBus
+        )),
+        misaligned(device + 1)
+    );
+}
