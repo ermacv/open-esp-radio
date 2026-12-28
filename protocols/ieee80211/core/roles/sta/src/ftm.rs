@@ -151,24 +151,18 @@ impl<const SAMPLES: usize> FtmPolicy<SAMPLES> {
         }
     }
 
-    /// Whether `granted` is a session that was asked for.
+    /// Whether `granted` is a session that was asked for: one burst, now, with no shorter time between
+    /// its frames, and in a format that is measured in. The peer may give more frames or a longer burst
+    /// than it was asked for.
     ///
-    /// SOURCE: IEEE Std 802.11-2024, 11.21.6.3 (the answering station's Min Delta FTM is no shorter
-    /// than the one that was asked for, and one burst stays one). What it did not name is longer than
-    /// nothing, and shorter than what was named.
+    /// SOURCE: IEEE Std 802.11-2024, 11.21.6.3, with its NOTE 2 (what of the answer the request bounds,
+    /// and what it does not).
     fn admits(&self, granted: &FtmAllocation) -> bool {
         let values = &self.0;
-        let longer = |asked: FtmBurstDuration| {
-            asked
-                .span::<()>()
-                .is_shorter_than(granted.burst_duration.span())
-        };
         granted.bursts.is_single()
             && granted.asap == FtmAsap::AsSoonAsPossible
             && granted.asap_capable == FtmAsapCapability::Capable
-            && granted.ftms_per_burst <= values.ftms_per_burst
             && granted.min_delta >= values.min_delta
-            && !values.burst_duration.is_some_and(longer)
             && values.format.admits(granted.format_and_bandwidth)
     }
 }
@@ -264,7 +258,8 @@ const fn as_if_ours(peer: FtmSpan<FtmResponderClock>) -> FtmSpan<FtmInitiatorClo
 /// What a session came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FtmEnd {
-    /// The peer sent its last frame.
+    /// The peer sent its last frame, or there is no room for another exchange: all that was asked for is
+    /// there, and what the peer sends after it is stale.
     Complete(FtmAllocation),
     Cancelled,
     Failed(FtmFailure),
@@ -300,11 +295,6 @@ pub enum FtmViolation {
     OtherResponse,
     /// More frames than it granted.
     TooManyFrames,
-    /// A frame's token is not the one after the last.
-    TokenOutOfSequence {
-        expected: FtmDialogToken,
-        actual: FtmDialogToken,
-    },
 }
 
 /// What a frame of the peer was.
@@ -708,6 +698,7 @@ impl<'r, const SAMPLES: usize> FtmRequester<'r, SAMPLES> {
                 granted, pending, ..
             } => follows(measurement, granted, pending, samples, local),
             _ => match begins(measurement, policy) {
+                Ok(Some((granted, _))) if samples.is_full() => Err(FtmEnd::Complete(granted)),
                 Ok(Some((granted, token))) => {
                     *session = Session::Measures {
                         peer,
@@ -809,9 +800,6 @@ fn follows<const SAMPLES: usize>(
         (Some(_), Some(_)) if follow_up == pending.follow_up => FtmHeard::Repeated,
         (None | Some(_), _) => return Ok(FtmHeard::Stale),
     };
-    if let Some(token) = dialog_token {
-        in_sequence(pending.token, token)?;
-    }
     if let Some(peer) = exchange {
         // The last exchange has its times in the last frame, which has no token.
         let most = usize::from(granted.ftms_per_burst.exchanges())
@@ -824,7 +812,7 @@ fn follows<const SAMPLES: usize>(
             return Err(violation(FtmViolation::TooManyFrames));
         }
     }
-    let Some(token) = dialog_token else {
+    let Some(token) = dialog_token.filter(|_| !samples.is_full()) else {
         return Err(FtmEnd::Complete(*granted));
     };
     *pending = Pending {
@@ -833,18 +821,6 @@ fn follows<const SAMPLES: usize>(
         follow_up,
     };
     Ok(heard)
-}
-
-/// The tokens of a session's frames go up by one (IEEE Std 802.11-2024, 11.21.6.4.2.1).
-fn in_sequence(last: FtmDialogToken, actual: FtmDialogToken) -> Result<(), FtmEnd> {
-    let expected = last.next();
-    if actual == expected {
-        return Ok(());
-    }
-    Err(violation(FtmViolation::TokenOutOfSequence {
-        expected,
-        actual,
-    }))
 }
 
 #[cfg(test)]
