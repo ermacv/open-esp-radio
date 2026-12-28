@@ -226,9 +226,9 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
                 w.set_frequency_numerator_shift(U32::constant::<0x17>());
             });
             ops::initialize_baseband_middle(&mut blocks.phy_baseband_config_oracle);
-            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_bit_11_opaque();
-            });
+            blocks.modem_syscon_radio.set_agc_update(
+                oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate::Initialization,
+            );
             ops::initialize_baseband_tail(&mut blocks.phy_baseband_config_oracle);
         },
     );
@@ -356,15 +356,9 @@ fn the_mac_baseband_enable_sets_bit_28_then_takes_the_wifi_enable_low_then_high(
         },
         |hardware| {
             let syscon = &mut phy_blocks_mut(hardware).modem_syscon_radio;
-            syscon.modify_wifi_bb_cfg(|w| {
-                w.set_bit_28_opaque(Bit28Opaque::Enabled);
-            });
-            syscon.modify_wifi_bb_cfg(|w| {
-                w.set_wifi_enable(WifiEnable::Disabled);
-            });
-            syscon.modify_wifi_bb_cfg(|w| {
-                w.set_wifi_enable(WifiEnable::Enabled);
-            });
+            syscon.set_mac_side(Bit28Opaque::Enabled);
+            syscon.set_wifi(WifiEnable::Disabled);
+            syscon.set_wifi(WifiEnable::Enabled);
         },
     );
 }

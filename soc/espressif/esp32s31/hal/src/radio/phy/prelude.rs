@@ -12,5 +12,8 @@ use crate::{phy_pac_mut, system::owner::SharedPhyAccess};
 /// chip contract fixes the crystal at 40 MHz. The shared route-owned PAC
 /// performs one preserving generated transaction with no platform side door.
 pub fn configure_fixed_xtal_40mhz(registers: &mut impl SharedPhyAccess) {
-    phy_pac_mut(registers).configure_fixed_xtal_40mhz_tick();
+    phy_pac_mut(registers)
+        .peripherals
+        .modem_lpcon_phy_tick
+        .count_40mhz_crystal();
 }

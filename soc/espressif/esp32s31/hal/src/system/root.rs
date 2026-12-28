@@ -271,8 +271,12 @@ impl Root {
                     analog_bus.phy_i2c_command_ram,
                 ),
                 crate::system::boot::AnalogMasterClock::new(
-                    chip_clocks.modem_lpcon_chip_clocks,
-                    radio_phy.modem_syscon_clocks,
+                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
+                        chip_clocks.modem_lpcon_chip_clocks,
+                    ),
+                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
+                        radio_phy.modem_syscon_clocks,
+                    ),
                 ),
             ),
             main_watchdog0: MainWatchdog::new(timg0_wdt),

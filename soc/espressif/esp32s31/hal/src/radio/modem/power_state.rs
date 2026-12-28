@@ -9,8 +9,6 @@
 //! one writer at run time; the vendor's bootloader opens the bus clock
 //! before the radio exists, and the radio closes it at rest.
 
-use oer_soc_espressif_esp32s31_pac::dictionaries::IcgStateMap;
-
 use crate::radio::phy::RadioPhyRegisters;
 
 impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
@@ -26,8 +24,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         self.select_hp_active_modem_icg();
         self.apply_modem_icg_selection();
         self.apply_sleep_icg_selection();
-        self.prepare_modem_syscon_clock_map();
-        self.prepare_shared_modem_clock_map();
+        self.peripherals.modem_syscon_clocks.publish_maps();
+        self.peripherals.modem_lpcon_power.publish_maps();
     }
 
     /// The last release of everything: the maps empty, the code its reset
@@ -39,25 +37,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// HW_S31_RADIO_POWER_ON_WORDS_20261128 (the power-on code and maps
     /// read the same; the bus clock the vendor's bootloader opens).
     pub(crate) fn withdraw_modem_power_state(&mut self) {
-        let none = IcgStateMap::EMPTY;
-        self.peripherals
-            .modem_lpcon_power
-            .modify_clk_conf_power_st(|w| {
-                w.set_clk_wifipwr_st_map(none)
-                    .set_clk_coex_st_map(none)
-                    .set_clk_i2c_mst_st_map(none)
-                    .set_clk_lp_apb_st_map(none);
-            });
-        self.peripherals
-            .modem_syscon_clocks
-            .modify_clk_conf_power_st(|w| {
-                w.set_clk_zb_st_map(none)
-                    .set_clk_fe_st_map(none)
-                    .set_clk_bt_st_map(none)
-                    .set_clk_wifi_st_map(none)
-                    .set_clk_modem_peri_st_map(none)
-                    .set_clk_modem_apb_st_map(none);
-            });
+        self.peripherals.modem_lpcon_power.empty_maps();
+        self.peripherals.modem_syscon_clocks.empty_maps();
         super::ops::rest_modem_icg(&mut self.peripherals.pmu_radio);
         super::ops::disable_modem_register_bus_clock(&mut self.peripherals.hp_sys_clkrst_radio);
     }

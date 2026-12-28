@@ -8,24 +8,6 @@
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{fe, wifi_bb};
-use {
-    oer_portable_machine_mmio::Placement,
-    oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio,
-};
-
-/// Clear the Wi-Fi enable bit, the only baseband-control bit complete
-/// `phy_xpd_rf_new` changes.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907; the vendor leaf performs one
-/// preserving update of `WIFI_BB_CFG` that clears bit one alone before its
-/// one-microsecond settle.
-pub(crate) fn clear_rf_baseband_control<P: Placement>(syscon: &mut ModemSysconRadio<P>) {
-    syscon.modify_wifi_bb_cfg(|w| {
-        w.set_wifi_enable(
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled,
-        );
-    });
-}
 
 /// Enable the recovered PHY calibration clock.
 ///

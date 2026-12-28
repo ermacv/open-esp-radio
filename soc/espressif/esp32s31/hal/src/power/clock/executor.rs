@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::Dependency;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
 
 /// Modem clock gates driven by the radio PAC, the modem's power state and
 /// the analog-I2C master's source select.
@@ -49,7 +50,9 @@ impl<P: crate::radio::phy::registers::RadioPlacement> I2cMasterSource for RadioP
         &mut self,
         source: oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
     ) {
-        self.set_phy_i2c_master_source(source);
+        self.peripherals
+            .modem_syscon_clocks
+            .select_analog_master_source(source);
     }
 }
 
@@ -75,19 +78,19 @@ impl<H: ModemClockPort, G: PlatformGates>
         use super::Dependency as D;
         use oer_soc_espressif_family_radio_modem_clock::execution::Action;
         Action::Device(match dependency {
-            D::ModemAdcCommonFe => ModemClockDevice::ModemAdcCommonFe,
-            D::ModemPrivateFe => ModemClockDevice::ModemPrivateFe,
-            D::WifiApb => ModemClockDevice::WifiApb,
-            D::WifiBb44m => ModemClockDevice::WifiBaseband44m,
-            D::WifiMac => ModemClockDevice::WifiMac,
+            D::ModemAdcCommonFe => ModemClockDevice::Gates(Gates::FrontEndCommon),
+            D::ModemPrivateFe => ModemClockDevice::Gates(Gates::FrontEndPrivate),
+            D::WifiApb => ModemClockDevice::Gates(Gates::WifiApb),
+            D::WifiBb44m => ModemClockDevice::Gates(Gates::WifiBaseband44m),
+            D::WifiMac => ModemClockDevice::Gates(Gates::WifiMac),
             D::WifiBb => ModemClockDevice::WifiBaseband,
-            D::WifiBb80x1 => ModemClockDevice::WifiBaseband80x1,
-            D::Etm => ModemClockDevice::Etm,
-            D::BtMac => ModemClockDevice::BluetoothMac,
-            D::BtPeripheral => ModemClockDevice::BluetoothPeripheral,
-            D::BtApbAndSecurity => ModemClockDevice::BluetoothApb,
-            D::BtIeee802154CommonBaseband => ModemClockDevice::BluetoothIeee802154CommonBaseband,
-            D::Ieee802154ApbAndMac => ModemClockDevice::Ieee802154Mac,
+            D::WifiBb80x1 => ModemClockDevice::Gates(Gates::WifiBaseband80x1),
+            D::Etm => ModemClockDevice::Gates(Gates::Etm),
+            D::BtMac => ModemClockDevice::Gates(Gates::BluetoothMac),
+            D::BtPeripheral => ModemClockDevice::Gates(Gates::BluetoothPeripheral),
+            D::BtApbAndSecurity => ModemClockDevice::Gates(Gates::BluetoothApb),
+            D::BtIeee802154CommonBaseband => ModemClockDevice::Gates(Gates::BluetoothBaseband),
+            D::Ieee802154ApbAndMac => ModemClockDevice::Gates(Gates::Ieee802154Mac),
             D::Pll160AndModemSource => {
                 return Action::Source {
                     clock: PlatformClock::Pll160m,

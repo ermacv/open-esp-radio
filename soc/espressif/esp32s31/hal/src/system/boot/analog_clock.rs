@@ -33,9 +33,10 @@
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
 use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
-    modem_syscon::ModemSysconClocks, modem_syscon::clk_conf::ClkI2cMstSel160m,
+    dictionaries::ClockGate, instances, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
 
 #[cfg(test)]
@@ -47,13 +48,13 @@ pub struct AnalogMasterClock<
     P: Placement = At<instances::ModemLpcon>,
     Q: Placement = At<instances::ModemSyscon>,
 > {
-    gate: ModemLpconChipClocks<P>,
-    select: ModemSysconClocks<Q>,
+    gate: LowPowerGates<P>,
+    select: ModemGates<Q>,
 }
 
 impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
     /// Own the gate's and the select's words.
-    pub(crate) const fn new(gate: ModemLpconChipClocks<P>, select: ModemSysconClocks<Q>) -> Self {
+    pub(crate) const fn new(gate: LowPowerGates<P>, select: ModemGates<Q>) -> Self {
         Self { gate, select }
     }
 
@@ -61,10 +62,9 @@ impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
     /// selected, as the vendor's loader does. Each write takes effect with
     /// it; no wait.
     pub fn on(&mut self) -> AnalogMasterClockOn<'_, P, Q> {
-        self.gate.set_i2c_ana_mst_master_clock(ClockGate::Enabled);
-        self.select.modify_clk_conf(|w| {
-            w.set_clk_i2c_mst_sel_160m(ClkI2cMstSel160m::I2cMst160m);
-        });
+        self.gate.set_analog_master(ClockGate::Enabled);
+        self.select
+            .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
         AnalogMasterClockOn(self)
     }
 }
@@ -79,8 +79,8 @@ impl<P: Placement, Q: Placement> AnalogMasterClockOn<'_, P, Q> {
     #[cfg(test)]
     fn fields(&self) -> (ClockGate, ClkI2cMstSel160m) {
         (
-            self.0.gate.read_clk_conf().clk_i2c_mst_en(),
-            self.0.select.read_clk_conf().clk_i2c_mst_sel_160m(),
+            self.0.gate.read().clk_i2c_mst_en(),
+            self.0.select.conf().clk_i2c_mst_sel_160m(),
         )
     }
 }
@@ -91,12 +91,10 @@ impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
     fn drop(&mut self) {
         // SOURCE: the register model (`modem-syscon.toml`, `CLK_CONF` reset
         // 0x200002: the select's bit 12 is 0, `ClkI2cMstSel160m::Default`).
-        self.0.select.modify_clk_conf(|w| {
-            w.set_clk_i2c_mst_sel_160m(ClkI2cMstSel160m::Default);
-        });
         self.0
-            .gate
-            .set_i2c_ana_mst_master_clock(ClockGate::Disabled);
+            .select
+            .select_analog_master_source(ClkI2cMstSel160m::Default);
+        self.0.gate.set_analog_master(ClockGate::Disabled);
     }
 }
 

@@ -390,10 +390,9 @@ fn the_baseband_update_entry_ends_with_register_updates_enabled() {
         |hardware| {
             let blocks = phy_blocks_mut(hardware);
             ops::update_baseband_registers(&mut blocks.phy_agc_oracle);
-            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_bit_11_opaque()
-                    .set_bits_12_13_opaque(U32::constant::<0x3>());
-            });
+            blocks.modem_syscon_radio.set_agc_update(
+                oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate::RegisterUpdatesEnabled,
+            );
         },
     );
 }
