@@ -48,7 +48,8 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
         &[0x5a; 16],
     );
     let data =
-        RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
+        RsnPlainKeyData::<64>::build([&rsn[..], &[], &[]], &gtk, None, PersonalTransition::Unsaid)
+            .unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
     let parsed = parse_gtk_key_data(
         data.as_bytes(),
@@ -77,9 +78,13 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
         BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0]),
         &[0x6b; 16],
     );
-    let data =
-        RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk), PersonalTransition::Unsaid)
-            .unwrap();
+    let data = RsnPlainKeyData::<96>::build(
+        [&rsn[..], &rsnxe, &[]],
+        &gtk,
+        Some(&igtk),
+        PersonalTransition::Unsaid,
+    )
+    .unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
     let keys = parse_gtk_key_data(
         data.as_bytes(),
@@ -149,9 +154,13 @@ fn key_data_that_is_not_understood_is_passed_over() {
         BipPacketNumber::from_bytes([1, 0, 0, 0, 0, 0]),
         &[0x6b; 16],
     );
-    let built =
-        RsnPlainKeyData::<96>::build(&rsn, &rsnxe, &gtk, Some(&igtk), PersonalTransition::Unsaid)
-            .unwrap();
+    let built = RsnPlainKeyData::<96>::build(
+        [&rsn[..], &rsnxe, &[]],
+        &gtk,
+        Some(&igtk),
+        PersonalTransition::Unsaid,
+    )
+    .unwrap();
     let known = elements(built.as_bytes());
     let message3 = |body: &[u8]| {
         parse_gtk_key_data(
@@ -316,7 +325,8 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
         &[7; 16],
     );
     let data =
-        RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
+        RsnPlainKeyData::<64>::build([&rsn[..], &[], &[]], &gtk, None, PersonalTransition::Unsaid)
+            .unwrap();
     let mut other = [0; 22];
     other[0] = ElementId::RSN.value();
     other[1] = 20;
@@ -362,7 +372,8 @@ fn an_rsnxe_that_is_not_the_access_points_is_refused() {
         &[7; 16],
     );
     let data =
-        RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
+        RsnPlainKeyData::<64>::build([&rsn[..], &[], &[]], &gtk, None, PersonalTransition::Unsaid)
+            .unwrap();
     let rsnxe = [ElementId::RSNX.value(), 2, 0x20, 0x00];
     let mut with_rsnxe = [0; 64];
     let source = data.as_bytes();
@@ -447,7 +458,8 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
     );
     let rsn = rsn_ie();
     let data =
-        RsnPlainKeyData::<96>::build(&rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
+        RsnPlainKeyData::<96>::build([&rsn[..], &[], &[]], &gtk, None, PersonalTransition::Unsaid)
+            .unwrap();
     let mut with_igtk = std::vec::Vec::from(&data.as_bytes()[..&rsn.len() + 24]);
     with_igtk.extend_from_slice(&igtk_kde(4));
 
@@ -576,7 +588,8 @@ fn message3_says_that_the_transition_is_over() {
         &[7; 16],
     );
     for transition in [PersonalTransition::Unsaid, PersonalTransition::Over] {
-        let data = RsnPlainKeyData::<96>::build(&rsn, &[], &gtk, None, transition).unwrap();
+        let data =
+            RsnPlainKeyData::<96>::build([&rsn[..], &[], &[]], &gtk, None, transition).unwrap();
         assert!(data.as_bytes().len().is_multiple_of(8));
         let announced = AnnouncedParameters::Plain {
             rsn_ie: &rsn,

@@ -143,6 +143,7 @@ fn the_end_of_the_transition_is_said_to_who_came_by_sae() {
         pmk: Pmk::from_bytes(PMK),
         credential: credential(),
         transition: PersonalTransition::Over,
+        overriding: RsnOverriding::Without,
     };
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, security, CLIENTS);
@@ -160,19 +161,104 @@ fn the_end_of_the_transition_is_said_to_who_came_by_sae() {
         client.learn(&bench.frame);
         bench.end_of(at_place, Delivered);
         bench.hear(&client.message2());
-        let frame = message(&bench.frame);
-        let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
-        let plain = oer_portable_crypto_modes::rfc3394::unwrap(
-            &mut SoftwareAes128,
-            &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(
-                client.ptk().kek().as_bytes(),
-            ),
-            &mut wrapped,
-        )
-        .unwrap();
+        let plain = told(&bench, &client);
         let said = plain
             .windows(7)
             .any(|octets| octets == PersonalTransition::over());
         assert_eq!(said, hears);
+    }
+}
+
+/// The key data of the Message 3 that went last, to `client`.
+fn told(bench: &Bench<'_>, client: &Client) -> Vec<u8> {
+    let frame = message(&bench.frame);
+    let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
+    oer_portable_crypto_modes::rfc3394::unwrap(
+        &mut SoftwareAes128,
+        &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(client.ptk().kek().as_bytes()),
+        &mut wrapped,
+    )
+    .unwrap()
+    .to_vec()
+}
+
+/// Bring `client` to its Message 3 in place 0: what it was told.
+fn to_message3(bench: &mut Bench<'_>, client: &mut Client) -> Vec<u8> {
+    bring(bench, client, "m3");
+    told(bench, client)
+}
+
+/// Each joins by the element that it knows, and Message 3 has those that override for who reads them.
+#[test]
+fn a_network_that_overrides_its_element_serves_each_by_what_it_reads() {
+    use FrameProtection::{Protected, Unprotected};
+    let psk = rsn(Akm::Psk, Unprotected);
+    let sae = rsn(Akm::Sae, Protected);
+    let elements = ApSecurityPolicy::Wpa2AndWpa3(RsnOverriding::With).advertisement();
+    let kinds: [Kind<(LinkSecurity, bool)>; 5] = [
+        (Client::new, (psk, false)),
+        // The element says no protection, so there is none, whatever the client is able to.
+        (Client::able, (psk, false)),
+        (
+            |last| Client::able(last).naming(RsnVariant::Rsne),
+            (psk, true),
+        ),
+        (
+            |last| Client::wpa3(last).naming(RsnVariant::RsneOverride),
+            (sae, true),
+        ),
+        // One that knows of SAE from elsewhere.
+        (Client::wpa3, (sae, false)),
+    ];
+    for (client, (security, reads)) in kinds {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = Bench::serving(&mut slot, overridden(), CLIENTS);
+        let mut client = client(1);
+        let told = to_message3(&mut bench, &mut client);
+        assert!(told.starts_with(elements.rsne()));
+        let overriding = elements.overriding();
+        let has = told
+            .windows(overriding.len())
+            .any(|octets| octets == overriding);
+        assert_eq!(has, reads);
+        assert_eq!(bench.hear(&client.message4()), "0: link carries, 0: joined");
+        assert_eq!(bench.joined, Some(security));
+    }
+}
+
+/// Message 2 names what the request did: another name, or none, is somebody's between the two.
+#[test]
+fn a_message2_that_names_another_element_ends_the_handshake() {
+    for selection in [
+        None,
+        Some(RsnVariant::Rsne),
+        Some(RsnVariant::RsneOverride2),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = Bench::serving(&mut slot, overridden(), CLIENTS);
+        let mut client = Client::wpa3(1).naming(RsnVariant::RsneOverride);
+        bring(&mut bench, &mut client, "m1");
+        client.selection = selection;
+        bench.hear(&client.message2());
+        assert_eq!(bench.state(0), "leaving");
+    }
+}
+
+/// Hunting and pecking of a client that is able of better is refused where it heard of better.
+#[test]
+fn a_client_that_did_not_hear_of_hash_to_element_joins_by_hunting_and_pecking() {
+    for (names, answer) in [
+        (false, "0: link made, 0: association 0"),
+        (true, "reply: association 1"),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = Bench::serving(&mut slot, overridden(), CLIENTS);
+        let mut client = Client::wpa3(1);
+        if names {
+            client = client.naming(RsnVariant::RsneOverride);
+        }
+        client.method = SaePwe::HuntingAndPecking;
+        client.prove(&mut bench);
+        assert_eq!(bench.hear(&client.association()), answer);
     }
 }

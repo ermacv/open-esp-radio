@@ -30,6 +30,7 @@ use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::eapol::{EapolEncodeError, Nonce, ReplayCounter, pmkid_kde};
 use oer_protocols_ieee80211_wire::security::Pmkid;
+use oer_protocols_ieee80211_wire::security::overriding::is_reader;
 
 /// How many built transmissions of one handshake message stay awaited.
 ///
@@ -179,7 +180,17 @@ enum Phase {
     Unkeyed { binding: AssociationSecurityBinding },
     /// Message 2 verified: Message 3 is the message to send, and Message 4
     /// is awaited once it is built.
-    Keyed { ptk: Ptk },
+    Keyed {
+        ptk: Ptk,
+        overriding: ReadsOverriding,
+    },
+}
+
+/// Whether the client reads the elements that override an access point's RSN element, as its SNonce says.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadsOverriding {
+    Yes,
+    No,
 }
 
 /// The message a handshake sends now, each repeat included: the one whose
@@ -201,6 +212,7 @@ pub struct Message3<'h> {
     last_counter: &'h mut ReplayCounter,
     awaited: &'h mut AwaitedAnswers,
     ptk: &'h Ptk,
+    overriding: ReadsOverriding,
 }
 
 impl RsnApHandshake {
@@ -231,7 +243,7 @@ impl RsnApHandshake {
     /// The PTK of the verified Message 2.
     pub const fn ptk(&self) -> Option<&Ptk> {
         match &self.phase {
-            Phase::Keyed { ptk } => Some(ptk),
+            Phase::Keyed { ptk, .. } => Some(ptk),
             Phase::Unkeyed { .. } => None,
         }
     }
@@ -244,7 +256,7 @@ impl RsnApHandshake {
             authenticator_nonce,
             last_counter,
             awaited,
-            phase: Phase::Keyed { ptk },
+            phase: Phase::Keyed { ptk, overriding },
             ..
         } = self
         else {
@@ -256,6 +268,7 @@ impl RsnApHandshake {
             last_counter,
             awaited,
             ptk,
+            overriding: *overriding,
         })
     }
 
@@ -328,7 +341,14 @@ impl RsnApHandshake {
             return Ok(RsnApEapol::SecurityIesMismatch);
         }
         self.awaited = AwaitedAnswers::NONE;
-        self.phase = Phase::Keyed { ptk };
+        self.phase = Phase::Keyed {
+            ptk,
+            overriding: if is_reader(&supplicant_nonce) {
+                ReadsOverriding::Yes
+            } else {
+                ReadsOverriding::No
+            },
+        };
         Ok(RsnApEapol::Keyed)
     }
 
@@ -337,7 +357,7 @@ impl RsnApHandshake {
         key: EapolKeyFrame<'_>,
         engine: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
-        let Phase::Keyed { ptk } = &self.phase else {
+        let Phase::Keyed { ptk, .. } = &self.phase else {
             return Err(RsnApError::Rejected(RsnStateError::UnexpectedMessage));
         };
         if !self.awaited.contains(key.replay_counter()) {
@@ -395,6 +415,13 @@ impl Message3<'_> {
         self.akm
     }
 
+    /// Whether the message is to have every element of the access point's RSN parameters: a client that
+    /// does not read those that override may stumble over them (Wi-Fi Alliance, WPA3 Specification 4.0,
+    /// 15.3).
+    pub const fn reads_overriding(&self) -> ReadsOverriding {
+        self.overriding
+    }
+
     /// The pairwise key, for its installation, which goes before the
     /// message.
     pub const fn pairwise_key(&self) -> Ccmp128Key {
@@ -421,6 +448,7 @@ impl Message3<'_> {
             last_counter,
             awaited,
             ptk,
+            ..
         } = self;
         let counter = take_counter(last_counter);
         // The step's own place for the key data, lent to the wrap.

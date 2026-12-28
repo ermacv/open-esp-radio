@@ -10,11 +10,13 @@ use oer_protocols_ieee80211_wire::ap::ApAssociationSecurityObservation;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ElementOccurrence, ElementPresence};
 use oer_protocols_ieee80211_wire::security::{
-    BssSecurityElements, LinkProtection,
+    BssSecurityElements, LinkProtection, OVERRIDING_CAPACITY,
+    overriding::{RsnVariant, overriding_elements},
     rsn::{
-        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_TRANSITION_ELEMENT_LEN,
-        RsnCapabilities, RsnExtendedCapabilities, RsnxElement, rsn_group_management_element,
-        rsn_transition_element, rsnx_capabilities, rsnx_element,
+        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_SINGLE_SUITE_ELEMENT_LEN,
+        RSN_TRANSITION_ELEMENT_LEN, RsnCapabilities, RsnExtendedCapabilities, RsnxElement,
+        rsn_group_management_element, rsn_single_suite_element, rsn_transition_element,
+        rsnx_capabilities, rsnx_element,
     },
 };
 
@@ -39,8 +41,19 @@ use oer_protocols_ieee80211_wire::security::{
 pub enum ApSecurityPolicy {
     Open,
     Wpa2,
-    Wpa2AndWpa3,
+    Wpa2AndWpa3(RsnOverriding),
     Wpa3,
+}
+
+/// How a network of WPA2 and WPA3 shows both (Wi-Fi Alliance, WPA3 Specification 4.0).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RsnOverriding {
+    /// In one RSN element: the transition mode (2.3).
+    Without,
+    /// The pre-shared key alone in the RSN element, as a network of old has it, and SAE in an element beside
+    /// it: the compatibility mode (2.4), for stations that stumble over more than they know. One that does
+    /// not read the other element joins by the pre-shared key.
+    With,
 }
 
 /// RSN element of the WPA2 access point: CCMP group and pairwise
@@ -105,6 +118,47 @@ const WPA2_AND_WPA3_ELEMENTS: BssSecurityElements = match BssSecurityElements::n
     None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
 };
 
+/// RSN element of an access point that overrides it: CCMP group and pairwise ciphers, PSK, and no
+/// capabilities, so a client by the pre-shared key has no protected management frames there (2.4, 4. a): MFPC is
+/// for a network that has what needs it, and ours has nothing that does.
+pub const AP_OVERRIDDEN_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] = rsn_single_suite_element(
+    CipherSuite::CCMP_128,
+    CipherSuite::CCMP_128,
+    AkmSuite::PSK,
+    RsnCapabilities::NONE,
+);
+
+/// The elements that override it: an RSNE Override of what the RSN element of WPA3 alone says, and an RSNXE
+/// Override that announces hash to element. There is no RSNXE.
+pub const AP_OVERRIDING_ELEMENTS: [u8; OVERRIDING_CAPACITY] = overriding_elements(
+    AP_WPA3_RSN_ELEMENT,
+    RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true),
+);
+
+const OVERRIDDEN_ELEMENTS: BssSecurityElements =
+    match BssSecurityElements::new(&AP_OVERRIDDEN_RSN_ELEMENT, &[]) {
+        Some(elements) => match elements.overridden(&AP_OVERRIDING_ELEMENTS) {
+            Some(elements) => elements,
+            None => panic!("the overriding elements are within a beacon's room for them"),
+        },
+        None => panic!("the RSN element is within a beacon's room for it"),
+    };
+
+/// The octets of a policy's elements in the Message 3 that has all of them, at the most.
+pub(crate) const LONGEST_ELEMENTS: usize = {
+    const fn longer(one: usize, other: BssSecurityElements) -> usize {
+        let other = other.rsne().len() + other.rsnxe().len() + other.overriding().len();
+        if one > other { one } else { other }
+    }
+    longer(
+        longer(
+            longer(longer(0, WPA2_ELEMENTS), WPA3_ELEMENTS),
+            WPA2_AND_WPA3_ELEMENTS,
+        ),
+        OVERRIDDEN_ELEMENTS,
+    )
+};
+
 /// The request asks for a security this access point does not offer, or
 /// says it in elements that are none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,7 +169,7 @@ impl ApSecurityPolicy {
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2 | Self::Wpa2AndWpa3 | Self::Wpa3 => LinkProtection::Ccmp,
+            Self::Wpa2 | Self::Wpa2AndWpa3(_) | Self::Wpa3 => LinkProtection::Ccmp,
         }
     }
 
@@ -125,7 +179,8 @@ impl ApSecurityPolicy {
         match self {
             Self::Open => BssSecurityElements::OPEN,
             Self::Wpa2 => WPA2_ELEMENTS,
-            Self::Wpa2AndWpa3 => WPA2_AND_WPA3_ELEMENTS,
+            Self::Wpa2AndWpa3(RsnOverriding::Without) => WPA2_AND_WPA3_ELEMENTS,
+            Self::Wpa2AndWpa3(RsnOverriding::With) => OVERRIDDEN_ELEMENTS,
             Self::Wpa3 => WPA3_ELEMENTS,
         }
     }
@@ -156,6 +211,8 @@ struct RsnRequest<'a> {
     rsn_ie: &'a [u8],
     /// Empty when the request has none.
     rsnxe: &'a [u8],
+    /// Which element of ours it names.
+    selection: Option<RsnVariant>,
 }
 
 impl<'a> RsnRequest<'a> {
@@ -173,12 +230,29 @@ impl<'a> RsnRequest<'a> {
             ElementOccurrence::Repeated => return Err(NotOffered),
         };
         let rsn = validate_rsn_element(rsn_ie).map_err(|_| NotOffered)?;
-        Ok(Self { rsn, rsn_ie, rsnxe })
+        let selection = match request.rsn_selection {
+            ElementOccurrence::Absent => None,
+            ElementOccurrence::Once(selection) => {
+                Some(RsnVariant::selected(selection).ok_or(NotOffered)?)
+            }
+            ElementOccurrence::Repeated => return Err(NotOffered),
+        };
+        Ok(Self {
+            rsn,
+            rsn_ie,
+            rsnxe,
+            selection,
+        })
     }
 
     /// The request's exact elements, which Message 2 repeats.
     fn elements(&self) -> Result<OwnedAssociationSecurityIes, NotOffered> {
-        OwnedAssociationSecurityIes::try_copy(self.rsn_ie, self.rsnxe).map_err(|_| NotOffered)
+        let own = OwnedAssociationSecurityIes::try_copy(self.rsn_ie, self.rsnxe);
+        match self.selection {
+            None => own,
+            Some(variant) => own.and_then(|own| own.selecting(variant)),
+        }
+        .map_err(|_| NotOffered)
     }
 }
 
@@ -225,7 +299,7 @@ pub(crate) fn admit_psk(
 pub(crate) struct SaeRequest<'a> {
     pub ies: OwnedAssociationSecurityIes,
     pub rsn: ValidatedRsnElement<'a>,
-    /// The RSNXE announces hash to element.
+    /// It is able of hash to element, and heard that the network is.
     pub sae_h2e: bool,
 }
 
@@ -267,13 +341,49 @@ pub(crate) enum PersonalRequest<'a> {
 /// depends, so one that names several is refused.
 pub(crate) fn admit_personal<'a>(
     request: &ApAssociationSecurityObservation<'a>,
+    overriding: RsnOverriding,
 ) -> Result<PersonalRequest<'a>, NotOffered> {
     let request = RsnRequest::of(request)?;
+    if let RsnOverriding::With = overriding {
+        return admit_overridden(request);
+    }
     Ok(match request.rsn.sole_akm().ok_or(NotOffered)? {
         Akm::Psk => PersonalRequest::Psk(PskRequest::of(&request, RsnApSuite::Psk)?),
         Akm::PskSha256 => PersonalRequest::Psk(PskRequest::of(&request, RsnApSuite::PskSha256)?),
         Akm::Sae => PersonalRequest::Sae(SaeRequest::of(request)?),
     })
+}
+
+/// The same where SAE stands in the element that overrides: the request asks for what the element that it
+/// names says (15.3).
+///
+/// One that names none does not read them, and joins by either. It may know from elsewhere that the network has
+/// SAE, and it has not heard that it has hash to element, so nobody hid that from it. SOURCE: ESP-IDF
+/// `b30ad8bac20b2d768f14438f5ccce8fe98412223`
+/// `components/wpa_supplicant/esp_supplicant/src/esp_hostap.c`, `hostap_new_assoc_sta`
+/// (`rsn_override_omit_rsnxe`).
+fn admit_overridden(request: RsnRequest<'_>) -> Result<PersonalRequest<'_>, NotOffered> {
+    match (request.rsn.sole_akm().ok_or(NotOffered)?, request.selection) {
+        (Akm::Psk, None | Some(RsnVariant::Rsne)) => {
+            // The element that it is of says no MFPC, so the association protects none (IEEE Std
+            // 802.11-2024, 12.6.3).
+            if request.rsn.management_frame_protection().required() {
+                return Err(NotOffered);
+            }
+            Ok(PersonalRequest::Psk(PskRequest {
+                management: FrameProtection::Unprotected,
+                ..PskRequest::of(&request, RsnApSuite::Psk)?
+            }))
+        }
+        (Akm::Sae, Some(RsnVariant::RsneOverride)) => {
+            Ok(PersonalRequest::Sae(SaeRequest::of(request)?))
+        }
+        (Akm::Sae, None) => Ok(PersonalRequest::Sae(SaeRequest {
+            sae_h2e: false,
+            ..SaeRequest::of(request)?
+        })),
+        (Akm::Psk | Akm::PskSha256 | Akm::Sae, _) => Err(NotOffered),
+    }
 }
 
 #[cfg(test)]

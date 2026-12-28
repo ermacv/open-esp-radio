@@ -34,7 +34,7 @@ use crate::{
     },
     protection::ApBssProtection,
     qos::WmmUserPriority,
-    security::{BssSecurityElements, LinkProtection},
+    security::{BssSecurityElements, LinkProtection, overriding::RsnVariant},
     sequence::SequenceNumber,
 };
 
@@ -254,6 +254,8 @@ pub struct ApAssociationSecurityObservation<'a> {
     pub rsn_ie: crate::scan::ElementOccurrence<'a>,
     /// The RSN Extension element (IEEE Std 802.11-2024, 9.4.2.240).
     pub rsnxe: crate::scan::ElementOccurrence<'a>,
+    /// The RSN Selection element (Wi-Fi Alliance, WPA3 Specification 4.0, 15.4).
+    pub rsn_selection: crate::scan::ElementOccurrence<'a>,
     /// A legacy WPA vendor IE (00:50:f2:01). It is never an acceptable
     /// substitute for RSN and makes a mixed request invalid.
     pub legacy_wpa: crate::scan::ElementPresence,
@@ -561,6 +563,7 @@ fn association_security_observation(
         capability,
         rsn_ie: crate::scan::ElementOccurrence::Absent,
         rsnxe: crate::scan::ElementOccurrence::Absent,
+        rsn_selection: crate::scan::ElementOccurrence::Absent,
         legacy_wpa: crate::scan::ElementPresence::Absent,
         information_elements: crate::scan::ElementList::Complete,
     };
@@ -583,6 +586,9 @@ fn association_security_observation(
         }
         if id == ElementId::RSNX {
             observation.rsnxe = observation.rsnxe.and(record);
+        }
+        if RsnVariant::is_selection(record) {
+            observation.rsn_selection = observation.rsn_selection.and(record);
         }
         if id == ElementId::VENDOR_SPECIFIC
             && length >= 4

@@ -25,7 +25,7 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use super::admission::{Admission, SaeAdmission};
 use super::{ApNotServing, ApNotice, ApStartRefused};
-use crate::security_policy::ApSecurityPolicy;
+use crate::security_policy::{ApSecurityPolicy, RsnOverriding};
 
 /// The Key ID of the one group key of a run.
 const GROUP_KEY_ID: GroupKeyId = match GroupKeyId::new(1) {
@@ -44,6 +44,7 @@ pub(super) enum Security {
         pmk: Pmk,
         credential: SaeCredential,
         transition: PersonalTransition,
+        overriding: RsnOverriding,
         run: Run<SaeKeys>,
     },
     Wpa3 {
@@ -515,8 +516,13 @@ impl Security {
                 let _: &NetworkKeys = run.serving()?;
                 Admission::Wpa2(pmk)
             }
-            Self::Wpa2AndWpa3 { pmk, run, .. } => Admission::Wpa2AndWpa3(
+            Self::Wpa2AndWpa3 {
                 pmk,
+                run,
+                overriding,
+                ..
+            } => Admission::Wpa2AndWpa3(
+                (pmk, *overriding),
                 SaeAdmission {
                     pmksa,
                     exchanges,
@@ -536,7 +542,7 @@ impl Security {
         match self {
             Self::Open(_) => ApSecurityPolicy::Open,
             Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
-            Self::Wpa2AndWpa3 { .. } => ApSecurityPolicy::Wpa2AndWpa3,
+            Self::Wpa2AndWpa3 { overriding, .. } => ApSecurityPolicy::Wpa2AndWpa3(*overriding),
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }

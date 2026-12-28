@@ -22,6 +22,7 @@ const fn request<'a>(rsn_ie: ElementOccurrence<'a>) -> ApAssociationSecurityObse
         capability: CapabilityInformation::from_bytes([0x11, 0]),
         rsn_ie,
         rsnxe: ElementOccurrence::Absent,
+        rsn_selection: ElementOccurrence::Absent,
         legacy_wpa: ElementPresence::Absent,
         information_elements: ElementList::Complete,
     }
@@ -51,14 +52,17 @@ fn the_personal_profile_advertises_its_recorded_element() {
         ]
     );
     assert_eq!(
-        ApSecurityPolicy::Wpa2AndWpa3.advertisement().rsnxe(),
+        ApSecurityPolicy::Wpa2AndWpa3(RsnOverriding::Without)
+            .advertisement()
+            .rsnxe(),
         AP_SAE_H2E_RSNX_ELEMENT.as_bytes()
     );
     assert_eq!(AP_SAE_H2E_RSNX_ELEMENT.as_bytes(), [244, 1, 0x20]);
     for policy in [
         ApSecurityPolicy::Open,
         ApSecurityPolicy::Wpa2,
-        ApSecurityPolicy::Wpa2AndWpa3,
+        ApSecurityPolicy::Wpa2AndWpa3(RsnOverriding::Without),
+        ApSecurityPolicy::Wpa2AndWpa3(RsnOverriding::With),
         ApSecurityPolicy::Wpa3,
     ] {
         assert_eq!(
@@ -195,7 +199,11 @@ fn a_network_of_both_admits_by_the_one_suite_that_is_named() {
         element
     };
     let by = |element: &[u8]| {
-        admit_personal(&request(ElementOccurrence::Once(element))).map(|admitted| match admitted {
+        admit_personal(
+            &request(ElementOccurrence::Once(element)),
+            RsnOverriding::Without,
+        )
+        .map(|admitted| match admitted {
             PersonalRequest::Psk(psk) => (Some(psk.suite), psk.management),
             PersonalRequest::Sae(_) => (None, FrameProtection::Protected),
         })
@@ -213,6 +221,64 @@ fn a_network_of_both_admits_by_the_one_suite_that_is_named() {
     }
     // A WPA2 network offers no PSK by SHA-256.
     assert!(!wpa2(&of(&[6], 0x80)));
+}
+
+#[test]
+fn a_network_that_overrides_its_element_shows_sae_beside_it() {
+    let elements = ApSecurityPolicy::Wpa2AndWpa3(RsnOverriding::With).advertisement();
+    assert_eq!(elements.rsne(), PSK);
+    assert_eq!(elements.rsnxe(), []);
+    let sae = [&[0xdd, 30, 0x50, 0x6f, 0x9a, 0x29][..], &SAE[2..]].concat();
+    let extended = [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2b, 0x20];
+    assert_eq!(elements.overriding(), [&sae[..], &extended].concat());
+}
+
+/// By which way a request to such a network is taken, by what it asks for and the element that it names.
+#[test]
+fn a_request_asks_for_what_the_element_that_it_names_says() {
+    let mut sha256 = PSK;
+    sha256[19] = 6;
+    let able = with_capabilities([0x80, 0]);
+    let requires = with_capabilities([0xc0, 0]);
+    let rsnxe = [244, 1, 0x20];
+    let named = [0, 1, 2, 3].map(|variant| [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, variant]);
+    let by = |element: &[u8], variant: Option<usize>| {
+        let request = ApAssociationSecurityObservation {
+            rsnxe: ElementOccurrence::Once(&rsnxe),
+            rsn_selection: variant.map_or(ElementOccurrence::Absent, |variant| {
+                ElementOccurrence::Once(&named[variant])
+            }),
+            ..request(ElementOccurrence::Once(element))
+        };
+        admit_personal(&request, RsnOverriding::With)
+            .map(|admitted| match admitted {
+                PersonalRequest::Psk(psk) => {
+                    assert_eq!(psk.management, FrameProtection::Unprotected);
+                    assert_eq!(psk.ies.as_bytes().ends_with(&named[0]), variant.is_some());
+                    "psk"
+                }
+                // Whether it heard that the network has hash to element.
+                PersonalRequest::Sae(sae) if sae.sae_h2e => "sae, heard",
+                PersonalRequest::Sae(_) => "sae",
+            })
+            .ok()
+    };
+    for element in [&PSK[..], &able] {
+        assert_eq!(by(element, None), Some("psk"));
+        assert_eq!(by(element, Some(0)), Some("psk"));
+        for other in [1, 2, 3] {
+            assert_eq!(by(element, Some(other)), None);
+        }
+    }
+    assert_eq!(by(&SAE, None), Some("sae"));
+    assert_eq!(by(&SAE, Some(1)), Some("sae, heard"));
+    for refused in [Some(0), Some(2), Some(3)] {
+        assert_eq!(by(&SAE, refused), None);
+    }
+    // PSK by SHA-256 is not offered, nor is the protection that the element says nothing of.
+    for refused in [&sha256[..], &requires] {
+        assert_eq!(by(refused, None), None);
+    }
 }
 
 #[test]
