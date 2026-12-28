@@ -1,6 +1,6 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::ChipPlacement;
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Settled;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_ip_espressif_tsens_driver::Settled;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
@@ -10,8 +10,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 /// from a PHY taken down.
 pub async fn again<'a, T>(
     place: &mut PhyPlace<'a, T>,
-    sensor: Settled<'_, '_, ChipPlacement, T>,
-    another: Settled<'_, '_, ChipPlacement, T>,
+    sensor: Settled<'_, '_, SensorSupply, T>,
+    another: Settled<'_, '_, SensorSupply, T>,
 )
 where
     T: oer_portable_time_contracts_clock::Timer

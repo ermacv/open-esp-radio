@@ -19,10 +19,8 @@ loads over it and it renders (`esp32s31_register_model`).
 ## Roles
 
 A folder is what its code knows, so a package's role follows from its path
-(`role_of_path`) and is written nowhere else. A path no rule knows has no
-role, and `every_package_has_the_role_its_path_says` fails on it. Two
-packages are not yet what their folder says (`ROLES_BESIDE_THE_PATH`, each
-with the task that ends it). A protocol's leaf says its part (`wire`,
+(`role`) and is written nowhere else. A path no rule knows has no
+role, and `every_package_has_the_role_its_path_says` fails on it. A protocol's leaf says its part (`wire`,
 `cipher`, `model`, `runtime`, under `testing/` `conformance` and `radios`, otherwise a core; `contracts/*` a contract, but
 for `contracts/lower-mac`, whose role `port` a backend fulfils). A contract holds what one
 side installs and the other programs, apart from the codecs and the cores: it takes
@@ -39,9 +37,9 @@ network's Ethernet contract its two codecs.
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
-| `IpDriver` | a chip's `drivers/*` but `drivers/temperature-sensor` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
-| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/temperature-sensor` | HAL, blocks, units and their orders, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
-| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units and their orders, and chip adapters |
+| `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy` | HAL, blocks, units, their orders and their drivers, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, their orders and their drivers, and chip adapters |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |

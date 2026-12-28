@@ -21,6 +21,7 @@ use core::mem::MaybeUninit;
 use core::task::Poll;
 use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, Refusal};
+use oer_ip_espressif_tsens_driver::{Powered, SwitchedOff, TemperatureSensor};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -37,10 +38,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{After, Asked, Policy, Run, Turned, With};
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{
-    Powered, SwitchedOff, TemperatureSensor,
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    Code, SAR_I2C_RESET_SETTLE, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, SAR_I2C_RESET_SETTLE};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -312,12 +312,12 @@ async fn either<A, B>(
 
 /// The sensor between two runs.
 enum Sensor<'s> {
-    On(Powered<'s>),
-    Off(SwitchedOff<'s>),
+    On(Powered<'s, SensorSupply>),
+    Off(SwitchedOff<'s, SensorSupply>),
 }
 
 impl<'s> Sensor<'s> {
-    fn on(self, timer: &SessionTimer<'_>) -> Powered<'s> {
+    fn on(self, timer: &SessionTimer<'_>) -> Powered<'s, SensorSupply> {
         match self {
             Self::On(sensor) => sensor,
             Self::Off(sensor) => sensor.power_on(|| settle(timer), timer),
@@ -355,7 +355,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
         mut right,
         mut bus,
         mut sensor,
-        mut sar,
+        mut sensor_supply,
         mut wifi,
         cycles,
     } = parts;
@@ -388,7 +388,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
     };
     async move {
         kept.stored.fields.boot(&mut radio, &mut right, &mut bus);
-        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
+        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sensor_supply);
         let mut slot = MaybeUninit::uninit();
         let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
         loop {
@@ -561,7 +561,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
             taken_down_words_into(
                 &mut kept.stored.taken_down,
                 place.radio(),
-                sensor.observe_power_word(),
+                sensor.supply().observe_power_word(),
             );
             kept.stored.fields.taken_down(place);
             match taken {
@@ -597,7 +597,7 @@ async fn run<'t, N: QueueNotify>(
     asked: Asked<'_, N, Chip>,
     ends: Ends<'_, N>,
     kept: &mut Kept<'_>,
-    sensor: &mut Powered<'_>,
+    sensor: &mut Powered<'_, SensorSupply>,
     timer: &SessionTimer<'t>,
 ) -> (MacAtRest, After) {
     let Ends { link, inbox } = ends;
@@ -608,7 +608,11 @@ async fn run<'t, N: QueueNotify>(
     } else {
         &mut kept.stored.words.last_up
     };
-    power_words_into(words, on.over().radio(), sensor.observe_power_word());
+    power_words_into(
+        words,
+        on.over().radio(),
+        sensor.supply().observe_power_word(),
+    );
     let power_micros = between.map_or(0, |between| micros_between(between.went_down, timer.now()));
     let closed = matches!(on.over().rf(), Rf::Closed(_));
     kept.observer.dac = FirstDac::default();
@@ -631,7 +635,7 @@ async fn run<'t, N: QueueNotify>(
         power_words_into(
             &mut kept.stored.words.woken,
             on.over().radio(),
-            sensor.observe_power_word(),
+            sensor.supply().observe_power_word(),
         );
     }
     // What the run's first channel is told with.
@@ -709,7 +713,12 @@ async fn run<'t, N: QueueNotify>(
 
 /// The registers after a bring-up, in a frame of its own.
 #[inline(never)]
-fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &Powered<'_>, code: Code) {
+fn pair_up(
+    kept: &mut Kept<'_>,
+    phy: &mut Phy<'_, '_, '_>,
+    sensor: &Powered<'_, SensorSupply>,
+    code: Code,
+) {
     phy::up(kept.up, kept.reset, phy, sensor, code);
 }
 
@@ -728,7 +737,7 @@ enum Taken {
 /// The PHY down as `kind` asks, the sensor after it.
 async fn take_down(
     mut phy: Phy<'_, '_, '_>,
-    mut sensor: Powered<'_>,
+    mut sensor: Powered<'_, SensorSupply>,
     kind: service::TakeDownKind,
     cycles: CycleCounter,
     timer: &SessionTimer<'_>,

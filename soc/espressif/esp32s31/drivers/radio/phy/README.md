@@ -415,10 +415,10 @@ is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read,
 the code sampled, the temperature
 computed in its range and the range's DAC written when the temperature lies
 outside it. It runs over the atoms of the powered sensor its owner lends to
-the operation (`hal::peripherals::temperature_sensor`: the code, the DAC
+the operation (`hal::system::owner::SensorAccess`: the code, the DAC
 field's read and write over the bus) and needs no RF open: the
 registration, the close, the channel's selection and a tracking pass each
-take `Settled` (`drivers/temperature-sensor`), the sensor behind its wait and held
+take `Settled` (`ip/espressif/tsens/driver`), the sensor behind its wait and held
 alone, and the PHY keeps none of it. The registration reads it eight times, the last
 four 72 to 220 µs apart: a reading there may come within the 300 µs behind a change of
 the range, as the vendor's own does. Each bus call is one

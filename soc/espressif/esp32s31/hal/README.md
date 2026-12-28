@@ -271,39 +271,27 @@ owner's word today and no sleep runs with the radio up.
 
 ## TSENS and peripheral SAR-I2C
 
-The temperature sensor is a device beside the radio's partitions
-(`TemperatureDevice`, handed out by the radio's split in
-`ProtocolPartitions::sensor` and given back by its reunion; the bootstrap has it from
-`Root::into_bootstrap`): its own blocks,
-`LP_PERI_CLKRST.TSENS_CTRL` and `LP_TSENS`. It stands on another device, the
-analog side (`SarSide`, `ProtocolPartitions::sar`): the SAR's analog-I2C power and
-reset word `PMU.ANA_PERI_PWR_CTRL`, which a power-on borrows.
-Its words and the table of its ranges are the unit `ip/espressif/tsens`'s; when it
-can be read behind a power-on or a change of its range is held by
-`drivers/temperature-sensor`, through which its owner powers and lends it.
+The temperature sensor is a device beside the radio's partitions, handed out by the radio's split
+(`ProtocolPartitions::sensor`, `sensor_supply`) and given back by its reunion; the bootstrap has it
+from `Root::into_bootstrap`. It is the unit `ip/espressif/tsens`: its words, the table of its
+ranges and, in the unit's driver, its power-on, its switch-off and when it can be read.
 
-- `power_on` is the override's first acquire: SAR-I2C reset held, its named
-  1 µs settle (`SAR_I2C_RESET_SETTLE`), the bus powered, reset released,
-  then TSENS clocked, reset pulsed and enabled. `power_on_for_registration`
-  opens the PHY's readout path first (`phy_tsens_read_init`'s four writes). The guard
-  is there before the first write of either;
-- the power-on gives `PoweredTemperature`, whose reader
-  (`TemperatureReader`) gives the sensor's atoms: its code (one read of the
-  control word) and its DAC field read and written over the analog bus
-  (`read_dac`, `write_range`: a `Range` of the unit, written as a field), and
-  `range_since` tells once that the range was written. The reading procedure
-  (`phy_tsens_temp_read`: the range and the selection) is the PHY's driver over
-  those atoms;
-- `PoweredTemperature::switch_off` gives `SwitchedOffTemperature`, whose
-  `power_on` gives the powered sensor again (RF closed between a close and a
-  wake). Both share one destructor, the switch-off: TSENS disabled, its
-  clock, the SAR's power, the SAR's reset held, which leaves the word at
-  zero, the value the power-on begins from; the switched-off sensor let go
-  writes it again. `TemperatureDevice::switch_off` makes the same writes for a sensor
-  that an earlier program left on: the words lie in the LP domain.
+The HAL gives what it stands on here, `SensorSupply`, the unit's `Supply`:
+
+- the analog side (`SarSide` of `ip/pmu`), the SAR's analog-I2C power and reset word
+  `PMU.ANA_PERI_PWR_CTRL`: SAR-I2C reset held, its named 1 µs settle (`SAR_I2C_RESET_SETTLE`), the
+  bus powered, reset released; off, the word is at zero, the value the power-on begins from;
+- the sensor's clock and reset (`SensorClock` of `ip/lp-periclkrst`), `LP_PERI_CLKRST.TSENS_CTRL`.
+
+And the byte of its range on the analog bus: `SensedHardware` lends an operation the PHY's
+registers with the unit's `Reader` beside them, and `SensorAccess` has the sensor's code, one read
+of its control word, and its DAC field read and written over the bus, a `Range` of the unit written
+as a field. A write tells the reader, from which the driver counts the range's wait. The reading
+procedure (`phy_tsens_temp_read`: the range and the selection) is the PHY's driver over those
+atoms.
 
 The sequence assigns no literal zero to analog69.04. SOURCE:
-`peripherals/temperature_sensor.rs`, pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
+pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
 `sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31 `regi2c_ctrl_ll.h`.
 
 ## Modem PLL and transmit queue facts

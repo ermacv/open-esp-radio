@@ -245,12 +245,12 @@ impl Root {
             hp_sys_clkrst_timg0: _,
             hp_sys_clkrst_timg1: _,
         } = watchdog;
-        let (sensor, sar) =
-            crate::peripherals::temperature_sensor::TemperatureDevice::new(temperature_sensor);
+        let (sensor, sensor_supply) =
+            crate::peripherals::temperature_sensor::parts(temperature_sensor);
         Bootstrap {
             rights: self.rights,
             sensor,
-            sar,
+            sensor_supply,
             console,
             lp_core: LpCore::new(pmu_lp_core),
             timer,
@@ -704,9 +704,11 @@ pub struct Bootstrap {
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
     /// The temperature sensor, read once beside the search of the PSRAM's read point.
-    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
-    /// The analog side the sensor stands on.
-    pub sar: crate::peripherals::temperature_sensor::SarSide,
+    pub sensor: crate::peripherals::temperature_sensor::Sensor<
+        crate::peripherals::temperature_sensor::SensorPlacement,
+    >,
+    /// What the sensor stands on.
+    pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
     /// The eFuse's word with the PSRAM supply's level as the chip's maker measured it.
     pub supply_fuses: SupplyFuseRegisters,
     /// What supplies the harts and the LP system, and what moves its codes.
@@ -742,8 +744,10 @@ pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
     pub(crate) analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
-    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
-    pub(crate) sar: crate::peripherals::temperature_sensor::SarSide,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::Sensor<
+        crate::peripherals::temperature_sensor::SensorPlacement,
+    >,
+    pub(crate) sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
 }
 
 impl RadioPartitions {
@@ -774,8 +778,8 @@ impl RadioPartitions {
             temperature_sensor,
             chip_clocks,
         } = parts;
-        let (sensor, sar) =
-            crate::peripherals::temperature_sensor::TemperatureDevice::new(temperature_sensor);
+        let (sensor, sensor_supply) =
+            crate::peripherals::temperature_sensor::parts(temperature_sensor);
         let shared = SharedRadioRegisters::new(
             RadioPhyRegisters::new(radio_phy),
             coexistence,
@@ -793,7 +797,7 @@ impl RadioPartitions {
                 analog_bus.phy_i2c_command_ram,
             ),
             sensor,
-            sar,
+            sensor_supply,
         }
     }
 }
@@ -823,11 +827,11 @@ pub struct RadioHardware {
 
 impl RadioHardware {
     /// The temperature sensor's SAR power and reset word, before the
-    /// split ([`SarSide::observe_power_word`]). Writes nothing.
+    /// split ([`SensorSupply::observe_power_word`]). Writes nothing.
     ///
-    /// [`SarSide::observe_power_word`]: crate::peripherals::temperature_sensor::SarSide::observe_power_word
+    /// [`SensorSupply::observe_power_word`]: crate::peripherals::temperature_sensor::SensorSupply::observe_power_word
     pub fn observe_sensor_power_word(&self) -> u32 {
-        self.partitions.sar.observe_power_word()
+        self.partitions.sensor_supply.observe_power_word()
     }
 
     /// The radio's power, clock and reset words and the modem bus, as the
@@ -983,11 +987,13 @@ pub struct ProtocolPartitions {
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The analog bus: a PHY's registration is lent it for its life.
     pub analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
-    /// The temperature sensor's device: its owner powers it and lends the
+    /// The temperature sensor: its owner powers it by the unit's driver and lends the
     /// powered sensor to what reads it.
-    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
-    /// The analog side the sensor stands on, lent to its power-on.
-    pub sar: crate::peripherals::temperature_sensor::SarSide,
+    pub sensor: crate::peripherals::temperature_sensor::Sensor<
+        crate::peripherals::temperature_sensor::SensorPlacement,
+    >,
+    /// What the sensor stands on, lent to its power-on.
+    pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
 }
 
 /// A test's place for a split's domain, its own memory for the test's
@@ -1017,7 +1023,7 @@ impl RadioHardware {
             wifi,
             analog,
             sensor,
-            sar,
+            sensor_supply,
         } = self.partitions;
         (
             Occupied::fill(
@@ -1029,7 +1035,7 @@ impl RadioHardware {
                 phy: crate::radio::domain::PhyStateRight::issued(),
                 analog,
                 sensor,
-                sar,
+                sensor_supply,
             },
         )
     }
@@ -1050,7 +1056,7 @@ impl RadioHardware {
             phy: right,
             analog,
             sensor,
-            sar,
+            sensor_supply,
         } = partitions;
         right.returned();
         Self::returned(
@@ -1059,7 +1065,7 @@ impl RadioHardware {
                 wifi,
                 analog,
                 sensor,
-                sar,
+                sensor_supply,
             },
             phy,
         )

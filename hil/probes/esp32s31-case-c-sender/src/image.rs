@@ -302,22 +302,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(
         session = async {
             match oer_soc_espressif_esp32s31_drivers_radio_session::session(
-            oer_soc_espressif_esp32s31_drivers_radio_session::Radio {
-                place: phy,
-                sensor:
-                    oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor::take(
+                oer_soc_espressif_esp32s31_drivers_radio_session::Radio {
+                    place: phy,
+                    sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
                         &mut session.sensor,
-                        &mut session.sar,
+                        &mut session.sensor_supply,
                     ),
-                timer: &phy_timer,
-            },
-            session.wifi,
-            &mut session_link,
-            &mut released,
-            &crate::radio::POLICY,
-            oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver,
-        )
-        .await {}
+                    timer: &phy_timer,
+                },
+                session.wifi,
+                &mut session_link,
+                &mut released,
+                &crate::radio::POLICY,
+                oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver,
+            )
+            .await {}
         }
     );
     // The console, which hands each request to the radio level's worker through the mailbox and

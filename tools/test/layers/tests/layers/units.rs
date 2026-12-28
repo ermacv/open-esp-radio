@@ -367,6 +367,11 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
 fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     let driver = "ip/espressif/ecc/driver";
     assert_eq!(role(driver), Some(Role::UnitDriver));
+    // A chip's drivers know more than it and take it as it is; the HAL gives what it stands on.
+    for from in [Role::HardwareDriver, Role::ChipAdapter] {
+        assert!(role_allows(from, Role::UnitDriver, driver), "{from:?}");
+    }
+    assert!(!role_allows(Role::Hal, Role::UnitDriver, driver));
     for (to, path) in [
         (Role::Unit, "ip/espressif/ecc/block"),
         (Role::Portable, "portable/crypto/contracts/engine"),

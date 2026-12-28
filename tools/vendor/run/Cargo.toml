@@ -33,6 +33,7 @@ oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-ip-espressif-systimer-access-order = { path = "../../../ip/espressif/systimer/access-order" }
+oer-ip-espressif-tsens-driver = { path = "../../../ip/espressif/tsens/driver" }
 oer-ip-espressif-systimer-block = { path = "../../../ip/espressif/systimer/block" }
 oer-analysis-journal-run = { path = "../../../analysis/journal-run" }
 oer-analysis-riscv-execute = { path = "../../../analysis/riscv-execute" }

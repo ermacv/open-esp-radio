@@ -172,6 +172,7 @@ fn run_ours<'c>(
         .and_then(|longest| rate.max_psdu_within(longest))
         .ok_or("the rate has no longest PPDU")?;
     Ok(Made {
+        begins: 0,
         entries: log.entries().len(),
         left: vec![Step::Answer(u32::from(
             MacHeApepLength::of_ampdu(octets.get()).get(),

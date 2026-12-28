@@ -391,6 +391,7 @@ fn run_ours<'c>(
         Last::Never => 0,
     };
     Ok(Made {
+        begins: 0,
         entries: log.entries().len(),
         left: steps(
             state.current_schedule.reference.index().to_u8(),

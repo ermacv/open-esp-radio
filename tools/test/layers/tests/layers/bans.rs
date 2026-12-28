@@ -311,7 +311,7 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "soc/espressif/esp32s31/hal/src/power/platform.rs",
     "soc/espressif/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
-    "soc/espressif/esp32s31/hal/src/peripherals/temperature_sensor.rs",
+    "soc/espressif/esp32s31/ip/pmu/block/src/sar.rs",
     // The flash reset probe keeps the flash controllers' words before and
     // after the reset.
     "hil/probes/esp32s31-flash-reset/src/words.rs",

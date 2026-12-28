@@ -22,9 +22,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     },
     tx_dc, tx_power,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, SensorPower, with_powered_sensed_hardware,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 
 use crate::{
@@ -676,10 +674,9 @@ pub fn compare(
         let mut state = PhyState::new(PhyConfig::production());
         // The sensor's owner powers it before the registration and switches
         // it off after the compared part, as the image's composition does.
-        with_powered_sensed_hardware(
+        registration::with_powered_sensor(
             &ours_log,
             memories,
-            SensorPower::ForRegistration,
             || registration::settle_the_sensor(&counter),
             |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
                 Some(Ok(tuned)) => {

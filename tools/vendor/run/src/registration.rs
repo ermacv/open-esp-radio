@@ -8,6 +8,7 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
+use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_mmio::HostTooSmall;
 use oer_portable_machine_model::{Answers, AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
@@ -16,10 +17,12 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
-    system::owner::CalibrationAccess,
+    radio::{
+        domain::WithCalibration,
+        phy::registers::journal::{JournalPlacement, RadioMemories, with_hardware_and_sensor},
+    },
+    system::owner::{CalibrationAccess, SensedHardware},
 };
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -367,6 +370,25 @@ pub fn settle_the_sensor<A: oer_portable_machine_model::Answers>(counter: &Count
     );
 }
 
+/// The PHY's registers beside the temperature sensor, which its driver took and powered for a
+/// registration on the same journal first, as the image's composition does; its hold is `settle`,
+/// on the run's clock, and it goes off after `run`. The caller marks the part of the journal it
+/// compares inside `run`.
+pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    settle: impl FnOnce(),
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
+) -> Result<R, HostTooSmall> {
+    with_hardware_and_sensor(log, memories, |hardware, sensor, supply| {
+        let mut sensor = TemperatureSensor::take(sensor, supply);
+        let mut powered = sensor.power_on_for_registration(settle, log);
+        // The vendor's run has no wait here, and the models need none.
+        let Ok(mut settled) = powered.settled_by(log, |_| Ok::<_, core::convert::Infallible>(()));
+        run(&mut SensedHardware::new(hardware, settled.reader()))
+    })
+}
+
 /// The vendor's functions whose calls cut the registration's record into
 /// procedures: the registration, its two procedures that call most (the
 /// RF's set-up and the baseband's), and theirs of more than a thousand
@@ -417,10 +439,9 @@ pub fn compare(
     let ours = {
         let counter = Counting::new(&ours_log);
         let mut phy = PhyState::new(PhyConfig::production());
-        with_powered_sensed_hardware(
+        with_powered_sensor(
             &ours_log,
             memories,
-            SensorPower::ForRegistration,
             || settle_the_sensor(&counter),
             |hardware| {
                 part.start = ours_log.entries().len();

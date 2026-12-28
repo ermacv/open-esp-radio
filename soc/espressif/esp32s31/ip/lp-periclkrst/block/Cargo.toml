@@ -1,0 +1,15 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 IP block: the temperature sensor's clock and reset, a word of LP_PERICLKRST"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[lints]
+workspace = true
