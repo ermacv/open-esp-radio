@@ -5,6 +5,8 @@ use oer_analysis_elf::{Executable, SymbolKind};
 use oer_portable_values_address_space::{Address, Image, Wider};
 use oer_protocols_host_link_line::Code;
 
+use crate::chain::Instructions;
+
 /// One function of an image: its start, its size and its name, demangled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
@@ -18,6 +20,8 @@ pub struct Function {
 pub struct Functions {
     pub label: &'static str,
     pub functions: Vec<Function>,
+    /// By which the chain of an exception's calls is told; none where they are not read.
+    pub instructions: Option<Instructions>,
 }
 
 /// A function that holds an address, and which image has it.
@@ -61,10 +65,14 @@ impl Functions {
             })
             .collect::<Result<_, Wider>>()
             .map_err(|error| error.to_string())?;
-        Ok(Self { label, functions })
+        Ok(Self {
+            label,
+            functions,
+            instructions: Instructions::of(&executable),
+        })
     }
 
-    fn at(&self, address: Address<Image>) -> Option<&Function> {
+    pub(crate) fn at(&self, address: Address<Image>) -> Option<&Function> {
         self.functions.iter().find(|function| {
             address
                 .checked_sub(function.start)
@@ -110,6 +118,7 @@ mod tests {
             Functions {
                 label: "bootstrap",
                 functions: vec![function(0x2f00_0000, "boot::go")],
+                instructions: None,
             },
             Functions {
                 label: "runtime",
@@ -117,6 +126,7 @@ mod tests {
                     function(0x4200_0000, "app::main"),
                     function(0x4200_0040, "app::wait"),
                 ],
+                instructions: None,
             },
         ];
         let held = |code| holder(&images, code).map(|holder| holder.to_string());

@@ -33,6 +33,14 @@ pub fn payload_crc32() -> u32 {
     oer_portable_machine_mmio::read_volatile(&__runtime_payload_crc32)
 }
 
+/// The ends of each span that holds the image's code: its text, the strict code and the hot one.
+#[cfg(chip_vectors)]
+pub(crate) const CODE: [[&[u8; 0]; 2]; 3] = [
+    [&__runtime_text_start, &__runtime_text_end],
+    [&__runtime_isr_text_start, &__runtime_isr_text_end],
+    [&__runtime_hot_text_start, &__runtime_hot_text_end],
+];
+
 /// The linked image's sections and stacks, as address ranges.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Sections {

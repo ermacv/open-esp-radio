@@ -48,6 +48,7 @@
 pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
+pub mod crash_stack;
 pub mod diagnostics;
 pub mod fault_record;
 #[doc(hidden)]

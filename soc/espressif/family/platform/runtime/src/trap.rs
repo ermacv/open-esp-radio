@@ -165,7 +165,8 @@ fn exception_record(
 
 /// Common terminal exception path. The entry has captured the CSRs and disabled
 /// the FPU. The record is written before the other hart's stop and any register of a
-/// peripheral; what the chip reads then ([`Platform::observe`]) goes beside it. A fault in either
+/// peripheral, and behind it the addresses of code on the interrupt's stack
+/// ([`crash_stack`](crate::crash_stack)); what the chip reads then ([`Platform::observe`]) goes beside it. A fault in either
 /// locks this hart and leaves the record ([`MAX_EXCEPTION_FRAMES`]); a fault before the record is
 /// whole remains subject to hardware protection and the preserved watchdog (best effort). No code
 /// of the image runs here.
@@ -191,6 +192,11 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(frame: &
             );
             claim.record(&crate::panic::SLOT, head, &words)
         };
+        crate::crash_stack::keep(
+            oer_portable_machine_riscv::hart_id(),
+            frame.sp as usize,
+            claim.start(),
+        );
         crate::fatal::reset_claimed_with::<P, _>(fatal, &claim, |_, stop| {
             recorded.supplement(&P::observe(stop));
             recorded

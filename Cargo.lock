@@ -1421,6 +1421,8 @@ version = "0.1.0"
 dependencies = [
  "mio",
  "oer-analysis-elf",
+ "oer-analysis-riscv-decode",
+ "oer-analysis-riscv-program",
  "oer-board-identity",
  "oer-os-clock",
  "oer-os-process",

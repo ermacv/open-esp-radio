@@ -218,6 +218,7 @@ fn an_address_of_code_in_a_line_is_named_by_the_functions_at_hand() {
     let entries = [(text(9), Entry::Line(line))];
     let functions = [Functions {
         label: "runtime",
+        instructions: None,
         functions: vec![crate::Function {
             start: oer_portable_values_address_space::Address::new(0x4200_0040),
             size: 0x40,

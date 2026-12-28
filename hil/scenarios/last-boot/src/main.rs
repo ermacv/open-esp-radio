@@ -10,7 +10,7 @@ mod console;
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_last_boot::{
     AskBrownout, AskStart, Brownout, CAUSES, Detector, End, FAULT, LOAD_ANSWERED, LOADED_AT,
     REFUSED, Request, SayWell, Started, Way, Window,
@@ -553,6 +553,16 @@ impl Step {
     }
 }
 
+impl Step {
+    /// What of the `chain` of calls is not as the step expects: an exception inside an interrupt
+    /// has a whole one, and no other end has any.
+    fn unlike(&self, chain: Option<&CrashChain>) -> Option<String> {
+        let expected = self.end == Told::IllegalInstructionInAnInterrupt;
+        (chain.is_some() != expected || chain.is_some_and(|chain| !chain.whole))
+            .then(|| format!("{}: the chain of calls is {chain:?}", self.name))
+    }
+}
+
 /// Why a program ended by `way` was gone too early or too late, `after` the order; none where it
 /// was neither.
 fn untimely(way: Way, after: Duration) -> Option<String> {
@@ -647,6 +657,14 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
         }
         differ.extend(step.differs(&told));
+        let chain = cx.crash_chain(ANSWER)?;
+        if let Some(chain) = &chain {
+            cx.measure(
+                format!("{}-chain", step.name),
+                serde_json::json!(chain.lines),
+            );
+        }
+        differ.extend(step.unlike(chain.as_ref()));
     }
     if differ.is_empty() {
         Ok(())
