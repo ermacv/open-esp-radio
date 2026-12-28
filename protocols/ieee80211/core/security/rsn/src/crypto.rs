@@ -1,14 +1,12 @@
 //! Zeroizing RSN master/transient keys, PSK derivation and commitments.
 
 use crate::AkmKeys;
-use hmac::{Hmac, Mac};
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{
     eapol::KeyDataElements, element::ElementId, security::overriding::RsnVariant,
 };
-use sha1::Sha1;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Akm;
@@ -75,8 +73,10 @@ impl AssociationSecurityBinding {
         let length = security_ies(key_data).fold(0_u64, |octets, element| {
             octets.saturating_add(element.len() as u64)
         });
-        let mac = pmk.association_security_binding_mac(length, security_ies(key_data));
-        mac.verify_truncated_left(&self.0).is_ok()
+        let length = BindingLength::from_bytes([0; 8])
+            .with_value(length)
+            .to_bytes();
+        crate::mac::sha1_is(&pmk.0, bound(&length, security_ies(key_data)), &self.0)
     }
 }
 
@@ -180,36 +180,28 @@ impl Pmk {
     ) -> AssociationSecurityBinding {
         // `usize` is at most 64 bits on every target: the widening is lossless.
         let length = association_security_ies.len() as u64;
-        let mut digest = self
-            .association_security_binding_mac(length, core::iter::once(association_security_ies))
-            .finalize()
-            .into_bytes();
-        let mut binding = [0; 16];
-        for (target, source) in binding.iter_mut().zip(digest.iter()) {
-            *target = *source;
-        }
-        digest.zeroize();
-        AssociationSecurityBinding(binding)
-    }
-
-    /// The commitment's code over the `length` octets of `association_security_ies`.
-    fn association_security_binding_mac<'e>(
-        &self,
-        length: u64,
-        association_security_ies: impl Iterator<Item = &'e [u8]>,
-    ) -> Hmac<Sha1> {
-        let mut mac = crate::mac::sha1(&self.0);
-        mac.update(RSN_ASSOCIATION_SECURITY_BINDING_LABEL);
-        mac.update(
-            &BindingLength::from_bytes([0; 8])
-                .with_value(length)
-                .to_bytes(),
+        let length = BindingLength::from_bytes([0; 8])
+            .with_value(length)
+            .to_bytes();
+        let mut binding = AssociationSecurityBinding([0; 16]);
+        crate::mac::sha1(
+            &self.0,
+            bound(&length, core::iter::once(association_security_ies)),
+            &mut binding.0,
         );
-        for element in association_security_ies {
-            mac.update(element);
-        }
-        mac
+        binding
     }
+}
+
+/// What the commitment's code is of: the `length` in octets of the association's security elements,
+/// and the elements.
+fn bound<'e>(
+    length: &'e [u8; 8],
+    association_security_ies: impl Iterator<Item = &'e [u8]>,
+) -> impl Iterator<Item = &'e [u8]> {
+    [RSN_ASSOCIATION_SECURITY_BINDING_LABEL, length]
+        .into_iter()
+        .chain(association_security_ies)
 }
 
 /// Pairwise transient key material (KCK | KEK | TK) of one suite, cleared on

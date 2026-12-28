@@ -209,6 +209,11 @@ impl service::Commander for Owner<'_> {
         self.0.step(&request)
     }
 
+    fn derive(&mut self, request: service::Derive) -> impl Future<Output = service::Derived> {
+        let bench = &mut self.0;
+        async move { bench.derive(&request).await }
+    }
+
     async fn compress(&mut self, request: service::Compress) -> service::Compressed {
         crate::hashes::compress(&request, || self.0.sample())
     }

@@ -21,9 +21,11 @@ pub fn digest<'m, H: Hash, E: HashEngine<H>>(
         .flatten()
 }
 
-/// The first `into.len()` octets of the digest `state`; the octets behind a digest's end stay.
-pub fn octets(state: &impl AsRef<[u32]>, into: &mut [u8]) {
-    for (octet, value) in into.iter_mut().zip(of(state)) {
+/// The octets of the digest `state` into the next places of `into`, as many as it has or as there
+/// are: a longer output takes the digests one behind the other from one iterator.
+pub fn octets<'o>(state: &impl AsRef<[u32]>, into: impl IntoIterator<Item = &'o mut u8>) {
+    // The digest's octet first: its end takes no place.
+    for (value, octet) in of(state).zip(into) {
         *octet = value;
     }
 }

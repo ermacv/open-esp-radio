@@ -424,4 +424,5 @@ The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.
 
 `Hardware::sha` owns the unit's `Accelerator` (`ip/espressif/sha`) and its interrupt's part, which
 `into_polled` keeps unbound as AES's. Its gate and its reset are `ShaClock`, a view that the
-crypto clocks lend. No driver takes it yet: the probe `esp32s31-ecc-facts` measures by it.
+crypto clocks lend, and `ShaSupply` is that clock as the unit's `Supply`. The unit's driver,
+`oer-ip-espressif-sha-driver`, owns the sequence and waits.

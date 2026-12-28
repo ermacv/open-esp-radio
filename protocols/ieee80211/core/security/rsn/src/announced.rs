@@ -1,7 +1,9 @@
 //! What an access point said of its RSN parameters before a handshake, which its Message 3 has to repeat.
 
+use oer_portable_crypto_contracts_engine::hash::Sha256;
+use oer_portable_crypto_modes::hash;
+use oer_portable_crypto_software_hash::SoftwareHash;
 use oer_protocols_ieee80211_wire::security::overriding::{RsnParameters, RsnVariant};
-use sha2::{Digest, Sha256};
 
 /// A digest of every element by which an access point with RSN overriding says its RSN parameters.
 ///
@@ -19,18 +21,15 @@ pub struct RsnParametersDigest([u8; 16]);
 impl RsnParametersDigest {
     /// Of those among `elements`, each complete, whatever their order there.
     pub fn of<'e>(elements: impl Iterator<Item = &'e [u8]> + Clone) -> Self {
-        let mut digest = Sha256::new();
-        for wanted in RsnParameters::ALL {
-            for element in elements.clone() {
-                if RsnParameters::read(element).is_some_and(|(is, _)| is == wanted) {
-                    digest.update(element);
-                }
-            }
-        }
+        let ordered = RsnParameters::ALL.into_iter().flat_map(|wanted| {
+            elements.clone().filter(move |element| {
+                RsnParameters::read(element).is_some_and(|(is, _)| is == wanted)
+            })
+        });
+        let mut digest = [0; 8];
+        let Ok(()) = hash::digest::<Sha256, _>(&mut SoftwareHash, ordered, &mut digest);
         let mut first = [0; 16];
-        for (octet, digested) in first.iter_mut().zip(digest.finalize()) {
-            *octet = digested;
-        }
+        hash::octets(&digest, &mut first);
         Self(first)
     }
 }

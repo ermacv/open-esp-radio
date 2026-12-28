@@ -14,6 +14,7 @@ test-support = []
 [dependencies]
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes" }
+oer-portable-crypto-software-hash = { path = "../../../../../portable/crypto/software/hash" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-values-wire = { path = "../../../../../portable/values/wire" }
 heapless = { version = "0.9.3", features = ["zeroize"] }
@@ -27,18 +28,20 @@ oer-protocols-ieee80211-wire = { path = "../../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
-hmac = { version = "0.12.1", default-features = false }
-sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
-sha2 = { version = "0.10.9", default-features = false }
 subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]
+oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes", features = ["test-support"] }
 oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/software/aes" }
 # The tests' second computation of SAE, with whole points (`sae::whole`).
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
+# The other implementation of the hashes and HMAC that the tests compare with.
+hmac = { version = "0.12.1", default-features = false }
+sha1 = { version = "0.10.7", default-features = false }
+sha2 = { version = "0.10.9", default-features = false }
 pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 oer-protocols-ieee80211-wire = { path = "../../../wire", features = ["test-support"] }

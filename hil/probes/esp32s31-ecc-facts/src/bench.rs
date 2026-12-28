@@ -1,8 +1,8 @@
 //! The accelerators' one owner: each command's calculation, timed.
 
 use oer_hil_services_ecc_facts::{
-    Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, Hash, Hashed,
-    LONGEST, Look, Looked, Number, Operands, Operate, Operated, Step, Stepped, Work,
+    Calculate, Calculated, Chain, Chained, Clocks, Derive, Derived, Encrypt, Encrypted, End, Found,
+    Hash, Hashed, LONGEST, Look, Looked, Number, Operands, Operate, Operated, Step, Stepped, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::interrupt_free;
@@ -11,7 +11,9 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_composition::crypto::{EccFact, EccRight, EccWaits, ecc_interrupt};
+use oer_soc_espressif_esp32s31_composition::crypto::{
+    EccFact, EccRight, EccWaits, ecc_interrupt, sha_engine,
+};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     Accelerator, AesPlacement, AesPolled, KeyWords, State,
@@ -414,6 +416,16 @@ impl<'t> Bench<'t> {
         };
         let mut on = self.clocks.on(source(request.source));
         crate::hashes::step(self.sha.accelerator(), &on.lend().sha, clock, request)
+    }
+
+    /// A password's whole key by the product's SHA driver.
+    pub(crate) async fn derive(&mut self, request: &Derive) -> Derived {
+        let cycles = self.curve.cycles;
+        let mut on = self.clocks.on(source(request.source));
+        let mut engine = sha_engine(&mut self.sha, on.lend().sha, cycles);
+        crate::hashes::derive(&mut engine, || cycles.sample(), request)
+            .await
+            .unwrap_or(Derived::Stopped)
     }
 
     pub(crate) fn sample(&self) -> Reading<HartCycles> {

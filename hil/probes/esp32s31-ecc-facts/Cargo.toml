@@ -13,6 +13,7 @@ build = "build.rs"
 embassy-futures = "0.1.2"
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
+oer-portable-crypto-modes = { path = "../../../portable/crypto/modes" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-hil-services-profile = { path = "../../services/profile" }

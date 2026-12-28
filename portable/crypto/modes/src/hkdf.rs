@@ -23,10 +23,10 @@ pub fn extract<'m, H: Hash, R: HashRun<H>>(
         .set(run, salt)
         .and_then(|()| key.tag(run, input, &mut extracted))
         .and_then(|()| {
+            // The zeros behind a shorter digest are HMAC's own (RFC 2104, 2).
             let mut octets = Zeroizing::new([0; LONGEST]);
-            hash::octets(&extracted, octets.as_mut_slice());
-            let digest = octets.get(..size_of::<H::State>()).unwrap_or(&[]);
-            key.set(run, digest)
+            hash::octets(&extracted, octets.iter_mut());
+            key.set(run, octets.as_slice())
         });
     extracted.zeroize();
     if set.is_err() {
@@ -60,7 +60,11 @@ pub fn expand<H: Hash, R: HashRun<H>, const N: usize>(
     let mut state = H::State::default();
     let mut previous = Zeroizing::new([0; LONGEST]);
     let mut expanded = Ok(());
-    for (counter, block) in (1..=u8::MAX).zip(output.chunks_mut(size_of::<H::State>())) {
+    let mut remaining = output.iter_mut();
+    for counter in 1..=u8::MAX {
+        if remaining.len() == 0 {
+            break;
+        }
         let before = if counter == 1 {
             &[]
         } else {
@@ -70,8 +74,8 @@ pub fn expand<H: Hash, R: HashRun<H>, const N: usize>(
         if expanded.is_err() {
             break;
         }
-        hash::octets(&state, block);
-        hash::octets(&state, previous.as_mut_slice());
+        hash::octets(&state, &mut remaining);
+        hash::octets(&state, previous.iter_mut());
     }
     state.zeroize();
     if expanded.is_err() {

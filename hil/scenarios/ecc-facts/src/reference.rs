@@ -316,3 +316,33 @@ pub fn rounds(states: [[u32; 5]; 2], first: [u32; 5], tail: [u32; 11], times: u1
     }
     words
 }
+
+/// The key of `password` for the network `ssid` as WPA2 maps it, and the code of the SSID under the
+/// password by HMAC-SHA-256. Both as the accelerator's words.
+pub fn password_key(password: &[u8; 16], ssid: &[u8; 32]) -> ([u32; 8], [u32; 8]) {
+    use hmac::Mac;
+    let mut key = [0; 32];
+    pbkdf2::pbkdf2_hmac::<sha1::Sha1>(password, ssid, 4096, &mut key);
+    let code = <hmac::Hmac<sha2::Sha256> as Mac>::new(&hmac_key(password).into())
+        .chain_update(ssid)
+        .finalize()
+        .into_bytes();
+    (as_words(key), as_words(code.into()))
+}
+
+/// `password` as the block that HMAC takes.
+fn hmac_key(password: &[u8; 16]) -> [u8; 64] {
+    let mut block = [0; 64];
+    for (octet, value) in block.iter_mut().zip(password) {
+        *octet = *value;
+    }
+    block
+}
+
+fn as_words(octets: [u8; 32]) -> [u32; 8] {
+    let mut words = [0; 8];
+    for (word, octets) in words.iter_mut().zip(octets.as_chunks().0) {
+        *word = u32::from_le_bytes(*octets);
+    }
+    words
+}

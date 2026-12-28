@@ -39,6 +39,14 @@ impl<H: Hash> Key<H> {
         set
     }
 
+    /// Whether nothing of a key is in the place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_erased(&self) -> bool {
+        [&self.inner, &self.outer]
+            .iter()
+            .all(|state| state.as_ref().iter().all(|word| *word == 0))
+    }
+
     fn pads<R: HashRun<H>>(&mut self, run: &mut R, key: &[u8]) -> Result<(), R::Stop> {
         let mut padded = Padded([0; BLOCK_WORDS]);
         if key.len() > BLOCK {
@@ -47,9 +55,10 @@ impl<H: Hash> Key<H> {
                 *word = *value;
             }
         } else {
-            for (word, octets) in padded.0.iter_mut().zip(key.chunks(4)) {
+            let mut octets = key.iter();
+            for word in &mut padded.0 {
                 let mut value = [0; 4];
-                for (target, octet) in value.iter_mut().zip(octets) {
+                for (target, octet) in value.iter_mut().zip(&mut octets) {
                     *target = *octet;
                 }
                 *word = u32::from_le_bytes(value);

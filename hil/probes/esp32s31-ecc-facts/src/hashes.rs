@@ -1,11 +1,17 @@
 //! One block of a hash: by the SHA accelerator, and by the crates on the hart.
 
 use oer_hil_services_ecc_facts::{
-    Compress, Compressed, Hash, HashEnd, HashKind, Hashed, Least, Step, Stepped,
+    Compress, Compressed, Derive, Derived, Hash, HashEnd, HashKind, Hashed, Least, Step, Stepped,
 };
+use oer_portable_crypto_contracts_engine::{
+    block::EngineStopped,
+    hash::{HashEngine, Sha1, Sha256},
+};
+use oer_portable_crypto_modes::{hmac, pbkdf2};
 use oer_portable_machine_riscv::{HartCycles, interrupt_free};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_values_counter::{Reading, Ticks};
+use oer_soc_espressif_esp32s31_composition::crypto::ShaEngine;
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::ShaClock;
 use oer_soc_espressif_esp32s31_hal::peripherals::sha::{
     Accelerator, BlockWords, ShaPlacement, State, StateWords,
@@ -69,6 +75,13 @@ fn one(sha: &mut Sha, clock: Clock, start: impl FnOnce(&mut Sha)) -> Option<Bloc
     }
 }
 
+/// All the words of the state as they lie.
+fn state_of(sha: &Sha) -> StateWords {
+    let mut state = StateWords::default();
+    sha.read_state(&mut state);
+    state
+}
+
 fn select(sha: &mut Sha, kind: HashKind) {
     match kind {
         HashKind::Sha1 => sha.sha1(),
@@ -84,7 +97,7 @@ pub(crate) fn hash(sha: &mut Sha, supply: &ShaClock<'_>, clock: Clock, request: 
     // Its reset is the way out of a block that did not end; what it erases is a question.
     supply.run_from_reset();
     let erased = [
-        sha.read_state() == StateWords::default(),
+        state_of(sha) == StateWords::default(),
         sha.read_block() == BlockWords::default(),
     ];
     sha.write_state(&StateWords::default());
@@ -128,7 +141,7 @@ fn rounds(sha: &mut Sha, clock: Clock, request: &Step) -> Option<Stepped> {
                 if one(sha, clock, Accelerator::resume).is_none() {
                     return (None, clock.cycles.sample().since(from));
                 }
-                words = sha.read_state();
+                sha.read_state(&mut words);
             }
             (Some(()), clock.cycles.sample().since(from))
         });
@@ -157,20 +170,20 @@ fn message(sha: &mut Sha, clock: Clock, request: &Hash) -> Option<HashEnd> {
     sha.write_block(&request.block);
     let first = interrupt_free(|| one(sha, clock, Accelerator::start))?;
     seen_busy = seen_busy.saturating_add(u16::from(first.seen_busy));
-    let mut state = sha.read_state();
+    let mut state = state_of(sha);
     let mut between = StateWords::default();
     for _ in 1..request.blocks {
         select(sha, other);
         sha.write_block(&request.between);
         interrupt_free(|| one(sha, clock, Accelerator::start))?;
-        between = sha.read_state();
+        sha.read_state(&mut between);
         select(sha, request.kind);
         let (block, took) = interrupt_free(|| {
             let from = clock.cycles.sample();
             sha.write_state(&state);
             sha.write_block(&request.block);
             let block = one(sha, clock, Accelerator::resume);
-            state = sha.read_state();
+            sha.read_state(&mut state);
             (block, clock.cycles.sample().since(from))
         });
         let block = block?;
@@ -186,6 +199,60 @@ fn message(sha: &mut Sha, clock: Clock, request: &Hash) -> Option<HashEnd> {
         state,
         between,
         erased: [false; 2],
+    })
+}
+
+/// Rounds of a block of a password's key.
+const ROUNDS: u32 = 4096;
+
+/// The key and the code by `engine`, or the engine's stop.
+pub(crate) async fn derive(
+    engine: &mut ShaEngine<'_>,
+    sample: impl Fn() -> Reading<HartCycles>,
+    request: &Derive,
+) -> Result<Derived, EngineStopped> {
+    let mut longest = Ticks::ZERO;
+    let start = sample();
+    let mut password = hmac::Key::<Sha1>::default();
+    HashEngine::<Sha1>::with_run(engine, |run| password.set(run, &request.password)).flatten()?;
+    let mut key = [0; 8];
+    // The first block of the key is five words, and the second gives the other three.
+    let mut words = key.iter_mut();
+    for number in [1, 2] {
+        let mut block = pbkdf2::Block::<Sha1>::default();
+        let mut left = ROUNDS;
+        while left > 0 {
+            let from = sample();
+            left = HashEngine::<Sha1>::with_run(engine, |run| {
+                if left == ROUNDS {
+                    block.begin(run, &password, &request.ssid, number)?;
+                    return Ok(left.saturating_sub(1));
+                }
+                let now = left.min(u32::from(request.turn).max(1));
+                block.go_on(run, &password, now)?;
+                Ok(left.saturating_sub(now))
+            })
+            .flatten()?;
+            longest = longest.max(sample().since(from));
+            embassy_futures::yield_now().await;
+        }
+        for (value, word) in block.sum().iter().zip(&mut words) {
+            *word = *value;
+        }
+    }
+    let cycles = sample().since(start);
+    let mut code = [0; 8];
+    hmac::tag::<Sha256, _>(
+        engine,
+        &request.password,
+        [request.ssid.as_slice()],
+        &mut code,
+    )?;
+    Ok(Derived::Ended {
+        cycles: cycles.count(),
+        longest: longest.count(),
+        key,
+        code,
     })
 }
 

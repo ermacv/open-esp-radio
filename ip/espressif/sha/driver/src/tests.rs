@@ -347,7 +347,7 @@ fn a_block_is_zeros_at_first_and_keeps_what_is_not_written() {
             let mut state = [0; 8];
             HashEngine::<Sha256>::with_run(engine, |run| {
                 for first in firsts {
-                    run.write(*first);
+                    run.write(first);
                     run.compress(Origin::Initial, &mut state).unwrap();
                 }
             })

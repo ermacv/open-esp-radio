@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
-    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compress, Compute, Computed, Encrypt,
-    Encrypted, End, Find, Found, Hash, HashKind, Hashed, Look, Looked, Number, Operands, Operate,
-    Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Step, Stepped, Work,
+    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compress, Compute, Computed, Derive,
+    Derived, Encrypt, Encrypted, End, Find, Found, Hash, HashKind, Hashed, Look, Looked, Number,
+    Operands, Operate, Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Step,
+    Stepped, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 17] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -89,6 +90,10 @@ const CASES: [Case; 16] = [
     Case {
         name: "rounds-of-a-key",
         run: rounds_of_a_key,
+    },
+    Case {
+        name: "a-password-s-key",
+        run: password_key,
     },
 ];
 
@@ -1172,6 +1177,54 @@ fn rounds_of_a_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 }),
             ),
             answer => return Err(Failure::Fail(format!("{from}: {answer:x?}"))),
+        }
+    }
+    Ok(())
+}
+
+/// The whole key of a password by the product's SHA driver, from both sources, in turns of
+/// sixteen rounds and of all: the host's key, and the host's code by SHA-256.
+fn password_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    let octets = |words: [u32; 4]| {
+        let mut octets = [0; 16];
+        for (octet, value) in octets
+            .iter_mut()
+            .zip(words.into_iter().flat_map(u32::to_le_bytes))
+        {
+            *octet = value;
+        }
+        octets
+    };
+    for (source, from) in SOURCES {
+        for turn in [16, 4095] {
+            let password = octets(draw.words());
+            let mut ssid = [0; 32];
+            for (part, given) in ssid
+                .chunks_mut(16)
+                .zip([octets(draw.words()), octets(draw.words())])
+            {
+                part.copy_from_slice(&given);
+            }
+            let asked = Derive {
+                source,
+                password,
+                ssid,
+                turn,
+            };
+            let expected = reference::password_key(&password, &ssid);
+            match cx.call(asked, ANSWER)? {
+                Derived::Ended {
+                    cycles,
+                    longest,
+                    key,
+                    code,
+                } if (key, code) == expected => cx.measure(
+                    format!("password-key/{from}/{turn}"),
+                    json!({ "cycles": cycles, "longest-loan": longest }),
+                ),
+                answer => return Err(Failure::Fail(format!("{from}, {turn}: {answer:x?}"))),
+            }
         }
     }
     Ok(())

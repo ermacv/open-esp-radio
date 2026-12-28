@@ -89,6 +89,12 @@ impl<H: Hash<State = [u32; W]>, const W: usize> Block<H> {
         run.compress(Origin::Given(&key.outer), code)
     }
 
+    /// Whether nothing of a key is in the place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_erased(&self) -> bool {
+        self.last == [0; W] && self.sum == [0; W]
+    }
+
     /// The block of the key, once its rounds are done.
     pub const fn sum(&self) -> &[u32; W] {
         &self.sum

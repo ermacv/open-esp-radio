@@ -446,6 +446,15 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
         "aes" => path.starts_with("portable/crypto/software/") || role == Role::Tool,
+        // The RustCrypto hashes are the software hash engine's alone, and HMAC's algorithm is
+        // `oer-portable-crypto-modes`'. The probe measures the compressions beside the
+        // accelerator.
+        "sha1" | "sha2" => {
+            path.starts_with("portable/crypto/software/")
+                || path == "hil/probes/esp32s31-ecc-facts"
+                || role == Role::Tool
+        }
+        "hmac" | "pbkdf2" => role == Role::Tool,
         // P-256 is the software curve engine's alone. The security core's
         // tests take it for a second computation, the accelerator's host
         // model computes by it, and the ECC facts probe measures it beside
@@ -891,6 +900,31 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             !external_crate_allowed(path, role(path).unwrap(), "aes"),
             "{path} -> aes"
         );
+    }
+    // The hashes: the software engine, the probe that measures them and host tools; the security
+    // core, the algorithms over an engine and the driver take none.
+    for (path, dependency) in [
+        ("portable/crypto/software/hash", "sha1"),
+        ("portable/crypto/software/hash", "sha2"),
+        ("hil/probes/esp32s31-ecc-facts", "sha1"),
+        ("hil/scenarios/ecc-facts", "hmac"),
+    ] {
+        assert!(
+            external_crate_allowed(path, role(path).unwrap(), dependency),
+            "{path} -> {dependency}"
+        );
+    }
+    for path in [
+        "protocols/ieee80211/core/security/rsn",
+        "portable/crypto/modes",
+        "ip/espressif/sha/driver",
+    ] {
+        for dependency in ["sha1", "sha2", "hmac", "pbkdf2"] {
+            assert!(
+                !external_crate_allowed(path, role(path).unwrap(), dependency),
+                "{path} -> {dependency}"
+            );
+        }
     }
     // P-256: the software curve engine, the probe that measures it and host
     // tools; the security core, a role, a driver and the operations' contract
