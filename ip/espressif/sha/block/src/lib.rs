@@ -49,7 +49,8 @@ mod tests;
 /// them the least significant (`ESP_IDF_4D80C1B2_S31_SHA_REG_H`).
 pub type BlockWords = [u32; 16];
 /// The state of a hash of blocks of 512 bits, in the same order: its octets are
-/// the digest's behind the last block. SHA-1 has the first five words.
+/// the digest's behind the last block. SHA-1 has the first five words and reads no other
+/// (`HW726_S31_SHA_ROUNDS_20261228`).
 pub type StateWords = [u32; 8];
 
 const _: () = if registers::m::COUNT < 16 || registers::h::COUNT < 8 {
@@ -98,7 +99,8 @@ impl<P: Placement> Accelerator<P> {
         });
     }
 
-    /// Write the first `N` words of the block to hash; the others stay as they lie. It may be
+    /// Write the first `N` words of the block to hash; the others stay as they lie, behind a
+    /// calculation too (`HW726_S31_SHA_ROUNDS_20261228`). It may be
     /// written while the one before it is hashed (`TRM_S31_V02_SHA`).
     pub fn write_block<const N: usize>(&mut self, words: &[u32; N]) {
         const {

@@ -43,6 +43,7 @@ The software curve is the `p256` crate itself (`src/software.rs` says why not
 | `ecc-facts/encrypt` | AES blocks, one after another |
 | `ecc-facts/hash` | a message by the SHA accelerator at a protection level of the clock, a block of another between every two of its |
 | `ecc-facts/compress` | the same message by the crates `sha1` and `sha2` |
+| `ecc-facts/step` | rounds of a password's key by the SHA accelerator, of a block and of a state five words written alone |
 | `profile/sampler/*` | [the sampler](../../services/profile/README.md), for `--profile` |
 
 Run it with `cargo hil run ecc-facts --board <board>` under a lease.
