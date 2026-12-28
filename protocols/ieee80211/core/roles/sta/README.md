@@ -279,8 +279,8 @@ Module map:
   exchange timing carries a `NonZeroU8` dialog token from validation through
   replay tracking; terminal token zero cannot enter that state. The TWT wake
   plan is computed in `TsfInstant`s of one TSF generation the caller tracks;
-  its intervals and guards are `TsfDuration`s. A guard before the epoch is
-  `BeforeTsfEpoch`, and an endpoint beyond the epoch is `BeyondTsfRange`;
+  its intervals and guards are `TsfDuration`s. A guard that reaches behind the
+  epoch is a wake now, and an endpoint beyond the epoch is `BeyondTsfRange`;
 - `request`: the listen interval, and the power modes that an application may ask for.
 
 This is not a generic 802.11 frame crate and it is not an ESP32 backend.
@@ -314,6 +314,18 @@ timestamp-capture or calibrated-distance capability.
 Samples live in one bounded `heapless::Vec`, whose length is the count.
 The terminal takes this vector by value, preserving order through completion,
 failure and cancellation without sparse entries or a separate counter.
+
+The TWT requester gives out three values that nobody can copy: a frame to send
+(`IndividualTwtTransmission`), an agreement for the hardware to take
+(`IndividualTwtInstall`) and one for it to let go (`IndividualTwtRemoval`). Each
+is given back once with what came of it, and that is never refused. Its flow is
+busy until then: no setup is taken in it. A teardown of the access point, and
+the end of the association (`leaves`), end a busy flow as its value comes back,
+and an agreement that the hardware took meanwhile is let go again. A flow that
+is ended by us lets the hardware go first and tells the access point then. The
+requester lies in an `IndividualTwtRoom` that it and its values borrow, so
+another is made there when the last of them is gone. A value that is dropped
+leaves its flow busy for as long as the requester lives.
 
 Frame parsing/building belongs in `protocols/ieee80211/wire`; ESP32-S31 ordering
 and hardware ownership belong in the chip driver; clocks, tasks, DMA wakeups

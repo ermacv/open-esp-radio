@@ -17,6 +17,8 @@
 use crate::action::{ActionCategory, S1gAction};
 use crate::element::ElementId;
 use crate::management::DialogToken;
+use crate::tsf::Ieee80211Tsf;
+use oer_portable_time_values::NonZeroDomainDuration;
 
 pub const INDIVIDUAL_TWT_ELEMENT_BODY_LEN: u8 = 15;
 pub const INDIVIDUAL_TWT_SETUP_BODY_LEN: usize = 20;
@@ -25,13 +27,11 @@ pub const INDIVIDUAL_TWT_FLOW_CAPACITY: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TwtWireError {
-    OutputTooSmall { required: usize, available: usize },
     InvalidLength { expected: usize, actual: usize },
     InvalidElement,
     UnsupportedAction(S1gAction),
     UnsupportedControl(u8),
     UnsupportedNegotiationType(TwtNegotiationType),
-    InvalidFlowId(u8),
     UnsupportedSetupCommand(IndividualTwtSetupCommand),
     RequestCommandFromResponder,
     ResponseCommandFromRequester,
@@ -233,6 +233,47 @@ impl TwtControlFields {
     }
 }
 
+/// How often a service period comes and how long it lasts (IEEE Std 802.11-2024, 9.4.2.198): neither
+/// is nothing, and the period is no longer than its interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TwtWakeSchedule {
+    interval: NonZeroDomainDuration<Ieee80211Tsf>,
+    duration: NonZeroDomainDuration<Ieee80211Tsf>,
+}
+
+impl TwtWakeSchedule {
+    /// A period of `duration` every `interval`.
+    ///
+    /// # Errors
+    ///
+    /// One of the two is nothing, or the period is longer than its interval.
+    pub const fn new(
+        interval: crate::tsf::TsfDuration,
+        duration: crate::tsf::TsfDuration,
+    ) -> Result<Self, TwtWireError> {
+        let Some(interval) = NonZeroDomainDuration::new(interval) else {
+            return Err(TwtWireError::ZeroWakeIntervalMantissa);
+        };
+        let Some(duration) = NonZeroDomainDuration::new(duration) else {
+            return Err(TwtWireError::ZeroWakeDuration);
+        };
+        if interval.get().is_shorter_than(duration.get()) {
+            return Err(TwtWireError::WakeDurationExceedsInterval);
+        }
+        Ok(Self { interval, duration })
+    }
+
+    /// The TWT Wake Interval.
+    pub const fn interval(self) -> NonZeroDomainDuration<Ieee80211Tsf> {
+        self.interval
+    }
+
+    /// The Nominal Minimum TWT Wake Duration.
+    pub const fn duration(self) -> NonZeroDomainDuration<Ieee80211Tsf> {
+        self.duration
+    }
+}
+
 /// One fixed individual TWT parameter set: its Request Type field and the
 /// fields after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -291,33 +332,24 @@ impl IndividualTwtParameterSet {
         }
     }
 
-    /// The TWT Wake Interval, mantissa times two to the exponent
-    /// microseconds of the TSF (IEEE Std 802.11-2024, 9.4.2.198).
-    pub const fn wake_interval(self) -> Result<crate::tsf::TsfDuration, TwtWireError> {
-        if self.wake_interval_mantissa == 0 {
-            return Err(TwtWireError::ZeroWakeIntervalMantissa);
-        }
+    /// How often the service period comes and how long it lasts, by the unit of `control`.
+    ///
+    /// # Errors
+    ///
+    /// One of the two is nothing, or the period is longer than its interval.
+    const fn schedule(self, control: TwtControlFields) -> Result<TwtWakeSchedule, TwtWireError> {
         // The exponent's five bits shift a sixteen-bit mantissa within 64.
-        Ok(crate::tsf::TsfDuration::from_micros(
+        let interval = crate::tsf::TsfDuration::from_micros(
             (self.wake_interval_mantissa as u64) << self.request.wake_interval_exponent().get(),
-        ))
-    }
-
-    /// The Nominal Minimum TWT Wake Duration in the control's unit, a span
-    /// of the TSF (IEEE Std 802.11-2024, 9.4.2.198).
-    pub const fn wake_duration(
-        self,
-        control: TwtControlFields,
-    ) -> Result<crate::tsf::TsfDuration, TwtWireError> {
-        if self.nominal_minimum_wake_duration == 0 {
-            return Err(TwtWireError::ZeroWakeDuration);
-        }
-        Ok(control
+        );
+        let duration = control
             .wake_duration_unit()
-            .span(self.nominal_minimum_wake_duration))
+            .span(self.nominal_minimum_wake_duration);
+        TwtWakeSchedule::new(interval, duration)
     }
 
-    pub fn validate(self, control: TwtControlFields) -> Result<Self, TwtWireError> {
+    /// The set as a frame of `control` carries it.
+    const fn checked(self, control: TwtControlFields) -> Result<Self, TwtWireError> {
         let command = self.setup_command();
         if matches!(command, IndividualTwtSetupCommand::Grouping) {
             return Err(TwtWireError::UnsupportedSetupCommand(
@@ -333,12 +365,10 @@ impl IndividualTwtParameterSet {
         if self.twt_channel != 0 {
             return Err(TwtWireError::UnsupportedTwtChannel(self.twt_channel));
         }
-        if command != IndividualTwtSetupCommand::Reject {
-            let interval = self.wake_interval()?;
-            let duration = self.wake_duration(control)?;
-            if duration > interval {
-                return Err(TwtWireError::WakeDurationExceedsInterval);
-            }
+        if !matches!(command, IndividualTwtSetupCommand::Reject)
+            && let Err(error) = self.schedule(control)
+        {
+            return Err(error);
         }
         Ok(self)
     }
@@ -364,34 +394,76 @@ impl IndividualTwtParameterSet {
     }
 }
 
-/// Complete body of one individual TWT Setup Action frame.
+/// One individual TWT Setup Action frame, checked: a command of its sender, on no channel of its own,
+/// and with a schedule unless it is a Reject.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtSetup {
-    pub dialog_token: DialogToken,
-    pub control: TwtControlFields,
-    pub parameters: IndividualTwtParameterSet,
+    dialog_token: DialogToken,
+    control: TwtControlFields,
+    parameters: IndividualTwtParameterSet,
 }
 
 impl IndividualTwtSetup {
-    pub fn validate(self) -> Result<Self, TwtWireError> {
-        match self.parameters.validate(self.control) {
-            Ok(_) => Ok(self),
+    /// The frame of these fields.
+    ///
+    /// # Errors
+    ///
+    /// What of them the frame cannot carry.
+    pub const fn new(
+        dialog_token: DialogToken,
+        control: TwtControlFields,
+        parameters: IndividualTwtParameterSet,
+    ) -> Result<Self, TwtWireError> {
+        let [bits] = control.to_bytes();
+        let control = match TwtControlFields::supported(bits) {
+            Ok(control) => control,
+            Err(error) => return Err(error),
+        };
+        match parameters.checked(control) {
+            Ok(parameters) => Ok(Self {
+                dialog_token,
+                control,
+                parameters,
+            }),
             Err(error) => Err(error),
         }
     }
 
-    /// Encode only after all inputs and output capacity have been validated.
-    /// An error leaves `output` unchanged.
-    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], TwtWireError> {
-        self.validate()?;
-        let available = output.len();
-        let Some(target) = output.first_chunk_mut::<INDIVIDUAL_TWT_SETUP_BODY_LEN>() else {
-            return Err(TwtWireError::OutputTooSmall {
-                required: INDIVIDUAL_TWT_SETUP_BODY_LEN,
-                available,
-            });
-        };
+    pub const fn dialog_token(self) -> DialogToken {
+        self.dialog_token
+    }
 
+    pub const fn control(self) -> TwtControlFields {
+        self.control
+    }
+
+    pub const fn parameters(self) -> IndividualTwtParameterSet {
+        self.parameters
+    }
+
+    /// When the service periods come; `None` of a Reject without one.
+    pub const fn schedule(self) -> Option<TwtWakeSchedule> {
+        match self.parameters.schedule(self.control) {
+            Ok(schedule) => Some(schedule),
+            Err(_) => None,
+        }
+    }
+
+    /// The same frame for `flow`, with the token `dialog_token`: neither is of what is checked.
+    #[must_use]
+    pub const fn of_flow(self, flow: IndividualTwtFlowId, dialog_token: DialogToken) -> Self {
+        Self {
+            dialog_token,
+            parameters: IndividualTwtParameterSet {
+                request: self.parameters.request.with_flow_id(flow.field()),
+                ..self.parameters
+            },
+            ..self
+        }
+    }
+
+    /// The Action body.
+    pub const fn body(self) -> [u8; INDIVIDUAL_TWT_SETUP_BODY_LEN] {
         let [control] = self.control.to_bytes();
         let [r0, r1] = self.parameters.request.to_bytes();
         let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11] =
@@ -400,7 +472,7 @@ impl IndividualTwtSetup {
         // Category, S1G Action, Dialog Token, then the TWT element (9.4.2.198)
         // with Control, Request Type, Target Wake Time, Nominal Minimum TWT
         // Wake Duration, TWT Wake Interval Mantissa and TWT Channel.
-        let body = [
+        [
             ActionCategory::S1G.value(),
             S1gAction::TWT_SETUP.value(),
             self.dialog_token.value(),
@@ -421,15 +493,7 @@ impl IndividualTwtSetup {
             p9,
             p10,
             p11,
-        ];
-        *target = body;
-        Ok(target)
-    }
-
-    pub fn encode_body(self) -> Result<[u8; INDIVIDUAL_TWT_SETUP_BODY_LEN], TwtWireError> {
-        let mut body = [0_u8; INDIVIDUAL_TWT_SETUP_BODY_LEN];
-        self.encode(&mut body)?;
-        Ok(body)
+        ]
     }
 
     pub fn parse(body: &[u8]) -> Result<Self, TwtWireError> {
@@ -456,68 +520,48 @@ impl IndividualTwtSetup {
         {
             return Err(TwtWireError::InvalidElement);
         }
-        let control = TwtControlFields::supported(control)?;
-        let parameters = IndividualTwtParameterSet::parse(
-            TwtRequestFields::from_bytes([request_type_low, request_type_high]),
-            parameters,
-        );
-        Self {
-            dialog_token: DialogToken::new(dialog_token),
-            control,
-            parameters,
-        }
-        .validate()
+        Self::new(
+            DialogToken::new(dialog_token),
+            TwtControlFields::from_bytes([control]),
+            IndividualTwtParameterSet::parse(
+                TwtRequestFields::from_bytes([request_type_low, request_type_high]),
+                parameters,
+            ),
+        )
     }
 }
 
-/// Complete body of an individual TWT Teardown Action frame.
+/// An individual TWT Teardown Action frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IndividualTwtTeardown {
-    pub flow_id: IndividualTwtFlowId,
-    pub all_flows: bool,
+pub enum IndividualTwtTeardown {
+    /// This flow ends.
+    One(IndividualTwtFlowId),
+    /// Every flow does.
+    All,
 }
 
 impl IndividualTwtTeardown {
-    pub const fn one(flow_id: IndividualTwtFlowId) -> Self {
-        Self {
-            flow_id,
-            all_flows: false,
+    /// Whether `flow` ends.
+    pub fn ends(self, flow: IndividualTwtFlowId) -> bool {
+        match self {
+            Self::One(one) => one == flow,
+            Self::All => true,
         }
     }
 
-    pub const fn all() -> Self {
-        Self {
-            flow_id: IndividualTwtFlowId(FlowNumber::Flow0),
-            all_flows: true,
+    /// The Action body.
+    pub const fn body(self) -> [u8; INDIVIDUAL_TWT_TEARDOWN_BODY_LEN] {
+        let none = TwtTeardownFields::from_bytes([0]);
+        let [fields] = match self {
+            Self::One(flow) => none.with_flow_id(flow.field()),
+            Self::All => none.with_all(true),
         }
-    }
-
-    pub fn encode(self, output: &mut [u8]) -> Result<&mut [u8], TwtWireError> {
-        if self.all_flows && self.flow_id.get() != 0 {
-            return Err(TwtWireError::NonzeroFlowForTeardownAll(self.flow_id.get()));
-        }
-        let available = output.len();
-        let Some(target) = output.first_chunk_mut::<INDIVIDUAL_TWT_TEARDOWN_BODY_LEN>() else {
-            return Err(TwtWireError::OutputTooSmall {
-                required: INDIVIDUAL_TWT_TEARDOWN_BODY_LEN,
-                available,
-            });
-        };
-        let body = [
+        .to_bytes();
+        [
             ActionCategory::S1G.value(),
             S1gAction::TWT_TEARDOWN.value(),
-            TwtTeardownFields::from_bytes([self.flow_id.get()])
-                .with_all(self.all_flows)
-                .to_bytes()[0],
-        ];
-        *target = body;
-        Ok(target)
-    }
-
-    pub fn encode_body(self) -> Result<[u8; INDIVIDUAL_TWT_TEARDOWN_BODY_LEN], TwtWireError> {
-        let mut body = [0_u8; INDIVIDUAL_TWT_TEARDOWN_BODY_LEN];
-        self.encode(&mut body)?;
-        Ok(body)
+            fields,
+        ]
     }
 
     pub fn parse(body: &[u8]) -> Result<Self, TwtWireError> {
@@ -539,15 +583,14 @@ impl IndividualTwtTeardown {
             return Err(TwtWireError::ReservedTeardownBits(flags));
         }
         let flow_value = TwtTeardownFields::from_bytes([flags]).flow_id();
-        let all_flows = TwtTeardownFields::from_bytes([flags]).all();
-        if all_flows && flow_value != 0 {
-            return Err(TwtWireError::NonzeroFlowForTeardownAll(flow_value));
+        match (
+            TwtTeardownFields::from_bytes([flags]).all(),
+            flow_value.get(),
+        ) {
+            (false, _) => Ok(Self::One(IndividualTwtFlowId::from_field(flow_value))),
+            (true, 0) => Ok(Self::All),
+            (true, flow) => Err(TwtWireError::NonzeroFlowForTeardownAll(flow)),
         }
-        Ok(Self {
-            flow_id: IndividualTwtFlowId::new(flow_value)
-                .ok_or(TwtWireError::InvalidFlowId(flow_value))?,
-            all_flows,
-        })
     }
 }
 
@@ -645,7 +688,7 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, Figure 9-1317 (TWT Teardown field).
     pub struct TwtTeardownFields[1] (little) {
-        pub flow_id, with_flow_id: u8 = 0..3;
+        pub flow_id, with_flow_id: (u8) = 0..3;
         pub reserved, with_reserved: u8 = 3..5;
         pub negotiation_type, with_negotiation_type: (TwtNegotiationType) = 5..7;
         pub all, with_all: bool = 7..8;
@@ -674,10 +717,10 @@ mod tests {
 
     #[test]
     fn a_rejected_setup_with_the_largest_exponent_round_trips() {
-        let setup = IndividualTwtSetup {
-            dialog_token: DialogToken::new(9),
-            control: TwtControlFields::REQUEST,
-            parameters: IndividualTwtParameterSet {
+        let setup = IndividualTwtSetup::new(
+            DialogToken::new(9),
+            TwtControlFields::REQUEST,
+            IndividualTwtParameterSet {
                 request: TwtRequestFields::from_bytes([0; 2])
                     .with_setup_command(IndividualTwtSetupCommand::Reject)
                     .with_flow_id(IndividualTwtFlowId::ALL[0].field())
@@ -689,24 +732,21 @@ mod tests {
                 wake_interval_mantissa: 0,
                 twt_channel: 0,
             },
-        };
-        assert_eq!(
-            setup
-                .encode_body()
-                .and_then(|body| IndividualTwtSetup::parse(&body)),
-            Ok(setup)
-        );
+        )
+        .unwrap();
+        assert_eq!(setup.schedule(), None);
+        assert_eq!(IndividualTwtSetup::parse(&setup.body()), Ok(setup));
     }
 
     #[test]
     fn a_setup_body_has_the_bytes_of_every_field() {
-        let setup = IndividualTwtSetup {
-            dialog_token: DialogToken::new(9),
-            control: TwtControlFields::REQUEST
+        let setup = IndividualTwtSetup::new(
+            DialogToken::new(9),
+            TwtControlFields::REQUEST
                 .with_responder_pm(true)
                 .with_information_disabled(true)
                 .with_duration_unit(true),
-            parameters: IndividualTwtParameterSet {
+            IndividualTwtParameterSet {
                 request: TwtRequestFields::from_bytes([0; 2])
                     .with_requesting_sta(true)
                     .with_setup_command(IndividualTwtSetupCommand::Demand)
@@ -723,12 +763,13 @@ mod tests {
                 wake_interval_mantissa: 0x1234,
                 twt_channel: 0,
             },
-        };
+        )
+        .unwrap();
         let body = [
             0x16, 0x06, 0x09, 0xd8, 0x0f, 0x32, 0xf5, 0xaa, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45,
             0x23, 0x01, 0x40, 0x34, 0x12, 0x00,
         ];
-        assert_eq!(setup.encode_body(), Ok(body));
+        assert_eq!(setup.body(), body);
         assert_eq!(IndividualTwtSetup::parse(&body), Ok(setup));
     }
 
@@ -858,37 +899,60 @@ mod tests {
         }
     }
 
+    /// A teardown is of one flow or of all: all of them name no flow.
     #[test]
-    fn an_output_too_small_for_a_body_is_reported() {
-        let teardown = IndividualTwtTeardown::all();
-        let mut output = [0_u8; INDIVIDUAL_TWT_TEARDOWN_BODY_LEN - 1];
-        assert_eq!(
-            teardown.encode(&mut output),
-            Err(TwtWireError::OutputTooSmall {
-                required: INDIVIDUAL_TWT_TEARDOWN_BODY_LEN,
-                available: INDIVIDUAL_TWT_TEARDOWN_BODY_LEN - 1,
-            })
-        );
+    fn a_teardown_is_its_octet() {
+        for flow in IndividualTwtFlowId::ALL {
+            let one = IndividualTwtTeardown::One(flow);
+            assert_eq!(one.body(), [22, 7, flow.get()]);
+            assert_eq!(IndividualTwtTeardown::parse(&one.body()), Ok(one));
+            let ends = IndividualTwtFlowId::ALL.map(|other| one.ends(other));
+            assert_eq!(ends.iter().filter(|ends| **ends).count(), 1);
+            assert!(one.ends(flow) && IndividualTwtTeardown::All.ends(flow));
+        }
+        let all = IndividualTwtTeardown::All;
+        assert_eq!(all.body(), [22, 7, 0x80]);
+        assert_eq!(IndividualTwtTeardown::parse(&all.body()), Ok(all));
+        for (octet, error) in [
+            (0x83, TwtWireError::NonzeroFlowForTeardownAll(3)),
+            (0x08, TwtWireError::ReservedTeardownBits(0x08)),
+        ] {
+            assert_eq!(IndividualTwtTeardown::parse(&[22, 7, octet]), Err(error));
+        }
     }
 
     /// A service period may last its whole interval, never longer.
     #[test]
     fn a_wake_duration_may_equal_its_interval() {
-        let parameters = |mantissa: u16| IndividualTwtParameterSet {
-            request: TwtRequestFields::from_bytes([0; 2])
-                .with_requesting_sta(true)
-                .with_setup_command(IndividualTwtSetupCommand::Request),
-            target_wake_time: crate::tsf::TsfInstant::from_micros(0),
-            nominal_minimum_wake_duration: 1,
-            wake_interval_mantissa: mantissa,
-            twt_channel: 0,
+        let schedule = |mantissa: u16| {
+            let parameters = IndividualTwtParameterSet {
+                request: TwtRequestFields::from_bytes([0; 2])
+                    .with_requesting_sta(true)
+                    .with_setup_command(IndividualTwtSetupCommand::Request),
+                target_wake_time: crate::tsf::TsfInstant::from_micros(0),
+                nominal_minimum_wake_duration: 1,
+                wake_interval_mantissa: mantissa,
+                twt_channel: 0,
+            };
+            IndividualTwtSetup::new(DialogToken::new(1), TwtControlFields::REQUEST, parameters)
+                .map(|setup| setup.schedule())
         };
         // One unit of 256 µs against an interval of 256 and of 255 µs.
-        assert!(parameters(256).validate(TwtControlFields::REQUEST).is_ok());
+        let micros = crate::tsf::TsfDuration::from_micros;
+        for interval in [256, 257] {
+            let expected = TwtWakeSchedule::new(micros(interval.into()), micros(256)).unwrap();
+            assert_eq!(schedule(interval), Ok(Some(expected)));
+            assert_eq!(expected.interval().get(), micros(interval.into()));
+            assert_eq!(expected.duration().get(), micros(256));
+        }
         assert_eq!(
-            parameters(255).validate(TwtControlFields::REQUEST),
+            schedule(255),
             Err(TwtWireError::WakeDurationExceedsInterval)
         );
-        assert!(parameters(257).validate(TwtControlFields::REQUEST).is_ok());
+        assert_eq!(schedule(0), Err(TwtWireError::ZeroWakeIntervalMantissa));
+        assert_eq!(
+            TwtWakeSchedule::new(micros(1), micros(0)),
+            Err(TwtWireError::ZeroWakeDuration)
+        );
     }
 }

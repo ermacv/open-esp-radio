@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_core_roles_sta::twt::{IndividualTwtIdleFlow, Individ
 use oer_portable_time_values::Instant;
 
 pub fn setup(idle: IndividualTwtIdleFlow<'_>, proposal: IndividualTwtProposal, now: Instant) {
-    let _ = idle.queue_setup(proposal, now);
+    idle.queue_setup(proposal, now);
     #[cfg(ui_reject)]
-    let _ = idle.queue_setup(proposal, now); // ui-error: E0382
+    idle.queue_setup(proposal, now); // ui-error: E0382
 }
