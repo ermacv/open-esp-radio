@@ -419,12 +419,12 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
         },
         STEP,
     )?;
-    for (micros, frames) in [
-        (4_000, 300),
-        (2_000, 600),
-        (1_000, 1_200),
-        (500, 2_400),
-        (0, 6_000),
+    for (micros, frames, window) in [
+        (4_000, 200, 40_000),
+        (2_000, 200, 20_000),
+        (1_000, 200, 10_000),
+        (500, 200, 5_000),
+        (0, 200, 2_000),
     ] {
         let pace = if micros == 0 {
             Pace::AtOnce
@@ -439,8 +439,7 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
             category: Category::BestEffort,
         };
         let posted = cx.device("c")?.post(send)?;
-        std::thread::sleep(Duration::from_millis(50));
-        channel_is_clear(cx, &format!("load-{micros}"))?;
+        channel_in(cx, &format!("load-{micros}"), window)?;
         let sent = cx.device("c")?.wait(posted, STEP)?;
         keep(cx, "c", &format!("load-{micros}/sent"), &sent);
     }
@@ -498,7 +497,11 @@ enum Beside {
 /// How busy the access point's channel is before it sends anything, in 0.8 s: a case that waits for the
 /// channel is not begun where others hold it.
 fn channel_is_clear(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
-    let watched = cx.device(AP)?.call(WatchChannel { micros: 50_000 }, STEP)?;
+    channel_in(cx, name, 50_000)
+}
+
+fn channel_in(cx: &mut Cx<'_>, name: &str, micros: u32) -> Result<(), Failure> {
+    let watched = cx.device(AP)?.call(WatchChannel { micros }, STEP)?;
     keep(cx, AP, &format!("{name}/channel"), &watched);
     let ChannelWatched::Watched(windows) = watched else {
         return Err(Failure::Fail(format!("{name}: {AP}: {watched:?}")));
@@ -542,6 +545,9 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
                 category: Category::BestEffort,
             };
             posted.push(cx.device(station)?.post(send)?);
+        }
+        if beside == Beside::Nothing {
+            channel_in(cx, &format!("under-{name}-{round}"), 20_000)?;
         }
         if beside == Beside::Moves {
             // In the middle of the round's 0.4 s.
