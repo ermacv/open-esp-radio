@@ -126,6 +126,8 @@ struct Fake {
     panics: AtomicBool,
     /// The flash requests its drivers were asked to run, as they came.
     flashes: Mutex<Vec<Operation>>,
+    /// Who uses the boards of its computer.
+    holds: oer_board_device::hold::Memory,
 }
 
 impl Fake {
@@ -145,6 +147,7 @@ impl Fake {
             stopped: AtomicU64::new(0),
             panics: AtomicBool::new(false),
             flashes: Mutex::new(Vec::new()),
+            holds: oer_board_device::hold::Memory::default(),
         })
     }
 }
@@ -302,7 +305,7 @@ fn open_reporting(
         RUN.to_owned(),
         oer_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
-        fake.clone(),
+        (fake.clone(), Arc::new(fake.holds.clone())),
         Box::new(wall),
         time,
         after_confirmation,
@@ -605,6 +608,7 @@ fn a_restart_with_a_lease_held_recovers_its_board_before_the_next_grant() {
 
     // The service stops with the lease held; a new one opens its state.
     fake.recovery.close();
+    fake.holds.holders_died();
     let after = open(&fs, &fake);
     let waiter = after.clone();
     let next = std::thread::spawn(move || {
@@ -1383,7 +1387,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
         RUN.to_owned(),
         oer_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A), ROUTER.to_owned()],
-        fake.clone(),
+        (fake.clone(), Arc::new(fake.holds.clone())),
         Box::new(wall),
         VirtualTime::new(),
         AfterConfirmation::Returns,
@@ -1553,4 +1557,59 @@ fn the_answer_to_a_hello_follows_its_run_protocol_and_what_is_held() {
             holder: "ann".to_owned()
         }
     );
+}
+
+/// The board of the tests, as a command that goes past the service names it.
+fn mac() -> DeviceId {
+    DeviceId::parse(A).unwrap()
+}
+
+/// A lent board is held for its lease, whether anything runs on it or not, and through the reset behind it;
+/// who goes past the service is refused by the lease's name. Come back, it is free.
+#[test]
+fn a_lent_board_is_held_until_it_came_back() {
+    let (fs, fake) = (Arc::new(Memory::new()), Fake::new());
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    drop(fake.holds.hold(&mac(), "a direct command").unwrap());
+    let mut client = client(&service);
+    client.acquire(request("a"), &mut |_| {}).unwrap();
+    let refused = |fake: &Fake| match fake.holds.hold(&mac(), "a direct command") {
+        Err(NotHeld::Taken { by }) => by,
+        Err(NotHeld::Unknown(why)) => panic!("{why}"),
+        Ok(_) => panic!("the board is lent"),
+    };
+    let by = refused(&fake);
+    assert!(
+        by.starts_with("lease #") && by.ends_with(" of a: test"),
+        "{by}"
+    );
+    // Its reset takes its time.
+    fake.recovery.close();
+    client.sever();
+    service.wait_until(|status| !status.recovering.is_empty());
+    assert_eq!(refused(&fake), by);
+    fake.recovery.open();
+    service.wait_until(ready);
+    drop(fake.holds.hold(&mac(), "a direct command").unwrap());
+}
+
+/// A board that a command uses past the service is not lent, by that command's name, and not reset either:
+/// it is ready again as that command lets it go.
+#[test]
+fn a_board_that_is_used_past_the_service_is_neither_lent_nor_reset() {
+    let (fs, fake) = (Arc::new(Memory::new()), Fake::new());
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let recoveries = fake.recoveries.load(Ordering::SeqCst);
+    let used = fake.holds.hold(&mac(), "`cargo fw monitor`").unwrap();
+    let refused = client(&service)
+        .acquire(request("a"), &mut |_| {})
+        .err()
+        .unwrap();
+    assert!(refused.contains("`cargo fw monitor`"), "{refused}");
+    service.wait_until(ready);
+    assert_eq!(fake.recoveries.load(Ordering::SeqCst), recoveries);
+    used.release().unwrap();
+    client(&service).acquire(request("a"), &mut |_| {}).unwrap();
 }
