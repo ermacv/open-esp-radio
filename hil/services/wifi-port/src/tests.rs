@@ -17,12 +17,14 @@ fn the_longest_answer_fits_one_frame() {
         from: [FromPeer {
             whole: u16::MAX,
             mismatched: u16::MAX,
+            first: Some(u16::MAX),
             last: Some(u16::MAX),
             behind: u16::MAX,
         }; PEERS],
         group: FromPeer {
             whole: u16::MAX,
             mismatched: u16::MAX,
+            first: Some(u16::MAX),
             last: Some(u16::MAX),
             behind: u16::MAX,
         },

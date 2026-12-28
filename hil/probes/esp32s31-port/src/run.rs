@@ -11,10 +11,9 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent,
-    InterfaceEnded, Join, Joined, Leave, Left, Level, LinesTaken, Listening, Moved, MovedUnder,
-    Pace, Probed, Queues, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed,
-    Sent, Settled, Stay, Stopped, Taken, TakenBack,
+    self as service, Agreed, BroughtUp, BssStarted, GroupHeard, Join, Joined, Level, LinesTaken,
+    Listening, Moved, Probed, Queues, RateSet, Received, Refusal, Reinstalled, Renew, Renewed,
+    Settled, Stay, Stopped, TakenBack,
 };
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
@@ -28,9 +27,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Arrival, EngineGate, FrameEnd, Leaves, Peer, Rest as Owed, RxRefusals,
+    Arrival, EngineGate, FrameEnd, Leaves, Rest as Owed, RxRefusals,
 };
-use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, TxList};
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -44,14 +43,15 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ends::{Ends, Granted, Net, PRIORITY, priority_of};
+use crate::ask::{Ask, Reply, Settling, To, attempts};
+use crate::ends::{EVERYBODY, Ends, Granted, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
-    Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort,
+    Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort, net_end,
 };
 use crate::radio::{self, Identity, RadioTimer, TaskTimer};
-use crate::role::{self, Engine, Layout, On};
+use crate::role::{self, Engine, Layout, On, PEERS};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
 const BOUND: Duration = Duration::from_secs(5);
@@ -90,6 +90,7 @@ pub(crate) async fn serve(
         air,
         fragments,
         net,
+        radios,
         ends,
         key,
         words,
@@ -139,7 +140,7 @@ pub(crate) async fn serve(
         waits,
         fragments,
     };
-    let ends = Ends::place(ends.lay(), *identity, (net, key), words);
+    let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
     let mut commands = work;
     let mut released: u32 = 0;
     loop {
@@ -176,7 +177,9 @@ pub(crate) async fn serve(
             run.await
         };
         released = released.saturating_add(1);
-        commands = reply.answer(Answer::Reinstalled(Reinstalled::Released { released }));
+        commands = reply.answer(Reply::Host(Answer::Reinstalled(Reinstalled::Released {
+            released,
+        })));
     }
 }
 
@@ -191,9 +194,9 @@ struct Over<'a> {
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
-type Asked<'w> = lent::Owes<'w, 'static, 'static, Command, Answer, RadioNotify>;
+type Asked<'w> = lent::Owes<'w, 'static, 'static, Ask, Reply, RadioNotify>;
 /// The radio level's end of the console's questions.
-type Work = lent::Asks<'static, 'static, Command, Answer, RadioNotify>;
+pub(crate) type Work = lent::Asks<'static, 'static, Ask, Reply, RadioNotify>;
 
 /// `channel` as the domain permits it, and as the port runs on it.
 pub(crate) fn channel(channel: Ghz2_4Channel) -> Option<SupportedChannel<Caps>> {
@@ -239,6 +242,7 @@ async fn engine_over<'id, 'w>(
         identity: *identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
+        before: 0,
         lines,
     };
     let timer = RadioTimer::new(waits, *cycles);
@@ -256,6 +260,8 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     owed: Owed,
     /// The engine's refusals as they were taken last.
     refusals: RxRefusals,
+    /// The chains' ends that the handler had counted as the counts began.
+    before: u32,
     lines: &'a mut Lines,
 }
 
@@ -272,15 +278,15 @@ async fn live<'id, 'w>(
     loop {
         // At rest: a start is awaited.
         let reply = loop {
-            let (command, reply) = lent::next(commands).await;
-            match command {
-                Command::BringUp(_) => break reply,
-                Command::Reinstall(_) => {
+            let (ask, reply) = lent::next(commands).await;
+            match ask {
+                Ask::BringUp => break reply,
+                Ask::Reinstall => {
                     let retired = radio.retires(stopped, timer).await;
                     let rooms = role::ends(radio.on(timer.now()), retired);
                     return (radio.port.release(rooms, right), reply);
                 }
-                other => commands = reply.answer(refused(&other, Refusal::NotUp)),
+                _ => commands = reply.answer(Reply::Refused(Refusal::NotUp)),
             }
         };
         let began = timer.now();
@@ -291,99 +297,84 @@ async fn live<'id, 'w>(
                 cause,
             }) => {
                 stopped = again;
-                commands = reply.answer(Answer::BroughtUp(BroughtUp::Failed(match cause {
+                let level = match cause {
                     StartFailure::Radio => Level::Radio,
                     StartFailure::Mac => Level::Mac,
                     StartFailure::Channel => Level::Channel,
-                })));
+                };
+                commands = reply.answer(Reply::Host(Answer::BroughtUp(BroughtUp::Failed(level))));
                 continue;
             }
         };
         let took = timer.now().saturating_duration_since(began);
         radio.flows(&running, timer.now());
-        commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
+        commands = reply.answer(Reply::Host(Answer::BroughtUp(BroughtUp::Up {
             station: identity.station.get().octets(),
             access_point: identity.ap.get().octets(),
             port_octets: count(PORT_OCTETS),
             engine_octets: count(ENGINE_OCTETS),
             start_micros: took.record_micros(),
-        }));
+        })));
 
         // It runs, until a stop is asked.
         let mut run = OnAir::Runs(running);
         let reply = loop {
             if let Passed::Command = radio.pass(timer, commands.arrived()).await {
-                let (command, reply) = lent::next(commands).await;
-                let answer = match command {
-                    Command::Stop(_) => break reply,
-                    Command::BringUp(_) | Command::Reinstall(_) => {
-                        refused(&command, Refusal::AlreadyUp)
+                let (ask, reply) = lent::next(commands).await;
+                let answer = match ask {
+                    Ask::Stop => break reply,
+                    Ask::BringUp | Ask::Reinstall => Reply::Refused(Refusal::AlreadyUp),
+                    Ask::Join(join) => host(
+                        radio.join(join, timer.now()),
+                        Answer::Joined(Joined::Joined),
+                    ),
+                    Ask::Renew(renew) => host(
+                        radio.renew(renew, timer.now()),
+                        Answer::Renewed(Renewed::Renewed),
+                    ),
+                    Ask::Agree(at) => Reply::Host(Answer::Agreed(radio.agree(at, timer).await)),
+                    Ask::StartBss(asked) => host(
+                        radio.start_bss(asked, timer.now()),
+                        Answer::BssStarted(BssStarted::Started),
+                    ),
+                    Ask::HearGroup(key) => match radio.probe(Some(key), timer).await {
+                        Ok(Some(_)) => Reply::Host(Answer::GroupHeard(GroupHeard::Installed)),
+                        Ok(None) => Reply::Host(Answer::GroupHeard(GroupHeard::Hung)),
+                        Err(refusal) => Reply::Refused(refusal),
+                    },
+                    Ask::Probe(asked) => {
+                        Reply::Host(Answer::Probed(radio.probes(asked, timer).await))
                     }
-                    Command::Join(join) => Answer::Joined(match radio.join(join, timer.now()) {
-                        Ok(()) => Joined::Joined,
-                        Err(refusal) => Joined::Refused(refusal),
-                    }),
-                    Command::Renew(renew) => {
-                        Answer::Renewed(match radio.renew(renew, timer.now()) {
-                            Ok(()) => Renewed::Renewed,
-                            Err(refusal) => Renewed::Refused(refusal),
-                        })
-                    }
-                    Command::Listen(asked) => {
-                        let now = timer.now();
-                        Answer::Listening(match role::listens(radio.on(now), asked.to) {
-                            Ok(()) => Listening::Listens,
-                            Err(refusal) => Listening::Refused(refusal),
-                        })
-                    }
-                    Command::Agree(asked) => Answer::Agreed(radio.agree(asked.at, timer).await),
-                    Command::StartBss(asked) => {
-                        Answer::BssStarted(match radio.start_bss(asked, timer.now()) {
-                            Ok(()) => BssStarted::Started,
-                            Err(refusal) => BssStarted::Refused(refusal),
-                        })
-                    }
-                    Command::HearGroup(asked) => {
-                        Answer::GroupHeard(match radio.probe(Some(asked.key), timer).await {
-                            Ok(Some(_)) => GroupHeard::Installed,
-                            Ok(None) => GroupHeard::Hung,
-                            Err(refusal) => GroupHeard::Refused(refusal),
-                        })
-                    }
-                    Command::SendGroup(asked) => {
-                        Answer::GroupSent(radio.send_group(asked, timer).await)
-                    }
-                    Command::Probe(asked) => Answer::Probed(radio.probes(asked, timer).await),
-                    Command::Leave(leave) => Answer::Left(radio.leave(leave, timer).await),
-                    Command::EndInterface(asked) => {
-                        Answer::InterfaceEnded(radio.end_interface(asked, timer).await)
-                    }
-                    Command::Send(asked) => Answer::Sent(radio.send(&asked, timer).await),
-                    Command::Move(asked) => {
+                    Ask::Listen(asked) => host(
+                        role::listens(radio.on(timer.now()), asked.to),
+                        Answer::Listening(Listening::Listens),
+                    ),
+                    Ask::Move(asked) => {
                         let (moved, left) = radio.moves(run, asked, timer).await;
                         run = left;
-                        Answer::Moved(moved)
+                        Reply::Host(Answer::Moved(moved))
                     }
-                    Command::MoveUnder(asked) => {
-                        let (moved, left) = radio.moves_under(run, asked, timer).await;
+                    Ask::SetRate(rate) => {
+                        radio.ends.rates.at.set(rate);
+                        Reply::Host(Answer::RateSet(RateSet::Set))
+                    }
+                    Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
+                    Ask::Begins(to) => radio.begins(to),
+                    Ask::Settles(chains) => Reply::Settled(radio.settling(chains, timer).await),
+                    Ask::Leave { at, behind } => radio.leave(at, behind, timer).await,
+                    Ask::EndInterface { of, behind } => {
+                        radio.end_interface(of, behind, timer).await
+                    }
+                    Ask::MoveUnder { away, home, behind } => {
+                        let (moved, left) =
+                            radio.moves_under(run, (away, home), behind, timer).await;
                         run = left;
-                        Answer::MovedUnder(moved)
+                        moved
                     }
-                    Command::SetRate(asked) => {
-                        radio.ends.rates.at.set(asked.rate);
-                        Answer::RateSet(RateSet::Set)
-                    }
-                    Command::Relay(asked) => Answer::Relays(match radio.relay(asked.over) {
-                        Ok(()) => Relays::Relays,
-                        Err(refusal) => Relays::Refused(refusal),
-                    }),
-                    Command::EndRelay(_) => Answer::Relayed(radio.end_relay(timer).await),
-                    Command::End(asked) => {
-                        radio.receives(asked.behind, timer).await;
-                        Answer::Ending(Ending::Ends)
-                    }
-                    Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
-                    Command::AskLines(_) => Answer::Lines(LinesTaken::Taken(radio.lines.take())),
+                    Ask::GroupWent => radio.group_went(timer).await,
+                    Ask::Relays(over) => radio.relays(over),
+                    Ask::RelayWent(over) => radio.relay_went(over, timer).await,
+                    Ask::Took => Reply::Took(radio.taken()),
                 };
                 commands = reply.answer(answer);
             }
@@ -395,11 +386,11 @@ async fn live<'id, 'w>(
         let last = radio.port.last_run();
         let services = last.record.entries;
         let anomaly = !matches!(last.outcome, KeeperOutcome::Stopped);
-        commands = reply.answer(Answer::Stopped(Stopped::Stopped {
-            home: radio.is_home().await,
+        commands = reply.answer(Reply::Host(Answer::Stopped(Stopped::Stopped {
+            home: radio.is_home(timer).await,
             services,
             anomaly,
-        }));
+        })));
     }
 }
 
@@ -409,64 +400,6 @@ enum OnAir<'id> {
     Runs(Running<'id>),
     /// Its retune failed.
     Unmoved(RetuneFailed<'id>),
-}
-
-/// The frames of a [`service::Send`] that are not offered yet.
-#[derive(Clone, Copy)]
-enum Offers {
-    /// `left` frames, numbered from `number`: the next is offered at `at`.
-    Due { number: u16, left: u16, at: Instant },
-    /// Each is offered.
-    Done,
-}
-
-impl Offers {
-    /// Offer what is due at `now`, and what is left then. One that waits still is not made two: the
-    /// next is offered behind it.
-    fn offer(
-        self,
-        pace: Pace,
-        net: &mut Net,
-        to: (Peer<{ role::PEERS }>, WmmUserPriority),
-        now: Instant,
-    ) -> Self {
-        let Self::Due { number, left, at } = self else {
-            return self;
-        };
-        if now < at {
-            return self;
-        }
-        match pace {
-            Pace::AtOnce => {
-                net.offer(to, number, left);
-                Self::Done
-            }
-            Pace::Every { micros } => {
-                let at = now
-                    .checked_add(Duration::from_micros(micros.into()))
-                    .unwrap_or(now);
-                if !net.is_drained(to.0) {
-                    return Self::Due { number, left, at };
-                }
-                net.offer(to, number, 1);
-                match left.saturating_sub(1) {
-                    0 => Self::Done,
-                    left => Self::Due {
-                        number: number.wrapping_add(1),
-                        left,
-                        at,
-                    },
-                }
-            }
-        }
-    }
-}
-
-/// How a wait for chains' ends ended, with what settled.
-enum Settling {
-    Settled(Settled),
-    Hung(Settled),
-    NeedsStop(Settled),
 }
 
 /// How a pass ended.
@@ -611,9 +544,20 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
-    /// Whether every unit and every buffer of the port is home.
-    async fn is_home(&mut self) -> bool {
-        poll_fn(|cx| Poll::Ready(self.port.poll_units_home(cx).is_ready())).await
+    /// Whether every unit and every buffer of the port came home within the bound: the network gives back
+    /// what it was lent as it hears of the links' ends.
+    async fn is_home(&mut self, timer: &RadioTimer<'_>) -> bool {
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return false;
+        };
+        loop {
+            if poll_fn(|cx| Poll::Ready(self.port.poll_units_home(cx).is_ready())).await {
+                return true;
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return false;
+            }
+        }
     }
 
     /// One pass of the pump, let go when `asked` ends first.
@@ -641,7 +585,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// The sections that have work of what `came`.
     fn turn(&mut self, came: Came, timer: &RadioTimer<'_>) {
-        self.ends.net.received.needs_stop |= came.port.needs_stop.is_raised();
+        self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
         self.owed = data::turn(self.engine, self.owed, came, &mut turn);
@@ -668,7 +612,6 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// The data stops, before the radio does.
     fn stops(&mut self, now: Instant) {
-        self.ends.net.withdraw();
         if let Some(owed) = role::stops(self.on(now)) {
             self.owed = owed;
         }
@@ -678,7 +621,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     fn rests(&mut self, stopped: &RadioStopped<'id>, now: Instant) {
         role::rests(self.on(now), stopped);
         role::end_bss(self.on(now));
-        self.ends.net.received = Received::default();
+        self.ends.net.needs_stop = false;
         self.owed = Owed::Event;
     }
 
@@ -746,38 +689,74 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Probed::Sent(sent)
     }
 
-    /// Send the frames of `asked` to the group and wait until none is left. Nobody acknowledges
-    /// them, and no rate controller learns of one.
-    async fn send_group(&mut self, asked: service::SendGroup, timer: &RadioTimer<'_>) -> GroupSent {
-        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
-            return GroupSent::Refused(Refusal::Frames);
-        }
-        let Some(group) = self.ends.net.group() else {
-            return GroupSent::Refused(Refusal::NoGroup);
+    /// Frames for `to` are to go, by its address: what settles is counted from here on.
+    fn begins(&mut self, to: To) -> Reply {
+        let address = match to {
+            To::Group => match self.ends.net.group() {
+                Some(_) => Ok(EVERYBODY),
+                None => Err(Refusal::NoGroup),
+            },
+            To::Peer(at) => role::numbered(at)
+                .and_then(|peer| self.ends.net.address(peer).ok_or(Refusal::NotLinked)),
         };
+        match address {
+            Ok(address) => {
+                self.counts();
+                Reply::Began(address)
+            }
+            Err(refusal) => Reply::Refused(refusal),
+        }
+    }
+
+    /// The counts of what settles begin anew.
+    fn counts(&mut self) {
+        self.ends.rates.settled.set(Settled::default());
+        self.ends.losses.lost = 0;
+        self.before = ends();
+    }
+
+    /// What settled since then.
+    fn counted(&self) -> Settled {
+        Settled {
+            lost: self.ends.losses.lost,
+            ..self.ends.rates.settled.get()
+        }
+    }
+
+    /// Wait until none of `lists` has a frame in the port: whether that was within the bound.
+    async fn went(&mut self, lists: &[TxList<PEERS>], timer: &RadioTimer<'_>) -> bool {
         let Some(until) = timer.now().checked_add(BOUND) else {
-            return GroupSent::Refused(Refusal::StepFailed);
+            return false;
         };
-        let before = ends();
-        self.ends
-            .net
-            .offer((group, PRIORITY), asked.first, asked.frames);
-        let queue = QueueId::new(group, PRIORITY).list();
         loop {
-            let passed = self.pass(timer, timer.wait_until(until)).await;
-            let now = self.port.queue(queue);
-            if self.ends.net.is_drained(group) && now.laid.get() == 0 && now.lent.get() == 0 {
-                let ends = ends().wrapping_sub(before);
-                self.ends.rates.apart(ends);
-                return GroupSent::Sent {
-                    ends: u16::try_from(ends).unwrap_or(u16::MAX),
-                };
+            // A buffer that the network has or has just answered is lent until the engine takes it.
+            let empty = lists.iter().all(|list| {
+                let now = self.port.queue(*list);
+                now.laid.get() == 0 && now.lent.get() == 0
+            });
+            if empty {
+                return true;
             }
-            if let Passed::Command = passed {
-                self.ends.net.withdraw();
-                return GroupSent::Hung;
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return false;
             }
         }
+    }
+
+    /// Wait until the group's frames went. No rate controller learns of one.
+    async fn group_went(&mut self, timer: &RadioTimer<'_>) -> Reply {
+        let Some(group) = self.ends.net.group() else {
+            return Reply::Refused(Refusal::NoGroup);
+        };
+        if !self
+            .went(&[QueueId::new(group, PRIORITY).list()], timer)
+            .await
+        {
+            return Reply::Hung;
+        }
+        let ends = ends().wrapping_sub(self.before);
+        self.ends.rates.apart(ends);
+        Reply::GroupWent { ends }
     }
 
     /// Ask peer `at` for an agreement, and begin it as the peer grants it.
@@ -847,186 +826,126 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Ok(())
     }
 
-    /// Send the frames of `asked` and wait for their ends.
-    async fn send(&mut self, asked: &service::Send, timer: &RadioTimer<'_>) -> Sent {
-        match self.settling(asked, asked.frames, timer).await {
-            Ok(Settling::Settled(settled)) => Sent::Sent(settled),
-            Ok(Settling::Hung(settled)) => Sent::Hung(settled),
-            Ok(Settling::NeedsStop(settled)) => Sent::NeedsStop(settled),
-            Err(refusal) => Sent::Refused(refusal),
-        }
-    }
-
-    /// Forward the frames of the first two peers to each other.
-    fn relay(&mut self, over: Queues) -> Result<(), Refusal> {
-        for at in 0..2 {
+    /// Frames of the first two peers are to go on to each other, by their addresses.
+    fn relays(&mut self, over: Queues) -> Reply {
+        let address = |at| {
             let peer = role::numbered(at)?;
-            self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
-        }
-        self.ends.rates.settled.set(Settled::default());
-        self.ends.losses.lost = 0;
-        self.ends.rates.attempts.set(match over {
-            Queues::One => NonZeroU8::MIN,
-            Queues::Two => const { NonZeroU8::new(service::ATTEMPTS).unwrap() },
-        });
-        self.ends.net.relay(over);
-        Ok(())
+            self.ends.net.address(peer).ok_or(Refusal::NotLinked)
+        };
+        let (one, other) = match (address(0), address(1)) {
+            (Ok(one), Ok(other)) => (one, other),
+            (Err(refusal), _) | (_, Err(refusal)) => return Reply::Refused(refusal),
+        };
+        self.counts();
+        self.ends.rates.attempts.set(attempts(over));
+        Reply::Relays([one, other])
     }
 
-    /// Wait until what came was forwarded and settled.
-    async fn end_relay(&mut self, timer: &RadioTimer<'_>) -> Relayed {
-        if !self.ends.net.relays() {
-            return Relayed::Refused(Refusal::NotLinked);
-        }
-        let Some(until) = timer.now().checked_add(BOUND) else {
-            return Relayed::Refused(Refusal::StepFailed);
+    /// Wait until what the network forwarded by `over` settled.
+    async fn relay_went(&mut self, over: Queues, timer: &RadioTimer<'_>) -> Reply {
+        let list = |at, two| {
+            let priority = match over {
+                Queues::One => PRIORITY,
+                Queues::Two => two,
+            };
+            role::numbered(at).map(|peer| QueueId::new(peer, priority).list())
         };
-        loop {
-            let idle = (0..2).filter_map(|at| role::numbered(at).ok()).all(|peer| {
-                let queue = QueueId::new(peer, self.ends.net.priority(peer));
-                let now = self.port.queue(queue.list());
-                now.laid.get() == 0 && now.lent.get() == 0
-            });
-            if idle && let Some(of) = self.ends.net.relayed() {
-                self.ends.rates.attempts.set(NonZeroU8::MIN);
-                return Relayed::Ended {
-                    of,
-                    settled: Settled {
-                        lost: self.ends.losses.lost,
-                        ..self.ends.rates.settled.get()
-                    },
-                };
-            }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
-                self.ends.net.withdraw();
-                return Relayed::Hung;
-            }
+        let lists = match (list(0, WmmUserPriority::UP6), list(1, WmmUserPriority::UP5)) {
+            (Ok(one), Ok(other)) => [one, other],
+            (Err(refusal), _) | (_, Err(refusal)) => return Reply::Refused(refusal),
+        };
+        let went = self.went(&lists, timer).await;
+        self.ends.rates.attempts.set(NonZeroU8::MIN);
+        if went {
+            Reply::RelayWent(self.counted())
+        } else {
+            Reply::Hung
         }
     }
 
-    /// End a peer's link while a chain of the frames asked for is on the air, and the receive rule
-    /// with the last of them. The peer's key leaves once that chain has ended.
-    async fn leave(&mut self, leave: Leave, timer: &RadioTimer<'_>) -> Left {
-        let asked = service::Send {
-            to: leave.at,
-            first: leave.first,
-            frames: leave.frames,
-            pace: Pace::AtOnce,
-            category: service::Category::BestEffort,
-        };
+    /// End the link of peer `at` while a chain of the frames that go is on the air. The peer's key leaves
+    /// once that chain has ended.
+    async fn leave(&mut self, at: u8, behind: u16, timer: &RadioTimer<'_>) -> Reply {
         // Behind the pass in which a chain settled the next one is out.
-        let settled = match self.settling(&asked, leave.frames / 2, timer).await {
-            Ok(Settling::Settled(settled)) => settled,
-            Ok(Settling::Hung(settled)) => return Left::Hung(settled),
-            Ok(Settling::NeedsStop(settled)) => return Left::NeedsStop(settled),
-            Err(refusal) => return Left::Refused(refusal),
+        let settled = match self.settling(behind, timer).await {
+            Settling::Settled(settled) => settled,
+            hung @ (Settling::Hung(_) | Settling::NeedsStop(_)) => return Reply::Settled(hung),
         };
-        match self.unlink(leave.at, timer.now()) {
-            Ok(on_the_air) => Left::Left {
+        match self.unlink(at, timer.now()) {
+            Ok(on_the_air) => Reply::Left {
                 settled,
                 on_the_air,
             },
-            Err(refusal) => Left::Refused(refusal),
+            Err(refusal) => Reply::Refused(refusal),
         }
     }
 
-    /// End one interface while frames go to a peer of the other.
+    /// End one interface while frames go to a peer of the other: the time that the end took.
     async fn end_interface(
         &mut self,
-        asked: service::EndInterface,
+        of: service::Interface,
+        behind: u16,
         timer: &RadioTimer<'_>,
-    ) -> InterfaceEnded {
-        match self.ends_interface(&asked, timer).await {
-            Ok(Some((settled, took))) => InterfaceEnded::Ended {
-                settled,
-                micros: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
-            },
-            Ok(None) => InterfaceEnded::Hung,
-            Err(refusal) => InterfaceEnded::Refused(refusal),
+    ) -> Reply {
+        let hung @ (Settling::Hung(_) | Settling::NeedsStop(_)) =
+            self.settling(behind, timer).await
+        else {
+            return self
+                .ends_interface(of, timer)
+                .await
+                .unwrap_or_else(Reply::Refused);
+        };
+        Reply::Settled(hung)
+    }
+
+    async fn ends_interface(
+        &mut self,
+        of: service::Interface,
+        timer: &RadioTimer<'_>,
+    ) -> Result<Reply, Refusal> {
+        let began = timer.now();
+        let until = began.checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        let owed = role::ends_interface(self.on(began), of)?;
+        self.owed = self.owed.and(owed);
+        loop {
+            let (owed, now) = role::interface_now(self.on(timer.now()), of);
+            self.owed = self.owed.and(owed);
+            if now == role::InterfaceNow::Ended {
+                let took = timer.now().saturating_duration_since(began);
+                return Ok(Reply::Ended {
+                    micros: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
+                });
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return Ok(Reply::Hung);
+            }
         }
     }
 
-    /// The chains of the other's frames and the time that the end took; `None`: not within the bound.
-    async fn ends_interface(
-        &mut self,
-        asked: &service::EndInterface,
-        timer: &RadioTimer<'_>,
-    ) -> Result<Option<(Settled, Duration)>, Refusal> {
-        let beside = service::Send {
-            to: asked.beside,
-            first: asked.first,
-            frames: asked.frames,
-            pace: Pace::AtOnce,
-            category: service::Category::BestEffort,
-        };
-        // Behind the pass in which a chain settled the next one is out.
-        let Settling::Settled(_) = self.settling(&beside, asked.frames / 2, timer).await? else {
-            return Ok(None);
-        };
-        let began = timer.now();
-        let until = began.checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        let owed = role::ends_interface(self.on(began), asked.of)?;
-        self.owed = self.owed.and(owed);
-        let took = loop {
-            let (owed, now) = role::interface_now(self.on(timer.now()), asked.of);
-            self.owed = self.owed.and(owed);
-            if now == role::InterfaceNow::Ended {
-                break timer.now().saturating_duration_since(began);
-            }
-            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
-                self.ends.net.withdraw();
-                return Ok(None);
-            }
-        };
-        let settled = self.settled(asked.frames, timer).await;
-        Ok(settled.map(|settled| (settled, took)))
-    }
-
-    /// The radio away and back in each round while half of its frames are to go.
+    /// The radio away and back while frames go.
     async fn moves_under(
         &mut self,
         mut run: OnAir<'id>,
-        asked: service::MoveUnder,
+        (away, home): (u8, u8),
+        behind: u16,
         timer: &RadioTimer<'_>,
-    ) -> (MovedUnder, OnAir<'id>) {
-        let mut all = Settled::default();
-        let mut longest = 0;
-        for round in 0..u16::from(asked.rounds) {
-            let send = service::Send {
-                to: asked.to,
-                first: asked.first.wrapping_add(round.wrapping_mul(asked.frames)),
-                frames: asked.frames,
-                pace: Pace::AtOnce,
-                category: service::Category::BestEffort,
-            };
-            match self.settling(&send, asked.frames / 2, timer).await {
-                Ok(Settling::Settled(_)) => {}
-                Ok(Settling::Hung(_) | Settling::NeedsStop(_)) => return (MovedUnder::Hung, run),
-                Err(refusal) => return (MovedUnder::Refused(refusal), run),
-            }
-            for (to, stay) in [(asked.away, Stay::Away), (asked.home, Stay::Back)] {
-                let (moved, left) = self.moves(run, service::Move { to, stay }, timer).await;
-                run = left;
-                match (moved, stay) {
-                    (Moved::Moved { shut_micros, .. }, Stay::Away) => {
-                        longest = shut_micros.max(longest);
-                    }
-                    (Moved::Moved { .. }, Stay::Home | Stay::Back) => {}
-                    (Moved::Refused(refusal), _) => return (MovedUnder::Refused(refusal), run),
-                    (Moved::Hung | Moved::Failed, _) => return (MovedUnder::Hung, run),
-                }
-            }
-            match self.settled(asked.frames, timer).await {
-                Some(settled) => all = sum(&all, &settled),
-                None => return (MovedUnder::Hung, run),
+    ) -> (Reply, OnAir<'id>) {
+        let hung = self.settling(behind, timer).await;
+        if !matches!(hung, Settling::Settled(_)) {
+            return (Reply::Settled(hung), run);
+        }
+        let mut shut = 0;
+        for (to, stay) in [(away, Stay::Away), (home, Stay::Back)] {
+            let (moved, left) = self.moves(run, service::Move { to, stay }, timer).await;
+            run = left;
+            match (moved, stay) {
+                (Moved::Moved { shut_micros, .. }, Stay::Away) => shut = shut_micros,
+                (Moved::Moved { .. }, Stay::Home | Stay::Back) => {}
+                (Moved::Refused(refusal), _) => return (Reply::Refused(refusal), run),
+                (Moved::Hung | Moved::Failed, _) => return (Reply::Hung, run),
             }
         }
-        let moved = MovedUnder::Moved {
-            settled: all,
-            shut_micros: longest,
-            taken_back: self.taken_back(),
-        };
-        (moved, run)
+        (Reply::CameBack { shut_micros: shut }, run)
     }
 
     /// The chains that the port took back in the run.
@@ -1037,26 +956,6 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             edge_missed: counts.edge_missed,
             gate_closed: counts.gate_closed,
             rts_unnamed: counts.rts_unnamed,
-        }
-    }
-
-    /// Pass until `chains` settled since the last [`Self::settling`] began; `None`: not within the
-    /// bound.
-    async fn settled(&mut self, chains: u16, timer: &RadioTimer<'_>) -> Option<Settled> {
-        let until = timer.now().checked_add(BOUND)?;
-        loop {
-            let settled = Settled {
-                lost: self.ends.losses.lost,
-                ..self.ends.rates.settled.get()
-            };
-            if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
-                return Some(settled);
-            }
-            if timer.now() >= until {
-                self.ends.net.withdraw();
-                return None;
-            }
-            let _passed = self.pass(timer, timer.wait_until(until)).await;
         }
     }
 
@@ -1071,75 +970,31 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Ok(count(out.get()))
     }
 
-    /// Offer the frames of `asked` and wait for the ends of `chains` of them.
-    async fn settling(
-        &mut self,
-        asked: &service::Send,
-        chains: u16,
-        timer: &RadioTimer<'_>,
-    ) -> Result<Settling, Refusal> {
-        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
-            return Err(Refusal::Frames);
-        }
-        let peer = role::numbered(asked.to)?;
-        if self.ends.net.address(peer).is_none() {
-            return Err(Refusal::NotLinked);
-        }
-        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        self.ends.rates.settled.set(Settled::default());
-        self.ends.losses.lost = 0;
-        let to = (peer, priority_of(asked.category));
-        let mut offers = Offers::Due {
-            number: asked.first,
-            left: asked.frames,
-            at: timer.now(),
+    /// Wait until `chains` settled since the counts began.
+    async fn settling(&mut self, chains: u16, timer: &RadioTimer<'_>) -> Settling {
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return Settling::Hung(self.counted());
         };
         loop {
-            offers = offers.offer(asked.pace, self.ends.net, to, timer.now());
-            let next = match offers {
-                Offers::Due { at, .. } => at.min(until),
-                Offers::Done => until,
-            };
-            let passed = self.pass(timer, timer.wait_until(next)).await;
-            let settled = Settled {
-                lost: self.ends.losses.lost,
-                ..self.ends.rates.settled.get()
-            };
-            if self.ends.net.received.needs_stop {
-                return Ok(Settling::NeedsStop(settled));
+            let settled = self.counted();
+            if self.ends.net.needs_stop {
+                return Settling::NeedsStop(settled);
             }
             if ended(&settled) >= chains {
-                return Ok(Settling::Settled(settled));
+                return Settling::Settled(settled);
             }
-            if let Passed::Command = passed
-                && timer.now() >= until
-            {
-                self.ends.net.withdraw();
-                return Ok(Settling::Hung(settled));
+            if timer.now() >= until {
+                return Settling::Hung(settled);
             }
+            let _passed = self.pass(timer, timer.wait_until(until)).await;
         }
     }
 
-    /// Pass until `frames` whole frames more came.
-    async fn receives(&mut self, frames: u16, timer: &RadioTimer<'_>) {
-        let whole = |received: &Received| {
-            received
-                .from
-                .iter()
-                .fold(0_u16, |sum, of| sum.saturating_add(of.whole))
-        };
-        self.ends.net.received = Received::default();
-        while whole(&self.ends.net.received) < frames {
-            let _turned = self.pass(timer, pending()).await;
-        }
-    }
-
-    /// What was received since this was asked last.
+    /// What this level counts of what was received since it was asked last.
     fn taken(&mut self) -> Received {
         let before = self.refusals;
         let now = role::refusals(self.engine).unwrap_or(before);
         self.refusals = now;
-        let received = core::mem::take(&mut self.ends.net.received);
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
         Received {
@@ -1148,7 +1003,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             taken_back: self.taken_back(),
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
-            ..received
+            needs_stop: self.ends.net.needs_stop,
+            ..Received::default()
         }
     }
 }
@@ -1198,6 +1054,14 @@ fn others(refusals: &RxRefusals) -> u16 {
     .fold(0, u16::saturating_add)
 }
 
+/// What `done` came to, `answer` the host's where it was done.
+fn host(done: Result<(), Refusal>, answer: Answer) -> Reply {
+    match done {
+        Ok(()) => Reply::Host(answer),
+        Err(refusal) => Reply::Refused(refusal),
+    }
+}
+
 /// A count or a size of this chip.
 fn count(size: usize) -> u32 {
     u32::try_from(size).unwrap_or(u32::MAX)
@@ -1206,8 +1070,8 @@ fn count(size: usize) -> u32 {
 /// The radio's start failed at a step: every command is refused until the next boot.
 async fn failed(mut commands: &mut Work) -> ! {
     loop {
-        let (command, reply) = lent::next(commands).await;
-        commands = reply.answer(refused(&command, Refusal::StepFailed));
+        let (_, reply) = lent::next(commands).await;
+        commands = reply.answer(Reply::Refused(Refusal::StepFailed));
     }
 }
 
@@ -1218,52 +1082,5 @@ const fn ended(settled: &Settled) -> u16 {
         settled.by_interrupt.saturating_add(settled.otherwise)
     } else {
         settled.acknowledged.saturating_add(settled.lost)
-    }
-}
-
-/// Two counts as one.
-const fn sum(one: &Settled, other: &Settled) -> Settled {
-    Settled {
-        by_interrupt: one.by_interrupt.saturating_add(other.by_interrupt),
-        otherwise: one.otherwise.saturating_add(other.otherwise),
-        acknowledged: one.acknowledged.saturating_add(other.acknowledged),
-        unanswered: one.unanswered.saturating_add(other.unanswered),
-        collided: one.collided.saturating_add(other.collided),
-        withdrawn: one.withdrawn.saturating_add(other.withdrawn),
-        lost: one.lost.saturating_add(other.lost),
-        aggregates: one.aggregates.saturating_add(other.aggregates),
-        longest: if one.longest > other.longest {
-            one.longest
-        } else {
-            other.longest
-        },
-    }
-}
-
-/// `command`'s answer that nothing was done for `refusal`.
-const fn refused(command: &Command, refusal: Refusal) -> Answer {
-    match command {
-        Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
-        Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
-        Command::Listen(_) => Answer::Listening(Listening::Refused(refusal)),
-        Command::Agree(_) => Answer::Agreed(Agreed::Refused(refusal)),
-        Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
-        Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
-        Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
-        Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
-        Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
-        Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
-        Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
-        Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
-        Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
-        Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
-        Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
-        Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
-        Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
-        Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
-        Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
-        Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
-        Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
-        Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }
 }
