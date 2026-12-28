@@ -90,7 +90,7 @@ pub(super) enum Run<S> {
     Keyed(S, Keyed, Air),
     /// Every client leaves, or left with the port's stop; then the interface is left empty, and the
     /// application is told.
-    Stopping(Interface, Curve, Air),
+    Stopping(Interface, Air),
     /// The application is told that the network is not up.
     Refused(NotStarted),
 }
@@ -146,14 +146,6 @@ pub(super) enum Interface {
     Up,
     /// The stop is.
     Stopping,
-}
-
-/// Whether a run that stops waits for an operation of the curve engine that is on its way.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Curve {
-    Awaited,
-    /// The port stopped under the run, and the operation is not the port's.
-    Left,
 }
 
 /// A run, as the inputs ask of it.
@@ -255,7 +247,7 @@ impl<S> Run<S> {
     /// left.
     fn stop(&mut self) -> Result<(), ApNotServing> {
         let (has, air) = self.interface().ok_or(ApNotServing)?;
-        *self = Self::Stopping(has, Curve::Awaited, air);
+        *self = Self::Stopping(has, air);
         Ok(())
     }
 
@@ -272,32 +264,22 @@ impl<S> Run<S> {
     /// The port stopped under it: it stops as any, since the engine has the facts of its BSS until
     /// the end of its stop.
     fn finish(&mut self) {
-        match (self.interface(), &mut *self) {
-            (Some((has, air)), _) => *self = Self::Stopping(has, Curve::Left, air),
-            (None, Self::Stopping(_, curve, _)) => *curve = Curve::Left,
-            (None, Self::Idle | Self::Keyed(..) | Self::Refused(_)) => {}
-        }
-    }
-
-    /// Whether its stop waits for the curve engine.
-    const fn curve(&self) -> Curve {
-        match self {
-            Self::Stopping(_, curve, _) => *curve,
-            Self::Idle | Self::Keyed(..) | Self::Refused(_) => Curve::Awaited,
+        if let Some((has, air)) = self.interface() {
+            *self = Self::Stopping(has, air);
         }
     }
 
     /// Where it is on the air, from its start to the end of its stop.
     const fn air(&self) -> Option<Air> {
         match self {
-            Self::Keyed(_, _, air) | Self::Stopping(_, _, air) => Some(*air),
+            Self::Keyed(_, _, air) | Self::Stopping(_, air) => Some(*air),
             Self::Idle | Self::Refused(_) => None,
         }
     }
 
     const fn air_mut(&mut self) -> Option<&mut Air> {
         match self {
-            Self::Keyed(_, _, air) | Self::Stopping(_, _, air) => Some(air),
+            Self::Keyed(_, _, air) | Self::Stopping(_, air) => Some(air),
             Self::Idle | Self::Refused(_) => None,
         }
     }
@@ -451,10 +433,6 @@ impl Security {
 
     pub(super) fn started(&mut self, starts: Result<Instant, NotStarted>) {
         of_run!(self, run => run.started(starts));
-    }
-
-    pub(super) const fn curve(&self) -> Curve {
-        of_run!(self, run => run.curve())
     }
 
     pub(super) const fn stopped(&mut self) {

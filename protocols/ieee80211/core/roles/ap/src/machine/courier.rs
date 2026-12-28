@@ -32,6 +32,8 @@ pub trait AccessPointTypes {
     /// The buffer that the port lent for a frame of the access point's. The longest is of
     /// [`AP_FRAME_CAPACITY`] octets; one that does not fit does not go.
     type Block: FrameRoom;
+    /// The right to ask the curve's engine: spent by an operation, and back with its completion.
+    type Curve;
 }
 
 /// The ticket of a command of the BSS's lane.
@@ -63,6 +65,8 @@ pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: us
     /// The place in which the key of its group crosses.
     pub key: EmptyBssKeyRoom,
     pub clients: [ClientPermits<T>; CLIENTS],
+    /// The right to ask the curve's engine.
+    pub curve: T::Curve,
 }
 
 impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIENTS> {
@@ -81,6 +85,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
             bss,
             key,
             clients,
+            curve,
         } = self;
         AccessPointReturns {
             frames: [
@@ -96,6 +101,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
             bss,
             key,
             clients,
+            curve,
         }
     }
 }
@@ -117,6 +123,7 @@ pub struct AccessPointReturns<T: AccessPointTypes, K: 'static, const CLIENTS: us
     bss: EmptyBssRoom<K>,
     key: EmptyBssKeyRoom,
     clients: [ClientPermits<T>; CLIENTS],
+    curve: T::Curve,
 }
 
 /// What the return of one block comes to.
@@ -134,6 +141,8 @@ pub struct AccessPointLeft<T: AccessPointTypes, K: 'static, const CLIENTS: usize
     pub bss: EmptyBssRoom<K>,
     pub key: EmptyBssKeyRoom,
     pub clients: [ClientPermits<T>; CLIENTS],
+    /// The right to ask the curve's engine.
+    pub curve: T::Curve,
 }
 
 impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointReturns<T, K, CLIENTS> {
@@ -171,6 +180,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointReturns<T, K, CLIE
                 bss: self.bss,
                 key: self.key,
                 clients: self.clients,
+                curve: self.curve,
             }),
             frames => BlockReturned::Yet(Self { frames, ..self }),
         }
@@ -243,6 +253,8 @@ pub(super) struct Permits<T: AccessPointTypes, K: 'static, const CLIENTS: usize>
     switch: Permit<Ticket<bss_kind::Switch, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
+    /// The right to ask the curve's engine: out with an operation, back with its completion.
+    curve: Permit<T::Curve, ()>,
 }
 
 /// The commands of an access point.
@@ -295,6 +307,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             bss,
             key,
             clients,
+            curve,
         } = permits;
         let [first, second, third, fourth] = blocks;
         let [one, two, three, four] = tickets.frames;
@@ -313,6 +326,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 link: Permit::Home(client.link),
                 key: Permit::Home(client.key),
             }),
+            curve: Permit::Home(curve),
         })
     }
 
@@ -389,6 +403,18 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 && has.switch.is_home()
                 && has.clients.iter().all(OfClient::is_home)
         })
+    }
+
+    /// The right to ask the curve's engine; `None` while an operation is on its way.
+    pub(super) fn curve(&mut self) -> Option<T::Curve> {
+        self.permits_mut()?.curve.take(())
+    }
+
+    /// An operation ended, and the right is here again.
+    pub(super) fn curve_ended(&mut self, right: T::Curve) {
+        if let Some(has) = self.permits_mut() {
+            let _: Option<()> = has.curve.back(right);
+        }
     }
 
     /// Whether the protection of the members may be told.
@@ -689,7 +715,8 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
 
     /// Everything, once nothing is on its way.
     pub(super) fn give(&mut self) -> Option<AccessPointPermits<T, K, CLIENTS>> {
-        if !(self.quiet() && self.may_start()) {
+        let asks = self.permits().is_some_and(|has| has.curve.is_home());
+        if !(self.quiet() && self.may_start() && asks) {
             return None;
         }
         let Self::Holds(Permits {
@@ -707,6 +734,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             switch: Permit::Home(switch),
             stop: Permit::Home(stop),
             clients,
+            curve: Permit::Home(curve),
         }) = core::mem::replace(self, Self::Empty)
         else {
             // Everything is home, or was given.
@@ -726,6 +754,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             bss,
             key,
             clients: clients.into_array().ok()?,
+            curve,
         })
     }
 }

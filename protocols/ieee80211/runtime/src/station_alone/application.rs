@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ArbiterPool, FrameRoom, InstanceChannel, Signal, SignalMetadata,
 };
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy};
-use oer_protocols_ieee80211_core_controller::failing::{IsDown, RadioPolicy};
+use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::station::{
     Connected, Link, StationAlone, StationAsk, StationFailure, StationParts, StationPolicy,
@@ -192,26 +192,35 @@ pub trait Composed: 'static {
 /// The capabilities of its port.
 type Caps<X> = <<X as Composed>::Channel as InstanceChannel>::Caps;
 
-/// The station's types, of the installation `'id`.
-pub struct Types<'id, X>(PhantomData<fn(&'id X) -> &'id X>);
+/// The right to ask the curve's engine: the asking end itself, which an operation spends and its answer gives
+/// back.
+pub type Curve<'p> = Asking<'p, Question<StationAsker>, Completion<StationAsker>>;
+/// The right to have all under the port taken down, the same.
+pub type Down<'p, X> = Asking<'p, <X as Composed>::Down, ()>;
 
-impl<'id, X: Composed> StaTypes for Types<'id, X> {
+/// The station's types, of the installation `'id` of a program whose places live for `'p`.
+pub struct Types<'id, 'p, X>(PhantomData<fn(&'id X) -> &'id X>, PhantomData<&'p ()>);
+
+impl<'id, 'p, X: Composed> StaTypes for Types<'id, 'p, X> {
     type ArbiterPath = Child<Installation<'id>, 0>;
     type ConfigurationPath = Child<Installation<'id>, 1>;
     type Ticket = StationTicket<X::OfStation>;
     type Block = X::Block;
     type RxMeta = X::Meta;
+    type Curve = Curve<'p>;
 }
 
-type Alone<'r, 'id, X> = StationAlone<'r, 'id, Types<'id, X>, <X as Composed>::Channel>;
+type Alone<'r, 'id, 'p, X> = StationAlone<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
 type Ticket<X> = RadioTicket<<X as Composed>::OfRadio>;
-type Left<'id, X> = StationLeft<Types<'id, X>, Caps<X>>;
+type Left<'id, 'p, X> = StationLeft<Types<'id, 'p, X>, Caps<X>>;
 /// What lies in the place of the arbiter.
 pub type ArbiterOf<'id, X> = Arbiter<'id, <X as Composed>::Channel, Child<Installation<'id>, 0>>;
 /// What lies in the place of the station's machine.
-pub type MachineOf<'r, 'id, X> = StationRoom<'r, 'id, Types<'id, X>, <X as Composed>::Channel>;
+pub type MachineOf<'r, 'id, 'p, X> =
+    StationRoom<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
 /// What lies in the place of the controller.
-pub type ControllerOf<'a, 'r, 'id, X> = Controller<'a, 'id, Alone<'r, 'id, X>, Ticket<X>>;
+pub type ControllerOf<'a, 'r, 'id, 'p, X> =
+    Controller<'a, 'id, Alone<'r, 'id, 'p, X>, Ticket<X>, Down<'p, X>>;
 
 /// The grounds of one installation's machines, each as large as what lies in it: [`ArbiterOf`],
 /// [`MachineOf`] and [`ControllerOf`].
@@ -221,14 +230,17 @@ pub struct Grounds<'g, const ARBITER: usize, const MACHINE: usize, const CONTROL
     pub controller: &'g mut Ground<CONTROLLER>,
 }
 
-/// What a controller is made with and leaves whole: the tickets of its lanes, and the rooms in which its
-/// words cross.
-pub struct AtRest<X: Composed> {
+/// What a controller is made with and leaves whole: the tickets of its lanes, the rooms in which its words
+/// cross, and its rights to ask the owner of the curve's engine and the one of what is under the port. All
+/// three stand on one level.
+pub struct AtRest<'p, X: Composed> {
     pub radio: RadioTickets<RadioTicket<X::OfRadio>>,
     pub station: StationTickets<StationTicket<X::OfStation>>,
     pub link: EmptyLinkRoom<Caps<X>>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
+    pub curve: Curve<'p>,
+    pub under_the_port: Down<'p, X>,
 }
 
 /// The controller's ends of its three lanes.
@@ -247,57 +259,30 @@ pub struct Policies<C: InstanceChannel> {
     pub radio: &'static RadioPolicy,
 }
 
-/// An exchange's asking end, which is spent while its question is in work.
-enum Line<'e, Q, A> {
-    Home(Asking<'e, Q, A>),
+/// A question of one kind that is in work, and nothing between two: whoever asks the next has the end, which
+/// the answer brought back.
+enum InWork<'e, Q, A> {
+    Nothing,
     Out(Asked<'e, Q, A>),
-    /// Taken out for one step, which puts the next.
-    Between,
 }
 
-impl<Q, A> Line<'_, Q, A> {
-    /// Ask `question`. One that is in work stays, and nothing is asked: what asks here has one
-    /// question at a time.
-    fn ask(&mut self, question: Q) {
-        *self = match core::mem::replace(self, Self::Between) {
-            Self::Home(end) => Self::Out(end.ask(question)),
-            busy @ (Self::Out(_) | Self::Between) => busy,
-        };
-    }
+/// An answer, or the question that nobody answers, and the end to ask by.
+type Answered<'e, Q, A> = (Result<A, LetGo<Q>>, Asking<'e, Q, A>);
 
-    /// The answer, or the question that nobody answers, if one was asked; else `cx` is woken by it.
-    fn answer(&mut self, cx: &mut Context<'_>) -> Option<Result<A, LetGo<Q>>> {
-        let (line, came) = match core::mem::replace(self, Self::Between) {
+impl<'e, Q, A> InWork<'e, Q, A> {
+    /// What came of the question, if one is in work; else `cx` is woken by it.
+    fn answer(&mut self, cx: &mut Context<'_>) -> Option<Answered<'e, Q, A>> {
+        match core::mem::replace(self, Self::Nothing) {
+            Self::Nothing => None,
             Self::Out(asked) => match asked.poll(cx) {
-                Ok((came, end)) => (Self::Home(end), Some(came)),
-                Err(asked) => (Self::Out(asked), None),
+                Ok(answered) => Some(answered),
+                Err(asked) => {
+                    *self = Self::Out(asked);
+                    None
+                }
             },
-            rests @ (Self::Home(_) | Self::Between) => (rests, None),
-        };
-        *self = line;
-        came
+        }
     }
-
-    /// Wait until no question is in work: what came of the last is nobody's any more.
-    async fn rests(&mut self) {
-        poll_fn(|cx| {
-            drop(self.answer(cx));
-            match self {
-                Self::Out(_) => Poll::Pending,
-                Self::Home(_) | Self::Between => Poll::Ready(()),
-            }
-        })
-        .await;
-    }
-}
-
-/// Whom the controller's task asks: the owner of the curve's engine, and the one of what is under the
-/// port. All three stand on one level.
-pub struct Owners<'p, X: Composed> {
-    pub curve: Asking<'p, Question<StationAsker>, Completion<StationAsker>>,
-    pub under_the_port: Asking<'p, X::Down, ()>,
-    /// To take all of it down.
-    pub down: X::Down,
 }
 
 /// The application's permission of one kind.
@@ -385,9 +370,9 @@ enum Next {
 }
 
 /// Whether the controller goes on.
-enum Life<'id, T, P> {
+enum Life<'id, T, P, D> {
     Serves,
-    Retired(Retired<'id, T, P>),
+    Retired(Retired<'id, T, P, D>),
 }
 
 /// The application's level around the controller, for one turn.
@@ -396,21 +381,23 @@ struct Around<'t, 'c, 'd, 'p, 'id, X: Composed, W> {
     side: &'t mut Side<'id>,
     book: &'t mut Book,
     next: Next,
-    curve: &'t mut Line<'p, Question<StationAsker>, Completion<StationAsker>>,
-    under: &'t mut Line<'p, X::Down, ()>,
+    curve: &'t mut InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
+    under: &'t mut InWork<'p, X::Down, ()>,
     down: X::Down,
     drops: &'t mut W,
-    life: &'t mut Life<'id, Ticket<X>, Left<'id, X>>,
+    life: &'t mut Life<'id, Ticket<X>, Left<'id, 'p, X>, Down<'p, X>>,
     cx: &'t mut Context<'c>,
 }
 
-impl<'r, 'id, X, W, S> Above<'id, Alone<'r, 'id, X>, Ticket<X>, S>
-    for Around<'_, '_, '_, '_, 'id, X, W>
+impl<'r, 'id, 'p, X, W, S> Above<'id, Alone<'r, 'id, 'p, X>, Ticket<X>, S>
+    for Around<'_, '_, '_, 'p, 'id, X, W>
 where
     X: Composed,
     W: EventSink<StaRxError<S>>,
     S: Copy,
 {
+    type Down = Down<'p, X>;
+
     fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
         Some(match core::mem::replace(&mut self.next, Next::Nothing) {
             Next::Nothing => return None,
@@ -467,25 +454,26 @@ where
         self.drops.event(why);
     }
 
-    fn compute(&mut self, operation: Operation<'_, StationAsker>) {
-        self.curve.ask(Question::of(operation));
+    fn compute(&mut self, (operation, end): (Operation<'_, StationAsker>, Curve<'p>)) {
+        // Whoever has the end has no question in work.
+        *self.curve = InWork::Out(end.ask(Question::of(operation)));
     }
 
-    fn completion(&mut self) -> Option<Completion<StationAsker>> {
-        let came = self.curve.answer(self.cx)?;
-        Some(came.unwrap_or_else(|LetGo(question)| question.stopped()))
+    fn completion(&mut self) -> Option<(Completion<StationAsker>, Curve<'p>)> {
+        let (came, end) = self.curve.answer(self.cx)?;
+        let completion = came.unwrap_or_else(|LetGo(question)| question.stopped());
+        Some((completion, end))
     }
 
-    fn take_down(&mut self) {
-        self.under.ask(self.down);
+    fn take_down(&mut self, end: Down<'p, X>) {
+        *self.under = InWork::Out(end.ask(self.down));
     }
 
-    fn is_down(&mut self) -> Option<IsDown> {
-        // An owner that is gone took all of it down as it went.
-        self.under.answer(self.cx).map(|_| IsDown)
+    fn is_down(&mut self) -> Option<Down<'p, X>> {
+        self.under.answer(self.cx).map(|(_, end)| end)
     }
 
-    fn retired(&mut self, retired: Retired<'id, Ticket<X>, Left<'id, X>>) {
+    fn retired(&mut self, retired: Retired<'id, Ticket<X>, Left<'id, 'p, X>, Down<'p, X>>) {
         *self.life = Life::Retired(retired);
     }
 }
@@ -500,11 +488,12 @@ fn give<Q, A>(end: &mut Answering<'_, Q, A>, answer: A) {
 /// What the task has for the program's life beside its machines' grounds.
 pub struct Program<'p, X: Composed, const UNITS: usize> {
     pub ends: Ends<'p, X, UNITS>,
-    pub rest: AtRest<X>,
+    pub rest: AtRest<'p, X>,
     /// The first block of each installation, from the radio's level.
     pub blocks: WakingSpscReceiver<'p, X::Block, 1>,
     pub answers: Answers<'p, Caps<X>>,
-    pub owners: Owners<'p, X>,
+    /// What the owner of all under the port is asked, to take it down.
+    pub down: X::Down,
 }
 
 /// What each turn is lent for the program's life.
@@ -522,6 +511,7 @@ pub struct Lent<'t, E, G, V, W> {
 /// `config` is what each station is built of. This task is told by `told` of what goes up its lanes, and
 /// tells the radio's level by `level`.
 pub async fn serve<
+    'p,
     X,
     E,
     G,
@@ -533,7 +523,7 @@ pub async fn serve<
     const MACHINE: usize,
     const CONTROLLER: usize,
 >(
-    program: Program<'_, X, UNITS>,
+    program: Program<'p, X, UNITS>,
     grounds: Grounds<'_, ARBITER, MACHINE, CONTROLLER>,
     (config, policies): (impl Fn() -> StaConfig<X::Channel>, &Policies<X::Channel>),
     lent: Lent<'_, E, G, V, W>,
@@ -553,14 +543,10 @@ where
         mut rest,
         mut blocks,
         mut answers,
-        owners,
-    } = program;
-    let Owners {
-        curve,
-        under_the_port,
         down,
-    } = owners;
-    let (mut curve, mut under) = (Line::Home(curve), Line::Home(under_the_port));
+    } = program;
+    // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
+    let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
     let mut book = Book::new();
     loop {
         let block = loop {
@@ -589,6 +575,8 @@ where
                         link,
                         pairwise,
                         group,
+                        curve: ask_curve,
+                        under_the_port,
                     } = rest;
                     let permits = StationPermits {
                         tickets: station,
@@ -596,8 +584,9 @@ where
                         link,
                         pairwise,
                         group,
+                        curve: ask_curve,
                     };
-                    let (machine, credits) = Station::<'_, '_, Types<'_, X>, X::Channel>::build(
+                    let (machine, credits) = Station::<'_, '_, Types<'_, 'p, X>, X::Channel>::build(
                         machine.lay(),
                         config(),
                         StationResources { places, permits },
@@ -608,12 +597,12 @@ where
                         credits,
                         policy: policies.station,
                     };
-                    let (mut controller, permissions) = ControllerOf::<'_, '_, '_, X>::place(
+                    let (mut controller, permissions) = ControllerOf::<'_, '_, '_, 'p, X>::place(
                         controller.lay(),
                         arbiter,
                         parts,
                         radio,
-                        policies.radio,
+                        (policies.radio, under_the_port),
                     );
                     let Permissions { roles, shutdown } = permissions;
                     let mut side = Side {
@@ -675,6 +664,7 @@ where
                                 link,
                                 pairwise,
                                 group,
+                                curve,
                             } = retired.roles;
                             let rest = AtRest {
                                 radio: retired.radio,
@@ -682,6 +672,8 @@ where
                                 link,
                                 pairwise,
                                 group,
+                                curve,
+                                under_the_port: retired.down,
                             };
                             return (((), ()), rest);
                         }
@@ -704,11 +696,9 @@ where
             );
             installed.await
         };
-        // An operation of the station that is no more ends for nobody.
-        curve.rests().await;
-        under.rests().await;
-        under.ask(down);
-        under.rests().await;
+        // An owner that is gone took all of it down as it went.
+        let (_, end) = rest.under_the_port.ask(down).answered().await;
+        rest.under_the_port = end;
         book.stands(Book::new().standing);
         give(&mut answers.stop, ());
     }

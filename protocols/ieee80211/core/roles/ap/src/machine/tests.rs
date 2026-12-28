@@ -120,7 +120,14 @@ const METRIC: LinkMetric = LinkMetric::new(
 impl AccessPointTypes for Types {
     type Tickets = ();
     type Block = Block;
+    type Curve = MayAsk;
 }
+
+/// The right to ask the curve engine.
+struct MayAsk;
+
+/// What an engine answers, with the right again.
+type Computed = (Completion<ResponderAsker>, MayAsk);
 
 /// A block of a port.
 struct Block(Vec<u8>);
@@ -156,6 +163,7 @@ fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
             link: leaked(),
             key: leaked(),
         }),
+        curve: MayAsk,
     }
 }
 
@@ -295,8 +303,8 @@ enum Lane {
 enum CurveEngine {
     /// Each operation ends at once.
     Runs,
-    /// Each ends when the test hands its completion in.
-    Holds(Vec<Completion<ResponderAsker>>),
+    /// Each ends when the test hands its completion in, with the right that it was asked with.
+    Holds(Vec<Computed>),
 }
 
 /// What the network says of its country, whose channels are 1 and 6.
@@ -501,8 +509,8 @@ impl<'p> Bench<'p> {
                 return core::mem::take(&mut self.did).join(", ");
             };
             let word = match action {
-                ApAction::Compute(operation) => {
-                    let completion = oer_portable_crypto_software_curve::run(operation);
+                ApAction::Compute(operation, right) => {
+                    let completion = (oer_portable_crypto_software_curve::run(operation), right);
                     match &mut self.curve {
                         CurveEngine::Runs => {
                             self.ap.computed(completion, now, &mut self.random);

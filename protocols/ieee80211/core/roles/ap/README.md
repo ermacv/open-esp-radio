@@ -107,7 +107,7 @@ table, run through the public calls.
   ends a run whose port stopped, erases its secrets in place and tells no client. Either ends with
   the engine's stop of the BSS, whose end brings the place of the BSS's facts back: the next run
   starts behind it. An operation of the curve engine on its way is waited for by
-  `stop`, as a frame is, and not by `finish`: it is not the port's.
+  neither: its answer says nothing to the next run. `give` waits for it, whose permits have the right to ask.
 
 ## A WPA3 network
 
@@ -119,7 +119,8 @@ point.**
   its token for the network's name, derived once by the composition.
 - The exchanges are `oer-protocols-ieee80211-core-security-rsn`'s
   (`sae::responder`). They compute on a curve engine outside the machine:
-  `ApAction::Compute` is started, and `computed` brings its completion.
+  `ApAction::Compute` is started with the right to ask (`AccessPointTypes::Curve`), and `computed` brings its
+  completion and the right again.
 - A station whose Confirm verified has a place, or is refused by its Confirm
   with status 17. Its PMK stays in the PMKSA cache of the run, ten of them.
   With more clients than that proving themselves at once, one whose PMK was

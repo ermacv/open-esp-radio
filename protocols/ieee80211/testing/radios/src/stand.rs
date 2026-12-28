@@ -29,7 +29,7 @@ use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterPolicy, StationPlaces
 use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointFailure, AccessPointRefusal,
 };
-use oer_protocols_ieee80211_core_controller::failing::{IsDown, RadioPolicy, RadioPolicyValues};
+use oer_protocols_ieee80211_core_controller::failing::{RadioPolicy, RadioPolicyValues};
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{
@@ -77,6 +77,7 @@ use oer_protocols_ieee80211_wire::station::{
 };
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
+use crate::curve::{Curve, Owner, Right};
 use crate::engine::ByEngine;
 use crate::ether::End;
 use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client, credential};
@@ -102,6 +103,7 @@ impl<'id, 's, B: FrameRoom> StaTypes for Types<'id, 's, B> {
     type Ticket = station::StationTicket<Scope<'s>>;
     type Block = B;
     type RxMeta = ModelMeta;
+    type Curve = Right<StationAsker>;
 }
 
 type Alone<'r, 'id, 's, B> = StationAlone<'r, 'id, Types<'id, 's, B>, On>;
@@ -223,6 +225,8 @@ pub enum Do {
     Data(&'static [u8], Option<u8>),
     /// Nothing but this time.
     Waits(u32),
+    /// The owner of the curve's engine answers the operation that waits for it, or goes ([`Owner`]).
+    Answers,
 }
 
 /// How many keys an interface of the port holds.
@@ -501,6 +505,10 @@ where
     }
 }
 
+/// The right to have all under the port taken down.
+#[derive(Debug)]
+pub struct ToTakeDown;
+
 /// What a script has of an application: what it asks next, and what it was told and when.
 pub(crate) struct Log {
     pub asks: VecDeque<Do>,
@@ -510,8 +518,10 @@ pub(crate) struct Log {
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
+    /// The script says that the engine's owner goes on.
+    pub answers: bool,
     /// What is under the port is down, which nobody will tell of again.
-    pub down: Option<IsDown>,
+    pub down: Option<ToTakeDown>,
 }
 
 impl Log {
@@ -523,13 +533,14 @@ impl Log {
             links: Vec::new(),
             now: BEGINS,
             computed: false,
+            answers: false,
             down: None,
         }
     }
 
-    pub fn take_down(&mut self) {
+    pub fn take_down(&mut self, right: ToTakeDown) {
         self.tells(Told::TakesDown);
-        assert!(self.down.replace(IsDown).is_none(), "it is asked once");
+        assert!(self.down.replace(right).is_none(), "it is asked once");
     }
 
     pub fn tells(&mut self, told: Told) {
@@ -545,7 +556,7 @@ pub(crate) trait Scripted<'id, R: Roles<'id>, T> {
 
     fn log(&mut self) -> &mut Log;
     /// It names the station's network, or one that is nowhere.
-    fn names(controller: &mut Controller<'_, 'id, R, T>, ours: bool, network: Network);
+    fn names(controller: &mut Controller<'_, 'id, R, T, ToTakeDown>, ours: bool, network: Network);
     /// What the rules look at of a role's command, and of its end.
     fn asks(order: &R::Order) -> Asks;
     fn ends(ended: &R::Ended) -> EndOf;
@@ -560,7 +571,7 @@ impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
         &mut self.log
     }
     fn names(
-        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 's, B>, T>,
+        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 's, B>, T, ToTakeDown>,
         ours: bool,
         network: Network,
     ) {
@@ -603,7 +614,7 @@ struct Application<'id, T, P> {
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
     wanted: bool,
-    retired: Option<Retired<'id, T, P>>,
+    retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
 impl<'id, T, P> Application<'id, T, P> {
@@ -618,6 +629,8 @@ impl<'id, T, P> Application<'id, T, P> {
 impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallible>
     for Application<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>>
 {
+    type Down = ToTakeDown;
+
     fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
         let command = match self.log.asks.front()? {
             Do::Connect => Command::Role(StationAsk::Connect(self.connect.take()?)),
@@ -682,19 +695,22 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
     }
     // A frame may come late, to a station that has gone on.
     fn dropped(&mut self, _: StaRxError<Infallible>) {}
-    fn compute(&mut self, _: Operation<'_, StationAsker>) {
+    fn compute(&mut self, _: (Operation<'_, StationAsker>, Right<StationAsker>)) {
         panic!("an open network asks for no curve");
     }
-    fn completion(&mut self) -> Option<Completion<StationAsker>> {
+    fn completion(&mut self) -> Option<(Completion<StationAsker>, Right<StationAsker>)> {
         None
     }
-    fn take_down(&mut self) {
-        self.log.take_down();
+    fn take_down(&mut self, right: ToTakeDown) {
+        self.log.take_down(right);
     }
-    fn is_down(&mut self) -> Option<IsDown> {
+    fn is_down(&mut self) -> Option<ToTakeDown> {
         self.log.down.take()
     }
-    fn retired(&mut self, retired: Retired<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>>) {
+    fn retired(
+        &mut self,
+        retired: Retired<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>, ToTakeDown>,
+    ) {
         assert!(self.retired.replace(retired).is_none(), "it ends once");
         self.tells(Told::Retired);
     }
@@ -774,7 +790,7 @@ fn passes(level: &mut dyn Level, now: Instant, late: Duration) -> Instant {
 /// Have `controller` and its `application` play the script of `plan` over `level`, a turn over `lanes` after a
 /// turn: how many cuts there were, and the runs that the radio was asked for by their channel.
 pub(crate) async fn plays<'id, R, T, L, A>(
-    controller: &mut Controller<'_, 'id, R, T>,
+    controller: &mut Controller<'_, 'id, R, T, ToTakeDown>,
     lanes: &mut L,
     application: &mut A,
     level: &mut dyn Level,
@@ -783,7 +799,7 @@ pub(crate) async fn plays<'id, R, T, L, A>(
 where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
-    A: Above<'id, R, T, Infallible> + Scripted<'id, R, T>,
+    A: Above<'id, R, T, Infallible, Down = ToTakeDown> + Scripted<'id, R, T>,
     (): EventSink<R::Event>,
 {
     let mut at = 0;
@@ -813,6 +829,10 @@ where
                 A::names(controller, ours, plan.network);
             }
             Do::Waits(millis) => patience = ms(millis),
+            Do::Answers => {
+                application.log().answers = true;
+                application.log().computed = true;
+            }
             Do::Both => application.log().asks.extend([Do::Connect, Do::Start]),
             ask => application.log().asks.push_back(ask),
         }
@@ -961,7 +981,13 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                     plan.silence,
                                     plan.talks,
                                 ),
-                                resources(places, station.tickets, block),
+                                resources(
+                                    places,
+                                    station.tickets,
+                                    block,
+                                    // An open network asks for no curve.
+                                    Curve::new(Owner::Lives).1,
+                                ),
                                 GroupCapacity::<2>::new(),
                             );
                             let roles = StationParts {
@@ -974,12 +1000,12 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                             };
                             let mut place = MaybeUninit::uninit();
                             let (mut controller, permissions) =
-                                Controller::<Alone<'_, '_, '_, X::Block>, _>::place(
+                                Controller::<Alone<'_, '_, '_, X::Block>, _, _>::place(
                                     &mut place,
                                     arbiter,
                                     roles,
                                     RadioTickets::of(radio.tickets),
-                                    plan.radio,
+                                    (plan.radio, ToTakeDown),
                                 );
                             let mut radio_up = radio::ControllerEnd {
                                 commands: radio.send,
@@ -1151,6 +1177,7 @@ pub fn resources<'id, 's, B: FrameRoom, C: InstanceChannel>(
     places: StationPlaces<'id, Child<Installation<'id>, 0>>,
     tickets: [station::StationTicket<Scope<'s>>; STATION_COMMANDS],
     block: B,
+    curve: Right<StationAsker>,
 ) -> StationResources<'id, Types<'id, 's, B>, C> {
     StationResources {
         places,
@@ -1160,6 +1187,7 @@ pub fn resources<'id, 's, B: FrameRoom, C: InstanceChannel>(
             link: leaked(),
             pairwise: leaked(),
             group: leaked(),
+            curve,
         },
     }
 }

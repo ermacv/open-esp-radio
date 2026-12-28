@@ -245,7 +245,9 @@ pub struct StationAlone<'r, 'id, T: StaTypes, C: InstanceChannel> {
     side: Side<'id, T, C>,
 }
 
-impl<'id, T: StaTypes, C: InstanceChannel, L> Controller<'_, 'id, StationAlone<'_, 'id, T, C>, L> {
+impl<'id, T: StaTypes, C: InstanceChannel, L, D>
+    Controller<'_, 'id, StationAlone<'_, 'id, T, C>, L, D>
+{
     /// Name the network of the next attempt. A pause between two attempts is a time for it: the next
     /// one joins that network.
     ///
@@ -572,10 +574,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     type Unit<'u> = StationUnit<'u, T::RxMeta>;
     type Dropped<S> = StaRxError<S>;
     type Operation<'a>
-        = Operation<'a, StationAsker>
+        = (Operation<'a, StationAsker>, T::Curve)
     where
         Self: 'a;
-    type Completion = Completion<StationAsker>;
+    type Completion = (Completion<StationAsker>, T::Curve);
     type Event = StaEvent;
     type Permits = StationLeft<T, C::Caps>;
 
@@ -821,7 +823,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         match machine.poll_action(now, arbiter, StaLent { aes, random }, events) {
             None => Step::Rests,
             Some(StaAction::Command(order)) => Step::Orders(order),
-            Some(StaAction::Compute(operation)) => Step::Computes(operation),
+            Some(StaAction::Compute(operation, right)) => Step::Computes((operation, right)),
             // The link's facts go to the engine with the link itself.
             Some(StaAction::Associated(_)) => Step::Again,
             Some(StaAction::Notify(notice)) => {

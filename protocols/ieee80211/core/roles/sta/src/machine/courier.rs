@@ -27,6 +27,8 @@ pub struct StationPermits<T: StaTypes, K: 'static> {
     pub link: EmptyLinkRoom<K>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
+    /// The right to ask the curve's engine.
+    pub curve: T::Curve,
 }
 
 impl<T: StaTypes, K> StationPermits<T, K> {
@@ -54,6 +56,7 @@ impl<T: StaTypes, K> StationPermits<T, K> {
             link,
             pairwise,
             group,
+            curve,
         } = self;
         let left = StationReturns {
             frame,
@@ -71,6 +74,7 @@ impl<T: StaTypes, K> StationPermits<T, K> {
             link,
             pairwise,
             group,
+            curve,
         };
         (StationCommand::Return(back, block), left)
     }
@@ -93,6 +97,7 @@ pub struct StationReturns<T: StaTypes, K: 'static> {
     link: EmptyLinkRoom<K>,
     pairwise: EmptyKeyRoom,
     group: EmptyGroupRoom,
+    curve: T::Curve,
 }
 
 impl<T: StaTypes, K> StationReturns<T, K> {
@@ -118,17 +123,19 @@ impl<T: StaTypes, K> StationReturns<T, K> {
             link: self.link,
             pairwise: self.pairwise,
             group: self.group,
+            curve: self.curve,
         }
     }
 }
 
 /// What a station leaves whose block the port has again: every ticket of its lane, for the lane's reunion,
-/// and the places of what crossed.
+/// the places of what crossed, and the right to ask the curve's engine.
 pub struct StationLeft<T: StaTypes, K: 'static> {
     pub tickets: StationTickets<T::Ticket>,
     pub link: EmptyLinkRoom<K>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
+    pub curve: T::Curve,
 }
 
 /// The keys that a frame of the station's brings.
@@ -178,6 +185,8 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     /// The places of keys: they are out with a frame that brings any.
     pairwise: Permit<EmptyKeyRoom, ()>,
     group: Permit<EmptyGroupRoom, ()>,
+    /// The right to ask the curve's engine: out with an operation, back with its completion.
+    curve: Permit<T::Curve, ()>,
 }
 
 /// The commands of a station.
@@ -196,6 +205,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             link,
             pairwise,
             group,
+            curve,
         } = permits;
         Self::Holds(Permits {
             frame: Permit::Home((tickets.frame, block)),
@@ -213,6 +223,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             back: Permit::Home(tickets.back),
             pairwise: Permit::Home(pairwise),
             group: Permit::Home(group),
+            curve: Permit::Home(curve),
         })
     }
 
@@ -233,6 +244,18 @@ impl<T: StaTypes, K> Courier<T, K> {
     /// Whether a frame may be given.
     pub(super) fn has_block(&self) -> bool {
         self.permits().is_some_and(|has| has.frame.is_home())
+    }
+
+    /// The right to ask the curve's engine; `None` while an operation is on its way.
+    pub(super) fn curve(&mut self) -> Option<T::Curve> {
+        self.permits_mut()?.curve.take(())
+    }
+
+    /// An operation ended, and the right is here again.
+    pub(super) fn curve_ended(&mut self, right: T::Curve) {
+        if let Some(has) = self.permits_mut() {
+            let _: Option<()> = has.curve.back(right);
+        }
     }
 
     /// Whether an agreement may be asked for.
@@ -448,6 +471,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 back: Permit::Home(_),
                 pairwise: Permit::Home(_),
                 group: Permit::Home(_),
+                curve: Permit::Home(_),
             }) => PermitsAt::Owed,
             Self::Holds(_) => PermitsAt::Out,
         }
@@ -472,6 +496,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 back: Permit::Home(back),
                 pairwise: Permit::Home(pairwise),
                 group: Permit::Home(group),
+                curve: Permit::Home(curve),
             }) => Some(StationPermits {
                 tickets: StationTickets {
                     frame,
@@ -492,6 +517,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 link: room,
                 pairwise,
                 group,
+                curve,
             }),
             holds => {
                 *self = holds;
@@ -510,7 +536,8 @@ pub enum PermitsAt {
     /// The station has them all: [`Station::poll_output`](super::Station::poll_output) gives them, behind
     /// what else it owes.
     Owed,
-    /// A command is on its way: its end brings them ([`StaInput::Ended`](super::StaInput::Ended)).
+    /// A command is on its way, whose end brings them ([`StaInput::Ended`](super::StaInput::Ended)), or an
+    /// operation of the curve's engine, whose completion does ([`Station::computed`](super::Station::computed)).
     Out,
 }
 

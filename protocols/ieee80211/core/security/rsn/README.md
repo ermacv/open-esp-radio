@@ -63,9 +63,9 @@ role composes it.
 - **A Confirm that verifies is its owner's to answer** (`SaeProven`): the
   station is admitted, and our Confirm goes, or it has no place, and it is
   told so.
-- **An exchange given up while its operation runs** keeps its place as
-  `Abandoned` until the completion comes, which says nothing. The owner that
-  stops the network waits while `computing` answers yes.
+- **An exchange given up while its operation runs** is gone, and its place is
+  free. Its owner asks the engine for no other operation before the completion came
+  (`owes_operation` says that one is owed), so that finds no exchange with one out and says nothing.
 - **A flood costs a bounded amount**: from the policy's number of open
   exchanges on, or without a free place, a Commit needs an anti-clogging
   token; a point is checked before any multiplication; one operation is out at

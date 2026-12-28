@@ -36,7 +36,7 @@ mod radio;
 pub mod retry;
 pub mod station;
 
-use failing::{Failing, IsDown, RadioFailure, RadioPolicy, Verdict};
+use failing::{Failing, RadioFailure, RadioPolicy, Verdict};
 use permission::{Permission, kind};
 use radio::{Heard, Radio};
 
@@ -125,7 +125,8 @@ pub trait Roles<'id>: Sealed {
     type Unit<'u>;
     /// Why one was dropped, an AES engine that stopped with `S` among the reasons.
     type Dropped<S>;
-    /// What the curve engine is asked, and what it answers.
+    /// What the curve engine is asked, with the right to ask it, and what it answers, with that right again:
+    /// nobody asks while it is out.
     type Operation<'a>
     where
         Self: 'a;
@@ -267,37 +268,40 @@ pub struct Permissions<'id, P> {
 /// What is left of a controller whose installation is released: what its lanes are put together of
 /// again.
 #[must_use = "the lanes end whole with these"]
-pub struct Retired<'id, T, P> {
+pub struct Retired<'id, T, P, D> {
     pub shutdown: Permission<'id, kind::Shutdown>,
     pub radio: RadioTickets<T>,
     pub roles: P,
+    /// The right to have all under the port taken down.
+    pub down: D,
 }
 
 /// One step of the controller's, for its pump to carry out before it asks for the next.
 #[must_use = "carry the step out before the next"]
-pub enum Action<'a, 'id, R: Roles<'id> + 'a, T> {
+pub enum Action<'a, 'id, R: Roles<'id> + 'a, T, D> {
     /// To the radio's lane.
     Radio(RadioCommand<T, PortChannel<R::Channel>>),
     /// To a role's lane.
     Role(R::Order),
     /// To the curve engine, whose answer is [`Controller::computed`].
     Compute(R::Operation<'a>),
-    /// All that is under the port is to be taken down, no run being there. Its end is [`Controller::is_down`], and
-    /// the radio is not asked to run before it.
-    TakeDown,
+    /// All that is under the port is to be taken down, no run being there. The right to
+    /// ask for it comes back by [`Controller::is_down`], and the radio is not asked to run before.
+    TakeDown(D),
     /// To the application.
     Tell(R::Told),
     /// The last one: the installation is released.
-    Retired(Retired<'id, T, R::Permits>),
+    Retired(Retired<'id, T, R::Permits, D>),
     /// Nothing to carry out, and there may be more.
     Again,
 }
 
-/// The controller of a radio with the roles `R`, over tickets `T` of the radio's lane.
-pub struct Controller<'a, 'id, R: Roles<'id>, T> {
+/// The controller of a radio with the roles `R`, over tickets `T` of the radio's lane, with the right `D` to
+/// have all under the port taken down.
+pub struct Controller<'a, 'id, R: Roles<'id>, T, D> {
     arbiter: &'a mut Arbiter<'id, R::Channel, R::ArbiterPath>,
     radio: Radio<T, R::Channel>,
-    failing: Failing,
+    failing: Failing<D>,
     roles: R,
     life: Life<'id>,
     decided: Decided<'id, R::Channel, R::ArbiterPath>,
@@ -319,23 +323,23 @@ enum Life<'id> {
     Over,
 }
 
-impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
+impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     /// The controller of a stopped radio, made in `place`, where it stays, of the `roles` and of the
     /// tickets of the radio's lane, with the application's permissions; a radio that fails is tried again by
-    /// `policy`. Nothing is wanted yet.
+    /// `policy`, and `down` is the right to have all under it taken down. Nothing is wanted yet.
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
         arbiter: &'a mut Arbiter<'id, R::Channel, R::ArbiterPath>,
         roles: R::Parts,
         tickets: RadioTickets<T>,
-        policy: &'static RadioPolicy,
+        (policy, down): (&'static RadioPolicy, D),
     ) -> (Occupied<'p, Self>, Permissions<'id, R::Permissions>) {
         let controller = Occupied::fill(
             place,
             Self {
                 arbiter,
                 radio: Radio::Off(tickets),
-                failing: Failing::new(policy),
+                failing: Failing::new(policy, down),
                 roles: R::of(roles),
                 life: Life::Lives,
                 decided: Decided::Nothing,
@@ -424,8 +428,9 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         }
     }
 
-    /// Hear that all under the port is down, which [`Action::TakeDown`] asked for.
-    pub fn is_down(&mut self, now: Instant, down: IsDown) {
+    /// All under the port is down, which [`Action::TakeDown`] asked for: the right to ask is back, which comes
+    /// with the answer alone, and with an owner that is gone, who took all of it down as it went.
+    pub fn is_down(&mut self, now: Instant, down: D) {
         self.failing.is_down(down);
         self.failing.due(now);
     }
@@ -481,7 +486,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         now: Instant,
         lent: Lent<'_, E, N>,
         events: &mut impl EventSink<R::Event>,
-    ) -> Option<Action<'_, 'id, R, T>> {
+    ) -> Option<Action<'_, 'id, R, T, D>> {
         // What the arbiter owes goes first: a role's step may wait for it.
         let decided = match core::mem::replace(&mut self.decided, Decided::Nothing) {
             Decided::This(action) => Some(action),
@@ -509,9 +514,9 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         }
         // One that shuts down releases the installation, and what is under it is the application's then.
         if let Life::Lives = self.life
-            && self.failing.goes_down()
+            && let Some(right) = self.failing.goes_down()
         {
-            return Some(Action::TakeDown);
+            return Some(Action::TakeDown(right));
         }
         if let Some(command) = self.asks_the_radio(now) {
             return Some(Action::Radio(command));
@@ -539,7 +544,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         }
     }
 
-    fn not_begun<'s>(&mut self) -> Action<'s, 'id, R, T>
+    fn not_begun<'s>(&mut self) -> Action<'s, 'id, R, T, D>
     where
         R: 's,
     {
@@ -572,7 +577,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
     }
 
     /// The installation is released: everything goes back.
-    fn retires(&mut self) -> Option<Retired<'id, T, R::Permits>> {
+    fn retires(&mut self) -> Option<Retired<'id, T, R::Permits, D>> {
         if !self.radio.is_released()
             || !matches!(self.life, Life::ShutsDown(_))
             // Its end comes to this controller yet.
@@ -582,11 +587,13 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         }
         let roles = self.roles.gives()?;
         let radio = self.radio.gives()?;
+        let down = self.failing.gives()?;
         match core::mem::replace(&mut self.life, Life::Over) {
             Life::ShutsDown(shutdown) => Some(Retired {
                 shutdown,
                 radio,
                 roles,
+                down,
             }),
             Life::Lives | Life::Over => None,
         }

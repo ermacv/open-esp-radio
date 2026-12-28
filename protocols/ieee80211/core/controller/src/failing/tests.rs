@@ -1,5 +1,8 @@
 use super::*;
 
+/// To have all under the port taken down.
+struct Right;
+
 const fn of(count: u8) -> NonZeroU8 {
     NonZeroU8::new(count).unwrap()
 }
@@ -23,18 +26,20 @@ const fn at(millis: u64) -> Instant {
 /// the last. The next one is the first of another row.
 #[test]
 fn a_row_of_failures_comes_to_its_end() {
-    let mut failing = Failing::new(&POLICY);
+    let mut failing = Failing::new(&POLICY, Right);
     for (now, takes_down) in [(0, false), (200, false), (400, true)] {
         assert_eq!(failing.failed(at(now)), Verdict::Again(at(now + 100)));
         assert_eq!(failing.holds(), Some(at(now + 100)));
-        assert_eq!(failing.goes_down(), takes_down, "{now}");
-        assert!(!failing.goes_down(), "it is asked once");
+        let right = failing.goes_down();
+        assert_eq!(right.is_some(), takes_down, "{now}");
+        assert!(failing.goes_down().is_none(), "it is asked once");
         // The pause ends behind the taking down, however long that lasts.
-        if takes_down {
+        if let Some(right) = right {
+            assert!(failing.gives().is_none(), "it is out");
             failing.due(at(now + 150));
             assert_eq!(failing.holds(), Some(at(now + 100)));
             assert_eq!(failing.deadline(), None);
-            failing.is_down(IsDown);
+            failing.is_down(right);
         }
         assert_eq!(failing.deadline(), Some(at(now + 100)));
         failing.due(at(now + 99));
@@ -43,25 +48,28 @@ fn a_row_of_failures_comes_to_its_end() {
         assert_eq!((failing.holds(), failing.deadline()), (None, None));
     }
     assert_eq!(failing.failed(at(600)), Verdict::Off);
-    assert!(failing.goes_down());
-    failing.is_down(IsDown);
+    let right = failing
+        .goes_down()
+        .expect("it goes down behind the last one");
+    failing.is_down(right);
     failing.due(at(600));
     assert_eq!(failing.holds(), None, "it has no pause to wait for");
     assert_eq!(failing.failed(at(700)), Verdict::Again(at(800)));
-    assert!(!failing.goes_down(), "it is the first of its row");
+    assert!(failing.goes_down().is_none(), "it is the first of its row");
+    assert!(failing.gives().is_some(), "and gives the right back");
 }
 
 /// A run ends the row by lasting or by ending as it was asked, and no other does, however long the radio was off
 /// between two.
 #[test]
 fn a_run_that_lasted_ends_the_row() {
-    let third = |between: fn(&mut Failing)| {
-        let mut failing = Failing::new(&POLICY);
+    let third = |between: fn(&mut Failing<Right>)| {
+        let mut failing = Failing::new(&POLICY, Right);
         let _ = failing.failed(at(0));
         let _ = failing.failed(at(200));
         between(&mut failing);
         let _ = failing.failed(at(60_000));
-        failing.goes_down()
+        failing.goes_down().is_some()
     };
     assert!(third(|_| {}));
     assert!(third(|failing| failing.started(at(59_001))));

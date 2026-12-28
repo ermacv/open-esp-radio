@@ -349,10 +349,10 @@ fn an_access_point_ends_only_an_exchange_it_knows_of() {
     over(&mut station);
 }
 
-/// An exchange that ends with its operation on its way still says so, and has
-/// nothing else left.
+/// An exchange that ends with its operation on its way is over, and the
+/// completion says nothing to it.
 #[test]
-fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
+fn an_exchange_that_ends_while_it_computes_is_over() {
     let mut disconnect = from_access_point(3, 0, &[]);
     disconnect[0] = 0xc0;
     let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
@@ -364,8 +364,8 @@ fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
         station.hear(&disconnect, Instant::EPOCH),
         StaSaeEvent::Failed(StaSaeFailure::PeerDisconnect { .. })
     ));
-    assert!(matches!(station.exchange.phase, Phase::Abandoned));
-    assert_eq!(station.exchange.computing(), Some(SaeComputing::Out));
+    assert!(matches!(station.exchange.phase, Phase::Over));
+    assert_eq!(station.exchange.computing(), None);
     assert!(station.exchange.operation().is_none());
     assert!(matches!(
         station.exchange.completed(completion, &mut Draws(0)),

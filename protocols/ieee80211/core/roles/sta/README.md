@@ -34,13 +34,13 @@ its receive rule and its values (HE, EDCA, BSS colour back as before the
 start): the station forgets its keys, an operation out included, which
 has no end, its configuration and its HE association. A frame out at the finish keeps its place until
 its end arrives, across a restart; an operation of the curve engine is not
-the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
+the port's, and its completion says nothing to the next run, which begins behind it. `Station::poll_output` then gives the requests'
 ends and the one lifecycle notice. The group keys that waited ended with their link.
 
 The finish may lie before the arbiter's end of the run or behind it. A lease whose end is not told yet is
 the arbiter's until its notice, and the notice goes to the finished station as to every other
 (`StaInput::Arbiter`), which keeps the place. The permits of its commands are the last output, once no
-command is on its way. `Station::rested` gives the station that is finished, has both its places home and
+command and no operation of the curve engine is on its way. `Station::rested` gives the station that is finished, has both its places home and
 gave its permits, or names all that is out and what brings it (`StillOut`); only what it gives has
 `restart`, which takes the permits, keeps the profile and resets the rest in place: the restarted station
 is idle, as the first run, and takes a Connect at once.
@@ -107,7 +107,9 @@ cell is the free one, so no record is copied.
 **No step of the station computes a point.** Its SAE exchange
 (`join::sae::StaSaeAuthentication`, a sum that changes in the join's place)
 asks a curve engine for one operation at a time: `StaAction::Compute` is
-started, and `Station::computed` brings its completion. The exchange holds a copy of
+started, and `Station::computed` brings its completion. **The right to ask goes with the operation
+and comes back with its completion** (`StaTypes::Curve`, one of the station's permits): so nobody asks twice,
+and a completion that finds no exchange with an operation out is of one that is no more. It says nothing. The exchange holds a copy of
 the credential while its Commit is computed, so neither asks for the profile. Our Commit takes 2
 operations by hash to element and 42 by hunting and pecking, the keys 4. An
 engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which

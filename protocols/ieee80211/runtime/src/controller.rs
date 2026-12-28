@@ -32,7 +32,6 @@ use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointAlone, AccessPointEnded, AccessPointOrder, AccessPointUnit,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothUnit, Of};
-use oer_protocols_ieee80211_core_controller::failing::IsDown;
 use oer_protocols_ieee80211_core_controller::station::{StationAlone, StationUnit};
 use oer_protocols_ieee80211_core_controller::{
     Action, Command, Controller, Lent, PortChannel, Retired, Roles,
@@ -73,6 +72,9 @@ pub enum UnitLane {
 
 /// The application's level around the controller, whose AES engine stops with `S`.
 pub trait Above<'id, R: Roles<'id>, T, S> {
+    /// The right to have all that is under the port taken down.
+    type Down;
+
     /// The application's next command.
     fn command(&mut self) -> Option<Command<'id, R::Ask>>;
     /// The controller did not take it.
@@ -80,15 +82,17 @@ pub trait Above<'id, R: Roles<'id>, T, S> {
     fn told(&mut self, told: R::Told);
     /// A received frame was dropped, for the diagnostics.
     fn dropped(&mut self, why: R::Dropped<S>);
-    /// The curve engine is to compute this; [`Self::completion`] brings the answer, in a later turn.
+    /// The curve engine is to compute this, which comes with the right to ask it; [`Self::completion`] brings
+    /// the answer and the right, in a later turn, also of an engine whose owner is gone.
     fn compute(&mut self, operation: R::Operation<'_>);
     fn completion(&mut self) -> Option<R::Completion>;
-    /// The radio failed: whoever owns what is under the port is to take all of it down, and
-    /// [`Self::is_down`] brings the end, in a later turn.
-    fn take_down(&mut self);
-    fn is_down(&mut self) -> Option<IsDown>;
+    /// The radio failed: whoever owns what is under the port is asked by `right` to take all of it down, and
+    /// [`Self::is_down`] brings that back as it is done, in a later turn. An owner that is gone took all of it
+    /// down as it went, and the right comes back too.
+    fn take_down(&mut self, right: Self::Down);
+    fn is_down(&mut self) -> Option<Self::Down>;
     /// The installation is released, and nothing comes behind it.
-    fn retired(&mut self, retired: Retired<'id, T, R::Permits>);
+    fn retired(&mut self, retired: Retired<'id, T, R::Permits, Self::Down>);
 }
 
 /// What a turn is lent beside the controller, its lanes and the application.
@@ -115,15 +119,16 @@ pub struct Turned {
 ///
 /// Longest run: a computation of a handshake in software a received frame, of as many as their lane has
 /// tickets, and what the machines owe behind it.
-pub fn turn<'id, R, T, L, E, N, V>(
-    controller: &mut Controller<'_, 'id, R, T>,
+pub fn turn<'id, R, T, L, A, E, N, V>(
+    controller: &mut Controller<'_, 'id, R, T, A::Down>,
     lanes: &mut L,
-    above: &mut impl Above<'id, R, T, E::Stop>,
+    above: &mut A,
     beside: &mut Beside<'_, E, N, V>,
 ) -> Turned
 where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
+    A: Above<'id, R, T, E::Stop>,
     E: Aes128Engine,
     N: RandomSource,
     V: EventSink<R::Event>,
@@ -140,8 +145,8 @@ where
     if let Some(completion) = above.completion() {
         controller.computed(now, completion, beside.random, beside.events);
     }
-    if let Some(down) = above.is_down() {
-        controller.is_down(now, down);
+    if let Some(right) = above.is_down() {
+        controller.is_down(now, right);
     }
     let mut again = Signal::Raised;
     for _ in 0..L::UNITS {
@@ -187,15 +192,16 @@ const fn either(one: Signal, other: Signal) -> Signal {
 }
 
 /// Carry out what the controller owes, until nothing is left: raised when a lane was given a command.
-fn carries_out<'id, R, T, L, E, N, V>(
-    controller: &mut Controller<'_, 'id, R, T>,
+fn carries_out<'id, R, T, L, A, E, N, V>(
+    controller: &mut Controller<'_, 'id, R, T, A::Down>,
     lanes: &mut L,
-    above: &mut impl Above<'id, R, T, E::Stop>,
+    above: &mut A,
     beside: &mut Beside<'_, E, N, V>,
 ) -> Signal
 where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
+    A: Above<'id, R, T, E::Stop>,
     E: Aes128Engine,
     N: RandomSource,
     V: EventSink<R::Event>,
@@ -218,7 +224,7 @@ where
                 radio = Signal::Raised;
             }
             Some(Action::Compute(operation)) => above.compute(operation),
-            Some(Action::TakeDown) => above.take_down(),
+            Some(Action::TakeDown(right)) => above.take_down(right),
             Some(Action::Tell(told)) => above.told(told),
             Some(Action::Retired(retired)) => above.retired(retired),
         }

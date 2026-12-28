@@ -48,7 +48,7 @@ use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_runtime::station;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     self, ArbiterOf, Asks, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent, LinkStands,
-    Owners, Policies, Program,
+    Policies, Program,
 };
 use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Between, Up};
 use oer_protocols_ieee80211_testing_model::{
@@ -353,8 +353,8 @@ enum By {
     Test,
 }
 
-type MachineIn = application::MachineOf<'static, 'static, Model<Linked>>;
-type ControllerIn = ControllerOf<'static, 'static, 'static, Model<Linked>>;
+type MachineIn = application::MachineOf<'static, 'static, 'static, Model<Linked>>;
+type ControllerIn = ControllerOf<'static, 'static, 'static, 'static, Model<Linked>>;
 
 /// Answer each question for what is under the port, and count them.
 async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
@@ -485,14 +485,12 @@ fn station_of<T: Once>(
                         link: leaked(),
                         pairwise: leaked(),
                         group: leaked(),
+                        curve: ask_curve,
+                        under_the_port: ask_down,
                     },
                     blocks: block_out,
                     answers,
-                    owners: Owners {
-                        curve: ask_curve,
-                        under_the_port: ask_down,
-                        down: Down,
-                    },
+                    down: Down,
                 },
                 Grounds {
                     arbiter: grounds.0,

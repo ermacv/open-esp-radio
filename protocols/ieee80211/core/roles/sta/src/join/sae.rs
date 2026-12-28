@@ -188,11 +188,8 @@ enum Phase {
     /// The access point's Commit came: the keys of both are computed.
     Keying(SaeKeying, Early),
     Confirming(SaeKeys, ConfirmFrame),
-    /// The exchange is over while its operation is on its way: it has no
-    /// secret, and the completion says nothing.
-    Abandoned,
     /// The exchange is over: it owes nothing, takes nothing and has no
-    /// secret.
+    /// secret. The completion of an operation that was on its way says nothing.
     Over,
 }
 
@@ -228,7 +225,6 @@ impl StaSaeAuthentication {
             | Phase::Committed(_, CommitFrame::First)
             | Phase::Keying(..)
             | Phase::Confirming(_, ConfirmFrame::Owed(_) | ConfirmFrame::Answered(_))
-            | Phase::Abandoned
             | Phase::Over => None,
         }
     }
@@ -238,7 +234,6 @@ impl StaSaeAuthentication {
         match &self.phase {
             Phase::Committing(committing, _) => Some(committing.computing()),
             Phase::Keying(keying, _) => Some(keying.computing()),
-            Phase::Abandoned => Some(SaeComputing::Out),
             Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
         }
     }
@@ -249,7 +244,7 @@ impl StaSaeAuthentication {
         match &mut self.phase {
             Phase::Committing(committing, credential) => committing.operation(credential),
             Phase::Keying(keying, _) => keying.operation(),
-            Phase::Committed(..) | Phase::Confirming(..) | Phase::Abandoned | Phase::Over => None,
+            Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
         }
     }
 
@@ -273,7 +268,6 @@ impl StaSaeAuthentication {
                     Progress::Done(keys) => Phase::Confirming(keys, ConfirmFrame::Owed(early)),
                 })
             }
-            Phase::Abandoned => Ok(Phase::Over),
             // Nothing of this exchange was out.
             other @ (Phase::Committed(..) | Phase::Confirming(..) | Phase::Over) => Ok(other),
         };
@@ -295,7 +289,6 @@ impl StaSaeAuthentication {
             | Phase::Committed(_, CommitFrame::Awaited(_))
             | Phase::Keying(..)
             | Phase::Confirming(_, ConfirmFrame::Awaited(_) | ConfirmFrame::Answered(_))
-            | Phase::Abandoned
             | Phase::Over => false,
         }
     }
@@ -336,7 +329,7 @@ impl StaSaeAuthentication {
                 *frame = ConfirmFrame::Answered(theirs);
                 encode_confirm(keys)
             }
-            Phase::Committing(..) | Phase::Keying(..) | Phase::Abandoned | Phase::Over => {
+            Phase::Committing(..) | Phase::Keying(..) | Phase::Over => {
                 return None;
             }
         };
@@ -354,10 +347,7 @@ impl StaSaeAuthentication {
         }
         if matches!(
             self.phase,
-            Phase::Committing(..)
-                | Phase::Committed(_, CommitFrame::First)
-                | Phase::Abandoned
-                | Phase::Over
+            Phase::Committing(..) | Phase::Committed(_, CommitFrame::First) | Phase::Over
         ) {
             return StaSaeEvent::Going;
         }
@@ -408,17 +398,13 @@ impl StaSaeAuthentication {
             | Phase::Committed(..)
             | Phase::Keying(..)
             | Phase::Confirming(..)
-            | Phase::Abandoned
             | Phase::Over => StaSaeEvent::Going,
         }
     }
 
-    /// The exchange is over for `reason`; an operation on its way is not.
+    /// The exchange is over for `reason`.
     fn fail(&mut self, reason: StaSaeFailure) -> StaSaeEvent {
-        self.phase = match self.computing() {
-            Some(SaeComputing::Out) => Phase::Abandoned,
-            Some(SaeComputing::Owed) | None => Phase::Over,
-        };
+        self.phase = Phase::Over;
         StaSaeEvent::Failed(reason)
     }
 
@@ -428,7 +414,6 @@ impl StaSaeAuthentication {
             other @ (Phase::Committing(..)
             | Phase::Keying(..)
             | Phase::Confirming(..)
-            | Phase::Abandoned
             | Phase::Over) => {
                 self.phase = other;
                 return StaSaeEvent::Going;
