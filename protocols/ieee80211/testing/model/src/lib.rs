@@ -1138,6 +1138,15 @@ impl SignalMetadata for ModelMeta {
     }
 }
 
+/// What a lent unit does as it comes home. The port's receive fact is the same.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Loans {
+    /// It wakes who waits for the port.
+    Tell,
+    /// It wakes nobody, as over hardware whose way home has no waker.
+    Silent,
+}
+
 /// A unit lent to the network: its drop returns it to the model's ring.
 pub struct ModelLent {
     place: Index<PORT_PLACES>,
@@ -1252,6 +1261,7 @@ pub struct ModelPort<
     returns: Rc<Cell<PlaceSet>>,
     /// Whoever polled last.
     waits: Waits,
+    loans: Loans,
     /// What the next aggregate's BlockAck says.
     says: PeerSays,
     /// Every publication, in order.
@@ -1353,6 +1363,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
             out: Rc::new(Cell::new(PlaceSet::EMPTY)),
             waits: Waits::default(),
+            loans: Loans::Tell,
             says: PeerSays::Received,
             published: Vec::new(),
             record: Vec::new(),
@@ -2040,6 +2051,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
     /// is set to a later one.
     pub fn set_clock(&mut self, now: Instant) {
         self.clock = self.clock.max(now);
+    }
+
+    /// Whether a unit lent from now on wakes who waits for the port, as it comes home.
+    pub const fn set_loans(&mut self, loans: Loans) {
+        self.loans = loans;
     }
 
     /// The beacon's chains go on the hardware queue that `beacons` says, from now on.
@@ -3331,7 +3347,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             octets: self.octets(held.buffer).to_vec(),
             _held: held,
             returns: Rc::clone(&self.returns),
-            waits: self.waits.clone(),
+            waits: match self.loans {
+                Loans::Tell => self.waits.clone(),
+                Loans::Silent => Waits::default(),
+            },
         }
     }
 

@@ -88,6 +88,10 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("hil/probes/esp32s31-port/src/owner.rs", 3),
         ("hil/probes/esp32s31-case-c-sender/src/own_run.rs", 1),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
+        // The controller and the network wait on the application's level; the radio's, above it, tells.
+        ("soc/espressif/esp32s31/ieee80211/src/level.rs", 2),
+        ("soc/espressif/esp32s31/ieee80211/src/memory.rs", 6),
+        ("soc/espressif/esp32s31/ieee80211/src/station.rs", 5),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
             12,

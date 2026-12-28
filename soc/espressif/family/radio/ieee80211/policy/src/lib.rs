@@ -17,7 +17,7 @@
 //! - [`rate_code`]: the `wifi_phy_rate_t` codes of those records as portable
 //!   rates;
 //! - [`retry_ladder`]: the ordinary-MPDU retry ladder over the schedules;
-//! - [`lmac`]: the lifetime of an aggregate's MSDU and the RTS threshold;
+//! - [`lmac`]: the lifetime of an aggregate's MSDU;
 //! - [`access_point`]: the HT capabilities and the WMM set that an access point
 //!   announces;
 //! - [`block_ack`]: how long a receive window waits for a missing MPDU;

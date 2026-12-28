@@ -786,7 +786,7 @@ fn home<T, const N: usize>(rights: Vec<T>, what: &str) -> [T; N] {
 
 /// Retire and release a stopped installation: every right is home, the
 /// gate shut, the units home.
-fn retire_whole<'id, H, L: Layout>(harness: &mut H, rights: Rights<'id, L>) -> Released<'id>
+pub fn retire_whole<'id, H, L: Layout>(harness: &mut H, rights: Rights<'id, L>) -> Released<'id>
 where
     H: Harness<'id, L>,
 {

@@ -29,11 +29,14 @@ use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
 use oer_protocols_ieee80211_core_controller::station::{Connected, StationPolicy, StationRefusal};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EngineOfStation, FragmentContext, InterfacePolicy, ReceivePolicy, StationTickets, Turn,
+    CopyPermit, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit, Peer, ReceivePolicy,
+    Room, StationTickets, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
+use oer_protocols_ieee80211_core_datapath::network::{self, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
-use oer_protocols_ieee80211_core_datapath::queues::TxList;
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
@@ -41,7 +44,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::radio;
@@ -52,19 +55,20 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Between, Up};
 use oer_protocols_ieee80211_testing_model::{
-    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
-    ModelCaps, ModelLent, ModelMeta, ModelPort, Programmed, StationModel,
+    Loans, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
+    ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
 };
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
-use oer_protocols_ieee80211_testing_radios::network::{Air, NETWORK_ON, Network, OWN};
+use oer_protocols_ieee80211_testing_radios::network::{Air, BSSID, NETWORK_ON, Network, OWN};
 use oer_protocols_ieee80211_testing_radios::stand::{
     BEHIND_A_LINK, Draws, FOREVER, PortOn, STEADY, UNITS, WINDOW, channel, configuration, leaked,
     ms, port_on, profile, retry,
 };
+use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Linked; Alone; Stopped; }
+own_series! { Keeping; Linked; Alone; Stopped; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -165,6 +169,62 @@ fn runs<'f>(clock: &VirtualClock, tasks: &mut [Pin<&mut (dyn Future<Output = ()>
     panic!("the application does not come to its end");
 }
 
+/// The network behind the station: it sends nothing, and keeps each unit that it is lent until somebody lets
+/// go of it, which wakes nobody.
+struct Keeps<'k>(&'k RefCell<Vec<LentData<ModelLent, 1>>>);
+
+impl Receives<ModelLent, 1> for Keeps<'_> {
+    fn round_begins(&mut self) {}
+    fn room(&self, _: Peer<1>) -> Room {
+        Room::new(1, 0)
+    }
+    fn lent(&mut self, _: LendPermit, data: LentData<ModelLent, 1>) {
+        self.0.borrow_mut().push(data);
+    }
+    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {}
+}
+
+impl Sends<ModelRoom, 1, MSDU> for Keeps<'_> {
+    /// It raises nothing, so it is granted none.
+    const BUFFERS: usize = usize::MAX;
+
+    fn linked(&mut self, _: Peer<1>, _: Eui48, _: Duration) {}
+    fn left(&mut self, _: Peer<1>) {}
+    fn raised(&mut self) -> QueueSet<1> {
+        QueueSet::EMPTY
+    }
+    fn grant(&mut self, _: network::Grant<ModelRoom, 1, MSDU>) {
+        panic!("nothing was raised");
+    }
+    fn answer(&mut self) -> Option<network::Answer<ModelRoom, 1, MSDU>> {
+        None
+    }
+}
+
+impl NetworkWake for Keeps<'_> {
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
+        NetworkReady::default()
+    }
+}
+
+/// What the test has beside the radio's level: the air with the network on it, whether that sends the station
+/// data, and the units that the network behind the station keeps.
+struct World {
+    air: RefCell<Air>,
+    says: Cell<bool>,
+    kept: RefCell<Vec<LentData<ModelLent, 1>>>,
+}
+
+/// A data frame of the network's to the station, of LLC and SNAP and a few octets.
+fn data() -> Vec<u8> {
+    let mut frame = vec![0x08, 0x02, 0, 0];
+    for address in [OWN, BSSID, BSSID] {
+        frame.extend(address);
+    }
+    frame.extend([0, 0, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0, 1, 2, 3, 4]);
+    frame
+}
+
 /// The radio's level: one installation behind the other over `air`, what each showed in `shown`.
 struct Radio<'p, T> {
     lane: radio::RadioEnd<'p, OfRadio<T>, PortOn>,
@@ -175,7 +235,7 @@ struct Radio<'p, T> {
 
 async fn radio_level<T: Once>(
     level: Radio<'_, T>,
-    air: &RefCell<Air>,
+    world: &World,
     shown: &RefCell<Vec<Shown>>,
     (told, controller): (&AtomicWaker, &AtomicWaker),
     clock: &VirtualClock,
@@ -198,8 +258,10 @@ async fn radio_level<T: Once>(
             async move |mint, _grant| {
                 let install: Install<'_, _> = mint.into_pools();
                 let mut port = Port::new(install.key, port_on(1));
+                port.set_loans(Loans::Silent);
                 let block = port.lend_block().expect("nobody has one yet");
                 assert!(blocks.try_send(block).is_ok(), "the last one was taken");
+                let mut behind = Keeps(&world.kept);
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut place = MaybeUninit::uninit();
                 let mut engine = Engine::<'_, '_, T>::place(
@@ -241,7 +303,7 @@ async fn radio_level<T: Once>(
                         &mut engine,
                         Around {
                             port: &mut port,
-                            network: &mut Nobody,
+                            network: &mut behind,
                             events: &mut (),
                             draws: &mut Nobody,
                         },
@@ -261,13 +323,13 @@ async fn radio_level<T: Once>(
                         up.take_read();
                         let now = clock.now();
                         port.set_clock(now);
-                        let came = Came::poll(&mut port, &mut Nobody, cx, now);
+                        let came = Came::poll(&mut port, &mut behind, cx, now);
                         let mut turn = Turn::<
                             Port<'_>,
-                            (Nobody, (), Up<'_, OfUnits<T>, _, _, 1, UNITS>, Nobody),
+                            (Keeps<'_>, (), Up<'_, OfUnits<T>, _, _, 1, UNITS>, Nobody),
                         > {
                             port: &mut port,
-                            network: &mut Nobody,
+                            network: &mut behind,
                             events: &mut (),
                             told: up,
                             draws: &mut Nobody,
@@ -298,14 +360,18 @@ async fn radio_level<T: Once>(
                     for frame in went.iter().flat_map(|publication| &publication.frames) {
                         has.went.push(frame[0]);
                         let on = on.expect("a frame goes on a channel");
-                        if let Some(answer) = air.borrow_mut().hears(clock.now(), on, frame) {
+                        if let Some(answer) = world.air.borrow_mut().hears(clock.now(), on, frame) {
                             port.land(&answer, RxMeta::unavailable(on));
                         }
+                    }
+                    if world.says.take() {
+                        port.land(&data(), RxMeta::unavailable(on.expect("it runs")));
+                        continue;
                     }
                     if passed.acted.is_raised() {
                         continue;
                     }
-                    let network = &mut Nobody;
+                    let network = &mut behind;
                     let mut came = pin!(data::wait(
                         &engine,
                         &mut port,
@@ -356,6 +422,15 @@ enum By {
 type MachineIn = application::MachineOf<'static, 'static, 'static, Model<Linked>>;
 type ControllerIn = ControllerOf<'static, 'static, 'static, 'static, Model<Linked>>;
 
+/// What a script has happen beside the application.
+#[derive(Clone, Copy)]
+enum Does {
+    /// The network on the air sends the station a frame.
+    SaysData,
+    /// The network behind the station lets go of what it keeps.
+    LetsGo,
+}
+
 /// Answer each question for what is under the port, and count them.
 async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
     loop {
@@ -368,7 +443,7 @@ async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
 /// the last one, and how often all under the port went down.
 fn station_of<T: Once>(
     by: By,
-    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, &VirtualClock),
+    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, &VirtualClock, &dyn Fn(Does)),
 ) -> (Vec<Shown>, u32) {
     let (radio_lane, station_lane) = (&mut RadioLane::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
@@ -432,7 +507,11 @@ fn station_of<T: Once>(
 
     let clock = VirtualClock::new();
     let (level_told, controller_told) = (AtomicWaker::new(), AtomicWaker::new());
-    let air = RefCell::new(Air::new(Network::Open, Duration::ZERO));
+    let world = World {
+        air: RefCell::new(Air::new(Network::Open, Duration::ZERO)),
+        says: Cell::new(false),
+        kept: RefCell::default(),
+    };
     let (shown, downs) = (RefCell::default(), Cell::new(0));
     {
         let level = pin!(radio_level(
@@ -442,7 +521,7 @@ fn station_of<T: Once>(
                 up,
                 blocks: block_in
             },
-            &air,
+            &world,
             &shown,
             (&level_told, &controller_told),
             &clock,
@@ -472,7 +551,7 @@ fn station_of<T: Once>(
             &mut Ground::<{ size_of::<ControllerIn>() }>::new(),
         );
         let controller = pin!(async {
-            application::serve::<Model<T>, _, _, _, _, UNITS, 2, _, _, _>(
+            match application::serve::<Model<T>, _, _, _, _, UNITS, 2, _, _, _>(
                 Program {
                     ends: Ends {
                         radio: radio_up,
@@ -517,10 +596,20 @@ fn station_of<T: Once>(
                 &&clock,
                 GroupCapacity::<2>::new(),
             )
-            .await
+            .await {}
         });
         let under = pin!(under_the_port(asked_down, &downs));
-        let script = pin!(script(asks, &clock));
+        let does = |does| match does {
+            Does::SaysData => {
+                world.says.set(true);
+                level_told.wake();
+            }
+            Does::LetsGo => {
+                let kept = world.kept.take();
+                assert!(!kept.is_empty(), "it keeps a unit");
+            }
+        };
+        let script = pin!(script(asks, &clock, &does));
         runs(&clock, &mut [script, level, controller, under]);
     }
     (shown.into_inner(), downs.get())
@@ -563,7 +652,7 @@ async fn stops(asks: Asks<'_, ModelCaps>) -> Asks<'_, ModelCaps> {
 
 #[test]
 fn a_second_start_behind_a_stop_is_as_the_first() {
-    let (shown, downs) = station_of::<Linked>(By::Test, async |mut asks, _| {
+    let (shown, downs) = station_of::<Linked>(By::Test, async |mut asks, _, _| {
         for _ in 0..2 {
             // An installation knows no network of the last one's.
             let (came, connect) = asks.connect.ask(()).answered().await;
@@ -604,7 +693,7 @@ fn a_second_start_behind_a_stop_is_as_the_first() {
 
 #[test]
 fn a_radio_that_finds_no_network_stops_and_starts_again() {
-    let (shown, downs) = station_of::<Alone>(By::Product, async |mut asks, _| {
+    let (shown, downs) = station_of::<Alone>(By::Product, async |mut asks, _, _| {
         for _ in 0..3 {
             let (came, left) = connects(asks, true).await;
             assert!(matches!(came, Ok(Connected::GivenUp(_))), "{came:?}");
@@ -618,7 +707,7 @@ fn a_radio_that_finds_no_network_stops_and_starts_again() {
 
 #[test]
 fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
-    let (shown, _) = station_of::<Stopped>(By::Test, async |asks, clock| {
+    let (shown, _) = station_of::<Stopped>(By::Test, async |asks, clock, _| {
         let Asks {
             network,
             connect,
@@ -649,4 +738,25 @@ fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
         stops(asks).await;
     });
     assert_eq!(shown.len(), 2);
+}
+
+/// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. The
+/// release looks by itself, so the stop ends soon behind that, and no sooner.
+#[test]
+fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
+    let (shown, _) = station_of::<Keeping>(By::Test, async |asks, clock, does| {
+        let (came, asks) = connects(asks, true).await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+        does(Does::SaysData);
+        clock.wait_until(clock.now().saturating_add(ms(5))).await;
+        let mut stop = asks.stop.ask(());
+        let lets_go = clock.now().saturating_add(ms(100));
+        clock.wait_until(lets_go).await;
+        stop = stop.try_answered().err().expect("the unit is out");
+        does(Does::LetsGo);
+        let (ended, _) = stop.answered().await;
+        assert_eq!(ended, Ok(()));
+        assert!(clock.now() <= lets_go.saturating_add(ms(5)));
+    });
+    assert_eq!(shown.len(), 1);
 }
