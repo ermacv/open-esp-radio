@@ -520,6 +520,10 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         .iter()
         .fold(0_u16, |sum, way| sum.saturating_add(way.copied));
     let chains = settled.by_interrupt.saturating_add(settled.otherwise);
+    // Of the frames that a sender was given the air may lose one of ten: with more, the case says little
+    // of the relay. While the access point is on another channel nobody hears the stations, so what they
+    // lose under a move is no measure of the air.
+    let within = |lost: u16, of: u16| lost <= of / 10;
     let went = match beside {
         // Each went once, and its chain ended.
         Beside::Nothing | Beside::Moves => chains == copied && settled.collided == 0,
@@ -527,7 +531,9 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         Beside::TwoQueues => settled.collided > 0,
     };
     check(
-        went && settled.acknowledged.saturating_add(settled.lost) == copied && !received.needs_stop,
+        went && settled.acknowledged.saturating_add(settled.lost) == copied
+            && within(settled.lost, copied)
+            && !received.needs_stop,
         format!("relay: {name}: {AP} sent {settled:?} of {of:?}, received {received:?}"),
     )?;
     let mut whole = 0_u16;
@@ -546,6 +552,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
             (acknowledged..=const { RELAYS * FRAMES }).contains(&way.came)
                 // The air alone loses a frame, and each is told.
                 && acknowledged.saturating_add(lost) == const { RELAYS * FRAMES }
+                && (beside == Beside::Moves || within(lost, const { RELAYS * FRAMES }))
                 // What was acknowledged goes on.
                 && way.dropped == 0
                 && way.came == way.copied
