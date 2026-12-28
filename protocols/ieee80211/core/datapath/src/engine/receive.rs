@@ -63,6 +63,7 @@
 //! - a waiting unit of a link the controller holds is refused when it
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
+use crate::engine::part;
 use crate::network::Receives;
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
@@ -618,12 +619,14 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         C: Told<'id, P::Lent, P::Meta, PEERS>,
         S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     {
-        network.round_begins();
-        let mut section = {
+        let mut section = part(13, || {
+            network.round_begins();
             let on = port.channel();
             Section::open(port, network, told, (now, on))
-        };
-        self.delivery.pressure.reclaimed(section.round.reclaimed());
+        });
+        part(14, || {
+            self.delivery.pressure.reclaimed(section.round.reclaimed())
+        });
         // A client's first data goes in its turn once its link carries.
         while let Some(unit) = self.delivery.pressure.first_data(
             |unit| {
@@ -645,43 +648,44 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         }
         // What waits goes first, each interface's from its head, as the core decides with
         // what the round reads of each: until the head still waits.
-        for line in LINES {
-            let own = parts.own().of(line).map(IndividualAddress::get);
-            loop {
-                let decision = self.delivery.pressure.next(
-                    line,
-                    |unit| {
-                        let view = section.round.unit(unit);
-                        let sender = view
-                            .head
-                            .header()
-                            .and_then(|header| parts.sender(header.receiver, header.transmitter));
-                        (need(&view, own), link(&*section.network, sender))
-                    },
-                    |msdu| {
-                        let lane = msdu.lane();
-                        link(
-                            &*section.network,
-                            parts.sender(lane.receiver, lane.transmitter),
-                        )
-                    },
-                    now,
-                );
-                if matches!(decision, Decision::Kept) {
-                    break;
+        part(15, || {
+            for line in LINES {
+                let own = parts.own().of(line).map(IndividualAddress::get);
+                loop {
+                    let decision = self.delivery.pressure.next(
+                        line,
+                        |unit| {
+                            let view = section.round.unit(unit);
+                            let sender = view.head.header().and_then(|header| {
+                                parts.sender(header.receiver, header.transmitter)
+                            });
+                            (need(&view, own), link(&*section.network, sender))
+                        },
+                        |msdu| {
+                            let lane = msdu.lane();
+                            link(
+                                &*section.network,
+                                parts.sender(lane.receiver, lane.transmitter),
+                            )
+                        },
+                        now,
+                    );
+                    if matches!(decision, Decision::Kept) {
+                        break;
+                    }
+                    self.delivery.carry(&mut section, decision);
                 }
-                self.delivery.carry(&mut section, decision);
             }
-        }
+        });
         // Then what the reorder released, in its order.
-        parts.ready(self, &mut section);
+        part(16, || parts.ready(self, &mut section));
         // The ring is read in every round, whatever waits.
         let mut staged: usize = 0;
-        while let Some(unit) = section.round.staged() {
+        while let Some(unit) = part(4, || section.round.staged()) {
             staged = staged.saturating_add(1);
             // It comes taken, and is released unless it is kept.
             match data {
-                Data::Flowing => match parts.staged(self, &mut section, unit) {
+                Data::Flowing => match part(17, || parts.staged(self, &mut section, unit)) {
                     LastPlace::Taken => parts.hole_gives_way(now),
                     LastPlace::Free => {}
                 },
@@ -690,19 +694,19 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             }
             // What the unit released, itself among them: a round leaves
             // nothing that was released to the next.
-            parts.ready(self, &mut section);
+            part(16, || parts.ready(self, &mut section));
         }
         // Behind what this round was given: a hole whose time is over is filled by the frame that
         // just landed, and an agreement that was idle too long by the one that shows it is not.
         // One service is not the ring: a hole's frame that lies deeper, behind more units than
         // the port staged, comes late, and no busy ring holds a hole open for it.
         if data == Data::Flowing {
-            parts.tick(&mut section);
+            part(18, || parts.tick(&mut section));
         }
-        parts.ready(self, &mut section);
+        part(16, || parts.ready(self, &mut section));
         let after = section.after;
         // What the ring holds yet is the port's to say: its receive fact stands.
-        let ring = match section.round.close() {
+        let ring = match part(6, || section.round.close()) {
             PortRest::Round => Ring::Holds,
             PortRest::Signal => Ring::Empty,
         };

@@ -1736,14 +1736,14 @@ where
                 part(1, || self.answers(turn));
                 part(2, || self.raises(turn));
                 let asking = part(3, || self.asking(turn.port));
-                part(4, || self.queues.level(&asking));
+                part(24, || self.queues.level(&asking));
                 match part(5, || self.grants(turn, &mut budget)) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
             // A poll that finds nothing is known once the network has answered.
-            part(6, || self.end_polls(turn.port));
+            part(24, || self.end_polls(turn.port));
             // Behind the grants: what the data left the port is the engine's own.
             part(7, || self.parts.write_own(turn.port, turn.now));
             if part(8, || self.publish(turn)) == Publishing::Nothing {
@@ -1864,7 +1864,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Publishing {
-        let mut going = part(13, || {
+        let mut going = part(24, || {
             self.parts.end_window(turn.port, &self.queues);
             self.going_now(turn.port)
         });
@@ -1889,16 +1889,16 @@ where
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
-        let beacon = part(14, || {
+        let beacon = part(24, || {
             parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more)
         });
         parts.rest_behind(&mut going, turn.now);
-        let own = part(15, || {
+        let own = part(24, || {
             parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more)
         });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
-        let data = part(17, || {
+        let data = part(24, || {
             publish_chosen(
                 turn.port,
                 &going,
@@ -1914,7 +1914,7 @@ where
                             Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
                         }
                     };
-                    part(18, || {
+                    part(24, || {
                         parts.attempt(port, &gate, queue, form, &mut starting, events)
                     })
                 },
@@ -1925,7 +1925,7 @@ where
                 parts.data_went(category);
             }
         }
-        let missed = part(16, || {
+        let missed = part(24, || {
             parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more)
         });
         beacon.and(own).and(data).and(missed)
