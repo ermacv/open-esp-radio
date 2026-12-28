@@ -4,9 +4,13 @@ use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_core_security_rsn::announced::RsnParametersDigest;
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ScanFrame, ScanRecord};
+use oer_protocols_ieee80211_wire::security::overriding::{RsnParameters, RsnVariant};
+
+use crate::security::{StaSecurityPolicy, select_association_rsn};
 
 /// What a scan table did with one frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,9 +38,77 @@ pub struct BssObservation {
     /// The ERP protection the frame's ERP elements ask for
     /// ([`crate::association::erp_protection`]).
     pub erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
+    /// Whether elements override its RSN element.
+    pub overriding: Overriding,
     /// The received signal level, `None` when the receiver reported
     /// none; an unknown level ranks below every known one.
     pub rssi: Option<Dbm>,
+}
+
+/// What is kept of the elements by which an access point overrides its RSN element.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Overriding {
+    /// It has none of them.
+    Nothing,
+    /// The record holds the one that the station takes in the place of the frame's own.
+    By {
+        /// The element that it is.
+        taken: RsnVariant,
+        /// All of them, for the access point's Message 3.
+        digest: RsnParametersDigest,
+    },
+}
+
+impl Overriding {
+    /// Read `frame`, whose own elements `record` holds.
+    ///
+    /// The first of RSNE Override 2, RSNE Override and the RSN element is taken that `policy` admits, whole
+    /// and alone, and the RSNXE Override wherever there is one (Wi-Fi Alliance, WPA3 Specification 4.0,
+    /// 15.2.2). An element that is there twice, or that no record has room for, is not taken; the digest has it, so
+    /// the access point's Message 3 is compared with it all the same.
+    fn read(frame: &ScanFrame<'_>, record: &mut ScanRecord, policy: StaSecurityPolicy) -> Self {
+        let elements = || frame.elements().map(|element| element.bytes);
+        let said = |wanted| {
+            let mut each = elements()
+                .filter_map(RsnParameters::read)
+                .filter(move |(is, _)| *is == wanted)
+                .map(|(_, said)| said);
+            match (each.next(), each.next()) {
+                (Some(said), None) => Some(said),
+                (None, _) | (_, Some(_)) => None,
+            }
+        };
+        if !elements()
+            .filter_map(RsnParameters::read)
+            .any(|(is, _)| is.overrides())
+        {
+            return Self::Nothing;
+        }
+        if let Some(said) = said(RsnParameters::RsnxeOverride)
+            && record.override_rsnxe(said).is_err()
+        {
+            // As an RSNXE that no record has room for.
+            record.information_elements = ElementList::Truncated;
+        }
+        let own = *record;
+        let taken = [
+            (RsnParameters::RsneOverride2, RsnVariant::RsneOverride2),
+            (RsnParameters::RsneOverride, RsnVariant::RsneOverride),
+        ]
+        .into_iter()
+        .find_map(|(element, variant)| {
+            record.override_rsn_ie(said(element)?).ok()?;
+            select_association_rsn(record, policy).ok().map(|_| variant)
+        });
+        let variant = taken.unwrap_or_else(|| {
+            *record = own;
+            RsnVariant::Rsne
+        });
+        Self::By {
+            taken: variant,
+            digest: RsnParametersDigest::of(elements()),
+        }
+    }
 }
 
 /// The place of a [`ScanTable`]'s cells.
@@ -98,14 +170,15 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     }
 
     /// Parse and merge one beacon/probe response by BSSID, received on
-    /// `receive_channel`.
+    /// `receive_channel`. Of an access point with RSN overriding the element that `policy` takes is kept.
     pub fn observe_management(
         &mut self,
         frame: &[u8],
         receive_channel: Channel,
         rssi: Option<Dbm>,
+        policy: StaSecurityPolicy,
     ) -> ScanObservation {
-        self.observe(frame, receive_channel, rssi, |_| true)
+        self.observe(frame, (receive_channel, rssi), policy, |_| true)
     }
 
     /// As [`Self::observe_management`], but a BSS the table does not hold
@@ -119,9 +192,9 @@ impl<'r, const N: usize> ScanTable<'r, N> {
         frame: &[u8],
         receive_channel: Channel,
         rssi: Option<Dbm>,
-        ssid: &[u8],
+        (ssid, policy): (&[u8], StaSecurityPolicy),
     ) -> ScanObservation {
-        self.observe(frame, receive_channel, rssi, |record| {
+        self.observe(frame, (receive_channel, rssi), policy, |record| {
             record.ssid_bytes() == ssid
         })
     }
@@ -129,8 +202,8 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     fn observe(
         &mut self,
         frame: &[u8],
-        receive_channel: Channel,
-        rssi: Option<Dbm>,
+        (receive_channel, rssi): (Channel, Option<Dbm>),
+        policy: StaSecurityPolicy,
         admit: impl FnOnce(&ScanRecord) -> bool,
     ) -> ScanObservation {
         let Some(frame) = ScanFrame::parse(frame) else {
@@ -140,9 +213,11 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             record: ScanRecord::new(frame.bssid(), frame.beacon_interval()),
             channel: receive_channel.primary(),
             erp: crate::association::erp_protection(frame.erp_elements()),
+            overriding: Overriding::Nothing,
             rssi,
         });
         frame.decode(&mut heard.record, receive_channel.band());
+        heard.overriding = Overriding::read(&frame, &mut heard.record, policy);
         // A frame without a DS Parameter Set names no channel: the BSS is
         // taken to be where the frame was heard. One that names no channel of the band is nowhere.
         match heard.record.ds_channel {

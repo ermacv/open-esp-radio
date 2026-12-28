@@ -42,6 +42,7 @@ pub(crate) fn test_unwrap_bytes(
 }
 
 pub mod akm;
+pub mod announced;
 pub mod authenticator;
 pub mod bip;
 pub mod element;

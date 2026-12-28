@@ -349,6 +349,94 @@ fn a_station_of_sae_alone_leaves_a_network_of_a_pre_shared_key() {
     }
 }
 
+/// The RSNE Override element of an access point whose own RSN element says a pre-shared key alone, and its RSNXE
+/// Override: SAE with protected management frames and hash to element.
+const RSNE_OVERRIDE: [u8; 26] = [
+    0xdd, 24, 0x50, 0x6f, 0x9a, 0x29, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0,
+    0x0f, 0xac, 8, 0xc0, 0,
+];
+const RSNXE_OVERRIDE: [u8; 7] = [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2b, 0x20];
+
+fn compatible() -> Vec<u8> {
+    [&wpa2_beacon()[..], &RSNE_OVERRIDE, &RSNXE_OVERRIDE].concat()
+}
+
+/// The RSN Selection element of `variant`.
+const fn selection(variant: u8) -> [u8; 7] {
+    [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, variant]
+}
+
+/// The key data of the last Message 2.
+fn message2_data<'w>(world: &'w World<'_>) -> &'w [u8] {
+    let packet = &world.frames.last().unwrap()[32..];
+    EapolKeyFrame::parse(packet).unwrap().key_data()
+}
+
+#[test]
+fn an_access_point_with_rsn_overriding_is_joined_by_the_element_that_is_taken() {
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, sae_alone());
+        let beacon = compatible();
+        begin(&mut world, &beacon, 0, 91);
+        let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
+        let rsn = association_rsn(&world);
+        assert_eq!(rsn[19], 8, "the request asks for SAE");
+        assert!(world.frames.last().unwrap().ends_with(&selection(1)));
+        let (_, message3) = handshake_message3(&mut world, &beacon, Akm::Sae, &keys.pmk, 32);
+        assert!(message2_data(&world).starts_with(&rsn));
+        assert!(message2_data(&world).ends_with(&selection(1)));
+        world.receive(at(34), &eapol_frame(message3.as_bytes()));
+        assert!(world.station.is_connected());
+    });
+    // By the pre-shared key it is the RSN element, and the station names that too.
+    installed(|mint| {
+        let security = StaSecurity::Wpa2 {
+            pmk: Pmk::from_bytes(PMK),
+        };
+        let mut world = World::with_security(mint, 3, security);
+        let beacon = compatible();
+        begin(&mut world, &beacon, 0, 91);
+        world.answer_authentication(at(30), 0);
+        assert_eq!(association_rsn(&world)[19], 2);
+        assert!(world.frames.last().unwrap().ends_with(&selection(0)));
+        finish_handshake(&mut world, &beacon, Akm::Psk, &Pmk::from_bytes(PMK), 32);
+    });
+}
+
+/// Who takes the stronger element out of the beacon, or changes one of them, is found by Message 3,
+/// which the access point alone can sign.
+#[test]
+fn a_beacon_that_was_changed_ends_the_handshake() {
+    let whole = compatible();
+    let mut weaker = whole.clone();
+    let capabilities = wpa2_beacon().len() + 24;
+    assert_eq!(weaker[capabilities], 0xc0);
+    weaker[capabilities] = 0x80;
+    // The station joins by the pre-shared key where it hears of nothing else.
+    for (heard, said, akm) in [
+        (wpa2_beacon().to_vec(), &whole, Akm::Psk),
+        (weaker, &whole, Akm::Sae),
+        (whole.clone(), &wpa2_beacon().to_vec(), Akm::Sae),
+    ] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            begin(&mut world, &heard, 0, 91);
+            let pmk = if akm == Akm::Sae {
+                authenticate(&mut world, SaePwe::HashToElement, 30).pmk
+            } else {
+                world.answer_authentication(at(30), 0);
+                Pmk::from_bytes(PMK)
+            };
+            let (_, message3) = handshake_message3(&mut world, said, akm, &pmk, 32);
+            world.receive(at(34), &eapol_frame(message3.as_bytes()));
+            assert!(!world.station.is_connected());
+            let farewell = world.frames.last().unwrap();
+            assert_eq!(farewell[0], 0xc0);
+            assert!(farewell[24..].starts_with(&[17, 0]), "{farewell:?}");
+        });
+    }
+}
+
 /// How the second link ended: by the access point's word, or by nothing.
 #[derive(Clone, Copy, Debug)]
 enum Second {

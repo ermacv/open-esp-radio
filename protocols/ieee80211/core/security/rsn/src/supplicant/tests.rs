@@ -14,7 +14,32 @@ use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 const LOCAL: [u8; 6] = [1; 6];
 const AP: [u8; 6] = [2; 6];
-const SNONCE: Nonce = Nonce::new([3; 32]);
+/// 26 octets that are drawn, and those by which a station says that it reads the overriding elements.
+const fn snonce(drawn: u8) -> Nonce {
+    let d = drawn;
+    Nonce::new([
+        d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, 0x50, 0x6f,
+        0x9a, 0, 0, 0x29,
+    ])
+}
+const SNONCE: Nonce = snonce(3);
+
+/// `nonce`, as a station draws it.
+fn drawn(nonce: Nonce) -> SupplicantNonce {
+    struct Fills(u8);
+    impl oer_portable_crypto_contracts_engine::random::RandomSource for Fills {
+        fn fill(
+            &mut self,
+            octets: &mut [u8],
+        ) -> Result<(), oer_portable_crypto_contracts_engine::random::RandomRefused> {
+            octets.fill(self.0);
+            Ok(())
+        }
+    }
+    let drawn = SupplicantNonce::draw(&mut Fills(nonce.octets()[0])).unwrap();
+    assert_eq!(drawn.get(), nonce);
+    drawn
+}
 const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([4; 32]);
 const RSN: [u8; 22] = [
@@ -40,7 +65,7 @@ fn test_pmk() -> Pmk {
 }
 
 fn handshake() -> RsnStaHandshake {
-    RsnStaHandshake::new(association(), FreshNonce::of(SNONCE).unwrap()).unwrap()
+    RsnStaHandshake::new(association(), drawn(SNONCE)).unwrap()
 }
 
 fn association() -> RsnStaAssociation<'static> {
@@ -50,8 +75,10 @@ fn association() -> RsnStaAssociation<'static> {
         akm: crate::Akm::Psk,
         group_management: None,
         own_elements: &RSN,
-        rsn_ie: &RSN,
-        rsnxe: &[],
+        announced: AnnouncedParameters::Plain {
+            rsn_ie: &RSN,
+            rsnxe: &[],
+        },
     }
 }
 
@@ -139,7 +166,7 @@ fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
             local: Eui48::new(LOCAL),
             authenticator: Eui48::new(AP),
             association_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
-            authenticator_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
+            announced: OwnedParameters::of(association().announced).unwrap(),
             group_management: None,
         },
         key_confirmation,
@@ -907,10 +934,13 @@ fn a_refused_message4_mic_ends_the_handshake() {
     let association = RsnStaAssociation {
         akm: crate::Akm::PskSha256,
         own_elements: &rsn,
-        rsn_ie: &rsn,
+        announced: AnnouncedParameters::Plain {
+            rsn_ie: &rsn,
+            rsnxe: &[],
+        },
         ..association()
     };
-    let mut handshake = RsnStaHandshake::new(association, FreshNonce::of(SNONCE).unwrap()).unwrap();
+    let mut handshake = RsnStaHandshake::new(association, drawn(SNONCE)).unwrap();
     let message1 = RsnTxFrame::<512>::message1(
         crate::Akm::PskSha256,
         Eui48::new(LOCAL),
@@ -1065,7 +1095,7 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
 /// An element that is not one makes no handshake.
 #[test]
 fn new_refuses_what_is_no_element() {
-    let nonce = FreshNonce::of(SNONCE).unwrap();
+    let nonce = drawn(SNONCE);
     let refused = |association| RsnStaHandshake::new(association, nonce).err();
     assert_eq!(refused(association()), None);
     for (association, why) in [
@@ -1078,14 +1108,20 @@ fn new_refuses_what_is_no_element() {
         ),
         (
             RsnStaAssociation {
-                rsn_ie: &RSN[..21],
+                announced: AnnouncedParameters::Plain {
+                    rsn_ie: &RSN[..21],
+                    rsnxe: &[],
+                },
                 ..association()
             },
             RsnFrameError::InvalidRsnIe,
         ),
         (
             RsnStaAssociation {
-                rsnxe: &[0xdd, 0],
+                announced: AnnouncedParameters::Plain {
+                    rsn_ie: &RSN,
+                    rsnxe: &[0xdd, 0],
+                },
                 ..association()
             },
             RsnFrameError::InvalidRsnxe,

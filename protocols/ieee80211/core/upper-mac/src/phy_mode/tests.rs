@@ -146,6 +146,7 @@ fn association_request_contains_selected_rsn() {
         phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4),
         operates: operates(),
         security: &wpa2_rsn(),
+        selection: None,
     }
     .encode(&mut output, &TEST_ASSOCIATION_CAPABILITIES)
     .unwrap()
@@ -187,6 +188,7 @@ fn association_encoder_uses_the_explicit_local_profile() {
         .elements(&capabilities, Band::Ghz2_4),
         operates: operates(),
         security: &wpa2_rsn(),
+        selection: None,
     }
     .encode(&mut output, &capabilities)
     .unwrap()

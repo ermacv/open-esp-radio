@@ -189,7 +189,10 @@ impl<'id> StaTypes for Types<'id> {
 }
 
 const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
-    oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]);
+    oer_protocols_ieee80211_wire::eapol::Nonce::new([
+        3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0x50, 0x6f,
+        0x9a, 0, 0, 0x29,
+    ]);
 
 /// The source of the station's nonces.
 struct Draws {
@@ -3905,6 +3908,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
         let observation = *world.station.scan.observations().next().unwrap();
         let access_point = observation.record;
         let join = || Join {
+            overriding: crate::scan::Overriding::Nothing,
             rsn: select_association_rsn(&access_point, world.station.policy().unwrap()).unwrap(),
             access_point,
             erp: observation.erp,

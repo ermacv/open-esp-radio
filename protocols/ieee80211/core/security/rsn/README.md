@@ -207,6 +207,11 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 (`OwnedAssociationSecurityIes`), and a validated element is its parse (`ValidatedRsnElement`). Whose packet it is the role
 decides, which finds the handshake by its sender.
 
+**What an access point announced is compared with its Message 3** (`announced::AnnouncedParameters`): its RSN element and
+its RSNXE themselves, or, of one with RSN overriding, the digest of all five of its elements
+(`RsnParametersDigest`). An element that overrides where the beacon had none is refused as well. A station's SNonce is a
+`SupplicantNonce`, whose last six octets say that it does so; an access point's nonce is a `FreshNonce`.
+
 **The groups that a peer names as rejected are the keyseed's salt** in both roles, in the order received (IEEE Std
 802.11-2024, 12.4.5.4). The station names none, since it offers one group.
 

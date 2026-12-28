@@ -106,8 +106,8 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
-    Answer, Authenticated, Authorized, Client, EapolRefused, Handshaking, Owes, Pairwise, Peer,
-    Place, Proof, Sending, Settles, Under,
+    Answer, Authenticated, Authorized, Client, EapolRefused, Owes, Pairwise, Peer, Place, Proof,
+    Sending, Settles, Under,
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
@@ -2110,14 +2110,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let Some(body) = eapol(header) else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
-        // An authorized client's EAPOL asks nothing that is served, and the others run no handshake.
-        let Client::Handshaking(Handshaking { handshake, .. }) = &client.entry(self.places).client
-        else {
-            return ApReceived::Dropped(ApDrop::State);
-        };
-        let Some(pmk) = self.admission.pmk(handshake.akm(), address) else {
-            return ApReceived::Dropped(ApDrop::State);
-        };
+        let pmk = |akm| self.admission.pmk(akm, address);
         let Ok(frame) = EapolKeyFrame::parse(body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
         };

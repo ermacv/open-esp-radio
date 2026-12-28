@@ -214,6 +214,7 @@ impl BssSecurityElements {
     }
 }
 
+pub mod overriding;
 pub mod rsn;
 
 /// The security elements of the personal access point profiles, as fixed

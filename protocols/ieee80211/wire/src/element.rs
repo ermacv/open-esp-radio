@@ -138,6 +138,26 @@ impl<'a> Element<'a> {
     }
 }
 
+/// The complete elements at the front of its octets, one after another, up to one that is cut short.
+#[derive(Clone, Debug)]
+pub struct Elements<'a>(&'a [u8]);
+
+impl<'a> Elements<'a> {
+    pub const fn new(octets: &'a [u8]) -> Self {
+        Self(octets)
+    }
+}
+
+impl<'a> Iterator for Elements<'a> {
+    type Item = Element<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (element, rest) = Element::split(self.0)?;
+        self.0 = rest;
+        Some(element)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +180,10 @@ mod tests {
             })
         );
         assert_eq!(Element::exact(&bytes), None);
+        let mut each = Elements::new(&bytes);
+        assert_eq!(each.next(), Some(rsn));
+        assert_eq!(each.next(), Element::exact(rest));
+        assert_eq!(each.next(), None);
         assert_eq!(Element::split(&[48, 3, 1, 0]), None);
         assert_eq!(Element::split(&[48]), None);
     }

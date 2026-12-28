@@ -8,7 +8,7 @@
 
 use crate::address::Bssid;
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
-use crate::element::{ElementId, ElementIdExtension};
+use crate::element::{ElementId, ElementIdExtension, Elements};
 use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
@@ -373,6 +373,17 @@ impl ScanRecord {
         replace(&mut self.rsn_ie, &mut self.rsn_ie_len, element)
     }
 
+    /// Store an RSN element with the Information field `said`, which an element that overrides the
+    /// frame's own says.
+    pub fn override_rsn_ie(&mut self, said: &[u8]) -> Result<(), ScanRecordError> {
+        override_element(&mut self.rsn_ie, &mut self.rsn_ie_len, ElementId::RSN, said)
+    }
+
+    /// The same of the RSNXE.
+    pub fn override_rsnxe(&mut self, said: &[u8]) -> Result<(), ScanRecordError> {
+        override_element(&mut self.rsnxe, &mut self.rsnxe_len, ElementId::RSNX, said)
+    }
+
     /// Store the complete RSN Extension element; empty for its absence.
     pub fn set_rsnxe(&mut self, element: &[u8]) -> Result<(), ScanRecordError> {
         replace(&mut self.rsnxe, &mut self.rsnxe_len, element)
@@ -435,6 +446,11 @@ impl<'a> ScanFrame<'a> {
     /// How far its beacons are apart.
     pub const fn beacon_interval(&self) -> BeaconInterval {
         self.beacon_interval
+    }
+
+    /// Its complete elements, up to one that is cut short.
+    pub const fn elements(&self) -> Elements<'a> {
+        Elements::new(self.elements)
     }
 
     /// The frame's ERP elements, checked: a damaged element or an ERP element of another length is
@@ -567,6 +583,25 @@ fn replace<const N: usize>(
         .write(value)
         .map_err(|_| too_long)?;
     *length = value_length;
+    Ok(())
+}
+
+/// Replace the element that a record buffer holds by one of `id` that says `said`, or refuse one longer
+/// than the buffer and change nothing.
+fn override_element<const N: usize>(
+    buffer: &mut [u8; N],
+    length: &mut oer_portable_values_bounded::Length<N>,
+    id: ElementId,
+    said: &[u8],
+) -> Result<(), ScanRecordError> {
+    let too_long = ScanRecordError::TooLong {
+        length: said.len().saturating_add(2),
+        capacity: N,
+    };
+    let octets = u8::try_from(said.len()).map_err(|_| too_long)?;
+    let mut element = [0; N];
+    let stored = store_element(&mut element, [id.value(), octets], said).ok_or(too_long)?;
+    (*buffer, *length) = (element, stored);
     Ok(())
 }
 

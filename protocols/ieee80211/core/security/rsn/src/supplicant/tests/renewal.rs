@@ -2,8 +2,8 @@
 use super::*;
 
 const NEW_ANONCE: Nonce = Nonce::new([14; 32]);
-const NEW_SNONCE: Nonce = Nonce::new([13; 32]);
-const OTHER: Nonce = Nonce::new([15; 32]);
+const NEW_SNONCE: Nonce = snonce(13);
+const OTHER: Nonce = snonce(15);
 
 /// The PTK of a handshake of these nonces.
 fn ptk_of(authenticator_nonce: Nonce, supplicant_nonce: Nonce) -> Ptk {
@@ -65,11 +65,7 @@ fn begin(
     frame: &Packet,
     supplicant_nonce: Nonce,
 ) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
-    connected.on_message1(
-        frame.key_frame(),
-        &test_pmk(),
-        FreshNonce::of(supplicant_nonce).unwrap(),
-    )?;
+    connected.on_message1(frame.key_frame(), &test_pmk(), drawn(supplicant_nonce))?;
     Ok(written(&connected.message2().unwrap()))
 }
 
