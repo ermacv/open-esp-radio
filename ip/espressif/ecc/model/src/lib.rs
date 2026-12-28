@@ -14,6 +14,8 @@
 //! - **What no source says is told apart from an answer**: a point off the
 //!   curve, a number from p on, a mode this model has none of. The memories
 //!   then hold [`NO_ANSWER`].
+//! - **Whether another block may take the accelerator** ([`Ecc::is_free`]) is `FREE` as last
+//!   stored, and one from the block's reset on.
 //! - Every other word reads as written.
 //!
 //! SOURCE: `ip/espressif/ecc/facts/sources.toml`: `TRM_S31_V02_ECC` (the modes
@@ -29,7 +31,7 @@ use core::cell::Cell;
 
 use oer_ip_espressif_ecc_block::{
     Memory, Number, WORDS, WorkMode,
-    registers::{conf, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
+    registers::{conf, free, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
 };
 use oer_portable_machine_model::{Answers, Read, Region, RunDuration, RunInstant, Write, offset};
 use oer_portable_values_address_space::Offset;
@@ -137,6 +139,8 @@ pub struct Ecc {
     memories: [Cell<[u32; k::COUNT]>; 6],
     /// `CONF` as it was last stored.
     conf: Cell<u32>,
+    /// `FREE`: another block may take the accelerator.
+    free: Cell<bool>,
     enabled: Cell<bool>,
     raw: Cell<bool>,
     on_curve: Cell<bool>,
@@ -152,6 +156,7 @@ impl Ecc {
             ending: Cell::new(Ending::InTime),
             memories: [const { Cell::new([0; k::COUNT]) }; 6],
             conf: Cell::new(0),
+            free: Cell::new(true),
             enabled: Cell::new(false),
             raw: Cell::new(false),
             on_curve: Cell::new(false),
@@ -176,6 +181,7 @@ impl Ecc {
         self.settle(now);
         self.running.set(Running::No);
         self.conf.set(0);
+        self.free.set(true);
         self.enabled.set(false);
         self.raw.set(false);
     }
@@ -184,6 +190,11 @@ impl Ecc {
     pub fn raises(&self, now: RunInstant) -> bool {
         self.settle(now);
         self.enabled.get() && self.raw.get()
+    }
+
+    /// Whether another block may take the accelerator, also in the middle of a calculation.
+    pub fn is_free(&self) -> bool {
+        self.free.get()
     }
 
     /// Whether a calculation runs at `now`.
@@ -311,6 +322,8 @@ impl Ecc {
                 *word = write.word;
             }
             self.cell(memory).set(words);
+        } else if write.offset == offset!(free::OFFSET) {
+            self.free.set(write.word & free::FREE_MASK != 0);
         } else if write.offset == offset!(int_ena::OFFSET) {
             self.enabled
                 .set(write.word & int_ena::CALC_DONE_INT_ENA_MASK != 0);
@@ -358,6 +371,8 @@ impl Ecc {
                 self.raw.get() && self.enabled.get(),
                 int_st::CALC_DONE_INT_ST_MASK,
             )
+        } else if read.offset == offset!(free::OFFSET) {
+            bit(self.free.get(), free::FREE_MASK)
         } else if read.offset == offset!(conf::OFFSET) {
             (self.conf.get() & !conf::VERIFICATION_RESULT_MASK)
                 | bit(self.on_curve.get(), conf::VERIFICATION_RESULT_MASK)

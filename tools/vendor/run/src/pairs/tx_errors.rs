@@ -143,7 +143,7 @@ const BASE: Pair<Detail> = Pair {
     answers: Answers::Compared,
     cases: &[],
     fill: 0,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[
         ("wifi_assert", Answered::Computed(asserted)),

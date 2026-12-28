@@ -211,6 +211,8 @@ pub struct AnalogMaster<S> {
     hosts: Cell<[HostState; 2]>,
     /// The commands published, over both hosts.
     commands: Cell<usize>,
+    /// The resets of a host.
+    resets: Cell<usize>,
     /// Whether the last read of a host's control word found it busy; none
     /// before the first.
     busy_at_last_read: Cell<Option<bool>>,
@@ -242,6 +244,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
                 }; 2],
             ),
             commands: Cell::new(0),
+            resets: Cell::new(0),
             busy_at_last_read: Cell::new(None),
         }
     }
@@ -256,6 +259,11 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         self.commands.get()
     }
 
+    /// The resets of a host so far, over both.
+    pub fn resets(&self) -> usize {
+        self.resets.get()
+    }
+
     /// Whether the last read of a host's control word found it busy; none
     /// before the first.
     pub fn busy_at_last_read(&self) -> Option<bool> {
@@ -263,11 +271,23 @@ impl<S: AnalogSpace> AnalogMaster<S> {
     }
 
     /// Told of `write`: a write of a host's control word publishes its
-    /// command.
+    /// command. One of the start-or-reset bit alone is the host's own reset and no command: nothing
+    /// is asked of a register, and the host is busy as after a command.
+    ///
+    /// SOURCE: ROM_REV0_PHY_I2C (`phy_i2c_master_reset` stores that bit alone and spins on the busy
+    /// bit behind it). How long it is busy the script makes up.
     pub fn written(&self, write: &Write) {
         let Some(host) = host_of(write.region, write.offset) else {
             return;
         };
+        if is_reset(write.word, host) {
+            self.resets.set(self.resets.get().saturating_add(1));
+            self.update(host, |state| {
+                state.command_at = Some(write.now);
+                state.read = None;
+            });
+            return;
+        }
         self.commands.set(self.commands.get().saturating_add(1));
         let read = match command(write.word, host) {
             Some((ReadWrite::Write, address, byte)) => {
@@ -487,6 +507,16 @@ fn copy(word: u32, host: Host) -> [u32; WORDS] {
         *slot = word;
     }
     words
+}
+
+/// Whether `written`, a host's control word, is that host's reset: its start-or-reset bit and no
+/// other. A command names a register's block beside it, and no block has the number zero.
+fn is_reset(written: u32, host: Host) -> bool {
+    let bit = match host {
+        Host::Host0 => i2c0_ctrl::START_OR_RESET_MASK,
+        Host::Host1 => i2c1_ctrl::START_OR_RESET_MASK,
+    };
+    written == bit
 }
 
 /// The command a host's control word holds, read by the PAC's accessors

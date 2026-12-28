@@ -59,12 +59,24 @@ fn temperature_partition_matches_all_reviewed_boundaries() {
 
 fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
+    measured(&mut state, temperature);
+    state
+}
+
+/// The state behind a pass at `before`, whose band it has, now at `temperature`.
+fn moved(before: i16, temperature: i16) -> PhyState {
+    let mut state = state(before);
+    assert!(run(&mut state, HostIdle::AtFirstRead).0.is_ok());
+    measured(&mut state, temperature);
+    state
+}
+
+fn measured(state: &mut PhyState, temperature: i16) {
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature,
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_dac: 4,
     });
-    state
 }
 
 type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
@@ -114,12 +126,18 @@ fn run(state: &mut PhyState, idle: HostIdle) -> (Result<bool, PhyFault>, Journal
 fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
     // SOURCE: `phy_tx_i2c_track`: from the nominal band, the cold band
     // (below -19) writes 10 then 15, the elevated (55 to 94) 8 then 15,
-    // the hot (above 94) 6 then 15, each one field write of the bus.
+    // the hot (above 94) 6 then 15, and back from the elevated the nominal
+    // 10 then 13, each one field write of the bus.
     use analog_i2c::txrf::{
         wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0 as FIRST,
         wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1 as SECOND,
     };
-    for (temperature, first) in [(-30, 10), (70, 8), (100, 6)] {
+    for (before, temperature, first, second) in [
+        (20, -30, 10, 15),
+        (20, 70, 8, 15),
+        (20, 100, 6, 15),
+        (70, 20, 10, 13),
+    ] {
         // Each run on a journal of its own, compared by the bus's view.
         assert_eq!(
             compare_runs_by(
@@ -127,16 +145,15 @@ fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
                 bus_view,
                 |log| {
                     journalled(log, |counter, hardware| {
-                        let mut state = state(temperature);
-                        let result = track(counter, hardware, &mut state);
-                        assert!(result.is_ok());
+                        let mut state = moved(before, temperature);
+                        assert_eq!(track(counter, hardware, &mut state), Ok(true));
                     })
                 },
                 |log| {
                     journalled(log, |counter, hardware| {
                         for (label, field, value) in [
                             ("phy_wifi_i2c: the first field", FIRST, first),
-                            ("phy_wifi_i2c: the second field", SECOND, 15),
+                            ("phy_wifi_i2c: the second field", SECOND, second),
                         ] {
                             counter.label(label);
                             analog_bus::write_field(

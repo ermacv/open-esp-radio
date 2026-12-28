@@ -25,6 +25,8 @@ pub enum BusyFor {
 #[derive(Debug)]
 pub struct MacActivityModel<A> {
     busy: Cell<BusyFor>,
+    /// `CONTROL`'s bits that read set while it is busy.
+    states: u32,
     requested: Cell<Option<RunInstant>>,
     /// The block's region in the journal.
     region: Region,
@@ -33,10 +35,18 @@ pub struct MacActivityModel<A> {
 }
 
 impl<A> MacActivityModel<A> {
-    /// A MAC busy for `busy` after each request, its block at `region`.
+    /// A MAC busy for `busy` after each request, its block at `region`, every bit of its activity
+    /// set meanwhile.
     pub const fn new(region: Region, busy: BusyFor, rest: A) -> Self {
+        Self::busy_by(region, busy, control::ACTIVE_STATE_MASK, rest)
+    }
+
+    /// The same, `states` of `CONTROL` alone set meanwhile: for a test that gives the bits itself,
+    /// so that a field too narrow in the facts does not read idle on both sides.
+    pub const fn busy_by(region: Region, busy: BusyFor, states: u32, rest: A) -> Self {
         Self {
             busy: Cell::new(busy),
+            states,
             requested: Cell::new(None),
             region,
             rest,
@@ -85,9 +95,9 @@ impl<A: Answers> Answers for MacActivityModel<A> {
         if !self.is_control(read.region, read.offset.get()) {
             return word;
         }
-        let idle = word & !control::ACTIVE_STATE_MASK;
+        let idle = word & !(control::ACTIVE_STATE_MASK | self.states);
         if self.is_busy(read.now) {
-            idle | control::ACTIVE_STATE_MASK
+            idle | self.states
         } else {
             idle
         }

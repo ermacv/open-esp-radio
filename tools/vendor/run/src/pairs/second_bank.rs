@@ -76,7 +76,7 @@ pub const ADDED: Pair<Entry> = Pair {
     answers: super::Answers::Left,
     cases: &ENTRIES,
     fill: u32::MAX,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours: run_added,
     answered: &[],
     differences: &["every store follows a read of its word"],

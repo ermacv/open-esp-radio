@@ -10,7 +10,7 @@ use core::{
 
 use oer_ip_espressif_ecc_block::{
     Done, Right,
-    registers::{Engine, Status as StatusWords, conf, free},
+    registers::{Engine, Status as StatusWords, conf},
     split,
 };
 use oer_ip_espressif_ecc_model::{Ecc as Model, Ending, Pace};
@@ -44,10 +44,7 @@ struct Chip {
     resets: Cell<usize>,
     /// The accelerator was reached while it was off or stood in reset.
     dark: Cell<bool>,
-    /// Whether the ECDSA block may take the accelerator, as its reset leaves
-    /// it.
-    free: Cell<bool>,
-    /// A calculation started while the block was free, or a multiplication of
+    /// A calculation started while the ECDSA block could take the accelerator, or a multiplication of
     /// a point without the constant-time mode.
     loose: Cell<bool>,
 }
@@ -83,7 +80,6 @@ impl ResetLine<resets::Block> for Reset<'_> {
         );
         chip.ecc.reset(now(self.0));
         chip.resets.set(chip.resets.get() + 1);
-        chip.free.set(true);
     }
 
     fn release(&self) {
@@ -128,15 +124,12 @@ impl Answers for Chip {
     fn written(&self, write: &Write) {
         self.reached();
         {
-            if write.offset == offset!(free::OFFSET) {
-                self.free.set(write.word & free::FREE_MASK != 0);
-            }
             if write.offset == offset!(conf::OFFSET) && write.word & conf::START_MASK != 0 {
                 let multiplies = (write.word & conf::WORK_MODE_MASK)
                     >> conf::WORK_MODE_MASK.trailing_zeros()
                     == WorkMode::PointMultiply.bits().get();
                 let constant = write.word & conf::SECURITY_MODE_MASK != 0;
-                if self.free.get() || (multiplies && !constant) {
+                if self.ecc.is_free() || (multiplies && !constant) {
                     self.loose.set(true);
                 }
             }
@@ -288,7 +281,6 @@ fn with(
         fed: Cell::new(Fed::Off),
         resets: Cell::new(0),
         dark: Cell::new(false),
-        free: Cell::new(true),
         loose: Cell::new(false),
     });
     let ecc = log.block(region(), u32::MAX);

@@ -86,7 +86,7 @@ pub const PAIR: Pair<Causes> = Pair {
 };
 
 fn models(case: Causes) -> Devices {
-    let devices = super::mac_quiet::models(case);
+    let devices = super::as_written(case);
     let bank = &devices.rest;
     bank.enable(u32::MAX);
     bank.raise(case.first);

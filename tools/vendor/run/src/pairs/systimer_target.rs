@@ -40,7 +40,7 @@ pub const PAIR: Pair<At> = Pair {
     // The comparator enabled, as our start leaves it, and every other bit set: what a store
     // must keep shows.
     fill: FILL,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &[

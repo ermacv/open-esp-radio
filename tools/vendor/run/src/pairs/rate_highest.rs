@@ -56,7 +56,7 @@ pub const PAIR: Pair<Case> = Pair {
     answers: Answers::Compared,
     cases: &CASES,
     fill: 0,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &["a peer of HE-MCS 0 to 7 begins at the record of HE-MCS 7"],

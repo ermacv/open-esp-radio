@@ -182,7 +182,7 @@ pub const PAIR: Pair<Case> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     fill: FILL,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &[

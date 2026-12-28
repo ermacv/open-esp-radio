@@ -70,7 +70,7 @@ pub const PAIR: Pair<Moved> = Pair {
     answers: super::Answers::Left,
     cases: &CASES,
     fill: RUNNING,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &[

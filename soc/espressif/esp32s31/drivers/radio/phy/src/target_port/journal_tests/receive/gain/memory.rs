@@ -3,10 +3,9 @@
 //! for the shared bank its mixer's digital gain. The Wi-Fi bank's mixer
 //! gain is 7 at every entry.
 //!
-//! SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE (`phy_set_rx_gain_table`:
-//! the generated tables and `phy_wr_rx_gain_mem_new`'s records). The values
-//! were read once from today's generator and are frozen here, so a change
-//! of the generator shows as a difference.
+//! **The values are ours**, read once from our own generator and frozen here: they show that it
+//! changed, and not that it is right. That each entry is the vendor's the whole run of the
+//! registration shows (`cargo vendor-run registration`), which compares every write.
 
 /// The Wi-Fi bank's encoded gains, entries 0 to 0x47.
 pub(super) const WIFI: [u32; 72] = [

@@ -38,7 +38,7 @@ pub const PAIR: Pair<Entry> = Pair {
     answers: super::Answers::Left,
     cases: &[Entry(0), Entry(7)],
     fill: u32::MAX,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[],
     differences: &[

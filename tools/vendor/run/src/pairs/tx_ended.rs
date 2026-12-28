@@ -110,7 +110,7 @@ const BASE: Pair<Ended> = Pair {
     answers: super::Answers::Left,
     cases: &[],
     fill: FILL,
-    models: super::mac_quiet::models,
+    models: super::as_written,
     run_ours,
     answered: &[
         ("wifi_assert", Answered::Computed(asserted)),

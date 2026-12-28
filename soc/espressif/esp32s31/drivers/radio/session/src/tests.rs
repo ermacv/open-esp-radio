@@ -340,7 +340,8 @@ impl Rig {
     }
 
     /// A MAC whose core was open, halted: another than the one lent, over the
-    /// same registers, since only the chip opens a core.
+    /// same registers. These tests hand the port's answers in themselves, and
+    /// have no port that opens the core it was lent.
     fn halted(&self) -> HaltedMac<Placed> {
         let (access, mut walker) = with_mac_parts(self.log, self.memories, |parts| {
             let MacParts { access, walker, .. } = parts;
