@@ -48,7 +48,8 @@ pub enum Verdict {
 
 impl Verdict {
     /// This verdict of a case whose stacks came to `judged`, each reason as `of` names its device:
-    /// a stack past its bound fails it, and what was not compared is no pass.
+    /// a stack past its bound and an interrupt that nobody serves fail it, and what was not compared is
+    /// no pass.
     fn with_stacks(self, judged: &crate::stacks::Judged, of: impl Fn(&str) -> String) -> Self {
         let say = |reasons: &[String]| {
             reasons
@@ -58,13 +59,13 @@ impl Verdict {
                 .join("; ")
         };
         match self {
-            Self::Fail(own) if !judged.deeper.is_empty() => {
-                Self::Fail(format!("{own}; {}", say(&judged.deeper)))
+            Self::Fail(own) if !judged.broken.is_empty() => {
+                Self::Fail(format!("{own}; {}", say(&judged.broken)))
             }
-            Self::Incomplete(own) if !judged.deeper.is_empty() => {
-                Self::Fail(format!("{}; {own}", say(&judged.deeper)))
+            Self::Incomplete(own) if !judged.broken.is_empty() => {
+                Self::Fail(format!("{}; {own}", say(&judged.broken)))
             }
-            Self::Pass if !judged.deeper.is_empty() => Self::Fail(say(&judged.deeper)),
+            Self::Pass if !judged.broken.is_empty() => Self::Fail(say(&judged.broken)),
             Self::Pass if !judged.uncompared.is_empty() => Self::Incomplete(format!(
                 "the stacks were not compared: {}",
                 say(&judged.uncompared)
