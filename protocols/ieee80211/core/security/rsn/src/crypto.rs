@@ -11,6 +11,7 @@ use oer_protocols_ieee80211_wire::{
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Akm;
+use crate::sae::SaePassword;
 
 mod pbkdf2;
 pub use pbkdf2::{PmkDerivation, PmkProgress, RoundsATurn};
@@ -33,12 +34,43 @@ pub const RSN_KEK_LEN: usize = 16;
 
 const RSN_ASSOCIATION_SECURITY_BINDING_LABEL: &[u8] = b"open-esp-radio AP association security IEs";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PskDerivationError<S> {
-    InvalidPassphraseLength,
-    InvalidSsidLength,
-    /// The hash engine stopped: another derivation may be begun.
-    Engine(S),
+/// A network's name, of 1 to 32 octets: what its secrets are derived for.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+pub struct NetworkName(heapless::Vec<u8, PSK_SSID_MAX_LEN, u8>);
+
+impl NetworkName {
+    /// `None` where it has no octet or more than the 32 of an SSID.
+    pub fn new(ssid: &[u8]) -> Option<Self> {
+        if ssid.is_empty() {
+            return None;
+        }
+        heapless::Vec::from_slice(ssid).ok().map(Self)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A password that a pre-shared key is derived of too: one of 8 to 63 octets.
+#[derive(Debug, Zeroize, ZeroizeOnDrop)]
+pub struct Passphrase(SaePassword);
+
+impl Passphrase {
+    /// `None` where its length is none of the mapping's.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, J.4: a pass-phrase is of 8 to 63 characters.
+    pub fn new(password: &[u8]) -> Option<Self> {
+        if !(PSK_PASSPHRASE_MIN_LEN..=PSK_PASSPHRASE_MAX_LEN).contains(&password.len()) {
+            return None;
+        }
+        SaePassword::new(password).map(Self)
+    }
+
+    /// The same as SAE's.
+    pub const fn password(&self) -> &SaePassword {
+        &self.0
+    }
 }
 
 /// Canonical addresses and nonces used by the WPA2 PRF-384.

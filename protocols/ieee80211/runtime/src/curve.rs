@@ -17,18 +17,10 @@ use core::future::poll_fn;
 use core::task::{Context, Poll};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Question};
-use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::{Answering, Asking, LetGo};
-use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
-use oer_protocols_ieee80211_core_security_rsn::sae::computation::{SaeFailure, StoppedEngine};
-use oer_protocols_ieee80211_core_security_rsn::sae::token::{
-    SaeNetworkToken, SaeTokenDerivation, SaeTokenProgress, TokenAsker,
-};
+use oer_portable_memory_hand_over::exchange::Answering;
 
-/// The asking end of the asker `A`, whose owner's end is told by `N` and which is told by `M`.
-pub type Asks<'e, A, N, M> = Asking<'e, Question<A>, Completion<A>, N, M>;
-/// The owner's end of that exchange.
+/// The owner's end of the exchange of the asker `A`, which is told by `N` and tells by `M`.
 pub type Answers<'e, A, N, M> = Answering<'e, Question<A>, Completion<A>, N, M>;
 
 /// The owner's ends of those that ask the engine, the first of them served first: `(first, (second, ()))`.
@@ -78,40 +70,6 @@ pub async fn serve<E: Engine, L: Askers>(engine: &mut E, askers: &mut L) -> ! {
         poll_fn(|cx| askers.poll_asked(cx)).await;
         askers.serve_first(engine).await;
     }
-}
-
-/// Derive the password token of the network `ssid`: its values are hashed on `engines`, and the curve is
-/// asked behind `asks`, which comes back for the next one.
-///
-/// # Errors
-///
-/// There is no token: an engine stopped, or the curve's owner is gone, or the password names no point. Whether
-/// it is begun again is the caller's.
-pub async fn derive<'e, E: Engines, N: QueueNotify, M: QueueNotify>(
-    mut asks: Asks<'e, TokenAsker, N, M>,
-    ssid: &[u8],
-    (password, identifier): (&SaePassword, Option<&[u8]>),
-    engines: &mut E,
-) -> (
-    Result<SaeNetworkToken, SaeFailure>,
-    Asks<'e, TokenAsker, N, M>,
-) {
-    let mut derivation = match SaeTokenDerivation::new(ssid, password, identifier, engines) {
-        Ok(derivation) => derivation,
-        Err(why) => return (Err(why), asks),
-    };
-    // One that goes on owes an operation.
-    while let Some(operation) = derivation.operation() {
-        let (came, end) = asks.ask(Question::of(operation)).answered().await;
-        asks = end;
-        let completion = came.unwrap_or_else(|LetGo(question)| question.stopped());
-        match derivation.completed(completion) {
-            Ok(SaeTokenProgress::Going) => {}
-            Ok(SaeTokenProgress::Derived(token)) => return (Ok(token), asks),
-            Err(why) => return (Err(why), asks),
-        }
-    }
-    (Err(SaeFailure::EngineStopped(StoppedEngine::Curve)), asks)
 }
 
 #[cfg(test)]

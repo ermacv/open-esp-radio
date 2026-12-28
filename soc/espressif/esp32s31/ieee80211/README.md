@@ -13,8 +13,8 @@ line of an interrupt.
 | --- | --- | --- |
 | `radio_level` | the radio's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the station |
 | `Session::run` | the application's | the PHY, the temperature sensor's use, Wi-Fi's power and clocks: all of it off until the port asks for its MAC |
-| `Controller::run` | the application's | the station's machine, its joins and its policy, and the answers to what the application asks (`Asks`) |
-| `curve` | the application's | the engine of P-256 that SAE asks |
+| `Controller::run` | the application's | the station's machine, its joins and its policy, the answers to what the application asks (`Asks`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
+| `curve` | the application's | the engine of P-256 that SAE asks, a handshake before a password's token |
 
 `place` makes all of them of the image's places, once, and touches no register. Each of the image's sources
 has its row in the [interrupt table](../interrupt-table/README.md), which this package knows as `Table`: how

@@ -237,6 +237,23 @@ fn what_is_kept_of_a_question_is_taken_with_its_answer() {
     assert_eq!(given!(asked).0, Ok(4));
 }
 
+/// A look leaves the question where it is, for the asker and for the next look, and the answer comes when it
+/// comes. Between two questions there is nothing to look at.
+#[test]
+fn a_look_owes_nothing_and_takes_nothing() {
+    let mut exchange = Exchange::<Owner, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    assert_eq!(answering.look(|Owner(octet)| *octet), None);
+    let mut asked = asking.ask(Owner(1));
+    for _ in 0..2 {
+        assert_eq!(answering.look(|Owner(octet)| *octet), Some(1));
+        asked = asked.try_answered().err().expect("it is in work");
+    }
+    taken!(answering).answer(|owner| (owner.0, ()));
+    assert_eq!(answering.look(|Owner(octet)| *octet), None);
+    assert_eq!(given!(asked).0, Ok(1));
+}
+
 /// The task that answers is let go with a question in work, and is run anew over the same end: the
 /// asker is woken and has its question, with the owner in it. The new run sees no question before the
 /// asker took it back, and has the next one.

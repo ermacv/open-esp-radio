@@ -143,7 +143,7 @@ impl SaePassword {
     }
 
     /// A second zeroizing owner of the same password.
-    fn duplicate(&self) -> Self {
+    pub fn duplicate(&self) -> Self {
         Self {
             bytes: self.bytes.clone(),
         }
@@ -153,6 +153,30 @@ impl SaePassword {
 impl core::fmt::Debug for SaePassword {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str("SaePassword(<redacted>)")
+    }
+}
+
+/// The most octets of a password identifier: those of an element behind its extension's number.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.1: the Length field counts to 255, the Element ID Extension among it.
+pub const SAE_PASSWORD_IDENTIFIER_MAX_LEN: usize = 254;
+
+/// The identifier of a password, by which an access point with several finds it (IEEE Std 802.11-2024,
+/// 12.4.3): of 1 to 254 octets.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct SaePasswordIdentifier(heapless::Vec<u8, SAE_PASSWORD_IDENTIFIER_MAX_LEN, u8>);
+
+impl SaePasswordIdentifier {
+    /// `None` where it has no octet or more than an element holds.
+    pub fn new(identifier: &[u8]) -> Option<Self> {
+        if identifier.is_empty() {
+            return None;
+        }
+        heapless::Vec::from_slice(identifier).ok().map(Self)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
     }
 }
 

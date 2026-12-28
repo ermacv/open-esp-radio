@@ -8,7 +8,12 @@ pub(crate) use oer_protocols_ieee80211_testing_model::engines::{
 pub(crate) fn password_key(password: &[u8], ssid: &[u8]) -> crate::Pmk {
     const TURN: crate::RoundsATurn =
         crate::RoundsATurn::new(core::num::NonZeroU16::new(4096).unwrap());
-    let mut derivation = crate::PmkDerivation::new(password, ssid, &mut software()).unwrap();
+    let mut derivation = crate::PmkDerivation::new(
+        &crate::Passphrase::new(password).unwrap(),
+        &crate::NetworkName::new(ssid).unwrap(),
+        &mut software(),
+    )
+    .unwrap();
     loop {
         match derivation.step(TURN, &mut software()).done() {
             crate::PmkProgress::Going => {}
