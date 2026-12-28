@@ -72,3 +72,18 @@ pub mod brownout {
 /// The clock of what a network counts.
 #[cfg(feature = "network")]
 pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;
+
+/// A Wi-Fi station: its start, and the parts of it, each for a task of the program's.
+#[cfg(feature = "station")]
+pub mod station {
+    pub use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
+    pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
+    pub use oer_soc_espressif_esp32s31_ieee80211::{
+        Asks, Caps, Identity, On, Random, Settings, scanned,
+    };
+    pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
+        Curve, Devices, OfProgram, Rows, Station, Table, start,
+    };
+    /// The port that the network behind the station has.
+    pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::NetPort<Table>;
+}

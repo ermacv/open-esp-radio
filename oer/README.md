@@ -1,7 +1,7 @@
 # oer
 
 What an application may name: the one package of this repository it depends on, with the
-capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`). The crate is names, each
+capabilities it needs as features (`console`, `host-link`, `network`, `second-hart`, `station`). The crate is names, each
 listed, and holds no code of its own. The image pipeline selects the
 board's chip (`esp32s31`, exactly one) and links the image for it.
 
@@ -85,6 +85,8 @@ A buffer handed over lies where its owner chose.
 | `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::brownout` | the brownout detector's switch off and on again; a program has it on from its start | whoever may sink the supply |
+| `station` (`station`) | a Wi-Fi station as an application names it: its network and secrets, the application's numbers, what is asked of it (`Asks`) and where it stands (`Standing`) | an application with a station |
+| `esp32s31::station` (`station`) | the station's start and its parts, each for a root: the radio's session, the controller, the curve's engine, the network's port ([what it is made of](../soc/espressif/esp32s31/ieee80211/README.md)) | `start.rs` |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 
 A name enters with its first reader. Two stand here before theirs, since a product has no

@@ -11,6 +11,8 @@
 pub mod host_link;
 #[cfg(feature = "network")]
 pub mod network;
+#[cfg(feature = "station")]
+pub mod station;
 pub mod time;
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]

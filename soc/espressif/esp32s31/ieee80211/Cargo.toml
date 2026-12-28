@@ -1,0 +1,51 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ieee80211"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "A radio with a Wi-Fi station on the ESP32-S31: its memory, the port under the data engine on the radio's level, and the controller on the application's"
+
+# The radio is the chip target's only.
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+heapless = "0.9.3"
+oer-ip-espressif-tsens-driver = { path = "../../../../ip/espressif/tsens/driver" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
+oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-protocols-bridges-ieee80211-ethernet = { path = "../../../../protocols/bridges/ieee80211-ethernet" }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-core-arbiter = { path = "../../../../protocols/ieee80211/core/arbiter" }
+oer-protocols-ieee80211-core-controller = { path = "../../../../protocols/ieee80211/core/controller" }
+oer-protocols-ieee80211-core-datapath = { path = "../../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-installation = { path = "../../../../protocols/ieee80211/core/installation" }
+oer-protocols-ieee80211-core-roles-sta = { path = "../../../../protocols/ieee80211/core/roles/sta" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../../../../protocols/ieee80211/core/security/rsn" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../../protocols/ieee80211/core/upper-mac" }
+oer-protocols-ieee80211-runtime = { path = "../../../../protocols/ieee80211/runtime" }
+oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
+oer-protocols-network-contracts-ethernet = { path = "../../../../protocols/network/contracts/ethernet" }
+oer-protocols-radio-contracts-installation = { path = "../../../../protocols/radio/contracts/installation" }
+oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory" }
+oer-soc-espressif-esp32s31-composition = { path = "../composition" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211" }
+oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../drivers/radio/phy" }
+oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../drivers/radio/session" }
+oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-platform-board = { path = "../platform/board" }
+oer-soc-espressif-family-contracts-layout = { path = "../../family/contracts/layout" }
+oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../family/radio/ieee80211/policy" }
+oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../family/radio/ieee80211/transmit-book" }
+
+[lints]
+workspace = true

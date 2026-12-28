@@ -8,6 +8,7 @@
 //! A stop ends the installation and all that is under the port, and the next one is there at once, its
 //! radio off: the network is named anew, and a Connect makes the whole start.
 
+use core::convert::Infallible;
 use core::future::{pending, poll_fn};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -510,7 +511,7 @@ pub struct Lent<'t, E, G, V, W> {
 ///
 /// `config` is what each station is built of. This task is told by `told` of what goes up its lanes, and
 /// tells the radio's level by `level`.
-pub async fn serve<
+pub fn serve<
     'p,
     X,
     E,
@@ -530,7 +531,7 @@ pub async fn serve<
     (told, level): (&impl QueueNotify, &impl QueueNotify),
     timer: &impl Timer,
     _capacity: GroupCapacity<GROUPS>,
-) -> !
+) -> impl Future<Output = Infallible>
 where
     X: Composed,
     E: Engines,
@@ -545,163 +546,173 @@ where
         mut answers,
         down,
     } = program;
-    // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
-    let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
-    let mut book = Book::new();
-    loop {
-        let block = loop {
-            if let Some(block) = blocks.try_receive() {
-                break block;
-            }
-            blocks.ready().await;
-        };
-        rest = {
-            let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
-            let (curve, under) = (&mut curve, &mut under);
-            let (config, policies) = (&config, policies);
-            let (engines, random, events) =
-                (&mut *lent.engines, &mut *lent.random, &mut *lent.events);
-            let drops = &mut *lent.drops;
-            let arbiter: &mut Ground<ARBITER> = &mut *grounds.arbiter;
-            let machine: &mut Ground<MACHINE> = &mut *grounds.machine;
-            let controller: &mut Ground<CONTROLLER> = &mut *grounds.controller;
-            pinned!(
-                installed = branded::<Pools, _>(async move |mint, _grant| {
-                    let (authority, ()) = mint.into_pools();
-                    let place: &mut MaybeUninit<ArbiterOf<'_, X>> = arbiter.lay();
-                    let (arbiter, places) = Arbiter::place(place, policies.arbiter, authority);
-                    let AtRest {
-                        radio,
-                        station,
-                        link,
-                        pairwise,
-                        group,
-                        curve: ask_curve,
-                        under_the_port,
-                    } = rest;
-                    let permits = StationPermits {
-                        tickets: station,
-                        block,
-                        link,
-                        pairwise,
-                        group,
-                        curve: ask_curve,
-                    };
-                    let (machine, credits) = Station::<'_, '_, Types<'_, 'p, X>, X::Channel>::build(
-                        machine.lay(),
-                        config(),
-                        StationResources { places, permits },
-                        GroupCapacity::<GROUPS>::new(),
-                    );
-                    let parts = StationParts {
-                        machine,
-                        credits,
-                        policy: policies.station,
-                    };
-                    let (mut controller, permissions) = ControllerOf::<'_, '_, '_, 'p, X>::place(
-                        controller.lay(),
-                        arbiter,
-                        parts,
-                        radio,
-                        (policies.radio, under_the_port),
-                    );
-                    let Permissions { roles, shutdown } = permissions;
-                    let mut side = Side {
-                        connect: Permit::Here(roles.connect),
-                        disconnect: Permit::Here(roles.disconnect),
-                        stop: Permit::Here(shutdown),
-                    };
-                    loop {
-                        let mut life = Life::Serves;
-                        let turned = poll_fn(|cx| {
-                            // Before anything is looked into: what comes from here on wakes this task.
-                            told.register(cx);
-                            let next = asked(answers, &side, cx);
-                            if side.stop.is_here()
-                                && answers.network.poll_arrived(cx).is_ready()
-                                && let Some(reply) = answers.network.try_next()
-                            {
-                                let (_, named) = reply.answer(|profile| {
-                                    let named = controller.set_profile(profile);
-                                    let taken = named.is_ok();
-                                    (named, taken)
-                                });
-                                if named {
-                                    book.transition(Transition::Unsaid);
+    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
+    async move {
+        // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
+        let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
+        let mut book = Book::new();
+        loop {
+            let block = loop {
+                if let Some(block) = blocks.try_receive() {
+                    break block;
+                }
+                blocks.ready().await;
+            };
+            rest = {
+                let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
+                let (curve, under) = (&mut curve, &mut under);
+                let (config, policies) = (&config, policies);
+                let (engines, random, events) =
+                    (&mut *lent.engines, &mut *lent.random, &mut *lent.events);
+                let drops = &mut *lent.drops;
+                let arbiter: &mut Ground<ARBITER> = &mut *grounds.arbiter;
+                let machine: &mut Ground<MACHINE> = &mut *grounds.machine;
+                let controller: &mut Ground<CONTROLLER> = &mut *grounds.controller;
+                pinned!(
+                    installed = branded::<Pools, _>(async move |mint, _grant| {
+                        let (authority, ()) = mint.into_pools();
+                        let place: &mut MaybeUninit<ArbiterOf<'_, X>> = arbiter.lay();
+                        let (arbiter, places) = Arbiter::place(place, policies.arbiter, authority);
+                        let AtRest {
+                            radio,
+                            station,
+                            link,
+                            pairwise,
+                            group,
+                            curve: ask_curve,
+                            under_the_port,
+                        } = rest;
+                        let permits = StationPermits {
+                            tickets: station,
+                            block,
+                            link,
+                            pairwise,
+                            group,
+                            curve: ask_curve,
+                        };
+                        let (machine, credits) =
+                            Station::<'_, '_, Types<'_, 'p, X>, X::Channel>::build(
+                                machine.lay(),
+                                config(),
+                                StationResources { places, permits },
+                                GroupCapacity::<GROUPS>::new(),
+                            );
+                        let parts = StationParts {
+                            machine,
+                            credits,
+                            policy: policies.station,
+                        };
+                        let (mut controller, permissions) =
+                            ControllerOf::<'_, '_, '_, 'p, X>::place(
+                                controller.lay(),
+                                arbiter,
+                                parts,
+                                radio,
+                                (policies.radio, under_the_port),
+                            );
+                        let Permissions { roles, shutdown } = permissions;
+                        let mut side = Side {
+                            connect: Permit::Here(roles.connect),
+                            disconnect: Permit::Here(roles.disconnect),
+                            stop: Permit::Here(shutdown),
+                        };
+                        loop {
+                            let mut life = Life::Serves;
+                            let turned = poll_fn(|cx| {
+                                // Before anything is looked into: what comes from here on wakes this task.
+                                told.register(cx);
+                                let next = asked(answers, &side, cx);
+                                if side.stop.is_here()
+                                    && answers.network.poll_arrived(cx).is_ready()
+                                    && let Some(reply) = answers.network.try_next()
+                                {
+                                    let (_, named) = reply.answer(|profile| {
+                                        let named = controller.set_profile(profile);
+                                        let taken = named.is_ok();
+                                        (named, taken)
+                                    });
+                                    if named {
+                                        book.transition(Transition::Unsaid);
+                                    }
+                                }
+                                let mut lanes = StationLanes {
+                                    radio: &mut ends.radio,
+                                    station: &mut ends.station,
+                                    units: &mut ends.units,
+                                };
+                                let mut above = Around {
+                                    answers,
+                                    side: &mut side,
+                                    book,
+                                    next,
+                                    curve,
+                                    under,
+                                    down,
+                                    drops,
+                                    life: &mut life,
+                                    cx,
+                                };
+                                let mut beside = Beside {
+                                    engines,
+                                    random,
+                                    events,
+                                    now: timer.now(),
+                                };
+                                Poll::Ready(turn(
+                                    &mut controller,
+                                    &mut lanes,
+                                    &mut above,
+                                    &mut beside,
+                                ))
+                            })
+                            .await;
+                            if turned.radio.is_raised() {
+                                level.notify();
+                            }
+                            if let Life::Retired(retired) = life {
+                                let StationLeft {
+                                    tickets,
+                                    link,
+                                    pairwise,
+                                    group,
+                                    curve,
+                                } = retired.roles;
+                                let rest = AtRest {
+                                    radio: retired.radio,
+                                    station: tickets,
+                                    link,
+                                    pairwise,
+                                    group,
+                                    curve,
+                                    under_the_port: retired.down,
+                                };
+                                return (((), ()), rest);
+                            }
+                            tells(answers, book).await;
+                            match turned.again {
+                                // Others of this level have their turn first.
+                                Signal::Raised => give_way().await,
+                                Signal::Quiet => {
+                                    woken_or(async {
+                                        match turned.until {
+                                            Some(at) => timer.wait_until(at).await,
+                                            None => pending().await,
+                                        }
+                                    })
+                                    .await;
                                 }
                             }
-                            let mut lanes = StationLanes {
-                                radio: &mut ends.radio,
-                                station: &mut ends.station,
-                                units: &mut ends.units,
-                            };
-                            let mut above = Around {
-                                answers,
-                                side: &mut side,
-                                book,
-                                next,
-                                curve,
-                                under,
-                                down,
-                                drops,
-                                life: &mut life,
-                                cx,
-                            };
-                            let mut beside = Beside {
-                                engines,
-                                random,
-                                events,
-                                now: timer.now(),
-                            };
-                            Poll::Ready(turn(&mut controller, &mut lanes, &mut above, &mut beside))
-                        })
-                        .await;
-                        if turned.radio.is_raised() {
-                            level.notify();
                         }
-                        if let Life::Retired(retired) = life {
-                            let StationLeft {
-                                tickets,
-                                link,
-                                pairwise,
-                                group,
-                                curve,
-                            } = retired.roles;
-                            let rest = AtRest {
-                                radio: retired.radio,
-                                station: tickets,
-                                link,
-                                pairwise,
-                                group,
-                                curve,
-                                under_the_port: retired.down,
-                            };
-                            return (((), ()), rest);
-                        }
-                        tells(answers, book).await;
-                        match turned.again {
-                            // Others of this level have their turn first.
-                            Signal::Raised => give_way().await,
-                            Signal::Quiet => {
-                                woken_or(async {
-                                    match turned.until {
-                                        Some(at) => timer.wait_until(at).await,
-                                        None => pending().await,
-                                    }
-                                })
-                                .await;
-                            }
-                        }
-                    }
-                })
-            );
-            installed.await
-        };
-        // An owner that is gone took all of it down as it went.
-        let (_, end) = rest.under_the_port.ask(down).answered().await;
-        rest.under_the_port = end;
-        book.stands(Book::new().standing);
-        give(&mut answers.stop, ());
+                    })
+                );
+                installed.await
+            };
+            // An owner that is gone took all of it down as it went.
+            let (_, end) = rest.under_the_port.ask(down).answered().await;
+            rest.under_the_port = end;
+            book.stands(Book::new().standing);
+            give(&mut answers.stop, ());
+        }
     }
 }
 

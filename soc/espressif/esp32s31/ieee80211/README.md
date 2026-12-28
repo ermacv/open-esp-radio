@@ -1,0 +1,47 @@
+# Wi-Fi on the ESP32-S31, put together
+
+A radio with one station: the port of the chip's MAC under the protocol's
+[runtime](../../../../protocols/ieee80211/runtime/README.md), with the memory that both have, the way from
+one to the other and the network's port behind the
+[bridge](../../../../protocols/bridges/ieee80211-ethernet/README.md). An application takes it by the
+capability `station` of [`oer`](../../../../oer/README.md); this package names neither an application nor a
+line of an interrupt.
+
+## The tasks
+
+| Task | Level | What it does |
+| --- | --- | --- |
+| `radio_level` | the radio's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the station |
+| `Session::run` | the application's | the PHY, the temperature sensor's use, Wi-Fi's power and clocks: all of it off until the port asks for its MAC |
+| `Controller::run` | the application's | the station's machine, its joins and its policy, and the answers to what the application asks (`Asks`) |
+| `curve` | the application's | the engine of P-256 that SAE asks |
+
+`place` makes all of them of the image's places, once, and touches no register. Each of the image's sources
+has its row in the [interrupt table](../interrupt-table/README.md), which this package knows as `Table`: how
+the radio's level is told, and the closed line of the MAC's handler.
+
+## An installation
+
+The port, the engine of data and the machine of the radio live from one start of the station to its end. Making
+them reads and writes no register, so the next one is made while the PHY and the MAC's clocks of the last one
+are still taken down: a register is reached only behind the MAC, which the session lends once that is over.
+
+## Memory
+
+| What | Where it lies |
+| --- | --- |
+| the buffers, 122 of 1 664 octets, and the two tables of descriptors | in the window of the DMA (`arena!`, `dma_static!`) |
+| the order of the ring, the staging places, what lies between the ring's server and the port, the port's parts, the way home of a received unit | uncached (`uncached_static!`): `Uncached`, from the table, and `Lent` |
+| the engine, the frames on the air, the station's machine, the lanes | the image's one static of `Places` |
+
+66 buffers are the transmit side's: a chain of 32 on the air, another that is gathered, and one frame each of
+the engine and of the station. 56 are the receive side's: 32 in the ring, 21 staged and three spares. The two
+sizes that hang on the image's table, the engine's and the port's, are constants of its own
+(`engine_octets`, `parts_octets`).
+
+## What it does not do
+
+- HE: the port's set is HT at 20 and 40 MHz (`Caps`).
+- A frame that cannot be lent to the network is lost: a joined A-MSDU, an MSDU of fragments, and any frame
+  while the network holds four units. The network gives no place to copy into, since a block of its stays with
+  the tasks of its executor and the copy is made on the radio's level.
