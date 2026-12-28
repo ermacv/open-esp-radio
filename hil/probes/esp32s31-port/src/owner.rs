@@ -80,6 +80,7 @@ impl Owner {
             frames,
             pace,
             category,
+            octets: 0,
         };
         let _done = self.network(Order::Offer(offer)).await?;
         Ok(Ok(()))
@@ -116,6 +117,60 @@ impl Owner {
                 Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
             },
         )
+    }
+
+    async fn stream(&mut self, asked: &service::Stream) -> Result<service::Streamed, Unanswered> {
+        use service::Streamed;
+        let to = To::Peer(asked.to);
+        let address = match self.radio(Ask::Begins(to)).await? {
+            Reply::Began(address) => *address,
+            other => return Ok(Streamed::Refused(other.refusal())),
+        };
+        let offer = Offer {
+            to,
+            address,
+            first: 0,
+            frames: asked.frames,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+            octets: if asked.full {
+                service::FULL
+            } else {
+                service::SHORT
+            },
+        };
+        let _done = self.network(Order::Offer(offer)).await?;
+        Ok(
+            match step!(self.settles(asked.frames).await?, Streamed::Refused) {
+                Settling::Settled(settled) => Streamed::Sent(settled),
+                Settling::Hung(settled) => Streamed::Hung(settled),
+                Settling::NeedsStop(settled) => Streamed::NeedsStop(settled),
+            },
+        )
+    }
+
+    async fn ping(&mut self, asked: &service::Ping) -> Result<service::Pinged, Unanswered> {
+        let address = match self.radio(Ask::Begins(To::Peer(asked.to))).await? {
+            Reply::Began(address) => *address,
+            other => return Ok(service::Pinged::Refused(other.refusal())),
+        };
+        let order = Order::Ping {
+            to: address,
+            frames: asked.frames,
+            micros: asked.micros,
+        };
+        Ok(match self.network(order).await? {
+            Said::Pinged {
+                answered,
+                sum,
+                longest,
+            } => service::Pinged::Pinged {
+                answered,
+                sum,
+                longest,
+            },
+            _ => service::Pinged::Hung,
+        })
     }
 
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
@@ -253,7 +308,7 @@ impl Owner {
         let (over, of) = match self.network(Order::EndRelay).await? {
             Said::Relayed { over, of } => (over, of),
             Said::Hung => return Ok(Relayed::Hung),
-            Said::Done | Said::Took(_) | Said::NoRelay => {
+            Said::Done | Said::Took(_) | Said::NoRelay | Said::Pinged { .. } => {
                 return Ok(Relayed::Refused(Refusal::NotLinked));
             }
         };
@@ -323,6 +378,16 @@ impl Owner {
             Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
             Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
             Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
+            Command::Gather(asked) => {
+                // Who is asked by another station answers it.
+                if let Reply::Began(address) = self.radio(Ask::Begins(To::Peer(1))).await? {
+                    let to = *address;
+                    let _done = self.network(Order::Echo(to)).await?;
+                }
+                self.whole(command, Ask::Gather(*asked)).await?
+            }
+            Command::Stream(asked) => Answer::Streamed(self.stream(asked).await?),
+            Command::Ping(asked) => Answer::Pinged(self.ping(asked).await?),
             Command::WatchChannel(asked) => {
                 self.whole(command, Ask::WatchChannel(asked.micros)).await?
             }
@@ -398,6 +463,9 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
+        Command::Gather(_) => Answer::Gathered(service::Gathered::Refused(refusal)),
+        Command::Stream(_) => Answer::Streamed(service::Streamed::Refused(refusal)),
+        Command::Ping(_) => Answer::Pinged(service::Pinged::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),

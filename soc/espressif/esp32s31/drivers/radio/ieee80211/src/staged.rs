@@ -141,6 +141,8 @@ struct Stage<B: Brand, const L: usize> {
     /// What the unit is, the last one's where the place holds none.
     unit: Staged<UnitMeta>,
     holds: Holds<B, L>,
+    /// The cycle in which it landed.
+    landed: u32,
 }
 
 /// The proof that no staging place is taken, by a unit, its reader or its loan. It borrows the
@@ -179,6 +181,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                 Stage {
                     unit: VACANT,
                     holds: Holds::Nothing,
+                    landed: 0,
                 }
             }; STAGING],
             returned: Returned {
@@ -249,7 +252,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     pub fn stage<const BYTES: usize, const DOWN: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
+        ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN>,
         reception: &impl Reception,
         staged: &mut StagedPlaces,
     ) -> Up {
@@ -264,17 +267,22 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     pub(crate) fn stage_by<const BYTES: usize, const DOWN: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
+        ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN>,
         (reception, staged): (&impl Reception, &mut StagedPlaces),
         header: impl Fn(&Handle<H::Brand>) -> [u8; HEADER],
     ) -> Up {
         let mut up = Up::Nothing;
         while let Some(at) = self.free() {
-            let Ok(down) = ends.down.try_receive() else {
+            let Some((down, cycle)) = ends.gathered.pop_front() else {
                 break;
             };
             // The unit is said where it will lie; refused, it leaves the place vacant.
-            let Stage { unit, holds } = at.slot(&mut self.stages);
+            let Stage {
+                unit,
+                holds,
+                landed,
+            } = at.slot(&mut self.stages);
+            *landed = cycle;
             let taken = match down {
                 Down::Rebound { mut buffer, len } => {
                     let read = read(&header(&buffer), len, arena.bytes(&buffer), reception, unit)
@@ -335,6 +343,17 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         }
     }
 
+    /// The cycle in which the unit at `place` landed.
+    pub(crate) fn landed(&self, place: Index<PLACES>) -> u32 {
+        Self::own(place).entry(&self.stages).landed
+    }
+
+    /// The places that are taken.
+    pub(crate) fn taken(&self) -> usize {
+        let taken = |stage: &&Stage<H::Brand, L>| !matches!(stage.holds, Holds::Nothing);
+        self.stages.iter().filter(taken).count()
+    }
+
     /// What the unit at `place` is, and the evidence of it.
     pub fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         &Self::own(place).entry(&self.stages).unit
@@ -386,7 +405,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }
             up = Up::Something;
         }
-        let rest = if self.free().is_some() && !ends.down.is_empty() {
+        let rest = if self.free().is_some() && !(ends.down.is_empty() && ends.gathered.is_empty()) {
             Rest::Round
         } else {
             Rest::Signal

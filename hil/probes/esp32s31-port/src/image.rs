@@ -117,6 +117,15 @@ impl MacEvents for Counted<'_> {
             return status;
         }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
+        if seen.contains(MacInterruptSeen::RxSuccess) {
+            let landed = &oer_portable_machine_riscv::steps::LANDED;
+            if landed.load(Ordering::Relaxed) == 0 {
+                landed.store(
+                    oer_portable_machine_riscv::cycle32().count() | 1,
+                    Ordering::Relaxed,
+                );
+            }
+        }
         let ends = [
             MacInterruptSeen::TxComplete,
             MacInterruptSeen::TxTimeout,
@@ -147,6 +156,10 @@ pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiIrq>) -> Le
     driver::wifi_interrupt(&mut Counted(&mut part.part), &mut part.pend, here)
 }
 
+/// A measure: the cycles, the instructions and the polls of the radio's level.
+pub(crate) static LEVEL: [core::sync::atomic::AtomicU32; 3] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 3];
+
 /// What the radio level's task is started with. It never ends.
 pub(crate) struct RadioStart {
     pub(crate) around: Around,
@@ -174,13 +187,30 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
         pinned!(
             body = async {
                 pinned!(
-                    served = run::serve(
+                    mut served = run::serve(
                         (&mut start.around, &mut start.lines, own.hart()),
                         start.memory,
                         &timer,
                     )
                 );
-                served.await
+                // A measure: what the level's polls take, the handlers above them with them.
+                core::future::poll_fn(|cx| {
+                    let (cycles, ran) = (
+                        oer_portable_machine_riscv::cycle32().count(),
+                        oer_portable_machine_riscv::instret32(),
+                    );
+                    let end = served.as_mut().poll(cx);
+                    let [of, instructions, polls] = &LEVEL;
+                    let cycles = oer_portable_machine_riscv::cycle32()
+                        .count()
+                        .wrapping_sub(cycles);
+                    of.fetch_add(cycles, Ordering::Relaxed);
+                    let ran = oer_portable_machine_riscv::instret32().wrapping_sub(ran);
+                    instructions.fetch_add(ran, Ordering::Relaxed);
+                    polls.fetch_add(1, Ordering::Relaxed);
+                    end
+                })
+                .await
             }
         );
         let mut alarm = start.alarm.on(own.hart());
@@ -198,6 +228,9 @@ pub(crate) enum Answer {
     GroupSent(service::GroupSent),
     RateSet(service::RateSet),
     ChannelWatched(service::ChannelWatched),
+    Gathered(service::Gathered),
+    Streamed(service::Streamed),
+    Pinged(service::Pinged),
     Relays(service::Relays),
     Relayed(service::Relayed),
     Probed(service::Probed),
@@ -229,6 +262,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::GroupSent(answer) => frame.write(answer),
             Self::RateSet(answer) => frame.write(answer),
             Self::ChannelWatched(answer) => frame.write(answer),
+            Self::Gathered(answer) => frame.write(answer),
+            Self::Streamed(answer) => frame.write(answer),
+            Self::Pinged(answer) => frame.write(answer),
             Self::Relays(answer) => frame.write(answer),
             Self::Relayed(answer) => frame.write(answer),
             Self::Probed(answer) => frame.write(answer),

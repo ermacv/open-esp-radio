@@ -17,7 +17,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport, Width,
+    MpduOctets, PhyFormat, RateSupport,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -68,7 +68,7 @@ pub(crate) const STAGING: usize = 21;
 /// The receive side's buffers.
 const RECEIVED: usize = 56;
 /// The transmit side's.
-pub(crate) const BUFFERS: usize = 8;
+pub(crate) const BUFFERS: usize = 36;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
 const _: () = {
@@ -106,7 +106,7 @@ const _: () = {
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+    pub(crate) PortBuffers: window DmaWindow, count 92, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -166,7 +166,7 @@ pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            ht: Width::Mhz20.set(),
+            ht: CAPS.formats.ht,
             ..CAPS.formats
         },
         rates: RateSupport {
@@ -174,7 +174,7 @@ impl Ieee80211Capabilities for Caps {
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<BUFFERS>(),
+            max_subframes: ChainLength::constant::<16>(),
             formats: PhyFormat::Ht.set(),
             ..CAPS.ampdu
         },

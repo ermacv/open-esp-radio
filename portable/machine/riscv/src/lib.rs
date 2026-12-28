@@ -306,3 +306,17 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// A measure: the cycle in which the MAC's handler told of the first unit that nobody has seen, or zero.
+pub mod steps {
+    use core::sync::atomic::AtomicU32;
+    #[cfg(target_arch = "riscv32")]
+    #[expect(
+        unsafe_code,
+        reason = "a measure: beside the code that runs without the cache"
+    )]
+    #[unsafe(link_section = ".critical.bss.landed")]
+    pub static LANDED: AtomicU32 = AtomicU32::new(0);
+    #[cfg(not(target_arch = "riscv32"))]
+    pub static LANDED: AtomicU32 = AtomicU32::new(0);
+}

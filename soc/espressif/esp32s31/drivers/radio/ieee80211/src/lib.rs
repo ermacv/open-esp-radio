@@ -51,6 +51,7 @@ use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 pub mod capabilities;
+pub mod gather;
 pub mod he;
 pub mod life;
 pub mod link;
@@ -370,6 +371,8 @@ pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize> {
     pub(crate) down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
     pub(crate) spares: &'static S,
+    /// A measure: the units that a round is to take, each with the cycle of its landing.
+    pub(crate) gathered: heapless::Deque<(Down<'static, S::Buffer, L>, u32), DOWN>,
 }
 
 /// What lies between the ring's server and the port, in its place: the units on their way down in
@@ -426,6 +429,7 @@ impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>
             PortEnds {
                 down: receiver,
                 spares: rest,
+                gathered: heapless::Deque::new(),
             },
         )
     }
@@ -451,8 +455,13 @@ impl<S: Spares + 'static, const L: usize, const DOWN: usize> PortEnds<S, L, DOWN
     }
 
     /// Every unit that is down goes back unread: its buffer to the spares, its long place home.
-    pub(crate) fn bring_home(&self) {
-        while let Ok(down) = self.down.try_receive() {
+    pub(crate) fn bring_home(&mut self) {
+        while let Some(down) = self
+            .gathered
+            .pop_front()
+            .map(|(down, _)| down)
+            .or_else(|| self.down.try_receive().ok())
+        {
             match down {
                 Down::Rebound { buffer, .. } => self.spares.put(buffer),
                 Down::Joined { place, .. } => place.give_back(),

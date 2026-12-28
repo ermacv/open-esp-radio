@@ -358,6 +358,7 @@ async fn live<'id, 'w>(
                         radio.ends.rates.at.set(rate);
                         Reply::Host(Answer::RateSet(RateSet::Set))
                     }
+                    Ask::Gather(asked) => Reply::Host(Answer::Gathered(radio.gathers(asked))),
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
@@ -820,6 +821,35 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             },
             Granted::None => Agreed::Declined,
             Granted::Waits => Agreed::Hung,
+        })
+    }
+
+    /// The measure.
+    fn gathers(&mut self, asked: service::Gather) -> service::Gathered {
+        use core::sync::atomic::Ordering::Relaxed;
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::gather::{Lone, Rule};
+        let rule = (asked.units > 0).then(|| Rule {
+            units: asked.units.into(),
+            age: Duration::from_micros(asked.micros.into()),
+            lone: if asked.lone { Lone::Ends } else { Lone::Waits },
+        });
+        let counts = self.port.gather().go_by(rule);
+        let [cycles, instructions, polls] =
+            crate::image::LEVEL.each_ref().map(|of| of.swap(0, Relaxed));
+        service::Gathered::Gathered(service::Gathers {
+            rounds: counts.rounds,
+            units: counts.units,
+            most_a_round: counts.most_a_round,
+            most_landed: counts.most_landed,
+            most_down: counts.most_down,
+            most_staged: counts.most_staged,
+            by: counts.by,
+            offered: counts.offered,
+            waited: counts.waited / 5,
+            longest: counts.longest / 320,
+            cycles: cycles / 64,
+            instructions: instructions / 64,
+            polls,
         })
     }
 

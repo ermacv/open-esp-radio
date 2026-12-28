@@ -4,8 +4,8 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Interface, Join, Key, Listen, Move, Probe, Queues, Rate, Received, Refusal, Renew, Settled,
-    StartBss,
+    self as service, Interface, Join, Key, Listen, Move, Probe, Queues, Rate, Received, Refusal,
+    Renew, Settled, StartBss,
 };
 
 use crate::image::Answer;
@@ -34,6 +34,8 @@ pub(crate) enum Ask {
     Listen(Listen),
     Move(Move),
     SetRate(Rate),
+    /// The measure.
+    Gather(service::Gather),
     /// Watch the channel in windows of so many microseconds.
     WatchChannel(u32),
     Lines,

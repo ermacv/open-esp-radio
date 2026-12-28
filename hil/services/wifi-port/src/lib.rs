@@ -82,6 +82,12 @@ oer_protocols_host_link_wire::messages! {
     topic RateSet = "port/rate-set";
     endpoint WatchChannel = "port/watch-channel" => ChannelWatched;
     topic ChannelWatched = "port/channel-watched";
+    endpoint Gather = "port/gather" => Gathered;
+    topic Gathered = "port/gathered";
+    endpoint Stream = "port/stream" => Streamed;
+    topic Streamed = "port/streamed";
+    endpoint Ping = "port/ping" => Pinged;
+    topic Pinged = "port/pinged";
     endpoint Relay = "port/relay" => Relays;
     topic Relays = "port/relays";
     endpoint EndRelay = "port/end-relay" => Relayed;
@@ -499,6 +505,8 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// The same at 40 MHz.
+    HtMcs7Wide,
     /// HT at MCS 0, else the same.
     HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
@@ -547,6 +555,95 @@ pub struct Window {
     pub lasted: u32,
     /// How long of it the primary channel was busy.
     pub busy: u32,
+}
+
+/// The octets of a full frame's payload, and of a short one's.
+pub const FULL: usize = 1_500;
+/// A short one's.
+pub const SHORT: usize = 64;
+/// The payload of a [`Stream`]'s frame behind its number.
+pub static PATTERN: [u8; FULL] = {
+    let mut octets = [0; FULL];
+    let mut at = 2;
+    while at < FULL {
+        octets[at] = (at % 251) as u8;
+        at += 1;
+    }
+    octets
+};
+
+/// A measure: from now on units wait for `units` of them, or for `micros`; none: they do not. The
+/// counts since the last are answered and begin anew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Gather {
+    pub units: u8,
+    pub micros: u16,
+    /// A unit of no aggregate ends the wait.
+    pub lone: bool,
+}
+
+/// The counts of a [`Gather`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Gathers {
+    pub rounds: u32,
+    pub units: u32,
+    pub most_a_round: u32,
+    pub most_landed: u32,
+    pub most_down: u32,
+    pub most_staged: u32,
+    pub by: [u32; 6],
+    pub offered: u32,
+    /// Microseconds, of all.
+    pub waited: u32,
+    pub longest: u32,
+    /// Of the radio's level: 64 cycles, 64 instructions, polls.
+    pub cycles: u32,
+    pub instructions: u32,
+    pub polls: u32,
+}
+
+/// The answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Gathered {
+    Gathered(Gathers),
+    Refused(Refusal),
+}
+
+/// Send `frames` to peer `to` at once, full ones or short.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stream {
+    pub to: u8,
+    pub frames: u16,
+    pub full: bool,
+}
+
+/// How a [`Stream`] went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Streamed {
+    Sent(Settled),
+    Hung(Settled),
+    NeedsStop(Settled),
+    Refused(Refusal),
+}
+
+/// Send a short frame to peer `to` every `micros`, each answered by its access point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Ping {
+    pub to: u8,
+    pub frames: u16,
+    pub micros: u16,
+}
+
+/// The way there and back, in microseconds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Pinged {
+    Pinged {
+        answered: u16,
+        sum: u32,
+        longest: u32,
+    },
+    Hung,
+    Refused(Refusal),
 }
 
 /// Forward the frames of peer zero to peer one and those of peer one to peer zero, each copied behind a
@@ -1011,6 +1108,9 @@ oer_protocols_host_link_device::service! {
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,
+        Gather(Gather) => command gather,
+        Stream(Stream) => command stream,
+        Ping(Ping) => command ping,
         Relay(Relay) => command relay,
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,

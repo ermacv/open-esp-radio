@@ -344,6 +344,7 @@ impl RateControl for Steadily {
             rate: match self.0.at.get() {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
+                service::Rate::HtMcs7Wide => PhyRate::Ht(WIDE_HT),
                 service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
@@ -355,6 +356,7 @@ impl RateControl for Steadily {
     fn aggregate(&self, _: Width) -> PhyRate {
         PhyRate::Ht(match self.0.at.get() {
             service::Rate::HtMcs0 => SLOW_HT,
+            service::Rate::HtMcs7Wide => WIDE_HT,
             service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => HT,
         })
     }
@@ -386,6 +388,15 @@ const HT: HtRate = match HtMcs::new(7) {
     Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
         Some(rate) => rate,
         None => panic!("HT has 20 MHz"),
+    },
+    None => panic!("HT has MCS 7"),
+};
+
+/// MCS 7 at 40 MHz.
+const WIDE_HT: HtRate = match HtMcs::new(7) {
+    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz40, HtGuardInterval::Normal) {
+        Some(rate) => rate,
+        None => panic!("HT has 40 MHz"),
     },
     None => panic!("HT has MCS 7"),
 };

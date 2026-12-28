@@ -8,12 +8,13 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
-    Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
-    HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
-    Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
-    Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
-    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
-    Stopped, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
+    Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, Gather, Gathered,
+    GroupHeard, GroupSent, HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave,
+    Left, Lines, LinesTaken, Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Ping,
+    Pinged, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal, Reinstall,
+    Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
+    Settled, StartBss, Started, Stay, Stop, Stopped, Stream, Streamed, Take, Taken, TakenBack,
+    Traffic, WatchChannel, Way as Ends, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -29,7 +30,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "gathers",
+        run: gathers,
+    },
     Case {
         name: "bring-up",
         run: bring_up,
@@ -1015,6 +1020,112 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     one_way(cx, ((other, 0), (AP, 1)), 0, "beside-the-renewals")?;
     one_way(cx, ((station, 0), (AP, 0)), first, "after-the-renewals")
+}
+
+/// A measure: units that wait for others, by number and age, under a stream of the first station and
+/// beside the second's lone frames.
+fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, other] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peers = [start(cx, station)?.station, start(cx, other)?.station];
+    start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    let traffic = Traffic::Qos;
+    for (at, role, peer, key) in [
+        (0, station, peers[0], Key::First),
+        (1, other, peers[1], Key::Second),
+    ] {
+        let protection = Protection::Sealed(key);
+        join(
+            cx,
+            AP,
+            Join {
+                at,
+                peer,
+                protection,
+                traffic,
+            },
+        )?;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer: ap,
+                protection,
+                traffic,
+            },
+        )?;
+    }
+    let agreed = cx.device(station)?.call(Agree { at: 0 }, STEP)?;
+    check(
+        matches!(agreed, Agreed::Agreed { .. }),
+        format!("gathers: {agreed:?}"),
+    )?;
+    for role in [AP, other] {
+        let set = cx
+            .device(role)?
+            .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+        check(set == RateSet::Set, format!("gathers: {role}: {set:?}"))?;
+    }
+    let mut rows = vec![(0_u8, 0_u16, false)];
+    for lone in [true, false] {
+        for units in [4, 8, 16] {
+            for micros in [500, 1_000] {
+                rows.push((units, micros, lone));
+            }
+        }
+    }
+    rows.push((0, 0, false));
+    for (name, rate, full, frames) in [
+        ("ht40", Rate::HtMcs7Wide, true, 20_000),
+        ("ht20", Rate::HtMcs7, true, 12_000),
+        ("short", Rate::HtMcs7Wide, false, 60_000),
+    ] {
+        let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("gathers: {station}: {set:?}"))?;
+        channel_is_clear(cx, name)?;
+        for (at, &(units, micros, lone)) in rows.iter().enumerate() {
+            let row = format!("{name}/{at}-{units}-{micros}-{lone}");
+            take(cx, AP)?;
+            let gather = Gather {
+                units,
+                micros,
+                lone,
+            };
+            let begun = cx.device(AP)?.call(gather, STEP)?;
+            check(
+                matches!(begun, Gathered::Gathered(_)),
+                format!("{row}: {begun:?}"),
+            )?;
+            let ping = Ping {
+                to: 0,
+                frames: 200,
+                micros: 10_000,
+            };
+            let pings = cx.device(other)?.post(ping)?;
+            let sent = cx.device(station)?.call(
+                Stream {
+                    to: 0,
+                    frames,
+                    full,
+                },
+                STEP,
+            )?;
+            let counts = cx.device(AP)?.call(gather, STEP)?;
+            let pinged: Pinged = cx.device(other)?.wait(pings, STEP)?;
+            let received = take(cx, AP)?;
+            keep(cx, station, &format!("{row}/sent"), &sent);
+            keep(cx, AP, &format!("{row}/counts"), &counts);
+            keep(cx, other, &format!("{row}/pinged"), &pinged);
+            keep(cx, AP, &format!("{row}/received"), &received);
+            check(
+                matches!(sent, Streamed::Sent(_)) && !received.needs_stop,
+                format!("{row}: {sent:?}"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// A station and its access point agree on blocks of frames in both ways and send at HT MCS 7, sealed;

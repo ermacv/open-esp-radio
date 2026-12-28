@@ -66,6 +66,14 @@ pub(crate) enum Order {
     Relay { over: Queues, between: [[u8; 6]; 2] },
     /// No more, once what came is written.
     EndRelay,
+    /// Each frame of this address is answered.
+    Echo([u8; 6]),
+    /// So many frames to it, each answered.
+    Ping {
+        to: [u8; 6],
+        frames: u16,
+        micros: u16,
+    },
 }
 
 /// The frames that the host asked for.
@@ -77,6 +85,8 @@ pub(crate) struct Offer {
     pub(crate) frames: u16,
     pub(crate) pace: Pace,
     pub(crate) category: Category,
+    /// A stream's payload, or zero.
+    pub(crate) octets: usize,
 }
 
 /// What the network answers.
@@ -93,6 +103,11 @@ pub(crate) enum Said {
     },
     /// It forwards nothing.
     NoRelay,
+    Pinged {
+        answered: u16,
+        sum: u32,
+        longest: u32,
+    },
 }
 
 /// What came since it was asked last.
@@ -131,6 +146,91 @@ enum Work {
     Nothing,
     Offers(Offers),
     Relays(Relays),
+    Echoes(Echoes),
+    Pings(Pings),
+}
+
+/// The numbers that are to be answered.
+struct Echoes {
+    to: [u8; 6],
+    waiting: heapless::Deque<u16, 8>,
+}
+
+/// The frames that ask for an answer.
+struct Pings {
+    to: [u8; 6],
+    number: u16,
+    left: u16,
+    every: Duration,
+    due: Instant,
+    out: Option<(u16, Instant)>,
+    answered: u16,
+    sum: u32,
+    longest: u32,
+}
+
+impl Pings {
+    fn write(&mut self, own: [u8; 6], slot: &mut Slot<'_>, now: Instant) -> Answer {
+        if self.left == 0 || self.due > now {
+            return Answer::Unused;
+        }
+        self.number = self.number.wrapping_add(1);
+        self.left = self.left.saturating_sub(1);
+        self.out = Some((self.number, now));
+        self.due = now.saturating_add(self.every);
+        write_of(
+            slot,
+            (self.to, own),
+            (self.number, service::SHORT),
+            More::No,
+        )
+    }
+
+    fn came(&mut self, number: u16, now: Instant) {
+        if let Some((_, went)) = self.out.take_if(|(of, _)| *of == number) {
+            let took = now.saturating_duration_since(went).as_micros();
+            let took = u32::try_from(took).unwrap_or(u32::MAX);
+            self.answered = self.answered.saturating_add(1);
+            self.sum = self.sum.saturating_add(took);
+            self.longest = self.longest.max(took);
+        }
+    }
+}
+
+/// The number of a stream's frame.
+fn number_of(payload: &[u8]) -> u16 {
+    payload
+        .first_chunk()
+        .map_or(0, |number| u16::from_le_bytes(*number))
+}
+
+/// A frame of `number` and `octets`, by blocks: the network's writing is not what is measured.
+fn write_of(
+    slot: &mut Slot<'_>,
+    (to, own): ([u8; 6], [u8; 6]),
+    (number, octets): (u16, usize),
+    more: More,
+) -> Answer {
+    let room = slot.octets();
+    let parts: [&[u8]; 5] = [
+        &to,
+        &own,
+        &service::ETHERTYPE,
+        &number.to_le_bytes(),
+        service::PATTERN.get(2..octets).unwrap_or_default(),
+    ];
+    let mut at = 0_usize;
+    for part in parts {
+        let end = at.saturating_add(part.len());
+        if let Some(place) = room.get_mut(at..end) {
+            place.copy_from_slice(part);
+        }
+        at = end;
+    }
+    match slot.filled(at) {
+        Some(frame) => Answer::Written { frame, more },
+        None => Answer::Unused,
+    }
 }
 
 /// The offered frames that are not written yet.
@@ -143,6 +243,7 @@ struct Offers {
     pace: Pace,
     /// The next goes no sooner.
     due: Instant,
+    octets: usize,
 }
 
 /// The two peers whose frames go on to each other.
@@ -266,6 +367,7 @@ impl Offers {
             left: offer.frames,
             pace: offer.pace,
             due: now,
+            octets: offer.octets,
         }
     }
 
@@ -278,14 +380,17 @@ impl Offers {
         if !self.goes(now) || !asked.has(Eui48::new(self.to), self.priority) {
             return Answer::Unused;
         }
-        let payload = service::payload(self.number);
+        let number = self.number;
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
         if let Pace::Every { micros } = self.pace {
             self.due = now.saturating_add(Duration::from_micros(micros.into()));
         }
         let more = if self.goes(now) { More::Yes } else { More::No };
-        write(slot, (self.to, own), &payload, more)
+        if self.octets > 0 {
+            return write_of(slot, (self.to, own), (number, self.octets), more);
+        }
+        write(slot, (self.to, own), &service::payload(number), more)
     }
 }
 
@@ -353,6 +458,23 @@ impl Work {
             Self::Nothing => Answer::Unused,
             Self::Offers(offers) => offers.write(own, asked, slot, now),
             Self::Relays(relays) => relays.write(ways, own, asked, slot),
+            Self::Echoes(echoes) => {
+                if !asked.has(Eui48::new(echoes.to), Priority::BEST_EFFORT) {
+                    return Answer::Unused;
+                }
+                match echoes.waiting.pop_front() {
+                    Some(number) => {
+                        write_of(slot, (echoes.to, own), (number, service::SHORT), More::No)
+                    }
+                    None => Answer::Unused,
+                }
+            }
+            Self::Pings(pings) => {
+                if !asked.has(Eui48::new(pings.to), Priority::BEST_EFFORT) {
+                    return Answer::Unused;
+                }
+                pings.write(own, slot, now)
+            }
         }
     }
 
@@ -360,7 +482,8 @@ impl Work {
     fn due(&self, now: Instant) -> Option<Instant> {
         match self {
             Self::Offers(offers) if offers.left > 0 && offers.due > now => Some(offers.due),
-            Self::Offers(_) | Self::Nothing | Self::Relays(_) => None,
+            Self::Pings(pings) if pings.due > now => Some(pings.due),
+            _ => None,
         }
     }
 
@@ -368,7 +491,7 @@ impl Work {
     const fn is_written(&self) -> bool {
         match self {
             Self::Offers(offers) => offers.left == 0,
-            Self::Nothing | Self::Relays(_) => true,
+            _ => true,
         }
     }
 }
@@ -402,7 +525,9 @@ impl Came {
         let sent = known
             && (to_all || frame.destination.octets() == own)
             && frame.ether_type.octets() == service::ETHERTYPE
-            && frame.payload == service::payload(number);
+            && (frame.payload == service::payload(number)
+                || [service::FULL, service::SHORT].contains(&frame.payload.len())
+                    && frame.payload.get(2..18) == service::PATTERN.get(2..18));
         if sent {
             of.came(number);
         } else {
@@ -456,7 +581,7 @@ impl Network {
             let own = side.own;
             loop {
                 side.port.take_places(|| spare.pop());
-                while reads(side, (peers, work, ways, came), spare) {}
+                while reads(side, (peers, work, ways, came), spare, now) {}
                 match work {
                     Work::Offers(offers) if offers.side == at && offers.goes(now) => {
                         let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
@@ -466,7 +591,15 @@ impl Network {
                             let _way = side.port.raise(Eui48::new(to), priority);
                         }
                     }
-                    Work::Offers(_) | Work::Nothing => {}
+                    Work::Echoes(echoes) if !echoes.waiting.is_empty() => {
+                        let _way = side
+                            .port
+                            .raise(Eui48::new(echoes.to), Priority::BEST_EFFORT);
+                    }
+                    Work::Pings(pings) if pings.left > 0 && pings.due <= now => {
+                        let _way = side.port.raise(Eui48::new(pings.to), Priority::BEST_EFFORT);
+                    }
+                    _ => {}
                 }
                 while side
                     .port
@@ -585,7 +718,44 @@ impl Network {
                         of,
                     },
                     Work::Relays(_) => Said::Hung,
-                    Work::Nothing | Work::Offers(_) => Said::NoRelay,
+                    _ => Said::NoRelay,
+                }
+            }
+            Order::Echo(to) => {
+                self.work = Work::Echoes(Echoes {
+                    to,
+                    waiting: heapless::Deque::new(),
+                });
+                Said::Done
+            }
+            Order::Ping { to, frames, micros } => {
+                let every = Duration::from_micros(micros.into());
+                let now = timer.now();
+                self.work = Work::Pings(Pings {
+                    to,
+                    number: 0,
+                    left: frames,
+                    every,
+                    due: now,
+                    out: None,
+                    answered: 0,
+                    sum: 0,
+                    longest: 0,
+                });
+                let until = now.saturating_add(Duration::from_secs(12));
+                let _ended = self
+                    .turns(timer, Some(until), |net, _| match &net.work {
+                        Work::Pings(pings) => pings.left == 0 && pings.due <= timer.now(),
+                        _ => true,
+                    })
+                    .await;
+                match core::mem::replace(&mut self.work, Work::Nothing) {
+                    Work::Pings(pings) => Said::Pinged {
+                        answered: pings.answered,
+                        sum: pings.sum,
+                        longest: pings.longest,
+                    },
+                    _ => Said::Hung,
                 }
             }
         }
@@ -597,18 +767,31 @@ fn reads(
     side: &mut Side,
     (peers, work, ways, came): (
         &[Option<[u8; 6]>; service::PEERS],
-        &Work,
+        &mut Work,
         &mut [Way; 2],
         &mut Came,
     ),
     spare: &mut heapless::Vec<Block, { SIDES * COPIES }>,
+    now: Instant,
 ) -> bool {
     let own = side.own;
     let mut from = Eui48::new(EVERYBODY);
     let taken = side.port.take_frame(|frame, holding| {
         from = frame.source;
-        let way = match work {
+        let way = match &mut *work {
             Work::Relays(relays) => relays.of(frame.source, ways),
+            Work::Echoes(echoes) => {
+                if Eui48::new(echoes.to) == frame.source {
+                    let _full = echoes.waiting.push_back(number_of(frame.payload));
+                }
+                None
+            }
+            Work::Pings(pings) => {
+                if Eui48::new(pings.to) == frame.source {
+                    pings.came(number_of(frame.payload), now);
+                }
+                None
+            }
             Work::Nothing | Work::Offers(_) => None,
         };
         let Some(way) = way else {
@@ -645,7 +828,7 @@ fn reads(
             };
             let way = match work {
                 Work::Relays(relays) => relays.of(frame.source, ways),
-                Work::Nothing | Work::Offers(_) => None,
+                _ => None,
             };
             match way {
                 Some(way) => {

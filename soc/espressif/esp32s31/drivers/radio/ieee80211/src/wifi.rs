@@ -72,6 +72,9 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 pub mod radio;
 
+use crate::gather::Gather;
+use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Down as Unit;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
 
 use crate::{
@@ -126,6 +129,7 @@ pub struct RxSide<
     arena: Arena<H::Brand, BYTES>,
     staging: &'p mut Staging<H, L, STAGING>,
     receive: Receive<V, L, DOWN, LONG>,
+    gather: Gather,
 }
 
 impl<
@@ -252,7 +256,53 @@ impl<
             arena,
             staging: staging.into_mut(),
             receive,
+            gather: Gather::new(),
         }
+    }
+
+    /// What came down joins those that a round is to take.
+    #[oer_portable_memory_hot::uncached]
+    fn gathers(&mut self, now: Instant) {
+        let units = self.receive.ends.down.len();
+        if units == 0 {
+            return;
+        }
+        let seen = oer_portable_machine_riscv::cycle32().count();
+        // The handler told of the first; the others landed between it and now.
+        let first = match oer_portable_machine_riscv::steps::LANDED
+            .swap(0, core::sync::atomic::Ordering::Relaxed)
+        {
+            0 => seen,
+            cycle => cycle,
+        };
+        let step = seen
+            .wrapping_sub(first)
+            .checked_div(u32::try_from(units).unwrap_or(1))
+            .unwrap_or(0);
+        let mut landed = first;
+        let asks = self.gather.asks();
+        while let Ok(down) = self.receive.ends.down.try_receive() {
+            let streams = match &down {
+                Unit::Rebound { buffer, .. } if asks => {
+                    let header = self
+                        .arena
+                        .floor(buffer)
+                        .copy::<{ crate::received::HEADER }>();
+                    header.first_chunk().is_some_and(|prefix| {
+                        matches!(
+                            crate::received::aggregation(prefix),
+                            RxEvidence::HardwareObserved(Aggregation::Ampdu)
+                        )
+                    })
+                }
+                Unit::Rebound { .. } | Unit::Joined { .. } => true,
+            };
+            self.gather.came(now, streams);
+            // As many cells as the queue down has buffers behind it.
+            let _full = self.receive.ends.gathered.push_back((down, landed));
+            landed = landed.wrapping_add(step);
+        }
+        self.gather.saw(units, self.receive.ends.gathered.len());
     }
 }
 
@@ -318,7 +368,16 @@ pub trait ReceiveSide {
     /// somebody waits for ([`Facts::rx`](oer_protocols_ieee80211_contracts_lower_mac::Facts::rx)). The
     /// ring of a port that serves it itself is served for the answer where a walk is owed
     /// ([`Receive::look`]); `None`: no ring is served.
-    fn has_work(&mut self, served: Option<&mut Self::Serving>) -> Signal;
+    fn has_work(
+        &mut self,
+        served: Option<&mut Self::Serving>,
+        now: Instant,
+        beside: bool,
+    ) -> Signal;
+    /// The measure.
+    fn gather(&mut self) -> &mut Gather;
+    /// When it goes without another word.
+    fn due(&self) -> Option<Instant>;
     /// [`Staging::home`], what came home taken first.
     fn home(&mut self) -> Result<PlacesHome<'_>, usize>;
     /// [`Staging::open`].
@@ -432,7 +491,7 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
+    fn has_work(&mut self, served: Option<&mut V::Serving>, now: Instant, beside: bool) -> Signal {
         // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
         // run whoever waits for all of its memory. A ring that stands without a spare waits for a
         // place too: the arena has a buffer a staging place beyond the ring's (`RxSide::new`), so
@@ -448,10 +507,20 @@ impl<
         if let Some(served) = served {
             self.receive.look(served);
         }
-        match self.receive.ends.down.is_empty() {
-            true => nobody_down,
-            false => Signal::Raised,
+        self.gathers(now);
+        let units = self.receive.ends.gathered.len();
+        match self.gather.goes(now, units, beside) {
+            true => Signal::Raised,
+            false => nobody_down,
         }
+    }
+
+    fn gather(&mut self) -> &mut Gather {
+        &mut self.gather
+    }
+
+    fn due(&self) -> Option<Instant> {
+        self.gather.until()
     }
 
     fn home(&mut self) -> Result<PlacesHome<'_>, usize> {
@@ -472,19 +541,28 @@ impl<
         hart: &V::Hart,
         staged: &mut StagedPlaces,
     ) -> Emptied {
+        self.receive.serve(served);
+        let Some(now) = self.gather.at else {
+            return Emptied::No;
+        };
+        self.gathers(now);
         let Self {
             arena,
             staging,
             receive,
+            gather,
         } = self;
-        receive.serve(served);
-        let up = staging.stage(arena, &receive.ends, reception, staged);
+        let before = receive.ends.gathered.len();
+        let up = staging.stage(arena, &mut receive.ends, reception, staged);
+        gather.served(now, before.saturating_sub(receive.ends.gathered.len()));
+        let taken = u32::try_from(staging.taken()).unwrap_or(u32::MAX);
+        gather.counts.most_staged = gather.counts.most_staged.max(taken);
         if up == Up::Something {
             // A server in the port's own task answers that it left units for want of what went up
             // now: the port's next look at its facts serves them.
             let _: Rest = receive.went_up(served, hart);
         }
-        match receive.ends.down.is_empty() {
+        match receive.ends.down.is_empty() && receive.ends.gathered.is_empty() {
             true => Emptied::Yes,
             false => Emptied::No,
         }
@@ -507,6 +585,12 @@ impl<
     }
 
     fn lend(&mut self, place: Index<PLACES>, held: Held<H>) -> Loan<H, BYTES> {
+        let landed = self.staging.landed(place);
+        self.gather.offered(
+            oer_portable_machine_riscv::cycle32()
+                .count()
+                .wrapping_sub(landed),
+        );
         self.staging.lend(&self.arena, place, held)
     }
 
@@ -647,6 +731,11 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// time between them. `None`: no radio runs, whose MAC counts nothing.
     pub fn channel_busy(&mut self) -> Option<Reading<ChannelBusy>> {
         Some(self.parts.radio.runs()?.mac.open().mac().channel_busy())
+    }
+
+    /// The measure.
+    pub fn gather(&mut self) -> &mut Gather {
+        self.parts.rx.gather()
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
@@ -879,7 +968,8 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const STAGING: usize = W::STAGING;
     const RING: RingUnits = W::UNITS;
 
-    fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
+    fn round_open(&mut self, _: &Sealed, now: Instant) -> usize {
+        self.parts.rx.gather().at = Some(now);
         self.parts.rx.open()
     }
 
@@ -1171,7 +1261,7 @@ where
     R: Copy,
 {
     /// The facts. What rises pends the task's line, so nothing of `cx` is registered.
-    fn poll_facts(&mut self, _: &mut Context<'_>, _: Instant) -> Facts {
+    fn poll_facts(&mut self, _: &mut Context<'_>, now: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
@@ -1182,12 +1272,12 @@ where
                     self.parts.rx.came(served);
                 }
                 (
-                    self.parts.rx.has_work(Some(served)),
+                    self.parts.rx.has_work(Some(served), now, tx.is_raised()),
                     self.parts.rx.needs_stop(served),
                 )
             }
             // A start owes a walk, whatever was said before it.
-            None => (self.parts.rx.has_work(None), Signal::Quiet),
+            None => (self.parts.rx.has_work(None, now, true), Signal::Quiet),
         };
         let (needs_stop, is) = self.parts.needs.look(ring, seen, &mut self.parts.session);
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
@@ -1200,7 +1290,11 @@ where
     /// nearest bound of a chain that has no end yet.
     fn deadline(&self) -> Option<Instant> {
         let start = self.parts.radio.deadline();
-        start.into_iter().chain(self.tx.air.deadline()).min()
+        start
+            .into_iter()
+            .chain(self.tx.air.deadline())
+            .chain(self.parts.rx.due())
+            .min()
     }
 }
 
