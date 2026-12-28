@@ -32,3 +32,6 @@ workspace = true
 
 [package.metadata.open-radio]
 layer = "sans-io"
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }

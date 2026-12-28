@@ -26,6 +26,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
     Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
+use oer_protocols_ieee80211_core_datapath::engine::part;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Arrival, EngineGate, FrameEnd, Leaves, Rest as Owed, RxRefusals,
 };
@@ -567,17 +568,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
             pinned!(mut asked = asked);
             poll_fn(|cx| {
-                if asked.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(None);
-                }
-                came.as_mut().poll(cx).map(Some)
+                part(20, || {
+                    if asked.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(None);
+                    }
+                    came.as_mut().poll(cx).map(Some)
+                })
             })
             .await
         };
         match came {
             None => Passed::Command,
             Some(came) => {
-                self.turn(came, timer);
+                part(21, || self.turn(came, timer));
                 Passed::Turned
             }
         }
@@ -588,7 +591,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
-        self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        self.owed = part(22, || data::turn(self.engine, self.owed, came, &mut turn));
         self.lines.pass(ends());
     }
 
@@ -1010,7 +1013,16 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.refusals = now;
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let steps = oer_protocols_ieee80211_core_datapath::engine::STEPS
+            .each_ref()
+            .map(|[cycles, instructions, ran]| {
+                let take = |of: &core::sync::atomic::AtomicU32| {
+                    of.swap(0, core::sync::atomic::Ordering::Relaxed)
+                };
+                [take(cycles) / 1_000, take(instructions) / 1_000, take(ran)]
+            });
         Received {
+            steps,
             probe_responses,
             beacons,
             taken_back: self.taken_back(),

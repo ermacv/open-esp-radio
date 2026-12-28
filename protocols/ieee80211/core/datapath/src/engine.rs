@@ -1349,8 +1349,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        self.settled(turn);
-        let places = self.advance_places(turn);
+        part(12, || self.settled(turn));
+        let places = part(10, || self.advance_places(turn));
         places.and(self.intake(turn))
     }
 
@@ -1359,9 +1359,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        let rest = self.receive_round(turn).rest;
+        let rest = part(11, || self.receive_round(turn)).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        rest.and(self.advance_places(turn))
+        rest.and(part(10, || self.advance_places(turn)))
     }
 
     /// The network has room again: one receive round, which offers it what waits first.
@@ -1369,9 +1369,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        let rest = self.receive_round(turn).rest;
+        let rest = part(11, || self.receive_round(turn)).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        rest.and(self.advance_places(turn))
+        rest.and(part(10, || self.advance_places(turn)))
     }
 
     /// [`Self::deadline`] came: a receive round, and the intake, which ends the frames whose time is
@@ -1719,26 +1719,34 @@ where
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
+        part(23, || ());
+        part(19, || self.intake_whole(turn))
+    }
+
+    fn intake_whole<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Rest {
         let mut budget = self.budget;
         let rest = loop {
             if self.data == Data::Flowing {
-                self.parts.beat(turn.port, &self.queues, turn.now);
+                part(0, || self.parts.beat(turn.port, &self.queues, turn.now));
             }
             let granted = loop {
-                self.answers(turn);
-                self.raises(turn);
-                let asking = self.asking(turn.port);
-                self.queues.level(&asking);
-                match self.grants(turn, &mut budget) {
+                part(1, || self.answers(turn));
+                part(2, || self.raises(turn));
+                let asking = part(3, || self.asking(turn.port));
+                part(4, || self.queues.level(&asking));
+                match part(5, || self.grants(turn, &mut budget)) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
             // A poll that finds nothing is known once the network has answered.
-            self.end_polls(turn.port);
+            part(6, || self.end_polls(turn.port));
             // Behind the grants: what the data left the port is the engine's own.
-            self.parts.write_own(turn.port, turn.now);
-            if self.publish(turn) == Publishing::Nothing {
+            part(7, || self.parts.write_own(turn.port, turn.now));
+            if part(8, || self.publish(turn)) == Publishing::Nothing {
                 break match granted {
                     Granting::Owed => Rest::Round,
                     Granting::Granted | Granting::Nothing => Rest::Event,
@@ -1747,7 +1755,7 @@ where
         };
         // Behind the loop: in it the last buffer of a named TID may come back unused, or its
         // last frame go, and no other call would find its number.
-        self.parts.drained(turn.port);
+        part(9, || self.parts.drained(turn.port));
         rest
     }
 
@@ -1856,8 +1864,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Publishing {
-        self.parts.end_window(turn.port, &self.queues);
-        let mut going = self.going_now(turn.port);
+        let mut going = part(13, || {
+            self.parts.end_window(turn.port, &self.queues);
+            self.going_now(turn.port)
+        });
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
         let given = self.parts.gives();
         for queue in given.each() {
@@ -1879,35 +1889,45 @@ where
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
-        let beacon = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more);
+        let beacon = part(14, || {
+            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more)
+        });
         parts.rest_behind(&mut going, turn.now);
-        let own = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more);
+        let own = part(15, || {
+            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more)
+        });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
-        let data = publish_chosen(
-            turn.port,
-            &going,
-            |among| first_of(first, among, queues),
-            |port, queue| {
-                let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given.has(queue) => Form::Given,
-                    // The poll ended in this pass, with the frame given up.
-                    Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
-                    Goes::All => Form::Fits,
-                    Goes::Next | Goes::Again(_) | Goes::First => {
-                        let replies = parts.reply_waits(queue.peer());
-                        Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
-                    }
-                };
-                parts.attempt(port, &gate, queue, form, &mut starting, events)
-            },
-        );
+        let data = part(17, || {
+            publish_chosen(
+                turn.port,
+                &going,
+                |among| first_of(first, among, queues),
+                |port, queue| {
+                    let form = match parts.goes(queue.peer()) {
+                        Goes::Nothing if given.has(queue) => Form::Given,
+                        // The poll ended in this pass, with the frame given up.
+                        Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                        Goes::All => Form::Fits,
+                        Goes::Next | Goes::Again(_) | Goes::First => {
+                            let replies = parts.reply_waits(queue.peer());
+                            Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
+                        }
+                    };
+                    part(18, || {
+                        parts.attempt(port, &gate, queue, form, &mut starting, events)
+                    })
+                },
+            )
+        });
         for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
             if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
                 parts.data_went(category);
             }
         }
-        let missed = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more);
+        let missed = part(16, || {
+            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more)
+        });
         beacon.and(own).and(data).and(missed)
     }
 
@@ -3677,6 +3697,34 @@ where
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
+}
+
+/// A measure: of each step the cycles, the instructions, and how often it ran.
+pub static STEPS: [[core::sync::atomic::AtomicU32; 3]; 24] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 3] }; 24];
+
+#[inline(always)]
+pub fn part<T>(at: usize, does: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "riscv32")]
+    let began = (
+        oer_portable_machine_riscv::instret32(),
+        oer_portable_machine_riscv::cycle32().count(),
+    );
+    let done = does();
+    #[cfg(target_arch = "riscv32")]
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        let cycles = oer_portable_machine_riscv::cycle32().count();
+        let instructions = oer_portable_machine_riscv::instret32();
+        if let Some([sum, count, ran]) = STEPS.get(at) {
+            sum.fetch_add(cycles.wrapping_sub(began.1), Relaxed);
+            count.fetch_add(instructions.wrapping_sub(began.0), Relaxed);
+            ran.fetch_add(1, Relaxed);
+        }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    let _ = at;
+    done
 }
 
 /// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's
