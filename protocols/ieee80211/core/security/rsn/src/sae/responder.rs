@@ -38,7 +38,8 @@
 //!
 //! An operation that ends in a stop ends its exchange with status 1. Nothing
 //! is computed again by itself and nothing in software: the station repeats
-//! its Commit. A client that is associated keeps its association, which is
+//! its Commit. The same where the hashes behind an operation stop. A received frame whose hash was not
+//! computed is dropped ([`SaeDrop::Engine`]), and the exchange is as it was. A client that is associated keeps its association, which is
 //! not an exchange's.
 //!
 //! An exchange that is given up while its operation is on its way

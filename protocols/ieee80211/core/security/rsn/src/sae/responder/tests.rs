@@ -450,6 +450,80 @@ fn a_stop_at_any_operation_ends_the_exchange_with_status_1_and_the_next_one_succ
     }
 }
 
+/// The hash engine that stops behind each of its runs in turn, from the station's Commit to our keys:
+/// the exchange ends as at a stop of the curve's, is counted, and the station's next Commit goes through.
+#[test]
+fn a_stop_of_the_hash_engine_ends_an_exchange_and_the_next_one_succeeds() {
+    for (method, hashed) in [(SaePwe::HashToElement, 3), (SaePwe::HuntingAndPecking, 82)] {
+        let station = Station::new(1, method, PASSWORD);
+        for runs in 0..hashed {
+            let mut bench = Bench::new(PASSWORD);
+            bench.engines.hash = HashRuns(runs);
+            assert_eq!(bench.commit(&station), "taken");
+            bench.compute();
+            assert_eq!(bench.replies(), "1: commit 1", "{method:?} behind {runs}");
+            assert_eq!(bench.places(), ["free", "free"]);
+            assert_eq!(bench.responder.counts().engine_stops, 1);
+            bench.engines.hash = HashRuns(usize::MAX);
+            bench.authenticate(&station);
+        }
+        let mut bench = Bench::new(PASSWORD);
+        bench.engines.hash = HashRuns(hashed);
+        assert_eq!(bench.commit(&station), "taken");
+        bench.compute();
+        assert_eq!(bench.places(), ["committed", "free"], "all its hashes");
+    }
+}
+
+/// A Confirm that was not read, or whose answer was not made, is dropped: nothing is answered or counted
+/// against the station, whose next one is accepted.
+#[test]
+fn a_stop_at_a_confirm_drops_it_alone() {
+    let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
+    let mut bench = Bench::new(PASSWORD);
+    bench.commit(&station);
+    bench.compute();
+    let ours = bench.responder.reply().unwrap();
+    let confirm = station
+        .keys(ours.body.as_bytes())
+        .own_confirm(1, &mut software())
+        .done();
+    for runs in [0, 1] {
+        bench.engines.hash = HashRuns(runs);
+        assert_eq!(bench.confirm_word(&station, &confirm), "Engine");
+        assert_eq!(bench.replies(), "");
+        assert_eq!(bench.places(), ["committed", "free"]);
+        assert_eq!(bench.responder.counts(), SaeCounts::default());
+    }
+    bench.engines.hash = HashRuns(usize::MAX);
+    assert_eq!(bench.confirm_word(&station, &confirm), "accepted");
+}
+
+/// Without an engine no token is made and none is proven: the Commit is dropped, and no place is
+/// taken.
+#[test]
+fn a_stop_at_a_token_drops_the_commit() {
+    let mut bench = Bench::new(PASSWORD);
+    for last in 1..=PLACES as u8 {
+        bench.commit(&Station::new(last, SaePwe::HashToElement, PASSWORD));
+    }
+    let places = bench.places();
+    let newcomer = Station::new(9, SaePwe::HashToElement, PASSWORD);
+    let token = bench
+        .tokens
+        .issue(
+            Eui48::new(newcomer.address),
+            at(bench.now),
+            bench.responder.policy.token_period,
+            &mut software(),
+        )
+        .done();
+    bench.engines.hash = HashRuns(0);
+    assert_eq!(bench.commit(&newcomer), "Engine", "none is issued");
+    assert_eq!(bench.commit_with(&newcomer, Some(&token)), "Engine");
+    assert_eq!((bench.places(), bench.replies()), (places, String::new()));
+}
+
 /// A station that did not hear our Commit repeats its own: ours goes again
 /// and nothing is computed, so its Confirm to the first one finds the keys.
 #[test]

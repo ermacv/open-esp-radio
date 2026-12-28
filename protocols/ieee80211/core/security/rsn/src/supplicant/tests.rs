@@ -1160,3 +1160,41 @@ fn new_refuses_what_is_no_element() {
 }
 
 mod renewal;
+
+/// A Message 1 whose PTK was not computed changes nothing: no Message 2 is owed, and the same
+/// message is taken when it comes again.
+#[test]
+fn a_stop_at_a_message1_leaves_the_handshake_as_it_was() {
+    let pmk = test_pmk();
+    let mut handshake = handshake();
+    let message1 = unsigned_message1(1, ANONCE);
+    assert!(matches!(
+        handshake.on_eapol(message1.key_frame(), &pmk, &mut refusing(0)),
+        Err(RsnStaError::Engine(_))
+    ));
+    assert!(handshake.owed().is_none());
+    assert!(matches!(handshake.phase, Phase::AwaitingMessage1));
+    assert!(matches!(
+        process(&mut handshake, message1, &pmk),
+        Ok(RsnStaEapol::Answer)
+    ));
+    assert!(handshake.owed().is_some());
+}
+
+/// Neither does a renewal begin by one.
+#[test]
+fn a_stop_at_a_renewal_s_message1_begins_none() {
+    let (mut connected, _, _) = completed_connected();
+    let message1 = unsigned_message1(3, ANONCE);
+    let nonce = || drawn(SNONCE);
+    assert!(matches!(
+        connected.on_message1(message1.key_frame(), &test_pmk(), nonce(), &mut refusing(0)),
+        Err(RsnConnectedSupplicantError::Engine(_))
+    ));
+    assert!(connected.message2().is_none());
+    assert_eq!(connected.replay_counter().get(), 2);
+    connected
+        .on_message1(message1.key_frame(), &test_pmk(), nonce(), &mut software())
+        .unwrap();
+    assert!(connected.message2().is_some());
+}

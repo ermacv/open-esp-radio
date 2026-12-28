@@ -281,8 +281,26 @@ fn a_verified_message2_with_other_security_ies_ends_the_handshake() {
     assert!(handshake.ptk().is_none());
 }
 
-/// Under PSK the MICs are HMAC-SHA1 and take no engine, so only the wrap
-/// meets the engine's stop: Message 3 may be built again.
+/// A stop at the PTK, at the MIC or at the commitment of a Message 2: the handshake is as it was, and the
+/// message is taken when it comes again.
+#[test]
+fn a_stop_at_any_hash_of_a_message2_changes_nothing() {
+    for runs in 0..3 {
+        let mut handshake = handshake(&STATION_RSN);
+        let message2 = message2(&STATION_RSN, &ptk());
+        assert_eq!(
+            handshake.on_eapol(&pmk(), message2.key_frame(), &mut refusing(runs)),
+            Err(RsnApError::Engine(
+                oer_portable_crypto_contracts_engine::block::EngineStopped
+            )),
+            "behind {runs}"
+        );
+        assert!(handshake.ptk().is_none());
+        assert_eq!(receive(&mut handshake, &message2), Ok(RsnApEapol::Keyed));
+    }
+}
+
+/// The wrap of a Message 3 meets the stop of AES: it may be built again.
 #[test]
 fn a_stopped_engine_builds_no_message3_and_the_next_build_does() {
     let mut handshake = awaiting_message4();

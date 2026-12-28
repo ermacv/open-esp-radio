@@ -3,7 +3,7 @@
 `oer-protocols-ieee80211-core-security-rsn` holds the allocation-free, hardware-independent RSN (IEEE 802.11
 robust security network) protocol shared by WPA2 and WPA3 suites. It is
 sans-IO and owns no executor, timer, key slot or transmit path: chip role
-crates lend it a synchronous AES-128 engine for the key-data unwrap and
+crates lend each step that computes their synchronous engines (`Engines`) and
 execute its typed transmit and key-install requests.
 
 | Module | Responsibility |
@@ -17,10 +17,10 @@ execute its typed transmit and key-install requests.
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
 | `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_contracts_engine::random::RandomSource`; a nonce that was drawn and is not zeros (`FreshNonce`), without which there is no handshake |
-| `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), over the octets they lie in; an AES-CMAC MIC runs on the caller's engine |
+| `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), over the octets they lie in; the MIC runs on the engine of its suite, the caller's |
 | `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and the security elements that are kept, checked as they are copied; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
 | `state` | The transition errors of both four-way handshakes |
-| `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests, response deadlines |
+| `supplicant` | Station orchestration: PTK derivation, the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::engines::Engines`, lent to each call that needs them, typed key-install requests, response deadlines |
 | `authenticator` | The access point's four-way handshake with one client: PTK derivation from the PMK lent to the step, Message 2 and 4 MIC verification, the binding of the station's security IEs, and Message 1 and 3 built over the caller's engine with the key data the access point supplies |
 | `pmksa` | The PMKSA cache of both roles: per peer and, for a station, per SSID |
 | `sa_query` | The SA Query procedure of both roles, its numbers its owner's: a station asks its access point after an open disconnect, an access point its client after an association request |
@@ -29,11 +29,14 @@ execute its typed transmit and key-install requests.
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
 the software AES-128 engine is `oer-portable-crypto-software-aes`'s, and the CCM,
-AES-CMAC, RFC 3394, HMAC, HKDF and PBKDF2 algorithms are `oer-portable-crypto-modes`'. This core
-hashes by the software engine of `oer-portable-crypto-software-hash` inside its own steps; the KDF
-and the PRF of IEEE 802.11 (`kdf`, `akm`) are here, over that HMAC. `bip` and the EAPOL-Key MIC of PSK-SHA256
-and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
-call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
+AES-CMAC, RFC 3394, HMAC, HKDF and PBKDF2 algorithms are `oer-portable-crypto-modes`'. The KDF
+and the PRF of IEEE 802.11 (`kdf`, `akm`) are here, over that HMAC. `bip` takes `Aes128Engine` alone.
+
+**A step names no engine of its own**, and an engine's stop is the step's typed end, never a software
+fallback and never an answer: a MIC that was not computed is no mismatch, and parameters that were not
+digested are neither equal nor absent. What the peer repeats is refused and changes nothing (a Message 1, a
+Message 2, a Confirm to the access point); what is spent by then ends (a Message 3 whose key data is
+unwrapped, a station's own SAE exchange, a derivation). SAE says which engine it was (`StoppedEngine`). The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
 `RSN_KEY_DATA_CAPACITY`. It has no handshake state, replay frontier or clock.
 
@@ -84,9 +87,10 @@ its place to a station with a token, our stored Confirm answers any later one,
 a Confirm without keys is dropped, and the token is our own.
 
 `PmkDerivation::new` validates the password and keeps SHA-1's states behind its
-two HMAC pads in its place, with the SSID; `step` evaluates
-one HMAC-SHA1, two compressions, and yields the PMK exactly once after 8192 steps (two blocks,
-4096 iterations each). The composition schedules between steps. Completion,
+two HMAC pads in its place, with the SSID; `step` takes as many of the 8192 rounds (two blocks of
+4096) as its caller says (`RoundsATurn`), in one loan of the hash engine, at most to the end of a block, and
+yields the PMK once. How many is the composition's value: it knows what a round takes and whom a turn holds
+off. The composition schedules between steps. Completion, a stop,
 explicit zeroization and drop erase those states and partial key state;
 there is no synchronous passphrase-derivation API. The synchronous `pbkdf2`
 dependency is used only by tests as an independent comparison. `SNonceSource`

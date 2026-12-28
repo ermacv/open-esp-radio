@@ -27,9 +27,19 @@ struct Station {
 
 impl Station {
     fn new(pwe: SaePwe) -> Self {
+        let mut station = Self::unbegun(pwe);
+        assert!(matches!(
+            station.exchange.begin(&mut station.engines),
+            StaSaeEvent::Going
+        ));
+        station
+    }
+
+    /// Whose exchange computes nothing yet.
+    fn unbegun(pwe: SaePwe) -> Self {
         let credential = credential(SSID, PASSWORD);
         let address = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
-        let mut station = Self {
+        let station = Self {
             exchange: StaSaeAuthentication::new(
                 OwnAddress::new(address(LOCAL)),
                 Bssid::new(address(BSSID)).unwrap(),
@@ -44,10 +54,6 @@ impl Station {
             station.exchange.computing().is_none(),
             "nothing is computed yet"
         );
-        assert!(matches!(
-            station.exchange.begin(&mut station.engines),
-            StaSaeEvent::Going
-        ));
         station
     }
 
@@ -346,6 +352,67 @@ fn a_stop_at_each_operation_ends_the_exchange_and_is_no_wrong_password() {
             assert_eq!(station.curve.asked, stop + 1);
             over(&mut station);
         }
+    }
+}
+
+/// The hash engine that stops behind each of its runs in turn, the first round's among them: the
+/// exchange ends by the station's own fault, and says which engine it was.
+#[test]
+fn a_stop_of_the_hash_engine_ends_the_exchange_wherever_it_is() {
+    for pwe in METHODS {
+        for runs in 0.. {
+            let mut station = Station::unbegun(pwe);
+            station.engines.hash = HashRuns(runs);
+            if authenticates(&mut station) {
+                // The Commit's hashes, the keys' two and both Confirms.
+                assert_eq!(
+                    runs,
+                    match pwe {
+                        SaePwe::HashToElement => 5,
+                        SaePwe::HuntingAndPecking => 84,
+                    }
+                );
+                break;
+            }
+            over(&mut station);
+        }
+    }
+}
+
+/// Whether the exchange of `station` ends well; any other end is a stop of the hash engine's.
+fn authenticates(station: &mut Station) -> bool {
+    let stopped = |failure| {
+        assert_eq!(failure, StaSaeFailure::EngineStopped(StoppedEngine::Hash));
+        false
+    };
+    if let StaSaeEvent::Failed(failure) = station.exchange.begin(&mut station.engines) {
+        return stopped(failure);
+    }
+    if let StaSaeEvent::Failed(failure) = station.compute() {
+        return stopped(failure);
+    }
+    let mut peer = access_point(PASSWORD);
+    let sent = station.sent(Instant::EPOCH);
+    let theirs = answer(&mut peer, &sent);
+    assert!(matches!(
+        station.hear(&theirs, Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    if let StaSaeEvent::Failed(failure) = station.compute() {
+        return stopped(failure);
+    }
+    let sent = match station
+        .exchange
+        .transmission(Instant::EPOCH, &POLICY, &mut station.engines)
+        .unwrap()
+    {
+        Ok(sent) => sent,
+        Err(failure) => return stopped(failure),
+    };
+    let (_, theirs) = peer.confirm(sent.body());
+    match station.hear(&from_access_point(2, 0, &theirs), Instant::EPOCH) {
+        StaSaeEvent::Failed(failure) => stopped(failure),
+        event => matches!(event, StaSaeEvent::Authenticated(_)),
     }
 }
 

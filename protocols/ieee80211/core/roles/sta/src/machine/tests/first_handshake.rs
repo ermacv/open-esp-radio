@@ -70,3 +70,27 @@ fn a_recorded_handshake_writes_no_key_again() {
         assert!(world.station.is_connected());
     });
 }
+
+/// A Message 1 whose key was not computed draws no answer and ends nothing: the access point says it
+/// again, and the station joins.
+#[test]
+fn a_stop_at_a_message1_waits_for_the_next() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_associated::<2>(mint);
+        let before = world.frames.len();
+        world.engines.hash = HashRuns(0);
+        world.receive(
+            at(33),
+            &open_message1(
+                2,
+                oer_protocols_ieee80211_wire::eapol::Nonce::new([0x77; 32]),
+            ),
+        );
+        world.engines.hash = HashRuns(usize::MAX);
+        assert_eq!(world.frames.len(), before, "nothing is answered");
+        world.receive(at(34), &open_message1(3, ANONCE));
+        assert_eq!(response_counters(&world, before), [3]);
+        world.receive(at(35), &retry_message3(&ptk, 4, 0x99));
+        assert!(world.station.is_connected());
+    });
+}

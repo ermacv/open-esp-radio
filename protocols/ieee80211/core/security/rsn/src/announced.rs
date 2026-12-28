@@ -59,7 +59,7 @@ pub enum AnnouncedParameters<'a> {
 mod tests {
     use super::*;
     use crate::frames::{KeyDataUnread, RsnFrameError, parse_gtk_key_data};
-    use crate::test_engine::{Unstopped, software};
+    use crate::test_engine::{Unstopped, refusing, software};
     use std::vec::Vec;
 
     const RSN: [u8; 22] = [
@@ -76,6 +76,22 @@ mod tests {
 
     fn digest(elements: &[&[u8]]) -> RsnParametersDigest {
         RsnParametersDigest::of(elements.iter().copied(), &mut software()).done()
+    }
+
+    /// What was not computed is neither equal nor another: a Message 3 is not told to have other
+    /// parameters than its access point's beacon.
+    #[test]
+    fn a_stop_at_the_digest_is_no_mismatch() {
+        let announced = AnnouncedParameters::Overridden {
+            digest: digest(&[&RSN, &OVERRIDE]),
+            taken: RsnVariant::RsneOverride,
+        };
+        let said = [&RSN[..], &OVERRIDE, &GTK].concat();
+        assert!(matches!(
+            parse_gtk_key_data(&said, announced, None, &mut refusing(0)),
+            Err(KeyDataUnread::Engine(_))
+        ));
+        assert!(parse_gtk_key_data(&said, announced, None, &mut software()).is_ok());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::element::ElementId;
 pub enum MicFailure<S> {
     /// The MIC is not the frame's under the key: a peer's frame to refuse.
     Mismatch,
-    /// The AES engine stopped.
+    /// The engine of the suite stopped.
     Engine(S),
 }
 

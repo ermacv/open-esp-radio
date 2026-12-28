@@ -345,6 +345,28 @@ fn a_stopped_engine_builds_no_message3_and_its_window_tries_again() {
     );
 }
 
+/// An association whose elements could not be committed to is refused by what the access point itself lacks,
+/// as with a draw that was refused, and the next request is served.
+#[test]
+fn a_stop_at_the_commitment_refuses_the_association() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Delivered);
+    bench.take_on(
+        &client.association(),
+        Integrity::Unverified,
+        &mut refusing(0),
+    );
+    assert_eq!(bench.steps(), "reply: association 17");
+    bench.frame_ends(TxTag::Reply, Delivered);
+    assert_eq!(
+        bench.hear(&client.association()),
+        "0: link made, 0: association 0"
+    );
+}
+
 /// A Message 3 without a group key to carry is not built, as with an engine
 /// that stopped: each window opens, and the client leaves by its attempts.
 #[test]

@@ -70,7 +70,7 @@ pub enum UnitLane {
     Empty,
 }
 
-/// The application's level around the controller, whose AES engine stops with `S`.
+/// The application's level around the controller, whose engines stop with `S`.
 pub trait Above<'id, R: Roles<'id>, T, S> {
     /// The right to have all that is under the port taken down.
     type Down;

@@ -690,12 +690,21 @@ impl<'p> Bench<'p> {
 
     /// Take `frame` with `integrity`.
     fn take(&mut self, frame: &[u8], integrity: Integrity) -> ApReceived {
+        self.take_on(frame, integrity, &mut software())
+    }
+
+    fn take_on<E: Engines>(
+        &mut self,
+        frame: &[u8],
+        integrity: Integrity,
+        engines: &mut E,
+    ) -> ApReceived {
         self.ap.receive(
             at(self.now),
             frame,
             (integrity, METRIC),
             ApLent {
-                engines: &mut software(),
+                engines,
                 random: &mut self.random,
             },
         )

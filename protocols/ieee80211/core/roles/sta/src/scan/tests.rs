@@ -1,7 +1,7 @@
 use super::{Overriding, ScanObservation, ScanRoom, ScanTable};
 use crate::security::StaSecurityPolicy;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_testing_model::engines::{Unstopped, software};
+use oer_protocols_ieee80211_testing_model::engines::{Unstopped, refusing, software};
 use oer_protocols_ieee80211_wire::{
     channel::{Band, Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
@@ -1270,4 +1270,42 @@ fn an_overriding_element_is_taken_as_the_policy_has_it() {
     assert_eq!(heard(&[&own, &sae, &unknown], Wpa3), (first, 8, 0));
     assert_eq!(heard(&[&own, &sae, &long], Wpa3), (first, 8, 0));
     assert_eq!(heard(&[&own, &sae, &sae], Wpa2AndWpa3), (rsne, 2, 0));
+}
+
+/// An access point whose overriding elements were not digested is not taken for one without them: it does not
+/// enter the table, and one that is there stays as it was heard.
+#[test]
+fn a_stop_at_the_digest_leaves_the_table_as_it_was() {
+    let beacon = |elements: &[&[u8]]| {
+        let mut frame = std::vec![0_u8; 36];
+        (frame[0], frame[16], frame[32], frame[34]) = (0x80, 2, 100, 0x10);
+        frame.extend(elements.concat());
+        frame
+    };
+    let own = [&[48, 20][..], &parameters(2, 0)].concat();
+    let frame = beacon(&[&own, &alliance(0x29, &parameters(8, 0xc0))]);
+    let mut table = empty::<1>();
+    let policy = StaSecurityPolicy::Wpa2AndWpa3;
+    assert!(
+        table
+            .observe_management(&frame, twenty(1), None, policy, &mut refusing(0))
+            .is_err()
+    );
+    assert_eq!(table.observations().count(), 0);
+    let observed = table
+        .observe_management(&frame, twenty(1), None, policy, &mut software())
+        .done();
+    assert_eq!(observed, ScanObservation::Inserted);
+    let heard = *table.observations().next().unwrap();
+    let louder = Some(Dbm::new(-40));
+    assert!(
+        table
+            .observe_management(&frame, twenty(1), louder, policy, &mut refusing(0))
+            .is_err()
+    );
+    assert_eq!(*table.observations().next().unwrap(), heard);
+    // One without them needs no engine.
+    let plain =
+        table.observe_management(&beacon(&[&own]), twenty(1), None, policy, &mut refusing(0));
+    assert_eq!(plain, Ok(ScanObservation::Updated));
 }
