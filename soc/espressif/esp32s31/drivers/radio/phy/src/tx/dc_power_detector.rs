@@ -67,7 +67,7 @@ const SEARCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 
 /// The two points that the search moves: those of the second path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Component {
+pub enum Component {
     First,
     Second,
 }
@@ -81,7 +81,7 @@ impl Component {
     }
 
     /// Its place among the two, as the record names it.
-    const fn index(self) -> u8 {
+    pub const fn index(self) -> u8 {
         match self {
             Self::First => 0,
             Self::Second => 1,
@@ -191,8 +191,8 @@ pub fn tx_dc_pwdet_search<
         component.set(&mut working, vertex.code());
         if let crate::tx::dc_parabola::Vertex::Missed { code } = vertex {
             record.missed_vertex(crate::record::MissedVertex {
-                row: request.row.to_u8(),
-                component: component.index(),
+                row: request.row,
+                component,
                 fits: searched.fits,
                 code,
             });

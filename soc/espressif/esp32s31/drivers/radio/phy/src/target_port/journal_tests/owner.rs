@@ -590,9 +590,9 @@ fn the_calibration_snapshot_is_the_live_state_s() {
             .write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
                 crate::analog::i2c::PhyRfInitParameterSnapshot::new(
                     crate::analog::i2c::RcCalibration::of(45),
-                    0,
+                    crate::analog::i2c::ChargePumpByte::ZERO,
                 ),
-                [0; 3],
+                crate::analog::crystal_duty::CrystalDuties::ZERO,
             ));
         let open = open(&mut phy);
         let after = open.calibration_snapshot();

@@ -8226,6 +8226,12 @@ code = "dd0d1c9f4a2c69a5510e7b83b206c45e74296fc84dc9cc4392880962e21ff4a4"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_set_txcap_reset"
+code = "b3251b0be7284dc1c361f027bb8700744c06a3920e6b3ccb5f9d807896937432"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_set_txclk_en"
 code = "6db1ebd3a5a92b06de995ffb801ebff89eb3fea79482e836b1f6b7335e74888f"
 

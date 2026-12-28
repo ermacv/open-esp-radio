@@ -40,7 +40,7 @@ use crate::{
         frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init},
         i2c::{
             PhyRfInitParameterSnapshot, adc_rate, configure_i2c_master_command_memory, filter_dcap,
-            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_parameter_18e,
+            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_charge_pump,
             read_sar2_initial_code, rfpll_charge_pump,
         },
         pbus::pbus_clear,
@@ -219,10 +219,10 @@ async fn vendor_from_clear<A: Answers>(
     let rc = rc_calibration::<_>(timer, hardware, record, WaitSite::ColdRcCalibration).await?;
     filter_dcap(timer, hardware, rc.filter_dcap(), record, I2C)?;
     let parameter =
-        PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, hardware, record, I2C)?);
+        PhyRfInitParameterSnapshot::new(rc, read_charge_pump(timer, hardware, record, I2C)?);
     i2c_init1(timer, hardware, parameter, record, I2C)?;
     let pump = rfpll_charge_pump::<_>(timer, hardware, record, WaitSite::ColdChargePump)?;
-    let parameter = parameter.with_parameter_18e(pump.parameter_18e);
+    let parameter = parameter.with_charge_pump(pump.byte);
     configure_i2c_master_command_memory(hardware, parameter);
     if read_sar2_initial_code(timer, hardware, record, I2C)? == 0 {
         i2c_configuration(
@@ -234,24 +234,22 @@ async fn vendor_from_clear<A: Answers>(
         )?;
     }
     crate::hardware::configure_phy_front_end_update(hardware);
-    let duty = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;
+    let found = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;
+    let duty = crate::analog::crystal_duty::CrystalDuties {
+        initial: found.initial_duty,
+        middle: found.low_frequency.best_candidate,
+        outer: found.high_frequency.best_candidate,
+    };
     channel_frequency_init::<_>(
         timer,
         hardware,
         PhyChannelFrequencyInitRequest {
-            middle_xtal_duty: duty.low_frequency.best_candidate,
-            outer_xtal_duty: duty.high_frequency.best_candidate,
+            middle_xtal_duty: duty.middle,
+            outer_xtal_duty: duty.outer,
         },
         record,
     )?;
-    Ok(ColdResults::new(
-        parameter,
-        [
-            duty.initial_duty,
-            duty.low_frequency.best_candidate,
-            duty.high_frequency.best_candidate,
-        ],
-    ))
+    Ok(ColdResults::new(parameter, duty))
 }
 
 /// The vendor's results over `sar2`'s models: what it kept.
@@ -297,8 +295,8 @@ fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
                 );
                 // The two passes' bests differ, so an exchange of the
                 // middle and the outer duty shows.
-                let [_, middle, outer] = expected.xtal_duty();
-                assert_ne!(middle, outer, "{sar2:?}");
+                let duties = expected.xtal_duty();
+                assert_ne!(duties.middle, duties.outer, "{sar2:?}");
             },
             |log| {
                 let (answer, _) = over(log, async |timer, hardware, _state| {

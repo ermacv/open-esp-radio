@@ -434,14 +434,11 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     for command in loopback_gain_forces(baseband_gain) {
         crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
-    if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
-        crate::tx::iq::write_external_dcodes(
-            counter,
-            registers,
-            parameters.channel_6_dcode,
-            record,
-            site,
-        )?;
+    if let Some(codes) = parameters
+        .channel_6_dcode
+        .and_then(crate::analog::dcode::DcodePair::external)
+    {
+        crate::tx::iq::write_external_dcodes(counter, registers, codes, record, site)?;
     }
     // SOURCE: libphy `phy_set_rx_gain_cal_iq_new` +0xa8
     // `phy_set_lb_txiq_new`: the loopback's correction written as it is, no
@@ -647,12 +644,11 @@ pub(crate) fn rx_iq_init<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCont
         record,
         WaitSite::RxIqInitFrequency,
     )?;
-    let [_, _, capacitance, ..] = parameters.capacitance;
     crate::analog::i2c::write_byte(
         counter,
         registers,
         crate::tx::iq::TX_CAP_BYTE,
-        capacitance | 0xc0,
+        parameters.capacitance.channel_6.command(),
         record,
         WaitSite::RxIqInit,
     )?;

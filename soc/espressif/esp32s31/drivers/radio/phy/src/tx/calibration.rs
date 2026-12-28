@@ -131,10 +131,98 @@ const TX_CAP_CHANNELS: [TableFrequency; 3] = [
     table_frequency!(11),
 ];
 
-/// The capacitances of all channels, in channel order.
-const fn flat_capacitance(capacitance: [[u8; 2]; TX_CAP_CHANNELS.len()]) -> [u8; 6] {
-    let [[a, b], [c, d], [e, f]] = capacitance;
-    [a, b, c, d, e, f]
+/// One channel group's transmit capacitance: its low and its high bank's codes, four bits each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxCapacitance {
+    low: TxCapCandidate,
+    high: TxCapCandidate,
+}
+
+impl TxCapacitance {
+    /// The byte before a search, and the vendor's initial data.
+    const ZERO: Self = Self {
+        low: Index::FIRST,
+        high: Index::FIRST,
+    };
+
+    /// The byte that programs the low bank's code under its two command bits.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_set_txcap_reg`.
+    pub(crate) const fn command(self) -> u8 {
+        self.low.to_u8() | 0xc0
+    }
+
+    /// Both banks' codes in one byte, as the retained wake writes them.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_set_txcap_reset`.
+    pub(crate) const fn both(self) -> u8 {
+        self.low.to_u8() | self.high.to_u8().wrapping_shl(4)
+    }
+
+    /// The low and the high bank's codes.
+    pub const fn codes(self) -> [u8; 2] {
+        [self.low.to_u8(), self.high.to_u8()]
+    }
+
+    /// The codes `low` and `high`, for a test.
+    #[cfg(test)]
+    pub(crate) const fn of(low: u8, high: u8) -> Self {
+        assert!(low < 16 && high < 16, "a bank's code has four bits");
+        Self {
+            low: Index::clamped(low as usize),
+            high: Index::clamped(high as usize),
+        }
+    }
+}
+
+/// The transmit capacitance of the three channel groups, each found at its group's channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxCapacitances {
+    /// Channels 1 to 3.
+    pub channel_1: TxCapacitance,
+    /// Channels 4 to 8.
+    pub channel_6: TxCapacitance,
+    /// Channels past 8.
+    pub channel_11: TxCapacitance,
+}
+
+impl TxCapacitances {
+    /// The place before its calibration, the vendor's initial data.
+    pub(crate) const ZERO: Self = Self {
+        channel_1: TxCapacitance::ZERO,
+        channel_6: TxCapacitance::ZERO,
+        channel_11: TxCapacitance::ZERO,
+    };
+
+    /// The capacitance of `frequency`'s channel group.
+    pub(crate) const fn at(self, frequency: TableFrequency) -> TxCapacitance {
+        let channel = crate::channel::ChannelNumber::of(frequency).number();
+        if channel <= 3 {
+            self.channel_1
+        } else if channel <= 8 {
+            self.channel_6
+        } else {
+            self.channel_11
+        }
+    }
+
+    /// The six codes, low then high of each group, as the vendor's parameters hold them.
+    pub const fn codes(self) -> [u8; 6] {
+        let [a, b] = self.channel_1.codes();
+        let [c, d] = self.channel_6.codes();
+        let [e, f] = self.channel_11.codes();
+        [a, b, c, d, e, f]
+    }
+
+    /// The codes in [`Self::codes`]'s order, for a test.
+    #[cfg(test)]
+    pub(crate) const fn of([a, b, c, d, e, f]: [u8; 6]) -> Self {
+        Self {
+            channel_1: TxCapacitance::of(a, b),
+            channel_6: TxCapacitance::of(c, d),
+            channel_11: TxCapacitance::of(e, f),
+        }
+    }
 }
 
 type TxCapBank = Index<2>;
@@ -148,7 +236,7 @@ pub struct PhyTxCapSearchRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapSearchOutcome {
-    pub capacitance: [u8; 2],
+    pub capacitance: TxCapacitance,
 }
 
 const fn tx_cap_field(bank: u8) -> crate::analog::i2c::Field {
@@ -221,7 +309,7 @@ pub(crate) const INITIAL_ATTENUATION: ToneAttenuation = ToneAttenuation::from_qu
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapOutcome {
-    pub capacitance: [u8; 6],
+    pub capacitance: TxCapacitances,
     pub attenuation: ToneAttenuation,
 }
 
@@ -649,7 +737,7 @@ pub(crate) fn tx_cap_search<
         request.tone_selector,
         request.attenuation,
     );
-    let mut capacitance = [0_u8; 2];
+    let mut found = [TxCapCandidate::FIRST; 2];
     let mut bank = Some(TxCapBank::FIRST);
     while let Some(this) = bank {
         let writes = this.read(&TX_CAP_WRITES);
@@ -686,11 +774,14 @@ pub(crate) fn tx_cap_search<
             record,
             crate::record::WaitSite::TxCapField,
         )?;
-        *this.slot(&mut capacitance) = best.to_u8();
+        *this.slot(&mut found) = best;
         bank = this.next();
     }
     crate::hardware::stop_phy_power_detector_tone(registers);
-    Ok(PhyTxCapSearchOutcome { capacitance })
+    let [low, high] = found;
+    Ok(PhyTxCapSearchOutcome {
+        capacitance: TxCapacitance { low, high },
+    })
 }
 
 /// `phy_tx_cap_init`, whole: in the TX calibration's environment
@@ -725,7 +816,7 @@ pub(crate) fn tx_cap<
         |environment| {
             let (registers, record) = environment.parts();
             let mut attenuation = INITIAL_ATTENUATION;
-            let mut capacitance = [[0_u8; 2]; TX_CAP_CHANNELS.len()];
+            let mut found = [TxCapacitance::ZERO; TX_CAP_CHANNELS.len()];
             let mut channel = Some(TxCapChannel::FIRST);
             while let Some(this) = channel {
                 crate::analog::rfpll::set_table_frequency::<K>(
@@ -762,7 +853,7 @@ pub(crate) fn tx_cap<
                     )?
                     .attenuation;
                 }
-                *this.slot(&mut capacitance) = tx_cap_search::<K>(
+                *this.slot(&mut found) = tx_cap_search::<K>(
                     counter,
                     registers,
                     PhyTxCapSearchRequest {
@@ -775,8 +866,13 @@ pub(crate) fn tx_cap<
                 .capacitance;
                 channel = this.next();
             }
+            let [channel_1, channel_6, channel_11] = found;
             Ok(PhyTxCapOutcome {
-                capacitance: flat_capacitance(capacitance),
+                capacitance: TxCapacitances {
+                    channel_1,
+                    channel_6,
+                    channel_11,
+                },
                 attenuation,
             })
         },

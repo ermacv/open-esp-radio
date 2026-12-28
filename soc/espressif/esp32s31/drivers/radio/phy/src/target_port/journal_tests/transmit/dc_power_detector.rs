@@ -204,8 +204,8 @@ fn a_flat_power_keeps_the_initial_word_and_records_each_miss() {
         record.vertices(),
         crate::record::Vertices::Missed {
             last: crate::record::MissedVertex {
-                row: 1,
-                component: 1,
+                row: oer_portable_values_bounded::Index::constant::<1>(),
+                component: crate::tx::dc_power_detector::Component::Second,
                 fits: 1,
                 code: crate::TransmitDcCode::of(0x100),
             },
@@ -230,8 +230,8 @@ fn a_far_least_is_reached_a_spacing_a_fit() {
             {
                 let mut record = PhyRecord::CLEAN;
                 record.missed_vertex(crate::record::MissedVertex {
-                    row: 1,
-                    component: 1,
+                    row: oer_portable_values_bounded::Index::constant::<1>(),
+                    component: crate::tx::dc_power_detector::Component::Second,
                     fits: 1,
                     code: crate::TransmitDcCode::of(0x100),
                 });
@@ -428,8 +428,8 @@ fn six_missed(code: u16) -> PhyRecord {
     let mut record = PhyRecord::CLEAN;
     for _ in 0..6 {
         record.missed_vertex(crate::record::MissedVertex {
-            row: 2,
-            component: 1,
+            row: oer_portable_values_bounded::Index::constant::<2>(),
+            component: crate::tx::dc_power_detector::Component::Second,
             fits: 1,
             code: crate::TransmitDcCode::of(code),
         });

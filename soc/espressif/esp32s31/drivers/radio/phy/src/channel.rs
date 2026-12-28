@@ -217,35 +217,5 @@ pub(crate) fn wifi_tx_gain_image(
     }
 }
 
-pub(crate) const fn tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
-    let channel = ChannelNumber::of(frequency).number();
-    let selected = if channel <= 3 {
-        capacitance[0]
-    } else if channel <= 8 {
-        capacitance[2]
-    } else {
-        capacitance[4]
-    };
-    selected | 0xc0
-}
-
-/// Recreate the two-nibble TX-cap image restored by retained wake.
-///
-/// Complete ROM `phy_set_txcap_reset` selects the low/high pair for the
-/// current channel group. This deliberately differs from [`tx_cap_value`],
-/// whose upper two bits select the ordinary channel-programming command.
-pub(crate) const fn retained_tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
-    let channel = ChannelNumber::of(frequency).number();
-    let [c0, c1, c2, c3, c4, c5] = capacitance;
-    let (low, high) = if channel <= 3 {
-        (c0, c1)
-    } else if channel <= 8 {
-        (c2, c3)
-    } else {
-        (c4, c5)
-    };
-    low | high.wrapping_shl(4)
-}
-
 #[cfg(test)]
 pub(crate) mod tests;

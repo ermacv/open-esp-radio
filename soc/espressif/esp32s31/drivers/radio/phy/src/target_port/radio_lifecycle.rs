@@ -223,7 +223,7 @@ async fn wake_body<R: CalibrationAccess>(
         frequency: tuned,
         width,
     } = channel;
-    let capacitance = state.tx_results().capacitance().capacitance;
+    let capacitance = state.tx_results().capacitance().capacitance.at(tuned);
     // `phy_wakeup_init` holds 2 µs after the frequency leaves the
     // hardware, before the master's reset (BLOB_LIBPHY_PHY_WAKEUP_INIT:
     // its `ets_delay_us(2)`).
@@ -283,7 +283,7 @@ async fn wake_body<R: CalibrationAccess>(
     bus::tx_capacitance(
         &mut calibrating,
         timer,
-        crate::channel::tx_cap_value(tuned, capacitance),
+        capacitance.command(),
         state.record_mut(),
     )?;
     frequency::configure_nrx_frequency(calibrating.registers(), u32::from(tuned.mhz()));
@@ -291,7 +291,7 @@ async fn wake_body<R: CalibrationAccess>(
     bus::tx_capacitance(
         &mut calibrating,
         timer,
-        crate::channel::retained_tx_cap_value(tuned, capacitance),
+        capacitance.both(),
         state.record_mut(),
     )?;
     frequency::configure_channel_cbw(calibrating.registers(), width);

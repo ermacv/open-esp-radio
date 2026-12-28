@@ -32,9 +32,9 @@ pub struct CalibrationProgress {
 }
 
 /// TX-power tracking branches that changed and republished their gain base.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxPowerProgress {
-    pub wifi: bool,
+    pub wifi: Updated,
 }
 
 /// Observable outer-wrapper result. Child hardware postconditions are not

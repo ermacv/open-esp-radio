@@ -12,6 +12,8 @@
 //! or in one [`crate::fault::PhyFault`]. This module holds their requests,
 //! outcomes and tables.
 
+use crate::analog::dcode::DcodePair;
+use crate::tx::calibration::TxCapacitances;
 use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     calibration::iq::IqCorrection,
@@ -27,7 +29,7 @@ const TXIQ_COVER_ITERATIONS: u8 = 7;
 
 mod procedure;
 #[cfg(test)]
-pub(crate) use procedure::{Dcodes, read_dcodes};
+pub(crate) use procedure::read_dcodes;
 pub(crate) use procedure::{TX_CAP_BYTE, tx_iq_init, tx_iq_loopback, write_external_dcodes};
 #[cfg(test)]
 pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
@@ -111,8 +113,8 @@ const LOOPBACK_GAIN_FORCES: [ForceTest; 7] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqInitParameters {
     pub environment: PhyTxCalibrationParameters,
-    pub capacitance: [u8; 6],
-    pub channel_6_dcode: [u8; 2],
+    pub capacitance: TxCapacitances,
+    pub channel_6_dcode: DcodePair,
     pub initial_attenuation: ToneAttenuation,
     pub reference_codes: ReferenceCodes,
 }
@@ -125,7 +127,8 @@ pub struct PhyTxIqInitOutcome {
     pub correction: IqCorrection,
     /// The Loopback phase's: the receive calibration's (`LB_TXIQ`, `phy_param+230`).
     pub loopback: IqCorrection,
-    pub external_dcode: [u8; 2],
+    /// The codes of the source the RFPLL's select named as the phases began; none until read.
+    pub external_dcode: Option<DcodePair>,
     pub temperature: crate::PhyTemperatureOutcome,
 }
 
@@ -134,7 +137,7 @@ impl PhyTxIqInitOutcome {
     pub const UNMEASURED: Self = Self {
         correction: IqCorrection::NONE,
         loopback: IqCorrection::NONE,
-        external_dcode: [0; 2],
+        external_dcode: None,
         temperature: crate::PhyTemperatureOutcome {
             temperature: Temperature::from_celsius(0),
             sensor_range: Range::To125,

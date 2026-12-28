@@ -140,7 +140,7 @@ pub struct TxDc {
 }
 
 /// A row the power detector's search revises: the first three gains.
-pub(crate) type PowerDetectorRow = oer_portable_values_bounded::Index<3>;
+pub type PowerDetectorRow = oer_portable_values_bounded::Index<3>;
 
 impl TxDc {
     /// The place before its calibration: every word zero, as the vendor's

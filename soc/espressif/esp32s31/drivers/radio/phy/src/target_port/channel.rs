@@ -40,7 +40,7 @@ use crate::{
         i2c::Byte,
         pbus::{ForceTxRxDepth, ForceTxRxPair},
     },
-    channel::{ChannelRequest, TX_CAP_ADDRESS, tx_cap_value, wifi_tx_gain_image},
+    channel::{ChannelRequest, TX_CAP_ADDRESS, wifi_tx_gain_image},
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
@@ -195,7 +195,12 @@ where
     } = request;
     frequency::configure_bss_cbw(registers, width);
     agc::configure_rx_compensation(registers);
-    let capacitance = tx_cap_value(tuned, state.tx_results().capacitance().capacitance);
+    let capacitance = state
+        .tx_results()
+        .capacitance()
+        .capacitance
+        .at(tuned)
+        .command();
     crate::analog::i2c::write_byte(
         counter,
         registers,

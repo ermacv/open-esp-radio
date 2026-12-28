@@ -24,9 +24,9 @@ mod procedure;
 mod profile;
 pub(crate) use profile::StageTwoPair;
 
-pub use procedure::{RcCalibration, SdmStability, open_i2c_power, open_i2c_xpd};
+pub use procedure::{RcCalibration, RcResult, SdmStability, open_i2c_power, open_i2c_xpd};
 pub(crate) use procedure::{
-    adc_rate, filter_dcap, i2c_configuration, i2c_init1, rc_calibration, read_parameter_18e,
+    adc_rate, filter_dcap, i2c_configuration, i2c_init1, rc_calibration, read_charge_pump,
     read_sar2_initial_code, rfpll_charge_pump,
 };
 
@@ -226,80 +226,107 @@ pub(crate) fn read_field<
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-/// Five explicit parameter bytes consumed by ROM `phy_filter_dcap_set`.
-///
-/// Offset-based names are deliberate: the electrical meaning of these
-/// vendor parameter fields has not yet been established. Bytes `0xe9` and
-/// `0xea` are the two primary RC-derived codes of
-/// the RC-calibration state, for divisors 20 and 40; `phy_filter_dcap_set` writes the first to
-/// block-0x67 registers 0x04, 0x05, 0x0c and 0x0d and the second to 0x06,
-/// 0x07, 0x0e and 0x0f.
+/// One RC-derived code of an analog filter, a byte of the vendor's parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FilterDcapParameters {
-    parameter_e9: u8,
-    parameter_ea: u8,
-    parameter_ed: u8,
-    parameter_ee: u8,
-    parameter_f0: u8,
+pub struct FilterCode(u8);
+
+impl FilterCode {
+    /// The code `code`.
+    pub const fn new(code: u8) -> Self {
+        Self(code)
+    }
+
+    /// The code.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
 }
 
-impl FilterDcapParameters {
-    pub const fn new(
-        parameter_e9: u8,
-        parameter_ea: u8,
-        parameter_ed: u8,
-        parameter_ee: u8,
-        parameter_f0: u8,
-    ) -> Self {
-        Self {
-            parameter_e9,
-            parameter_ea,
-            parameter_ed,
-            parameter_ee,
-            parameter_f0,
-        }
-    }
+/// The five filter codes of the RC calibration, each named by the divisor it is made with. What
+/// each filter is, is not established.
+///
+/// SOURCE(esp32s31): `phy_param` offsets 0xe9, 0xea, 0xed, 0xee and 0xf0, in the fields' order;
+/// rev0 ROM `phy_filter_dcap_set` writes the first to block-0x67 registers 0x04, 0x05, 0x0c and
+/// 0x0d and the second to 0x06, 0x07, 0x0e and 0x0f.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FilterCodes {
+    pub primary_20: FilterCode,
+    pub primary_40: FilterCode,
+    pub auxiliary_36: FilterCode,
+    pub auxiliary_40: FilterCode,
+    /// The byte the analog I2C configuration writes into the four Bluetooth TX-power control
+    /// registers (BBTOP `0x1c`, `0x1d` and both high registers, bit 6 set in the first).
+    pub auxiliary_32: FilterCode,
+}
 
-    /// Parameter `0xf0`: the byte the analog I2C configuration writes into
-    /// the four Bluetooth TX-power control registers (BBTOP `0x1c`, `0x1d`
-    /// and both high registers, bit 6 set in the first).
-    pub const fn bluetooth_tx_power_control(self) -> u8 {
-        self.parameter_f0
-    }
-
-    /// The five codes, in their parameters' order.
+impl FilterCodes {
+    /// The five codes in the vendor's parameters' order.
     pub const fn codes(self) -> [u8; 5] {
         [
-            self.parameter_e9,
-            self.parameter_ea,
-            self.parameter_ed,
-            self.parameter_ee,
-            self.parameter_f0,
+            self.primary_20.get(),
+            self.primary_40.get(),
+            self.auxiliary_36.get(),
+            self.auxiliary_40.get(),
+            self.auxiliary_32.get(),
         ]
+    }
+
+    /// The codes in [`Self::codes`]'s order, for a test.
+    #[cfg(test)]
+    pub(crate) const fn of([a, b, c, d, e]: [u8; 5]) -> Self {
+        Self {
+            primary_20: FilterCode(a),
+            primary_40: FilterCode(b),
+            auxiliary_36: FilterCode(c),
+            auxiliary_40: FilterCode(d),
+            auxiliary_32: FilterCode(e),
+        }
     }
 
     pub(crate) const fn pac_inputs(
         self,
     ) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs {
         oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs::new(
-            self.parameter_e9,
-            self.parameter_ea,
-            self.parameter_ed,
-            self.parameter_ee,
-            self.parameter_f0,
+            self.primary_20.get(),
+            self.primary_40.get(),
+            self.auxiliary_36.get(),
+            self.auxiliary_40.get(),
+            self.auxiliary_32.get(),
         )
+    }
+}
+
+/// The RFPLL's charge-pump byte as read: its value in bits 4 to 0 with the byte's other bits.
+///
+/// SOURCE(esp32s31): `phy_param` offset 0x18e, stored by libphy `phy_rf_init` and again, once
+/// calibrated, by rev0 ROM `phy_rfpll_chgp_cal`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChargePumpByte(u8);
+
+impl ChargePumpByte {
+    /// Before a reading, the vendor's initial data.
+    pub(crate) const ZERO: Self = Self(0);
+
+    /// The byte as read.
+    pub(crate) const fn read(byte: u8) -> Self {
+        Self(byte)
+    }
+
+    /// The byte.
+    pub const fn get(self) -> u8 {
+        self.0
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfInitParameterSnapshot {
     rc: RcCalibration,
-    parameter_18e: u8,
+    charge_pump: ChargePumpByte,
 }
 
 impl PhyRfInitParameterSnapshot {
-    pub const fn new(rc: RcCalibration, parameter_18e: u8) -> Self {
-        Self { rc, parameter_18e }
+    pub const fn new(rc: RcCalibration, charge_pump: ChargePumpByte) -> Self {
+        Self { rc, charge_pump }
     }
 
     /// The RC calibration the parameters were made from.
@@ -307,18 +334,18 @@ impl PhyRfInitParameterSnapshot {
         self.rc
     }
 
-    pub const fn filter_dcap(self) -> FilterDcapParameters {
+    pub const fn filter_dcap(self) -> FilterCodes {
         self.rc.filter_dcap()
     }
 
-    pub const fn parameter_18e(self) -> u8 {
-        self.parameter_18e
+    pub const fn charge_pump(self) -> ChargePumpByte {
+        self.charge_pump
     }
 
-    pub const fn with_parameter_18e(self, parameter_18e: u8) -> Self {
+    pub const fn with_charge_pump(self, charge_pump: ChargePumpByte) -> Self {
         Self {
             rc: self.rc,
-            parameter_18e,
+            charge_pump,
         }
     }
 
@@ -326,26 +353,26 @@ impl PhyRfInitParameterSnapshot {
         self,
     ) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs {
         oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs::new(
-            self.parameter_18e,
-            self.rc.filter_dcap().parameter_ee,
+            self.charge_pump.get(),
+            self.rc.filter_dcap().auxiliary_40.get(),
         )
     }
 
     const fn pac_command_memory_inputs(self) -> hal_phy_i2c::PhyI2cCommandMemoryInputs {
         hal_phy_i2c::PhyI2cCommandMemoryInputs::new(
-            self.parameter_18e,
-            self.rc.filter_dcap().parameter_e9,
-            self.rc.filter_dcap().parameter_ea,
-            self.rc.filter_dcap().parameter_ed,
-            self.rc.filter_dcap().parameter_ee,
-            self.rc.filter_dcap().parameter_f0,
+            self.charge_pump.get(),
+            self.rc.filter_dcap().primary_20.get(),
+            self.rc.filter_dcap().primary_40.get(),
+            self.rc.filter_dcap().auxiliary_36.get(),
+            self.rc.filter_dcap().auxiliary_40.get(),
+            self.rc.filter_dcap().auxiliary_32.get(),
         )
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllChargePumpOutcome {
-    pub parameter_18e: u8,
+    pub byte: ChargePumpByte,
     pub lock_observed: bool,
 }
 

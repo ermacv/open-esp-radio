@@ -10,6 +10,7 @@
 //! shows what the read found.
 
 use super::*;
+use crate::analog::dcode::DcodePair;
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
 use crate::calibration::iq::IqCorrection;
 use crate::tx::iq::{
@@ -836,8 +837,8 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
 
 fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {
     PhyTxIqInitParameters {
-        capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
-        channel_6_dcode,
+        capacitance: crate::tx::calibration::TxCapacitances::of([1, 2, 3, 4, 5, 6]),
+        channel_6_dcode: DcodePair::read(channel_6_dcode[0], channel_6_dcode[1]),
         initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
             initial_attenuation,
         ),
@@ -929,7 +930,7 @@ struct Root {
 
 /// The vendor's root (`phy_txiq_cal_init`): the table frequency 2 437 MHz
 /// (`phy_set_channel_rfpll_freq_new(0x985, …, 0)`, no capacitor search);
-/// the TX capacitance's byte 0xd3; the D-codes' bytes as `root` says; the
+/// the TX capacitance's byte 0xc3; the D-codes' bytes as `root` says; the
 /// D-codes read back; the Initial phase; the temperature; the Loopback
 /// phase. The frequency and the temperature are children with tests of
 /// their own: they run here as they are. A step that does not end ends
@@ -953,7 +954,7 @@ fn vendor_root<A: Answers>(
         WaitSite::TxIqInitFrequency,
     )
     .is_err()
-        || !vendor_byte(counter, hardware, 0xd3)
+        || !vendor_byte(counter, hardware, 0xc3)
     {
         return;
     }
@@ -1101,9 +1102,9 @@ fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
         assert_eq!(
             (
                 [outcome.correction.word(), outcome.loopback.word()],
-                outcome.external_dcode
+                outcome.external_dcode.map(DcodePair::codes)
             ),
-            ([0, 0], external_dcode),
+            ([0, 0], Some(external_dcode)),
             "{initial:#x} {dcode:?}"
         );
     }
@@ -1139,28 +1140,6 @@ fn the_root_s_outcome_holds_each_phase_s_coefficients_in_order() {
         Ok([0x10c4, 0])
     );
     assert_eq!(record, PhyRecord::CLEAN);
-}
-
-/// The TX capacitance's byte carries its two top bits set, whatever the
-/// parameter's third byte holds there.
-#[test]
-fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
-    let mut parameters = parameters(0x50, [0x21, 0x1e]);
-    parameters.capacitance[2] = 0x93;
-    let (result, _) = rooted(
-        || {
-            root_models(
-                Synthesizer::SHORT.space(),
-                Samples::Constant(at_power(0x40)),
-            )
-        },
-        parameters,
-        &Root {
-            dcodes: Some([0x61, 0x5e]),
-            phases: [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
-        },
-    );
-    assert!(result.is_ok());
 }
 
 /// The D-codes' source select names the codes read: set, the external
@@ -1214,7 +1193,7 @@ fn the_d_codes_are_read_from_the_source_their_select_names() {
         );
         assert_eq!(
             ran,
-            (Ok(crate::tx::iq::Dcodes { codes }), PhyRecord::CLEAN),
+            (Ok(DcodePair::read(codes[0], codes[1])), PhyRecord::CLEAN),
             "{select:?}"
         );
     }
