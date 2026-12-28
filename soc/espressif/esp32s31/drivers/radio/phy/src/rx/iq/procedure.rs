@@ -10,11 +10,9 @@
 //! one is taken down on every way out, in the reverse of its set-up.
 
 use crate::calibration::estimator::{BinaryWindow, Window};
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::PhyClockPair,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     LoopbackGain, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
@@ -121,9 +119,8 @@ pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
         window,
         |registers| {
             TotalPower::new(
-                oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_total_power(
-                    registers,
-                ) >> 7,
+                oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_total_power()
+                    >> 7,
             )
         },
         record,
@@ -149,10 +146,8 @@ pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
         registers,
         window.window(),
         |registers| {
-            let snapshot =
-                oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_rxiq_mismatch(
-                    registers,
-                );
+            let snapshot = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
+                .read_rxiq_mismatch();
             rxiq_mismatch(
                 window,
                 PhyRxIqMismatchSnapshot {
@@ -528,9 +523,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(
             self.registers,
         );
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        crate::analog::pbus::debug_mode(self.registers);
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(
                 self.counter,

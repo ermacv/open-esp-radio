@@ -11,7 +11,8 @@
 
 use core::num::NonZeroU16;
 
-use oer_soc_espressif_esp32s31_hal::radio::phy::{i2c::Address, pbus::ForceTest};
+use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 
 /// Where a wait ran out: the procedure, or the parent whose wait it is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -409,8 +410,9 @@ impl PhyRecord {
 
 #[cfg(test)]
 mod tests {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{
-        ForceTest, PbusPath, PbusPoint, Selector,
+    use oer_ip_espressif_fe_block::{
+        pbus::{ForceTest, PbusPoint},
+        registers::pbus_command::{Path as PbusPath, Selector},
     };
 
     use core::num::NonZeroU16;

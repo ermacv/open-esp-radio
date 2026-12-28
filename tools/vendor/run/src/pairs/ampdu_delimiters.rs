@@ -16,6 +16,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Memory, Reg, Segment};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_wifi_mac_block::transmit::{
     TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable, longest_mpdu,
 };
@@ -23,6 +24,7 @@ use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_memory_dma::{
     arena::{Arena, Brand as _},
     placed::Placed,
@@ -40,9 +42,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _, Laid};
 
 use super::rates::{Minted, minting};

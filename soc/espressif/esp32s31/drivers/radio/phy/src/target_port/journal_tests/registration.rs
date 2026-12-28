@@ -2,6 +2,15 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::pbus::Pbus;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
@@ -17,7 +26,6 @@ use oer_soc_espressif_esp32s31_hal::types::PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
@@ -25,15 +33,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;

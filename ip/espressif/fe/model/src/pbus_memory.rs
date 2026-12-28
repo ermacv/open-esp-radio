@@ -9,10 +9,9 @@ use core::cell::Cell;
 use oer_ip_espressif_fe_block::registers::{PbusMemory, data_0, group_boundary, memory_command};
 use oer_portable_machine_model::Write;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The words of the front-end block a copy holds: the block's window.
-const FE_WORDS: usize = instances::fe::SIZE / 4;
+const FE_WORDS: usize = oer_ip_espressif_fe_block::registers::SIZE / 4;
 /// The entries a command's index reaches: its byte.
 const ENTRIES: usize = 1 << 8;
 /// The groups the boundary words hold, two a word.
@@ -26,7 +25,7 @@ const GROUPS: usize = 2 * group_boundary::COUNT;
 /// - A boundary word holds an even and an odd group's first and last
 ///   entries.
 ///
-/// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM (each entry: on a group's first its
+/// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_PBUS_MEM (each entry: on a group's first its
 /// boundary, then `DATA_0`, then the command `0x200 | index`);
 /// ROM_REV0_PHY_SET_PBUS_MEM.
 #[derive(Debug)]

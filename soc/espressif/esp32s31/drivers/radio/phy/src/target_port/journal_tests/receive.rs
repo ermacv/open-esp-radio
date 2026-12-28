@@ -5,6 +5,7 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
@@ -12,25 +13,27 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::RadioMemories,
     radio::phy::registers::journal::with_sensed_hardware,
 };
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::pbus::Pbus;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::journal_runs::{self as runs, journalled, poll, same, settle, vendor_force};
 use crate::{
-    analog::pbus::{PbusPath, PbusPoint, Selector},
     calibration::estimator::PhyDcIqEstimateRequest,
     fault::PhyFault,
     record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
+};
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 type Hardware<'a, 'b, A> = SensedHardware<
@@ -117,17 +120,15 @@ pub(super) fn vendor_enable<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
     control: u16,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::iq_estimator as estimator,
-        types::{PhyEstimatorMeasurement, PhyEstimatorStart},
-    };
-    estimator::configure(
-        hardware,
-        oer_portable_values_bounded::bits::U16::new(control).expect("fifteen bits"),
-    );
-    estimator::set_start_enabled(hardware, PhyEstimatorStart::Enabled);
+    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
+    use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+        .configure(oer_portable_values_bounded::bits::U16::new(control).expect("fifteen bits"));
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+        .set_start_enabled(PhyEstimatorStart::Enabled);
     settle(counter, 1);
-    estimator::set_measurement_enabled(hardware, PhyEstimatorMeasurement::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+        .set_measurement_enabled(PhyEstimatorMeasurement::Enabled);
 }
 
 /// The vendor's wait for the estimator: here `not_ready` samples not
@@ -142,13 +143,12 @@ pub(super) fn vendor_poll<A: Answers>(
     not_ready: u32,
     ready: crate::wait::Seen,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator as estimator;
     for _ in 0..not_ready {
-        let _ = estimator::sample_readiness(hardware);
+        let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).sample_readiness();
         settle(counter, 1);
     }
     if ready == crate::wait::Seen::Ready {
-        let _ = estimator::sample_readiness(hardware);
+        let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).sample_readiness();
     }
 }
 
@@ -160,13 +160,13 @@ pub(super) fn vendor_disable<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::iq_estimator as estimator,
-        types::{PhyEstimatorMeasurement, PhyEstimatorStart},
-    };
-    estimator::set_measurement_enabled(hardware, PhyEstimatorMeasurement::Disabled);
+    use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
+    use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+        .set_measurement_enabled(PhyEstimatorMeasurement::Disabled);
     settle(counter, 1);
-    estimator::set_start_enabled(hardware, PhyEstimatorStart::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+        .set_start_enabled(PhyEstimatorStart::Disabled);
 }
 
 /// The vendor's `phy_dc_iq_est` at `control`: the enable, the poll (here
@@ -184,9 +184,8 @@ fn vendor_estimate<A: Answers>(
     vendor_enable(counter, hardware, control);
     vendor_poll(counter, hardware, not_ready, ready);
     if ready == crate::wait::Seen::Ready {
-        let _ = oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_dc_iq_accumulators(
-            hardware,
-        );
+        let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+            .read_dc_iq_accumulators();
     }
     vendor_disable(counter, hardware);
 }
@@ -305,9 +304,9 @@ fn vendor_rx_dco<A: Answers>(
 ) {
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB};
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{pbus::read_result, rx_dco};
-    rx_dco::clear_control(hardware);
-    let _ = read_result(hardware, PbusPoint::new(Bb, Second));
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
+    let _ = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .read_result(PbusPoint::new(Bb, Second));
     let mut forces = 0_usize;
     let mut force = |counter, hardware: &mut Journalled<'_, '_, A>, selector, path, value| {
         let failed = vendor_force(counter, hardware, selector, path, value).is_err();
@@ -356,7 +355,7 @@ fn vendor_rx_dco<A: Answers>(
         true
     };
     let _ = completed;
-    rx_dco::leave_control(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
 }
 
 mod rx_dc_offset {
@@ -681,8 +680,10 @@ mod control_cleared {
                     crate::scope::within(ControlCleared::new(hardware), |_| body(fails))
                 },
                 |_, hardware| {
-                    oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco::clear_control(hardware);
-                    oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco::leave_control(hardware);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware)
+                        .clear_control();
+                    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware)
+                        .leave_control();
                 },
             );
             assert_eq!(result, body(fails), "fails: {fails:?}");
@@ -721,8 +722,7 @@ mod rx_saturation {
 
     #[test]
     fn the_rx_saturation_forces_samples_and_takes_the_debug_mode_down() {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, iq_estimator, pbus::port};
-        use oer_soc_espressif_family_radio_phy::pbus::{configure_debug_mode, configure_work_mode};
+        use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
         for stuck in [None, Some(0), Some(5), Some(10)] {
             for active in [0, 1, 42, 100, 200] {
                 let pbus = stuck.map_or(PbusScript::Idle(HostIdle::AtFirstRead), |stuck| {
@@ -739,17 +739,22 @@ mod rx_saturation {
                         )
                     },
                     |counter, hardware| {
-                        configure_debug_mode(&mut port(hardware));
+                        crate::analog::pbus::debug_mode(hardware);
                         if vendor_forces(counter, hardware, &forces(), stuck) {
                             settle(counter, 5);
                             for _ in 0..100 {
-                                let _ = iq_estimator::sample_activity(hardware);
+                                let _ =
+                                    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+                                        .sample_activity();
                             }
                         }
                         // ROM `phy_pbus_force_mode(0)`: the work mode, and
                         // for the enabled Wi-Fi baseband of these models
                         // its pulse between 1 µs and 2 µs.
-                        assert!(configure_work_mode(&mut port(hardware)));
+                        assert_eq!(
+                            crate::analog::pbus::leave_debug_mode(hardware),
+                            oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
+                        );
                         settle(counter, 1);
                         agc::configure_pbus_work_mode_pulse(hardware);
                         settle(counter, 2);
@@ -802,10 +807,7 @@ mod signal_power {
     /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_get_rx_sig_pwr`).
     #[test]
     fn the_signal_power_enables_polls_and_measures() {
-        use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::{iq_estimator, pbus},
-            types::PhyClockPair::Enabled,
-        };
+        use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
         for (ready, not_ready, readies) in readiness() {
             for (shift, window, control) in [
                 (
@@ -831,13 +833,16 @@ mod signal_power {
                         )
                     },
                     |counter, hardware| {
-                        pbus::configure_tx_clock(hardware, Enabled);
-                        pbus::configure_rx_clock(hardware, Enabled);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                            .set_tx_clock_pair(Enabled);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                            .set_rx_clock_pair(Enabled);
                         vendor_disable(counter, hardware);
                         vendor_enable(counter, hardware, control);
                         vendor_poll(counter, hardware, not_ready, readies);
                         if readies == crate::wait::Seen::Ready {
-                            let _ = iq_estimator::read_signal_power(hardware);
+                            let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+                                .read_signal_power();
                         } else {
                             vendor_disable(counter, hardware);
                         }
@@ -1046,16 +1051,13 @@ mod crystal_duty {
         hardware: &mut Journalled<'_, '_, A>,
         not_ready: u32,
     ) {
-        use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::{iq_estimator, pbus},
-            types::PhyClockPair::Enabled,
-        };
-        pbus::configure_tx_clock(hardware, Enabled);
-        pbus::configure_rx_clock(hardware, Enabled);
+        use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
         vendor_disable(counter, hardware);
         vendor_enable(counter, hardware, 0x1000);
         vendor_poll(counter, hardware, not_ready, crate::wait::Seen::Ready);
-        let _ = iq_estimator::read_signal_power(hardware);
+        let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).read_signal_power();
     }
 
     /// A pass's set-up's ten force tests.
@@ -1095,23 +1097,19 @@ mod crystal_duty {
         hardware: &mut Journalled<'_, '_, A>,
         stuck: crate::journal_runs::Ends,
     ) {
-        use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::{agc, pbus},
-            system::owner::SharedPhyAccess,
-            types::PhyClockPair::Disabled,
-        };
+        use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
+        use oer_soc_espressif_esp32s31_hal::{radio::phy::agc, system::owner::SharedPhyAccess};
         counter.label("the pass's take-down");
         hardware.stop_calibration_tone(0x80, 0x28);
-        pbus::configure_rx_clock(hardware, Disabled);
-        pbus::configure_tx_clock(hardware, Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Disabled);
         for (selector, path) in [(Rfrx, First), (Bb, First), (Bb, Second)] {
             let ran_out = vendor_force(counter, hardware, selector, path, 0).is_err();
             assert_eq!(ran_out, stuck == crate::journal_runs::Ends::Fails);
         }
-        assert!(
-            oer_soc_espressif_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(
-                hardware
-            ))
+        assert_eq!(
+            crate::analog::pbus::leave_debug_mode(hardware),
+            oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
         );
         settle(counter, 1);
         agc::configure_pbus_work_mode_pulse(hardware);
@@ -1145,9 +1143,9 @@ mod crystal_duty {
         won: u8,
         end: End,
     ) {
+        use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
         use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::pbus, radio::phy::registers::analog_master, radio::phy::rx_dco,
-            system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
+            radio::phy::registers::analog_master, system::owner::SharedPhyAccess,
         };
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
         use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -1166,11 +1164,9 @@ mod crystal_duty {
             vendor_direct_frequency(counter, hardware, sdm[pass]);
             counter.label("the pass's set-up");
             hardware.start_calibration_tone(0x80, 0);
-            pbus::configure_rx_clock(hardware, Enabled);
-            pbus::configure_tx_clock(hardware, Enabled);
-            oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
-                hardware,
-            ));
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Enabled);
+            crate::analog::pbus::debug_mode(hardware);
             let forces = SET_UP;
             if end == End::SetUp {
                 assert!(!vendor_forces(counter, hardware, &forces, Some(0)));
@@ -1179,7 +1175,7 @@ mod crystal_duty {
             }
             assert!(vendor_forces(counter, hardware, &forces, None));
             counter.label("the RX DC offset");
-            rx_dco::clear_control(hardware);
+            oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
             vendor_rx_dco(
                 counter,
                 hardware,
@@ -1193,7 +1189,7 @@ mod crystal_duty {
                 },
                 not_ready,
             );
-            rx_dco::leave_control(hardware);
+            oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
             if end == End::NeverReady {
                 take_down(counter, hardware, crate::journal_runs::Ends::Well);
                 return;
@@ -1423,9 +1419,8 @@ mod crystal_duty {
     #[test]
     fn a_pass_s_set_up_is_taken_down_once_on_either_arm() {
         use crate::analog::crystal_duty::Prepared;
-        use oer_soc_espressif_esp32s31_hal::{
-            radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
-        };
+        use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
+        use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
         for fails in [
             crate::journal_runs::Ends::Well,
             crate::journal_runs::Ends::Fails,
@@ -1446,11 +1441,11 @@ mod crystal_duty {
                 },
                 |counter, hardware| {
                     hardware.start_calibration_tone(0x80, 0);
-                    pbus::configure_rx_clock(hardware, Enabled);
-                    pbus::configure_tx_clock(hardware, Enabled);
-                    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-                        &mut pbus::port(hardware),
-                    );
+                    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                        .set_rx_clock_pair(Enabled);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                        .set_tx_clock_pair(Enabled);
+                    crate::analog::pbus::debug_mode(hardware);
                     assert!(vendor_forces(counter, hardware, &SET_UP, None));
                     take_down(counter, hardware, crate::journal_runs::Ends::Well);
                 },

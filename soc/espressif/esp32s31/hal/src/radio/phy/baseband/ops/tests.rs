@@ -118,10 +118,10 @@ mod adc_rate {
     use crate::radio::phy::registers::journal::RadioMemories;
     use crate::radio::phy::registers::journal::with_hardware;
     use crate::system::owner::SharedPhyAccess;
-    use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+    use oer_ip_espressif_fe_model::pbus::PbusScript;
+    use oer_portable_machine_model::host_idle::HostIdle;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+    use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
     type Devices = PhyDevices<AsWritten>;
     type Hardware<'h, 'a> = PhyHardware<

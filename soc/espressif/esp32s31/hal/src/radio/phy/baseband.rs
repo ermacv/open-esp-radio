@@ -72,9 +72,9 @@ pub fn enable_iq_correction(registers: &mut impl SharedPhyAccess) {
 /// `0x198`, sets the shared status/clock word's bits 14 and 15 through two
 /// independent reads.
 pub fn configure_rxiq_root_status(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::pbus::ops::configure_rxiq_root_status(
-        &mut phy_blocks_mut(registers).phy_pbus,
-    );
+    phy_blocks_mut(registers)
+        .phy_pbus
+        .configure_rxiq_root_status();
 }
 
 /// Enter the RXIQ root correction mode: the complete pinned parent's

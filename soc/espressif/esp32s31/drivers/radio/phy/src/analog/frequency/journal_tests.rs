@@ -8,7 +8,9 @@ use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyI2cCommandCommand
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHigh;
 use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_mmio::LayoutWord;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryAddress;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
@@ -28,11 +30,9 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{

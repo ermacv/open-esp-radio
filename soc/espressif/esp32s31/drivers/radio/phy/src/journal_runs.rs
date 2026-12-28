@@ -14,9 +14,12 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     RadioMemories, with_sensed_hardware,
 };
 
-use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use crate::record::PhyRecord;
 use crate::wait::{Polled, Seen, WaitTally, Waited};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
+};
 
 /// A run's counter: the journal, which is the run's time, and beside it the
 /// waits of a vendor's steps that ran out, which such a run counts.
@@ -223,7 +226,7 @@ pub(crate) fn vendor_force<A: Answers>(
     path: PbusPath,
     value: u16,
 ) -> Result<(), ()> {
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus::force_test(
+    crate::analog::pbus::force_test(
         hardware,
         ForceTest::new(PbusPoint::new(selector, path), value),
         poll(counter, 20),
@@ -238,8 +241,10 @@ pub(crate) fn work_mode<A: Answers>(
     counter: &RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, pbus};
-    if oer_soc_espressif_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(hardware)) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
+    if crate::analog::pbus::leave_debug_mode(hardware)
+        == oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
+    {
         settle(counter, 1);
         agc::configure_pbus_work_mode_pulse(hardware);
         settle(counter, 2);

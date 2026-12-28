@@ -12,8 +12,8 @@ use crate::rx::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_model::pbus::Published;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Published;
 
 mod memory;
 
@@ -268,18 +268,20 @@ fn estimate<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator;
     vendor_enable(counter, hardware, 0x800);
     let mut ready = false;
     for _ in 0..10_000 {
-        if iq_estimator::sample_readiness(hardware) == iq_estimator::EstimatorReadiness::Ready {
+        if oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).sample_readiness()
+            == oer_ip_espressif_fe_block::estimator::EstimatorReadiness::Ready
+        {
             ready = true;
             break;
         }
         settle(counter, 1);
     }
     if ready {
-        let _run = iq_estimator::read_dc_iq_accumulators(hardware);
+        let _run = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+            .read_dc_iq_accumulators();
     }
     vendor_disable(counter, hardware);
     if ready {
@@ -320,9 +322,9 @@ fn search<A: Answers>(
     rounds: u32,
     estimates: u32,
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{pbus::read_result, rx_dco};
-    rx_dco::clear_control(hardware);
-    let _run = read_result(hardware, PbusPoint::new(Bb, Second));
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
+    let _run = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .read_result(PbusPoint::new(Bb, Second));
     let mut body = || {
         for _ in 0..rounds {
             forced(
@@ -346,7 +348,7 @@ fn search<A: Answers>(
         hardware,
         &[(DcoA, path, 0x100), (DcoB, path, 0x100)],
     );
-    rx_dco::leave_control(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
     run.and(codes)
 }
 
@@ -380,10 +382,9 @@ fn bank_set_up<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{frequency, pbus},
-        system::owner::SharedPhyAccess,
-        types::{PhyClockPair::Enabled, PhyRxGainDcCalibration},
+        radio::phy::frequency, system::owner::SharedPhyAccess, types::PhyRxGainDcCalibration,
     };
     hardware.enable_phy_calibration_clock();
     hardware.set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Enabled);
@@ -409,10 +410,10 @@ fn bank_set_up<A: Answers>(
         return Err(());
     }
     frequency::configure_nrx_frequency(hardware, 2_484);
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    crate::analog::pbus::debug_mode(hardware);
     forced(counter, hardware, &rx_on(PATH))?;
-    pbus::configure_rx_clock(hardware, Enabled);
-    pbus::configure_tx_clock(hardware, Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Enabled);
     Ok(())
 }
 
@@ -422,13 +423,12 @@ fn bank_take_down<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::pbus,
-        system::owner::SharedPhyAccess,
-        types::{PhyClockPair::Disabled, PhyRxGainDcCalibration},
+        system::owner::SharedPhyAccess, types::PhyRxGainDcCalibration,
     };
-    pbus::configure_rx_clock(hardware, Disabled);
-    pbus::configure_tx_clock(hardware, Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Disabled);
     let run = forced_each(counter, hardware, &RX_OFF);
     work_mode(counter, hardware);
     hardware.set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Disabled);
@@ -443,9 +443,9 @@ fn shared_bank<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result;
     let (rounds, _) = receiver.rounds();
-    let first = read_result(hardware, PbusPoint::new(Bb, First));
+    let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .read_result(PbusPoint::new(Bb, First));
     forced(counter, hardware, &[(Bb, First, first | 2)])?;
     let mut gains = || {
         shared_field(counter, hardware, 0)?;
@@ -542,22 +542,17 @@ fn publish<A: Answers>(
     dc: [u16; 2],
     index_dc: [u16; 2],
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{memory, pbus},
-        types::PhyClockPair::{Disabled, Enabled},
-    };
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair::Disabled;
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair::Enabled;
+    crate::analog::pbus::debug_mode(hardware);
     let body = || {
         forced(counter, hardware, &rx_on(PATH))?;
-        pbus::configure_rx_clock(hardware, Enabled);
-        pbus::configure_tx_clock(hardware, Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Enabled);
         for (index, auxiliary, encoded, mixer) in entries {
-            memory::program_gain_memory_entry(
-                hardware,
-                memory::PhyGainMemoryEntry::generated_receive(
-                    oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(
-                        index,
-                    ),
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
+                oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::generated_receive(
+                    oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(index),
                     dc,
                     index_dc,
                     auxiliary,
@@ -567,8 +562,8 @@ fn publish<A: Answers>(
                 ),
             );
         }
-        pbus::configure_rx_clock(hardware, Disabled);
-        pbus::configure_tx_clock(hardware, Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_rx_clock_pair(Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).set_tx_clock_pair(Disabled);
         forced(counter, hardware, &rx_on(PATH))
     };
     let run = body();
@@ -589,10 +584,10 @@ fn vendor<A: Answers>(
     receiver: Receiver,
     tables: [[u16; 2]; 2],
 ) -> Run {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband, rx_dco};
-    rx_dco::clear_control(hardware);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband};
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
     let run = calibrate(counter, hardware, receiver);
-    rx_dco::leave_control(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
     run?;
     counter.label("the publication");
     let [fine, index_dc] = tables;

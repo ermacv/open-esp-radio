@@ -37,16 +37,17 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{FReg, Reg, Registers};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_core_datapath::cost::longest_below;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, LegacyRate, PhyRate, PpduBandwidth, SpatialStreams,
 };
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Answers, Devices, First, Made, Pair, Start, Step};
 

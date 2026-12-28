@@ -3,14 +3,14 @@
 //! written out; the outcomes and the records against the vendor's.
 
 use super::*;
-use crate::analog::pbus::{ForceTest, PbusPoint};
 use crate::record::ExhaustedWait;
 use crate::tx::dc_power_detector::{
     PhyTxDcPwdetMode, PhyTxDcPwdetSearchOutcome, PhyTxDcPwdetSearchRequest,
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
+use oer_ip_espressif_fe_block::pbus::{ForceTest, PbusPoint};
+use oer_ip_espressif_fe_model::pbus::Pbus;
 use std::{vec, vec::Vec};
 
 const INITIAL: [u16; 4] = [0x100; 4];
@@ -312,14 +312,14 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     mode: PhyTxDcPwdetMode,
     rows: &[Row; 3],
 ) {
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{pbus, power_detector},
-        system::owner::SharedPhyAccess,
-        types::PhyClockPair,
+        radio::phy::power_detector, system::owner::SharedPhyAccess,
     };
-    pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .set_tx_clock_pair(PhyClockPair::Enabled);
     power_detector::configure_enabled(hardware);
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    crate::analog::pbus::debug_mode(hardware);
     let body = |hardware: &mut Journalled<'_, '_, A>| {
         if !forced(counter, hardware, &TX_OFF) || !forced(counter, hardware, &RX_OFF) {
             return;
@@ -330,7 +330,8 @@ fn vendor_tx_dc_pwdet<A: Answers>(
             return;
         }
         if let PhyTxDcPwdetMode::Bluetooth = mode {
-            let first = pbus::read_result(hardware, crate::analog::pbus::BB_FIRST);
+            let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                .read_result(crate::analog::pbus::BB_FIRST);
             if !forced(
                 counter,
                 hardware,
@@ -372,7 +373,8 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     }
     hardware.stop_calibration_tone(0x80, 120);
     work_mode(counter, hardware);
-    pbus::configure_tx_clock(hardware, PhyClockPair::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .set_tx_clock_pair(PhyClockPair::Disabled);
 }
 
 /// What a run left: the three rows, as the vendor's words, and its count.

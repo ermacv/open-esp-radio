@@ -8,3 +8,9 @@ receive, the power detector, and the parallel bus to the RF circuits (PBUS) with
 records of the frequency's memory. The unit names no chip: a chip's register model makes the
 instance a type, binds the clocks and the resets, and says which divisions have an owner. No vendor
 header describes the block; another generation has the same words at other offsets.
+
+An operation is a method of the division whose words it reaches (`Pbus`, `PbusMemory`, `Estimator`,
+`ReceiveDcOffset`, and `Clocks` for the tables' base index): one act of the block, in the vendor's order. A
+table, a decision and a wait between two operations are the caller's, which borrows the division
+from its owner. The host models are in [`../model`](../model/src/lib.rs); the tests that take them
+stand in `tests/`, outside the block's crate.

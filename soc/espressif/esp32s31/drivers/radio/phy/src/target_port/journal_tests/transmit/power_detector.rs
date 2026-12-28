@@ -78,8 +78,8 @@ fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
             record.last(),
             Some(ExhaustedWait {
                 site: WaitSite::TxPowerDetector,
-                transaction: Transaction::Pbus(crate::analog::pbus::ForceTest::new(
-                    crate::analog::pbus::PbusPoint::new(selector, path),
+                transaction: Transaction::Pbus(oer_ip_espressif_fe_block::pbus::ForceTest::new(
+                    oer_ip_espressif_fe_block::pbus::PbusPoint::new(selector, path),
                     value
                 )),
             }),

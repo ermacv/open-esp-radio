@@ -34,14 +34,10 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 
-use oer_soc_espressif_esp32s31_testing_models::{
-    host_idle::HostIdle,
-    phy::{
-        devices::PhyDevices,
-        pbus::{PbusScript, WifiBaseband},
-    },
-    regions,
-};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use crate::ours::Counting;
 

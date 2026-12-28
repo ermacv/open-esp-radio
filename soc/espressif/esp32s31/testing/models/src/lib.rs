@@ -4,14 +4,12 @@
 //!
 //! - [`analog_bus`]: the analog I2C master (`I2C_ANA_MST`) and the
 //!   devices behind it, read by the bus's IP block, the HAL and the PHY.
-//! - [`host_idle`]: a host's busy script over the run's time, read by the
-//!   analog master's model and the HAL's PBUS model.
 //! - [`counter`]: a settle counter that jumps, as a preemption makes it.
-//! - [`phy`]: the PHY's blocks (PBUS, the frequency synthesizer, the
-//!   DC/IQ estimator, the power detector's SAR, the baseband's
-//!   measurements, the PBUS table memory, the temperature sensor) and the
-//!   router of a run's accesses to them, read by the HAL, the PHY and
-//!   the vendor's runs.
+//! - [`phy`]: the PHY's blocks (the frequency synthesizer, the power
+//!   detector's SAR, the baseband's measurements, the modem's enables, the
+//!   temperature sensor) and the router of a run's accesses to them and to
+//!   the front end's own models (`ip/espressif/fe/model`), read by the HAL,
+//!   the PHY and the vendor's runs.
 //! - [`psram`]: the PSRAM die on `MEMSPI3`'s command port, the
 //!   composition of the die's model and the port's, read by the port's IP
 //!   block and the PSRAM's driver.
@@ -23,7 +21,6 @@ extern crate alloc;
 
 pub mod analog_bus;
 pub mod counter;
-pub mod host_idle;
 pub mod phy;
 pub mod psram;
 pub mod regions;

@@ -121,7 +121,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "ExecutionContext::running",
         "predicate: the context runs now; `Entered::enter` answers with the proof",
     ),
-    ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),

@@ -65,6 +65,8 @@
 
 extern crate alloc;
 
+pub mod host_idle;
+
 use alloc::{boxed::Box, vec::Vec};
 use core::{cell::Cell, fmt::Debug};
 

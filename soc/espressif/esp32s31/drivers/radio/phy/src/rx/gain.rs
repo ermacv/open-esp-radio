@@ -7,7 +7,6 @@ use oer_portable_values_bounded::Index;
 use crate::{
     analog::{
         i2c::{self, FieldValue},
-        pbus::{ForceTest, PbusPath, PbusPoint, Selector},
         rfpll::{TableFrequency, table_frequency},
     },
     calibration::baseband::{
@@ -30,10 +29,14 @@ use crate::{
     scope::{Level, within},
     wait::WaitTally,
 };
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
+};
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::SharedPhyContext,
-    types::{PhyClockPair, PhyRxGainDcCalibration},
+    system::owner::SharedPhyContext, types::PhyRxGainDcCalibration,
 };
 
 /// Fixed gain encodings depend only on the hardware bank. They are generated
@@ -194,9 +197,8 @@ fn calibrate<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
             let (registers, record) = level.parts();
             match bank {
                 PhyRxGainDcBank::Shared => {
-                    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(
-                        registers, BB_FIRST,
-                    );
+                    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+                        .read_result(BB_FIRST);
                     force(
                         counter,
                         registers,
@@ -393,7 +395,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         within(ControlCleared::new(registers), |cleared| {
             let registers = cleared.registers();
             let value =
-                oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
+                oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(BB_SECOND);
             let population = crate::rx::dc_offset::ControlPopulation::of(value);
             let threshold = calibration_threshold(request, population);
             let path = calibration_path(request.stage);
@@ -481,20 +483,20 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     bank: PhyRxGainBank,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{memory as gain_memory, pbus};
     let level = Debug::<K, R> { counter, registers };
     within(level, |level| {
         let registers = level.registers();
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
-        pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
-        pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+            .set_rx_clock_pair(PhyClockPair::Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+            .set_tx_clock_pair(PhyClockPair::Enabled);
         let table = generated_table(bank);
         let mut entry = PhyRxGainEntry::FIRST;
         loop {
-            gain_memory::program_gain_memory_entry(
-                registers,
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers).write_gain_entry(
                 phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
             );
             match entry.next() {
@@ -502,8 +504,10 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                 _ => break,
             }
         }
-        pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
-        pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+            .set_rx_clock_pair(PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+            .set_tx_clock_pair(PhyClockPair::Disabled);
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
@@ -530,9 +534,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Debug
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        crate::analog::pbus::debug_mode(self.registers);
         Ok(())
     }
 
@@ -577,7 +579,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
         crate::hardware::configure_phy_rx_gain_dc_registers(
             self.registers,
             PhyRxGainDcCalibration::Enabled,
@@ -589,21 +590,22 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
             self.record,
             WaitSite::RxGainFrequency,
         )?;
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
-            self.registers,
-        ));
+        crate::analog::pbus::debug_mode(self.registers);
         for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)?;
         }
-        pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
-        pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_rx_clock_pair(PhyClockPair::Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Enabled);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
-        pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
-        pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_rx_clock_pair(PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Disabled);
         let mut first = Ok(());
         for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) =

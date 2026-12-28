@@ -17,14 +17,14 @@ use crate::radio::phy::registers::journal::JournalPlacement;
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::radio::phy::registers::journal::with_hardware;
 use crate::system::owner::SharedPhyAccess;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
@@ -313,14 +313,11 @@ fn the_samples_follow_their_script() {
 /// forced at the second paths of DCO A and DCO B, 0 for one never forced.
 #[test]
 fn a_sample_of_the_forced_codes_reads_their_power() {
-    use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector, force_test};
-    const LIMIT: oer_portable_time_contracts_settle::SettleLimit =
-        match oer_portable_time_contracts_settle::SettleLimit::new(
-            oer_portable_time_values::Duration::from_micros(20),
-        ) {
-            Some(limit) => limit,
-            None => panic!("the test wait is within the settle bound"),
-        };
+    use crate::radio::phy::pbus;
+    use oer_ip_espressif_fe_block::{
+        pbus::{ForceTest, PbusPoint},
+        registers::pbus_command::{Path as PbusPath, Selector},
+    };
     let mut log = JournalLog::new(devices(
         SarScript {
             ready: Conversion::After(0),
@@ -332,13 +329,10 @@ fn a_sample_of_the_forced_codes_reads_their_power() {
     let log = &log;
     let read = with_hardware(log, memories, |hardware| {
         let force = |hardware: &mut Hardware<'_, '_>, selector, path, value| {
-            let wait = oer_portable_time_contracts_settle::Settle::new(LIMIT, log);
-            force_test(
-                hardware,
-                ForceTest::new(PbusPoint::new(selector, path), value),
-                wait,
-            )
-            .expect("PBUS is idle");
+            let bus = pbus(hardware);
+            bus.publish_command(ForceTest::new(PbusPoint::new(selector, path), value));
+            assert!(!bus.is_busy(), "PBUS is idle");
+            bus.clear_transaction();
         };
         let mut read = Vec::new();
         force(hardware, Selector::DcoA, PbusPath::Second, 0x10);

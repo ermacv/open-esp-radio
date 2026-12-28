@@ -7,7 +7,7 @@
 //! squared magnitude of two signed sums of the four signal words.
 
 use crate::calibration::estimator::BinaryWindow;
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhySignalPowerAccumulatorSnapshot {
@@ -68,9 +68,10 @@ pub(crate) fn signal_power<
     site: crate::record::WaitSite,
 ) -> Result<SignalPower, crate::fault::PhyFault> {
     use crate::calibration::estimator::{await_ready, disable, enable};
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{iq_estimator, pbus};
-    pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
-    pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+        .set_tx_clock_pair(PhyClockPair::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+        .set_rx_clock_pair(PhyClockPair::Enabled);
     disable::<K>(counter, registers);
     enable::<K>(counter, registers, window.window());
     if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
@@ -78,7 +79,8 @@ pub(crate) fn signal_power<
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
         return Err(crate::fault::PhyFault);
     }
-    let words = iq_estimator::read_signal_power(registers);
+    let words =
+        oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_signal_power();
     Ok(power(
         window,
         PhySignalPowerAccumulatorSnapshot {

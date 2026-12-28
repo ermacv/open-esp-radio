@@ -12,11 +12,11 @@ use super::{
     run_bluetooth_tx_power_control,
 };
 use crate::radio::phy::on_journal::{Hardware, on_journal, quiet};
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, bus_view,
 };
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 
 type Outcome = Result<(), analog_bus::Fault<Unsettled>>;
 
@@ -120,10 +120,8 @@ fn configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order_unread() {
 fn a_bus_wait_that_runs_out_names_its_byte() {
     let mut log = JournalLog::new(
         oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices::with_analog(
-            oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript::Idle(
-                HostIdle::AtFirstRead,
-            ),
-            oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband::Enabled,
+            oer_ip_espressif_fe_model::pbus::PbusScript::Idle(HostIdle::AtFirstRead),
+            oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband::Enabled,
             AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
             oer_portable_machine_model::AsWritten,
         ),

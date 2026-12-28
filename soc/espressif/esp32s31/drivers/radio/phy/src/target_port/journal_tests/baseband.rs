@@ -1,12 +1,19 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
@@ -14,14 +21,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
@@ -822,9 +822,9 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
 /// 0xe13 and the rest zero (SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM).
 #[test]
 fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
     let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>| {
-        memory::configure_table_memory_base_index(hardware, 0xfa);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+            .set_table_base_index(0xfa);
     };
     let difference = oer_portable_machine_model::compare_runs(
         models,
@@ -837,12 +837,19 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
         |log| {
             over(log, async |_timer, hardware, _state| {
                 base_at(hardware);
-                assert_eq!(memory::read_table_memory_base_index(hardware).byte(), 0xfa);
+                assert_eq!(
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+                        .table_base_index()
+                        .byte(),
+                    0xfa
+                );
                 for number in 0..32_u8 {
                     let data = if number < 10 { 0x0000_0e13 } else { 0 };
-                    let index = memory::TableMemoryIndex::new(0xfa).after(number);
+                    let index = oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa)
+                        .after(number);
                     assert_eq!(index.byte(), 0xfa_u8.wrapping_add(number));
-                    memory::program_tx_cfr_entry(hardware, data, index);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware)
+                        .write_tx_cfr_entry(data, index);
                 }
             })
         },
@@ -905,9 +912,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     let mut sites = std::collections::BTreeSet::new();
     for from in 0..400 {
         let mut devices = models();
-        devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(
-            PbusScript::StuckFrom(from),
-        );
+        devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(from));
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));
         }

@@ -7,7 +7,7 @@ use crate::record::ExhaustedWait;
 use crate::tx::dc_offset::{PhyTxDcMode, TxDc};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
+use oer_ip_espressif_fe_model::pbus::Pbus;
 
 const RX_PATH: u8 = crate::analog::pbus::RX_PATH;
 const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth;
@@ -128,16 +128,16 @@ fn vendor_tx_dc<A: Answers>(
     mode: PhyTxDcMode,
     codes: Codes,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
-    };
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+    use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+    crate::analog::pbus::debug_mode(hardware);
     let mut entered = forced(counter, hardware, &ENTRY);
     let gains: &[u16] = match mode {
         PhyTxDcMode::Wifi => &[0, 128, 256, 32, 160],
         PhyTxDcMode::Bluetooth => {
             if entered {
-                let first = pbus::read_result(hardware, crate::analog::pbus::BB_FIRST);
+                let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                    .read_result(crate::analog::pbus::BB_FIRST);
                 entered = forced(
                     counter,
                     hardware,
@@ -167,7 +167,8 @@ fn vendor_tx_dc<A: Answers>(
             ) {
                 break;
             }
-            pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
+            oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                .set_tx_clock_pair(PhyClockPair::Enabled);
             hardware.configure_power_control_tone(600, 120);
             let searched = vendor_search(counter, hardware, codes);
             // ROM `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the
