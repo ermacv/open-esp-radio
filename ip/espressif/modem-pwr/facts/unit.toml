@@ -1,0 +1,87 @@
+# How the words of the modem's power block divide among their owners, what the
+# block asks of the SoC around it, and the accesses no field's accessor expresses.
+# Its two halves have a clock and a reset each: Wi-Fi's timers with their
+# interrupt bank, and the low-power timer, which is Bluetooth's. A chip binds the
+# roles and the outputs for its instance, and says which divisions of it have an
+# owner: another one is simply taken by nobody.
+
+[inputs]
+clocks = ["wifi", "timer"]
+resets = ["wifi", "timer"]
+sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170", "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L188", "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L260", "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L274"]
+
+[[divisions]]
+name = "WifiWords"
+description = "All that Wi-Fi's one owner has of the block: the four TSFs with their snapshot and load, which one word of staging serves, their targets and intervals, the timers, the slow clock's calibration, the sleep's words, the link of the register DMA and the coexistence's priorities, TWT's among them. No operation reaches the words of NAN's and of the broadcast TWT's counters, nor TWT's three of the coexistence: TWT_PTI_KEEP_TIME and its fields of BEACON_AND_TWT_PTI and CLEAR_REQUEST."
+registers = ["TSF_STATUS", "WAKEUP_SIGNAL_CLEAR", "TSF_LOAD_CONTROL", "VALUE_LOW", "VALUE_HIGH", "SNAPSHOT_LOW", "SNAPSHOT_HIGH", "TSF_DEVIATION_CONTROL", "TARGET", "RTC_TIMER_UPDATE_CONTROL", "SOC_WAKEUP_CLEAR", "MODEM_SLEEP_LIMIT_CONTROL", "REGDMA_CONTROL", "STA_LIGHT_SLEEP_WAKE_AHEAD", "TBTT_RF_CONTROL_WAIT_CYCLES", "RX_BEACON_TIME_LOW", "STA_TSF_CONTROL", "STA_TBTT_INTERVAL", "SOFTAP_CONTROL", "SOFTAP_TBTT_INTERVAL", "NAN_CONTROL", "NAN_TBTT_INTERVAL", "BTWT_CONTROL", "BTWT_TBTT_INTERVAL", "SLOW_CLOCK_CALIBRATION", "CONTROL%s", "TARGET%s", "CLEAR_REQUEST", "RX_BEACON_TIME_HIGH", "TWT_PTI_KEEP_TIME", "BEACON_AND_TWT_PTI", "RX_BEACON_PTI", "MODEM_RF_CLOSE_DELAY", "RX_BEACON_MEMORY_STATUS", "TBTT_TARGET_READ"]
+sources = ["BLOB_LIBPP_HAL_TSF_RUNTIME", "BLOB_LIBPP_HAL_TSF_TIMER", "BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027", "BLOB_S31_TSF_COUNTER_SELECT_20261027", "BLOB_LIBPP_HAL_COEX_RUNTIME"]
+
+[[divisions]]
+name = "InterruptEnable"
+description = "The enable word of Wi-Fi's interrupt bank, its owner's alone."
+registers = ["ENABLE"]
+sources = ["BLOB_LIBPP_HAL_TSF_TIMER"]
+
+[[divisions]]
+name = "InterruptEvents"
+description = "The raw, status and clear words of Wi-Fi's interrupt bank, the owner's and the handler's: either acknowledges exactly what it sampled."
+registers = ["RAW", "POWER_INTERRUPT_STATUS", "CLEAR"]
+interrupt = "WIFI_PWR"
+shared = true
+copy = true
+sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
+
+[[divisions]]
+name = "LocalTime"
+description = "The read of the free-running local-time counter: it has no side effect and no division writes it, so whoever asks the time has a copy."
+registers = ["COUNTER"]
+shared = true
+copy = true
+sources = ["ROM_REV0_PHY_WAIT_I2C_SDM_STABLE", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+
+# The words that the vendor stores whole here, each over the whole word, which
+# assigns no meaning to a lane:
+#   +0x04: 0x1
+#   +0x08: 0x1
+#   +0x14: 0xffffffff, 0x40000
+#   +0x1c: 0x0
+#   +0x20: 0x0
+#   +0x24: 0x0, 0x1
+#   +0x2c: 0x0
+#   +0x30: 0x0
+#   +0x34: 0xffffffff
+#   +0x40: 0x1, 0x10000, 0x20000
+#   +0x44: 0x1, 0x10000, 0x20000
+[[divisions]]
+name = "LowPowerTimer"
+description = "The low-power timer, Bluetooth's: its start, its compare, its pending words and its sleep."
+registers = ["RUNTIME_TIMER_START_COMMAND", "WORD_0004_OPAQUE", "WORD_0008_OPAQUE", "WORD_0010_OPAQUE", "WORD_0014_OPAQUE", "WORD_001C_OPAQUE", "WORD_0020_OPAQUE", "WORD_0024_OPAQUE", "WORD_002C_OPAQUE", "WORD_0030_OPAQUE", "WORD_0034_OPAQUE", "WORD_0040_OPAQUE", "WORD_0044_OPAQUE", "WORD_0048_OPAQUE", "WORD_004C_OPAQUE", "WORD_0058_OPAQUE", "WORD_0064_OPAQUE", "WORD_0068_OPAQUE", "WORD_006C_OPAQUE", "WORD_0078_OPAQUE"]
+interrupt = "LP_TIMER"
+sources = ["BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027", "BLOB_LIBBTDM_LP_COMPARE_DISABLE_CURRENT", "BLOB_LIBBTDM_LP_CONTROLS_CURRENT", "BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT", "BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS", "BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS", "BLOB_LIBBTDM_LP_SLEEP_ZERO_0030", "BLOB_LIBBTDM_MODEM_LP_TIMER_IRQ", "BLOB_LIBBTDM_RUNTIME_CONTROL", "BLOB_LIBBTDM_RUNTIME_OPERATIONAL_GAPS", "BX4_S31_LP_SLEEP_FLAG_CONSUMERS_20261027", "HW9_S31_LP_CLEAR34_20261027", "HW_BLE_LP_CAUSES_2026_10_26", "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE"]
+
+[[divisions]]
+name = "LowPowerTimerStatus"
+description = "The cause word of the low-power timer, whose read has no side effect: its handler's while the timer has no owner. Only the timer's owner acknowledges what is pending."
+registers = ["WORD_0038_OPAQUE"]
+shared = true
+copy = true
+sources = ["BLOB_LIBBTDM_LP_CONTROLS_CURRENT", "HW_BLE_LP_CAUSES_2026_10_26", "BX4_S31_LP_STATUS_CONSUMER_20261027"]
+
+# What stands in RAW, a masked cause among it (the status hides those).
+[[snapshots]]
+name = "mac_power_interrupt_raw"
+status = "RAW"
+sources = ["BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027", "HW8_S31_WIFI_TSF_MASK_20261026"]
+
+[[snapshots]]
+name = "mac_power_interrupt"
+status = "POWER_INTERRUPT_STATUS"
+sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
+
+[[narrowings]]
+name = "set_slow_clock_calibration_low_bits"
+field = "SLOW_CLOCK_CALIBRATION.VALUE"
+value = "u32"
+arithmetic = "low-bits"
+description = "hal_timer_update_by_rtc stores the low eighteen bits of the value g_wifi_osi_funcs._slowclk_cal_get returns."
+sources = ["BLOB_LIBPP_HAL_INIT_TAIL"]

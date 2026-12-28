@@ -1,0 +1,782 @@
+# What the facts of the modem's power block cite.
+
+[[sources]]
+id = "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"
+description = "esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, esp32s31/libbtdm_common.a, SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. libbtdm_common[9.o]::r_sym_bt_atiitVoBKMplOJVvjTHP+0x10 stores a four-byte zero to0x2010d024 and +0x20/+0x52 to0x2010d02c. r_sym_bt_86dRVPWrmTMQpChjYeWi+0x38 stores complete one to0x2010d024. r_sym_bt_xPWv1Z87N9d40AR9yCcT+0x32/+0x36 stores complete zero to0x2010d02c and one to0x2010d024. All write31:8 zero; no upper-lane meaning, reset or per-bit acknowledgement contract follows."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_COMPARE_DISABLE_CURRENT"
+description = "espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; Blobray function records, SOURCE: L3/L9, member 9.o r_sym_bt_86dRVPWrmTMQpChjYeWi+0x8 and r_sym_bt_7xXk0h8UTGt2vo5FahqD+0x6a store the complete image 0x00040000 to MODEM_PWR+0x14 before compare programming and on the empty-timer-list stop path. Bit 18 is an observed write-only command lane, reset unknown and internal action unknown. The software compare-disable role does not prove suppression of pending compare, rollover or all source-127 causes."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_CONTROLS_CURRENT"
+description = "espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; Blobray function records, SOURCE: L1/L3-L8, member 9.o r_sym_bt_waDX0omCE7oLuPVSoPOK+0x8..0x24/+0x40/+0x44 initializes with image 2 at MODEM_PWR+0x10. r_sym_bt_86dRVPWrmTMQpChjYeWi+0x42..0x58/+0x5c..0x6c and r_sym_bt_xPWv1Z87N9d40AR9yCcT+0x16..0x3c issue image 0x00040000 there after target or software-pending publication. r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x12/+0x16/+0x30..0x3c/+0x1a enters the common handler only when +0x38 is nonzero; with a nonzero +0x6c and +0x58 bit 2 set, it freshly rereads +0x58 and sets bit 1. r_sym_bt_f0O4BjwUvyoDFI9I7XYU+0xc/+0x78..0x94/+0x52 RMW-sets +0x58 bits 4 and 0 before programming the first timer. Internal action unknown for each command, status encoding and mode control. No rollover-enable, NRT-mask or all-causes-disabled semantics or reset state is established."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT"
+description = "espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; Blobray function records, SOURCE: L4/L6/L7, member 9.o r_sym_bt_86dRVPWrmTMQpChjYeWi+0x28..0x3e publishes complete image 1 to MODEM_PWR+0x24 for an immediate deadline. r_sym_bt_atiitVoBKMplOJVvjTHP+0x4/+0x10/+0x14/+0x20/+0x2c..0x40/+0x46..0x68 samples the low bytes at +0x24 and +0x2c, acknowledges nonzero bytes with whole-word zero stores, advances the software epoch for +0x2c and finally rereads +0x24. r_sym_bt_xPWv1Z87N9d40AR9yCcT+0x6/+0x16..0x3c/+0x44 reads the counter and rollover byte, advances the epoch and rereads the counter on rollover, then stores whole-word zero to +0x2c, whole-word one to +0x24 and 0x00040000 to +0x10. Zero acknowledgement is observed, not W1C; upper-byte meanings, reset states, event retention and output suppression are not established."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"
+description = "SOURCE: espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; member 19.o r_sym_bt_aOsjkDNQyOII2OseK6av +0x1f6/+0x236 stores whole-word 0x10000 at MODEM_PWR+0x44/+0x40, +0x22a zeroes+0x1c and +0x312 publishes the near-boundary low24 target at+0x64. r_sym_bt_1Gbu522bM6JExNgRaco7+0x4c / r_sym_bt_8vsaW1r7vBA6atycX0nr+0x12 store0x20000 at+0x40/+0x44. r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x14/+0x42 stores1 at+0x40/+0x44. No read of these command words or source 127 routing follows. target/hw-hw9/sleep16-records.txt and sleep-commands-records.txt; /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS"
+description = "SOURCE: espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0, member 19.o. r_sym_bt_p3Bpnx3z1Aic11OpE6oK +0xa/+0x58 writes complete image 0x04000000 to physical 0x20108910/0x20108914 (MODEM_ETM+0x110/+0x114) in its nonzero/zero branches. r_sym_bt_1Gbu522bM6JExNgRaco7 +0x2e/+0x36/+0x40 writes MODEM_ETM+4 images 0x80,0x40,0x800 before MODEM_PWR+0x40 image 0x20000. The paired complete r_sym_bt_8vsaW1r7vBA6atycX0nr +0x24/+0x34 writes MODEM_ETM+8 images 0x40,0x80 after disabling the LP command and sampling/zeroing+0x20. Bit 11's role is unknown; no channel 11 or read-safe status is declared. target/hw-hw9/sleep-commands-records.txt; /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md."
+
+[[sources]]
+id = "BLOB_LIBBTDM_LP_SLEEP_ZERO_0030"
+description = "SOURCE: espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; Blobray complete function records for member 19.o r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x20/+0x60 store a whole-word zero at MODEM_PWR+0x30, on both branches of the boolean sleep-control helper. The same body writes MODEM_PWR+0x40/+0x44 bit0, modifies +0x78 bits 25/26 and writes MODEM_ETM+0x110/+0x114 bit 26. No read of +0x30, nonzero encoding, status role or interrupt route is established. Rechecked in target/hw-hw9/sleep-commands-records.txt; /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md."
+
+[[sources]]
+id = "BLOB_LIBBTDM_MODEM_LP_TIMER_IRQ"
+description = "Public espressif/esp32s31-bt-lib commit 7f20740dd66ee774ffce5db0b55507892551aa31, libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099, complete member 9.o symbols r_sym_bt_waDX0omCE7oLuPVSoPOK, r_sym_bt_FYr6kIOvDbNGoOHfaRvK and r_sym_bt_atiitVoBKMplOJVvjTHP. The initializer passes r_sym_bt_FYr6kIOvDbNGoOHfaRvK to wr_btdm_osal_intr_alloc with source 0x7f and caller flags zero. The complete 0x40-byte IRQ handler first reads 0x2010d038 and returns without calling the common timer handler when that word is zero. Otherwise it reads 0x2010d06c; zero joins the common timer-handler call without reading 0x2010d058. A nonzero 0x2010d06c freshly reads 0x2010d058 and tests exactly bit 2; a clear bit joins the timer-handler call, while a set bit causes a second fresh read of 0x2010d058, ORs exactly bit 1 into that second image, writes the result back, and then joins the same call. The complete 0x6c-byte call target r_sym_bt_atiitVoBKMplOJVvjTHP samples the low byte at 0x2010d024; when nonzero it publishes zero there, samples the low byte at 0x2010d02c, conditionally publishes zero there and advances a software environment word by 0x01000000, then invokes the timer-queue dispatcher. When the first low byte is zero it still samples and conditionally clears 0x2010d02c and advances the same software word, but skips queue dispatch. Both return paths end with a fresh read of 0x2010d024. The public same-chip unobfuscated older revision role-maps the pair as r_btdm_hal_rtc_irq_handler and r_btdm_hal_rtc_timer_handler. The evidence proves the exact positional register/branch order and the boundary between hardware acknowledgement and software timer state; it does not assign undocumented hardware meanings to the positional state bytes or make the vendor callback loop suitable for the source-owned no-RTOS runtime."
+
+[[sources]]
+id = "BLOB_LIBBTDM_MODEM_LP_TIMER_RUNTIME"
+description = "Public espressif/esp32s31-bt-lib commit 7f20740dd66ee774ffce5db0b55507892551aa31, libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099, complete member 9.o symbols r_sym_bt_xPWv1Z87N9d40AR9yCcT, r_sym_bt_86dRVPWrmTMQpChjYeWi and r_sym_bt_VoUEVeWY4EiqyfQlgWT0. The 0x56-byte clock sample reads 0x2010d048 then the low byte at 0x2010d02c; on a nonzero byte it advances the software epoch by 0x01000000, freshly rereads 0x2010d048, clears 0x2010d02c, publishes one to 0x2010d024 and 0x00040000 to 0x2010d010, then returns the bitwise OR of the selected counter and epoch images. The 0x70-byte compare program first publishes 0x00040000 to 0x2010d014, samples the same counter/rollover pair and uses a fresh counter plus a locally advanced epoch when rollover is nonzero. A signed deadline delta at most two publishes one to 0x2010d024; a later delta below 0x01000000 publishes the deadline low 24 bits to 0x2010d06c; every other later delta publishes the selected counter plus 0x00800000 there. Every branch finishes by publishing 0x00040000 to 0x2010d010. The 0x96-byte queue dispatcher repeatedly removes due intrusive-list heads and calls function pointers, programs the first future deadline through the compare function, or publishes 0x00040000 to 0x2010d014 when empty. The evidence proves the finite hardware clock/compare transactions and separately identifies the vendor callback loop; it does not justify executing that loop in the source-owned hard handler."
+
+[[sources]]
+id = "BLOB_LIBBTDM_RUNTIME_CONTROL"
+description = "_oracles/libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099; complete direct MMIO users in the low-level member 9.o and btdm_sleep.c member 20.o. They prove the sparse 0x20108800/08/2c..48 and 0x2010d000..78 register set, all recorded access directions, finite complete images, dynamic low-24-bit publications and independent bit RMWs. The source establishes BTDM runtime/sleep ownership but not the undocumented meaning of positional words; no field name below is inferred from address adjacency."
+
+[[sources]]
+id = "BLOB_LIBBTDM_RUNTIME_OPERATIONAL_GAPS"
+description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete member 19.o symbols r_sym_bt_aOsjkDNQyOII2OseK6av (0x372), r_sym_bt_1Gbu522bM6JExNgRaco7 and r_sym_bt_32zs9B7Gv9vHIVpsl2A7 (0x1cc). aOsjk publishes the finite complete image 0x10 to 0x20108804, reads 0x2010d064, clears the complete word at 0x2010d01c and reads it twice, and later publishes a dynamic complete image to 0x2010d064. 1Gbu publishes the finite complete images 0x80, 0x40 and 0x800 to 0x20108804. The fa22a8a2 revision issued the 0x80 and 0x40 images from aOsjk; the pinned 32zs no longer touches these words. No undocumented operation meaning is assigned."
+
+[[sources]]
+id = "BLOB_LIBNET80211_AP_TSF_TIMESTAMP_TIM_20261015"
+description = """
+espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9,
+esp32s31/libnet80211.a, sha256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da.
+libnet80211[ieee80211_ioctl.o]::wifi_get_tsf_time_process (0x7a) passes
+argument one for the AP interface into the TSF snapshot leaf described by
+BLOB_LIBPP_AP_TSF_SNAPSHOT_20261015. The normal SoftAP path in
+libnet80211[ieee80211_hostap.o]::ieee80211_hostap_send_beacon_process
+(0x4da), +0x33a..+0x386, likewise samples AP TSF with argument one. It
+computes I = (u16(g_wifi_nvs + 1016) / 100) * 0x19000 and
+D = u8(g_wifi_nvs + 1339), then stores the low byte of
+D - 1 - ((TSF / I) % D) as DTIM count using signed 64-bit division/modulo.
+The interval field 100 gives 102400; other intervals, D == 0 and TSF beyond
+the signed range are not validated by this observation. It copies TIM
+bitmap-control from g_ic + 438 and three bitmap bytes from g_ic + 439
+(+0x38a..+0x3a0), clearing the multicast bit when DTIM count is nonzero
+(+0x4aa). At +0x3ee..+0x408 it writes MAC local time into the beacon
+timestamp low word and zero into the high word. In contrast,
+libnet80211[ieee80211_output.o]::ieee80211_alloc_proberesp (0x3b4),
++0x16e..+0x178, zeros all eight timestamp bytes before transmission.
+libnet80211[ieee80211_hostap.o]::ieee80211_hostapd_beacon_txcb (0xf0)
+schedules the next beacon from the AP-time cursor (+0x38..+0x70) and uses
+the stored DTIM/group indication to release group traffic after the TX
+callback (guard +0x72..+0x82, tail call +0x92..+0x96), rather than deriving
+DTIM count from TX successes.
+These functions have decoded instruction coverage but incomplete call/state
+semantics: the observations do not cover every TIM producer or unsuccessful
+TX callback. The timestamp bytes are pre-transmit SRAM contents; later
+hardware replacement, its timer and its timing require on-air HIL with
+distinct SRAM/AP-TSF/local-time values, delayed beacon and probe response,
+AP-only/STA+AP, restart/retune and low-word carry.
+"""
+
+[[sources]]
+id = "BLOB_LIBPP_AP_TSF_SNAPSHOT_20261015"
+description = """
+espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9,
+esp32s31/libpp.a, sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391.
+Complete libpp[hal_mac.o]::hal_get_tsf_time (0x3e) selects bit zero of
+0x2010d814 for argument zero and bit one for a nonzero argument. Its latter
+branch sets bit one at +0x26..+0x2a, reads high at 0x2010d824 then low at
+0x2010d820 (+0x34..+0x36), and clears bit one from a fresh CONTROL read
+(+0x38..+0x3c, shared store +0x22). Complete
+libpp[hal_tsf.o]::tsf_hal_get_counter_value (0x4c) accepts indices 0..3,
+selects 1 << index in the same word, reads the low/high words when their
+output pointers are present, then clears its selector through a fresh RMW.
+The SoftAP caller identity is recorded in BLOB_LIBNET80211_AP_TSF_TIMESTAMP_TIM_20261015;
+it establishes index one as AP TSF. The readback pair is shared, requiring
+serialization of the entire select/read/release transaction across domains.
+This proves snapshot geometry and the vendor sequence, not a hardware TX
+timestamp-insertion control or the timer used by such an insertion.
+"""
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_COEX_RUNTIME"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a and hal_clear_rx_beacon_pti size 0x12. The priorities of a target wake time are BLOB_LIBPP_HAL_TWT_PTI_20261028's."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_INIT_COEX"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_init offsets 0x12e..0x190; complete hal_coex.o hal_coex_pti_init size 0x12, hal_set_rx_active_pti size 0x14, hal_set_rx_ack_pti size 0x1a, hal_set_wifi_default_pti size 0x14, hal_set_ofdma_sequence_pti size 0x13a, hal_set_tb_pti size 0xb4, hal_set_beamf_pti size 0x34 and hal_set_beamf_mt_pti size 0x32; complete hal_mac_ctl.o hal_coex_enable_default_pti size 0x18. These bodies prove seventeen separate cold RMW edges. The OSI callback at offset 0x1a8 is _coex_pti_get in ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_wifi/include/esp_private/wifi_os_adapter.h:142. At that pin components/esp_wifi/esp32s31/esp_adapter.c:512-519 returns zero without initializing the output pointer when both software and external coexistence are disabled. hal_init preinitializes its ordinary RX outputs, but hal_set_ofdma_sequence_pti does not initialize twelve stack outputs before reading them; reproducing that disabled-feature path would therefore publish indeterminate data and is deliberately rejected in favor of an explicit platform PTI source."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_INIT_TAIL"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_init offsets 0xcc..0x12a, complete hal_mac_rx.o hal_mac_set_rxbuf_reload_use_hw_beacon_enable size 0x14, and complete hal_tsf.o hal_timer_update_by_rtc size 0x38. This bounded tail stores interrupt mask 0x19a879e0, repeats the bit-28 set at 0x20104c8c, performs two separate byte RMWs at 0x20104098, sets RX_CONTROL bit 27, then enables RTC timer update and publishes an 18-bit slow-clock calibration. g_wifi_osi_funcs offset 0x148 is _slowclk_cal_get in ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_wifi/include/esp_private/wifi_os_adapter.h. esp-hal branch esp32s31-async-platform commit 07de55443721de6fa32e7fb721f0fa7996e604d3, esp-radio/src/wifi/internal.rs sha256 252cfe7cfdcdb104a91596fcbc173af6e07432b907480df746d0599463c6cdc7 and esp-radio/src/wifi/os_adapter/mod.rs sha256 cf8439e907161228875d852eb1e4cfa45628b62532bfbe4bc8adcebd8c6112ed prove that S31 installs this callback and currently returns zero with an explicit TODO rather than reading extra peripheral MMIO."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_MAC_TX"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[hal_mac_tx.o]::mac_tx_set_plcp0, hal_mac_tx_config_timeout, libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu, hal_mac_tx_config_edca, libpp[hal_mac_tx.o]::hal_mac_txq_enable, hal_mac_txq_disable, libpp[hal_mac_tx.o]::hal_mac_get_txq_state, libpp[hal_mac_tx.o]::hal_mac_clr_txq_state and libpp[hal_mac_tx.o]::hal_mac_get_txq_complete bodies; complete libpp[lmac.o]::lmacProcessTxSuccess; complete libpp[trc.o]::rcUpdateTxDone and libpp[trc.o]::rcUpdateAckSnr; complete libpp[pp.o]::ppTxProtoProc and libpp[hal_mac.o]::mac_tx_set_pti bodies."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_PWR"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_pwr.o modem-power leaves from libpp[hal_pwr.o]::pwr_hal_set_mac_modem_beacon_miss_timeout size 0x18 through libpp[hal_pwr.o]::pwr_hal_set_mac_modem_tbtt_auto_period_interval size 0x20. The promoted fields are limited to complete no-call RMW bodies at 0x2010d834, 0x2010d838, 0x2010d83c, 0x2010d854 and 0x2010d858."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_PWR_INTERRUPT"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_pwr.o hal_pwr_interrupt_get_event body, size 0x0a, reads 0x2010d8bc; complete hal_pwr_interrupt_clr_event body, size 0x0a, stores its full event argument to 0x2010d8c0."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_PWR_LPCLK_SYNC"
+description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete hal_pwr.o pwr_hal_set_lpclk_sync_enable size 0x14 ORs 0x08000000 into 0x2010d830 and pwr_hal_set_lpclk_sync_disable size 0x16 ANDs it with 0xf7ffffff, each touching only bit 27; complete hal_tsf.o hal_timer_update_by_rtc size 0x38 sets the same bit and replaces bits 17:0 of 0x2010d878 from its second argument when its first argument is nonzero, and clears the bit otherwise."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_TSF"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_tsf.o hal_set_sta_tsf size 0x1e, hal_enable_sta_tsf size 0x26, hal_disable_sta_tsf size 0x22 and hal_set_sta_tsf_wakeup size 0x32."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_TSF_RUNTIME"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_tsf.o hal_enable_nan_tsf size 0x26, hal_disable_nan_tsf size 0x22, hal_disable_softap_tsf size 0x12, hal_set_sta_tbtt size 0x6e, hal_set_sta_tbtt_interval size 0x18, hal_set_sta_light_sleep_wake_ahead_time size 0x16, hal_is_sta_tsf_active size 0x0c and libpp[hal_tsf.o]::hal_tsf_clear_soc_wakeup_request size 0x14; complete hal_mac.o hal_enable_sta_btwt_tsf size 0x3e."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_TSF_TBTT_20260927"
+description = "espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete hal_tsf.o hal_enable_sta_tbtt (0x2c), hal_disable_sta_tbtt (0x20), hal_set_sta_tbtt_ahead_time (0x18), tsf_hal_set_tbtt_enable (0x4e), tsf_hal_set_tbtt_disable (0x50), tsf_hal_set_tbtt_early_time (0x4e), libpp[hal_tsf.o]::tsf_hal_set_tbtt_intr_enable (0x2e) and libpp[hal_tsf.o]::tsf_hal_set_tbtt_intr_disable (0x2e); complete libpp[wdev.o]::wDev_ProcessFiq (0x1c6) and libpp[wdev.o]::wdev_process_tbtt (0x0c); complete libpp[pm.o]::pm_on_tbtt (0x2c). The TBTT interrupt leaves of TSF index n set or clear bit 3-n (8 >> n) in both 0x2010d8b4 and 0x2010d8c0; the station leaves use index 0 and bit 3. libpp[wdev.o]::wDev_ProcessFiq passes the masked power-interrupt event bits 3:0 to libpp[wdev.o]::wdev_process_tbtt, and libpp[pm.o]::pm_on_tbtt runs the station TBTT process for bit 3. hal_enable_sta_tbtt sets bit 26 of 0x2010d858 and hal_disable_sta_tbtt clears only that bit; the per-index enable and disable leaves do the same at 0x2010d858, 0x2010d860, 0x2010d868 and 0x2010d870. hal_set_sta_tbtt_ahead_time and the index-0 early-time leaf replace bits 15:0 of 0x2010d858. Complete hal_set_sta_tbtt (0x6e) and tsf_hal_set_tbtt_start_time (0x48) write the TBTT start target to 0x2010d82c and then set bit 8 + n of 0x2010d814 for TSF index n; the station uses bit 8. Complete hal_set_sta_tbtt_interval (0x18) replaces bits 25:0 of 0x2010d85c with its argument shifted right by ten and preserves bits 31:26; complete tsf_hal_get_tbtt_interval (0x52) returns that field shifted left by ten."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_TSF_TIMER"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[hal_tsf.o]::hal_tsf_timer_set_target size 0x22, hal_tsf_timer_get_target size 0x20, hal_enable_tsf_timer_wakeup size 0x18, hal_disable_tsf_timer_wakeup size 0x1a, libpp[hal_tsf.o]::hal_enable_tsf_timer size 0x3a and hal_disable_tsf_timer size 0x30."
+
+[[sources]]
+id = "BLOB_LIBPP_HAL_TWT_PTI_20261028"
+description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_coex.o::hal_set_twt_pti and hal_clr_twt_pti, complete. For a timer index n of 0 to 3 (another returns before the first access) the first ORs 0xff into octet n of 0x2010d8a4, then replaces bits 19+4n:16+4n of 0x2010d8a8 with the low four bits of its third argument; the second sets bit 4+n of 0x2010d89c. The first warns when its second argument, the service period, is above 0xff00, with the text 'sp %u us exceeds max protect time %u us' (+0x0e..+0x36): 255 units of the octet are 65 280 us, a unit 256 us. They came with commit 15718ea4f of 2026-10-28, 'correct twt pti maintain counter and target register fields', in place of hal_set_itwt_pti and hal_clr_itwt_pti (BLOB_LIBPP_HAL_COEX_RUNTIME), which wrote bits 3:0 of 0x2010d8a8, the station beacon's, and set bit n of 0x2010d89c, whose bit 0 takes the beacon's priority back. hal_set_rx_beacon_pti and hal_clear_rx_beacon_pti are the same in both."
+
+[[sources]]
+id = "BLOB_LIBPP_ISR_REGISTER_DUMP"
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_debug.o print_isr_regs body, size 0x5a, and pinned register-name strings. It reads WDEV ENABLE/RAW/STATUS at 0x20104c40/44/48, WDEV_INT1 ENABLE/RAW/STATUS at 0x20104c2c/30/34 and WDEVPWR ENABLE/RAW/STATUS at 0x2010d8b4/b8/bc."
+
+[[sources]]
+id = "BLOB_LIBPP_MAC_CHANNEL_SWITCH"
+description = "esp32s31/libnet80211.a sha256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da, complete wl_chm.o chm_phy_change_channel.constprop.0; _oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e, complete libpp[if_hwctrl.o]::ic_mac_deinit/libpp[if_hwctrl.o]::ic_mac_init, libpp[hal_mac.o]::hal_mac_deinit/hal_mac_init, hal_pwr.o pwr_hal_select_wifimac_regdma_link and ret-only hal_mac_ctl.o hal_mac_set_csi_cbw. The exact vendor chain is pm_wake_up, libpp[if_hwctrl.o]::ic_mac_deinit, phy_change_channel, hal_mac_set_csi_cbw, libpp[if_hwctrl.o]::ic_mac_init, pm_wake_done. For WIFI_PS_NONE its bounded MMIO tail sets then clears 0x00ff1000 at 0x20104cac and selects REGDMA link four in bits 20:17 of 0x2010d83c."
+
+[[sources]]
+id = "BLOB_LIBPP_MAC_LOCAL_TIME"
+description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391 (soc/espressif/esp32s31/vendor/artifacts.toml libpp); complete libpp[lmac.o]::lmacAdjustTimestamp, analyzed in process as function records with complete coverage and value semantics. With p the word at argument+0x34, it reads *p, and when bit 5 is set it loads 0x2010d800 at offset 0x18; when bit 22 of *p is clear it computes 0x2010d800 minus the word at p+0x18 as the frame's age, compares it unsigned, and stores 0x2010d800 minus ((g[0]-g[4]) << 10) back to p+0x18, a TU-scaled sleep interval from a module-local block g. A register-access analysis of range 0x2010d800:0x200 over the same archive shows the 0x2010d800 loads of libpp[pm_twt.o]::pm_twt_set_target_wdev_time, ic_update_sta_tsf, libpp[pm_coex.o]::pm_get_null_max_tx_time and libpp[pm_coex.o]::pm_coex_recalculate_wifi_time_slice. The word is therefore the MAC's local time and the receive timestamp counts in it; its unit, rate and relation to the system timer are not established by these functions."
+
+[[sources]]
+id = "BLOB_LIBPP_PM_TWT_TSF_TARGET"
+description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete libpp[pm_twt.o]::pm_on_isr_twt_wake size 0x74 loads the low and high words of an eight-byte wake TSF slot and passes them as the second and third arguments of libpp[hal_tsf.o]::hal_tsf_timer_set_target, whose size-0x22 body stores the second argument as the 32-bit target and the low three bits of the third into the control word; complete libpp[pm_twt.o]::pm_twt_set_target_tsf size 0x17c parks a timer with the arguments all ones and seven. The ESP32-S31 rev0 ROM copies rom[]::pm_on_isr_twt_wake size 0x90 and rom[]::pm_twt_set_target_tsf size 0x254 pass the same (index, low, high) and (index, all ones, seven) arguments to the timer-target entry at offset 0x4e0 of their function table."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_BEACON_MISS_AUX_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_pwr.o]::pwr_hal_clear_mac_modem_beacon_miss_intr_filter+0x8..+0x10 sets 0x2010d834[25]; pwr_hal_get_mac_modem_state_sleep_limit_exceeded_status+0x4..+0xa returns26; pwr_hal_get_mac_modem_beacon_miss_limit_exceeded_status+0x4..+0xa returns27. The miss-counter and beacon-info clear leaves+0x8..+0x10 instead set29/31. Exact accessor roles do not establish pulse/W1C effects, status-write semantics or a complete producer reset."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_PWR17_19_CONTROL_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_pwr.o]::pwr_hal_set_beacon_filter_soc_wakeup_and_intr_enable+0x8/+0x14/+0x16/+0x1a forwards CLEAR readback with bit17 set before setting ENABLE17; its disable+0x8/+0x10 only removes ENABLE17. pwr_hal_set_mac_modem_beacon_miss_intr_enable at the same offsets selects bit19; its disable+0x8/+0x12 only removes ENABLE19. Neither leaf pair identifies cause18 or qualifies masked acknowledgement."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_PWR_IRQ_SERVICE_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. libpp[hal_tsf.o]::hal_pwr_interrupt_get_event+0x4 reads STATUS at 0x2010d8bc; hal_pwr_interrupt_clr_event+0x4 stores the complete argument to CLEAR at 0x2010d8c0. libpp[hal_pwr.o]::pwr_hal_get_intr_raw_signal+0x4 reads RAW at 0x2010d8b8. libpp[wdev.o]::wDev_ProcessFiq+0xa6..+0xb6 acknowledges saved STATUS, then saved RAW; dedicated low-TBTT, timer and cause19 dispatch sites are +0xba/+0xc8/+0x108. FIQ instruction flow is complete, call/value semantics partial. esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. rom[]::wDev_ProcessFiq@0x2f83885a+0xa6/+0xaa corroborates the STATUS/RAW stores. These sites do not prove every lane exists, clear effectiveness or all-producer shutdown."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_tsf.o]::tsf_hal_set_tbtt_enable/disable, tsf_hal_set_tbtt_rf_ctrl_enable/disable, tsf_hal_set_tbtt_modem_wakeup_enable/disable and tsf_hal_set_tbtt_soc_wakeup_enable/disable+0x1e..+0x28 select run26/RF25/modem28/SoC29 at 0x2010d858+8*index for domains0..3. tsf_hal_set_tbtt_early_time+0x22..+0x2c replaces low16. tsf_hal_set_tbtt_interval+0x20..+0x2c writes its 32-bit argument shifted right10 into low26 at 0x2010d85c+8*index, preserving high6; tsf_hal_get_tbtt_interval+0x20..+0x48 returns the word shifted left10. tsf_hal_set_tbtt_intr_enable/disable+0xe..+0x24 selects bit3-index, separately accessing CLEAR/ENABLE. Physical units, autonomous expiry and gate effects are unqualified."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_TBTT_SHARED_LOAD_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_tsf.o]::tsf_hal_set_tbtt_start_time (size0x4a)+0x1a..+0x2e replaces shared 0x2010d82c[25:0] from argument TSF bits35:10 while preserving31:26; +0x34..+0x40 then sets 0x2010d814[8+index], guarded index0..3. hal_set_sta_tbtt+0x28..+0x50 corroborates domain0. This establishes shared staging and domain selection, not physical units, self-clear or completion."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_TSF_TIMER_GATES_20261027"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_tsf.o]::hal_tsf_timer_set_target+0x0..+0x1e guards indices0..3 and publishes low32 then high3 at 0x2010d880+8*index and 0x2010d87c+8*index. hal_enable_tsf_timer+0x0..+0x36 selects IRQ bit7-index, updates CLEAR and ENABLE, then run31; hal_disable_tsf_timer+0x0..+0x2c stops run before masking without CLEAR. tsf_hal_set_timer_enable/disable+0x1e..+0x28 changes run31 only; paired tsf_hal_set_timer_rf_ctrl_enable/disable, tsf_hal_set_timer_modem_wakeup_enable/disable and tsf_hal_set_timer_soc_wakeup_enable/disable at +0x1e..+0x28 select28/29/30. IRQ-only tsf_hal_set_timer_intr_enable/disable+0xe..+0x26 accesses CLEAR before ENABLE; disable removes its selected bit from CLEAR readback. These access roles imply neither a safe CLEAR RMW contract nor hardware gate effects."
+
+[[sources]]
+id = "BLOB_LIBPP_WIFI_IRQ_FACTS_20261026"
+description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a. wdev.o::wDev_ProcessFiq+0x138..0x148 posts message14 for MAC21; pp.o::ppTask+0xa2..0xb4/+0x1cc..0x1e8 selects the Wi-Fi assertion diagnostic and terminal loop (relocation .rodata+0x38 to .L1035). Its physical trigger is unknown. wdev.o::wDev_ProcessFiq+0x78/+0x8c..0xa2 and pm_twt.o::pm_on_isr_sleep+0x0..0x44 select MAC27/28 as logical WDEV timers0/1 used by TWT; pm_twt_set_target_wdev_time+0xb8/+0xc4/+0xe8 and hal_tsf.o::hal_wdev_timer_target_enable+0xa/+0x12/+0x20 identify their separate controls. hal_pwr.o::pwr_hal_set_beacon_filter_soc_wakeup_and_intr_enable+0x8/+0x14/+0x16/+0x1a selects power17, and pwr_hal_set_mac_modem_beacon_miss_intr_enable at the same offsets selects power19; wdev.o::wDev_ProcessFiq+0x108..0x114 services beacon miss. These software roles do not identify other opaque producers or establish all-lane mask equations."
+
+[[sources]]
+id = "BLOB_MAC_BEACON_TAG_20261103"
+description = "SOURCE: Blobray, esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_pwr.o]::pwr_hal_set_mac_beacon_memory_tag_start_offset+0x08..0x1c replaces MODEM_PWR word 0x2010d854 bits 24:17 with eight argument bits. Complete pwr_hal_reset_mac_beacon_memory_tag_start_offset+0x08..0x10 sets bit 25; self-clear is unestablished. Complete pwr_hal_set_mac_beacon_memory_tag_enable/disable set/clear bit 26. Complete wDev_BeaconMemory_tag_apb_start and wDev_BeaconMemory_tag_start_offset map admitted byte count n=1..1023 to 0x20106400-n and (1024-n)>>2 respectively. tbtt_adaptive_setup supplies (software_halfword+1)*4 and calls offset, enable then reset; tbtt_adaptive_servo uses the CPU address helper. Tag contents and remaining word bits are not established."
+
+[[sources]]
+id = "BLOB_MAC_TSF_ROLE_API_MASKS_20261104"
+description = "SOURCE: Blobray, esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391 and libnet80211.a SHA-256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da. wifi_station_start calls complete hal_enable_sta_tsf on 0x2010d858, while nan_start calls complete hal_enable_nan_tsf on 0x2010d868. Those enable bits 27/31 before setting mode bits 22:19 to 1/4. The AP path ieee80211_hostap_attach -> ic_reset_tbtt -> wDev_Reset_TBTT calls hal_mac_tsf_reset(0): at 0x2010d860 it clears bits 30/31, clears shared load data, requests the AP TSF load and sets bits 30/31. Complete hal_disable_softap_tsf clears that pair. Separately, complete tsf_hal_set_tsf_enable/disable accept generic domain index 1 and set/clear bits 27/31 of the same AP word; no direct caller of those generic entries was recovered in the six-input scan. This does not equate bits 27/30 or prove either individual hardware role. Generic indices 0/1/2/3 address STA/AP/NAN/BTWT; legacy hal_mac_tsf_reset opcodes 0/1/3 instead reset AP, STA then AP, or NAN. nan_update_tsf passes legacy selector 3 to reset/time publication. These are distinct selector domains; reset opcode one is not evidence of an APSTA mode bit."
+
+[[sources]]
+id = "BLOB_S31_PWR_CLEAR_READBACK_FORWARDING_20261027"
+description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. hal_tsf.o::tsf_hal_set_tbtt_intr_enable/disable+0xe/+0x1a and tsf_hal_set_timer_intr_enable/disable+0xe/+0x1c load CLEAR at0x2010d8c0 and forward nonselected readback lanes in their full stores. Beacon17/19 helper forwarding is recorded once in BLOB_LIBPP_S31_PWR17_19_CONTROL_20261027. The qualification concerns opaque-lane forwarding, not new lane identities. Readback values, physical side effects and positive per-lane clearing are unknown; generic CLEAR RMW is not authorized. Report: oer-notes/research/bx-modem-pwr-power-bank.md."
+
+[[sources]]
+id = "BLOB_S31_PWR_ENABLE_LANE_BOUNDS_20261027"
+description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete hal_tsf.o::tsf_hal_set_tbtt_intr_enable/disable+0x0..0x24 guard unsigned index<=3 and select only ENABLE3..0; tsf_hal_set_timer_intr_enable/disable+0x0..0x26 and hal_enable_tsf_timer/hal_disable_tsf_timer+0x0..0x2c guard index<=3 and select only ENABLE7..4. hal_enable_sta_tbtt+0x14..0x1e and hal_disable_sta_tbtt+0x18..0x1c select ENABLE3. The dedicated17/19 writer facts are recorded once in BLOB_LIBPP_S31_PWR17_19_CONTROL_20261027. The bounded preservation consequence is that each inspected writer retains ENABLE8..16,18,20..31. This establishes no individual opaque producer or global absence of other writers. Report: oer-notes/research/bx-modem-pwr-power-bank.md."
+
+[[sources]]
+id = "BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027"
+description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Full sampled STATUS/RAW forwarding is recorded once in BLOB_LIBPP_S31_PWR_IRQ_SERVICE_20261027; the aggregate nonempty predicate is sourced by BLOB_WIFI_PWR_RAW18_BEACON_SERVICE_20261027. Additional complete hal_pwr.o::pwr_hal_get_intr_status+0x4 and pwr_hal_clear_intr_status+0x4 read0x2010d8bc and store the full argument to0x2010d8c0. The unselected upper-lane service limitation follows from the complete instruction CFG service sites in BLOB_LIBPP_S31_PWR_IRQ_SERVICE_20261027; call/value semantics remain partial. These software requests do not establish positive opaque pending or successful per-lane acknowledgement. The LP delivery bank has no bearing on power-bank18. Report: oer-notes/research/bx-modem-pwr-power-bank.md."
+
+[[sources]]
+id = "BLOB_S31_TSF_COUNTER_SELECT_20261027"
+description = "SOURCE: cargo blobray function-records --input pp=pin:esp32s31/libpp, complete tsf_hal_get_counter_value (0x4c), tsf_hal_set_counter_value (0x2e), hal_mac_tsf_set_time (0x68) and tsf_hal_set_timer_target (0x44); pinned libpp SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. ermacv/oer-notes research/hw-irq-generic-2.md; local log target/hw-hw26/blobray-tsf-counters.log. The generic getter/setter guard counter index0..3, use snapshot selector1<<index and load request16<<index in0x2010d814, and share staged low/high and snapshot low/high words. Thus snapshot2/3 occupy bits2/3 and load2/3 bits6/7. These are generic counter indices; hal_mac_tsf_set_time uses a different interface-index mapping, so no interface-name equivalence is inferred. Both getters and setters preserve unrelated bits through fresh-read RMW."
+
+[[sources]]
+id = "BLOB_S31_TSF_DOMAIN_MODES_20261027"
+description = "SOURCE: cargo blobray function-records --input pp=pin:esp32s31/libpp, complete hal_enable_nan_tsf, hal_enable_sta_btwt_tsf and hal_enable_tsf_timer; pin libpp SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. ermacv/oer-notes research/hw-irq-generic-2.md; local log target/hw-hw26/blobray-tsf.log. NAN enable first sets its two gates, then publishes mode4, whereas broadcast-TWT enable uses the same two-stage gate sequence followed by mode1; their disable leaves clear the mode. The mode codes are vendor operational facts, not an independently observed TSF timer-domain mapping."
+
+[[sources]]
+id = "BLOB_WIFI_PWR_RAW18_BEACON_SERVICE_20261027"
+description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. wdev.o::wDev_ProcessFiq+0x58..0x70 samples power STATUS and RAW separately, then +0xa6..0xb6 acknowledges both full images through hal_tsf.o::hal_pwr_interrupt_clr_event+0x4 (0x2010d8c0). The exit test +0x6a..0x72 includes MAC STATUS, BSS-color status and power STATUS, but not power RAW. Given MAC STATUS14, +0x14c..0x15e chooses lmacProcessModemStateRxBeacon if power RAW & 0x60000 is nonzero, otherwise +0x19e calls lmacProcessRxSucData. lmac.o::lmacProcessModemStateRxBeacon+0x0..0xa posts message32 carrying the sampled RAW word; pp.o::ppTask dispatch case32 at +0xb4 selects +0x218..0x21e, which calls wdevProcessModemStateRxBeacon. That weak wdev.o body +0x2..0x10 copies 12 bytes from 0x20106000, +0x14..0x1e installs RX buffer address 0x20106010 in its local view, and +0x20..0x24 calls wDev_ProcessBeaconMemoryRxSuc with mode1; it does not consume the incoming RAW argument. This establishes a joint RAW17/18 service selector and early snapshot acknowledgement, not a separate RAW18 physical identity or ENABLE18 writer. The FIQ/weak consumer have complete instruction flow but partial call semantics; ppTask flow is partial although the reported case32 edge is resolved. Report: oer-notes/research/bx-wifi-mac-causes.md."
+
+[[sources]]
+id = "BX4_S31_LP_COMPARE_PUBLICATIONS_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member9.o::r_sym_bt_86dRVPWrmTMQpChjYeWi+0xe/+0x1e/+0x4a/+0x50/+0x52/+0x5c/+0x64/+0x66 has two32-bit MODEM_PWR+6c stores: ordinary target masks low24 and clears upper8; checkpoint adds0x800000 to the selected full counter read without final truncation or a load6c. r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x16/+0x18 tests the complete read word for zero. Store/predicate width is not physical comparator width; HW22_S31_LP_COMPARE_WIDTH_20261027 remains bounded to its tested mode. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_DELIVERY_SITES_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member9.o::r_sym_bt_waDX0omCE7oLuPVSoPOK+0x24 stores complete image2 at MODEM_PWR+0x10; r_sym_bt_86dRVPWrmTMQpChjYeWi+0x3e/+0x58/+0x6c and r_sym_bt_xPWv1Z87N9d40AR9yCcT+0x3c store0x40000 after target/software publication. These are the five resolved stores, not an exhaustive writer census. Measured lane meanings remain with HW2_S31_LP_GATES_20261026, HW2_S31_LP_PENDING_20261026 and HW16_S31_LP_DELIVERY_20261026. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_MODE58_USERS_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member9.o::r_sym_bt_f0O4BjwUvyoDFI9I7XYU+0x78/+0x82 and member19.o::r_sym_bt_4rvxZOzOAXSWYF1EgDjY+0x46/+0x50 set MODEM_PWR+0x58 bits0/4 together. Member19.o::r_sym_bt_baKevzrkdXpVxt0dGQWd+0x46/+0x4a/+0x4c/+0x52/+0x58 and r_sym_bt_32zs9B7Gv9vHIVpsl2A7+0x76/+0x7a/+0x7c/+0x82/+0x88 clear the pair, test bit2 and freshly read before setting bit1. Member9.o::r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x30/+0x34/+0x36/+0x3c has the ISR test/fresh-read/bit1 update. CONTROL4 individual purpose, IRQ masking and PMU wake roles remain unknown. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_SLEEP0_OBSERVERS_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member19.o::r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0xa/+0x14/+0x1a/+0x20/+0x2c sets ETM+110 bit26, sleep-bank bit0, MODEM_PWR+78 bit26, zero30 and set78 bit25; +0x3e/+0x42/+0x4e/+0x58/+0x60/+0x6c clears25, issues disable bit0, clears26, issues ETM+114 bit26, zero30 and sets25. This complete helper contains no completion read/wait. r_sym_bt_32zs9B7Gv9vHIVpsl2A7+0x130/+0x13a/+0x140 and +0x14c/+0x154/+0x156/+0x158/+0x162 check ETM+10c bit26 and MODEM_PWR+78 bit26 before the disable helper. r_sym_bt_5Dfi2QIOt0scmslG0Tl3+0x8/+0x14/+0x24/+0x2c/+0x30/+0x34 reconstructs an LP-time reference from+78 low24 and the counter epoch, correcting the epoch when the low counter precedes the reference; r_sym_bt_pbhEvou1xoQkWh324aIj+0x10/+0x1a stores that reference and +0x48/+0x4c/+0x4e/+0x52 logs low24. Capture producer, electrical control meanings and independent completion remain unknown. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_SLEEP_FLAG_CONSUMERS_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member19.o::r_sym_bt_aOsjkDNQyOII2OseK6av+0x20e/+0x22a/+0x236/+0x254/+0x25c/+0x280/+0x286 reads target64, zeroes whole flag1c, issues sleep-bank16 and consumes low8 of1c. r_sym_bt_8vsaW1r7vBA6atycX0nr+0x12/+0x14/+0x16/+0x18/+0x24/+0x34 disables sleep-bank17, samples low8 of20, zeroes the full word, then disables ETM6/7. Low8 of20 is also branched on by r_sym_bt_C0B6WsJES1DZlVd8Ki6D+0x7c/+0x84/+0x86, r_sym_bt_0eozxYq5hbG5r38u4fdy+0x82/+0x88 and r_sym_bt_NWi3dF5sWH7BJHkO8AlH+0x7e/+0x86/+0x96/+0x9e. These are local flag/acknowledgement consumers, not an IRQ/PMU routing contract. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_SLEEP_TARGET_PUBLICATIONS_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member19.o::r_sym_bt_aOsjkDNQyOII2OseK6av+0x20e reads the full MODEM_PWR+0x64 word; +0x30a/+0x30c/+0x312 truncates a near-boundary replacement to24 bits before its32-bit store. r_sym_bt_eWPtqXHNjmAXFWXVrbNl+0x4e/+0x56/+0x5a/+0x5c constructs a runtime low24 image and stores32 bits to+0x68 with upper8 zero and no preceding load68. This does not establish target68 readback, counter units or a PMU wake route. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "BX4_S31_LP_STATUS_CONSUMER_20261027"
+description = "SOURCE: Blobray, espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. Member9.o::r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x12/+0x14/+0x1a consumes MODEM_PWR+0x38 as a complete32-bit nonzero predicate. The separate full+0x6c predicate is sourced by BX4_S31_LP_COMPARE_PUBLICATIONS_20261027. r_sym_bt_atiitVoBKMplOJVvjTHP+0x4/+0x10/+0x14/+0x20/+0x46/+0x52 samples low bytes24/2c and conditionally stores whole-word zero. Neither predicate decodes an exhaustive set of physical causes; hardware identities are separately sourced. Report: oer-notes/research/bx-modem-pwr-lp-sleep.md."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_COEX_SLOWCLK_CAL"
+description = "SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7, components/esp_coex/esp32s31/esp_coex_adapter.c:121-127 (`esp_coex_common_clk_slowclk_cal_get_wrapper`, the Wi-Fi library's `_slowclk_cal_get`): the calibration of the slow clock shifted right by RTC_CLK_CAL_FRACT less SOC_WIFI_LIGHT_SLEEP_CLK_WIDTH, \"The bit width of WiFi light sleep clock calibration is 12 while the one of system is 19. It should shift 19 - 12 = 7\"; components/soc/esp32s31/include/soc/soc_caps.h:648: 12; components/esp_hw_support/port/esp32s31/include/soc/rtc.h:107: 19; rtc_time.c:176-190 (`rtc_clk_cal`): the calibration is the period in microseconds, the crystal cycles counted << 19 over the crystal's MHz times the slow cycles, rounded."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_lpcon_ll.h:170, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L188"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_lpcon_ll.h:188, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L260"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_lpcon_ll.h:260, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L274"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_lpcon_ll.h:274, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. Static clock/reset field or selector encoding."
+
+[[sources]]
+id = "HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03"
+kind = "unattested-hil-observation"
+description = "Diagnostic RX-clock run on ESP32-S31 rev0, open PHY/MAC, diagnostic-rx-clock image and a controlled AP over HE20, 2026-10-03, run 1791029233233-001511d2. 335 readings of WIFI_MAC_LOCAL_TIME.COUNTER, each between two system-timer readings 1-3 us apart, over 34 s fitted one microsecond per tick at 1.000000003 times the system-timer rate with a residual of -0.5 to +0.6 ticks and no step; receive timestamps of the RX-control prefix were readings of the same counter, 131-442 us before their executor handoff."
+
+[[sources]]
+id = "HIL_OPEN_REGDMA_LINK4_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs switch_channel_with_mac_restart on ESP32-S31 rev0, psram-code-psram-data profile, 2026-07-29. An exact working vendor pre-auth snapshot read 0x2010d83c=0x080801ff (ACTIVE_LINK=4), while the failing open path read 0x080001ff (ACTIVE_LINK=0). Restoring the complete libpp[if_hwctrl.o]::ic_mac_init link-four tail produced first-attempt Authentication, Association, WPA2 and DHCP at the ordinary 80-quarter-dBm limit; 200/200 ICMP echoes completed with 0 percent loss and 4.539 ms average RTT. The accumulated open TX counters were 211 immediate successes, three recovered ACK retries, zero other failures and zero hardware timeouts."
+
+[[sources]]
+id = "HW13_S31_BLE_LP_HP_RESET_20261026"
+description = "SOURCE: s31-b rev0, hw13-20261026-ble-lp-softreset-01, compare/rollover/both/control-after.json: after typed SYS_SW_RST, next ROM-loader entry and access-gate restoration read cause/pending/counter/matrix zero. Fresh software pending requires bit 18 enable. Tested reset ordering differs from full fatal-path publication/election/watchdog handling; disabled rollover capture behind source clocks, immediate reset edge, POR and universal boot behavior remain unqualified. R1 lacks a positive post-reset rollover control; use the separate RESTORE source. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-ble-lp-softreset.toml (source HW13_S31_BLE_LP_HP_RESET_20261026)."
+
+[[sources]]
+id = "HW13_S31_BLE_LP_HP_RESTORE_20261026"
+description = "SOURCE: s31-b rev0, hw13-20261026-ble-lp-softreset-06, both/control-after.json: selector-only XTAL/divider1 restoration leaves pending/cause/counter/matrix zero before acknowledge/prepare/start/enable. Fresh software pending requires bit 18; a witnessed wrap without bit 1 stays silent and a new enabled wrap asserts. Both delivery lanes operationally require enable in this setup; readable enable/reset state and independence of capture from masking are unqualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-ble-lp-softreset.toml (source HW13_S31_BLE_LP_HP_RESTORE_20261026)."
+
+[[sources]]
+id = "HW16_S31_LP_DELIVERY_20261026"
+description = "SOURCE: s31-c rev0 stand hw16-20261026-ble-lp-lanes-01, lease #883, delivery.json tags0xd000-0xd103; ermacv/oer-notes research/hw-ble-lp-lanes.md. One real rollover plus software pending yields bytes24/2c=1/1, +38=0x40002 and matrix127 high with the counter stopped. Every control0/4 combination and each +40/+44 sleep0/16/17 command preserves these causes/output. All-ones+14 hides status/output while retaining both bytes; +10 image2 restores status2 and then image0x40000 adds status0x40000 without removing status2. All-ones+34 clears both bytes/status/output while enabled. Fresh software pending without another enable again yields status0x40000/127 high; zero24 clears it. R1 sleep16.json also qualifies +34 clear of byte1c and preserved bit18 delivery in each mode. No per-bit +34 semantics, bit1 enable retention after +34, exhaustive source equation or collision priority is established."
+
+[[sources]]
+id = "HW16_S31_LP_MODE58_20261026"
+description = "SOURCE: s31-c rev0 stand hw16-20261026-ble-lp-lanes-02, lease #884, compare-mode.json tags0x9000-0x9333; ermacv/oer-notes research/hw-ble-lp-lanes.md. A bounded near+6c compare sets byte24/status0x40000/matrix127 under all four control0/4 combinations. Control2 sets in the tested control0=1 cases, independently of control4: compact recorded states are5/0x15 before the command and1/0x11 afterward (control4 clear/set). These are observations of sampled fields, not full-word configuration writes. Fresh-read publication of control1=1 clears that positive control2; control1 reads zero afterward. Pending byte24, status and matrix127 persist through this trigger and4096 cycles until the separate+34 clear. Control1 is therefore a command/trigger, not stored ordinary RW configuration. Only mode58 fields0/1/2/4 and the low bytes of+1c/+20 were recorded; mode58 bit3/bits31:5 and+1c/+20 bits31:8 were not captured. The observation does not prove that only control2 changes in the full word. The purpose of control4, sleep0 completion, coincident transitions and a universal control2 equation remain unqualified."
+
+[[sources]]
+id = "HW16_S31_LP_SLEEP_LANES_20261026"
+description = "SOURCE: s31-c rev0 stand runs hw16-20261026-ble-lp-lanes-01/#883 and hw16-20261026-ble-lp-lanes-02/#884; ermacv/oer-notes research/hw-ble-lp-lanes.md. R1 sleep16.json: future+64 crossing sets byte1c with +40 bit16 under control0/4 images0/1/0x10/0x11, known +10 bits1/18 enabled. The byte persists over4096 cycles and +44 bit16; +34 all-ones clears it even after +40 re-enable, without reassertion in4096 cycles. R1/R2 sleep17 observations use advancing completed BTLC captures, live digital/ETM clocks, ETM channels6/7 enabled and the ETM bit11 command issued; none of these prerequisites was varied independently. R2 sleep17.json: under that setup, with sleep0/16 disabled, future+68 crossing and +40 bit17 sets the low byte20; +44 bit17 preserves it, +34 all-ones clears it. A future+68 crossing while bit17 is disabled leaves byte20 zero; enabling after the target passed does not reveal pending, while a fresh future target gives byte20=1. Sleep0 alone and a+68 crossing do not give that flag. No completed sleep0 operation is established. These positive flags do not raise +38, matrix127/129 or PMU wake/raw state with only the sourced delivery enables1/18. Other +10 enables and actual PMU sleep/wake routing remain unknown. All waits are bounded, hart1 held, no RF/DMA or CPU IRQ admission."
+
+[[sources]]
+id = "HW21_S31_LP_CONTROL4_20261027"
+description = "SOURCE: s31-c rev0, hw21-20261027-ble-lp127-rest-01 selections170..172: with CONTROL0=1, compare pending/output survives CONTROL4 toggles; CONTROL1 clears CONTROL2 without acknowledging compare. Sleep16/17 flags survive toggles/CONTROL1 and clear via+34. No CONTROL4 effect is established for these stimuli; upper state bytes, unobserved producers and simultaneous transitions remain unknown. No real system sleep. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-ble-lp127-rest.toml (source HW21_S31_LP_CONTROL4_20261027)."
+
+[[sources]]
+id = "HW22_S31_LP_COMPARE_WIDTH_20261027"
+description = "SOURCE: s31-c rev0, hw22-20261027-lp127-width-03 selection 183, source 48f5ac0d5504d4f5197c6b0679dbc88810cb796f: XTAL/div1 CONTROL4=0, CONTROL0=0/1; all20 low24-future targets with individual/all upper bits read low24 and deliver. CONTROL2 follows CONTROL0. Tested comparator uses low24; upper storage, wrap, production divider399 and untested modes remain opaque. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-lp127-ack-race.toml (source HW22_S31_LP_COMPARE_WIDTH_20261027)."
+
+[[sources]]
+id = "HW22_S31_LP_CONDITIONAL_ACK_20261027"
+description = "SOURCE: s31-c rev0, hw22-20261027-lp127-ack-race-01 selection 180/compare.json, source 2e71ede9759e67aa79c8866481f0d49c0625bdb1: XTAL/div1 CONTROL0=1/CONTROL4=0, CPU masked/hart1 held. Saved1/arrival/zero loses compare pending/output while CONTROL2 survives; saved0 skips store and preserves new arrival; zero-before-arrival permits delivery. Deliberately separated order through real predicate/PAC store, not production timing or simultaneous arbitration. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-lp127-ack-race.toml (source HW22_S31_LP_CONDITIONAL_ACK_20261027)."
+
+[[sources]]
+id = "HW22_S31_LP_REARM_20261027"
+description = "SOURCE: s31-c rev0 run hw22-20261027-lp127-ack-race-02, lease #907, selection182, rearm.json bases18400/18500/18600/18700; report /home/ermacv/dev/oer-notes/research/hw-lp127-ack-race.md; raw logs target/hw-hw22/<run>/. Same PAC-only masked-CPU XTAL/divider1 CONTROL0=1/CONTROL4=0 setup. Each target follows a sampled positive software cause and conditional zero. Origin+2048 target2402 and origin+64 target4851 deliver byte24=1,CONTROL2=1,cause0x40000,source127 high; post-enable samples392 and4825 respectively. Origin-64 target9154 is already behind pre/post-enable samples9240/9256 and leaves byte24/CONTROL2/cause/output0 through counter13385 after verified4096-tick progress. Recovery target15666 delivers at counter15716. Each progress/latch poll capped at200k cycles; no wrap waited in this leaf. These isolated future/near/past cases do not establish an all-target equation, coincident priority, production latency or a minimum safe lead time."
+
+[[sources]]
+id = "HW22_S31_LP_TWO_WRAPS_20261027"
+description = "SOURCE: s31-c rev0 run hw22-20261027-lp127-ack-race-02, lease #907, selection181, two-wraps.json tags18300-18351; report /home/ermacv/dev/oer-notes/research/hw-lp127-ack-race.md; raw logs target/hw-hw22/<run>/. Exactly two natural 24-bit crossings, compare delivery disabled, no intermediate ack or seed. Saved bytes0 then1; counter crossings16777205->0 and16777209->5 independently attest wraps. Waits33554089/33554108 CPU cycles (each below40M) at observed CPU XTAL40MHz/divider0/fraction0, total1.677704925s excluding inter-phase logging. After each crossing byte2c=1,cause2,source127 high; conditional zero based on the first-wrap nonzero sample after wrap2 clears all three, still0 after4096 cycles. Two arrivals expose one visible indication, without a remaining second credit. Arbitrary capacity and coincident arbitration are unknown. The earlier selection181 capture in run01 was halted while running, after only the first wrap, and is not two-wrap evidence."
+
+[[sources]]
+id = "HW26_S31_LOCAL_TBTT_20261027"
+description = "SOURCE: s31-c rev0, hw26-20261027-generic-02, cargo stand lease #915; ermacv/oer-notes research/hw-irq-generic-2.md, tbtt.json tags 0x22000-0x220f0. A local station TBTT schedule follows the complete HAL programming order and uses a future station-TSF target, without RF or received beacons. Station TSF advances from 0x1006c to 0x10c03. Positive TBTT0 RAW, STATUS=8 and matrix source122/bank3 bit26 are observed. Disabling the TBTT producer and masking the interrupt retains RAW and lowers STATUS/output; a positive affine sample retained across the mask clears RAW while masked. Re-enable remains quiet over 4096 cycles. This does not qualify timer2/3, other TBTT domains, periodic recurrence or coincident arrival/clear priority."
+
+[[sources]]
+id = "HW26_S31_TSF_TIMER2_20261027"
+description = "SOURCE: s31-c rev0, hw26-20261027-generic-03, cargo stand lease #916; ermacv/oer-notes research/hw-irq-generic-2.md, wifi2.json tags0x22000-0x220f0. The disposable setup loads station TSF zero, performs sourced two-stage NAN mode4 and BTWT mode1 enables, and programs timer2 target0x16f from station snapshot0x6f. Later station snapshot0x1da accompanies positive timer2 RAW, STATUS0x20 and matrix source122 high. After disabling the timer producer, interrupt masking preserves RAW while STATUS/output fall; a retained positive sample clears while masked and unmask stays quiet4096 cycles. Timer3 did not produce a positive cause with the same station-derived target. This run does not isolate the required domain setup or establish the timer-to-counter mapping."
+
+[[sources]]
+id = "HW26_S31_TSF_TIMERS23_20261027"
+description = "SOURCE: s31-c rev0, hw26-20261027-generic-04, cargo stand lease #917; ermacv/oer-notes research/hw-irq-generic-2.md, wifi2.json and wifi3.json tags0x22000-0x220f0. After the sourced two-stage NAN mode4 and BTWT mode1 enables, the probe loads each selected generic counter2/3 with zero and snapshots that same counter to choose a future target. Counter2 advances0x67 to0x16a across target0x167, with timer2 RAW/STATUS0x20/source122 positive; counter3 advances0x68 to0x16b across target0x168, with timer3 RAW/STATUS0x10/source122 positive. Each producer is disabled after the positive event. Masking its enable retains RAW while STATUS/output drop; a positive affine sample retained before masking clears under the mask, and re-enable stays quiet4096 cycles. Other bank causes, same-bit recurrence and exact set/clear collisions remain unqualified."
+
+[[sources]]
+id = "HW29_S31_LP_REFERENCE_20261027"
+description = "SOURCE: s31-a rev0, run hw29-20261027-pb1-05, lease941, measured commit775e26a4, reference-wrap.json,58 records. XTAL/divider399, one additional natural LP wrap solely for F10 post-wrap/CONTROL25 observations, not a WHOLE or width repetition. Disabled-helper reference0xffffcb survives counter0xffffff->0; fresh enable leaves the immediate sample old but the4096-cycle settled reference12 matches counter12. With bit26 held1, CONTROL25clear freezes reference12 while the counter reaches141; CONTROL25set initially still reads12 but subsequently reference270 matches counter270 after another128-tick advance. The natural wait consumed6710862702 nominal40MHz running CPU cycles with once-per-second host halt/SRAM-read/resume. This establishes the bounded tracking/freeze relation in this awake configuration, no instantaneous capture edge, PMU sleep completion or universal field identity. Report: oer-notes/research/hw29-bank1-lp-timer.md."
+
+[[sources]]
+id = "HW29_S31_LP_SLEEP_20261027"
+description = "SOURCE: s31-a rev0, run hw29-20261027-pb1-01, lease929, measured commit90304837, sleep16/sleep17/sleep0.json. XTAL/divider399, CPU admission masked, advancing completed BTLC captures after CONTROL0 command1, sourced digital/ETM6/7 prefix. Fresh target64/68=origin+2048, observation after4096 ticks: sleep16-disabled flag1c0 versus fresh enabled1; enabled sleep17 flag20 goes0->1, remains1 after disable17 and clears on separate whole-zero20. These local flags leave cause38/matrix127/LPCON vector0 in the tested awake state. Sleep0 helper changes ETM10c[26]0->1->0 and inherited78[26]1->1->0. Reference78-low24 tracks bracketed counter59/70/198 while enabled, freezes198 after disable while counter209/338 advances, and stays frozen under CONTROL25 clear/set with26=0. No reset image, standalone capture producer, DONE or PMU wake contract. Report: oer-notes/research/hw29-bank1-lp-timer.md."
+
+[[sources]]
+id = "HW29_S31_LP_WHOLE_20261027"
+description = "SOURCE: s31-a rev0, run hw29-20261027-pb1-03, lease934, measured commitbf62804b, whole.json,78 records. XTAL/divider399: complete software image1 produces pending24=1/cause0x40000/matrix127 high/LPCON vector0x80 with delivery18 enabled; masked publication retains byte1 with outputs0, unmask delivers, whole-zero24 clears. Compare disabled: exactly two natural counter decreases0xffffff->0 produce byte2c=1/cause2/source127/LPCON0x80, with one whole-zero2c after each returning all to0. First/second waits consume6710839742/6710881546 running CPU cycles against nominal40MHz; host briefly halts once per second to inspect command SRAM, so these are not calibrated wall periods or an uninterrupted CPU interval. All sampled complete24/2c upper31:8 images are0; zeros establish no upper-lane semantics. No multi-period service/latency qualification. Report: oer-notes/research/hw29-bank1-lp-timer.md."
+
+[[sources]]
+id = "HW29_S31_LP_WIDTH_20261027"
+description = "SOURCE: s31-a rev0, XTAL/divider399, runs hw29-20261027-pb1-01/02/04, leases929/931/936, measured commits90304837/bf62804b/f65d7aa6, width.json/width-set.json/width-remaining.json. CONTROL0/4=0/0: upper0, each bit24-31 and upperff; pair1/1: upper0/bit24 from run02 and bits25-31/upperff from run04. All20 distinct conditions read upper0 and preserve their fresh positive low24 compare, witnessed by initial byte24=0 then byte1/cause0x40000/matrix127 high. Latch2 may already be1 in pair1/1; it is recorded without a new-edge claim. Runs01/02 stop on an overly strict old-latch precondition, not a missing compare or negative upper-bit result. No other-mode, storage or reserved-bit meaning follows. Report: oer-notes/research/hw29-bank1-lp-timer.md."
+
+[[sources]]
+id = "HW2_S31_LP_GATES_20261026"
+description = "SOURCE: s31-b rev0 run hw2-20261026-ble-08, lease #787; /home/ermacv/dev/oer-notes/research/hw-ble-nrt-lp.md; target/hw-hw2/hw2-20261026-ble-08/rollover-gates.json. After one natural wrap with compare disabled, +0x2c=1/status=2/output127=1. Adding software pending plus bit-18 command produced status 0x40002. Bit-18 disable left status 2 and both pending bytes one. +0x4 image 1 left that pending/output asserted. +0x14 all-ones lowered status/output while retaining both bytes. +0x10 image 2 redelivered only rollover/status2; zero +0x2c lowered it. +0x10 image0x40000 then redelivered software/status0x40000; zero +0x24 lowered it. These establish two tested delivery lanes, not an exhaustive all-cause gate, wrap counting or concurrent set/clear priority. MAC primary/raw banks and source133 stayed zero at the recorded LP states."
+
+[[sources]]
+id = "HW2_S31_LP_PENDING_20261026"
+description = "SOURCE: s31-b rev0 runs hw2-20261026-ble-05, lease #782, software-pending.json, and hw2-20261026-ble-07, lease #786, lp-causes.json; /home/ermacv/dev/oer-notes/research/hw-ble-nrt-lp.md; raw files under target/hw-hw2/<run>/. A software-pending whole-word 1 at +0x24 with +0x10 image 0x40000 produced +0x38=0x40000 and matrix source 127. +0x14 image 0x40000 lowered status/output while retaining pending byte 1; reissuing the enable image redelivered it, and a whole-word zero at +0x24 lowered it while enabled. These facts cover this cause, not all sources."
+
+[[sources]]
+id = "HW2_S31_LP_STOP_WRAP_20261026"
+description = "SOURCE: s31-b rev0 run hw2-20261026-ble-07, lease #786; /home/ermacv/dev/oer-notes/research/hw-ble-nrt-lp.md; target/hw-hw2/hw2-20261026-ble-07/lp-stop.json and lp-wrap.json. With XTAL/divider 1 and a pending compare, +0x4 image 1 froze counter +0x48 at 6437 across 4096 cycles; pending byte +0x24=1, status 0x40000 and source 127 persisted. START resumed at 6442 then 8505, rather than resetting the phase. A single natural wrap with compare disabled set byte +0x2c=1, status +0x38=2 and source 127; bit-18 disable did not lower this cause, while whole-word zero at +0x2c did. The wrap took 33554368 probe cycles. Multiple-wrap capacity and concurrent set/clear priority are untested."
+
+[[sources]]
+id = "HW30_S31_TBTT_DOMAINS_20261027"
+description = "SOURCE: hw30-20261027-tbtt-observer-01, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-01/tbtt0.json through hw-hw30/hw30-20261027-tbtt-observer-01/tbtt3.json: selected counters advance, interval8/shared target+8TU/ahead0/load8+domain produces RAW3-domain and matrix122. Positive RAW survives stop and mask, STATUS/output fall on mask and return on unmask; retained-positive sample clears under mask and fresh enabled clear works; fresh masked expiry is retained. hw-hw30/hw30-20261027-tbtt-observer-01/distinct-tbtt.json:0xc ->0x4 and0x3 ->0x1 on selected clears. Stopped-counter target crossing is quiet with positives before/after in hw-hw30/hw30-20261027-tbtt-observer-03/recovery01.json and hw-hw30/hw30-20261027-tbtt-observer-03/recovery23.json. Recovery in run01 produces an early cause before the new target and is explicitly rejected, not treated as a future expiry."
+
+[[sources]]
+id = "HW30_S31_TBTT_PERIODIC_POLICY_20261027"
+description = "SOURCE: hw30-20261027-tbtt-observer-03, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-03/recovery01.json and hw-hw30/hw30-20261027-tbtt-observer-03/recovery23.json: after a stopped target crossing, run-before-schedule plus explicit stale discard gives zero RAW before a future target, a witnessed crossing/positive cause, then mask/all-ones CLEAR while run26 remains one. RAW reasserts under mask at the next selected TSF interval, snapshot delta0x1fff or0x2000 with interval8; unmask reveals STATUS/output122. This refutes producer shutdown by this bank policy for these four local TBTT domains, not a universal output equation or minimal setup proof."
+
+[[sources]]
+id = "HW30_S31_TSF_TIMERS23_20261027"
+description = "SOURCE: hw30-20261027-tbtt-observer-01 and hw30-20261027-tbtt-observer-03, s31-b; oer-notes/research/hw30-tbtt-irq-observer.md. hw-hw30/hw30-20261027-tbtt-observer-01/timer2.json and hw-hw30/hw30-20261027-tbtt-observer-01/timer3.json: selected TSF+1024, positive RAW5/4, mask retention/output suppression, retained-positive masked clear, fresh enabled clear, new masked expiry, stopped target crossing and rearm. hw-hw30/hw30-20261027-tbtt-observer-01/distinct.json: RAW0x30 ->0x10 on selected timer2 clear. hw-hw30/hw30-20261027-tbtt-observer-03/timer-run.json tags3e03/07 and3f03/07 observe run31 one before and zero after a positive expiry before policy/explicit stop; explicit fresh rearm is positive. Scope is timers2/3 in this digital-only setup, not all timer/control lanes."
+
+[[sources]]
+id = "HW6_S31_LP_QUIET_20261026"
+description = "SOURCE: s31-b rev0 run hw6-20261026-reset-02, lease #802; /home/ermacv/dev/oer-notes/research/hw-ble-lp-reset.md; the same twelve JSON captures, tags 0x3260 and 0x3380-0x33e2. After reset and clock restoration, +0x14 all-ones alone lowered software-only or compare-disabled rollover status and matrix127 while retaining pending bytes. Subsequent +0x4 image1 froze the low counter across 4096 cycles without clearing pending. Whole-word zeros to +0x24/+0x2c cleared the bytes. Fresh +0x24 publication while disabled stayed silent; explicit +0x10 bit18 restored status0x40000/matrix127 even with the counter stopped. Final all-ones/stop/clear left counter fixed, both bytes/status/output zero. This is measured suppression of the two positive lanes and a finite observation window, not exhaustive source coverage, concurrent-arrival priority or lifecycle qualification."
+
+[[sources]]
+id = "HW6_S31_LP_RESET_RETENTION_20261026"
+description = "SOURCE: s31-b rev0, hw6-20261026-reset-02, timer/controller on/off JSON: with LP clocks on, BLE-timer and production Controller reset retain software/rollover pending, source 127 and progressing counter. Clock gating retains output; restoring clocks restores both lanes without START/publication/enable. Gated read images, +0x10 access/reset semantics and controller-memory reset coverage are unqualified; reset alone does not prove LP quiescence. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-ble-interrupts.toml (source HW6_S31_LP_RESET_RETENTION_20261026)."
+
+[[sources]]
+id = "HW8_S31_LP_PHASED_ACK_20261026"
+description = "SOURCE: s31-b rev0 run hw8-20261026-radio-local-01, lease #803; /home/ermacv/dev/oer-notes/research/hw-irq-radio-local.md; target/hw-hw8/hw8-20261026-radio-local-01/lp-compare-ack.json, tags 0x8000-0x8070 and paired byte records. With XTAL/divider 1, a byte-zero read preceded a verified compare arrival (byte +0x24=1, status +0x38=0x40000, matrix127=1); a later whole-word zero cleared byte/status/output. The clear-before-expiry positive ordering control still allowed the next compare. A separate nonzero sample crossed another armed target before zero, but its already-one byte cannot independently attest that second compare. These are separated phases, not coincident set/clear priority or a proof that production's conditional nonzero acknowledgement loses every raced compare."
+
+[[sources]]
+id = "HW8_S31_LP_TWO_WRAPS_20261026"
+description = "SOURCE: s31-b rev0 run hw8-20261026-radio-local-01, lease #803; /home/ermacv/dev/oer-notes/research/hw-irq-radio-local.md; target/hw-hw8/hw8-20261026-radio-local-01/lp-two-wraps.json. Compare disabled, XTAL/divider 1; two independently observed natural low-counter crossings took 33554340 and 33554014 cycles, each under a 40000000-cycle bound. No acknowledgement or counter seed intervened. After each wrap +0x2c=1, +0x38=2 and matrix127=1; the byte sampled after the first was 1 before the second arrival. One subsequent whole-word zero cleared the byte, status and source, still zero after 4096 cycles. Two wraps expose one pending indication, not a visible count of two or a remaining second credit after zero. Arbitrary capacity, same-cycle priority and other causes are unproved."
+
+[[sources]]
+id = "HW8_S31_WIFI_TSF_MASK_20261026"
+description = "SOURCE: s31-b rev0, hw8-20261026-radio-local-07, wifi-timers.json tags8320..83a0: local TSF timer0/1 RAW7/6 survives masking while STATUS/output drops; a retained positive sample clears under mask. Production masked all-ones clear also removes timer0 RAW. No RF/DMA, TBTT/beacon/opaque-lane, simultaneous recurrence or minimal-clock-subset qualification. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-radio-local.toml (source HW8_S31_WIFI_TSF_MASK_20261026)."
+
+[[sources]]
+id = "HW9_S31_LP_CLEAR34_20261027"
+description = "SOURCE: s31-b rev0 run hw9-20261027-lp-06, lease #835, lp-clear.json tags 0x9600/0x9608: one real wrap plus software pending gave bytes+0x24/+0x2c=1/1,status 0x40002,matrix 127 high. Whole-word 0xffffffff at+0x34 cleared both bytes,status and output with the counter stopped. Tags0x9640/0x9650 separately confirm fresh software-only pending clears. This image does not prove per-bit W1C, all-source coverage or a read-safe RAW word. Report: /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md; raw logs in target/hw-hw9/<run>/."
+
+[[sources]]
+id = "HW9_S31_LP_MASKED_ZERO_20261027"
+description = "SOURCE: s31-b rev0 run hw9-20261027-lp-08, lease #838; lp-masked-clear.json tags 0x9600-0x9633. One real LP wrap plus software pending produced bytes 1/1, status 0x40002 and matrix 127 high. All-ones disable at+0x14 lowered status/output and retained both bytes. Whole-word zero +0x24 while disabled followed by bit18 enable left byte 0/status 0/output0 while rollover byte remained 1. A separate all-disable, zero +0x2c and bit1 enable left both bytes/status/output zero. This positively verifies disabled zero-clear of each tested lane, not collision priority or unknown sources. Report /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md; target/hw-hw9/hw9-20261027-lp-08/."
+
+[[sources]]
+id = "HW9_S31_LP_SLEEP16_20261027"
+description = "SOURCE: s31-b rev0 run hw9-20261027-lp-06, lease #835, lp-sleep16.json tags 0x9700-0x97e3: for mode58 controls 0/4 images0,1,0x10,0x11, a low24 target at+0x64 was programmed 512 ticks ahead; +0x44/+0x40 image 0x10000 disable/enable and a positively witnessed crossing set+0x1c low byte from0 to1. +0x44 image 0x10000 retained that byte; whole-word zero +0x1c cleared it. Status+0x38 and matrix 127/129 remained zero. Initialization had disabled the +0x14 delivery bank, so this does not establish absence of sleep routing or unknown delivery-enable requirements. Bit 2 of mode58 was never positive, leaving its conditional bit1 branch unexercised. Report: /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md; raw logs in target/hw-hw9/<run>/."
+
+[[sources]]
+id = "HW9_S31_SHUTDOWN_ORDER_20261027"
+description = "SOURCE: s31-b rev0 run hw9-20261027-lp-06, lease #835, shutdown-soft.json and shutdown-wrap.json: isolated LP software/rollover pending plus primary seeded overflow produced matrix 124+127. Primary release commands/masks retained124. The exact #685 LP sequence all-ones+0x14,STOP+0x4,fence,sample,zero +0x24/+0x2c,fence lowered127 at disable, stopped the counter and cleared the bytes. Primary124 persisted through BT MAC assert/release and went low by BT MAC APB reset completion. At the no-MMIO reunion-equivalent boundary and after all digital Bluetooth clocks were released/restored without START/rearm, matrix 124/127/133 stayed low and the LP counter stayed fixed across 4096-cycle windows. These are the reproduced PAC register boundaries, not execution of HAL typestate or a product lifecycle qualification; task enable17 was zero on the measured ROM path. Report: /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md; raw logs in target/hw-hw9/<run>/."
+
+[[sources]]
+id = "HW_BLE_LP_CAUSES_2026_10_26"
+kind = "unattested-hil-observation"
+description = "ESP32-S31 s31-b, hw2 runs hw2-20261026-ble-07 (#786) and hw2-20261026-ble-08 (#787); oer-notes/research/hw-ble-nrt-lp.md, R07 lp-causes.json/lp-stop.json/lp-wrap.json and R08 rollover-gates.json tags 0x3000-0x3008. Isolated rollover set +0x2c=1, status +0x38=2 and source 127 high; compare/software used +0x24=1 and status 0x40000; both gave 0x40002. +0x14=0x40000 suppressed only compare/software. +0x14=0xffffffff suppressed both measured lanes with both pending bytes retained. +0x04=1 froze the counter without lowering pending/output; START retained low phase. Whole-word zeros at +0x24/+0x2c lowered the corresponding enabled lane. No collision priority, wrap-count capacity or exhaustive cause claim."
+
+[[sources]]
+id = "HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226"
+description = "SOURCE: s31-a and s31-b rev0 as receivers of the scenario radio-pair, 2026-12-26, images of 1caeee96d (branch measure/734-27-the-slow-clocks-period), cases tsf-zero and tsf, six runs in turn: MODEM_PWR.SLOW_CLOCK_CALIBRATION written at the MAC's cold start as zero and as the period of the rate that the same start's bootstrap measured. It reads back 0 in three runs and 27265 (150224 Hz), 27244 (150345 Hz) and 29001 (141233 Hz) in the other three, RTC_TIMER_UPDATE_CONTROL.LP_CLOCK_SYNC_ENABLE one in all six. The access point's and the station's TSF, each read between two reads of the system timer's microseconds nine times over 10.0 s with the MAC open and no beacon, stood against the timer within the 2 to 3 us of a reading in all six: no drift with the zero or with the period. Not observed: the MAC's clock off, a sleep of the modem, a wake by the TSF."
+
+[[sources]]
+id = "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE"
+description = "Current public espressif/esp32s31-bt-lib libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099 complete member 9.o symbol r_sym_bt_ymLPVGRY14FVW494j9ZD is a ten-byte leaf that writes complete image 1 to 0x2010d000 and returns. Public same-chip commit 31c30949541a5d3abd4043a1cb66d55aa55577dd complete unobfuscated btdm_hal_rtc.c.o symbol r_btdm_hal_rtc_start is instruction-identical. Its sole caller r_btdm_hal_enable invokes it after controller hardware initialization and controller-output preparation and before primary CPU-route allocation. The same historical object names the complete timer-initialization role r_btdm_hal_rtc_init; current complete member 9.o symbol r_sym_bt_waDX0omCE7oLuPVSoPOK is the exact geometry and order authority for the changed seven-write plus fresh-read/RMW initialization body. The historical name is role evidence only where the bodies differ."
+
+[[sources]]
+id = "ROM_REV0_HAL_GET_STA_TSF"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete rom[]::hal_get_sta_tsf at 0x2f82c15c, size 0x36. The function snapshots the station TSF through CONTROL bit zero, conditionally reads the low and high words, then clears the snapshot request."
+
+[[sources]]
+id = "ROM_REV0_PHY_WAIT_I2C_SDM_STABLE"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_wait_i2c_sdm_stable at 0x2f823e76 size 0x4a"
+
+[[sources]]
+id = "ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete rom[]::hal_he_get_bss_color at 0x2f834f58 size 0x2a, rom[]::hal_wdev_timer_set_target at 0x2f82b990 size 0x1c, rom[]::hal_wdev_timer_target_enable at 0x2f82b9ac size 0x2a, rom[]::pm_clear_wakeup_signal at 0x2f82c974 size 0x36, rom[]::tsf_hal_set_tbtt_rf_ctrl_wait_cycles at 0x2f82bc7e size 0x1a, rom[]::tsf_hal_set_tsf_time_deviation at 0x2f82bcfc size 0x18, rom[]::tsf_hal_set_tsf_time_deviation_sync_enable at 0x2f82bd14 size 0x14 and rom[]::tsf_hal_set_rx_beacon_abort_tsf_time_deviation_sync_enable at 0x2f82bd28 size 0x12. These bodies prove exact address selection and masks; hardware transition semantics remain unknown."
+
+[[sources]]
+id = "S31_MMIO_AUDIT_2010D01C"
+description = "Direct source-use facts from current pinned vendor corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_aOsjkDNQyOII2OseK6av+0x254, word0x2010d01c mask0x000000ff, read Exact Branch. Array template evidence is the union of established instances. May is conservative use; unknown observations are excluded. No reset or read-safety claim is made."
+
+[[sources]]
+id = "S31_MMIO_AUDIT_2010D020"
+description = "Direct source-use facts from current pinned vendor corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_0eozxYq5hbG5r38u4fdy+0x82, word0x2010d020 mask0x000000ff, read Exact Branch. Array template evidence is the union of established instances. May is conservative use; unknown observations are excluded. No reset or read-safety claim is made."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D01C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_aOsjkDNQyOII2OseK6av+0x254, word0x2010d01c mask0x000000ff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D020"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_0eozxYq5hbG5r38u4fdy+0x82, word0x2010d020 mask0x000000ff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D038"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x12, word0x2010d038 mask0xffffffff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D048"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_05Oia0EAK6J8a04Uyfq2+0x28, word0x2010d048 mask0xffffffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D058"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_32zs9B7Gv9vHIVpsl2A7+0x7a, word0x2010d058 mask0x00000011, explicit write-replacement; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_32zs9B7Gv9vHIVpsl2A7+0x88, word0x2010d058 mask0x00000002, explicit write-replacement; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_32zs9B7Gv9vHIVpsl2A7+0x7c, word0x2010d058 mask0x00000004, read Exact Branch; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_4rvxZOzOAXSWYF1EgDjY+0x46, word0x2010d058 mask0xffffffe8, read May CallArgument. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D064"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_aOsjkDNQyOII2OseK6av+0x20e, word0x2010d064 mask0x00ffffff, read May Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D06C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_FYr6kIOvDbNGoOHfaRvK+0x16, word0x2010d06c mask0xffffffff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D078"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x1a, word0x2010d078 mask0x04000000, explicit write-replacement; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x2c, word0x2010d078 mask0x02000000, explicit write-replacement; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_5Dfi2QIOt0scmslG0Tl3+0x8, word0x2010d078 mask0x00ffffff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D810"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d810 mask0xfffffffe, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D814"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_select_rx_start_default_tsf+0x18, word0x2010d814 mask0x00003000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tsf_get_time+0x42, word0x2010d814 mask0x00000004, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tsf_reset+0x8e, word0x2010d814 mask0x00000040, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_select_rx_start_default_tsf+0x8, word0x2010d814 mask0xffffce88, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D828"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_rx_beacon_fail_tsf_time_deviation_sync_disable+0x10, word0x2010d828 mask0x00020000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_disable+0x12, word0x2010d828 mask0x00040000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d828 mask0xfff00000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D82C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_tbtt_start_time+0x1a, word0x2010d82c mask0xfc000000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D830"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_modem_state_interface+0x1c, word0x2010d830 mask0x000c0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_modem_state_rxend_exit_code+0x1c, word0x2010d830 mask0x00030000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_map_tbtt_target_to_rx_frame+0x10, word0x2010d830 mask0x10000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d830 mask0xe7d0ffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D834"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_force_dump_limit+0x22, word0x2010d834 mask0x001c0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_clear_mac_modem_beacon_miss_intr_filter+0x10, word0x2010d834 mask0x02000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_force_dump_limit+0xc, word0x2010d834 mask0x0dc00000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D838"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d838 mask0xffff0000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D83C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_clear_mac_modem_state_wakeup_protect_signal+0xe, word0x2010d83c mask0x00010000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D840"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_modem_timer_wakeup_early_time+0x14, word0x2010d840 mask0x0000ffff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D848"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_modem_close_rf_delay_cycles+0x16, word0x2010d848 mask0x000003fc, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_clear_mac_modem_rf_power_state+0xe, word0x2010d848 mask0x00000001, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d848 mask0xfffffc02, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D850"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d850 mask0xffffffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D854"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_beacon_memory_tag_start_offset+0x1c, word0x2010d854 mask0x01fe0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d854 mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d854 mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_reset_mac_beacon_memory_tag_start_offset+0x10, word0x2010d854 mask0x02000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_beacon_memory_tag_disable+0x12, word0x2010d854 mask0x04000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_beacon_memory_tag_start_offset+0x8, word0x2010d854 mask0x38010000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D858"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d858 mask0x52870000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D85C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d85c mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d85c mask0x40000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D860"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_softap_tsf+0xe, word0x2010d860 mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d860 mask0x3fffffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D864"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, word0x2010d864 mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d864 mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d864 mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x2e, word0x2010d864 mask0x003ffff8, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D868"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d868 mask0x7787ffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D86C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, word0x2010d86c mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d86c mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d86c mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x3e, word0x2010d86c mask0x003ffff8, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D870"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d870 mask0x7787ffff, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D874"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, word0x2010d874 mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d874 mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d874 mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x48, word0x2010d874 mask0x003ffff8, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D878"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d878 mask0xfffc0000, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D89C"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, word0x2010d89c mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d89c mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d89c mask0x40000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8A0"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d8a0 mask0xffffff00, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8A8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, word0x2010d8a8 mask0xfffffff0, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8AC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, word0x2010d8ac mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d8ac mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d8ac mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_set_rx_beacon_pti+0x8, word0x2010d8ac mask0x3fff0ff8, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8B4"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d8b4 mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d8b4 mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_soc_wakeup_and_intr_disable+0x10, word0x2010d8b4 mask0x00020000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_modem_beacon_miss_intr_disable+0x12, word0x2010d8b4 mask0x00080000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x20, word0x2010d8b4 mask0x3ff5ff00, read May Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8B8"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_intr_raw_signal+0x4, word0x2010d8b8 mask0xffffff00, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8BC"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, word0x2010d8bc mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, word0x2010d8bc mask0x40000000, explicit write-replacement; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::wDev_ProcessFiq+0x2f8388b4, word0x2010d8bc mask0x00080000, read Exact Branch; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::wDev_ProcessFiq+0x2f8388b4, word0x2010d8bc mask0x3ff7ff00, read Exact Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8C0"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_soc_wakeup_and_intr_enable+0x14, word0x2010d8c0 mask0x00020000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_modem_beacon_miss_intr_enable+0x14, word0x2010d8c0 mask0x00080000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_enable_tsf_timer+0xe, word0x2010d8c0 mask0xfff5ff00, read May Store. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_DECLARED_2010D8D0"
+description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_tbtt_target+0x12, word0x2010d8d0 mask0xc0000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_tbtt_target+0x14, word0x2010d8d0 mask0x03ffffff, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_2010D010"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x2010d010, mask0x40002: libbtdm_common r_sym_bt_waDX0omCE7oLuPVSoPOK+0x24 writes2; complete r_sym_bt_86dRVPWrmTMQpChjYeWi+0x3e/+0x58/+0x6c writes0x40000. Only their XOR0x40002 establishes varying lanes; the remaining constant-zero lanes have no field and reset remains unknown. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_2010D014"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x2010d014, mask0xfffbffff: libbtdm_common r_sym_bt_waDX0omCE7oLuPVSoPOK+0x1e writes0xffffffff; complete r_sym_bt_86dRVPWrmTMQpChjYeWi+0x8 writes0x40000. Their XOR0xfffbffff establishes varying lanes; bit18 is constant1 in those images and gets no field. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_2010D040"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x2010d040, mask0x30001: libbtdm_common r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x14 writes1; r_sym_bt_aOsjkDNQyOII2OseK6av+0x236 writes0x10000; r_sym_bt_1Gbu522bM6JExNgRaco7+0x4c writes0x20000. The union of pairwise XORs0x30001 establishes exactly these variable lanes, independently of reset. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_2010D044"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x2010d044, mask0x30001: libbtdm_common r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x42 writes1; r_sym_bt_aOsjkDNQyOII2OseK6av+0x1f6 writes0x10000; complete r_sym_bt_8vsaW1r7vBA6atycX0nr+0x12 writes0x20000. The union of pairwise XORs0x30001 establishes exactly these variable lanes, independently of reset. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MANUAL_2010D068"
+description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x2010d068, mask0xffffff: libbtdm_common r_sym_bt_eWPtqXHNjmAXFWXVrbNl+0x56..0x5c explicitly projects its runtime third argument to low24 with left/right shifts8 and publishes it here. The parametric low24 image, not an assumed reset, proves the selected data lanes. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
+
+[[sources]]
+id = "S31_MMIO_MODEM_RADIO_CORE_MID"
+description = "esp32s31 existing owned MMIO region modem-radio-core-mid, 0x2010a000..0x2010f000; sparse word views qualified individually by the cited pinned instructions. Only observed bus directions are exposed in the raw view; no safe transaction, read-side-effect, reset or modified-write assertion is added."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D058"
+description = "esp32s31 pinned vendor word0x2010d058. Reviewed source-use facts: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_4rvxZOzOAXSWYF1EgDjY+0x46, mask0xffffffe8, read May CallArgument. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D064"
+description = "esp32s31 pinned vendor word0x2010d064. Reviewed source-use facts: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_aOsjkDNQyOII2OseK6av+0x20e, mask0x00ffffff, read May Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D078"
+description = "esp32s31 pinned vendor word0x2010d078. Reviewed source-use facts: libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_p3Bpnx3z1Aic11OpE6oK+0x1a, mask0x04000000, explicit write-replacement; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0::r_sym_bt_5Dfi2QIOt0scmslG0Tl3+0x8, mask0x00ffffff, read Exact Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D810_RUN"
+description = "esp32s31 word0x2010d810, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xfffffffe, read Exact Store. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D814"
+description = "esp32s31 pinned vendor word0x2010d814. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_select_rx_start_default_tsf+0x18, mask0x00003000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tsf_get_time+0x42, mask0x00000004, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tsf_reset+0x8e, mask0x00000040, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_select_rx_start_default_tsf+0x8, mask0xffffce88, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D828"
+description = "esp32s31 pinned vendor word0x2010d828. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_rx_beacon_fail_tsf_time_deviation_sync_disable+0x10, mask0x00020000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_disable+0x12, mask0x00040000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D828_RUN"
+description = "esp32s31 word0x2010d828, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xfff00000, read Exact Store. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D82C"
+description = "esp32s31 pinned vendor word0x2010d82c. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_tbtt_start_time+0x1a, mask0xfc000000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D830"
+description = "esp32s31 pinned vendor word0x2010d830. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_modem_state_interface+0x1c, mask0x000c0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_modem_state_rxend_exit_code+0x1c, mask0x00030000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_map_tbtt_target_to_rx_frame+0x10, mask0x10000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_modem_state_interface+0x8, mask0xe7d0ffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D834"
+description = "esp32s31 pinned vendor word0x2010d834. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_force_dump_limit+0x22, mask0x001c0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_clear_mac_modem_beacon_miss_intr_filter+0x10, mask0x02000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_beacon_filter_force_dump_limit+0xc, mask0x0dc00000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D838"
+description = "esp32s31 pinned vendor word0x2010d838. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_set_mac_modem_state_sleep_limit+0xa, mask0xffff0000, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D840"
+description = "esp32s31 pinned vendor word0x2010d840. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_modem_timer_wakeup_early_time+0x14, mask0x0000ffff, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D848"
+description = "esp32s31 pinned vendor word0x2010d848. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_modem_close_rf_delay_cycles+0x16, mask0x000003fc, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_clear_mac_modem_rf_power_state+0xe, mask0x00000001, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_modem_close_rf_delay_cycles+0x8, mask0xfffffc02, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D850"
+description = "esp32s31 pinned vendor word0x2010d850. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_mac_modem_rx_beacon_location_state+0x4, mask0x00000001, read Exact Return; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_mac_modem_rx_beacon_valid_state+0x4, mask0x00000002, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D850_RUN"
+description = "esp32s31 word0x2010d850, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xfffffffc, read Exact Store. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D858"
+description = "esp32s31 pinned vendor word0x2010d858. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0x52870000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D85C_RUN"
+description = "esp32s31 word0x2010d85c, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, mask0x40000000, explicit write-replacement. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D860"
+description = "esp32s31 pinned vendor word0x2010d860. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0x3fffffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D864"
+description = "esp32s31 pinned vendor word0x2010d864. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x2e, mask0x003fffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D864_RUN"
+description = "esp32s31 word0x2010d864, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, mask0x40000000, explicit write-replacement. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D864_TWO_DOMAIN"
+description = "esp32s31 word0x2010d864. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_tbtt_interval+0x2c, mask0x03c00000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D868"
+description = "esp32s31 pinned vendor word0x2010d868. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0x7787ffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D86C"
+description = "esp32s31 pinned vendor word0x2010d86c. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x3e, mask0x003fffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D86C_RUN"
+description = "esp32s31 word0x2010d86c, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, mask0x40000000, explicit write-replacement. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D86C_TWO_DOMAIN"
+description = "esp32s31 word0x2010d86c. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_tbtt_interval+0x2c, mask0x03c00000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D870"
+description = "esp32s31 pinned vendor word0x2010d870. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0x7787ffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D874"
+description = "esp32s31 pinned vendor word0x2010d874. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_get_tbtt_interval+0x48, mask0x003fffff, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D874_RUN"
+description = "esp32s31 word0x2010d874, source use through declared indexed runs: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, mask0x40000000, explicit write-replacement. Declaring the sparse missing words extends the runs against which large or unbounded indexed accesses are checked. These are conservative candidate-address uses under the existing inventory policy; unknown observations are excluded. No reset, read-safety or hardware write effect is asserted."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D874_TWO_DOMAIN"
+description = "esp32s31 word0x2010d874. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_tbtt_interval+0x2c, mask0x03c00000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D878"
+description = "esp32s31 pinned vendor word0x2010d878. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xfffc0000, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D87C_TWO_DOMAIN"
+description = "esp32s31 word0x2010d87c. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_modem_wakeup_disable+0x28, mask0x20000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_rf_ctrl_disable+0x28, mask0x10000000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D884_TWO_DOMAIN"
+description = "esp32s31 word0x2010d884. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_modem_wakeup_disable+0x28, mask0x20000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_rf_ctrl_disable+0x28, mask0x10000000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D88C_TWO_DOMAIN"
+description = "esp32s31 word0x2010d88c. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_modem_wakeup_disable+0x28, mask0x20000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_rf_ctrl_disable+0x28, mask0x10000000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D894_TWO_DOMAIN"
+description = "esp32s31 word0x2010d894. Positive pinned source-use facts exposed by the two-domain stored-bit analysis in main #319: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_modem_wakeup_disable+0x28, mask0x20000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::tsf_hal_set_timer_rf_ctrl_disable+0x28, mask0x10000000, explicit write-replacement. These are explicit replacement lanes, not same-word preservation or unknown-reset initialization images. Integer ABI and merged call summaries qualify the facts; indexed sites retain the inventory candidate-address bounds. No hardware meaning, reset, read safety or modified-write effect is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D8A0"
+description = "esp32s31 pinned vendor word0x2010d8a0. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xffffff00, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D8A8"
+description = "esp32s31 pinned vendor word0x2010d8a8. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_get_target+0x12, mask0xfffffff0, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D8AC"
+description = "esp32s31 pinned vendor word0x2010d8ac. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_tsf_timer_set_target+0x1e, mask0x00000007, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer+0x1e, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_disable_tsf_timer_wakeup+0x16, mask0x40000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_set_rx_beacon_pti+0x8, mask0x3fff0ff8, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "S31_MMIO_USE_2010D8D0"
+description = "esp32s31 pinned vendor word0x2010d8d0. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_tbtt_target+0x12, mask0xc0000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::pwr_hal_get_tbtt_target+0x14, mask0x03ffffff, read Exact Return. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
+
+[[sources]]
+id = "VENDOR_WIFI_SOFTAP_TSF_COUPLED_CONTROL"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9 libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. hal_mac.o::hal_mac_tsf_reset+0x24 clears MODEM_PWR+0x860 bits31/30, clears shared TSF load words and requests SoftAP load, then +0x56 sets31/30. hal_tsf.o::hal_disable_softap_tsf+0xe clears both. The coupled start/stop use is direct; bit30 individual physical identity remains unresolved. Report: oer-notes/research/opaque-blobray-ble.md, MODEM_PWR non-I rows."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_MODEM_STATE_AND_TSF_FIELDS_20261228"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete leaves, each a read-modify-write of one word but the two getters. hal_pwr.o: pwr_hal_set_beacon_filter_force_dump_limit, 0x2010d834, argument shifted by 11, mask 0x001ff800; pwr_hal_set_modem_state_rxend_exit_code, 0x2010d830, by 16, mask 0x00030000; pwr_hal_set_modem_state_interface, 0x2010d830, by 18, mask 0x000c0000; pwr_hal_clear_mac_modem_state_wakeup_protect_signal, 0x2010d83c, ORs 0x00010000; pwr_hal_get_mac_modem_rx_beacon_location_state and pwr_hal_get_mac_modem_rx_beacon_valid_state return bits 0 and 1 of 0x2010d850. hal_tsf.o: tsf_hal_select_rx_start_default_tsf, 0x2010d814, by 12, mask 0x00003000; tsf_hal_set_rx_beacon_fail_tsf_time_deviation_sync_enable and tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_enable, 0x2010d828, OR 0x00020000 and 0x00040000; tsf_hal_map_tbtt_target_to_rx_frame and its unmap, 0x2010d830, set and clear 0x10000000; tsf_hal_set_modem_timer_wakeup_early_time, 0x2010d840, replaces the low sixteen bits; tsf_hal_set_modem_close_rf_delay_cycles, 0x2010d848, by 2, mask 0x000003fc. The names of the leaves are the whole evidence of what a field means; no board was asked."
+
+[[sources]]
+id = "BLOB_LIBPP_S31_TBTT_TARGET_READ_20261228"
+description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete hal_pwr.o pwr_hal_get_tbtt_target: reads 0x2010d8d0, replaces bits 31:30 with its argument, stores the word, reads it again and returns bits 25:0. No wait stands between the store and the second read."

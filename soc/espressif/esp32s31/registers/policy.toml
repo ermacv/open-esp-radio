@@ -452,53 +452,14 @@ instance = "WIFI_MAC"
 division = "SecondInterruptEvents"
 
 [[partitions.parts]]
-name = "WifiMacAuxTsfControl"
+name = "WifiPowerWords"
 instance = "MODEM_PWR"
-registers = ["SOFTAP_CONTROL", "SOFTAP_TBTT_INTERVAL", "NAN_CONTROL", "NAN_TBTT_INTERVAL", "BTWT_CONTROL", "BTWT_TBTT_INTERVAL"]
-description = "Auxiliary TSF controls and their adjacent per-domain TBTT intervals. SOURCE: BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027. Shared snapshot/load staging remains with WifiMacTsfLoad."
-sources = ["BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027"]
-
-[[partitions.parts]]
-name = "WifiMacCoexRuntime"
-instance = "MODEM_PWR"
-registers = ["CLEAR_REQUEST", "RX_BEACON_TIME_HIGH", "TWT_PTI_KEEP_TIME", "BEACON_AND_TWT_PTI", "RX_BEACON_PTI"]
+division = "WifiWords"
 
 [[partitions.parts]]
 name = "WifiMacInterruptEvents"
 instance = "WIFI_MAC"
 division = "InterruptEvents"
-
-[[partitions.parts]]
-name = "WifiMacRegdmaControl"
-instance = "MODEM_PWR"
-registers = ["REGDMA_CONTROL"]
-
-[[partitions.parts]]
-name = "WifiMacRtcTimerUpdate"
-instance = "MODEM_PWR"
-registers = ["RTC_TIMER_UPDATE_CONTROL", "SOC_WAKEUP_CLEAR", "MODEM_SLEEP_LIMIT_CONTROL", "STA_LIGHT_SLEEP_WAKE_AHEAD", "TBTT_RF_CONTROL_WAIT_CYCLES", "RX_BEACON_TIME_LOW", "STA_TSF_CONTROL", "STA_TBTT_INTERVAL", "SLOW_CLOCK_CALIBRATION"]
-
-[[partitions.parts]]
-name = "WifiMacStaTbttTarget"
-instance = "MODEM_PWR"
-registers = ["TARGET"]
-
-[[partitions.parts]]
-name = "WifiMacTsfLoad"
-instance = "MODEM_PWR"
-registers = ["TSF_LOAD_CONTROL", "VALUE_LOW", "VALUE_HIGH", "SNAPSHOT_LOW", "SNAPSHOT_HIGH", "TSF_DEVIATION_CONTROL"]
-description = "Serialized four-counter TSF snapshot/load staging and readback. SOURCE: BLOB_S31_TSF_COUNTER_SELECT_20261027."
-sources = ["BLOB_S31_TSF_COUNTER_SELECT_20261027"]
-
-[[partitions.parts]]
-name = "WifiMacTsfStatus"
-instance = "MODEM_PWR"
-registers = ["TSF_STATUS", "WAKEUP_SIGNAL_CLEAR"]
-
-[[partitions.parts]]
-name = "WifiMacTsfTimer"
-instance = "MODEM_PWR"
-registers = ["CONTROL%s", "TARGET%s"]
 
 [[partitions]]
 name = "WifiRxDmaPeripherals"
@@ -516,21 +477,14 @@ member = "wifi_interrupts"
 description = "The Wi-Fi power interrupt's bank, the receive port's. The MAC's two banks are the MAC's."
 
 [[partitions.parts]]
-name = "WifiMacPowerInterruptEnable"
+name = "WifiPowerInterruptEnable"
 instance = "MODEM_PWR"
-registers = ["ENABLE"]
-description = "The WDEVPWR interrupt bank's enable word, its owner's alone."
-sources = ["BLOB_LIBPP_HAL_TSF_TIMER"]
+division = "InterruptEnable"
 
 [[partitions.parts]]
-name = "WifiMacPowerInterruptEvents"
+name = "WifiPowerInterruptEvents"
 instance = "MODEM_PWR"
-registers = ["RAW", "POWER_INTERRUPT_STATUS", "CLEAR"]
-interrupt = "MODEM_WIFI_PWR"
-shared = true
-copy = true
-description = "The WDEVPWR interrupt bank's raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it sampled."
-sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
+division = "InterruptEvents"
 
 [[partitions]]
 name = "MacLocalTimePeripherals"
@@ -538,13 +492,9 @@ member = "mac_local_time"
 description = "The free-running Wi-Fi MAC local-time counter. Reading it has no side effect and no partition writes it; the restricted PAC consumes this owner once and issues a copyable read-only capability: the Wi-Fi MAC's partition holds it and gives copies of it to what asks the time."
 
 [[partitions.parts]]
-name = "WifiMacLocalTime"
+name = "MacLocalTime"
 instance = "MODEM_PWR"
-registers = ["COUNTER"]
-read-only = true
-copy = true
-description = "The read of the free-running MAC local-time counter: side-effect free and written by no part, so one `Copy` reader of the Wi-Fi MAC's partition serves whatever asks the time."
-sources = ["ROM_REV0_PHY_WAIT_I2C_SDM_STABLE", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+division = "LocalTime"
 
 [[partitions]]
 name = "SleepPeripherals"
@@ -953,26 +903,6 @@ instance = "BT_BB"
 registers = ["LC_8M_CONTROL", "CONTROL", "ANTENNA_DELAY", "ANTENNA_SWITCH_DELAY_1M", "SAMPLE_LIMIT", "DELAY_TAIL_1US", "ANTENNA_SWITCH_DELAY_2M", "FREQUENCY_STEP_CONTROL", "DELAY_TAIL_2US", "SQI_CONTROL", "SQI_DPHI", "SQI_LIMITS", "DATE_AND_CLOCK"]
 
 [[partitions]]
-name = "BluetoothModemLpTimerPeripherals"
-member = "bluetooth_modem_lp_timer"
-description = "Bluetooth modem low-power timer registers transferred independently from controller task ownership to the source-127 ISR."
-
-[[partitions.parts]]
-name = "BtdmRuntimeControl"
-instance = "MODEM_PWR"
-interrupt = "MODEM_LP_TIMER"
-registers = ["RUNTIME_TIMER_START_COMMAND", "WORD_0004_OPAQUE", "WORD_0008_OPAQUE", "WORD_0010_OPAQUE", "WORD_0014_OPAQUE", "WORD_001C_OPAQUE", "WORD_0020_OPAQUE", "WORD_0024_OPAQUE", "WORD_002C_OPAQUE", "WORD_0030_OPAQUE", "WORD_0034_OPAQUE", "WORD_0040_OPAQUE", "WORD_0044_OPAQUE", "WORD_0048_OPAQUE", "WORD_004C_OPAQUE", "WORD_0058_OPAQUE", "WORD_0064_OPAQUE", "WORD_0068_OPAQUE", "WORD_006C_OPAQUE", "WORD_0078_OPAQUE"]
-
-[[partitions.parts]]
-name = "BtdmLpTimerStatus"
-instance = "MODEM_PWR"
-registers = ["WORD_0038_OPAQUE"]
-read-only = true
-copy = true
-description = "Side-effect-free LP cause status, retained by the permanent Bluetooth handler even while the timer owner is absent. The timer reads the same status through a copy; only its runtime-control owner acknowledges pending."
-sources = ["BLOB_LIBBTDM_LP_CONTROLS_CURRENT", "HW_BLE_LP_CAUSES_2026_10_26"]
-
-[[partitions]]
 name = "BluetoothInterruptPeripherals"
 member = "bluetooth_interrupts"
 description = "Bluetooth controller interrupt registers transferred independently from task lifecycle ownership to the hard ISR."
@@ -1320,11 +1250,6 @@ registers = ["WORD_0144_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
 
 [[unclaimed]]
-instance = "MODEM_PWR"
-registers = ["WORD_0848_OPAQUE", "WORD_0850_OPAQUE", "WORD_08D0_OPAQUE"]
-reason = "Unclaimed auxiliary modem words; no production owner is assigned."
-
-[[unclaimed]]
 instance = "MODEM_TIMER"
 registers = ["WORD_017C_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
@@ -1405,16 +1330,6 @@ registers = ["CONDITION_KEY0", "CONDITION_KEY1", "CONDITION_KEY2", "CONDITION_KE
 reason = "No owner yet: no driver reaches these words."
 
 # What stands in RAW, a masked cause among it (STATUS hides those).
-[[interrupt-snapshots]]
-name = "mac_power_interrupt_raw"
-status = "MODEM_PWR.RAW"
-sources = ["BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027", "HW8_S31_WIFI_TSF_MASK_20261026"]
-
-[[interrupt-snapshots]]
-name = "mac_power_interrupt"
-status = "MODEM_PWR.POWER_INTERRUPT_STATUS"
-sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
-
 [[interrupt-snapshots]]
 name = "bluetooth_interrupt_bank_0"
 status = "BT_MAC.IRQ_STATUS_SNAPSHOT_0"
@@ -1501,20 +1416,6 @@ value = 0x00
 whole-word = true
 sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
 
-[[fixed-register-images]]
-name = "clear_bluetooth_modem_lp_timer_state_0024"
-register = "MODEM_PWR.WORD_0024_OPAQUE"
-value = 0
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT", "HW_BLE_LP_CAUSES_2026_10_26", "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"]
-
-[[fixed-register-images]]
-name = "clear_bluetooth_modem_lp_timer_state_002c"
-register = "MODEM_PWR.WORD_002C_OPAQUE"
-value = 0
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT", "HW_BLE_LP_CAUSES_2026_10_26", "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"]
-
 # The modem's clock changes its source in two stores: both sources' gates off
 # with the selector as it stands, then the selector moved and the target's gate
 # on in one. The two sources never run together at the selector.
@@ -1575,48 +1476,6 @@ register = "FE.WORD_0024_OPAQUE"
 value = 0x19800249
 whole-word = true
 sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
-
-[[fixed-register-images]]
-name = "prepare_bluetooth_modem_lp_timer_command_0004"
-register = "MODEM_PWR.WORD_0004_OPAQUE"
-value = 1
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_CONTROL", "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE", "HW_BLE_LP_CAUSES_2026_10_26"]
-
-[[fixed-register-images]]
-name = "prepare_bluetooth_modem_lp_timer_command_0008"
-register = "MODEM_PWR.WORD_0008_OPAQUE"
-value = 1
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_CONTROL", "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE"]
-
-[[fixed-register-images]]
-name = "prepare_bluetooth_modem_lp_timer_command_0014"
-register = "MODEM_PWR.WORD_0014_OPAQUE"
-value = 0xffffffff
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_CONTROL", "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE", "HW_BLE_LP_CAUSES_2026_10_26"]
-
-[[fixed-register-images]]
-name = "prepare_bluetooth_modem_lp_timer_command_0034"
-register = "MODEM_PWR.WORD_0034_OPAQUE"
-value = 0xffffffff
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_CONTROL", "PUBLIC_ESP32S31_BT_RUNTIME_TIMER_ROLE", "HW9_S31_LP_CLEAR34_20261027"]
-
-[[fixed-register-images]]
-name = "publish_bluetooth_modem_lp_timer_software_pending"
-register = "MODEM_PWR.WORD_0024_OPAQUE"
-value = 1
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT", "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"]
-
-[[fixed-register-images]]
-name = "disable_bluetooth_modem_lp_timer_compare"
-register = "MODEM_PWR.WORD_0014_OPAQUE"
-value = 0x00040000
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_COMPARE_DISABLE_CURRENT"]
 
 [[fixed-register-images]]
 name = "publish_ble_phy_init_value_04ac"
@@ -1862,27 +1721,6 @@ registers = ["CORE_%s_RCD_PDEBUGSP"]
 reason = "A running hart's stack pointer: a sample of the hart has no use for it, and of the start before the ROM keeps the program counter alone."
 
 [[fixed-register-images]]
-name = "clear_bluetooth_modem_lp_timer_state_0030"
-register = "MODEM_PWR.WORD_0030_OPAQUE"
-value = 0
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_ZERO_0030"]
-
-[[fixed-register-images]]
-name = "clear_bluetooth_modem_lp_timer_state_001c"
-register = "MODEM_PWR.WORD_001C_OPAQUE"
-value = 0
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_OPERATIONAL_GAPS", "BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS", "BX4_S31_LP_SLEEP_FLAG_CONSUMERS_20261027"]
-
-[[fixed-register-images]]
-name = "clear_bluetooth_modem_lp_timer_state_0020"
-register = "MODEM_PWR.WORD_0020_OPAQUE"
-value = 0
-whole-word = true
-sources = ["BLOB_LIBBTDM_RUNTIME_OPERATIONAL_GAPS", "BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS", "BX4_S31_LP_SLEEP_FLAG_CONSUMERS_20261027"]
-
-[[fixed-register-images]]
 name = "publish_bluetooth_lp_sleep_etm_0110"
 register = "MODEM_ETM.WORD_0110_OPAQUE"
 value = 0x04000000
@@ -1895,48 +1733,6 @@ register = "MODEM_ETM.WORD_0114_OPAQUE"
 value = 0x04000000
 whole-word = true
 sources = ["BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS"]
-
-[[fixed-register-images]]
-name = "enable_bluetooth_lp_sleep_0"
-register = "MODEM_PWR.WORD_0040_OPAQUE"
-value = 1
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
-
-[[fixed-register-images]]
-name = "enable_bluetooth_lp_sleep_16"
-register = "MODEM_PWR.WORD_0040_OPAQUE"
-value = 0x10000
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
-
-[[fixed-register-images]]
-name = "enable_bluetooth_lp_sleep_17"
-register = "MODEM_PWR.WORD_0040_OPAQUE"
-value = 0x20000
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
-
-[[fixed-register-images]]
-name = "disable_bluetooth_lp_sleep_0"
-register = "MODEM_PWR.WORD_0044_OPAQUE"
-value = 1
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
-
-[[fixed-register-images]]
-name = "disable_bluetooth_lp_sleep_16"
-register = "MODEM_PWR.WORD_0044_OPAQUE"
-value = 0x10000
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
-
-[[fixed-register-images]]
-name = "disable_bluetooth_lp_sleep_17"
-register = "MODEM_PWR.WORD_0044_OPAQUE"
-value = 0x20000
-whole-word = true
-sources = ["BLOB_LIBBTDM_LP_SLEEP_COMMAND_PAIRS"]
 
 [[fixed-register-images]]
 name = "clear_bluetooth_controller_time_overflow"
@@ -2641,23 +2437,8 @@ register = "BT_MAC.WORD_04BC_OPAQUE"
 reason = "The Bluetooth task interrupt observation keeps the opaque state word beside the enable; no field of it has a meaning."
 sources = ["S31_MMIO_USE_201014BC", "S31_MMIO_DECLARED_201014BC", "HW32_S31_BT_04BC_READ_SCOPE_20261027"]
 
-[[record-words]]
-register = "MODEM_PWR.WORD_0038_OPAQUE"
-reason = "The modem timer's stopped-interrupt fault and the gate's LP status record keep the cause word; its fields are decided on by their readers."
-sources = ["BX4_S31_LP_STATUS_CONSUMER_20261027", "HW_BLE_LP_CAUSES_2026_10_26"]
-
 # SOURCE: BX4_S31_LP_STATUS_CONSUMER_20261027 establishes complete loads;
 # these diagnostic words assign no meaning to undeclared upper lanes.
-[[record-words]]
-register = "MODEM_PWR.WORD_0024_OPAQUE"
-reason = "The facts probe's LP records keep the pending word."
-sources = ["BX4_S31_LP_STATUS_CONSUMER_20261027"]
-
-[[record-words]]
-register = "MODEM_PWR.WORD_002C_OPAQUE"
-reason = "The facts probe's LP records keep the rollover word."
-sources = ["BX4_S31_LP_STATUS_CONSUMER_20261027"]
-
 [[record-words]]
 register = "PMU.HP_ACTIVE_HP_CK_POWER"
 reason = "The facts probe's PMU record keeps the word before and after its change; the radio pair's snapshots keep it before and after the bring-up."
@@ -2953,14 +2734,6 @@ value = "u32"
 arithmetic = "low-bits"
 description = "coex_hw_timer_freq_set stores the low twelve bits of its divisor minus one."
 sources = ["BLOB_LIBCOEX_HW_TIMER"]
-
-[[vendor-narrowings]]
-name = "set_slow_clock_calibration_low_bits"
-field = "MODEM_PWR.SLOW_CLOCK_CALIBRATION.VALUE"
-value = "u32"
-arithmetic = "low-bits"
-description = "hal_timer_update_by_rtc stores the low eighteen bits of the value g_wifi_osi_funcs._slowclk_cal_get returns."
-sources = ["BLOB_LIBPP_HAL_INIT_TAIL"]
 
 [[vendor-narrowings]]
 name = "set_wifi_max_gain_index_low_bits"

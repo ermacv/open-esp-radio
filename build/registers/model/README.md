@@ -571,7 +571,8 @@ loading refuses one that
 
 - leaves a clock, a reset or an interrupt output the unit asks for unbound,
   binds one twice or binds a role the unit does not name;
-- has a mux before no clock of the unit;
+- has a mux before no clock of the unit: a mux has the name of the clock it stands before, or
+  `<clock>-<source>` where several select that clock's source (`wifi-osc-slow`, `wifi-32k`);
 - has a field that gates, resets or selects another block's input;
 - is hart-local.
 

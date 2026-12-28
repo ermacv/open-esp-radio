@@ -4,12 +4,13 @@
 //! acknowledgement. The MAC's own two banks are its unit's
 //! (`oer_ip_espressif_wifi_mac_block::events`).
 
-use oer_portable_machine_mmio::{Fence, InterruptSource, Placement, SourceNumber};
-use oer_portable_values_bounded::{Set, bits::U32, members};
-use oer_soc_espressif_esp32s31_pac::{
-    modem_pwr,
-    modem_pwr::{WifiMacPowerInterruptEnable, WifiMacPowerInterruptEvents},
+use oer_ip_espressif_modem_pwr_block::registers::{
+    self as modem_pwr, InterruptEnable, InterruptEvents, dictionaries::EventEnable,
 };
+use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement, SourceNumber};
+use oer_portable_values_bounded::{Set, bits::U32, members};
+
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::radio::ieee80211::registers::{Chip, MacPlacement};
 
@@ -73,35 +74,21 @@ pub type MacPowerInterruptObservation = Set<MacPowerInterruptCause>;
 /// read-modify-write that sets every field.
 ///
 /// SOURCE: `BLOB_LIBPP_HAL_TSF_TIMER` (`mask_mac_power_interrupts`).
-fn mask_mac_power_interrupts<P: Placement>(enable: &mut WifiMacPowerInterruptEnable<P>) {
+fn mask_mac_power_interrupts<P: Placement>(enable: &mut InterruptEnable<P>) {
     enable.modify_enable(|w| {
-        w.set_tbtt_3(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_tbtt_2(oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
-        .set_tbtt_1(oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
-        .set_tbtt_0(oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled)
-        .set_tsf_timer_3(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_tsf_timer_2(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_tsf_timer_1(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_tsf_timer_0(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_bits_8_16_opaque(U32::constant::<0>())
-        .set_beacon_filter_wake(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .clear_bit_18_opaque()
-        .set_beacon_miss(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Disabled,
-        )
-        .set_bits_20_31_opaque(U32::constant::<0>());
+        w.set_tbtt_3(EventEnable::Disabled)
+            .set_tbtt_2(EventEnable::Disabled)
+            .set_tbtt_1(EventEnable::Disabled)
+            .set_tbtt_0(EventEnable::Disabled)
+            .set_tsf_timer_3(EventEnable::Disabled)
+            .set_tsf_timer_2(EventEnable::Disabled)
+            .set_tsf_timer_1(EventEnable::Disabled)
+            .set_tsf_timer_0(EventEnable::Disabled)
+            .set_bits_8_16_opaque(U32::constant::<0>())
+            .set_beacon_filter_wake(EventEnable::Disabled)
+            .clear_bit_18_opaque()
+            .set_beacon_miss(EventEnable::Disabled)
+            .set_bits_20_31_opaque(U32::constant::<0>());
     });
 }
 
@@ -112,19 +99,20 @@ fn mask_mac_power_interrupts<P: Placement>(enable: &mut WifiMacPowerInterruptEna
 /// words exists.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
-    enable: WifiMacPowerInterruptEnable<M::Power>,
-    events: WifiMacPowerInterruptEvents<M::Power>,
+    enable: InterruptEnable<M::Power>,
+    events: InterruptEvents<M::Power>,
 }
 
 impl InterruptSource for MacPowerInterruptRegisters {
-    const SOURCE: SourceNumber = <WifiMacPowerInterruptEvents as InterruptSource>::SOURCE;
+    const SOURCE: SourceNumber =
+        <InterruptEvents<At<instances::ModemPwr>> as InterruptSource>::SOURCE;
 }
 
 impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// Take the bank. This performs no MMIO.
     pub(crate) const fn new(
-        enable: WifiMacPowerInterruptEnable<M::Power>,
-        events: WifiMacPowerInterruptEvents<M::Power>,
+        enable: InterruptEnable<M::Power>,
+        events: InterruptEvents<M::Power>,
     ) -> Self {
         Self { enable, events }
     }
@@ -168,9 +156,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// sets, gates it.
     pub fn enable_station_tbtt_interrupt(&mut self) {
         self.enable.modify_enable(|w| {
-            w.set_tbtt_0(
-                oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Enabled,
-            );
+            w.set_tbtt_0(EventEnable::Enabled);
         });
         self.enable.order(Fence::All);
     }

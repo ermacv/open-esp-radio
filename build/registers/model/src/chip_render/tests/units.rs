@@ -496,6 +496,42 @@ fn an_instance_binds_every_role_and_every_output_its_unit_asks_for() {
     }
 }
 
+/// The chip whose instance of `PULSE` has a mux of each of `roles`.
+fn with_muxes(roles: &[&str]) -> Result<String, String> {
+    let rows: String = roles
+        .iter()
+        .map(|role| format!("{{ role = \"{role}\", field = \"RADIO1.RAD_ENABLE.TX\", inputs = {{ 0 = \"XTAL\" }}, sources = [\"SRC_HEADER\"] }}, "))
+        .collect();
+    // The chip's own table of clock sources stands before the instances.
+    let to = format!("name = \"PULSE1\"\ntype = \"PULSE\"\nmuxes = [{rows}]\n");
+    let mut chip = texts(&[("name = \"PULSE1\"\ntype = \"PULSE\"\n", to.as_str())]);
+    let [_, _, instances, ..] = &mut chip;
+    instances.insert_str(
+        0,
+        "[[clock-sources]]\nname = \"XTAL\"\nsources = [\"SRC_HEADER\"]\n\n",
+    );
+    rendered_with(&chip)
+}
+
+#[test]
+fn a_mux_is_named_by_the_clock_it_stands_before_and_by_its_source_where_there_are_several() {
+    for roles in [&["count"][..], &["count-osc-slow", "count-32k"]] {
+        if let Err(error) = with_muxes(roles) {
+            panic!("{roles:?}: {error}");
+        }
+    }
+    // Another clock, one whose name only begins alike, and no source behind the hyphen.
+    for role in ["bus-osc-slow", "counter", "count-"] {
+        let Err(error) = with_muxes(&[role]) else {
+            panic!("{role} stands before no clock of the unit");
+        };
+        assert!(
+            error.contains(&format!("binds the mux {role} before no clock")),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn a_part_of_a_unit_s_instance_names_its_division_and_nothing_else() {
     let last = "instance = \"PULSE1\"\ndivision = \"FirstInterrupt\"\n";

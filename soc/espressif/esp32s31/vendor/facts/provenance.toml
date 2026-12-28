@@ -5496,8 +5496,20 @@ code = "c5599a3fe7c2bae7d90db5b452d468755c5bbeb6677fe7cb70ea58b694c723d6"
 [[function]]
 artifact = "libpp"
 member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_beacon_fail_tsf_time_deviation_sync_enable"
+code = "53143c1c3eb29c3a516120c11a06e9e5137ab094e60e5d3f2a3cde8f574a4290"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
 symbol = "tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_disable"
 code = "e501c1f9e042ea3536fa83febcd567eb69faf5771bf05908cdf4fa0b6bf2fb62"
+
+[[function]]
+artifact = "libpp"
+member = "hal_tsf.o"
+symbol = "tsf_hal_set_rx_beacon_success_tsf_time_deviation_sync_enable"
+code = "8589c93901c4387d01a972ecd7fd2ac138ee1af5fd051e4e3fe8abfb22354f0b"
 
 [[function]]
 artifact = "libpp"

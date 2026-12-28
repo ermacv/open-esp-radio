@@ -35,7 +35,7 @@ pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
 
 /// The word of the modem's power bank by which a TSF is asked to take the load words.
 pub const TSF_LOAD_REQUEST: oer_portable_values_address_space::Offset = oer_portable_machine_model::offset!(
-    oer_soc_espressif_esp32s31_pac::modem_pwr::tsf_load_control::OFFSET
+    oer_ip_espressif_modem_pwr_block::registers::tsf_load_control::OFFSET
 );
 
 /// Lend `run` the Wi-Fi MAC's registers over `memories` of `log`.

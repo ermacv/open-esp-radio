@@ -496,6 +496,18 @@ fn load_units(
     Ok(units)
 }
 
+/// Whether the mux of `role` stands before `clock`: the clock's one selector has its name, and one
+/// of several, each before another source, is named `<clock>-<source>`.
+fn stands_before(role: &str, clock: &str) -> bool {
+    match role.strip_prefix(clock) {
+        Some("") => true,
+        Some(rest) => rest
+            .strip_prefix('-')
+            .is_some_and(|source| !source.is_empty()),
+        None => false,
+    }
+}
+
 /// An instance of a unit binds exactly what the unit asks for: each clock
 /// and reset role and the source of each interrupt output once, and a mux
 /// only before a clock it asks for. The unit's words control no other
@@ -535,11 +547,12 @@ fn check_units(
                 )));
             }
         }
-        if let Some(mux) = instance
-            .muxes
-            .iter()
-            .find(|mux| !inputs.clocks.contains(&mux.role))
-        {
+        if let Some(mux) = instance.muxes.iter().find(|mux| {
+            !inputs
+                .clocks
+                .iter()
+                .any(|clock| stands_before(&mux.role, clock))
+        }) {
             return Err(fail(format!(
                 "binds the mux {} before no clock of {}",
                 mux.role, instance.block_type

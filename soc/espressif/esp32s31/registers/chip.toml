@@ -47,7 +47,6 @@ types = [
     "types/modem-datadump.toml",
     "types/modem-etm.toml",
     "types/modem-lpcon.toml",
-    "types/modem-pwr.toml",
     "types/modem-syscon.toml",
     "types/modem-timer.toml",
     "types/mpll.toml",
@@ -75,6 +74,7 @@ types = [
 units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
+    "ip/espressif/modem-pwr",
     "ip/espressif/sha",
     "ip/espressif/systimer",
     "ip/espressif/timg",
@@ -335,23 +335,24 @@ base = 0x2010d000
 extent = { size = 0x8d4, partial = true, sources = ["S31_MMIO_USE_2010D8D0"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "wifi-power", field = "MODEM_LPCON.CLK_CONF.CLK_WIFIPWR_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170"] },
-  { role = "lp-timer", field = "MODEM_LPCON.CLK_CONF.CLK_LP_TIMER_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L188"] },
+  { role = "wifi", field = "MODEM_LPCON.CLK_CONF.CLK_WIFIPWR_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170"] },
+  { role = "timer", field = "MODEM_LPCON.CLK_CONF.CLK_LP_TIMER_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L188"] },
 ]
 resets = [
-  { role = "wifi-power", field = "MODEM_LPCON.RST_CONF.RST_WIFIPWR", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L260"] },
-  { role = "lp-timer", field = "MODEM_LPCON.RST_CONF.RST_LP_TIMER", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L274"] },
+  { role = "wifi", field = "MODEM_LPCON.RST_CONF.RST_WIFIPWR", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L260"] },
+  { role = "timer", field = "MODEM_LPCON.RST_CONF.RST_LP_TIMER", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L274"] },
 ]
 muxes = [
-  { role = "lp-timer-osc-slow", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L44"] },
-  { role = "lp-timer-osc-fast", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L50"] },
-  { role = "lp-timer-xtal", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L56"] },
-  { role = "lp-timer-xtal32k", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L62"] },
-  { role = "wifi-power-osc-slow", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L116"] },
-  { role = "wifi-power-osc-fast", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L122"] },
-  { role = "wifi-power-xtal", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L128"] },
-  { role = "wifi-power-xtal32k", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L134"] },
-  { role = "32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L204", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L208", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L212", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L282", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L286", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L290"] },
+  { role = "timer-osc-slow", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L44"] },
+  { role = "timer-osc-fast", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L50"] },
+  { role = "timer-xtal", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L56"] },
+  { role = "timer-xtal32k", field = "MODEM_LPCON.LP_TIMER_CONF.CLK_LP_TIMER_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L62"] },
+  { role = "wifi-osc-slow", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L116"] },
+  { role = "wifi-osc-fast", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L122"] },
+  { role = "wifi-xtal", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L128"] },
+  { role = "wifi-xtal32k", field = "MODEM_LPCON.WIFI_LP_CLK_CONF.CLK_WIFIPWR_LP_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L134"] },
+  { role = "wifi-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L204", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L208", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L212", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L282", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L286", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L290"] },
+  { role = "timer-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L204", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L208", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L212", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L282", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L286", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L290"] },
 ]
 
 [[instances]]

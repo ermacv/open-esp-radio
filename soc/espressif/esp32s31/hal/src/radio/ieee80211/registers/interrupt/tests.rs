@@ -1,7 +1,7 @@
 //! The operations of the MAC's bank in the modem's power block, over the journal of register accesses.
 
+use oer_ip_espressif_modem_pwr_block::registers::{clear, enable, raw};
 use oer_portable_machine_model::offset;
-use oer_soc_espressif_esp32s31_pac::modem_pwr::{clear, enable, raw};
 
 use crate::radio::ieee80211::registers::over::Registers;
 

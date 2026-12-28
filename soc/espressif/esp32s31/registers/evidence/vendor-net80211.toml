@@ -5,39 +5,5 @@
 # libnet80211[ieee80211_hostap.o]::ieee80211_hostapd_beacon_txcb,
 # libnet80211[ieee80211_output.o]::ieee80211_alloc_proberesp.
 [[sources]]
-id = "BLOB_LIBNET80211_AP_TSF_TIMESTAMP_TIM_20261015"
-description = """
-espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9,
-esp32s31/libnet80211.a, sha256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da.
-libnet80211[ieee80211_ioctl.o]::wifi_get_tsf_time_process (0x7a) passes
-argument one for the AP interface into the TSF snapshot leaf described by
-BLOB_LIBPP_AP_TSF_SNAPSHOT_20261015. The normal SoftAP path in
-libnet80211[ieee80211_hostap.o]::ieee80211_hostap_send_beacon_process
-(0x4da), +0x33a..+0x386, likewise samples AP TSF with argument one. It
-computes I = (u16(g_wifi_nvs + 1016) / 100) * 0x19000 and
-D = u8(g_wifi_nvs + 1339), then stores the low byte of
-D - 1 - ((TSF / I) % D) as DTIM count using signed 64-bit division/modulo.
-The interval field 100 gives 102400; other intervals, D == 0 and TSF beyond
-the signed range are not validated by this observation. It copies TIM
-bitmap-control from g_ic + 438 and three bitmap bytes from g_ic + 439
-(+0x38a..+0x3a0), clearing the multicast bit when DTIM count is nonzero
-(+0x4aa). At +0x3ee..+0x408 it writes MAC local time into the beacon
-timestamp low word and zero into the high word. In contrast,
-libnet80211[ieee80211_output.o]::ieee80211_alloc_proberesp (0x3b4),
-+0x16e..+0x178, zeros all eight timestamp bytes before transmission.
-libnet80211[ieee80211_hostap.o]::ieee80211_hostapd_beacon_txcb (0xf0)
-schedules the next beacon from the AP-time cursor (+0x38..+0x70) and uses
-the stored DTIM/group indication to release group traffic after the TX
-callback (guard +0x72..+0x82, tail call +0x92..+0x96), rather than deriving
-DTIM count from TX successes.
-These functions have decoded instruction coverage but incomplete call/state
-semantics: the observations do not cover every TIM producer or unsuccessful
-TX callback. The timestamp bytes are pre-transmit SRAM contents; later
-hardware replacement, its timer and its timing require on-air HIL with
-distinct SRAM/AP-TSF/local-time values, delayed beacon and probe response,
-AP-only/STA+AP, restart/retune and low-word carry.
-"""
-
-[[sources]]
 id = "BLOB_LIBNET80211_ORDINARY_TX_DESCRIPTOR"
 description = "espressif/esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9 esp32s31/libnet80211.a sha256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da. Complete ieee80211_output.o ieee80211_set_tx_desc, size 0x268, stores the OR of requested and existing flags at descriptor+0, branches on sign bit 31 for HE, builds priority at +4 as class << 4 | (priority & 15), replaces interface bits 19:18 of +0x10, and sets or clears its station bit 16 according to interface byte +0x154 == 4. Ordinary callers observed request bits 3 and 4; this does not assign meanings to the unmodeled node or descriptor bits."

@@ -38,7 +38,7 @@ impl<P: Placement> LowPowerGates<P> {
     /// SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670` and
     /// `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
     pub fn set_wifi_power(&mut self, state: ClockGate) {
-        self.0.set_modem_pwr_wifi_power_clock(state);
+        self.0.set_modem_pwr_wifi_clock(state);
     }
 
     /// The gates as they stand: an observation. No operation here reads them to decide.

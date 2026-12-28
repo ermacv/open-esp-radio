@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use oer_soc_espressif_esp32s31_pac::modem_pwr::{
+use oer_ip_espressif_modem_pwr_block::registers::{
     softap_control, tsf_load_control, value_high, value_low,
 };
 
@@ -35,19 +35,19 @@ fn a_reset_from_zero_requests_the_softap_load_and_enables_both_bits() {
         ])
     );
     let registers = words.owners();
-    let control = registers.power.aux_tsf_control.read_softap_control();
+    let control = registers.power.words.read_softap_control();
     assert!(control.tsf_enable() && control.bit_30_opaque());
     assert_eq!(control.tbtt_ahead_time(), 0);
     assert_eq!(control.bits_16_24_opaque().get(), 0);
     assert!(
         !(control.tbtt_rf_control_enable()
             || control.tbtt_enable()
-                == oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Running
+                == oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running
             || control.bit_27_opaque()
             || control.tbtt_modem_wakeup_enable()
             || control.tbtt_soc_wakeup_enable())
     );
-    let load = registers.power.tsf_load.read_tsf_load_control();
+    let load = registers.power.words.read_tsf_load_control();
     assert!(load.load_softap_tsf());
     assert!(!(load.load_station_tsf() || load.load_station_tbtt_target()));
 }
@@ -59,14 +59,14 @@ fn a_stop_clears_both_high_control_bits() {
     let changes = words.changes();
     assert_eq!(changes.len(), 1);
     let registers = words.owners();
-    let control = registers.power.aux_tsf_control.read_softap_control();
+    let control = registers.power.words.read_softap_control();
     assert!(!(control.tsf_enable() || control.bit_30_opaque()));
     assert_eq!(control.tbtt_ahead_time(), u16::MAX);
     assert_eq!(control.bits_16_24_opaque().get(), 0x1ff);
     assert!(
         control.tbtt_rf_control_enable()
             && control.tbtt_enable()
-                == oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Running
+                == oer_ip_espressif_modem_pwr_block::registers::dictionaries::Run::Running
             && control.bit_27_opaque()
             && control.tbtt_modem_wakeup_enable()
             && control.tbtt_soc_wakeup_enable()
