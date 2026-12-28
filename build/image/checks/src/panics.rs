@@ -176,8 +176,9 @@ fn crate_of(name: &str) -> Option<&str> {
 /// Demangled compiler panic entries in the pinned toolchain, and the panic
 /// handler: where a panic starts. Checked on the final
 /// machine-code call graph, rather than source names, since optimization
-/// outlines or removes helpers.
-pub(crate) fn panic_entry(name: &str) -> bool {
+/// outlines or removes helpers. That the pinned compiler still names them so is a test on it
+/// (`build/image/build/tests/toolchain.rs`).
+pub fn panic_entry(name: &str) -> bool {
     name.starts_with("core::panicking::")
         || name.starts_with("core::option::unwrap_failed")
         || name.starts_with("core::option::expect_failed")
@@ -188,7 +189,7 @@ pub(crate) fn panic_entry(name: &str) -> bool {
 }
 
 /// The panic handler, as the compiler exports it.
-fn panic_handler(name: &str) -> bool {
+pub fn panic_handler(name: &str) -> bool {
     name.ends_with("::rust_begin_unwind")
 }
 

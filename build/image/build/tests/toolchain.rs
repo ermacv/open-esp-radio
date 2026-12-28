@@ -275,6 +275,86 @@ fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() 
     }
 }
 
+/// The checks find a panic by the compiler's names of it. A program of one function a kind of
+/// panic calls nothing else, so each name it asks for is one that the checks know, and the
+/// handler that it defines too: a compiler that renames one fails here.
+#[test]
+fn the_pinned_compiler_names_each_panic_as_the_checks_know_it() {
+    let build = Build::new("toolchain-panic-names", OnFailure::Remove);
+    let object = build.case("out").join("panics.o");
+    let source = r#"
+        #![no_std]
+        use core::cell::RefCell;
+        #[panic_handler] fn handler(_: &core::panic::PanicInfo<'_>) -> ! { loop {} }
+        pub struct Refused;
+        impl core::fmt::Debug for Refused {
+            fn fmt(&self, _: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) }
+        }
+        #[inline(never)] pub fn text() { panic!("text") }
+        #[inline(never)] pub fn add(x: u32, y: u32) -> u32 { x + y }
+        #[inline(never)] pub fn divide(x: u32, y: u32) -> u32 { x / y }
+        #[inline(never)] pub fn index(x: &[u32], at: usize) -> u32 { x[at] }
+        #[inline(never)] pub fn from(x: &[u32], at: usize) -> &[u32] { &x[at..] }
+        #[inline(never)] pub fn to(x: &[u32], at: usize) -> &[u32] { &x[..at] }
+        #[inline(never)] pub fn unwrap(x: Option<u32>) -> u32 { x.unwrap() }
+        #[inline(never)] pub fn expect(x: Option<u32>) -> u32 { x.expect("text") }
+        #[inline(never)] pub fn unwrap_result(x: Result<u32, Refused>) -> u32 { x.unwrap() }
+        #[inline(never)] pub fn borrow(x: &RefCell<u32>) -> u32 { *x.borrow() }
+        #[inline(never)] pub fn borrow_mut(x: &RefCell<u32>) { *x.borrow_mut() = 1 }
+    "#;
+    let mut flags = rustflags(
+        Vec::new(),
+        4096,
+        Path::new("/unused-linker"),
+        &Instrumentation::default(),
+        TargetFeatures::NONE,
+    )
+    .unwrap();
+    flags.extend(
+        [
+            "--target",
+            "riscv32imafc-unknown-none-elf",
+            "-Copt-level=3",
+            "-Coverflow-checks=on",
+            "-Cpanic=abort",
+            "-o",
+        ]
+        .map(str::to_owned),
+    );
+    flags.push(object.display().to_string());
+    let output = rustc("panics", source, &flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = std::fs::read(object).unwrap();
+    let object = oer_analysis_elf::Object::read(&bytes).unwrap();
+    let (defined, asked): (Vec<_>, Vec<_>) = object
+        .contents()
+        .symbols()
+        .filter(|symbol| symbol.global && !symbol.name.is_empty())
+        .partition(|symbol| symbol.defined());
+    let handlers = defined
+        .iter()
+        .filter(|symbol| oer_build_image_checks::panics::panic_handler(&symbol.demangled()));
+    assert_eq!(
+        handlers.count(),
+        1,
+        "the handler, as the compiler exports it"
+    );
+    let asked: std::collections::BTreeSet<String> =
+        asked.iter().map(|symbol| symbol.demangled()).collect();
+    let unknown: Vec<_> = asked
+        .iter()
+        .filter(|name| !oer_build_image_checks::panics::panic_entry(name))
+        .collect();
+    assert_eq!(unknown, Vec::<&String>::new(), "of {asked:#?}");
+    // The arithmetic's, the index's, the slice's, the two options', the result's and the two
+    // cells', and that of a text.
+    assert!(asked.len() >= 10, "{asked:#?}");
+}
+
 #[test]
 fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
     let build = Build::new("toolchain-relaxation", OnFailure::Remove);
