@@ -45,6 +45,7 @@ along, and there is no second buffer. A place that is too short gives `Full` and
 | 7 | `Event` | device | [below](#event) |
 | 8 | `Request` | host | [below](#request) |
 | 9 | `Credit` | host | [below](#credit) |
+| 10 | `CrashStack` | device | [below](#crashstack) |
 
 ### Stage
 
@@ -94,6 +95,15 @@ since the start. The number of the text, and the kinds and values of the line
 
 The lane (1), and how many of its lines were dropped since the last such frame (4). It is what
 found no room; what the way lost shows as a gap in the frames' numbers.
+
+### CrashStack
+
+What an exception inside an interrupt left on its stack: the number of the start that it ended (4),
+its `mepc` (4), `ra` (4) and `sp` (4). Then for each address of the image's code that lay above
+`sp`, from there up and forty at the most, the address (4), and behind all of them for each the
+words between `sp` and it (2). No other word of a stack is said: it may be of a key. The early
+writer of the next start says it, behind the line of the exception; the host tells the chain of
+calls from it by the image's ELF.
 
 ### Event
 

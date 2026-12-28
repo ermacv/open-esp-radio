@@ -13,6 +13,7 @@ mod boot;
 
 pub use boot::*;
 
+use oer_protocols_host_link_wire::CRASH_ADDRESSES;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -64,9 +65,6 @@ pub struct UnservedLines {
 /// Ask which addresses of code lay on the stack of the exception that ended the last start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct GetCrashStack;
-
-/// How many addresses a chip keeps of a stack.
-pub const CRASH_ADDRESSES: usize = 40;
 
 /// The addresses of the image's code that lay above `sp`, from there up, in an interrupt that an
 /// exception ended: those of live frames among older ones, which the host tells apart by the

@@ -63,7 +63,7 @@ fn image(named: &[(&str, &[u32])]) -> Functions {
 }
 
 /// A leaf, a caller by `sw`, one by `cm.push`, one of a large frame, the entry and the way out.
-fn program() -> Functions {
+pub(crate) fn program() -> Functions {
     image(&[
         ("leaf", &[NOP, NOP, RET]),
         ("stores", &[TAKE_64, RA_AT_60, CALL, NOP, RET]),
@@ -106,6 +106,18 @@ fn trapped(mepc: u32, sp: u32) -> Trapped {
         ra: at(behind(1, 2)),
         sp: at(sp),
     }
+}
+
+/// `mepc`, `ra` and `sp` of an exception in the leaf, whose stack is [`whole`].
+pub(crate) const REGISTERS: [u32; 3] = [0x5000_0004, behind(1, 2), SP];
+
+/// The addresses of a whole chain as a chip says them, and the words between `sp` and each.
+pub(crate) fn whole() -> (Vec<[u8; 4]>, Vec<[u8; 2]>) {
+    let word = |above: u32| u16::try_from(above / 4).unwrap().to_le_bytes();
+    WHOLE
+        .iter()
+        .map(|(above, address)| (address.to_le_bytes(), word(*above)))
+        .unzip()
 }
 
 #[test]

@@ -12,10 +12,18 @@ struct Chip<'a>(core::marker::PhantomData<&'a ()>);
 struct Platform;
 /// A console that takes every line.
 struct Heard;
-impl EarlyLog for Heard {
+impl oer_soc_espressif_family_contracts_platform::EarlyLog for Heard {
     fn line(
         &mut self,
         _: &oer_protocols_host_link_line::EarlyLine,
+    ) -> oer_soc_espressif_family_contracts_platform::Written {
+        oer_soc_espressif_family_contracts_platform::Written::Whole
+    }
+}
+impl oer_soc_espressif_family_contracts_platform::EndLog for Heard {
+    fn crash_stack(
+        &mut self,
+        _: &oer_protocols_host_link_wire::CrashStack<'_>,
     ) -> oer_soc_espressif_family_contracts_platform::Written {
         oer_soc_espressif_family_contracts_platform::Written::Whole
     }

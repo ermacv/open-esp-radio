@@ -21,12 +21,18 @@ use crate::starts::Start;
 use oer_portable_values_address_space::Address;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use oer_portable_values_address_space::Image;
+use oer_protocols_host_link_wire as wire;
 
 /// How many addresses are kept, from `sp` up.
 ///
 /// SOURCE: HW_S31_ADDRESSES_ON_AN_INTERRUPT_STACK_20261228: seven of the first forty are of live
 /// frames, by the median, and the chain is whole to the interrupt's entry in four of five.
 pub const ADDRESSES: usize = 40;
+const _: () = const {
+    if ADDRESSES > wire::CRASH_ADDRESSES {
+        panic!("a frame takes every address that is kept");
+    }
+};
 
 /// An address of code that lay on the stack.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,10 +99,30 @@ impl CrashStack {
         fold(sum, bytemuck::cast_slice(words))
     }
 
+    /// Whether these are whole and of the start `last`.
+    fn is_of(&self, last: Start) -> bool {
+        self.made_in == last.get() && self.check == self.sum()
+    }
+
+    /// The frame that tells them, of an exception that found `mepc`, `ra` and `sp`.
+    pub(crate) fn said(&self, registers: [u32; 3]) -> wire::CrashStack<'_> {
+        let count = self.addresses.iter().take_while(|address| **address != 0);
+        let addresses = self
+            .addresses
+            .get(..count.count())
+            .unwrap_or(&self.addresses);
+        wire::CrashStack::new(
+            self.made_in,
+            registers,
+            bytemuck::cast_slice(addresses),
+            bytemuck::cast_slice(&self.words),
+        )
+    }
+
     /// The addresses of the start `last`, from `sp` up; none where these are of another one, or
     /// were cut off.
     fn of(&self, last: Start) -> Option<impl Iterator<Item = Found> + '_> {
-        (self.made_in == last.get() && self.check == self.sum()).then(|| {
+        self.is_of(last).then(|| {
             self.addresses
                 .iter()
                 .zip(&self.words)
@@ -111,6 +137,13 @@ impl CrashStack {
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static KEPT: CrashStack;
+}
+
+/// Give `read` what the exception left that ended `start`; none where it left nothing.
+pub(crate) fn of<T>(start: u32, read: impl FnOnce(Option<&CrashStack>) -> T) -> T {
+    let kept = KEPT.try_lock();
+    let of_it = |kept: &&CrashStack| Start::new(start).is_some_and(|start| kept.is_of(start));
+    read(kept.as_deref().filter(of_it))
 }
 
 /// Give `each` the addresses that the exception which ended the last start found on its stack,
@@ -190,6 +223,21 @@ mod tests {
         assert_eq!(found.len(), ADDRESSES);
         assert_eq!(found.first(), Some(&(0, 0x5001_0000)));
         assert_eq!(found.last(), Some(&(39, 0x5001_0000 + 39 * 2)));
+    }
+
+    /// The frame has what was kept, and nothing behind it.
+    #[test]
+    fn what_is_said_is_what_was_kept() {
+        let mut held = empty();
+        held.keep(
+            start(7),
+            [1, 0x5001_0000, 0, 0x2f00_00fe].into_iter(),
+            &CODE,
+        );
+        let said = held.said([2, 3, 4]);
+        assert_eq!((said.start, said.mepc, said.ra, said.sp), (7, 2, 3, 4));
+        let found: Vec<_> = said.found().collect();
+        assert_eq!(found, [(1, 0x5001_0000), (3, 0x2f00_00fe)]);
     }
 
     /// An older start's, another's and half of them are nobody's; a later crash leaves nothing of

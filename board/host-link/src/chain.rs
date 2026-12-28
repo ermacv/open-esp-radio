@@ -17,6 +17,7 @@ use oer_analysis_riscv_decode::{
 use oer_analysis_riscv_program::facts::declared_set;
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_protocols_host_link_line::Code;
+use oer_protocols_host_link_wire::CRASH_ADDRESSES;
 
 use crate::functions::{Function, Functions, holder};
 
@@ -285,6 +286,20 @@ struct Stands {
     ra: Option<From>,
 }
 
+/// The chain of calls that `trapped` ended, by the addresses `kept` and by the first of `images`
+/// whose interrupt stack that was, and the lines that tell it. None where that was of none.
+pub fn calls(
+    images: &[Functions],
+    trapped: Trapped,
+    kept: &[Kept],
+) -> Option<(Chain, Vec<String>)> {
+    images.iter().find_map(|image| {
+        let chain = image.chain(trapped, kept, CRASH_ADDRESSES)?;
+        let lines = image.told(&chain);
+        Some((chain, lines))
+    })
+}
+
 impl Functions {
     /// The chain of calls that `trapped` ended, by the addresses `kept`; `most` is how many the
     /// chip keeps. None where the image's instructions are not read, or `sp` lies on none of its
@@ -475,4 +490,4 @@ fn called(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

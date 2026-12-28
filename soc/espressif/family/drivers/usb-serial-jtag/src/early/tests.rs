@@ -6,7 +6,7 @@ use std::vec::Vec;
 use oer_ip_espressif_usb_serial_jtag_block::Wiring;
 use oer_portable_values_counter::Ticks;
 use oer_protocols_host_link_line::early_line;
-use oer_protocols_host_link_wire::{Piece, Receiver, Table, Turn};
+use oer_protocols_host_link_wire::{PLACE, Piece, Receiver, Table, Turn};
 
 use super::*;
 use crate::bench::{Bench, Place};
@@ -91,6 +91,9 @@ fn frames(mut octets: &[u8]) -> Vec<(u8, u16, std::string::String)> {
             }
             Sent::Log(log) => std::format!("{} at {}: {:?}", log.lane.0, log.at.0, log.values),
             Sent::Lost(lost) => std::format!("{} lost {}", lost.lane.0, lost.lines),
+            Sent::CrashStack(stack) => {
+                std::format!("stack of {}: {}", stack.start, stack.found().count())
+            }
             other => panic!("{other:?}"),
         };
         frames.push((frame.head.start, frame.head.number, said));
@@ -121,6 +124,21 @@ fn the_first_line_is_told_with_its_stage() {
             said((7, 1, "0 at 5: [1, 1]")),
             said((7, 2, "0 at 6: [1, 1]")),
         ]
+    );
+}
+
+/// What an exception left goes as a line does: behind who says it, and one that finds no room is
+/// lost whole and told so.
+#[test]
+fn a_crash_s_stack_is_told_with_its_stage() {
+    let block = Bench::new();
+    let mut early = early(block);
+    let addresses = [[1, 2, 3, 4]; 2];
+    let stack = CrashStack::new(6, [1, 2, 3], &addresses, &[[5, 0]; 2]);
+    assert_eq!(early.crash_stack(STAGE, &stack), Written::Whole);
+    assert_eq!(
+        frames(&sent(block)),
+        [said((7, 0, "stage 9 First")), said((7, 1, "stack of 6: 2"))]
     );
 }
 

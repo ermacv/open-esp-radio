@@ -101,6 +101,16 @@ fn sent() -> Vec<(u16, Sent<'static>, &'static str)> {
             }),
             "00061707ffff09010105728730d500",
         ),
+        (
+            6,
+            Sent::CrashStack(CrashStack::new(
+                3,
+                [0x2f00_0010, 0x2f00_0020, 0x2f01_0040],
+                &[[0x24, 0, 0, 0x2f], [0x30, 1, 1, 0x50]],
+                &[[7, 0], [0x2c, 1]],
+            )),
+            "00041a070602030101021001032f2001032f4004012f2401072f3001015007072c0190e3bf9800",
+        ),
     ]
 }
 
@@ -386,7 +396,7 @@ fn raw(head: [u8; 4], body: &[u8]) -> Vec<u8> {
 fn a_whole_frame_of_another_version_or_of_no_kind_is_named_and_not_read() {
     let said = |frame: &[u8]| heard(frame, 64).join("|");
     assert!(said(&raw([0x25, 7, 0, 0], b"later")).starts_with("Version(2) "));
-    assert!(said(&raw([0x1a, 7, 0, 0], b"later")).starts_with("Kind(10) "));
+    assert!(said(&raw([0x1b, 7, 0, 0], b"later")).starts_with("Kind(11) "));
     assert_eq!(said(&raw([0x15, 7, 0, 0], b"later")), "0 Log");
 }
 
@@ -421,6 +431,10 @@ fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
         (Kind::Log, &[0, 0, 0, 0, 0, 0x80, 0x80, 0x80, 1]),
         (Kind::Lost, &[0; 4]),
         (Kind::Event, &[0]),
+        // Without its registers, with a part of an address, and one address too many.
+        (Kind::CrashStack, &[0; 15]),
+        (Kind::CrashStack, &[0; 16 + 6 + 4]),
+        (Kind::CrashStack, &[0; CrashStack::MOST + 6]),
     ];
     for (kind, body) in sent {
         assert_eq!(
@@ -433,6 +447,35 @@ fn a_whole_frame_whose_body_is_none_of_its_kind_is_a_defect_that_is_said() {
         assert_eq!(Asked::read(kind, body), Err(BodyError::Body(kind)));
     }
     assert!(Sent::read(Kind::Hello, &[&[0; 26][..], &[5, 1].repeat(16)].concat()).is_ok());
+}
+
+/// What a chip kept goes into the longest frame, and what is over that is left out.
+#[test]
+fn the_addresses_of_a_crash_are_read_as_they_were_kept() {
+    let addresses: Vec<[u8; 4]> = (0..50_u32).map(|at| (at * 7).to_le_bytes()).collect();
+    let words: Vec<[u8; 2]> = (0..50_u16).map(|at| (at * 3).to_le_bytes()).collect();
+    let stack = CrashStack::new(1, [2, 3, 4], &addresses, &words);
+    assert_eq!(stack.found().count(), CRASH_ADDRESSES);
+    let mut place = [0; framed(CrashStack::MOST)];
+    let head = Head {
+        start: 2,
+        number: 0,
+    };
+    let frame = write_sent(&mut place, head, &Sent::CrashStack(stack)).unwrap();
+    let mut receiver = Receiver::<PLACE>::new();
+    let mut octets = frame;
+    let Some(Piece::Frame(frame)) = receiver.next(&mut octets) else {
+        panic!("a whole frame");
+    };
+    assert_eq!(frame.sent(), Ok(Sent::CrashStack(stack)));
+    assert_eq!(stack.found().last(), Some((39 * 3, 39 * 7)));
+    // One of no partner.
+    assert_eq!(
+        CrashStack::new(1, [2, 3, 4], &addresses, &words[..1])
+            .found()
+            .count(),
+        1
+    );
 }
 
 #[test]
