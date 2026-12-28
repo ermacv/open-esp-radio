@@ -234,8 +234,12 @@ async fn vendor_from_clear<A: Answers>(
         )?;
     }
     crate::hardware::configure_phy_front_end_update(hardware);
-    let duty =
-        crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?.duties();
+    let found = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;
+    let duty = crate::analog::crystal_duty::CrystalDuties {
+        initial: found.initial_duty,
+        middle: found.low_frequency.best_candidate,
+        outer: found.high_frequency.best_candidate,
+    };
     channel_frequency_init::<_>(
         timer,
         hardware,
