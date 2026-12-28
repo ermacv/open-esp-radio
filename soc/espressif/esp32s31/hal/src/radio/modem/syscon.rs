@@ -38,11 +38,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         );
     }
 
-    #[doc(hidden)]
-    pub fn enable_wifi_mac_clocks(&mut self) {
-        super::ops::enable_wifi_mac_clocks(&mut self.peripherals.modem_syscon_clocks);
-    }
-
     /// The line that holds the Wi-Fi MAC's block in its reset, lent.
     ///
     /// SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.

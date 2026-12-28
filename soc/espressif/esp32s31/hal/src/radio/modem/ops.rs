@@ -25,25 +25,6 @@ pub(crate) fn restore_phy_i2c_160mhz_source<P: Placement>(
     });
 }
 
-// SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_wifi_mac_clocks<P: Placement>(
-    registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
-) {
-    registers.modify_clk_conf1(|w| {
-        w.set_clk_wifibb_22m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_44m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40x_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80x_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40x1_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80x1_en(ClockGate::Enabled);
-        w.set_clk_wifibb_160x1_en(ClockGate::Enabled);
-        w.set_clk_wifimac_en(ClockGate::Enabled);
-        w.set_clk_wifi_apb_en(ClockGate::Enabled);
-    });
-}
-
 // SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
 pub(crate) fn clear_cold_start_wifi_control<P: Placement>(
     registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,

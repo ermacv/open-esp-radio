@@ -1,1471 +1,523 @@
-//! Golden memory images of the modem and coexistence register operations.
+//! The modem's register operations on the journal: each against the stores that its source makes,
+//! written out through the PAC's accessors on a second journal, over zeros and over ones.
 //!
-//! Each case runs one operation on host memory filled with one value and
-//! compares the whole part against the fill with the listed words, given as
-//! byte offsets from the instance's base and their stored values, replaced.
-//! The images were recorded from the operations as merged in 9fbc8ea43 and
-//! are written out here, so a later rewrite of an operation cannot pass by
-//! reading back its own error. The access order inside one operation is not
-//! visible in host memory.
+//! The expectations are read from ESP-IDF's functions, which a test names, and not from ours. A
+//! number stands where the source has one: the PAC's names cannot be wrong in both places there
+//! ([`the_words_that_the_source_gives_as_numbers`]).
+//!
+//! SOURCE: ESP-IDF b30ad8ba, `hal/esp32s31/include/hal/modem_syscon_ll.h`, `modem_lpcon_ll.h`,
+//! `hal/esp32s31/modem_clock_hal.c` and `esp_hw_support/modem/`, but where a test names another.
 
-use super::ops;
-use super::values::*;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::ClockGate,
-    dictionaries::Reset,
-    hp_sys_clkrst::HpSysClkrstRadio,
-    instances,
-    modem_lpcon::ModemLpconPower,
-    modem_syscon::{ModemSysconClocks, ModemSysconRadio, ModemSysconResets},
-    pmu::PmuRadio,
+    dictionaries::{ClockGate, IcgState, IcgStateMap, Reset},
+    hp_sys_clkrst::modem_ctrl0::RegModemClkEn,
+    modem_syscon::{
+        ModemSysconClocks,
+        clk_conf::ClkI2cMstSel160m,
+        wifi_bb_cfg::{Bit28Opaque, BssCbw40Digital, WifiEnable},
+    },
+    pmu::{hp_active_icg_modem::HpActiveDigIcgModemCode, rf_pwc::XpdRfCircuit},
 };
-use std::{vec, vec::Vec};
+use oer_soc_espressif_family_radio_power::clocks::WifiLowPowerClockSource;
+use std::vec::Vec;
 
-/// Run `operation` over `words` words filled with `fill` and compare the
-/// whole memory with the fill and `changed` words replaced.
-fn check(words: usize, fill: u32, changed: &[(usize, u32)], operation: impl FnOnce(&mut [u32])) {
-    let mut memory: Vec<u32> = vec![fill; words];
-    operation(&mut memory);
-    let mut expected: Vec<u32> = vec![fill; words];
-    for &(offset, value) in changed {
-        expected[offset / 4] = value;
-    }
-    for (index, (got, want)) in memory.iter().zip(&expected).enumerate() {
-        assert_eq!(
-            got,
-            want,
-            "word {:#06x} from fill {fill:#010x}: {got:#010x}, expected {want:#010x}",
-            index * 4
+use super::{ModemClockDevice, WifiBasebandAgcUpdate, ops};
+use crate::{
+    phy_pac_mut,
+    radio::phy::{
+        RadioPhyRegisters,
+        on_journal::{Placement, on_journal, same_accesses},
+    },
+};
+
+type Registers<'a> = RadioPhyRegisters<Placement<'a, AsWritten>>;
+type Clocks<'a> = ModemSysconClocks<
+    <Placement<'a, AsWritten> as crate::radio::phy::registers::RadioPlacement>::ModemSyscon,
+>;
+
+/// `operation` makes the accesses of `expected`, over zeros and over ones.
+fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers<'_>)) {
+    for fill in [0, u32::MAX] {
+        same_accesses(
+            || AsWritten,
+            fill,
+            |hardware| operation(phy_pac_mut(hardware)),
+            |hardware| expected(phy_pac_mut(hardware)),
         );
     }
 }
 
-macro_rules! golden {
-    ($name:ident, $part:ident, $instance:ident, |$b:ident| $operation:block, [$(($fill:expr, $changed:expr)),* $(,)?] $(,)?) => {
-        #[test]
-        fn $name() {
-            $(
-                check(instances::$instance::SIZE.div_ceil(4), $fill, $changed, |memory| {
-                    let mut $b = $part::host(memory).expect("memory holds the part");
-                    $operation
+/// The words that `operation` stores over zeros, in their order.
+fn stores(operation: impl FnOnce(&mut Registers<'_>)) -> Vec<u32> {
+    let mut log = JournalLog::new(AsWritten);
+    on_journal(&mut log, 0, |hardware| operation(phy_pac_mut(hardware)));
+    log.accesses()
+        .into_iter()
+        .filter(|access| access.direction == Direction::Write)
+        .map(|access| access.value)
+        .collect()
+}
+
+/// The devices that are gates alone: `modem_clock_*_configure` of
+/// `esp_hw_support/modem/port/esp32s31/modem_clock_impl.c`, each one's stores in its order.
+///
+/// The vendor closes neither front end; ours does, at its last holder, by the same fields. It makes
+/// a store of each of the Bluetooth peripheral's five fields; ours sets the five in one.
+fn gates(device: ModemClockDevice, clocks: &mut Clocks<'_>, gate: ClockGate) {
+    match device {
+        // `modem_clock_hal_enable_modem_common_fe_clock`.
+        ModemClockDevice::ModemAdcCommonFe => {
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_apb_en(gate);
+            });
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_80m_en(gate);
+            });
+        }
+        // `modem_clock_hal_enable_modem_private_fe_clock`.
+        ModemClockDevice::ModemPrivateFe => {
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_160m_en(gate);
+            });
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_dac_en(gate);
+            });
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_pwdet_adc_en(gate);
+            });
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_fe_adc_en(gate);
+            });
+        }
+        ModemClockDevice::WifiApb => clocks.modify_clk_conf1(|w| {
+            w.set_clk_wifi_apb_en(gate);
+        }),
+        ModemClockDevice::WifiBaseband44m => clocks.modify_clk_conf1(|w| {
+            w.set_clk_wifibb_44m_en(gate);
+        }),
+        ModemClockDevice::WifiMac => clocks.modify_clk_conf1(|w| {
+            w.set_clk_wifimac_en(gate);
+        }),
+        // `modem_syscon_ll_clk_wifibb_configure`: the seven it names, in one store.
+        ModemClockDevice::WifiBaseband => clocks.modify_clk_conf1(|w| {
+            w.set_clk_wifibb_22m_en(gate)
+                .set_clk_wifibb_40m_en(gate)
+                .set_clk_wifibb_80m_en(gate)
+                .set_clk_wifibb_40x_en(gate)
+                .set_clk_wifibb_80x_en(gate)
+                .set_clk_wifibb_40x1_en(gate)
+                .set_clk_wifibb_160x1_en(gate);
+        }),
+        ModemClockDevice::WifiBaseband80x1 => clocks.modify_clk_conf1(|w| {
+            w.set_clk_wifibb_80x1_en(gate);
+        }),
+        ModemClockDevice::Etm => clocks.modify_clk_conf(|w| {
+            w.set_clk_etm_en(gate);
+        }),
+        ModemClockDevice::BluetoothMac => clocks.modify_clk_conf1(|w| {
+            w.set_clk_btmac_en(gate);
+        }),
+        // `modem_syscon_ll_enable_modem_sec_clock`, `modem_syscon_ll_enable_ble_timer_clock`.
+        ModemClockDevice::BluetoothPeripheral => clocks.modify_clk_conf(|w| {
+            w.set_clk_modem_sec_en(gate)
+                .set_clk_modem_sec_ecb_en(gate)
+                .set_clk_modem_sec_ccm_en(gate)
+                .set_clk_modem_sec_bah_en(gate)
+                .set_clk_ble_timer_en(gate);
+        }),
+        ModemClockDevice::BluetoothApb => {
+            clocks.modify_clk_conf1(|w| {
+                w.set_clk_bt_apb_en(gate);
+            });
+            clocks.modify_clk_conf(|w| {
+                w.set_clk_modem_sec_apb_en(gate);
+            });
+        }
+        ModemClockDevice::BluetoothIeee802154CommonBaseband => clocks.modify_clk_conf1(|w| {
+            w.set_clk_btbb_en(gate);
+        }),
+        ModemClockDevice::Ieee802154Mac => {
+            clocks.modify_clk_conf(|w| {
+                w.set_clk_zb_apb_en(gate);
+            });
+            clocks.modify_clk_conf(|w| {
+                w.set_clk_zbmac_en(gate);
+            });
+        }
+        ModemClockDevice::PllSourceGate => panic!("the clock's source is no gate of this block"),
+    }
+}
+
+#[test]
+fn a_device_s_gates_are_the_vendor_s_and_open_and_close_alike() {
+    for device in [
+        ModemClockDevice::ModemAdcCommonFe,
+        ModemClockDevice::ModemPrivateFe,
+        ModemClockDevice::WifiApb,
+        ModemClockDevice::WifiBaseband44m,
+        ModemClockDevice::WifiMac,
+        ModemClockDevice::WifiBaseband80x1,
+        ModemClockDevice::Etm,
+        ModemClockDevice::BluetoothMac,
+        ModemClockDevice::BluetoothPeripheral,
+        ModemClockDevice::BluetoothApb,
+        ModemClockDevice::BluetoothIeee802154CommonBaseband,
+        ModemClockDevice::Ieee802154Mac,
+    ] {
+        same(
+            |r| r.enable_modem_clock_device(device),
+            |r| {
+                let clocks = &mut r.peripherals.modem_syscon_clocks;
+                gates(device, clocks, ClockGate::Enabled);
+            },
+        );
+        same(
+            |r| r.disable_modem_clock_device(device),
+            |r| {
+                let clocks = &mut r.peripherals.modem_syscon_clocks;
+                gates(device, clocks, ClockGate::Disabled);
+            },
+        );
+    }
+}
+
+/// `modem_clock_wifi_bb_configure`: the reset pulsed before the gates open, and not at their close.
+#[test]
+fn the_wifi_baseband_is_reset_before_its_gates_open_and_not_when_they_close() {
+    same(
+        |r| r.enable_modem_clock_device(ModemClockDevice::WifiBaseband),
+        |r| {
+            for reset in [Reset::Asserted, Reset::Released] {
+                r.peripherals
+                    .modem_syscon_resets
+                    .modify_modem_rst_conf(|w| {
+                        w.set_rst_wifibb(reset);
+                    });
+            }
+            let clocks = &mut r.peripherals.modem_syscon_clocks;
+            gates(ModemClockDevice::WifiBaseband, clocks, ClockGate::Enabled);
+        },
+    );
+    same(
+        |r| r.disable_modem_clock_device(ModemClockDevice::WifiBaseband),
+        |r| {
+            let clocks = &mut r.peripherals.modem_syscon_clocks;
+            gates(ModemClockDevice::WifiBaseband, clocks, ClockGate::Disabled);
+        },
+    );
+}
+
+/// `modem_syscon_ll_reset_wifimac`'s two stores, each by its own operation of the line.
+#[test]
+fn the_wifi_mac_s_line_is_its_reset_alone() {
+    use oer_portable_machine_mmio::ResetLine;
+    same(
+        |r| {
+            let line = r.wifi_mac_reset_line();
+            ResetLine::assert(&line);
+            ResetLine::release(&line);
+        },
+        |r| {
+            for reset in [Reset::Asserted, Reset::Released] {
+                r.peripherals
+                    .modem_syscon_resets
+                    .modify_modem_rst_conf(|w| {
+                        w.set_rst_wifimac(reset);
+                    });
+            }
+        },
+    );
+}
+
+/// `modem_clock.c`, `icg_config_default`: every domain runs in the active state, and the front end,
+/// Wi-Fi, the modem's APB and the four of the low-power block in the modem's state too. The vendor
+/// makes a store of each domain; ours sets those of a word in one.
+#[test]
+fn the_domains_run_in_the_states_that_the_vendor_names() {
+    fn with(map: IcgStateMap, states: &[IcgState]) -> IcgStateMap {
+        states.iter().fold(map, |map, state| map.with(*state))
+    }
+    const ACTIVE: &[IcgState] = &[IcgState::NogatingActive];
+    const BOTH: &[IcgState] = &[IcgState::NogatingActive, IcgState::NogatingModem];
+    same(
+        |r| r.prepare_modem_syscon_clock_map(),
+        |r| {
+            let clocks = &mut r.peripherals.modem_syscon_clocks;
+            clocks.modify_clk_conf_power_st(|w| {
+                w.set_clk_modem_apb_st_map(with(w.clk_modem_apb_st_map(), BOTH));
+                w.set_clk_modem_peri_st_map(with(w.clk_modem_peri_st_map(), ACTIVE));
+                w.set_clk_wifi_st_map(with(w.clk_wifi_st_map(), BOTH));
+                w.set_clk_bt_st_map(with(w.clk_bt_st_map(), ACTIVE));
+                w.set_clk_fe_st_map(with(w.clk_fe_st_map(), BOTH));
+                w.set_clk_zb_st_map(with(w.clk_zb_st_map(), ACTIVE));
+            });
+        },
+    );
+    same(
+        |r| r.prepare_shared_modem_clock_map(),
+        |r| {
+            let power = &mut r.peripherals.modem_lpcon_power;
+            power.modify_clk_conf_power_st(|w| {
+                w.set_clk_lp_apb_st_map(with(w.clk_lp_apb_st_map(), BOTH));
+                w.set_clk_i2c_mst_st_map(with(w.clk_i2c_mst_st_map(), BOTH));
+                w.set_clk_coex_st_map(with(w.clk_coex_st_map(), BOTH));
+                w.set_clk_wifipwr_st_map(with(w.clk_wifipwr_st_map(), BOTH));
+            });
+        },
+    );
+}
+
+/// `modem_clock_hal_deselect_all_wifi_lpclk_source`, `modem_clock_hal_select_wifi_lpclk_source` and
+/// the divider, a store each: the four sources off in the vendor's order, the one on, the divider
+/// zero. The 32 kHz crystal is chosen among the modem's 32 kHz sources too, by code 0.
+#[test]
+fn wifi_s_low_power_clock_leaves_every_source_before_it_takes_one() {
+    for source in [
+        WifiLowPowerClockSource::SlowOscillator,
+        WifiLowPowerClockSource::Crystal32Khz,
+    ] {
+        same(
+            |r| r.select_wifi_low_power_clock(source),
+            |r| {
+                let power = &mut r.peripherals.modem_lpcon_power;
+                power.modify_wifi_lp_clk_conf(|w| {
+                    w.clear_clk_wifipwr_lp_sel_osc_slow();
                 });
-            )*
-        }
-    };
-}
-
-golden!(
-    set_wifi_baseband_reset_released,
-    ModemSysconResets,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_reset(&mut b, Reset::Released);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0010, 0xfffffeff)])]
-);
-
-golden!(
-    set_wifi_baseband_reset_asserted,
-    ModemSysconResets,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_reset(&mut b, Reset::Asserted);
-    },
-    [(0, &[(0x0010, 0x00000100)]), (u32::MAX, &[])]
-);
-
-golden!(
-    restore_phy_i2c_160mhz_source_default,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::restore_phy_i2c_160mhz_source(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m::Default,
+                power.modify_wifi_lp_clk_conf(|w| {
+                    w.clear_clk_wifipwr_lp_sel_osc_fast();
+                });
+                power.modify_wifi_lp_clk_conf(|w| {
+                    w.clear_clk_wifipwr_lp_sel_xtal32k();
+                });
+                power.modify_wifi_lp_clk_conf(|w| {
+                    w.clear_clk_wifipwr_lp_sel_xtal();
+                });
+                match source {
+                    WifiLowPowerClockSource::SlowOscillator => {
+                        power.modify_wifi_lp_clk_conf(|w| {
+                            w.set_clk_wifipwr_lp_sel_osc_slow();
+                        });
+                    }
+                    WifiLowPowerClockSource::Crystal32Khz => {
+                        power.modify_wifi_lp_clk_conf(|w| {
+                            w.set_clk_wifipwr_lp_sel_xtal32k();
+                        });
+                        power.modify_modem_32k_clk_conf(|w| {
+                            w.set_clk_modem_32k_sel(U32::constant::<0>());
+                        });
+                    }
+                }
+                power.modify_wifi_lp_clk_conf(|w| {
+                    w.set_clk_wifipwr_lp_div_num(U32::constant::<0>());
+                });
+            },
         );
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0xffffefff)])]
-);
-
-golden!(
-    restore_phy_i2c_160mhz_source_mst_160m,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::restore_phy_i2c_160mhz_source(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m::I2cMst160m,
-        );
-    },
-    [(0, &[(0x0004, 0x00001000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_wifi_mac_clocks,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::enable_wifi_mac_clocks(&mut b);
-    },
-    [(0, &[(0x0014, 0x000007ff)]), (u32::MAX, &[])]
-);
-
-golden!(
-    clear_cold_start_wifi_control,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::clear_cold_start_wifi_control(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0018, 0xfffffffc)])]
-);
-
-golden!(
-    set_wifi_baseband_enable_disabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_enable(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled,
-        );
-    },
-    [(0, &[]), (u32::MAX, &[(0x0018, 0xfffffffd)])]
-);
-
-golden!(
-    set_wifi_baseband_enable_enabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_enable(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled,
-        );
-    },
-    [(0, &[(0x0018, 0x00000002)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_wifi_baseband_40mhz_state_disabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_40mhz_state(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital::Disabled,
-        );
-    },
-    [(0, &[]), (u32::MAX, &[(0x0018, 0xfffffff3)])]
-);
-
-golden!(
-    set_wifi_baseband_40mhz_state_enabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_40mhz_state(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital::Enabled,
-        );
-    },
-    [
-        (0, &[(0x0018, 0x00000004)]),
-        (u32::MAX, &[(0x0018, 0xfffffff7)])
-    ]
-);
-
-golden!(
-    set_wifi_baseband_agc_update_mode_initialization,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_agc_update_mode(
-            &mut b,
-            super::WifiBasebandAgcUpdate::Initialization,
-        );
-    },
-    // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION: `phy_bb_reg_init` ORs
-    // bit 11 alone; bits 12 and 13 are kept.
-    [(0, &[(0x0018, 0x00000800)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_wifi_baseband_agc_update_mode_updates,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_wifi_baseband_agc_update_mode(
-            &mut b,
-            super::WifiBasebandAgcUpdate::RegisterUpdatesEnabled,
-        );
-    },
-    [(0, &[(0x0018, 0x00003800)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_mac_baseband_enable_disabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_mac_baseband_enable(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Disabled,
-        );
-    },
-    [(0, &[]), (u32::MAX, &[(0x0018, 0xefffffff)])]
-);
-
-golden!(
-    set_mac_baseband_enable_enabled,
-    ModemSysconRadio,
-    modem_syscon,
-    |b| {
-        ops::set_mac_baseband_enable(
-            &mut b,
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Enabled,
-        );
-    },
-    [(0, &[(0x0018, 0x10000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    prepare_modem_syscon_clock_map,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::prepare_modem_syscon_clock_map(&mut b);
-    },
-    [(0, &[(0x000c, 0x64646400)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_wifi_mac_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_mac_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffffdff)])]
-);
-
-golden!(
-    set_modem_wifi_mac_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_mac_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00000200)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_wifi_baseband_clocks_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_baseband_clocks(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffffe84)])]
-);
-
-golden!(
-    set_modem_wifi_baseband_clocks_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_baseband_clocks(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x0000017b)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_wifi_apb_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_apb_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffffbff)])]
-);
-
-golden!(
-    set_modem_wifi_apb_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_apb_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00000400)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_wifi_baseband_44m_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_baseband_44m_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffffffb)])]
-);
-
-golden!(
-    set_modem_wifi_baseband_44m_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_wifi_baseband_44m_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00000004)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_ieee802154_apb_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_ieee802154_apb_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0xff7fffff)])]
-);
-
-golden!(
-    set_modem_ieee802154_apb_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_ieee802154_apb_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0004, 0x00800000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_modem_ieee802154_mac_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_ieee802154_mac_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0xfeffffff)])]
-);
-
-golden!(
-    set_modem_ieee802154_mac_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_ieee802154_mac_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0004, 0x01000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_apb_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00008000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_80m_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00002000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_160m_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00004000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_dac_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00200000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_pwdet_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00080000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_frontend_adc_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00100000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    disable_modem_frontend_apb_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffff7fff)])]
-);
-
-golden!(
-    disable_modem_frontend_80m_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffffdfff)])]
-);
-
-golden!(
-    disable_modem_frontend_160m_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffffbfff)])]
-);
-
-golden!(
-    disable_modem_frontend_dac_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffdfffff)])]
-);
-
-golden!(
-    disable_modem_frontend_pwdet_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfff7ffff)])]
-);
-
-golden!(
-    disable_modem_frontend_adc_clock,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffefffff)])]
-);
-
-golden!(
-    set_bluetooth_wifi_baseband_80x1_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_wifi_baseband_80x1_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xffffff7f)])]
-);
-
-golden!(
-    set_bluetooth_wifi_baseband_80x1_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_wifi_baseband_80x1_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00000080)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_etm_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_etm_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0xffbfffff)])]
-);
-
-golden!(
-    set_bluetooth_etm_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_etm_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0004, 0x00400000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_mac_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_mac_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffbffff)])]
-);
-
-golden!(
-    set_bluetooth_mac_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_mac_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00040000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_peripheral_clocks_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_peripheral_clocks(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0x91ffffff)])]
-);
-
-golden!(
-    set_bluetooth_peripheral_clocks_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_peripheral_clocks(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0004, 0x6e000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_apb_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_apb_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffeffff)])]
-);
-
-golden!(
-    set_bluetooth_apb_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_apb_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00010000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_modem_security_apb_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_modem_security_apb_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0004, 0xefffffff)])]
-);
-
-golden!(
-    set_bluetooth_modem_security_apb_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_modem_security_apb_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0004, 0x10000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    set_bluetooth_baseband_clock_disabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_baseband_clock(&mut b, ClockGate::Disabled);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffdffff)])]
-);
-
-golden!(
-    set_bluetooth_baseband_clock_enabled,
-    ModemSysconClocks,
-    modem_syscon,
-    |b| {
-        ops::set_bluetooth_baseband_clock(&mut b, ClockGate::Enabled);
-    },
-    [(0, &[(0x0014, 0x00020000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    enable_modem_register_bus_clock,
-    HpSysClkrstRadio,
-    hp_sys_clkrst,
-    |b| {
-        ops::enable_modem_register_bus_clock(&mut b);
-    },
-    [(0, &[(0x0040, 0x00000001)]), (u32::MAX, &[])]
-);
-
-golden!(
-    disable_modem_register_bus_clock,
-    HpSysClkrstRadio,
-    hp_sys_clkrst,
-    |b| {
-        ops::disable_modem_register_bus_clock(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0040, 0xfffffffe)])]
-);
-
-golden!(
-    apply_modem_icg_selection,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::apply_modem_icg_selection(&mut b);
-    },
-    [
-        (0, &[(0x0104, 0x80000000)]),
-        (u32::MAX, &[(0x0104, 0x80000000)])
-    ]
-);
-
-golden!(
-    apply_sleep_icg_selection,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::apply_sleep_icg_selection(&mut b);
-    },
-    [
-        (0, &[(0x00f8, 0x10000000)]),
-        (u32::MAX, &[(0x00f8, 0x10000000)])
-    ]
-);
-
-golden!(
-    power_on_rf_circuits,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::power_on_rf_circuits(&mut b);
-    },
-    [(0, &[(0x0184, 0xffff0000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    power_off_rf_circuits,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::power_off_rf_circuits(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0184, 0x0000ffff)])]
-);
-
-golden!(
-    tie_baseband_i2c_power,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::tie_baseband_i2c_power(&mut b);
-    },
-    [
-        (0, &[(0x00f0, 0x10000000)]),
-        (u32::MAX, &[(0x00f0, 0x10000000)])
-    ]
-);
-
-golden!(
-    initialize_shared_modem_power_state_map,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::initialize_shared_modem_power_state_map(&mut b);
-    },
-    [(0, &[(0x0020, 0x66660000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    deselect_wifi_low_power_clock_slow_oscillator,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::deselect_wifi_low_power_clock_slow_oscillator(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x000c, 0xfffffffe)])]
-);
-
-golden!(
-    deselect_wifi_low_power_clock_fast_oscillator,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::deselect_wifi_low_power_clock_fast_oscillator(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x000c, 0xfffffffd)])]
-);
-
-golden!(
-    deselect_wifi_low_power_clock_crystal_32khz,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::deselect_wifi_low_power_clock_crystal_32khz(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x000c, 0xfffffff7)])]
-);
-
-golden!(
-    deselect_wifi_low_power_clock_crystal,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::deselect_wifi_low_power_clock_crystal(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x000c, 0xfffffffb)])]
-);
-
-golden!(
-    select_wifi_low_power_clock_slow_oscillator,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::select_wifi_low_power_clock_slow_oscillator(&mut b);
-    },
-    [(0, &[(0x000c, 0x00000001)]), (u32::MAX, &[])]
-);
-
-golden!(
-    select_wifi_low_power_clock_crystal_32khz,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::select_wifi_low_power_clock_crystal_32khz(&mut b);
-    },
-    [(0, &[(0x000c, 0x00000008)]), (u32::MAX, &[])]
-);
-
-golden!(
-    select_modem_32khz_clock_crystal,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::select_modem_32khz_clock_crystal(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0014, 0xfffffffc)])]
-);
-
-golden!(
-    set_wifi_low_power_clock_divider_zero,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::set_wifi_low_power_clock_divider(
-            &mut b,
-            ModemLowPowerClockDivider::new(0).expect("divider"),
-        );
-    },
-    [(0, &[]), (u32::MAX, &[(0x000c, 0xffff000f)])]
-);
-
-golden!(
-    set_wifi_low_power_clock_divider_a5a,
-    ModemLpconPower,
-    modem_lpcon,
-    |b| {
-        ops::set_wifi_low_power_clock_divider(
-            &mut b,
-            ModemLowPowerClockDivider::new(0xa5a).expect("divider"),
-        );
-    },
-    [
-        (0, &[(0x000c, 0x0000a5a0)]),
-        (u32::MAX, &[(0x000c, 0xffffa5af)])
-    ]
-);
-
-/// Run `operation` on the PHY owner over memory filled with `fill` and
-/// compare every part with the fill and `changed` words, named by the part,
-/// replaced.
-fn check_owner(
-    fill: u32,
-    changed: &[(&str, usize, u32)],
-    operation: impl FnOnce(
-        &mut crate::radio::phy::registers::RadioPhyRegisters<
-            crate::radio::phy::registers::HostPlacement<'_>,
-        >,
-    ),
-) {
-    let ((), memory) = crate::radio::phy::registers::host::with_registers_memory(fill, operation);
-    for (part, words) in &memory {
-        for (index, got) in words.iter().enumerate() {
-            let want = changed
-                .iter()
-                .find(|(name, offset, _)| name == part && offset / 4 == index)
-                .map_or(fill, |&(_, _, value)| value);
-            assert_eq!(
-                *got,
-                want,
-                "{part} word {:#06x} from fill {fill:#010x}: {got:#010x}, expected {want:#010x}",
-                index * 4
-            );
-        }
     }
 }
 
-macro_rules! owner_golden {
-    ($name:ident, |$r:ident| $operation:block, [$(($fill:expr, $changed:expr)),* $(,)?] $(,)?) => {
-        #[test]
-        fn $name() {
-            $(
-                check_owner($fill, $changed, |$r| $operation);
-            )*
-        }
-    };
+/// A divider other than zero goes into its field whole and nowhere else.
+#[test]
+fn a_low_power_divider_fills_its_field_alone() {
+    let divider = super::values::ModemLowPowerClockDivider::new(0xa5a).expect("twelve bits");
+    same(
+        |r| ops::set_wifi_low_power_clock_divider(&mut r.peripherals.modem_lpcon_power, divider),
+        |r| {
+            r.peripherals
+                .modem_lpcon_power
+                .modify_wifi_lp_clk_conf(|w| {
+                    w.set_clk_wifipwr_lp_div_num(U32::constant::<0xa5a>());
+                });
+        },
+    );
 }
 
-owner_golden!(
-    owner_prepare_modem_syscon_clock_map,
-    |r| {
-        r.prepare_modem_syscon_clock_map();
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x000c, 0x64646400)]),
-        (u32::MAX, &[])
-    ]
-);
+/// `port/esp32s31/pmu_init.c`: the modem's code of the active state, then the update of the modem's
+/// gates and that of the switch, each a trigger's store.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG.
+#[test]
+fn the_active_state_s_code_counts_by_two_updates() {
+    same(
+        |r| {
+            r.select_hp_active_modem_icg();
+            r.apply_modem_icg_selection();
+            r.apply_sleep_icg_selection();
+        },
+        |r| {
+            let pmu = &mut r.peripherals.pmu_radio;
+            pmu.modify_hp_active_icg_modem(|w| {
+                w.set_hp_active_dig_icg_modem_code(HpActiveDigIcgModemCode::Active.into());
+            });
+            pmu.trigger_imm_modem_icg_update_dig_icg_modem_en();
+            pmu.trigger_imm_sleep_sysclk_update_dig_icg_switch();
+        },
+    );
+}
 
-owner_golden!(
-    owner_enable_wifi_mac_clocks,
-    |r| {
-        r.enable_wifi_mac_clocks();
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x000007ff)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_clear_cold_start_wifi_control,
-    |r| {
-        r.clear_cold_start_wifi_control();
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_radio", 0x0018, 0xfffffffc)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_mac_baseband,
-    |r| {
-        r.enable_mac_baseband();
-    },
-    [
-        (0, &[("modem_syscon_radio", 0x0018, 0x10000002)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_prepare_shared_modem_clock_map,
-    |r| {
-        r.prepare_shared_modem_clock_map();
-    },
-    [
-        (0, &[("modem_lpcon_power", 0x0020, 0x66660000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_select_and_apply_active_icg,
-    |r| {
-        r.select_hp_active_modem_icg();
-        r.apply_modem_icg_selection();
-        r.apply_sleep_icg_selection();
-    },
-    [
-        (
-            0,
-            &[
-                ("pmu_radio", 0x0014, 0x80000000),
-                ("pmu_radio", 0x00f8, 0x10000000),
-                ("pmu_radio", 0x0104, 0x80000000)
-            ]
-        ),
-        (
-            u32::MAX,
-            &[
-                ("pmu_radio", 0x0014, 0xbfffffff),
-                ("pmu_radio", 0x00f8, 0x10000000),
-                ("pmu_radio", 0x0104, 0x80000000)
-            ]
-        )
-    ]
-);
-
-owner_golden!(
-    owner_select_hp_active_modem_icg,
-    |r| {
-        r.select_hp_active_modem_icg();
-    },
-    [
-        (0, &[("pmu_radio", 0x0014, 0x80000000)]),
-        (u32::MAX, &[("pmu_radio", 0x0014, 0xbfffffff)])
-    ]
-);
-
-owner_golden!(
-    owner_apply_modem_icg_selection,
-    |r| {
-        r.apply_modem_icg_selection();
-    },
-    [
-        (0, &[("pmu_radio", 0x0104, 0x80000000)]),
-        (u32::MAX, &[("pmu_radio", 0x0104, 0x80000000)])
-    ]
-);
-
-owner_golden!(
-    owner_apply_sleep_icg_selection,
-    |r| {
-        r.apply_sleep_icg_selection();
-    },
-    [
-        (0, &[("pmu_radio", 0x00f8, 0x10000000)]),
-        (u32::MAX, &[("pmu_radio", 0x00f8, 0x10000000)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_register_bus_clock,
-    |r| {
-        r.enable_modem_register_bus_clock();
-    },
-    [
-        (0, &[("hp_sys_clkrst_radio", 0x0040, 0x00000001)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_enable_frontend_baseband_power,
-    |r| {
-        r.enable_frontend_baseband_power();
-    },
-    [
-        (0, &[("pmu_active_ck_power", 0x001c, 0x0040000f)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_configure_fixed_xtal_40mhz_tick,
-    |r| {
-        r.configure_fixed_xtal_40mhz_tick();
-    },
-    [
-        (0, &[("modem_lpcon_phy_tick", 0x0028, 0x00000027)]),
-        (u32::MAX, &[("modem_lpcon_phy_tick", 0x0028, 0xffffffe7)])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_mac_reset_released,
-    |r| {
-        oer_portable_machine_mmio::ResetLine::release(&r.wifi_mac_reset_line());
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_resets", 0x0010, 0xfffffdff)])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_mac_reset_asserted,
-    |r| {
-        oer_portable_machine_mmio::ResetLine::assert(&r.wifi_mac_reset_line());
-    },
-    [
-        (0, &[("modem_syscon_resets", 0x0010, 0x00000200)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_enabled_disabled,
-    |r| {
-        r.set_wifi_baseband_enabled(
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled,
+/// The bus clock of the modem's registers, and the analog-I2C master's source
+/// (`regi2c_ctrl_ll_master_configure_clock`), each by its one field.
+#[test]
+fn the_bus_clock_and_the_analog_master_s_source_are_a_field_each() {
+    same(
+        |r| r.enable_modem_register_bus_clock(),
+        |r| {
+            r.peripherals.hp_sys_clkrst_radio.modify_modem_ctrl0(|w| {
+                w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
+            });
+        },
+    );
+    same(
+        |r| ops::disable_modem_register_bus_clock(&mut r.peripherals.hp_sys_clkrst_radio),
+        |r| {
+            r.peripherals.hp_sys_clkrst_radio.modify_modem_ctrl0(|w| {
+                w.set_reg_modem_clk_en(RegModemClkEn::Disabled);
+            });
+        },
+    );
+    for source in [ClkI2cMstSel160m::Default, ClkI2cMstSel160m::I2cMst160m] {
+        same(
+            |r| r.set_phy_i2c_master_source(source),
+            |r| {
+                r.peripherals.modem_syscon_clocks.modify_clk_conf(|w| {
+                    w.set_clk_i2c_mst_sel_160m(source);
+                });
+            },
         );
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_radio", 0x0018, 0xfffffffd)])
-    ]
-);
+    }
+}
 
-owner_golden!(
-    owner_set_mac_baseband_enabled_disabled,
-    |r| {
-        r.set_mac_baseband_enabled(
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Disabled,
+/// The Wi-Fi baseband's control: each operation by its own bits of one word.
+///
+/// SOURCE: S31_MODEM_SYSCON_STRUCT; ROM_REV0_RADIO_ACCESSOR_FIELDS (the 40 MHz state, whose
+/// neighbour both states clear).
+#[test]
+fn the_wifi_baseband_s_control_changes_what_each_operation_names() {
+    same(
+        |r| r.clear_cold_start_wifi_control(),
+        |r| {
+            r.peripherals.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
+            });
+        },
+    );
+    for state in [WifiEnable::Disabled, WifiEnable::Enabled] {
+        same(
+            |r| r.set_wifi_baseband_enabled(state),
+            |r| {
+                r.peripherals.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                    w.set_wifi_enable(state);
+                });
+            },
         );
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_radio", 0x0018, 0xefffffff)])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_enabled_enabled,
-    |r| {
-        r.set_wifi_baseband_enabled(
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled,
+    }
+    for state in [Bit28Opaque::Disabled, Bit28Opaque::Enabled] {
+        same(
+            |r| r.set_mac_baseband_enabled(state),
+            |r| {
+                r.peripherals.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bit_28_opaque(state);
+                });
+            },
         );
-    },
-    [
-        (0, &[("modem_syscon_radio", 0x0018, 0x00000002)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_set_mac_baseband_enabled_enabled,
-    |r| {
-        r.set_mac_baseband_enabled(
-            oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Enabled,
+    }
+    for state in [BssCbw40Digital::Disabled, BssCbw40Digital::Enabled] {
+        same(
+            |r| ops::set_wifi_baseband_40mhz_state(&mut r.peripherals.modem_syscon_radio, state),
+            |r| {
+                r.peripherals.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bss_cbw_40_digital(state).clear_bit_3_opaque();
+                });
+            },
         );
-    },
-    [
-        (0, &[("modem_syscon_radio", 0x0018, 0x10000000)]),
-        (u32::MAX, &[])
-    ]
-);
+    }
+    // The MAC's bit, then the baseband's enable off and on, a store each.
+    same(
+        |r| r.enable_mac_baseband(),
+        |r| {
+            let radio = &mut r.peripherals.modem_syscon_radio;
+            radio.modify_wifi_bb_cfg(|w| {
+                w.set_bit_28_opaque(Bit28Opaque::Enabled);
+            });
+            for state in [WifiEnable::Disabled, WifiEnable::Enabled] {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_wifi_enable(state);
+                });
+            }
+        },
+    );
+}
 
-owner_golden!(
-    owner_power_off_rf_circuits,
-    |r| {
-        r.power_off_rf_circuits();
-    },
-    [(0, &[]), (u32::MAX, &[("pmu_radio", 0x0184, 0x0000ffff)])]
-);
+/// The RF circuits' power by its field, and the tie of the analog bus's by its trigger.
+///
+/// SOURCE: S31_PMU_HEADERS, BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW.
+#[test]
+fn the_rf_circuits_power_is_a_field_and_the_analog_bus_s_tie_a_trigger() {
+    same(
+        |r| r.power_on_rf_circuits(),
+        |r| {
+            r.peripherals.pmu_radio.modify_rf_pwc(|w| {
+                w.set_xpd_rf_circuit(XpdRfCircuit::PoweredOn);
+            });
+        },
+    );
+    same(
+        |r| r.power_off_rf_circuits(),
+        |r| {
+            r.peripherals.pmu_radio.modify_rf_pwc(|w| {
+                w.set_xpd_rf_circuit(XpdRfCircuit::PoweredOff);
+            });
+        },
+    );
+    same(
+        |r| r.tie_baseband_i2c_power(),
+        |r| {
+            r.peripherals
+                .pmu_radio
+                .trigger_imm_hp_ck_power_0_tie_high_xpd_bb_i2c();
+        },
+    );
+}
 
-owner_golden!(
-    owner_power_on_rf_circuits,
-    |r| {
-        r.power_on_rf_circuits();
-    },
-    [(0, &[("pmu_radio", 0x0184, 0xffff0000)]), (u32::MAX, &[])]
-);
-
-owner_golden!(
-    owner_tie_baseband_i2c_power,
-    |r| {
-        r.tie_baseband_i2c_power();
-    },
-    [
-        (0, &[("pmu_radio", 0x00f0, 0x10000000)]),
-        (u32::MAX, &[("pmu_radio", 0x00f0, 0x10000000)])
-    ]
-);
-
-owner_golden!(
-    owner_set_bb_agc_update_mode_initialization,
-    |r| {
-        r.set_bb_agc_update_mode(super::WifiBasebandAgcUpdate::Initialization);
-    },
-    [
-        (0, &[("modem_syscon_radio", 0x0018, 0x00000800)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_set_bb_agc_update_mode_updates,
-    |r| {
-        r.set_bb_agc_update_mode(super::WifiBasebandAgcUpdate::RegisterUpdatesEnabled);
-    },
-    [
-        (0, &[("modem_syscon_radio", 0x0018, 0x00003800)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_select_wifi_low_power_clock_slow_oscillator,
-    |r| {
-        r.select_wifi_low_power_clock(
-            oer_soc_espressif_family_radio_power::clocks::WifiLowPowerClockSource::SlowOscillator,
+/// The words that a source gives as numbers, each over a memory of zeros.
+#[test]
+fn the_words_that_the_source_gives_as_numbers() {
+    // `modem_syscon_ll_clk_wifibb_configure` hands its mask, 0x17b, behind the reset's pulse.
+    let baseband = stores(|r| r.enable_modem_clock_device(ModemClockDevice::WifiBaseband));
+    assert_eq!(baseband.last(), Some(&0x17b));
+    // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_bb_reg_init` ORs 0x800),
+    // ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update` ORs 0x3800).
+    for (mode, word) in [
+        (WifiBasebandAgcUpdate::Initialization, 0x800),
+        (WifiBasebandAgcUpdate::RegisterUpdatesEnabled, 0x3800),
+    ] {
+        assert_eq!(stores(|r| r.set_bb_agc_update_mode(mode)), [word]);
+        // What it does not set it keeps.
+        same(
+            |r| r.set_bb_agc_update_mode(mode),
+            |r| {
+                r.peripherals.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bit_11_opaque();
+                    if word == 0x3800 {
+                        w.set_bits_12_13_opaque(U32::constant::<3>());
+                    }
+                });
+            },
         );
-    },
-    [
-        (0, &[("modem_lpcon_power", 0x000c, 0x00000001)]),
-        (u32::MAX, &[("modem_lpcon_power", 0x000c, 0xffff0001)])
-    ]
-);
-
-owner_golden!(
-    owner_select_wifi_low_power_clock_crystal32_khz,
-    |r| {
-        r.select_wifi_low_power_clock(
-            oer_soc_espressif_family_radio_power::clocks::WifiLowPowerClockSource::Crystal32Khz,
-        );
-    },
-    [
-        (0, &[("modem_lpcon_power", 0x000c, 0x00000008)]),
-        (
-            u32::MAX,
-            &[
-                ("modem_lpcon_power", 0x000c, 0xffff0008),
-                ("modem_lpcon_power", 0x0014, 0xfffffffc)
-            ]
-        )
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_modem_adc_common_fe,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::ModemAdcCommonFe);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffff5fff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_modem_adc_common_fe,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::ModemAdcCommonFe);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x0000a000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_modem_private_fe,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::ModemPrivateFe);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffc7bfff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_modem_private_fe,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::ModemPrivateFe);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00384000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_pll_source_gate,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::PllSourceGate);
-    },
-    [
-        (0, &[("hp_sys_clkrst_radio", 0x01e0, 0x00000025)]),
-        (u32::MAX, &[("hp_sys_clkrst_radio", 0x01e0, 0x00000025)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_pll_source_gate,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::PllSourceGate);
-    },
-    [
-        (0, &[("hp_sys_clkrst_radio", 0x01e0, 0x0000001d)]),
-        (u32::MAX, &[("hp_sys_clkrst_radio", 0x01e0, 0x0000001d)])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_wifi_apb,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::WifiApb);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffbff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_wifi_apb,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::WifiApb);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00000400)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_wifi_baseband44m,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::WifiBaseband44m);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffffb)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_wifi_baseband44m,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband44m);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00000004)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_wifi_mac,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::WifiMac);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffdff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_wifi_mac,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::WifiMac);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00000200)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_wifi_baseband,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::WifiBaseband);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffffe84)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_wifi_baseband,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x0000017b)]),
-        (u32::MAX, &[("modem_syscon_resets", 0x0010, 0xfffffeff)])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_wifi_baseband_80x1,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::WifiBaseband80x1);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xffffff7f)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_wifi_baseband_80x1,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::WifiBaseband80x1);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00000080)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_etm,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::Etm);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0xffbfffff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_etm,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::Etm);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0004, 0x00400000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_bluetooth_mac,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::BluetoothMac);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffbffff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_bluetooth_mac,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::BluetoothMac);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00040000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_bluetooth_peripheral,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::BluetoothPeripheral);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0x91ffffff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_bluetooth_peripheral,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::BluetoothPeripheral);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0004, 0x6e000000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_bluetooth_apb,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::BluetoothApb);
-    },
-    [
-        (0, &[]),
-        (
-            u32::MAX,
-            &[
-                ("modem_syscon_clocks", 0x0004, 0xefffffff),
-                ("modem_syscon_clocks", 0x0014, 0xfffeffff)
-            ]
-        )
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_bluetooth_apb,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::BluetoothApb);
-    },
-    [
-        (
-            0,
-            &[
-                ("modem_syscon_clocks", 0x0004, 0x10000000),
-                ("modem_syscon_clocks", 0x0014, 0x00010000)
-            ]
-        ),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_bluetooth_ieee802154_common_baseband,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::BluetoothIeee802154CommonBaseband);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0014, 0xfffdffff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_bluetooth_ieee802154_common_baseband,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::BluetoothIeee802154CommonBaseband);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0014, 0x00020000)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_disable_modem_clock_device_ieee802154_mac,
-    |r| {
-        r.disable_modem_clock_device(super::ModemClockDevice::Ieee802154Mac);
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("modem_syscon_clocks", 0x0004, 0xfe7fffff)])
-    ]
-);
-
-owner_golden!(
-    owner_enable_modem_clock_device_ieee802154_mac,
-    |r| {
-        r.enable_modem_clock_device(super::ModemClockDevice::Ieee802154Mac);
-    },
-    [
-        (0, &[("modem_syscon_clocks", 0x0004, 0x01800000)]),
-        (u32::MAX, &[])
-    ]
-);
+    }
+    // SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907 names the bits 31:16 of `RF_PWC`, and bit 28 of
+    // `IMM_HP_CK_POWER_0`.
+    assert_eq!(stores(|r| r.power_on_rf_circuits()), [0xffff_0000]);
+    assert_eq!(stores(|r| r.tie_baseband_i2c_power()), [1 << 28]);
+    // SOURCE: BLOB_LIBPHY_PHY_GET_XTAL_FREQ: the low six bits hold the crystal's megahertz less one.
+    assert_eq!(stores(|r| r.configure_fixed_xtal_40mhz_tick()), [40 - 1]);
+    same(
+        |r| r.configure_fixed_xtal_40mhz_tick(),
+        |r| {
+            r.peripherals.modem_lpcon_phy_tick.modify_tick_conf(|w| {
+                w.set_modem_pwr_tick_target(U32::constant::<39>());
+            });
+        },
+    );
+}
