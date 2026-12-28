@@ -22,35 +22,34 @@ installed and nothing is configured: rustup fetches the pinned toolchain by itse
 ```console
 git clone https://github.com/ermacv/open-esp-radio
 cd open-esp-radio
-cargo fw boards
-cargo fw build log
-cargo fw flash log
-cargo fw monitor log
+cargo fw run log
 ```
 
-`boards` lists what is plugged in. The first command builds the tool and the first `build` all that
-lies below the program, some minutes each. `flash` writes the program over what the board held
-and starts it. `monitor` shows what the program says, until Ctrl-C:
+`cargo fw run` builds the program [`examples/log`](examples/log/src/start.rs), writes it over what the
+board held, starts it and shows what it says. The console ends with
 
 ```
-    5.048006 work     info  running for 5 s
-    6.048014 work     info  running for 6 s
+    2.048029 work     info  running for 2 s
+    3.048037 work     info  running for 3 s
+    3.048040 work     info  OER-RESULT: pass it runs
 ```
 
-The program is [`examples/log`](examples/log/src/start.rs). It runs on without the computer;
-`cargo fw reset` starts it again.
+The program runs on. `cargo fw monitor log` shows it again, until Ctrl-C.
 
-| If | Then |
-| --- | --- |
-| several boards are plugged in | name one: `--board` with its MAC or its port, from `cargo fw boards` |
-| no board is listed | use the connector of the chip's own USB, and a cable that carries data |
-| the port may not be opened | the message names the group that owns it and the command that adds you to it |
-| the port is open in another program | the message names that program where you may see it |
+**The first time takes some four minutes and 3.5 GB**: 40 s for the toolchain and 160 s for the
+command, measured in a fresh clone with nothing fetched, six jobs on a desktop computer. The second time is 12 s.
 
-A check with a verdict: `cargo hil run aes` writes a test of the AES accelerator and ends with
-`4 pass, 0 fail, 0 incomplete`.
-[`cargo fw`](tools/fw/README.md) has the rest of the commands, [`examples`](examples/README.md) the other programs, and
-[`oer`](oer/README.md) is what a program of your own may name.
+**If the port may not be opened**, your user is not in the group that owns it: `uucp` on Arch Linux, `dialout` on
+Debian, Ubuntu and Fedora. The refusal names the group. Add yourself, then log in again:
+
+```console
+sudo usermod -aG dialout $USER
+```
+
+**If several boards are plugged in**, the command lists them; name one with `--board` and its MAC or port.
+
+Further: [the commands](tools/fw/README.md), [the examples](examples/README.md), [what a program of your own may
+name](oer/README.md), [checks with a verdict](hil/README.md) such as `cargo hil run aes`.
 
 ## Layout
 
