@@ -118,3 +118,50 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
         assert_eq!(read, (3, 0), "take-down: {take_down}");
     }
 }
+
+/// The view keeps every entry but the word's reads, each at its index;
+/// the word's write and another word's read stay.
+#[test]
+fn the_view_leaves_out_the_tone_word_s_reads_alone() {
+    use oer_ip_espressif_fe_block::tones::{Attenuation, Selector};
+    use oer_portable_machine_model::{AsWritten, Entry};
+    use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
+    let mut log = JournalLog::<AsWritten, u8>::marked(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    with_hardware(log, memories, |hardware| {
+        let word = front_end_baseband(hardware).read_tone_control();
+        log.mark(1);
+        front_end_baseband(hardware).configure_power_control_tone(
+            Selector::new(oer_portable_values_bounded::bits::U32::constant::<0x80>()),
+            Attenuation::from_quarters(0x30),
+        );
+        front_end_baseband(hardware).write_back_tone_control(word);
+        let _other = front_end_baseband(hardware).observe_txdc_power_detector();
+    })
+    .expect("each memory holds its block's window");
+    let entries = log.entries();
+    let view = without_tone_word_reads(&entries);
+    let left: std::vec::Vec<usize> = (0..entries.len())
+        .filter(|at| !view.iter().any(|(kept, _)| kept.get() == *at))
+        .collect();
+    // The capture's read, the tone's read of the word before its
+    // write, and the write back's own.
+    assert_eq!(left, [0, 14, 18], "{entries:?}");
+    assert!(view.iter().all(|(at, entry)| entries[at.get()] == *entry));
+    assert!(view.iter().any(|(_, entry)| *entry == Entry::Mark(1)));
+    assert_eq!(view.len() + left.len(), entries.len());
+    // A read at the word's offset in another region is another
+    // word's: it stays.
+    let Entry::Access(read) = entries[0] else {
+        panic!("the capture's read first: {entries:?}");
+    };
+    let elsewhere = [Entry::<u8>::Access(oer_portable_machine_model::Access {
+        region: oer_soc_espressif_esp32s31_testing_models::regions::wifi_bb::REGION,
+        ..read
+    })];
+    assert_eq!(
+        without_tone_word_reads(&elsewhere),
+        [(oer_portable_machine_model::EntryIndex::new(0), elsewhere[0])]
+    );
+}
