@@ -15,10 +15,15 @@
 use crate::analog::dcode::DcodePair;
 use crate::tx::calibration::TxCapacitances;
 use crate::{
-    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     calibration::iq::IqCorrection,
-    tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation},
-    tx::power_detector::ReferenceCodes,
+    tx::{
+        calibration::{PhyTxCalibrationParameters, ToneAttenuation},
+        power_detector::ReferenceCodes,
+    },
+};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::temperature_sensor::{Range, Temperature},

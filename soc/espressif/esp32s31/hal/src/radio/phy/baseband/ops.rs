@@ -191,7 +191,7 @@ pub(crate) fn end_rxiq_root_correction<P: PhyPlacement>(
     bb.fe.modify_iq_correction_control(|w| {
         w.clear_rx_iq_correction_mode_low();
     });
-    crate::radio::phy::pbus::ops::clear_rxiq_root_status_second(pbus);
+    pbus.clear_rxiq_root_status_second();
 }
 
 /// Configure all fourteen ordered TX-power tracking RMW edges.
@@ -1049,7 +1049,7 @@ pub(crate) fn initialize_front_end_prefix<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
     pbus: &mut Pbus<P::Fe>,
 ) {
-    crate::radio::phy::pbus::ops::initialize_front_end(pbus);
+    pbus.initialize_front_end();
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
         w.set_bit_25_opaque();

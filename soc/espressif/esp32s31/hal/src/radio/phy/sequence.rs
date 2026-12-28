@@ -4,7 +4,6 @@ use super::{
     agc::ops as agc,
     baseband::ops as bb,
     frequency::ops as frequency,
-    memory::ops as memory,
     power_detector::platform,
     registers::{RadioPhyParts, RadioPhyRegisters, RadioPlacement},
 };
@@ -29,7 +28,10 @@ pub(crate) fn end_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyPa
 pub(crate) fn initialize_front_end<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     const TABLE_MEMORY_BASE_INDEX: u8 = 0xa0;
     bb::initialize_front_end_prefix(&mut parts.phy_baseband_config_oracle, &mut parts.phy_pbus);
-    memory::configure_table_memory_base_index(&mut parts.phy_clock_oracle, TABLE_MEMORY_BASE_INDEX);
+    parts
+        .phy_clock_oracle
+        .fe
+        .set_table_base_index(TABLE_MEMORY_BASE_INDEX);
     bb::initialize_front_end_suffix(&mut parts.phy_baseband_config_oracle);
 }
 // SOURCE: complete rev0 ROM phy_bb_reg_init.

@@ -25,13 +25,13 @@ use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst_mem::PhyI2cCommandRam,
 };
 
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
         command_of,
     },
     counter::Jumping,
-    host_idle::HostIdle,
     regions,
 };
 

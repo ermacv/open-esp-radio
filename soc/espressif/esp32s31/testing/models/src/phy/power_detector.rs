@@ -13,8 +13,8 @@ use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::pbus::Pbus;
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
+use oer_ip_espressif_fe_model::pbus::Pbus;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;

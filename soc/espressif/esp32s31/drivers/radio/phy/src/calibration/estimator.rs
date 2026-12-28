@@ -12,12 +12,11 @@
 //! register ordering and arithmetic as caller-driven actions. It can advance
 //! only from externally delivered readiness/timer completions.
 
+use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
+use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::{Index, bits::U16};
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::SharedPhyAccess,
-    types::{PhyEstimatorMeasurement, PhyEstimatorStart},
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use crate::{
     fault::PhyFault,
@@ -163,15 +162,12 @@ pub(crate) fn set_enable_target(
 ) {
     match enable {
         PhyDcIqEnable::Start(start) => {
-            oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::set_start_enabled(
-                registers, start,
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
+                .set_start_enabled(start);
         }
         PhyDcIqEnable::Measurement(measurement) => {
-            oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::set_measurement_enabled(
-                registers,
-                measurement,
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers)
+                .set_measurement_enabled(measurement);
         }
     }
 }
@@ -180,9 +176,7 @@ pub(crate) fn read_accumulators_target(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> PhyDcIqAccumulatorSnapshot {
     let snapshot =
-        oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_dc_iq_accumulators(
-            registers,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_dc_iq_accumulators();
     PhyDcIqAccumulatorSnapshot {
         i: snapshot.i,
         q: snapshot.q,
@@ -221,12 +215,11 @@ pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
 ) -> Readiness {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::{
-        EstimatorReadiness, sample_readiness,
-    };
+    use oer_ip_espressif_fe_block::estimator::EstimatorReadiness;
     let mut activity_edges = 0_u16;
     let Ok(sampled) = READINESS_POLL.tallied(counter, Polled::DcIqReadiness, || {
-        let sample = sample_readiness(registers);
+        let sample =
+            oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).sample_readiness();
         if sample == EstimatorReadiness::Active {
             // SOURCE: rev0 ROM `phy_iq_est_enable` counts the indication
             // in a halfword that wraps.
@@ -248,7 +241,7 @@ pub(crate) fn enable<K: SettleCounter + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     window: Window,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::configure(registers, window.0);
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).configure(window.0);
     set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Enabled));
     crate::wait::short_settle(counter, ENABLE_SETTLE);
     set_enable_target(

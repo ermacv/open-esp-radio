@@ -5,6 +5,14 @@
 //! compensation's restore and the grant's release last.
 
 use crate::record::Cause;
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -14,18 +22,10 @@ use oer_soc_espressif_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
@@ -823,9 +823,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             || {
                 models(|devices| {
                     devices.fe.pbus =
-                        oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(
-                            PbusScript::StuckFrom(0),
-                        );
+                        oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(0));
                 })
             },
             fresh,
@@ -1378,20 +1376,20 @@ fn vendor_tx_power<A: Answers>(
     state: &PhyState,
     gain_base: crate::tx::gain::GainBase,
 ) {
+    use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{i2c::configure_bbpll_calibration, memory},
-        types::{PhyBbpllCalibration, PhyGainMemoryEntry},
+        radio::phy::i2c::configure_bbpll_calibration, types::PhyBbpllCalibration,
     };
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     grant.request();
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
-    let base = memory::read_table_memory_base_index(hardware);
+    let base =
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware).table_base_index();
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
     for entry in 0..32u8 {
         let gain = crate::channel::next_wifi_tx_gain(&mut generator);
         let (seed, config) = state.tracking_gain_seed(gain.baseband);
-        memory::program_gain_memory_entry(
-            hardware,
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
             PhyGainMemoryEntry::transmit(
                 base.after(entry),
                 gain.radio,

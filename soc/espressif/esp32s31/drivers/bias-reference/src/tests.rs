@@ -3,6 +3,7 @@
 
 use core::cell::{Cell, RefCell};
 use oer_portable_machine_mmio::Block;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Entry, JournalLog, RunInstant, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
@@ -13,7 +14,6 @@ use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
     },
-    host_idle::HostIdle,
     regions,
 };
 use oer_soc_espressif_family_boot::wait::BootBudget;

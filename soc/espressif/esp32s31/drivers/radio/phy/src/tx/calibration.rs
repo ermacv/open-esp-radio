@@ -17,8 +17,8 @@ use crate::{
     tx::power_detector::{ReferenceCodes, SignalReference},
     tx::sar::SarCode,
 };
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
@@ -325,9 +325,7 @@ pub(crate) fn enter_debug<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), PhyFault> {
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-        &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(registers),
-    );
+    crate::analog::pbus::debug_mode(registers);
     let forces = tx_on(TransmitPath::Wifi)
         .into_iter()
         .chain(parameters.dco.forces());
@@ -364,8 +362,9 @@ pub(crate) fn force_dco<
 pub(crate) fn calibration_path_on(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{pbus, power_detector};
-    pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+        .set_tx_clock_pair(PhyClockPair::Enabled);
     power_detector::configure_enabled(registers);
     power_detector::configure_calibration_mode(registers);
 }
@@ -383,10 +382,8 @@ pub(crate) fn calibration_path_off<
     site: crate::record::WaitSite,
 ) -> Result<(), PhyFault> {
     crate::hardware::stop_phy_power_detector_tone(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
-        registers,
-        PhyClockPair::Disabled,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+        .set_tx_clock_pair(PhyClockPair::Disabled);
     let mut first = Ok(());
     for command in crate::analog::pbus::RX_ON {
         let forced = crate::analog::pbus::force(counter, registers, command, record, site);

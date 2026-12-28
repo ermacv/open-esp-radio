@@ -6,8 +6,6 @@
 pub mod baseband;
 pub mod devices;
 pub mod frequency;
-pub mod iq_estimator;
-pub mod memory;
-pub mod pbus;
+pub mod modem;
 pub mod power_detector;
 pub mod temperature;

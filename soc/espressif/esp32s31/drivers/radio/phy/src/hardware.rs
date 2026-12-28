@@ -56,9 +56,7 @@ pub(crate) fn configure_phy_rx_table(
 ) {
     for index in crate::calibration::baseband::PhyRxTableEntry::every() {
         let entry = crate::calibration::baseband::phy_rx_table_gain_entry(index);
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
-            registers, entry,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers).write_gain_entry(entry);
     }
     configure_phy_registers(
         registers,
@@ -326,11 +324,11 @@ fn publish_tx_gains<const N: usize>(
     image: &crate::tx::gain::Image<N>,
     bank: GainBank,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
-    let first = memory::read_table_memory_base_index(registers).after(bank.first());
+    let first = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
+        .table_base_index()
+        .after(bank.first());
     for (entry, gain) in (0_u8..).zip(&image.gains) {
-        memory::program_gain_memory_entry(
-            registers,
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers).write_gain_entry(
             tx_gain_memory_entry(
                 first.after(entry),
                 *gain,
@@ -343,12 +341,12 @@ fn publish_tx_gains<const N: usize>(
 
 /// The memory's entry `index` of a generated gain, its seed and the table's configuration.
 pub(crate) const fn tx_gain_memory_entry(
-    index: oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex,
+    index: oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex,
     gain: crate::tx::gain::Gain,
     seed: crate::tx::dc_offset::TransmitDcPoints,
     config: crate::calibration::iq::IqCorrection,
-) -> oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry {
-    oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
+) -> oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry {
+    oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::transmit(
         index,
         gain.radio,
         gain.baseband.word(),

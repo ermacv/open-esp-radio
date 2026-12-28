@@ -13,14 +13,15 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_wifi_mac_block::MacHeApepLength;
 use oer_portable_machine_model::JournalLog;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams,
 };
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Answers, Devices, Made, Pair, Start, Step};
 

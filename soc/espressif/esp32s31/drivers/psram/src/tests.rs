@@ -10,6 +10,7 @@ use std::vec::Vec;
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, RunDuration, Write, offset,
 };
@@ -48,7 +49,6 @@ use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{
         AnalogAsWritten, AnalogMaster, Command as AnalogCommand, HostScript, OnTheBus, bus_view,
     },
-    host_idle::HostIdle,
     psram::{Psram as Model, Transaction},
     regions,
 };

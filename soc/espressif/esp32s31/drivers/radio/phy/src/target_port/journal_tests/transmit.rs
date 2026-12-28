@@ -5,12 +5,13 @@
 //! hardware's answers they run over, and the order of every procedure's
 //! writes, its tables and thresholds and its faults ([`order`]).
 
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
@@ -18,8 +19,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
@@ -27,11 +27,11 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
 use crate::journal_runs::{self as runs, journalled, same, settle, vendor_force, work_mode};
 use crate::{
-    analog::pbus::{PbusPath, Selector},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     tx::calibration::PhyTxCalibrationParameters,
 };
+use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
@@ -182,17 +182,16 @@ fn vendor_entry<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
     environment: PhyTxCalibrationParameters,
 ) -> bool {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{pbus, power_detector},
-        types::PhyClockPair,
-    };
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+    crate::analog::pbus::debug_mode(hardware);
     for (selector, path, value) in debug_forces(environment) {
         if vendor_force(counter, hardware, selector, path, value).is_err() {
             return false;
         }
     }
-    pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .set_tx_clock_pair(PhyClockPair::Enabled);
     power_detector::configure_enabled(hardware);
     power_detector::configure_calibration_mode(hardware);
     true
@@ -207,11 +206,11 @@ fn vendor_exit<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
-    };
+    use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+    use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
     hardware.stop_power_detector_tone();
-    pbus::configure_tx_clock(hardware, PhyClockPair::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .set_tx_clock_pair(PhyClockPair::Disabled);
     for (selector, path, value) in work_forces() {
         let _ended = vendor_force(counter, hardware, selector, path, value);
     }

@@ -2,6 +2,14 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as hal_analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
@@ -20,18 +28,10 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::{
     PhyConfig, PhyState,
@@ -333,9 +333,9 @@ fn the_sar2_is_initialized_on_a_zero_code_alone() {
 fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
     let stuck = || {
         let mut devices = models(Sar2::Zero);
-        devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(
-            PbusScript::Idle(HostIdle::NeverAfterCommand),
-        );
+        devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::Idle(
+            HostIdle::NeverAfterCommand,
+        ));
         devices
     };
     let difference = compare_runs(

@@ -7,6 +7,8 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
@@ -17,12 +19,10 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::radio_lifecycle;
 
@@ -975,7 +975,9 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
 /// the PHY's observation settle.
 mod analog_bus {
 
+    use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_portable_bus_byte_registers::{ByteField, FieldValue};
+    use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Field;
@@ -990,10 +992,8 @@ mod analog_bus {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-    use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+    use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
     use super::{Address, RunCounter, analog_i2c};
     use crate::wait::poll::observation_settle;

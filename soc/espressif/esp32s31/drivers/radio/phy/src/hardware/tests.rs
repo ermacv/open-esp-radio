@@ -36,14 +36,18 @@ fn vendor_bank(
     first: u8,
     entries: u8,
 ) {
-    use oer_soc_espressif_esp32s31_hal::{radio::phy::memory, types::PhyGainMemoryEntry};
-    assert_eq!(memory::read_table_memory_base_index(hardware).byte(), 0);
+    use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
+    assert_eq!(
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+            .table_base_index()
+            .byte(),
+        0
+    );
     for entry in 0..entries {
         let (_, gain, seed) = GAINS[usize::from(entry % 3)];
-        memory::program_gain_memory_entry(
-            hardware,
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
             PhyGainMemoryEntry::transmit(
-                memory::TableMemoryIndex::new(first + entry),
+                oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(first + entry),
                 0x0300 + u16::from(entry),
                 gain,
                 0x40 + entry,
@@ -58,13 +62,10 @@ fn vendor_bank(
 fn devices() -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<
     oer_portable_machine_model::AsWritten,
 > {
-    use oer_soc_espressif_esp32s31_testing_models::{
-        host_idle::HostIdle,
-        phy::{
-            devices::PhyDevices,
-            pbus::{PbusScript, WifiBaseband},
-        },
-    };
+    use oer_ip_espressif_fe_model::pbus::PbusScript;
+    use oer_portable_machine_model::host_idle::HostIdle;
+    use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+    use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -142,7 +143,7 @@ fn the_register_init_is_the_rom_s_twelve_children() {
 /// SOURCE: `libphy.a[phy_rx_gain.o]::phy_rx_table_init`.
 #[test]
 fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, memory};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
     crate::journal_runs::same(
         devices,
         |_, hardware, _| {
@@ -155,10 +156,9 @@ fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
         },
         |_, hardware| {
             for entry in 0..79 {
-                memory::program_gain_memory_entry(
-                    hardware,
-                    memory::PhyGainMemoryEntry::receive_table(
-                        memory::TableMemoryIndex::new(entry),
+                oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
+                    oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::receive_table(
+                        oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(entry),
                         crate::analog::pbus::RX_PATH,
                     ),
                 );

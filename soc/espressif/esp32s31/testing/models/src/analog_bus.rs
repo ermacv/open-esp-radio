@@ -36,7 +36,8 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use oer_portable_time_values::Duration;
 
-use crate::{host_idle::HostIdle, regions::i2c_ana_mst::REGION as I2C_ANA_MST};
+use crate::regions::i2c_ana_mst::REGION as I2C_ANA_MST;
+use oer_portable_machine_model::host_idle::HostIdle;
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;

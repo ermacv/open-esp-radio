@@ -61,9 +61,7 @@ impl<
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        crate::analog::pbus::debug_mode(self.registers);
         Ok(())
     }
 
@@ -108,9 +106,9 @@ pub(crate) fn rx_saturation<
         crate::wait::short_settle(counter, SATURATION_SETTLE);
         let mut saturated_samples = 0_u8;
         for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
-            if oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::sample_activity(
-                level.registers,
-            ) {
+            if oer_soc_espressif_esp32s31_hal::radio::phy::estimator(level.registers)
+                .sample_activity()
+            {
                 saturated_samples = saturated_samples.wrapping_add(1);
             }
         }

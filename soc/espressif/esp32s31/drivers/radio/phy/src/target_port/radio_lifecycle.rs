@@ -215,7 +215,7 @@ async fn wake_body<R: CalibrationAccess>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyFault> {
     use crate::wake::bus;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband, frequency, memory, prelude};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, baseband, frequency, prelude};
 
     let init_parameters = state.rf_init_parameter_snapshot();
     let crate::channel::ChannelRequest {
@@ -267,7 +267,7 @@ async fn wake_body<R: CalibrationAccess>(
     bus::retained_frequency(&mut calibrating, timer, state.record_mut())?;
     crate::wake::restore_channel_frequency::<_>(&mut calibrating, timer, tuned.index());
     // `phy_set_pbus_reg`: the six boundary words, each stored whole.
-    memory::restore_pbus_memory_group_boundaries(calibrating.registers());
+    crate::analog::pbus::memory::restore_group_boundaries(calibrating.registers());
     crate::hardware::configure_phy_registers(
         calibrating.registers(),
         crate::calibration::baseband::REGISTER_INIT,

@@ -86,6 +86,7 @@ oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [dev-dependencies]
+oer-ip-espressif-fe-model = { path = "../../../../ip/espressif/fe/model" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/model" }
 static_assertions.workspace = true
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table", features = ["test-support"] }

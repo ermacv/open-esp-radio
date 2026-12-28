@@ -1,0 +1,20 @@
+[package]
+name = "oer-ip-espressif-fe-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host models of the front end of Espressif's radio over a journal of register accesses: PBUS, the memory of its tables and the estimator of the receiver's I and Q"
+
+[dependencies]
+oer-ip-espressif-fe-block = { path = "../block" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[lints]
+workspace = true

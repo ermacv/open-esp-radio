@@ -2664,7 +2664,22 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-build-registers-shape",
+ "oer-ip-espressif-fe-model",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-fe-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-fe-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -4086,6 +4101,7 @@ name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
@@ -4095,6 +4111,7 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-radio-regulatory",
@@ -4109,6 +4126,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-session"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-model",
@@ -4155,6 +4173,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
@@ -4547,6 +4566,7 @@ version = "0.1.0"
 dependencies = [
  "oer-ip-ap-memory-octal-psram-model",
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4959,6 +4979,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-tsens-driver",

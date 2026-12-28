@@ -51,8 +51,8 @@ pub(crate) mod sealed {
 
 /// Sealed protocol-neutral port accepted by named PHY HAL operations.
 ///
-/// External crates can borrow a lent [`PhyHardware`] or channel HAL but cannot implement this trait for an arbitrary owner or recover
-/// the underlying PAC.
+/// External crates can borrow a lent [`PhyHardware`] or channel HAL but cannot implement this trait for an arbitrary owner. The
+/// devices of the PHY's blocks are lent out of it one by one ([`crate::radio::phy`]).
 pub trait SharedPhyAccess: sealed::SharedPhyAccess {
     /// The registration that currently describes this PHY partition.
     ///

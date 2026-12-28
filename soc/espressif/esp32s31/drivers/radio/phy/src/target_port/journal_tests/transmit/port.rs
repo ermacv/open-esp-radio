@@ -54,7 +54,10 @@ fn vendor_power(
     registers: &mut Hardware<'_, '_, Devices>,
     record: &mut PhyRecord,
 ) -> Result<crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome, PhyFault> {
-    use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+    use oer_ip_espressif_fe_block::{
+        pbus::{ForceTest, PbusPoint},
+        registers::pbus_command::{Path as PbusPath, Selector},
+    };
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
     control(timer, registers, Control::ConfigureCalibration)?;
     let mut body = || {
@@ -91,7 +94,7 @@ fn vendor_power(
             0,
         )?;
         let path = PbusPoint::new(Selector::Bb, PbusPath::First);
-        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(registers, path);
+        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(path);
         force(registers, record, path, value | 2)?;
         force(
             registers,
@@ -288,10 +291,10 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     use super::super::super::bluetooth::BluetoothTxPowerLevel;
     use crate::scope::Level as _;
+    use oer_portable_machine_model::host_idle::HostIdle;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
-    use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
     let take_down = |control: HostScript, pbus: PbusScript| {
         let mut models = devices(Conversion::After(0), pbus);
         models.analog = AnalogMaster::new(control, AnalogAsWritten::behind_the_sensor_s_power_on());

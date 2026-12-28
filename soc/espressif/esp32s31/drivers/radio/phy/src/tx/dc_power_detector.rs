@@ -10,11 +10,15 @@
 //! each SAR/PWDET conversion transfers hardware custody to the P2 timer
 //! handler and returns before the search advances.
 
-use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, RX_OFF, Selector, TX_OFF, TransmitPath, tx_on};
+use crate::analog::pbus::{RX_OFF, TX_OFF, TransmitPath, tx_on};
 use crate::tx::dc_offset::{TransmitDcCode, TransmitDcPoints};
+use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
+};
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
@@ -226,12 +230,11 @@ impl<
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::{pbus, power_detector};
-        pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
+        use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Enabled);
         power_detector::configure_enabled(self.registers);
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
-            self.registers,
-        ));
+        crate::analog::pbus::debug_mode(self.registers);
         Ok(())
     }
 
@@ -254,10 +257,8 @@ impl<
             crate::tx::calibration::ToneAttenuation::MOST,
         );
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
-            self.registers,
-            PhyClockPair::Disabled,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Disabled);
         first
     }
 }
@@ -320,10 +321,8 @@ pub(crate) fn tx_dc_pwdet<
                 force(counter, registers, command, record, site)?;
             }
             if let PhyTxDcPwdetMode::Bluetooth = mode {
-                let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(
-                    registers,
-                    crate::analog::pbus::BB_FIRST,
-                );
+                let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+                    .read_result(crate::analog::pbus::BB_FIRST);
                 for command in [
                     ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
                     ForceTest::new(

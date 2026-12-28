@@ -14,13 +14,12 @@ use oer_ip_espressif_fe_block::registers::{
 };
 use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::pbus::Pbus;
+use crate::pbus::Pbus;
 use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
-const FE_WORDS: usize = instances::fe::SIZE / 4;
+const FE_WORDS: usize = oer_ip_espressif_fe_block::registers::SIZE / 4;
 
 /// When the ready status reads ready (made up for a test: the device gives
 /// no count of its own).
@@ -156,7 +155,7 @@ impl EstimatorScript {
 ///   signal-power words read as the script says; each is read-only, and
 ///   its answer is placed by the generated mask over the word as written.
 ///
-/// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`: the enables,
+/// SOURCE(esp32s31): ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`: the enables,
 /// the ready poll with the activity read while not ready; `phy_dc_iq_est`:
 /// the three accumulators; `phy_rxiq_get_mis`, `phy_get_rx_sig_pwr`: the
 /// four signal words), BLOB_LIBPHY_PHY_CHECK_RX_SAT (the activity pair).

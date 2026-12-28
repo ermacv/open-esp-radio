@@ -16,9 +16,11 @@
 //! [`pbus_boundary_restore`] during retained wake. The ROM `memcpy` calls
 //! and `phy_param` ABI cell remain unnecessary.
 
-use oer_soc_espressif_esp32s31_hal::radio::phy::memory::{
-    PbusMemoryCommand, PbusMemoryGroupBoundary,
+use oer_ip_espressif_fe_block::{
+    pbus_memory::{PbusMemoryCommand, PbusMemoryGroupBoundary},
+    registers::group_boundary,
 };
+use oer_portable_values_bounded::Index;
 
 const TABLE_A: [u32; 5] = [
     0x0004_01ff,
@@ -53,7 +55,7 @@ const TABLE_C: [u32; 5] = [
 /// Its third word is the group's.
 const fn first_table(third: u32) -> [u32; 8] {
     [
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_002_data(
+        oer_ip_espressif_fe_block::pbus_memory::pbus_memory_parameter_002_data(
             crate::analog::pbus::RX_PATH,
         ),
         0x0044_01ff,
@@ -78,7 +80,7 @@ const GROUPS: [&[u32]; 12] = [
     &TABLE_A,
     &table_b(
         0x0014_fdff,
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_014_data(
+        oer_ip_espressif_fe_block::pbus_memory::pbus_memory_parameter_014_data(
             crate::analog::pbus::BLUETOOTH_TX_PATH,
         ),
     ),
@@ -193,12 +195,49 @@ pub(crate) fn pbus_memory(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
 ) {
     for slot in &SLOTS {
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_pbus_memory_entry(
-            registers,
-            slot.boundary,
-            slot.word,
-            slot.command,
-        );
+        let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
+        if let Some(boundary) = slot.boundary {
+            memory.set_group_boundary(boundary);
+        }
+        memory.write_entry(slot.word, slot.command);
+    }
+}
+
+/// The first and the last entry of an even group and of the odd one behind it.
+const fn pair(even: [u8; 2], odd: [u8; 2]) -> group_boundary::Whole {
+    let [even_group_first_entry, even_group_last_entry] = even;
+    let [odd_group_first_entry, odd_group_last_entry] = odd;
+    group_boundary::Whole {
+        even_group_first_entry,
+        even_group_last_entry,
+        odd_group_first_entry,
+        odd_group_last_entry,
+    }
+}
+
+/// The bounds of the twelve groups, as the table's programming leaves them.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_REG.
+const GROUP_BOUNDARIES: [group_boundary::Whole; 6] = [
+    pair([0x00, 0x07], [0x08, 0x0c]),
+    pair([0x0d, 0x14], [0x15, 0x19]),
+    pair([0x1a, 0x1c], [0x1d, 0x1d]),
+    pair([0x1e, 0x25], [0x26, 0x2a]),
+    pair([0x2b, 0x32], [0x33, 0x37]),
+    pair([0x38, 0x3a], [0x3b, 0x3b]),
+];
+
+/// `phy_set_pbus_reg`, whole: the six packed boundary words of the twelve
+/// groups, each stored whole and not read, in their order, without rewriting
+/// the table's entries.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_REG (the retained wake's call).
+pub(crate) fn restore_group_boundaries(
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+) {
+    let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
+    for (pair, boundary) in Index::every().zip(GROUP_BOUNDARIES) {
+        memory.store_group_boundary(pair, boundary);
     }
 }
 
