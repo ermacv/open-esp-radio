@@ -273,18 +273,14 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             let Ok(down) = ends.down.try_receive() else {
                 break;
             };
+            // The unit is said where it will lie; refused, it leaves the place vacant.
+            let Stage { unit, holds } = at.slot(&mut self.stages);
             let taken = match down {
                 Down::Rebound { mut buffer, len } => {
-                    let read = read(&header(&buffer), len, arena.bytes(&buffer), reception)
-                        .and_then(|(octets, head, meta)| {
-                            buffer.keep(octets.get()).map_err(|Beyond| Why::LENGTH)?;
-                            Ok((head, meta))
-                        });
+                    let read = read(&header(&buffer), len, arena.bytes(&buffer), reception, unit)
+                        .and_then(|octets| buffer.keep(octets.get()).map_err(|Beyond| Why::LENGTH));
                     match read {
-                        Ok((head, meta)) => Ok(Stage {
-                            unit: Staged { head, meta },
-                            holds: Holds::Buffer(buffer),
-                        }),
+                        Ok(()) => Ok(Holds::Buffer(buffer)),
                         Err(why) => {
                             ends.spares.put(buffer);
                             Err(why)
@@ -296,14 +292,11 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                     let read = place
                         .split_first_chunk::<HEADER>()
                         .ok_or(Why::LENGTH)
-                        .and_then(|(header, bytes)| read(header, frame, bytes, reception));
+                        .and_then(|(header, bytes)| read(header, frame, bytes, reception, unit));
                     match read {
-                        Ok((octets, head, meta)) => Ok(Stage {
-                            // Its place is one of the ring's few, in ordinary memory: it is
-                            // copied, never lent.
-                            unit: Staged { head, meta },
-                            holds: Holds::Joined(Joined { place, octets }),
-                        }),
+                        // Its place is one of the ring's few, in ordinary memory: it is
+                        // copied, never lent.
+                        Ok(octets) => Ok(Holds::Joined(Joined { place, octets })),
                         Err(why) => {
                             place.give_back();
                             Err(why)
@@ -312,8 +305,8 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                 }
             };
             match taken {
-                Ok(stage) => {
-                    *at.slot(&mut self.stages) = stage;
+                Ok(taken) => {
+                    *holds = taken;
                     staged.push(at.widen());
                 }
                 Err(why) => {
@@ -423,27 +416,32 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     /// The first free place.
     fn free(&self) -> Option<Index<STAGING>> {
         Index::every()
-            .find(|at: &Index<STAGING>| matches!(at.entry(&self.stages).holds, Holds::Nothing))
+            .zip(&self.stages)
+            .find(|(_, stage)| matches!(stage.holds, Holds::Nothing))
+            .map(|(at, _)| at)
     }
 }
 
-/// What the port says of the unit behind `header`, of which the ring wrote `written` octets at the
-/// head of `bytes`: its frame's octets, what it is and the evidence of it, or why it goes back.
+/// Say in `unit` what the unit behind `header` is, of which the ring wrote `written` octets at the
+/// head of `bytes`, and the evidence of it: its frame's octets, or why it goes back, with which
+/// `unit` says nothing.
 #[oer_portable_memory_hot::uncached]
 fn read(
     header: &[u8; HEADER],
     written: FrameBytes,
     bytes: &[u8],
     reception: &impl Reception,
-) -> Result<(Length<{ u16::MAX as usize }>, RxHead, UnitMeta), Why> {
+    unit: &mut Staged<UnitMeta>,
+) -> Result<Length<{ u16::MAX as usize }>, Why> {
     let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
-    let head = RxHead::of(frame).ok_or(Why::Unread)?;
-    if reception.asks(&head) == Asked::ByNone {
+    let Staged { head, meta } = unit;
+    *head = RxHead::of(frame).ok_or(Why::Unread)?;
+    if reception.asks(head) == Asked::ByNone {
         return Err(Why::Unasked);
     }
-    let crypto = match (&head, vouched.mic) {
+    let crypto = match (&*head, vouched.mic) {
         (RxHead::Frame(header), Mic::Checked) if header.control.protected() => {
             RxEvidence::HardwareObserved(reception.verified(header, vouched.began()))
         }
@@ -455,10 +453,10 @@ fn read(
         }
         (_, Mic::AsSent) => RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected),
     };
-    let meta = vouched
+    *meta = vouched
         .meta(reception.channel(), reception.noise())
         .with_crypto(crypto);
-    Ok((octets, head, meta))
+    Ok(octets)
 }
 
 #[cfg(test)]
