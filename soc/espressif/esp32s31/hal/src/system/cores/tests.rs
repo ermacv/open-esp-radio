@@ -10,7 +10,10 @@ use crate::system::platform::core_control::{
     CoreControlRegisters, HOST_SIZES, UART0_HOST_SIZE, Uart0ClockRegisters,
 };
 
-use super::{CoresError, Hart, StopError, operate, reset_with, restore_uart0_with, stop_with};
+use super::{
+    CoresError, Hart, RomClock, StopError, operate, reset_with, restore_uart0_sealed_with,
+    restore_uart0_with, stop_with,
+};
 
 use oer_soc_espressif_family_boot::drivers::cores::{
     CoreState, Stopped, park, prepare_reset, state,
@@ -321,7 +324,7 @@ fn a_reset_that_cannot_hold_the_core_control_words_still_restores_uart0() {
             restore_uart0_with(&uart0, crate::system::platform::BOOT_HART),
         )
     });
-    assert_eq!(during, Ok((Err(StopError::Busy), true)));
+    assert_eq!(during, Ok((Err(StopError::Busy), RomClock::Restored)));
     drop(uart0);
     assert!(uart0_gate_open(&words), "UART0's clock gate opened");
 }
@@ -332,15 +335,35 @@ fn uart0_is_restored_by_the_first_fatal_hart_and_again_only_on_that_hart() {
     let uart0 = ClaimCell::<_, ()>::holding(
         Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"),
     );
-    assert!(restore_uart0_with(&uart0, Hart::SECONDARIES[0].hart()));
-    assert!(
-        !restore_uart0_with(&uart0, crate::system::platform::BOOT_HART),
+    let second = Hart::SECONDARIES[0].hart();
+    assert_eq!(restore_uart0_with(&uart0, second), RomClock::Restored);
+    assert_eq!(
+        restore_uart0_with(&uart0, crate::system::platform::BOOT_HART),
+        RomClock::NotRestored,
         "the other hart reaches no word"
     );
-    assert!(
-        restore_uart0_with(&uart0, Hart::SECONDARIES[0].hart()),
+    assert_eq!(
+        restore_uart0_with(&uart0, second),
+        RomClock::Restored,
         "a reset after a stop restores it again"
     );
+    drop(uart0);
+    assert!(uart0_gate_open(&words));
+}
+
+/// A path of a hart that the chip does not have restores the clock where its word is free, and says so
+/// where another has it.
+#[test]
+fn a_path_without_a_hart_says_whether_it_restored_uart0() {
+    let mut words = uart0_memory();
+    let uart0 = ClaimCell::<_, ()>::holding(
+        Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"),
+    );
+    assert_eq!(
+        uart0.lend(|_| restore_uart0_sealed_with(&uart0)),
+        Ok(RomClock::NotRestored)
+    );
+    assert_eq!(restore_uart0_sealed_with(&uart0), RomClock::Restored);
     drop(uart0);
     assert!(uart0_gate_open(&words));
 }

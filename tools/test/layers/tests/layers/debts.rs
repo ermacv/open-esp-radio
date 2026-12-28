@@ -496,28 +496,16 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[(
 /// S5: results dropped or replaced (a statement `.ok();`, an
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`, a refusal let go in an
 /// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.
-const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/family/platform/bootstrap/src/startup.rs",
-        2,
-        "761/4",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/panic.rs",
-        2,
-        "760/2",
-    ),
-];
+const DROPPED_RESULTS: &[(&str, usize, &str)] = &[(
+    "soc/espressif/family/platform/bootstrap/src/startup.rs",
+    2,
+    "761/4",
+)];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
-        1,
-        "760/2",
-    ),
     (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
         1,
@@ -526,12 +514,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
-        "760/2",
+        "correct: a line of the start by the writer that the bootstrap's lines go by, which counts what it dropped and tells it",
     ),
     (
         "soc/espressif/esp32s31/composition/src/reset_causes.rs::_reported",
         1,
-        "760/2",
+        "correct: a line of the start by the writer that the bootstrap's lines go by, which counts what it dropped and tells it",
     ),
     (
         "soc/espressif/family/platform/bootstrap/src/line.rs::_counted",
@@ -539,9 +527,14 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: a start's line reports nothing that is kept, and the writer counts and tells what it dropped",
     ),
     (
-        "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
-        2,
-        "760/2",
+        "soc/espressif/esp32s31/composition/src/start.rs::_kept",
+        1,
+        "correct: a start goes on whether the last one's panic was said or not, and a record that stays is the next start's to say",
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/lib.rs::_kept",
+        1,
+        "correct: a start goes on whether the last one's end was said or not, and a record that stays is the next start's to say",
     ),
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
@@ -615,7 +608,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         3,
-        "760/2",
+        "correct: what the runtime's macros name in their caller",
     ),
     (
         "soc/espressif/family/contracts/layout/src/statics.rs",

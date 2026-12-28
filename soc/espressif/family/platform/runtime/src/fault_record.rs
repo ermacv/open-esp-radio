@@ -237,6 +237,11 @@ impl Record {
         })
     }
 
+    /// Whether no record was written here, or the last one was said.
+    pub const fn is_empty(&self) -> bool {
+        self.complete != COMPLETE
+    }
+
     /// The emitter's `Ok` acknowledges the complete output. Refusal keeps bytes.
     pub fn report<E>(
         &mut self,

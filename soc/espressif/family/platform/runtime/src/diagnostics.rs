@@ -4,17 +4,23 @@
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 
-use crate::panic::{FILE_BYTES, MESSAGE_BYTES, PanicRecord};
+use crate::panic::{FILE_BYTES, Kept, MESSAGE_BYTES, PanicRecord};
 use crate::starts::Start;
 
 /// The octets of a reason, the most a name of an end has.
 pub(crate) const REASON: usize = 32;
 
 /// Say the retained panic with the start it ended by `early`, and clear the record once all of
-/// it was taken whole: a record that was not stays for the next start.
-pub fn say_previous_panic(early: &mut impl EarlyLog, record: &PanicRecord) {
+/// it was taken whole.
+///
+/// # Errors
+///
+/// The record stays for the next start, for the reason that [`Kept`] names.
+pub fn say_previous_panic(early: &mut impl EarlyLog, record: &PanicRecord) -> Result<(), Kept> {
     if panicked(early, record).is_whole() {
-        crate::panic::clear_previous(record);
+        crate::panic::clear_previous(record)
+    } else {
+        Err(Kept::Refused)
     }
 }
 

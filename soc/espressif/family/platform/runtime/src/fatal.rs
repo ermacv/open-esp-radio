@@ -159,6 +159,11 @@ fn end<P: Platform>(said: Said) -> ! {
 pub(crate) fn reset_platform_once<P: Platform>(fatal: P::Fatal<'_>) {
     if crate::retained_fault::begin_reset() {
         crate::starts::failed();
-        let AwaitWatchdog { reason: _ } = P::software_reset(fatal);
+        // The record is written, so neither the reason nor the ROM's clock has a reader left: the
+        // hart halts, and the watchdog ends the start.
+        let AwaitWatchdog {
+            reason: _,
+            rom_clock: _,
+        } = P::software_reset(fatal);
     }
 }
