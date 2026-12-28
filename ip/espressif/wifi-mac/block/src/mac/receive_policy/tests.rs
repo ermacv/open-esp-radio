@@ -207,16 +207,11 @@ fn a_station_s_link_is_the_first_mode_of_its_policy() {
 
 #[test]
 fn a_scan_takes_the_second_mode_and_drops_the_unicast_check() {
-    let scan = |mac: &mut _| {
-        station_context(mac, true, true);
-        unicast_check(mac, false);
-    };
-    same(|mac| mac.receive_as_scanning_station(), scan);
     same(
-        |mac| mac.receive_as_scanning_station_of(MacBssid::new(BSSID)),
+        |mac| mac.receive_as_scanning_station(MacBssid::new(BSSID)),
         |mac| {
-            mac.publish_bssid(Interface::Station, MacBssid::new(BSSID));
-            scan(mac);
+            policy_six(mac, true);
+            unicast_check(mac, false);
         },
     );
 }
