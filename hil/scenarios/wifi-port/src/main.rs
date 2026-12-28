@@ -29,7 +29,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "addresses",
+        run: addresses,
+    },
     Case {
         name: "bring-up",
         run: bring_up,
@@ -809,6 +813,30 @@ fn ask_lines(cx: &mut Cx<'_>, role: &str) -> Result<Lines, Failure> {
         LinesTaken::Taken(lines) => Ok(lines),
         other @ LinesTaken::Refused(_) => Err(Failure::Fail(format!("{role}: lines: {other:?}"))),
     }
+}
+
+/// A measure: the addresses of code on the interrupt stack, at ticks that the radio does not make.
+fn addresses(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::{Page, Paged};
+    for (round, traffic) in [Traffic::Plain, Traffic::Qos].into_iter().enumerate() {
+        relayed(cx, traffic)?;
+        for role in boards() {
+            let _: Paged = cx.device(role)?.call(Page { at: u16::MAX }, STEP)?;
+        }
+        every_way(cx, 0, &format!("walk-{round}"))?;
+        for role in [AP, "b"] {
+            let mut pages = Vec::new();
+            for at in 0..512 {
+                let page: Paged = cx.device(role)?.call(Page { at }, STEP)?;
+                if at / 2 >= page.taken {
+                    break;
+                }
+                pages.push(page);
+            }
+            keep(cx, role, &format!("addresses/{round}"), &pages);
+        }
+    }
+    all_stop(cx)
 }
 
 fn sealed(cx: &mut Cx<'_>) -> Result<(), Failure> {

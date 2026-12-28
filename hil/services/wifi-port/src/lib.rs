@@ -88,6 +88,8 @@ oer_protocols_host_link_wire::messages! {
     topic Taken = "port/taken";
     endpoint AskLines = "port/lines" => LinesTaken;
     topic LinesTaken = "port/lines-taken";
+    endpoint Page = "port/page" => Paged;
+    topic Paged = "port/paged";
     endpoint Move = "port/move" => Moved;
     topic Moved = "port/moved";
     endpoint Stop = "port/stop" => Stopped;
@@ -621,6 +623,28 @@ pub enum LinesTaken {
     Refused(Refusal),
 }
 
+/// A measure: page `at` of the addresses seen on the interrupt stack; `u16::MAX` begins anew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Page {
+    pub at: u16,
+}
+
+/// Half a sample: thirty-two addresses at most, each with its words from `sp`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Paged {
+    pub taken: u16,
+    pub ticks: u32,
+    pub mepc: u32,
+    pub ra: u32,
+    /// Octets from `sp` to the stack's top.
+    pub above: u16,
+    /// The words that lie in the code, of the stretch.
+    pub found: u16,
+    pub level: u8,
+    pub words: [u32; 32],
+    pub places: [u16; 32],
+}
+
 /// Take the counts of what was received, which begin anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
@@ -971,6 +995,7 @@ oer_protocols_host_link_device::service! {
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
         AskLines(AskLines) => command ask_lines,
+        Page(Page) => command page,
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,
         Reinstall(Reinstall) => command reinstall,

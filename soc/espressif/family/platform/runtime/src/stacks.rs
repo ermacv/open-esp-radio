@@ -293,7 +293,7 @@ core::arch::global_asm!(
     .size _runtime_interrupted_ra, {ra_bytes}
     .macro RECORD_RA hart
     la t1, _runtime_interrupted_ra
-    sw ra, \\hart*{ra_word}(t1)
+    sw sp, \\hart*{ra_word}(t1)
     .endm",
     #[cfg(not(oer_profile))]
     ".macro RECORD_RA hart

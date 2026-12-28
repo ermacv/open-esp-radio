@@ -383,6 +383,7 @@ async fn live<'id, 'w>(
                         Answer::Ending(Ending::Ends)
                     }
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
+                    Command::Page(asked) => Answer::Paged(crate::addresses::page(asked.at)),
                     Command::AskLines(_) => Answer::Lines(LinesTaken::Taken(radio.lines.take())),
                 };
                 commands = reply.answer(answer);
@@ -1259,6 +1260,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
+        Command::Page(_) => Answer::Lines(LinesTaken::Refused(refusal)),
         Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),

@@ -55,7 +55,7 @@ use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_executor: 2; radio: 4; }
+    contexts { app: 1; radio_executor: 2; radio: 4; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_executor, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio, hart 0, Hardware;
@@ -64,6 +64,17 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
+    sample: SampleToken = SamplePart => sample_entry, line 44, context profile, hart 0, Hardware;
+}
+
+type SamplePart = oer_soc_espressif_esp32s31_composition::sampler::SamplerPart<64>;
+pub(crate) fn sample_entry(part: &mut SamplePart) -> Leaves {
+    crate::addresses::look();
+    part.enter()
+}
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static SAMPLER: Place<OfSampler, oer_soc_espressif_esp32s31_composition::sampler::Memory<64>> = Place::new(oer_soc_espressif_esp32s31_composition::sampler::Memory::new()), in critical_data "sampler";
+    static SAMPLED: oer_soc_espressif_esp32s31_composition::sampler::Signal = oer_soc_espressif_esp32s31_composition::sampler::signal::<64, SampleToken, WakeToken>(), in critical_data "sampler_signal";
 }
 
 /// The radio level's line.
@@ -206,6 +217,7 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     Taken(service::Taken),
     Lines(service::LinesTaken),
+    Paged(service::Paged),
     Stopped(service::Stopped),
     Moved(service::Moved),
     Reinstalled(service::Reinstalled),
@@ -236,6 +248,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
             Self::Lines(answer) => frame.write(answer),
+            Self::Paged(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Moved(answer) => frame.write(answer),
             Self::Reinstalled(answer) => frame.write(answer),
@@ -348,7 +361,8 @@ type OfLane = Next<OfEnds>;
 /// The lane of the radio's task. The host asks for its lines, or it is off.
 static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfLane>;
+pub(crate) type OfPort = Next<OfSampler>;
+type OfSampler = Next<OfLane>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -367,6 +381,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         radio: radio_token,
         radio_alarm: radio_alarm_token,
         wifi,
+        sample,
     } = irq;
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -407,7 +422,23 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (release, rights) = rights.next();
     let (endings, rights) = rights.next();
     let (lane, rights) = rights.next();
+    let (sampler, rights) = rights.next();
 
+    let (sampler, ticks) = SAMPLER.take(sampler).split(
+        chip.timg1_alarm,
+        oer_soc_espressif_esp32s31_composition::sampler::Harts::Own,
+        &SAMPLED,
+    );
+    let mut ticks = hart.router().bind(sample, ticks);
+    let sample_hart = hart.on_hart();
+    let (mut sampler, _signal) = sampler.on(&mut ticks, &sample_hart);
+    if let oer_soc_espressif_esp32s31_composition::sampler::Stands::Idle(idle) = sampler.stands() {
+        if let Ok(period) =
+            oer_soc_espressif_esp32s31_composition::sampler::Period::new(Duration::from_micros(397))
+        {
+            idle.start(period);
+        }
+    }
     // The radio's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
     let (mut radio_line, resting, bound) =
