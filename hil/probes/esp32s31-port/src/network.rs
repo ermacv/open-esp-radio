@@ -35,7 +35,7 @@ const HEADER: usize = 14;
 const WAITING: usize = 16;
 /// Those of them that wait where the hardware wrote them. The others are copied, so that the ring
 /// has its places: a network of its own would copy or refuse them too.
-const HELD: usize = 6;
+const HELD: usize = 0;
 const _: () = {
     // The two ways', those on their way to the network, and the place that the engine leaves free.
     if HELD * 2 + UNITS + 1 >= STAGING {
