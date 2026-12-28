@@ -581,6 +581,22 @@ name = ".hot.text"
 span = "hot_text"
 region = "sram"
 requires = "hot-code"
+inputs = [
+    [".text._R*ieee80211_wire5frame*13DecodedHeader6decode*"],
+    [".text._R*memory_dma5arena7at_rest*9HandleSet*E4pick*"],
+    [".text._R*memory_dma5arena7at_rest*9HandleSet*E3put*"],
+    [".text._R*ieee80211_wire5frame*9MacHeader7control*"],
+    [".text._R*ManagementSubtype11___from_wire*"],
+    [".text._R*wifi_mac_receive_order*11ReceiveList*E4last*"],
+    [".text._R*ieee802116writes*9Interface4asks*"],
+    [".text._R*wifi_mac_receive_order*4Walk*E5close*"],
+    [".text._R*wifi_mac_receive_order*4Walk*E6linked*"],
+    [".text._R*WifiRxControlPrefixBbFormat17bb_format_variant*"],
+    [".text._R*ieee802114wifi*5Heard*8verified*"],
+    [".text._RNvX*wifi_mac_block7receive*5Atoms*4Port6cursor*"],
+    [".text._RNvX*wifi_mac_block7receive*5Atoms*4Port5rearm*"],
+    [".text._RNvX*wifi_mac_block7receive*5Atoms*"],
+]
 
 [[link.outputs]]
 image = "runtime"

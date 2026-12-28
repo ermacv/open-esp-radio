@@ -74,6 +74,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, ScanOutcome, StaEvent};
@@ -408,6 +409,10 @@ pub enum StaNotice {
         /// How the link is protected.
         security: LinkSecurity,
     },
+    /// The network of the link says that each of its access points has WPA3
+    /// ([`PersonalTransition::Over`]). The station takes its pre-shared key no more: from now on its
+    /// profile is [`StaSecurity::Wpa3`], until the next is given.
+    TransitionOver,
     /// The station left its network, or failed to join one.
     Disconnected(StaDisconnectReason),
 }
@@ -941,6 +946,7 @@ enum Change<T: StaTypes, C: InstanceChannel> {
         supplicant: RsnConnectedSupplicant,
         management: Option<ManagementProtection>,
         brings: Brings,
+        transition: PersonalTransition,
     },
 }
 
@@ -961,7 +967,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
     fn confirm(
         &mut self,
         response: EapolResponse,
-        supplicant: RsnConnectedSupplicant,
+        (supplicant, transition): (RsnConnectedSupplicant, PersonalTransition),
         management: Option<ManagementProtection>,
         brings: Brings,
     ) {
@@ -984,6 +990,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             connected.rsn = Some(ConnectedRsn {
                 management,
                 supplicant,
+                transition,
                 pmk,
                 spp,
                 pairwise: PairwiseResponse::Message4(response),
@@ -1049,7 +1056,8 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
                 supplicant,
                 management,
                 brings,
-            } => self.confirm(response, supplicant, management, brings),
+                transition,
+            } => self.confirm(response, (supplicant, transition), management, brings),
             Change::Establish(new) => self.establish(new),
         }
     }
@@ -1738,6 +1746,8 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
 struct ConnectedRsn {
     management: Option<ManagementProtection>,
     supplicant: RsnConnectedSupplicant,
+    /// What the access point said of its network in a Message 3.
+    transition: PersonalTransition,
     /// What a renewed pairwise key is derived from.
     pmk: Pmk,
     /// The association's, with which each receive rule of its interface is set.
@@ -1839,6 +1849,9 @@ impl ConnectedRsn {
     /// now takes what the new PTK authenticates.
     fn renewed(&mut self, keys: RsnPairwiseKeys, (now, within): (Instant, Duration)) {
         let deadline = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, within, now);
+        if let PersonalTransition::Over = keys.transition {
+            self.transition = PersonalTransition::Over;
+        }
         self.waiting = WaitingKeys::Empty;
         if self.pairwise.owed() {
             self.pairwise = PairwiseResponse::None;
@@ -2821,6 +2834,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             if let Some(terminal) = self.commands.poll() {
                 return Some(StaAction::CommandCompleted(terminal));
             }
+            if let Some(notice) = self.takes_wpa3_alone() {
+                return Some(StaAction::Notify(notice));
+            }
             // The link's change comes first, also after a transition of
             // this call: a station that left asks for its link back before
             // it owes anything that needs it.
@@ -2860,6 +2876,34 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
         })
+    }
+
+    /// The network of the link that stands said that its transition is over: the profile loses its
+    /// pre-shared key, whose erasure is its drop. A profile without one has nothing to lose, so this is said
+    /// once.
+    ///
+    /// SOURCE: Wi-Fi Alliance, WPA3 Specification 4.0, 9.3.2. The bits of modes that no station of ours has change
+    /// nothing.
+    fn takes_wpa3_alone(&mut self) -> Option<StaNotice> {
+        let State::Connected(Connected {
+            standing: Standing::Stands(_),
+            rsn:
+                Some(ConnectedRsn {
+                    transition: PersonalTransition::Over,
+                    ..
+                }),
+            ..
+        }) = &self.state
+        else {
+            return None;
+        };
+        let security = &mut self.profile.as_mut()?.security;
+        let StaSecurity::Wpa2AndWpa3 { credential, .. } = security else {
+            return None;
+        };
+        let credential = credential.duplicate();
+        *security = StaSecurity::Wpa3 { credential };
+        Some(StaNotice::TransitionOver)
     }
 
     /// The operation that the join's SAE exchange computes next, once: none while one is out, that of an
@@ -4838,7 +4882,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ) -> Change<T, C> {
         let RsnStaConnected {
             supplicant,
-            keys: RsnPairwiseKeys { pairwise, group },
+            keys:
+                RsnPairwiseKeys {
+                    pairwise,
+                    group,
+                    transition,
+                },
         } = connected;
         let Ok(group_word) = self.group_word(group.group()) else {
             return leave_handshake(handshake, ReasonCode::UNSPECIFIED);
@@ -4861,6 +4910,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 link_key: Some(new_key(handshake.bssid, pairwise.into_key())),
                 group_word,
             },
+            transition,
         }
     }
 

@@ -600,6 +600,21 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
         Some(AtBoot::Zeroed | AtBoot::Refused) if first => Contents::Zeroed,
         Some(AtBoot::Zeroed | AtBoot::Refused) => Contents::Continues(Range::Zeroed),
         Some(AtBoot::Kept) | None => match row.bytes {
+            // An image whose loader fills one region alone copies the rest itself.
+            Bytes::Loaded
+                if entry
+                    .load
+                    .map(|load| chip.region_name(image, load))
+                    .transpose()?
+                    .is_some_and(|load| load != region) =>
+            {
+                return Err(format!(
+                    "the {image:?} image's `{}` lies in `{region}`, where nothing loads it, and \
+                     no `copied` span fills it",
+                    row.name
+                )
+                .into());
+            }
             Bytes::Loaded => Contents::InPlace,
             Bytes::Reserved => Contents::Zeroed,
         },
@@ -1518,6 +1533,22 @@ mod tests {
             .find(|line| line.trim_start().starts_with(".isr.text "))
             .unwrap();
         assert!(isr.contains("AT(ALIGN((ADDR(.runtime.header)"), "{isr}");
+    }
+
+    #[test]
+    fn a_loaded_section_that_nothing_fills_is_refused() {
+        for name in [".text", ".rodata"] {
+            let mut inputs = inputs();
+            row(&mut inputs.rows, SectionImage::Runtime, name).region = LinkRegion::Sram;
+            let error = scripts_of(&inputs).unwrap_err().to_string();
+            assert!(error.contains(&format!("`{name}` lies in")), "{error}");
+        }
+        // The entry copies `.data` and clears `.bss`, wherever they lie.
+        for name in [".data", ".bss"] {
+            let mut inputs = inputs();
+            row(&mut inputs.rows, SectionImage::Runtime, name).region = LinkRegion::Sram;
+            scripts_of(&inputs).unwrap();
+        }
     }
 
     #[test]

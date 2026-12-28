@@ -32,6 +32,7 @@ use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStaResponseWait {
@@ -350,6 +351,9 @@ pub struct RsnPairwiseKeys {
     pub pairwise: RsnKeyInstall,
     /// The group keys, and Message 4.
     pub group: RsnGroupKeyInstallRequest,
+    /// What the access point says of its network, to a station that came by SAE: of any other it says
+    /// nothing (Wi-Fi Alliance, WPA3 Specification 4.0, 9.3.2).
+    pub transition: PersonalTransition,
 }
 
 impl RsnConnectedSupplicant {
@@ -565,7 +569,7 @@ enum KeysOf {
 /// The `keys` of the message `key` to install, and its answer.
 fn group_install(
     key: EapolKeyFrame<'_>,
-    RsnGroupKeys { gtk, igtk }: RsnGroupKeys,
+    RsnGroupKeys { gtk, igtk, .. }: RsnGroupKeys,
     response: RsnStaAnswer,
 ) -> RsnGroupKeyInstallRequest {
     RsnGroupKeyInstallRequest {
@@ -972,7 +976,12 @@ fn pairwise_keys(
     group: RsnGroupKeys,
 ) -> RsnPairwiseKeys {
     let response = RsnStaAnswer::Message4(key.replay_counter());
+    let transition = match association.akm {
+        Akm::Sae => group.transition,
+        Akm::Psk | Akm::PskSha256 => PersonalTransition::Unsaid,
+    };
     RsnPairwiseKeys {
+        transition,
         pairwise: RsnKeyInstall::pairwise(association.authenticator, ptk),
         group: group_install(key, group, response),
     }

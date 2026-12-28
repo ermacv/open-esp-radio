@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End};
 use oer_protocols_ieee80211_testing_radios::network::Network;
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Pace, Plan, STEADY, Shown, retry,
+    By, Do, FOREVER, Pace, Plan, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -76,5 +76,20 @@ fn a_station_of_each_mode_meets_an_access_point_of_each() {
         );
         assert_eq!(joins.links, Vec::from_iter(link), "{why}");
         assert_eq!(serves.links, joins.links, "{why}");
+    }
+}
+
+/// An access point of ours says it, a station of ours hears it, and its application is told behind the link.
+#[test]
+fn the_end_of_the_transition_goes_from_one_application_to_the_other() {
+    for (network, told) in [
+        (
+            Network::TransitionOver,
+            &[Told::Linked, Told::TransitionOver, Told::Disconnected][..],
+        ),
+        (Network::Wpa2AndWpa3, &[Told::Linked, Told::Disconnected]),
+    ] {
+        let (joins, _) = meeting(Network::Wpa2AndWpa3, network);
+        assert_eq!(joins.told, told);
     }
 }

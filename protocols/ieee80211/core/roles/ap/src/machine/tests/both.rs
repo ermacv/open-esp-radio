@@ -5,6 +5,9 @@ use super::table::{bring, check_on};
 use super::*;
 use FrameEnd::Delivered;
 
+/// A client by its number, and what is expected of it.
+type Kind<W> = (fn(u8) -> Client, W);
+
 const fn rsn(akm: Akm, management: FrameProtection) -> LinkSecurity {
     LinkSecurity::Rsn { akm, management }
 }
@@ -12,9 +15,7 @@ const fn rsn(akm: Akm, management: FrameProtection) -> LinkSecurity {
 #[test]
 fn each_client_joins_by_its_own_way_beside_the_others() {
     use FrameProtection::{Protected, Unprotected};
-    /// A kind of client, and how its link is protected.
-    type Way = (fn(u8) -> Client, LinkSecurity);
-    let ways: [Way; 4] = [
+    let ways: [Kind<LinkSecurity>; 4] = [
         (Client::new, rsn(Akm::Psk, Unprotected)),
         (Client::able, rsn(Akm::Psk, Protected)),
         (Client::sha256, rsn(Akm::PskSha256, Protected)),
@@ -131,4 +132,47 @@ fn open_system_admits_by_the_pre_shared_key_alone() {
         asks_for_less(&mut bench, &mut client),
         "0: link made, 0: association 0"
     );
+}
+
+/// The network's word that its transition is over goes to who came by SAE, and to nobody who came by the
+/// pre-shared key.
+#[test]
+fn the_end_of_the_transition_is_said_to_who_came_by_sae() {
+    use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
+    let security = ApSecurity::Wpa2AndWpa3 {
+        pmk: Pmk::from_bytes(PMK),
+        credential: credential(),
+        transition: PersonalTransition::Over,
+    };
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, security, CLIENTS);
+    let kinds: [Kind<bool>; 2] = [(Client::able, false), (Client::wpa3, true)];
+    for (at_place, (client, hears)) in kinds.into_iter().enumerate() {
+        let mut client = client(u8::try_from(at_place).unwrap() + 1);
+        if client.akm == Akm::Sae {
+            client.prove(&mut bench);
+        } else {
+            bench.hear(&client.authentication());
+            bench.end_of(at_place, Delivered);
+        }
+        bench.hear(&client.association());
+        bench.end_of(at_place, Delivered);
+        client.learn(&bench.frame);
+        bench.end_of(at_place, Delivered);
+        bench.hear(&client.message2());
+        let frame = message(&bench.frame);
+        let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
+        let plain = oer_portable_crypto_modes::rfc3394::unwrap(
+            &mut SoftwareAes128,
+            &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(
+                client.ptk().kek().as_bytes(),
+            ),
+            &mut wrapped,
+        )
+        .unwrap();
+        let said = plain
+            .windows(7)
+            .any(|octets| octets == PersonalTransition::over());
+        assert_eq!(said, hears);
+    }
 }

@@ -61,6 +61,7 @@ use oer_protocols_ieee80211_testing_model::{
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Child, branded};
@@ -437,14 +438,23 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                     Network::Wpa2 => ApSecurity::Wpa2 {
                                                         pmk: Pmk::from_bytes(PMK),
                                                     },
-                                                    Network::Wpa2AndWpa3 => {
+                                                    is @ (Network::Wpa2AndWpa3
+                                                    | Network::TransitionOver) => {
                                                         ApSecurity::Wpa2AndWpa3 {
                                                             pmk: Pmk::from_bytes(PMK),
                                                             credential: credential(),
+                                                            transition: if is
+                                                                == Network::TransitionOver
+                                                            {
+                                                                PersonalTransition::Over
+                                                            } else {
+                                                                PersonalTransition::Unsaid
+                                                            },
                                                         }
                                                     }
                                                     Network::Wpa3 => ApSecurity::Wpa3 {
                                                         credential: credential(),
+                                                        transition: PersonalTransition::Unsaid,
                                                     },
                                                 },
                                                 dtim_period: DtimPeriod::new(1).unwrap(),

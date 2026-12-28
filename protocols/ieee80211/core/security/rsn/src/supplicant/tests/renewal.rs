@@ -40,7 +40,8 @@ fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> Packet {
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(rsn, &[], &gtk, None).unwrap();
+    let plain =
+        RsnPlainKeyData::<64>::build(rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
     let frame = RsnTxFrame::<512>::message3(
         crate::Akm::Psk,

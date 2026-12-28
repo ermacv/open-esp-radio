@@ -25,8 +25,11 @@ enum Step {
     AesReset(Reset),
     Ecc(ClockGate),
     EccReset(Reset),
+    Sha(ClockGate),
+    ShaReset(Reset),
     GroupReleased,
     DsReleased,
+    HmacReleased,
     EcdsaReleased,
 }
 
@@ -118,6 +121,14 @@ fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
         was.reg_crypto_ecc_rst_en() != is.reg_crypto_ecc_rst_en(),
         Step::EccReset(is.reg_crypto_ecc_rst_en()),
     );
+    step(
+        was.reg_crypto_sha_clk_en() != is.reg_crypto_sha_clk_en(),
+        Step::Sha(is.reg_crypto_sha_clk_en()),
+    );
+    step(
+        was.reg_crypto_sha_rst_en() != is.reg_crypto_sha_rst_en(),
+        Step::ShaReset(is.reg_crypto_sha_rst_en()),
+    );
     for (was, is, released) in [
         (
             was.reg_crypto_rst_en(),
@@ -128,6 +139,11 @@ fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
             was.reg_crypto_ds_rst_en(),
             is.reg_crypto_ds_rst_en(),
             Step::DsReleased,
+        ),
+        (
+            was.reg_crypto_hmac_rst_en(),
+            is.reg_crypto_hmac_rst_en(),
+            Step::HmacReleased,
         ),
         (
             was.reg_crypto_ecdsa_rst_en(),
@@ -189,7 +205,12 @@ fn the_crystal_needs_no_reference_and_replaces_another_source() {
             std::vec![],
             std::vec![],
             std::vec![Step::Source(RegCryptoClkSrcSel::Xtal)],
-            std::vec![Step::GroupReleased, Step::DsReleased, Step::EcdsaReleased],
+            std::vec![
+                Step::GroupReleased,
+                Step::DsReleased,
+                Step::HmacReleased,
+                Step::EcdsaReleased
+            ],
         ]
     );
 }
@@ -241,6 +262,25 @@ fn ecc_runs_from_its_reset_and_closes_its_gate_alone() {
             std::vec![Step::EccReset(Asserted)],
             std::vec![Step::EccReset(Released)],
             std::vec![Step::Ecc(Disabled)],
+        ]
+    );
+}
+
+#[test]
+fn sha_runs_from_its_reset_and_closes_its_gate_alone() {
+    assert_eq!(
+        lent(0, |views| {
+            views.sha.run_from_reset();
+            views.sha.reset();
+            views.sha.close();
+        }),
+        [
+            std::vec![Step::Sha(Enabled)],
+            std::vec![Step::ShaReset(Asserted)],
+            std::vec![Step::ShaReset(Released)],
+            std::vec![Step::ShaReset(Asserted)],
+            std::vec![Step::ShaReset(Released)],
+            std::vec![Step::Sha(Disabled)],
         ]
     );
 }

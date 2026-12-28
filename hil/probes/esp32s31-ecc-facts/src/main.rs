@@ -11,6 +11,8 @@ mod bench;
 #[cfg(target_arch = "riscv32")]
 mod clocks;
 #[cfg(target_arch = "riscv32")]
+mod hashes;
+#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
 mod operate;

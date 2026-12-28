@@ -2022,6 +2022,8 @@ dependencies = [
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
  "p256",
+ "sha1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2298,6 +2300,8 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "p256",
  "serde_json",
+ "sha1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2652,6 +2656,17 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "p256",
+]
+
+[[package]]
+name = "oer-ip-espressif-sha-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
 ]
 
 [[package]]
@@ -4113,6 +4128,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
@@ -4463,6 +4479,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",

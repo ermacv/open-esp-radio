@@ -382,6 +382,7 @@ impl Root {
             timer_group1,
             aes,
             ecc,
+            sha,
             crypto_clock,
             secondary_launch,
             cache_counters,
@@ -519,6 +520,7 @@ impl Root {
                     crate::peripherals::crypto_clocks::Reference240::new(crypto_clock.reference240),
                 ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
+                sha: crate::peripherals::sha::ShaParts::new(sha),
                 system_timer: adoption::SystemTimerParts {
                     timer: system_timer::system_timer(system_timer),
                     clock: self.clock_counter,

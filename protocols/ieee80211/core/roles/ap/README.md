@@ -139,6 +139,10 @@ that names several is refused. What is said above of SAE holds for one that join
 | came by Open System | by a PMKSA of the cache that it names, else refused with status 53 | joins |
 | is authorized | is asked first whether it holds its association, where that protects its management frames | the same |
 
+The profile of a network that has SAE says too whether the transition to it is over (`PersonalTransition`, section 9
+there): `Over` goes in Message 3 to who came by SAE, whose stations then join no access point of this name by a
+pre-shared key. Whether each of them has WPA3 the application knows alone, so nothing here says it by itself.
+
 `ApNotice::Joined` says by which AKM a client joined and whether its management frames are protected.
 
 ## Protected management frames

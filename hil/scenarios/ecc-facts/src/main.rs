@@ -2,7 +2,7 @@
 //! `esp32s31-ecc-facts`. Every number the image answers is a measure of the
 //! results file.
 //!
-//! A case fails when a result differs from the host's own curve or AES, when
+//! A case fails when a result differs from the host's own curve, AES or hashes, when
 //! a calculation does not end, and when a product after an operation that was
 //! let go is wrong. The borders pass when answered: their table is the result.
 #![forbid(unsafe_code)]
@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
-    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Encrypt, Encrypted,
-    End, Find, Found, Look, Looked, Number, Operands, Operate, Operated, Operation, Parity, Point,
-    Request, SoftwareWork, Source, Work,
+    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compress, Compute, Computed, Encrypt,
+    Encrypted, End, Find, Found, Hash, HashKind, Hashed, Look, Looked, Number, Operands, Operate,
+    Operated, Operation, Parity, Point, Request, SoftwareWork, Source, Work,
 };
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_values_counter::Ticks;
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 15] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -41,6 +41,10 @@ const CASES: [Case; 12] = [
     Case {
         name: "scalars",
         run: scalars,
+    },
+    Case {
+        name: "points",
+        run: points,
     },
     Case {
         name: "borders",
@@ -73,6 +77,14 @@ const CASES: [Case; 12] = [
     Case {
         name: "aes",
         run: aes,
+    },
+    Case {
+        name: "hashes",
+        run: hashes,
+    },
+    Case {
+        name: "hashes-in-software",
+        run: hashes_in_software,
     },
 ];
 
@@ -425,6 +437,8 @@ fn operands(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// How often each of the chosen products is made.
 const TURNS: u16 = 16;
+/// How often each point's is.
+const POINT_TURNS: u16 = 4;
 
 /// The products whose times are compared: one point by the scalars' borders, by those of few ones and of
 /// many and by some at random, and other points by one of these.
@@ -491,6 +505,130 @@ fn scalars(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Points of a small y, each by its y and its x: a root of x^3 - 3 x + b - y^2 modulo p, computed apart.
+/// The reference takes each only if it lies on the curve.
+const LOW: [(u32, Number); 4] = [
+    (
+        1,
+        [
+            0xa50b_b96c,
+            0x20a9_feb2,
+            0x7e11_a9de,
+            0x3cbd_d6b4,
+            0x0909_2bc4,
+            0x50f6_6362,
+            0xf60d_05f7,
+            0x09e7_8d4e,
+        ],
+    ),
+    (
+        4,
+        [
+            0x07e6_13ca,
+            0xf30a_7a87,
+            0x216f_d3c8,
+            0x860e_d577,
+            0x785c_0bfc,
+            0x7cc2_16b6,
+            0x9e2f_17b8,
+            0x7faf_b72b,
+        ],
+    ),
+    (
+        5,
+        [
+            0xde8d_e1d7,
+            0xb176_f692,
+            0x8410_22ca,
+            0x4cff_af35,
+            0xeb34_5f84,
+            0x0a92_738c,
+            0x46cd_60d8,
+            0xd732_5d76,
+        ],
+    ),
+    (
+        6,
+        [
+            0x8791_4a78,
+            0x077d_5a71,
+            0x8e3d_c5b2,
+            0x9791_31e2,
+            0x97d7_ab3f,
+            0x731d_bdaf,
+            0x1da3_1d68,
+            0x9b21_c2de,
+        ],
+    ),
+];
+
+/// The random points of [`points`], and those of a small x.
+const POINTS: usize = 64;
+const SMALL: usize = 8;
+
+/// Whether the time of a product in the constant-time mode tells of its point: one random scalar by random
+/// points and by points of which a coordinate is small. From the crystal the products are to take one time, to the
+/// cycle.
+fn points(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    let k = draw.scalar();
+    let mut cells = Vec::new();
+    for number in 0..POINTS {
+        cells.push((format!("random-{number}"), draw.point()));
+    }
+    let low = (0..).filter_map(|x| {
+        let point = reference::Point::decompressed(&small(x), Parity::Even)?;
+        Some((format!("x-{x}"), point))
+    });
+    cells.extend(low.take(SMALL));
+    for (y, x) in &LOW {
+        let point = reference::Point::of(x, &small(*y))
+            .ok_or_else(|| Failure::Fail(format!("no point has the y {y} by the x given")))?;
+        cells.push((format!("y-{y}"), point));
+    }
+    for (source, source_name) in SOURCES {
+        let of = |point: &reference::Point| {
+            let (px, py) = point.words();
+            Operands {
+                k,
+                px,
+                py,
+                ..Operands::default()
+            }
+        };
+        // The first calculation of a source finds the image's code out of the cache.
+        if let Some((_, point)) = cells.first() {
+            calculate(cx, source, Work::MultiplyConstantTime, of(point))?;
+        }
+        let mut spreads = vec![Spread::EMPTY; cells.len()];
+        for _ in 0..POINT_TURNS {
+            for ((_, point), spread) in cells.iter().zip(&mut spreads) {
+                let end = calculate(cx, source, Work::MultiplyConstantTime, of(point))?;
+                spread.add(Ticks::new(end.cycles));
+            }
+        }
+        for ((cell, _), spread) in cells.iter().zip(&spreads) {
+            cx.measure(format!("points/{source_name}/{cell}"), spread.value());
+        }
+        if source == Source::Crystal {
+            let least = spreads.iter().map(|spread| spread.least).min();
+            let most = spreads.iter().map(|spread| spread.most).max();
+            check(
+                least == most,
+                format!(
+                    "{source_name}: the products of one scalar take from {least:?} to {most:?}"
+                ),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The number `value`.
+const fn small(value: u32) -> Number {
+    [value, 0, 0, 0, 0, 0, 0, 0]
 }
 
 /// What each calculation answers where the contract stops.
@@ -919,6 +1057,83 @@ fn aes(cx: &mut Cx<'_>) -> Result<(), Failure> {
             ),
             other => return Err(Failure::Fail(format!("aes from {name}: {other:?}"))),
         }
+    }
+    Ok(())
+}
+
+const HASHES: [(HashKind, &str); 2] = [(HashKind::Sha1, "sha1"), (HashKind::Sha256, "sha256")];
+
+/// A message of [`RUNS`] equal blocks by each hash, from both sources at each protection level of
+/// their clock, a block of the other hash between every two.
+fn hashes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (source, from) in SOURCES {
+        for level in 0..=3 {
+            for (kind, name) in HASHES {
+                let (block, between) = (draw.message(), draw.message());
+                let other = match kind {
+                    HashKind::Sha1 => HashKind::Sha256,
+                    HashKind::Sha256 => HashKind::Sha1,
+                };
+                let asked = Hash {
+                    source,
+                    level,
+                    kind,
+                    blocks: RUNS,
+                    block,
+                    between,
+                };
+                let cell = format!("{name}/{from}/level-{level}");
+                match cx.call(asked, ANSWER)? {
+                    Hashed::Ended(end)
+                        if end.state.starts_with(&reference::hashed(kind, block, RUNS))
+                            && end
+                                .between
+                                .starts_with(&reference::hashed(other, between, 1)) =>
+                    {
+                        cx.measure(
+                            format!("hash/{cell}"),
+                            json!({
+                                "blocks": RUNS,
+                                "first": end.first,
+                                "next": [end.next.least, end.next.most],
+                                "whole": [end.whole.least, end.whole.most],
+                                "seen-busy": end.seen_busy,
+                                "erased-state-and-block": end.erased,
+                            }),
+                        );
+                    }
+                    answer => return Err(Failure::Fail(format!("{cell}: {answer:x?}"))),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The same by the crates on the hart.
+fn hashes_in_software(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (kind, name) in HASHES {
+        let block = draw.message();
+        let told = cx.call(
+            Compress {
+                kind,
+                blocks: RUNS,
+                block,
+            },
+            ANSWER,
+        )?;
+        if !told
+            .state
+            .starts_with(&reference::hashed(kind, block, RUNS))
+        {
+            return Err(Failure::Fail(format!("{name}: {told:x?}")));
+        }
+        cx.measure(
+            format!("hash/{name}/software"),
+            json!({ "blocks": RUNS, "cycles": [told.cycles.least, told.cycles.most] }),
+        );
     }
     Ok(())
 }

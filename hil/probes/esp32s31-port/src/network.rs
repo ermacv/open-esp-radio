@@ -21,7 +21,7 @@ use oer_protocols_network_contracts_ethernet::{
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 
 use crate::ask::To;
-use crate::memory::{Behind, Block, COPIES, Held, NetPort, SIDES};
+use crate::memory::{Behind, Block, COPIES, Held, NetPort, SIDES, STAGING, UNITS};
 use crate::radio::Identity;
 
 /// The address of a group's frames.
@@ -29,7 +29,20 @@ const EVERYBODY: [u8; 6] = [0xff; 6];
 /// An Ethernet header's octets.
 const HEADER: usize = 14;
 /// The received units that wait at the most to be forwarded, of one peer.
-const HELD: usize = 2;
+///
+/// A peer sends one in 2 ms. The longest wait that the frames of a relay make for each other is by two
+/// queues: video's frame with its seven attempts, each 34 us and 15 slots of 9 us before it, 108 us
+/// on the air at OFDM 24 Mb/s and 44 us for its answer, is 2.3 ms; voice's seven before them, of
+/// seven slots, 1.8 ms. The peers' own frames take a third of the air meanwhile: 6 ms, three frames.
+/// By one queue a frame goes once, and the wait is under 1 ms. Six are 12 ms: the rest is for what
+/// this does not count, the channel's other users and the radio's level. The deepest is counted.
+const HELD: usize = 6;
+const _: () = {
+    // The two ways', those on their way to the network, and the place that the engine leaves free.
+    if HELD * 2 + UNITS + 1 >= STAGING {
+        panic!("the ring has a place for the next unit");
+    }
+};
 /// The bound of a wait, far above the time of the frames of one request.
 const BOUND: Duration = Duration::from_secs(5);
 
@@ -113,6 +126,10 @@ pub(crate) struct Network {
 }
 
 /// What it has to send.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one value, which stays in the network's place: the frames that wait are there while a relay is"
+)]
 enum Work {
     Nothing,
     Offers(Offers),
@@ -587,6 +604,8 @@ fn reads(
             {
                 // There was room as it was asked for.
                 let _full = way.waiting.push_back(held);
+                let deep = u16::try_from(way.waiting.len()).unwrap_or(u16::MAX);
+                way.counts.deepest = way.counts.deepest.max(deep);
             }
         }
         Taken::Copied(mut frame) => {
