@@ -11,9 +11,9 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, GroupHeard, Join, Joined, Level, LinesTaken,
-    Listening, Moved, Probed, Queues, RateSet, Received, Refusal, Reinstalled, Renew, Renewed,
-    Settled, Stay, Stopped, TakenBack,
+    self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
+    Level, LinesTaken, Listening, Moved, Probed, Queues, RateSet, Received, Refusal, Reinstalled,
+    Renew, Renewed, Settled, Stay, Stopped, TakenBack,
 };
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
@@ -357,6 +357,9 @@ async fn live<'id, 'w>(
                     Ask::SetRate(rate) => {
                         radio.ends.rates.at.set(rate);
                         Reply::Host(Answer::RateSet(RateSet::Set))
+                    }
+                    Ask::WatchChannel(micros) => {
+                        Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
@@ -818,6 +821,29 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             Granted::None => Agreed::Declined,
             Granted::Waits => Agreed::Hung,
         })
+    }
+
+    /// How busy the channel is, window behind window of `micros`: the radio goes on meanwhile.
+    async fn watches(&mut self, micros: u32, timer: &RadioTimer<'_>) -> ChannelWatched {
+        let mut windows = [service::Window::default(); service::WINDOWS];
+        for window in &mut windows {
+            let began = timer.now();
+            let Some(first) = self.port.channel_busy() else {
+                return ChannelWatched::Refused(Refusal::NotUp);
+            };
+            let until = began.saturating_add(Duration::from_micros(micros.into()));
+            while timer.now() < until {
+                let _passed = self.pass(timer, timer.wait_until(until)).await;
+            }
+            let Some(last) = self.port.channel_busy() else {
+                return ChannelWatched::Refused(Refusal::NotUp);
+            };
+            *window = service::Window {
+                lasted: timer.now().saturating_duration_since(began).record_micros(),
+                busy: last.since(first).count(),
+            };
+        }
+        ChannelWatched::Watched(windows)
     }
 
     /// Put another key in the place of a peer's.

@@ -8,12 +8,12 @@ use std::time::Duration;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
-    Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup,
-    Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Listen,
-    Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate,
-    RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed,
-    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take,
-    Taken, TakenBack, Traffic, Way as Ends,
+    Category, ChannelWatched, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
+    HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
+    Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
+    Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
+    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
+    Stopped, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -143,6 +143,8 @@ const RELAYS: u16 = 5;
 /// The pace of each. The access point sends as often as both together, and has one chain on the air:
 /// two stations that leave no pause take most of the air from it.
 const RELAY_PACE: Pace = Pace::Every { micros: 2_000 };
+/// The most that others may use of the channel before a relay, in percent of the time.
+const BUSY_PERCENT: u32 = 100;
 /// The number of a station's first frame there: no frame of one has a number of the other's.
 const RELAYED_FROM: [u16; 2] = [0, 10_000];
 /// The frames under which a link ends.
@@ -459,6 +461,26 @@ enum Beside {
     TwoQueues,
 }
 
+/// How busy the access point's channel is before it sends anything, in 0.8 s: a case that waits for the
+/// channel is not begun where others hold it.
+fn channel_is_clear(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+    let watched = cx.device(AP)?.call(WatchChannel { micros: 50_000 }, STEP)?;
+    keep(cx, AP, &format!("{name}/channel"), &watched);
+    let ChannelWatched::Watched(windows) = watched else {
+        return Err(Failure::Fail(format!("{name}: {AP}: {watched:?}")));
+    };
+    let sum = |of: fn(&Window) -> u32| windows.iter().map(of).fold(0_u32, u32::saturating_add);
+    let (busy, lasted) = (sum(|window| window.busy), sum(|window| window.lasted));
+    let percent = busy.saturating_mul(100).checked_div(lasted).unwrap_or(100);
+    if percent > BUSY_PERCENT {
+        return Err(Failure::Incomplete(format!(
+            "{name}: channel {HOME} is busy for {percent} % of the time before the case sends, above \
+             {BUSY_PERCENT}: others use it, and the case was not begun"
+        )));
+    }
+    Ok(())
+}
+
 /// [`relay`] at one rate.
 fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(), Failure> {
     for role in boards() {
@@ -466,6 +488,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
         check(set == RateSet::Set, format!("relay: {role}: {set:?}"))?;
         take(cx, role)?;
     }
+    channel_is_clear(cx, &format!("relay/{name}"))?;
     let over = match beside {
         Beside::TwoQueues => Queues::Two,
         Beside::Nothing | Beside::Moves => Queues::One,
