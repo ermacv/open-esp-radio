@@ -651,7 +651,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 
 | Subject | Contract |
 |---|---|
-| The packages that hold `unsafe` and what each argues from, lint catalogues, panic budgets, and a finished future that is polled again | [docs/unsafe.md](docs/unsafe.md) |
+| The packages that hold `unsafe` and what each argues from, lint catalogues and panic budgets | [docs/unsafe.md](docs/unsafe.md) |
 | Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers and `read-observed` words | [register model](build/registers/model/README.md) |
