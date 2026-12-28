@@ -14,7 +14,9 @@ use crate::{
     },
     calibration::estimator::{QuarterDb, SixteenthDb, phy_linear_to_db},
     fault::PhyFault,
-    tx::power_detector::sar_signal_reference,
+    tx::dc_offset::TransmitDcPoints,
+    tx::power_detector::{ReferenceCodes, SignalReference},
+    tx::sar::SarCode,
 };
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
@@ -93,7 +95,7 @@ pub(crate) const POWER_OFFSET: SixteenthDb = SixteenthDb::new(360);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCalibrationParameters {
-    pub dco: [u16; 4],
+    pub dco: TransmitDcPoints,
 }
 
 /// The forced value of the second transmit DCO point: the transmit path
@@ -101,6 +103,7 @@ pub struct PhyTxCalibrationParameters {
 const TX_PATH_FORCE: u16 = crate::analog::pbus::TX_PATH as u16 + 0x1c0;
 
 const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
+    let [dc_first_a, dc_first_b, dc_second_a, dc_second_b] = parameters.dco.forces();
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
         1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
@@ -116,22 +119,10 @@ const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> For
             PbusPoint::new(Selector::RftxB, PbusPath::First),
             TX_PATH_FORCE,
         ),
-        11 => ForceTest::new(
-            PbusPoint::new(Selector::DcoA, PbusPath::First),
-            parameters.dco[0],
-        ),
-        12 => ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::First),
-            parameters.dco[1],
-        ),
-        13 => ForceTest::new(
-            PbusPoint::new(Selector::DcoA, PbusPath::Second),
-            parameters.dco[2],
-        ),
-        _ => ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            parameters.dco[3],
-        ),
+        11 => dc_first_a,
+        12 => dc_first_b,
+        13 => dc_second_a,
+        _ => dc_second_b,
     }
 }
 
@@ -152,14 +143,14 @@ const fn tx_work_pbus(index: u8) -> ForceTest {
 
 /// The power of a SAR sample over the reference's, by the ROM's `phy_get_power_db`: sixteenths of
 /// a decibel.
-pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> SixteenthDb {
-    let signal = sar_signal_reference(sample, reference_codes);
+pub(crate) fn phy_tx_power_db(sample: SarCode, reference_codes: ReferenceCodes) -> SixteenthDb {
+    let SignalReference { signal, reference } = reference_codes.signal_reference(sample);
     // The ROM's halfword store of the difference.
     SixteenthDb::new(
-        phy_linear_to_db(i32::from(signal[0]), 3)
+        phy_linear_to_db(i32::from(signal), 3)
             .get()
             .wrapping_add(POWER_OFFSET.get())
-            .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3).get()),
+            .wrapping_sub(phy_linear_to_db(i32::from(reference), 3).get()),
     )
 }
 
@@ -168,7 +159,7 @@ pub struct PhyPowerAttenuationRequest {
     pub tone_selector: crate::hardware::ToneSelector,
     pub initial_attenuation: ToneAttenuation,
     pub target_power: QuarterDb,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -262,7 +253,7 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapParameters {
     pub environment: PhyTxCalibrationParameters,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 /// The attenuation the capacitance's first channel starts its search from.
@@ -726,7 +717,7 @@ pub(crate) fn tx_cap_search<
     while let Some(this) = bank {
         let writes = this.read(&TX_CAP_WRITES);
         let mut best = tx_cap_max(this);
-        let mut best_sample = 0_u16;
+        let mut best_sample = SarCode::new(0);
         let mut candidate = Some(tx_cap_max(this));
         while let Some(value) = candidate {
             crate::analog::i2c::write_field(

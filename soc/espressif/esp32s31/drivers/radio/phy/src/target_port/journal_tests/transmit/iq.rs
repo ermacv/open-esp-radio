@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
+use crate::calibration::iq::IqCorrection;
 use crate::tx::iq::{
     PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
     PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters, PhyTxIqMisPowerRequest,
@@ -46,9 +47,12 @@ const fn sample_of_signal(signal: u16) -> u16 {
 fn at_power(power: i16) -> u16 {
     (0..0x1000)
         .find(|&sample| {
-            crate::tx::calibration::phy_tx_power_db(sample, REFERENCE_CODES)
-                .quarters()
-                .get()
+            crate::tx::calibration::phy_tx_power_db(
+                crate::tx::sar::SarCode::new(sample),
+                crate::ReferenceCodes::halfwords(REFERENCE_CODES),
+            )
+            .quarters()
+            .get()
                 == power
         })
         .expect("a sample of that power")
@@ -300,7 +304,7 @@ fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest 
         environment: ENVIRONMENT,
         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x40),
         selector: crate::hardware::ToneSelector::Calibration,
-        reference_codes: REFERENCE_CODES,
+        reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
     }
 }
 
@@ -357,7 +361,7 @@ fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
                     tx_iq_linear_power::<_>(
                         counter,
                         hardware,
-                        codes,
+                        crate::ReferenceCodes::halfwords(codes),
                         if cleared {
                             crate::tx::sar::ToneArm::Cleared
                         } else {
@@ -410,7 +414,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                         polarity,
                         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x2c),
                         selector: crate::hardware::ToneSelector::Calibration,
-                        reference_codes: REFERENCE_CODES,
+                        reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                     },
                     record,
                     WaitSite::TxIq,
@@ -458,7 +462,7 @@ fn covered_at(
                         attenuation,
                     ),
                     selector: crate::hardware::ToneSelector::Calibration,
-                    reference_codes: REFERENCE_CODES,
+                    reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                 },
                 record,
                 WaitSite::TxIq,
@@ -518,8 +522,8 @@ fn the_cover_moves_three_times_then_by_the_rounded_average_of_four() {
     let (result, record) = covered(listed(7 * 16, moving), MOVED);
     let outcome = result.expect("the cover ends");
     assert_eq!(
-        (outcome.gain, outcome.phase, outcome.iterations),
-        (-31, -60, 7)
+        (outcome.correction, outcome.iterations),
+        (IqCorrection::new(-31, -60), 7)
     );
     assert_eq!(record, PhyRecord::CLEAN);
 }
@@ -543,7 +547,7 @@ fn the_cover_rounds_its_average_at_the_half() {
     written[7] = (-1, 0);
     let (result, record) = covered(samples, written);
     let outcome = result.expect("the cover ends");
-    assert_eq!((outcome.gain, outcome.phase), (-1, 0));
+    assert_eq!(outcome.correction, IqCorrection::new(-1, 0));
     assert_eq!(record, PhyRecord::CLEAN);
 }
 
@@ -578,14 +582,10 @@ fn each_form_nests_its_levels_in_the_vendor_s_order() {
                 written: MOVED,
             },
         );
-        // SOURCE: libphy `phy_rfcal_txiq`: (-31 & 0x3f) << 7 is 0x1080,
-        // -60 & 0x7f is 0x44.
         assert_eq!(
             result,
             Ok(PhyTxIqCalibrationOutcome {
-                coefficient: 0x10c4,
-                gain: -31,
-                phase: -60,
+                correction: IqCorrection::new(-31, -60),
                 attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x40),
             }),
             "{variant:?}"
@@ -664,7 +664,7 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
             },
         );
         assert_eq!(
-            result.map(|outcome| (outcome.attenuation.byte(), outcome.coefficient)),
+            result.map(|outcome| (outcome.attenuation.byte(), outcome.correction.word())),
             Ok((found, 0)),
             "{power:#x}"
         );
@@ -842,7 +842,7 @@ fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitP
             initial_attenuation,
         ),
         environment: ENVIRONMENT,
-        reference_codes: REFERENCE_CODES,
+        reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
     }
 }
 
@@ -1099,7 +1099,10 @@ fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
         let outcome = result.expect("the root ends");
         assert_eq!(record, PhyRecord::CLEAN, "{initial:#x}");
         assert_eq!(
-            (outcome.coefficient, outcome.external_dcode),
+            (
+                [outcome.correction.word(), outcome.loopback.word()],
+                outcome.external_dcode
+            ),
             ([0, 0], external_dcode),
             "{initial:#x} {dcode:?}"
         );
@@ -1131,7 +1134,10 @@ fn the_root_s_outcome_holds_each_phase_s_coefficients_in_order() {
             ],
         },
     );
-    assert_eq!(result.map(|outcome| outcome.coefficient), Ok([0x10c4, 0]));
+    assert_eq!(
+        result.map(|outcome| [outcome.correction.word(), outcome.loopback.word()]),
+        Ok([0x10c4, 0])
+    );
     assert_eq!(record, PhyRecord::CLEAN);
 }
 

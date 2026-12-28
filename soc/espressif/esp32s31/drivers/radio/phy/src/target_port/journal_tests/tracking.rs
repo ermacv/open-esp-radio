@@ -218,13 +218,13 @@ fn results(
 ) -> (
     [crate::tracking::Temperature; 3],
     crate::analog::dcode::PhyDcodeOutcome,
-    [[u16; 4]; 3],
+    [crate::TransmitDcPoints; 3],
     crate::rx::gain_calibration::PhyRxGainTables,
 ) {
     (
         state.calibration_references(),
         *state.tx_results().dcode(),
-        state.tx_dc_pwdet_parameters().dco,
+        state.tx_results().dc().power_detector_rows(),
         state.rx_gain_tables(),
     )
 }
@@ -297,10 +297,7 @@ fn transmit_due(state: &mut PhyState) {
 /// give, so that each write of the pass shows.
 fn fresh(state: &mut PhyState) {
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes: [0x5a; 8] });
-    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-        dco: [[0x1a5; 4]; 3],
-        total_measurements: 0,
-    });
+    state.set_power_detector_rows([crate::TransmitDcPoints::of([0x1a5; 4]); 3]);
 }
 
 /// The program's pass with `threshold` over a state `prepare` set.
@@ -1401,8 +1398,8 @@ fn vendor_tx_power<A: Answers>(
                 gain.radio,
                 gain.baseband.word(),
                 gain.digital,
-                seed,
-                config,
+                seed.codes(),
+                config.word(),
             ),
         );
     }

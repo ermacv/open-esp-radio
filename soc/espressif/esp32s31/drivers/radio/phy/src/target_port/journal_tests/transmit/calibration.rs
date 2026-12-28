@@ -108,7 +108,7 @@ mod power_attenuation {
                 initial_attenuation.cast_signed(),
             ),
             target_power: crate::calibration::estimator::QuarterDb::new(0),
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -421,7 +421,7 @@ mod tx_cap {
     fn parameters() -> PhyTxCapParameters {
         PhyTxCapParameters {
             environment: ENVIRONMENT,
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -466,7 +466,7 @@ mod tx_cap {
                             initial_attenuation:
                                 crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                             target_power: crate::calibration::estimator::QuarterDb::new(0x28),
-                            reference_codes: LOW_REFERENCE_CODES,
+                            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
                         },
                         &mut record,
                         WaitSite::TxCap,

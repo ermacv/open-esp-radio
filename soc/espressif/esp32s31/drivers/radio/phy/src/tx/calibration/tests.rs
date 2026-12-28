@@ -3,7 +3,10 @@ use super::*;
 #[test]
 fn power_db_uses_explicit_reference_codes_and_the_offset_360() {
     // 36 from the codes, plus the offset `phy_param[14..15]`.
-    assert_eq!(phy_tx_power_db(100, [90, 110]), SixteenthDb::new(396));
+    assert_eq!(
+        phy_tx_power_db(SarCode::new(100), ReferenceCodes::halfwords([90, 110])),
+        SixteenthDb::new(396)
+    );
 }
 
 #[test]

@@ -23,6 +23,11 @@
 
 use core::num::NonZeroU32;
 
+use crate::tx::{
+    dc_offset::{DcoMove, TransmitDcCode},
+    sar::SarCode,
+};
+
 /// The distance between a fit's points, in codes. SOURCE: a
 /// replay of HW_S31_TX_DC_DENSE_SCAN_20261212: at 12, no triple of 12 000
 /// was without a vertex and the vertex lay within 0.8 codes of the least in nine of ten
@@ -49,24 +54,24 @@ const _: () = {
 };
 
 /// The highest code of a DCO component's field.
-const FIELD_MAX: u16 = crate::tx::dc_offset::MAX_DCO;
+const FIELD_MAX: u16 = TransmitDcCode::clamped(u16::MAX).get();
 
 /// The centres whose three points lie in the field.
-const LOWEST_CENTRE: u16 = SPACING;
-const HIGHEST_CENTRE: u16 = {
+const LOWEST_CENTRE: TransmitDcCode = TransmitDcCode::clamped(SPACING);
+const HIGHEST_CENTRE: TransmitDcCode = {
     if FIELD_MAX < 2 * SPACING {
         panic!("the field holds no three points");
     }
-    FIELD_MAX - SPACING
+    TransmitDcCode::clamped(FIELD_MAX - SPACING)
 };
 
 /// `code` brought into `LOWEST_CENTRE..=HIGHEST_CENTRE`, which the bounds'
 /// const items order (`HIGHEST_CENTRE` is `FIELD_MAX - SPACING`, at least
 /// `SPACING`).
-const fn centred(code: u16) -> u16 {
-    if code < LOWEST_CENTRE {
+const fn centred(code: TransmitDcCode) -> TransmitDcCode {
+    if code.get() < LOWEST_CENTRE.get() {
         LOWEST_CENTRE
-    } else if code > HIGHEST_CENTRE {
+    } else if code.get() > HIGHEST_CENTRE.get() {
         HIGHEST_CENTRE
     } else {
         code
@@ -83,18 +88,18 @@ const TWO: NonZeroU32 = match NonZeroU32::new(2) {
 pub(crate) enum Vertex {
     /// A fit's vertex lay within its points: its code, rounded to the
     /// nearest, a half away from the fit's centre.
-    Found { code: u16 },
+    Found { code: TransmitDcCode },
     /// No fit had a vertex within its points: three equal readings, a
     /// move the field's edge refused, or [`FIT_LIMIT`] fits spent. The
     /// code of the least reading measured: of equals among the first
     /// three the centre's, then the low point's, and after them the first
     /// measured.
-    Missed { code: u16 },
+    Missed { code: TransmitDcCode },
 }
 
 impl Vertex {
     /// The code to keep, found or not.
-    pub(crate) const fn code(self) -> u16 {
+    pub(crate) const fn code(self) -> TransmitDcCode {
         match self {
             Self::Found { code } | Self::Missed { code } => code,
         }
@@ -114,8 +119,8 @@ pub(crate) struct Searched {
 /// One code and its reading.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Point {
-    code: u16,
-    reading: u16,
+    code: TransmitDcCode,
+    reading: SarCode,
 }
 
 /// What three readings at `centre - SPACING`, `centre` and
@@ -123,10 +128,10 @@ struct Point {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fit {
     /// The vertex lies within the points: its code.
-    Vertex(u16),
+    Vertex(TransmitDcCode),
     /// No vertex within the points: the outer point of the lower reading,
     /// where the next fit centres.
-    Toward(u16),
+    Toward(TransmitDcCode),
     /// No direction: the outer readings equal and the centre not below
     /// them.
     Flat,
@@ -138,9 +143,9 @@ enum Fit {
 /// D > 0 the vertex lies `SPACING`·(y₋ − y₊) / (2·D) from the centre.
 fn fit(low: Point, centre: Point, high: Point) -> Fit {
     let (below, middle, above) = (
-        i32::from(low.reading),
-        i32::from(centre.reading),
-        i32::from(high.reading),
+        i32::from(low.reading.get()),
+        i32::from(centre.reading.get()),
+        i32::from(high.reading.get()),
     );
     let toward_lower = || {
         if below < above {
@@ -195,12 +200,12 @@ fn fit(low: Point, centre: Point, high: Point) -> Fit {
     let Ok(offset) = u16::try_from(rounded) else {
         return Fit::Flat;
     };
-    let code = if numerator > 0 {
-        centre.code.saturating_add(offset)
+    let direction = if numerator > 0 {
+        DcoMove::Up
     } else {
-        centre.code.saturating_sub(offset)
+        DcoMove::Down
     };
-    Fit::Vertex(code)
+    Fit::Vertex(centre.code.moved(offset, direction))
 }
 
 /// The search of one DCO component's code from `start`: three readings
@@ -220,8 +225,8 @@ fn fit(low: Point, centre: Point, high: Point) -> Fit {
 ///
 /// The first error of `measure`.
 pub(crate) fn search<E>(
-    start: u16,
-    mut measure: impl FnMut(u16) -> Result<u16, E>,
+    start: TransmitDcCode,
+    mut measure: impl FnMut(TransmitDcCode) -> Result<SarCode, E>,
 ) -> Result<Searched, E> {
     let mut search = Search::new(start);
     loop {
@@ -239,7 +244,7 @@ pub(crate) fn search<E>(
 /// measured so far.
 struct Search {
     /// The centre of the fit being filled.
-    centre: u16,
+    centre: TransmitDcCode,
     phase: Phase,
     /// The fits taken.
     fits: u8,
@@ -282,17 +287,17 @@ enum Filled {
 /// A code the search asked for, at its place in the fit.
 #[derive(Clone, Copy)]
 struct Asked {
-    code: u16,
+    code: TransmitDcCode,
     place: usize,
 }
 
 /// The codes of a fit's three points around `centre`, which lies within
 /// `LOWEST_CENTRE..=HIGHEST_CENTRE`: no point leaves the field.
-fn codes(centre: u16) -> [u16; 3] {
+fn codes(centre: TransmitDcCode) -> [TransmitDcCode; 3] {
     [
-        centre.saturating_sub(SPACING),
+        centre.moved(SPACING, DcoMove::Down),
         centre,
-        centre.saturating_add(SPACING),
+        centre.moved(SPACING, DcoMove::Up),
     ]
 }
 
@@ -302,7 +307,7 @@ fn at(have: &[Option<Point>; 3], place: usize) -> Option<Point> {
 }
 
 impl Search {
-    fn new(start: u16) -> Self {
+    fn new(start: TransmitDcCode) -> Self {
         Self {
             centre: centred(start),
             phase: Phase::Opening { have: [None; 3] },
@@ -380,7 +385,7 @@ impl Search {
     }
 
     /// The reading of the code `asked` named.
-    fn read(&mut self, asked: Asked, reading: u16) {
+    fn read(&mut self, asked: Asked, reading: SarCode) {
         self.measurements = self.measurements.saturating_add(1);
         let point = Point {
             code: asked.code,

@@ -61,7 +61,7 @@ impl BasebandGain {
     }
 
     /// Its row of `rows`.
-    pub(crate) const fn row(self, rows: &SeedRows) -> [u16; 4] {
+    pub(crate) const fn row(self, rows: &SeedRows) -> crate::tx::dc_offset::TransmitDcPoints {
         let [zero, half, full] = *rows;
         match self {
             Self::Zero => zero,
@@ -73,14 +73,15 @@ impl BasebandGain {
 
 /// The seed of a gain image: the TX DC codes of the power detector's three rows, by the baseband
 /// gain that each was measured at.
-pub(crate) type SeedRows = [[u16; 4]; 3];
+pub(crate) type SeedRows = [crate::tx::dc_offset::TransmitDcPoints; 3];
 
 /// A gain table before its publication: its generated gains, in the memory's order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Image<const N: usize> {
     pub(crate) seed: SeedRows,
     pub(crate) gains: [Gain; N],
-    pub(crate) config: u16,
+    /// The transmit IQ correction.
+    pub(crate) config: crate::calibration::iq::IqCorrection,
 }
 
 #[derive(Clone, Copy, Debug)]

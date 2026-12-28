@@ -27,7 +27,7 @@ fn vendor_pwdet<A: Answers>(
 
 /// The codes over `make` against the vendor's: their result and their
 /// record.
-fn run(make: impl Fn() -> Devices) -> (Result<[i16; 2], PhyFault>, PhyRecord) {
+fn run(make: impl Fn() -> Devices) -> (Result<crate::ReferenceCodes, PhyFault>, PhyRecord) {
     same(
         make,
         |counter, hardware, record| {
@@ -55,7 +55,10 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
     for ready in [0, 1] {
         assert_eq!(
             run(|| sampled(Conversion::After(ready), SAMPLES, IDLE)),
-            (Ok([0x122, 0x162]), PhyRecord::CLEAN),
+            (
+                Ok(crate::ReferenceCodes::halfwords([0x122, 0x162])),
+                PhyRecord::CLEAN
+            ),
             "{ready}"
         );
     }

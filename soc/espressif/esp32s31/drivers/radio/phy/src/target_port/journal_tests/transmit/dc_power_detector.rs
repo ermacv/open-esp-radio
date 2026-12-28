@@ -6,7 +6,7 @@ use super::*;
 use crate::analog::pbus::{ForceTest, PbusPoint};
 use crate::record::ExhaustedWait;
 use crate::tx::dc_power_detector::{
-    PhyTxDcPwdetMode, PhyTxDcPwdetOutcome, PhyTxDcPwdetSearchOutcome, PhyTxDcPwdetSearchRequest,
+    PhyTxDcPwdetMode, PhyTxDcPwdetSearchOutcome, PhyTxDcPwdetSearchRequest,
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
@@ -140,7 +140,7 @@ fn searched(
                 hardware,
                 PhyTxDcPwdetSearchRequest {
                     row: oer_portable_values_bounded::Index::constant::<1>(),
-                    initial: INITIAL,
+                    initial: crate::TransmitDcPoints::of(INITIAL),
                 },
                 &mut crate::tx::sar::Unwatched,
                 record,
@@ -162,8 +162,11 @@ fn powered(power: fn([u16; 2]) -> u16) -> Devices {
 }
 
 /// The search's outcome of `dco` after `measurements`.
-const fn outcome(dco: [u16; 4], measurements: u8) -> PhyTxDcPwdetSearchOutcome {
-    PhyTxDcPwdetSearchOutcome { dco, measurements }
+fn outcome(dco: [u16; 4], measurements: u8) -> PhyTxDcPwdetSearchOutcome {
+    PhyTxDcPwdetSearchOutcome {
+        dco: crate::TransmitDcPoints::of(dco),
+        measurements,
+    }
 }
 
 /// A bowl whose least lies at the codes 0x104 and 0xfb: within a
@@ -204,7 +207,7 @@ fn a_flat_power_keeps_the_initial_word_and_records_each_miss() {
                 row: 1,
                 component: 1,
                 fits: 1,
-                code: 0x100,
+                code: crate::TransmitDcCode::of(0x100),
             },
             count: core::num::NonZeroU16::new(2).unwrap(),
         }
@@ -230,7 +233,7 @@ fn a_far_least_is_reached_a_spacing_a_fit() {
                     row: 1,
                     component: 1,
                     fits: 1,
-                    code: 0x100,
+                    code: crate::TransmitDcCode::of(0x100),
                 });
                 record
             },
@@ -372,6 +375,13 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     pbus::configure_tx_clock(hardware, PhyClockPair::Disabled);
 }
 
+/// What a run left: the three rows, as the vendor's words, and its count.
+#[derive(Debug, Eq, PartialEq)]
+struct Revised {
+    dco: [[u16; 4]; 3],
+    total_measurements: u16,
+}
+
 /// The TX DC by the power detector in `mode` from `dco` over `make`
 /// against the vendor's measuring each row as `rows` says: its result, its
 /// record and the waits the vendor's run found running out.
@@ -379,13 +389,15 @@ fn run(
     make: impl Fn() -> Devices,
     mode: PhyTxDcPwdetMode,
     rows: [Row; 3],
-) -> (Result<PhyTxDcPwdetOutcome, PhyFault>, PhyRecord, u16) {
+) -> (Result<Revised, PhyFault>, PhyRecord, u16) {
     let dco = rows.each_ref().map(|row| row.word);
     let ran_out = core::cell::Cell::new(0);
     let (result, record) = same(
         make,
         |counter, hardware, record| {
-            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(dco);
+            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(
+                dco.map(crate::TransmitDcPoints::of),
+            );
             crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
                 counter,
                 hardware,
@@ -395,8 +407,10 @@ fn run(
                 record,
                 WaitSite::TxDcPowerDetector,
             )
-            .map(|total_measurements| PhyTxDcPwdetOutcome {
-                dco: place.power_detector_rows(),
+            .map(|total_measurements| Revised {
+                dco: place
+                    .power_detector_rows()
+                    .map(crate::TransmitDcPoints::codes),
                 total_measurements,
             })
         },
@@ -417,7 +431,7 @@ fn six_missed(code: u16) -> PhyRecord {
             row: 2,
             component: 1,
             fits: 1,
-            code,
+            code: crate::TransmitDcCode::of(code),
         });
     }
     record
@@ -456,7 +470,7 @@ fn the_rows_are_searched_in_their_path() {
         assert_eq!(record, six_missed(0x100), "{mode:?} {first:#x}");
         assert_eq!(
             result,
-            Ok(PhyTxDcPwdetOutcome {
+            Ok(Revised {
                 dco: [INITIAL; 3],
                 total_measurements: 18,
             }),
@@ -482,7 +496,7 @@ fn each_row_is_searched_from_its_own_word() {
     assert_eq!(record, six_missed(0x107));
     assert_eq!(
         result,
-        Ok(PhyTxDcPwdetOutcome {
+        Ok(Revised {
             dco: words,
             total_measurements: 18,
         })

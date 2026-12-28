@@ -12,7 +12,10 @@ pub use quality::PhyRxGainDcQuality;
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{calibration::estimator::WholeDb, rx::dc_offset::LeastPower};
+use crate::{
+    calibration::estimator::{DcOffset, WholeDb},
+    rx::dc_offset::{CodeStep, LeastPower, ReceiveDcPair},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationStage {
@@ -26,7 +29,7 @@ pub struct PhyRxDcCalibrationRequest {
     pub bank: PhyRxGainDcBank,
     pub stage: PhyRxDcCalibrationStage,
     pub control: u16,
-    pub initial: [u16; 2],
+    pub initial: ReceiveDcPair,
     pub correction: Correction,
     pub rx_saturation: crate::rx::saturation::RxSaturation,
 }
@@ -59,40 +62,27 @@ pub enum Convergence {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcCalibrationOutcome {
     pub request: PhyRxDcCalibrationRequest,
-    pub configuration: [u16; 2],
+    pub dc: ReceiveDcPair,
     pub iterations: u8,
     pub converged: Convergence,
     pub readiness_activity_edges: u16,
 }
 
-const fn saturate_9bit(value: i32) -> u16 {
-    if value < 0 {
-        0
-    } else if value > 0x1ff {
-        0x1ff
-    } else {
-        // Within 0 to 0x1ff: its low halfword is all of it.
-        crate::calibration::math::low_u16(value)
-    }
-}
-
-const fn saturate_signed_5(value: i32) -> i32 {
-    if value < -5 {
-        -5
-    } else if value > 5 {
-        5
-    } else {
-        value
-    }
+const fn saturate_signed_5(step: CodeStep) -> CodeStep {
+    CodeStep::new(crate::calibration::math::saturate_signed(step.get(), 5, -5))
 }
 
 /// Exact non-I/O correction arithmetic from `phy_pbus_rx_dco_cal_1step_new`:
 /// an observation below the threshold contributes no correction.
-pub const fn rx_dc_calibration_correction(delta: i32, threshold: i32, shift: u8) -> i32 {
-    if delta.wrapping_abs() >= threshold {
-        delta >> shift
+pub(crate) const fn rx_dc_calibration_correction(
+    delta: DcOffset,
+    threshold: DcOffset,
+    shift: u8,
+) -> CodeStep {
+    if delta.size().get() >= threshold.get() {
+        CodeStep::new(delta.get() >> shift)
     } else {
-        0
+        CodeStep::NONE
     }
 }
 
@@ -104,7 +94,7 @@ pub const fn rx_dc_calibration_correction(delta: i32, threshold: i32, shift: u8)
 /// before the first admitted radio estimate; Rust starts it cleared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PhyRxDcCalibrationPolicyState {
-    pub(super) current: [u16; 2],
+    pub(super) current: ReceiveDcPair,
     pub(super) iteration: u8,
     pub(super) low: crate::rx::dc_offset::PhyRxDcLeast,
     pub(super) measurement: crate::rx::dc_offset::PhyRxDcLeast,
@@ -121,18 +111,18 @@ pub(super) enum Round {
 }
 
 impl PhyRxDcCalibrationPolicyState {
-    pub(super) const fn new(initial: [u16; 2]) -> Self {
+    pub(super) const fn new(initial: ReceiveDcPair) -> Self {
         Self {
             current: initial,
             iteration: 0,
             low: crate::rx::dc_offset::PhyRxDcLeast {
-                i: 0,
-                q: 0,
+                i: DcOffset::new(0),
+                q: DcOffset::new(0),
                 power: LeastPower::Of(WholeDb::new(0)),
             },
             measurement: crate::rx::dc_offset::PhyRxDcLeast {
-                i: 0,
-                q: 0,
+                i: DcOffset::new(0),
+                q: DcOffset::new(0),
                 power: LeastPower::Of(WholeDb::new(0)),
             },
             readiness_activity_edges: 0,
@@ -143,7 +133,7 @@ impl PhyRxDcCalibrationPolicyState {
         &mut self,
         request: PhyRxDcCalibrationRequest,
         population: u8,
-        threshold: i32,
+        threshold: DcOffset,
         level: DcLevel,
         estimate: crate::rx::dc_offset::PhyRxDcLeast,
         readiness_activity_edges: u16,
@@ -165,8 +155,8 @@ impl PhyRxDcCalibrationPolicyState {
                 population.max(2).wrapping_sub(2),
             ),
             PhyRxDcCalibrationStage::Baseband => (
-                estimate.i.wrapping_sub(self.low.i),
-                estimate.q.wrapping_sub(self.low.q),
+                estimate.i.from(self.low.i),
+                estimate.q.from(self.low.q),
                 estimate.power.max(self.low.power),
                 if request.bank == PhyRxGainDcBank::Shared {
                     SHARED_BASEBAND_SHIFT
@@ -180,8 +170,8 @@ impl PhyRxDcCalibrationPolicyState {
         let mut correction_q = rx_dc_calibration_correction(delta_q, threshold, shift);
         if request.stage == PhyRxDcCalibrationStage::Baseband {
             if power >= LeastPower::Of(WholeDb::new(45)) {
-                correction_i = 0;
-                correction_q = 0;
+                correction_i = CodeStep::NONE;
+                correction_q = CodeStep::NONE;
             }
             if request.correction == Correction::Saturated {
                 correction_i = saturate_signed_5(correction_i);
@@ -189,8 +179,8 @@ impl PhyRxDcCalibrationPolicyState {
             }
         }
 
-        let converged = delta_i.wrapping_abs() <= threshold
-            && delta_q.wrapping_abs() <= threshold
+        let converged = delta_i.size() <= threshold
+            && delta_q.size() <= threshold
             && power < LeastPower::Of(WholeDb::new(46));
         // ROM `phy_pbus_rx_dco_cal_1step_new` stores the codes it forces at
         // the start of each iteration into its caller's output and returns
@@ -199,13 +189,11 @@ impl PhyRxDcCalibrationPolicyState {
         // An iteration count stays below its limit: no wrap.
         let last = self.iteration.wrapping_add(1) >= maximum_iterations(request.stage);
         if !converged && !last {
-            if delta_i.wrapping_abs() > threshold {
-                self.current[0] =
-                    saturate_9bit(i32::from(self.current[0]).wrapping_sub(correction_i));
+            if delta_i.size() > threshold {
+                self.current.i = self.current.i.less(correction_i);
             }
-            if delta_q.wrapping_abs() > threshold {
-                self.current[1] =
-                    saturate_9bit(i32::from(self.current[1]).wrapping_sub(correction_q));
+            if delta_q.size() > threshold {
+                self.current.q = self.current.q.less(correction_q);
             }
         }
 
@@ -213,14 +201,14 @@ impl PhyRxDcCalibrationPolicyState {
         if !converged && self.iteration < maximum_iterations(request.stage) {
             return Round::Again;
         }
-        let configuration = if !converged && request.stage == PhyRxDcCalibrationStage::Baseband {
+        let dc = if !converged && request.stage == PhyRxDcCalibrationStage::Baseband {
             request.initial
         } else {
             self.current
         };
         Round::Complete(PhyRxDcCalibrationOutcome {
             request,
-            configuration,
+            dc,
             iterations: self.iteration,
             converged: if converged {
                 Convergence::Converged
@@ -236,17 +224,19 @@ impl PhyRxDcCalibrationPolicyState {
 const SHARED_BASEBAND_SHIFT: u8 = 5;
 const WIFI_BASEBAND_SHIFT: u8 = 2;
 /// Baseband observation thresholds of each bank.
-const SHARED_BASEBAND_THRESHOLD: i32 = 25;
-const WIFI_BASEBAND_THRESHOLD: i32 = 3;
+const SHARED_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(25);
+const WIFI_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(3);
 
 /// A radio-stage threshold grows with the population of the six low control
 /// bits read before the search: `2 * population + 1`.
 pub(super) const fn calibration_threshold(
     request: PhyRxDcCalibrationRequest,
     population: u8,
-) -> i32 {
+) -> DcOffset {
     match request.stage {
-        PhyRxDcCalibrationStage::Radio => (population as i32).wrapping_mul(2).wrapping_add(1),
+        PhyRxDcCalibrationStage::Radio => {
+            DcOffset::new((population as i32).wrapping_mul(2).wrapping_add(1))
+        }
         PhyRxDcCalibrationStage::Baseband if matches!(request.bank, PhyRxGainDcBank::Shared) => {
             SHARED_BASEBAND_THRESHOLD
         }
@@ -340,21 +330,21 @@ pub struct PhyRxGainDcParameters {
 /// calibration measures and the gain memory's publication reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainTables {
-    pub wifi_index_dc: [[u16; 2]; 8],
+    pub wifi_index_dc: [ReceiveDcPair; 8],
     /// Five `phy_rxdc_fine_cal` radio DC pairs beginning at
     /// `phy_param[0x16e]`, one per [`fine_code`]. The first is the radio DC
     /// base of every later Wi-Fi gain; RX gain memory selects one per entry.
-    pub wifi_fine_dc: [[u16; 2]; FINE_CODES],
+    pub wifi_fine_dc: [ReceiveDcPair; FINE_CODES],
     /// Eleven calibrated entries beginning at `phy_param[0x1b4]`.
-    pub shared_index_dc: [[u16; 2]; 11],
+    pub shared_index_dc: [ReceiveDcPair; 11],
 }
 
 impl PhyRxGainTables {
     /// Every pair zero: a calibration's start, and the state's before one.
     pub const CLEARED: Self = Self {
-        wifi_index_dc: [[0; 2]; 8],
-        wifi_fine_dc: [[0; 2]; FINE_CODES],
-        shared_index_dc: [[0; 2]; 11],
+        wifi_index_dc: [ReceiveDcPair::UNMEASURED; 8],
+        wifi_fine_dc: [ReceiveDcPair::UNMEASURED; FINE_CODES],
+        shared_index_dc: [ReceiveDcPair::UNMEASURED; 11],
     };
 }
 

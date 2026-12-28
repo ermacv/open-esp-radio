@@ -60,8 +60,8 @@ fn accumulator_transform_matches_reachable_mode_zero_equations() {
             },
         ),
         PhyDcIqEstimate {
-            i: 2,
-            q: -3,
+            i: DcOffset::new(2),
+            q: DcOffset::new(-3),
             power: WholeDb::new(24),
         }
     );

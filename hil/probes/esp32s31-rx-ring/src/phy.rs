@@ -167,7 +167,7 @@ pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
                     row: last.row,
                     component: last.component,
                     fits: last.fits,
-                    code: last.code,
+                    code: last.code.get(),
                 },
                 count: count.get(),
             },
@@ -393,12 +393,15 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiTxDco,
-        wifi.tx_dco.iter().flatten().copied().map(u32::from),
+        wifi.tx_dco
+            .iter()
+            .flat_map(|points| points.codes())
+            .map(u32::from),
     );
     signed(
         readings,
         Item::WifiTxReferenceCodes,
-        wifi.tx_reference_codes.map(i32::from),
+        wifi.tx_reference_codes.signed().map(i32::from),
     );
     words(
         readings,
@@ -428,17 +431,17 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiTxIqConfig,
-        [u32::from(wifi.tx_iq_config)],
+        [u32::from(wifi.tx_iq_config.word())],
     );
     words(
         readings,
         Item::WifiTxIqCoefficient,
-        [u32::from(wifi.tx_iq_coefficient)],
+        [u32::from(wifi.tx_iq_coefficient.word())],
     );
     words(
         readings,
         Item::WifiRxIqCoefficient,
-        [u32::from(wifi.rx_iq_coefficient)],
+        [u32::from(wifi.rx_iq_coefficient.word())],
     );
     words(
         readings,
@@ -458,20 +461,25 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiIndexDc,
-        wifi.wifi_index_dc.iter().flatten().copied().map(u32::from),
+        wifi.wifi_index_dc
+            .iter()
+            .flat_map(|pair| pair.codes())
+            .map(u32::from),
     );
     words(
         readings,
         Item::WifiFineDc,
-        wifi.wifi_fine_dc.iter().flatten().copied().map(u32::from),
+        wifi.wifi_fine_dc
+            .iter()
+            .flat_map(|pair| pair.codes())
+            .map(u32::from),
     );
     words(
         readings,
         Item::WifiSharedIndexDc,
         wifi.shared_index_dc
             .iter()
-            .flatten()
-            .copied()
+            .flat_map(|pair| pair.codes())
             .map(u32::from),
     );
 }

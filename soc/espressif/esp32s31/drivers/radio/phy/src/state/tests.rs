@@ -146,11 +146,8 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
 #[test]
 fn the_tracking_gain_image_is_of_the_state_s_places() {
     let mut state = PhyState::new(PhyConfig::production());
-    let rows = [[0x1234; 4]; 3];
-    state.apply_tx_dc_pwdet_outcome(PhyTxDcPwdetOutcome {
-        dco: rows,
-        total_measurements: 144,
-    });
+    let rows = [[0x123; 4]; 3].map(crate::TransmitDcPoints::of);
+    state.set_power_detector_rows(rows);
     for (channel, base) in [
         (crate::analog::rfpll::table_frequency!(11), GainBase::new(5)),
         (
@@ -162,7 +159,7 @@ fn the_tracking_gain_image_is_of_the_state_s_places() {
         let request = crate::channel::wifi_tx_gain_request(state.tx_results(), channel, base);
         assert_eq!(image.gains, crate::channel::calculate_wifi_tx_gain(request));
         assert_eq!(image.seed, rows);
-        assert_eq!(image.config, state.tx_results().iq().coefficient[0]);
+        assert_eq!(image.config, state.tx_results().iq().correction);
     }
 }
 
@@ -202,7 +199,8 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
 fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     let mut state = PhyState::default();
     state.wifi.tx.iq = crate::tx::iq::PhyTxIqInitOutcome {
-        coefficient: [0x0123, 0x0a35],
+        correction: IqCorrection::new(2, 35),
+        loopback: IqCorrection::new(20, 53),
         external_dcode: [0, 0],
         temperature: crate::PhyTemperatureOutcome {
             temperature: Temperature::from_celsius(25),
@@ -213,7 +211,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
         },
     };
     state.apply_tx_chain_temperature();
-    assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
+    assert_eq!(state.rx_iq_parameters().loopback_tx_iq.word(), 0x0a35);
     // The chain's end makes the TX IQ's temperature the state's.
     assert_eq!(
         state
@@ -298,22 +296,24 @@ fn calibration_outputs_have_named_cache_fields() {
 #[test]
 fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
     let mut state = PhyState::default();
-    state.wifi.tx.dc = crate::tx::dc_offset::TxDc::from_rows([
-        [1, 2, 3, 4],
-        [5, 6, 7, 8],
-        [9, 10, 11, 12],
-        [13, 14, 15, 16],
-        [17, 18, 19, 20],
-    ]);
-    state.apply_tx_dc_pwdet_outcome(PhyTxDcPwdetOutcome {
-        dco: [[21, 22, 23, 24], [25, 26, 27, 28], [29, 30, 31, 32]],
-        total_measurements: 0,
-    });
+    state.wifi.tx.dc = crate::tx::dc_offset::TxDc::from_rows(
+        [
+            [1, 2, 3, 4],
+            [5, 6, 7, 8],
+            [9, 10, 11, 12],
+            [13, 14, 15, 16],
+            [17, 18, 19, 20],
+        ]
+        .map(crate::TransmitDcPoints::of),
+    );
+    let revised = [[21, 22, 23, 24], [25, 26, 27, 28], [29, 30, 31, 32]];
+    state.set_power_detector_rows(revised.map(crate::TransmitDcPoints::of));
     assert_eq!(
         state
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .wifi
-            .tx_dco,
+            .tx_dco
+            .map(crate::TransmitDcPoints::codes),
         [
             [21, 22, 23, 24],
             [25, 26, 27, 28],
@@ -323,8 +323,12 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
         ]
     );
     assert_eq!(
-        state.tx_dc_pwdet_parameters().dco,
-        [[21, 22, 23, 24], [25, 26, 27, 28], [29, 30, 31, 32]]
+        state
+            .tx_results()
+            .dc()
+            .power_detector_rows()
+            .map(crate::TransmitDcPoints::codes),
+        revised
     );
 }
 
@@ -409,16 +413,43 @@ fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
 #[test]
 fn rx_iq_s_coefficient_reaches_the_rx_gain_and_the_snapshot() {
     let mut state = PhyState::default();
-    state.apply_rx_iq_outcome(0x037c);
+    state.apply_rx_iq_outcome(IqCorrection::new(6, -4));
     assert_eq!(
-        state.rx_gain_init_parameters().memory.wifi_auxiliary,
+        state.rx_gain_init_parameters().memory.wifi_auxiliary.word(),
         0x037c
     );
     assert_eq!(
         state
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .wifi
-            .rx_iq_coefficient,
+            .rx_iq_coefficient
+            .word(),
         0x037c
+    );
+}
+
+/// Before a calibration every code, reading and correction of the snapshot is zero, as in the
+/// vendor's initial data: what the probe's record says of an unregistered PHY.
+#[test]
+fn a_new_state_s_codes_and_corrections_are_zero() {
+    let wifi = PhyState::new(PhyConfig::production())
+        .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+        .wifi;
+    assert_eq!(wifi.tx_dco.map(crate::TransmitDcPoints::codes), [[0; 4]; 5]);
+    assert_eq!(wifi.tx_reference_codes.signed(), [0; 2]);
+    assert_eq!(wifi.tx_iq_config.word(), 0);
+    assert_eq!(wifi.tx_iq_coefficient.word(), 0);
+    assert_eq!(wifi.rx_iq_coefficient.word(), 0);
+    assert_eq!(
+        wifi.wifi_index_dc.map(crate::ReceiveDcPair::codes),
+        [[0; 2]; 8]
+    );
+    assert_eq!(
+        wifi.wifi_fine_dc.map(crate::ReceiveDcPair::codes),
+        [[0; 2]; FINE_CODES]
+    );
+    assert_eq!(
+        wifi.shared_index_dc.map(crate::ReceiveDcPair::codes),
+        [[0; 2]; 11]
     );
 }

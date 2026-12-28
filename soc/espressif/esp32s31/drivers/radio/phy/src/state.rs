@@ -12,6 +12,7 @@ use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::i2c::PhyRfInitParameterSnapshot,
     calibration::baseband::PhyRxGainMemoryParameters,
+    calibration::iq::IqCorrection,
     channel::{ChannelRequest, WifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
@@ -21,7 +22,6 @@ use crate::{
     tracking::i2c::PhyWifiI2cTrackingBand,
     tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
-    tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
     tx::gain::GainBase,
 };
 
@@ -194,9 +194,9 @@ struct WifiPhyState {
     rx_saturation: crate::rx::saturation::RxSaturation,
     /// The TX chain's places, lent to its program whole.
     tx: TxResults,
-    /// RX IQ's coefficient, converted: written by the registration's RX
+    /// RX IQ's correction: written by the registration's RX
     /// IQ, read by RX gain's memory and the snapshot.
-    rx_iq_coefficient: u16,
+    rx_iq_coefficient: IqCorrection,
     /// RX gain's place: written whole by the registration's RX gain,
     /// cleared at its profile step; the tracking replaces it whole.
     rx_gain_tables: crate::rx::gain_calibration::PhyRxGainTables,
@@ -247,26 +247,26 @@ pub struct PhyCommonCalibration {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiCalibration {
     pub rx_saturation: crate::rx::saturation::RxSaturation,
-    pub tx_dco: [[u16; 4]; 5],
-    pub tx_reference_codes: [i16; 2],
+    pub tx_dco: [crate::TransmitDcPoints; 5],
+    pub tx_reference_codes: crate::ReferenceCodes,
     pub tx_capacitance: [u8; 6],
     pub tx_power_curve: crate::GainCurve,
     pub tx_power_corrections: crate::CurveCorrections,
     pub tx_power_adjustment: crate::GainAdjustment,
     pub calibrated_attenuation: crate::ToneAttenuation,
-    pub tx_iq_config: u16,
-    pub tx_iq_coefficient: u16,
-    /// RX IQ's coefficient, converted.
-    pub rx_iq_coefficient: u16,
+    pub tx_iq_config: IqCorrection,
+    pub tx_iq_coefficient: IqCorrection,
+    /// RX IQ's correction.
+    pub rx_iq_coefficient: IqCorrection,
     pub external_dcode: [u8; 2],
     pub calibration_temperature: Temperature,
     /// The tuned channel's number, as `phy_mhz2ieee` gives it: a word of
     /// the diagnostic record the probes send the host, not a value any
     /// module of ours reads.
     pub calibration_channel: crate::channel::ChannelNumber,
-    pub wifi_index_dc: [[u16; 2]; 8],
-    pub wifi_fine_dc: [[u16; 2]; FINE_CODES],
-    pub shared_index_dc: [[u16; 2]; 11],
+    pub wifi_index_dc: [crate::ReceiveDcPair; 8],
+    pub wifi_fine_dc: [crate::ReceiveDcPair; FINE_CODES],
+    pub shared_index_dc: [crate::ReceiveDcPair; 11],
 }
 
 impl PhyState {
@@ -287,7 +287,7 @@ impl PhyState {
                 tx_i2c_tracking_band: PhyWifiI2cTrackingBand::Nominal,
                 rx_saturation: crate::rx::saturation::RxSaturation::Clear,
                 tx: TxResults::UNMEASURED,
-                rx_iq_coefficient: 0,
+                rx_iq_coefficient: IqCorrection::NONE,
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             tracked_at: None,
@@ -354,10 +354,9 @@ impl PhyState {
     pub(crate) const fn tracking_gain_seed(
         &self,
         gain: crate::tx::gain::BasebandGain,
-    ) -> ([u16; 4], u16) {
+    ) -> (crate::TransmitDcPoints, IqCorrection) {
         let row = gain.row(&self.wifi.tx.dc().power_detector_rows());
-        let [coefficient, _] = self.wifi.tx.iq().coefficient;
-        (row, coefficient)
+        (row, self.wifi.tx.iq().correction)
     }
 
     /// The TX chain's places, lent to its program.
@@ -531,12 +530,6 @@ impl PhyState {
         self.wifi.tx.dcode = outcome;
     }
 
-    pub const fn tx_dc_pwdet_parameters(&self) -> PhyTxDcPwdetParameters {
-        PhyTxDcPwdetParameters {
-            dco: self.wifi.tx.dc().power_detector_rows(),
-        }
-    }
-
     /// The TX DC's place, lent to the tracking's search through the power
     /// detector, with the record its waits write.
     pub(crate) const fn tx_dc_and_record(
@@ -548,23 +541,25 @@ impl PhyState {
         (&mut self.wifi.tx.dc, &mut self.record)
     }
 
-    pub fn apply_tx_dc_pwdet_outcome(&mut self, outcome: PhyTxDcPwdetOutcome) {
-        self.wifi.tx.dc.set_power_detector_rows(outcome.dco);
+    /// The power detector's three rows set, for a test that begins from rows of its own.
+    #[cfg(test)]
+    pub(crate) const fn set_power_detector_rows(&mut self, rows: [crate::TransmitDcPoints; 3]) {
+        self.wifi.tx.dc.set_power_detector_rows(rows);
     }
 
     pub const fn rx_iq_parameters(&self) -> PhyRxIqInitParameters {
         PhyRxIqInitParameters {
             capacitance: self.wifi.tx.capacitance().capacitance,
             channel_6_dcode: self.wifi.tx.channel_6_dcode(),
-            loopback_tx_iq: self.wifi.tx.iq().coefficient[1],
+            loopback_tx_iq: self.wifi.tx.iq().loopback,
         }
     }
 
-    /// RX IQ's coefficient, converted. The vendor's root also publishes
+    /// RX IQ's correction. The vendor's root also publishes
     /// channel 6 as the current channel; the channel step writes the
     /// channel before any reader, so it is not kept.
-    pub fn apply_rx_iq_outcome(&mut self, coefficient: u16) {
-        self.wifi.rx_iq_coefficient = coefficient;
+    pub(crate) fn apply_rx_iq_outcome(&mut self, correction: IqCorrection) {
+        self.wifi.rx_iq_coefficient = correction;
     }
 
     /// Channel 14's option the registration chose.
@@ -643,8 +638,8 @@ impl PhyState {
                 tx_power_corrections: self.wifi.tx.power().point_corrections,
                 tx_power_adjustment: self.wifi.tx.power().power_adjustment,
                 calibrated_attenuation: self.wifi.tx.power().final_attenuation,
-                tx_iq_config: self.wifi.tx.iq().coefficient[0],
-                tx_iq_coefficient: self.wifi.tx.iq().coefficient[1],
+                tx_iq_config: self.wifi.tx.iq().correction,
+                tx_iq_coefficient: self.wifi.tx.iq().loopback,
                 rx_iq_coefficient: self.wifi.rx_iq_coefficient,
                 external_dcode: self.wifi.tx.iq().external_dcode,
                 calibration_temperature: self.wifi.tx.iq().temperature.temperature,
