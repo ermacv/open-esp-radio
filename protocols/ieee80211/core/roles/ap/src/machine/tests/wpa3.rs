@@ -1,5 +1,5 @@
 //! A WPA3 network: who is admitted, by which proof, and who can end an
-//! association. The table's rows are the ones a WPA2 network has not.
+//! association. The last is as well a WPA2 network's whose client protects its management frames. The table's rows are the ones a WPA2 network has not.
 
 use super::table::check_on;
 use super::*;
@@ -8,9 +8,11 @@ use oer_protocols_ieee80211_core_security_rsn::bip::BipPacketNumber;
 use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
-/// [`check_on`] a WPA3 network.
+/// [`check_on`] each network whose client protects its management frames: that of WPA3, and that of
+/// WPA2 with a client that is able to.
 fn check(input: &str, expected: [&str; 8], run: impl Fn(&mut Bench<'_>, &mut Client) -> String) {
-    check_on(wpa3, Client::wpa3, input, expected, run);
+    check_on(wpa3, Client::wpa3, input, expected, &run);
+    check_on(wpa2, Client::able, input, expected, &run);
 }
 
 fn serving<'p>(place: &'p mut MaybeUninit<ApRoom<'p>>) -> Bench<'p> {
@@ -30,7 +32,9 @@ fn comeback(frame: &[u8]) -> u32 {
 fn an_exchange_authenticates_a_newcomer_and_changes_no_client_that_is_associated() {
     let proven = "sae: commit 126, sae: confirm 0";
     let admitted = format!("{proven} -> authenticated");
-    check(
+    check_on(
+        wpa3,
+        Client::wpa3,
         "an SAE exchange",
         [
             &admitted, proven, proven, proven, proven, proven, proven, proven,

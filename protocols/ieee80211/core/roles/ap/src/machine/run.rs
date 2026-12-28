@@ -37,7 +37,7 @@ pub(super) enum Security {
     Open(Run<NoKeys>),
     Wpa2 {
         pmk: Pmk,
-        run: Run<RsnGtk>,
+        run: Run<NetworkKeys>,
     },
     Wpa3 {
         credential: SaeCredential,
@@ -48,13 +48,27 @@ pub(super) enum Security {
 /// What a run of an open network holds.
 pub(super) struct NoKeys;
 
-/// What a run of a WPA3 network holds.
-pub(super) struct Wpa3Keys {
+/// The group's keys of a run that protects its links.
+pub(super) struct NetworkKeys {
     pub gtk: RsnGtk,
-    /// The one owner of the IGTK. Each client is told of it in its Message 3,
-    /// and the access point sends no group-addressed frame under it: none of
+    /// The one owner of the IGTK. Each client that protects its management frames is told of it in
+    /// its Message 3, and the access point sends no group-addressed frame under it: none of
     /// its packet numbers is ever used.
     pub igtk: RsnIgtk,
+}
+
+impl NetworkKeys {
+    fn draw<R: RandomSource>(random: &mut R) -> Result<Self, RandomRefused> {
+        Ok(Self {
+            gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
+            igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
+        })
+    }
+}
+
+/// What a run of a WPA3 network holds.
+pub(super) struct Wpa3Keys {
+    pub group: NetworkKeys,
     /// The key of the anti-clogging tokens the run's exchanges ask for.
     pub tokens: SaeTokenKey,
 }
@@ -143,41 +157,27 @@ pub(super) enum Phase {
     Ended,
 }
 
-/// The group keys a client is told of in its Message 3.
-#[derive(Clone, Copy)]
-pub(super) struct GroupKeys<'m> {
-    pub gtk: &'m RsnGtk,
-    /// Of a network that protects its management frames.
-    pub igtk: Option<&'m RsnIgtk>,
-}
-
 /// The keys of a run.
 pub(super) trait RunKeys {
     /// `None` of an open network's.
-    fn group(&self) -> Option<GroupKeys<'_>>;
+    fn group(&self) -> Option<&NetworkKeys>;
 }
 
 impl RunKeys for NoKeys {
-    fn group(&self) -> Option<GroupKeys<'_>> {
+    fn group(&self) -> Option<&NetworkKeys> {
         None
     }
 }
 
-impl RunKeys for RsnGtk {
-    fn group(&self) -> Option<GroupKeys<'_>> {
-        Some(GroupKeys {
-            gtk: self,
-            igtk: None,
-        })
+impl RunKeys for NetworkKeys {
+    fn group(&self) -> Option<&NetworkKeys> {
+        Some(self)
     }
 }
 
 impl RunKeys for Wpa3Keys {
-    fn group(&self) -> Option<GroupKeys<'_>> {
-        Some(GroupKeys {
-            gtk: &self.gtk,
-            igtk: Some(&self.igtk),
-        })
+    fn group(&self) -> Option<&NetworkKeys> {
+        Some(&self.group)
     }
 }
 
@@ -198,7 +198,7 @@ pub(super) enum RunStep<const CLIENTS: usize> {
 /// credential with which the exchanges of a WPA3 network compute.
 #[derive(Clone, Copy)]
 pub(super) struct Serves<'m> {
-    pub group: Option<GroupKeys<'m>>,
+    pub group: Option<&'m NetworkKeys>,
     pub credential: Option<&'m SaeCredential>,
 }
 
@@ -349,7 +349,7 @@ impl<S: RunKeys> Run<S> {
             Self::Keyed(keys, step @ Keyed::Start, _) if may_start == MayStart::Yes => {
                 *step = Keyed::Starting;
                 Some(RunStep::Start(keys.group().map(
-                    |GroupKeys { gtk, .. }| NetworkKey {
+                    |NetworkKeys { gtk, .. }| NetworkKey {
                         key_id: gtk.key_id(),
                         key: gtk.install_key(),
                     },
@@ -400,11 +400,10 @@ impl Security {
     ) -> Result<(), ApStartRefused> {
         match self {
             Self::Open(run) => run.start(air, || Ok(NoKeys)),
-            Self::Wpa2 { run, .. } => run.start(air, || RsnGtk::draw(GROUP_KEY_ID, random)),
+            Self::Wpa2 { run, .. } => run.start(air, || NetworkKeys::draw(random)),
             Self::Wpa3 { run, .. } => run.start(air, || {
                 Ok(Wpa3Keys {
-                    gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
-                    igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
+                    group: NetworkKeys::draw(random)?,
                     tokens: SaeTokenKey::draw(random)?,
                 })
             }),
@@ -484,7 +483,7 @@ impl Security {
                 Admission::Open
             }
             Self::Wpa2 { pmk, run } => {
-                let _: &RsnGtk = run.serving()?;
+                let _: &NetworkKeys = run.serving()?;
                 Admission::Wpa2(pmk)
             }
             Self::Wpa3 { run, .. } => Admission::Wpa3 {

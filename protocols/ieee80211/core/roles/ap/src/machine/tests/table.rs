@@ -58,7 +58,7 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
         bench.ap.remove(client.individual()).unwrap();
         assert_eq!(
             bench.steps(),
-            if client.akm == Akm::Sae {
+            if client.protects() {
                 "0: protected deauthentication 2, then its link's end"
             } else {
                 "0: deauthentication 2, then its link's end"
