@@ -5,7 +5,5 @@
 
 pub mod baseband;
 pub mod devices;
-pub mod frequency;
 pub mod modem;
-pub mod power_detector;
 pub mod temperature;

@@ -86,6 +86,37 @@ pub fn front_end_clocks<R: SharedPhyAccess + ?Sized>(
     &mut crate::phy_blocks_mut(registers).phy_clock_oracle.fe
 }
 
+/// The front end's own settings: its tones, the correction of I and Q, the power detector and the
+/// measurement of the transmitter's DC offset, lent.
+pub fn front_end_baseband<R: SharedPhyAccess + ?Sized>(
+    registers: &mut R,
+) -> &mut fe::Baseband<FrontEnd<R>> {
+    &mut crate::phy_blocks_mut(registers)
+        .phy_baseband_config_oracle
+        .fe
+}
+
+/// The channel's frequency and the memory of its records, lent.
+pub fn front_end_frequency<R: SharedPhyAccess + ?Sized>(
+    registers: &mut R,
+) -> &mut fe::Frequency<FrontEnd<R>> {
+    &mut crate::phy_blocks_mut(registers)
+        .phy_frequency_channel_oracle
+        .fe
+}
+
+/// The front end's word of the automatic gain control, lent.
+pub fn front_end_agc<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> &mut fe::Agc<FrontEnd<R>> {
+    &mut crate::phy_blocks_mut(registers).phy_agc_oracle.fe
+}
+
+/// The front end's data path, whose directions it resets, lent.
+pub fn front_end_data<R: SharedPhyAccess + ?Sized>(
+    registers: &mut R,
+) -> &mut fe::FrontEndData<FrontEnd<R>> {
+    &mut crate::phy_blocks_mut(registers).phy_fedata_recovered
+}
+
 /// The Wi-Fi baseband's enable as it stands.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS: complete `phy_pbus_force_mode` loads `MODEM_SYSCON.WIFI_BB_CFG` and
@@ -96,16 +127,4 @@ pub fn wifi_baseband(registers: &impl SharedPhyContext) -> crate::types::PhyWifi
         .modem_syscon_radio
         .read()
         .wifi_enable()
-}
-
-/// `value` modulo four, a two-bit field's value: every residue is one of
-/// its four constants. The PHY's one residue, of a ten-bit tone selector
-/// and of a channel's bandwidth code.
-pub(crate) const fn residue_of_four(value: u16) -> oer_portable_values_bounded::bits::U32<2> {
-    match value % 4 {
-        0 => oer_portable_values_bounded::bits::U32::constant::<0>(),
-        1 => oer_portable_values_bounded::bits::U32::constant::<1>(),
-        2 => oer_portable_values_bounded::bits::U32::constant::<2>(),
-        _ => oer_portable_values_bounded::bits::U32::constant::<3>(),
-    }
 }

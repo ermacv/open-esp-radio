@@ -1,80 +1,27 @@
-//! Radio-internal clock-gate operations over the generated PHY clock and
-//! modem-syscon blocks.
+//! The baseband's clock gate beside the front end's.
 //!
 //! Platform clock/reset and power policy stay in the integration layer.
 
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_ip_espressif_fe_block::registers as fe;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::wifi_bb;
 
-/// Enable the recovered PHY calibration clock.
+/// Open the baseband's undocumented clock gate.
 ///
-/// SOURCE: BLOB_LIBPHY_PHY_BB_INIT; the complete parent sets this bit
-/// before executing the baseband calibration sequence.
-pub fn enable_calibration_clock<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
-    clock.fe.modify_word_0800_opaque(|w| {
-        w.set_bit_2_opaque();
-    });
-}
-
-/// Disable the recovered PHY calibration clock.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_BB_INIT.
-pub fn disable_calibration_clock<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
-    clock.fe.modify_word_0800_opaque(|w| {
-        w.clear_bit_2_opaque();
-    });
-}
-
-/// SOURCE: S31_MMIO_DECLARED_20100800; no electrical name beyond the existing gate use.
-pub fn calibration_clock_enabled<P: PhyPlacement>(clock: &ClockRegisters<P>) -> bool {
-    clock.fe.read_word_0800_opaque().bit_2_opaque()
-}
-
-/// Open the three undocumented front-end and baseband radio clock gates.
-///
-/// SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK; these are the first three
-/// operations in the complete ROM body. Its fourth PMU operation belongs to
-/// the platform and is sequenced by the caller.
-pub fn open_frontend_baseband_internal_clocks<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
-    // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
-    clock.fe.write_word_0400_opaque(|w| {
-        w.set_bits_0_2_opaque(U32::constant::<0x7>())
-            .set_bits_5_8_opaque(U32::constant::<0xf>());
-    });
-    // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
-    clock.fe.modify_word_0800_opaque(|w| {
-        w.set_bits_0_1_opaque(fe::word_0800_opaque::Bits0_1Opaque::Open);
-    });
-    // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
+/// SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK, the third operation of the complete ROM body, after the
+/// front end's two.
+pub fn open_baseband<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     clock.wifi_bb.write_word_0c80_opaque(|w| {
         w.set_state(wifi_bb::word_0c80_opaque::State::Open);
     });
 }
 
-/// Close the recovered front-end and baseband clock gates.
+/// Close the baseband's clock gate.
 ///
-/// SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK; this is the exact inverse
-/// three-operation blob leaf. It leaves PMU power policy to the surrounding
-/// lifecycle owner, matching the source.
-pub fn close_frontend_baseband_clocks<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
-    // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
-    clock.fe.write_word_0400_opaque(|w| {
-        w.set_bits_0_2_opaque(U32::constant::<0x0>())
-            .set_bits_5_8_opaque(U32::constant::<0x0>());
-    });
-    // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
-    clock.fe.modify_word_0800_opaque(|w| {
-        w.set_bits_0_1_opaque(fe::word_0800_opaque::Bits0_1Opaque::Closed);
-    });
-    // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
+/// SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK, whose first two operations are the front end's.
+pub fn close_baseband<P: PhyPlacement>(clock: &mut ClockRegisters<P>) {
     clock.wifi_bb.write_word_0c80_opaque(|w| {
         w.set_state(wifi_bb::word_0c80_opaque::State::Closed);
     });
 }
-
-#[cfg(test)]
-mod tests;

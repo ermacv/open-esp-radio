@@ -1,21 +1,11 @@
 use super::{
-    ChannelCbwFields, PhyFrequencyI2cNumberAddresses, bss_tx_offset, channel_cbw_fields,
-    configure_i2c_number_addresses, configure_nrx_frequency,
+    ChannelCbwFields, bss_tx_offset, channel_cbw_fields, configure_nrx_frequency,
     configure_nrx_frequency_between_samples, nrx_frequency_quotient, rv32_signed_div,
 };
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::FrequencyRegisters;
 use oer_portable_values_bounded::bits::U32;
-use std::{vec, vec::Vec};
-
-fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
-    before
-        .iter()
-        .zip(after)
-        .map(|(before, after)| before ^ after)
-        .filter(|bits| *bits != 0)
-        .collect()
-}
+use std::vec;
 
 #[test]
 fn bss_offsets_are_the_rom_branches_of_each_width_s_code() {
@@ -55,51 +45,6 @@ fn nrx_division_matches_the_complete_rv32_input_domain() {
     // nothing and 0x21 by one.
     assert_eq!(nrx_frequency_quotient(0x20, 7), 11);
     assert_eq!(nrx_frequency_quotient(0x21, 7), 22);
-}
-
-#[test]
-fn the_i2c_number_prefix_is_one_rmw_and_the_address_words_are_written_whole() {
-    let addresses = PhyFrequencyI2cNumberAddresses::new([U32::constant::<0>(); 11]);
-    let before = vec![u32::MAX; 31976 / 4];
-    let mut after = before.clone();
-    let mut registers = FrequencyRegisters::host(&mut after).expect("memory holds the block");
-    configure_i2c_number_addresses(&mut registers, addresses);
-    let control = registers.fe.read_i2c_number_control();
-    assert_eq!(control.bits_8_12_opaque().get(), 0);
-    assert_eq!(control.bits_13_17_opaque().get(), 0);
-    assert_eq!(
-        control.memory_read_mode().get(),
-        3,
-        "the RMW keeps the read mode"
-    );
-    let difference = changed(&before, &after);
-    // The prefix word and the three address words, each from all ones.
-    assert_eq!(difference.len(), 4);
-    assert_eq!(
-        difference.iter().filter(|bits| **bits == u32::MAX).count(),
-        3
-    );
-    assert_eq!(
-        difference
-            .iter()
-            .filter(|bits| bits.count_ones() == 10)
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn the_i2c_number_prefix_takes_the_first_two_addresses() {
-    let mut values = [U32::constant::<0>(); 11];
-    values[0] = U32::constant::<0x15>();
-    values[1] = U32::constant::<0x0a>();
-    let addresses = PhyFrequencyI2cNumberAddresses::new(values);
-    let mut memory = vec![0; 31976 / 4];
-    let mut registers = FrequencyRegisters::host(&mut memory).expect("memory holds the block");
-    configure_i2c_number_addresses(&mut registers, addresses);
-    let control = registers.fe.read_i2c_number_control();
-    assert_eq!(control.bits_8_12_opaque().get(), 0x15);
-    assert_eq!(control.bits_13_17_opaque().get(), 0x0a);
 }
 
 #[test]
@@ -171,30 +116,19 @@ fn cbw_fields(
     }
 }
 
-#[test]
-fn every_residue_is_the_value_modulo_the_field_s_power_of_two() {
-    for value in 0..=u8::MAX {
-        assert_eq!(
-            crate::radio::phy::residue_of_four(u16::from(value)).get(),
-            u32::from(value % 4)
-        );
-    }
-}
-
 /// The synthesizer's mode and bandwidth operations on the journal of
 /// register accesses, each against the PAC's accessors with literal values
 /// on a second journal, over memory of no bits and of every bit set.
 mod operations {
     use oer_portable_values_bounded::bits::U32;
 
-    use super::super::{configure_channel_cbw, set_baseband_mode};
+    use super::super::configure_channel_cbw;
     use crate::{
         phy_blocks_mut,
         radio::phy::{
             on_journal::{Placement, quiet, same_accesses},
             registers::FrequencyRegisters,
         },
-        types::BasebandMode,
     };
 
     fn same_on_frequency(
@@ -207,35 +141,6 @@ mod operations {
                 fill,
                 |hardware| operation(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
                 |hardware| expected(&mut phy_blocks_mut(hardware).phy_frequency_channel_oracle),
-            );
-        }
-    }
-
-    #[test]
-    fn the_frequency_control_is_one_fresh_read_of_its_field() {
-        use crate::types::PhyFrequencyControl;
-        for control in [PhyFrequencyControl::Software, PhyFrequencyControl::Hardware] {
-            same_on_frequency(
-                |frequency| super::super::set_hardware_control(frequency, control),
-                |frequency| {
-                    frequency.fe.modify_frequency_control(|w| {
-                        w.set_hardware_frequency_disable(control);
-                    });
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn the_baseband_mode_is_one_fresh_read_of_its_field() {
-        for mode in [BasebandMode::Calibration, BasebandMode::Idle] {
-            same_on_frequency(
-                |frequency| set_baseband_mode(frequency, mode),
-                |frequency| {
-                    frequency.fe.modify_frequency_parameter_1_status(|w| {
-                        w.set_baseband_mode(mode);
-                    });
-                },
             );
         }
     }
@@ -287,169 +192,5 @@ mod operations {
                 },
             );
         }
-    }
-
-    #[test]
-    fn the_initialization_ends_the_switch_then_sets_its_mode_then_its_two_images() {
-        // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_reg_init`): the
-        // default mode 0x42.
-        use crate::types::PhyFrequencyControl;
-        // One placement's lifetime for every run: the operation, generic
-        // over its placement, is named for it here.
-        fn initialize(frequency: &mut FrequencyRegisters<Placement<'_>>) {
-            super::super::initialize_registers(frequency);
-        }
-        same_on_frequency(initialize, |frequency| {
-            frequency.fe.modify_frequency_control(|w| {
-                w.clear_channel_switch_pulse()
-                    .set_hardware_frequency_disable(PhyFrequencyControl::Hardware);
-            });
-            frequency.fe.modify_frequency_control(|w| {
-                w.set_bit_30_opaque();
-            });
-            frequency.fe.modify_frequency_control(|w| {
-                w.set_bits_22_29_opaque(0x42);
-            });
-            frequency
-                .fe
-                .initialize_frequency_parameters_word_0024_opaque();
-            frequency
-                .fe
-                .initialize_frequency_parameters_frequency_parameter_1_status();
-        });
-    }
-
-    #[test]
-    fn a_read_s_restore_keeps_what_another_owner_changed_and_pulses_no_writer() {
-        // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL: the read configuration is
-        // taken only from a quiet engine, and its restore writes back the
-        // address, the mode and the control alone.
-        use oer_portable_machine_model::JournalLog;
-
-        use super::super::{
-            FrequencyMemoryAddress, capture_read_configuration, observe, read_memory,
-            restore_read_configuration, set_hardware_control,
-        };
-        use crate::{radio::phy::on_journal::on_journal, types::PhyFrequencyControl};
-        let mut log = JournalLog::new(quiet());
-        on_journal(&mut log, 0, |hardware| {
-            let frequency = &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle;
-            frequency.fe.modify_frequency_control(|w| {
-                w.set_channel_switch_pulse();
-            });
-            assert!(capture_read_configuration(frequency).is_none());
-            frequency.fe.modify_frequency_control(|w| {
-                w.clear_channel_switch_pulse();
-            });
-            let saved = capture_read_configuration(frequency).expect("a quiet engine");
-            set_hardware_control(frequency, PhyFrequencyControl::Software);
-            read_memory(
-                frequency,
-                FrequencyMemoryAddress::new(0x400).expect("in the memory"),
-            );
-            frequency.fe.modify_frequency_control(|w| {
-                w.set_channel_index(17);
-            });
-            restore_read_configuration(frequency, saved);
-            let control = frequency.fe.read_frequency_control();
-            assert_eq!(control.channel_index(), 17);
-            assert_eq!(control.memory_address_low().get(), 0);
-            assert!(!control.memory_address_high());
-            assert_eq!(
-                control.hardware_frequency_disable(),
-                PhyFrequencyControl::Hardware
-            );
-            assert!(!control.memory_write_pulse());
-            assert!(!control.channel_switch_pulse());
-            assert_eq!(
-                frequency
-                    .fe
-                    .read_i2c_number_control()
-                    .memory_read_mode()
-                    .get(),
-                0
-            );
-            // A quiet memory is not ready.
-            assert!(!observe(frequency).ready);
-        });
-    }
-
-    #[test]
-    fn a_written_word_of_each_kind_is_its_fields_in_the_data_field() {
-        // The data field is the low 24 bits; each kind's fields fill it.
-        use oer_portable_machine_model::JournalLog;
-
-        use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
-        use crate::radio::phy::on_journal::on_journal;
-        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyI2cCommandCommand;
-        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm;
-        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHigh;
-        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
-        use oer_soc_espressif_esp32s31_testing_models::phy::frequency::MemoryWord;
-        for (payload, data) in [
-            (
-                FrequencyMemoryPayload::CapAndSdm(
-                    PhyFrequencyMemoryRecordCapAndSdm::ZERO
-                        .with_cap_low(0x56)
-                        .with_cap_high_byte(0x34)
-                        .with_sdm_low_byte(0x12),
-                ),
-                0x12_3456,
-            ),
-            (
-                FrequencyMemoryPayload::SdmHigh(
-                    PhyFrequencyMemoryRecordSdmHigh::ZERO
-                        .with_lower_middle(0x56)
-                        .with_upper_middle(0x34)
-                        .with_most_significant(0x12),
-                ),
-                0x12_3456,
-            ),
-            (
-                FrequencyMemoryPayload::XtalDuty(
-                    PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(0x56),
-                ),
-                0x56,
-            ),
-            (
-                FrequencyMemoryPayload::I2cCommand(
-                    PhyFrequencyI2cCommandCommand::ZERO
-                        .with_block(0x56)
-                        .with_register(0x34)
-                        .with_data(0x12),
-                ),
-                0x12_3456,
-            ),
-        ] {
-            for fill in [0, u32::MAX] {
-                let mut log = JournalLog::new(quiet());
-                on_journal(&mut log, fill, |hardware| {
-                    write_memory(
-                        &mut phy_blocks_mut(hardware).phy_frequency_channel_oracle,
-                        FrequencyMemoryAddress::new(0x5a5).expect("in the memory"),
-                        payload,
-                        0x07,
-                    );
-                });
-                assert_eq!(
-                    log.answers().fe.frequency.words(),
-                    [(0x5a5, MemoryWord { data, mode: 7 })]
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_memory_address_past_the_memory_does_not_exist() {
-        use super::super::FrequencyMemoryAddress;
-        assert_eq!(FrequencyMemoryAddress::new(0x800), None);
-        assert_eq!(
-            FrequencyMemoryAddress::new(0x7ff).map(FrequencyMemoryAddress::get),
-            Some(0x7ff)
-        );
-        assert_eq!(
-            FrequencyMemoryAddress::scaled::<7, { 255 + 6 }>(u8::MAX).get(),
-            255 + 255 * 7 + 6
-        );
     }
 }

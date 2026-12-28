@@ -13,6 +13,7 @@
 //! enables are a model of their own region.
 
 use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 use crate::regions;
@@ -22,14 +23,30 @@ use oer_ip_espressif_fe_model::{
     pbus::{Pbus, PbusScript},
     pbus_memory::PbusTable,
 };
+use oer_ip_espressif_fe_model::{
+    frequency::FrequencySynthesizer,
+    power_detector::{Sar, SarScript},
+    transmit_dc_offset::{TxDcMeasurement, TxDcScript},
+};
 
 use super::{
-    baseband::{TxDcMeasurement, TxDcScript},
-    frequency::FrequencySynthesizer,
     modem::{ModemEnables, WifiBaseband},
-    power_detector::{Sar, SarScript},
     temperature::{SensorOutput, TemperatureSensor},
 };
+
+/// The analog registers that a channel switch sets, in the order of a record's bytes.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_freq_get_i2c_data`), as the synthesizer's model
+/// says.
+const RECORD_REGISTERS: [analog_i2c::Address; 7] = [
+    analog_i2c::rfpll::capacitor_low::ADDRESS,
+    analog_i2c::rfpll::capacitor_high::ADDRESS,
+    analog_i2c::sdm::low::ADDRESS,
+    analog_i2c::sdm::lower_middle_byte::ADDRESS,
+    analog_i2c::sdm::upper_middle_byte::ADDRESS,
+    analog_i2c::sdm::most_significant_byte::ADDRESS,
+    analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS,
+];
 
 /// The device models of a run, one a region, and `rest`, the answers of
 /// every other word.
@@ -205,8 +222,10 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::Analog) => self.analog.written(write),
             Some(Route::FrontEnd) => {
                 self.fe.written(write);
-                for (address, byte) in self.fe.frequency.set_by(write).into_iter().flatten() {
-                    self.analog.space().written(address, byte, write.now);
+                if let Some(record) = self.fe.frequency.switched_to_by(write) {
+                    for (address, byte) in RECORD_REGISTERS.into_iter().zip(record) {
+                        self.analog.space().written(address, byte, write.now);
+                    }
                 }
             }
             Some(Route::Modem) => self.modem.written(write),

@@ -19,14 +19,15 @@ use crate::analog::{
 };
 use oer_portable_values_bounded::Index;
 
+use oer_ip_espressif_fe_block::frequency::MemoryWriteMode;
+use oer_ip_espressif_fe_block::frequency::{
+    FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
+};
 use oer_ip_espressif_fe_block::registers::layouts::{
     PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
     PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
 };
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::{
-    FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
-};
 
 mod procedure;
 #[cfg(test)]
@@ -46,7 +47,6 @@ const PHY_FREQUENCY_I2C_MEMORY_BASE: u8 = 0x12;
 const PHY_RF_FREQUENCY_MEMORY_BASE: u8 = 0x20;
 const PHY_FREQUENCY_MEMORY_ENTRY_STRIDE: u16 = 7;
 const PHY_FREQUENCY_MEMORY_WORD_STRIDE: u16 = 3;
-const PHY_FREQUENCY_MEMORY_MODE: u8 = 7;
 
 /// One entry of the frequency table.
 type TableEntry = oer_portable_values_bounded::Index<{ PHY_FREQUENCY_TABLE_ENTRY_COUNT as usize }>;
@@ -239,8 +239,6 @@ pub(crate) fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
         .with_sdm_low_byte(sdm_low)
 }
 
-const PHY_RF_FREQUENCY_MEMORY_WRITE_MODE: u8 = 3;
-
 /// Signed capacitor correction accepted by `phy_pll_cap_mem_update`.
 ///
 /// The ROM status-based correction chooses ±2. The current archive's RFPLL
@@ -378,7 +376,10 @@ impl PhyFrequencyI2cDescriptor {
     }
 
     /// Its words given to `write` in their order: the address, the word, the write mode.
-    fn each(self, mut write: impl FnMut(FrequencyMemoryAddress, FrequencyMemoryPayload, u8)) {
+    fn each(
+        self,
+        mut write: impl FnMut(FrequencyMemoryAddress, FrequencyMemoryPayload, MemoryWriteMode),
+    ) {
         // `phy_freq_i2c_write_set` stores the register byte before the block
         // byte in frequency command memory: `[block, register, data]` as the
         // little-endian word `data << 16 | register << 8 | block`.
@@ -393,20 +394,20 @@ impl PhyFrequencyI2cDescriptor {
                     (FrequencyMemoryAddress::scaled::<3, 3>(0), second),
                     (FrequencyMemoryAddress::scaled::<3, 6>(0), third),
                 ] {
-                    write(address, with(data), PHY_FREQUENCY_MEMORY_MODE);
+                    write(address, with(data), MemoryWriteMode::ThreeBytes);
                 }
             }
             Command::Single { place, data } => write(
                 FrequencyMemoryAddress::scaled::<3, 9>(place.to_u8()),
                 with(data),
-                PHY_FREQUENCY_MEMORY_MODE,
+                MemoryWriteMode::ThreeBytes,
             ),
             Command::Recorded(place) => write(
                 FrequencyMemoryAddress::scaled::<2, { PHY_FREQUENCY_I2C_MEMORY_BASE as u32 }>(
                     place.to_u8(),
                 ),
                 FrequencyMemoryPayload::I2cCommand(word),
-                3,
+                MemoryWriteMode::TwoBytes,
             ),
         }
     }

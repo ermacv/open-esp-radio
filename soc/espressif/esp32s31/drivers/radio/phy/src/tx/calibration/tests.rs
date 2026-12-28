@@ -13,7 +13,11 @@ fn power_db_uses_explicit_reference_codes_and_the_offset_360() {
 fn the_back_off_by_20_from_19_amplifies_by_a_quarter_and_from_20_reaches_0() {
     let backed = |from: i16| ToneAttenuation::searched(from.wrapping_sub(20));
     assert_eq!(backed(19), ToneAttenuation::from_quarters(-1));
-    assert_eq!(backed(19).byte(), 0xff, "the byte that the tone is given");
+    assert_eq!(
+        backed(19).quarters().cast_unsigned(),
+        0xff,
+        "the byte that the tone is given"
+    );
     assert_eq!(backed(20), ToneAttenuation::ZERO);
     assert_eq!(ToneAttenuation::searched(120), ToneAttenuation::MOST);
 }

@@ -164,12 +164,14 @@ fn the_disable_sets_the_antenna_bit() {
 }
 
 #[test]
-fn the_initialization_takes_parameter_121_less_one_and_parameter_120_offset() {
+fn the_initialization_s_two_parts_take_parameter_121_less_one_then_pulse_the_forced_gain() {
     // SOURCE: ROM_REV0_PHY_AGC (`phy_agc_reg_init`): parameter 121 0x40
-    // gives the limits 0x3f and the index 0x40; parameter 120 0x12 gives
-    // 0x62.
+    // gives the limits 0x3f and the index 0x40.
     same_on_agc(
-        |agc| ops::initialize_registers(agc, 0x40, 0x12),
+        |agc| {
+            ops::initialize_limits(agc, 0x40);
+            ops::initialize_forced_gain(agc);
+        },
         |agc| {
             agc.wifi_bb.modify_rx_gain_limit_control(|w| {
                 w.set_rx_initial_gain_index_low_bits(0x3f);
@@ -182,12 +184,6 @@ fn the_initialization_takes_parameter_121_less_one_and_parameter_120_offset() {
             });
             agc.wifi_bb.modify_agc_saturation_control(|w| {
                 w.set_bits_0_18_opaque(U32::constant::<0xbb8>());
-            });
-            agc.fe.modify_agc_parameter_control(|w| {
-                w.set_bits_4_11_opaque(0x40);
-            });
-            agc.fe.modify_agc_parameter_control(|w| {
-                w.set_bits_12_19_opaque(0x62);
             });
             agc.wifi_bb.modify_agc_shared_control(|w| {
                 w.set_forced_gain_index(0x32);

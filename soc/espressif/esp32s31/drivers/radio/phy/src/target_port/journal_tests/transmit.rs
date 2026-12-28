@@ -5,25 +5,25 @@
 //! hardware's answers they run over, and the order of every procedure's
 //! writes, its tables and thresholds and its faults ([`order`]).
 
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::power_detector::Conversion;
+use oer_ip_espressif_fe_model::power_detector::Samples;
+use oer_ip_espressif_fe_model::power_detector::Sar;
+use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
 use crate::journal_runs::{self as runs, journalled, same, settle, vendor_force, work_mode};
 use crate::{
@@ -115,18 +115,21 @@ fn vendor_conversion<A: Answers>(
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::power_detector, system::owner::SharedPhyAccess, types::PhyTone,
-    };
-    hardware.set_power_detector_tone(PhyTone::Armed);
+    use oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm as PhyTone;
+
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_power_detector_tone(PhyTone::Armed);
     settle(counter, 1);
-    power_detector::trigger_sar(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .trigger_power_detector_sar();
     settle(counter, 2);
     let ready = match poll {
         crate::tx::sar::ReadyPoll::Tone => {
             let mut ready = false;
             for read in 1..=40 {
-                if power_detector::sample_ready(hardware) {
+                if oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                    .power_detector_ready()
+                {
                     ready = true;
                     break;
                 }
@@ -138,7 +141,9 @@ fn vendor_conversion<A: Answers>(
         }
         crate::tx::sar::ReadyPoll::Reference => {
             oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
-                power_detector::sample_ready(hardware).then_some(())
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                    .power_detector_ready()
+                    .then_some(())
             })
             .is_ok()
         }
@@ -147,9 +152,13 @@ fn vendor_conversion<A: Answers>(
         return None;
     }
     if cleared == crate::tx::sar::ToneArm::Cleared {
-        hardware.set_power_detector_tone(PhyTone::Disarmed);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_power_detector_tone(PhyTone::Disarmed);
     }
-    Some(power_detector::sample_sar(hardware))
+    Some(
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .power_detector_sar_sample(),
+    )
 }
 
 /// The vendor's tone average (`phy_get_tone_sar_dout_`): `count`
@@ -183,7 +192,7 @@ fn vendor_entry<A: Answers>(
     environment: PhyTxCalibrationParameters,
 ) -> bool {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+
     crate::analog::pbus::debug_mode(hardware);
     for (selector, path, value) in debug_forces(environment) {
         if vendor_force(counter, hardware, selector, path, value).is_err() {
@@ -192,8 +201,8 @@ fn vendor_entry<A: Answers>(
     }
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .set_tx_clock_pair(PhyClockPair::Enabled);
-    power_detector::configure_enabled(hardware);
-    power_detector::configure_calibration_mode(hardware);
+    crate::hardware::configure_phy_power_detector_enabled(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::select_calibration_mode(hardware);
     true
 }
 
@@ -207,8 +216,9 @@ fn vendor_exit<A: Answers>(
     hardware: &mut Journalled<'_, '_, A>,
 ) {
     use oer_ip_espressif_fe_block::pbus::PhyClockPair;
-    use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
-    hardware.stop_power_detector_tone();
+
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .stop_power_detector_tone();
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .set_tx_clock_pair(PhyClockPair::Disabled);
     for (selector, path, value) in work_forces() {
@@ -308,17 +318,20 @@ fn vendor_reference_codes<A: Answers>(
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::power_detector::write_reference, system::owner::SharedPhyAccess,
-    };
-    hardware.configure_power_control_tone(0x80, 0x50);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_power_control_tone(
+            crate::journal_runs::selector(0x80),
+            crate::journal_runs::attenuation(0x50),
+        );
     for control in [0, 0x5555] {
-        write_reference(hardware, control);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_power_detector_reference(control);
         if vendor_average(counter, hardware, 4, poll, cleared).is_none() {
             return false;
         }
     }
-    write_reference(hardware, 0xaaaa);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_power_detector_reference(0xaaaa);
     true
 }
 
@@ -336,9 +349,12 @@ fn vendor_point<A: Answers>(
     tones: &[u8],
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
-    use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
     for &step in tones {
-        hardware.configure_power_control_tone(selector, step);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .configure_power_control_tone(
+                crate::journal_runs::selector(u32::from(selector)),
+                crate::journal_runs::attenuation(step),
+            );
         for _ in 0..2 {
             if vendor_average(
                 counter,
@@ -353,7 +369,8 @@ fn vendor_point<A: Answers>(
             }
         }
     }
-    hardware.stop_power_detector_tone();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .stop_power_detector_tone();
     true
 }
 

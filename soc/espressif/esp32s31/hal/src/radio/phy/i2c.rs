@@ -12,7 +12,7 @@ pub use oer_soc_espressif_esp32s31_pac::analog_i2c::{
 pub mod commands;
 
 pub use commands::{
-    BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
+    BluetoothTxPowerControlRegister, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
     PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
 

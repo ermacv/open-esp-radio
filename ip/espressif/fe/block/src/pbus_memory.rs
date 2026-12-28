@@ -213,7 +213,7 @@ impl TableMemoryIndex {
 
 impl<P: Placement> PbusMemory<P> {
     /// Restore one packed PBUS-memory group boundary without rewriting table
-    /// self.
+    /// memory.
     ///
     /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_PBUS_MEM. Group `2k` takes the even pair and
     /// group `2k + 1` the odd pair of boundary word `k`.

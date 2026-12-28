@@ -8,6 +8,7 @@ use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
@@ -19,7 +20,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkE
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use std::vec::Vec;
 
 use super::{Devices, registration::models_of, run};
@@ -301,9 +301,9 @@ fn the_registration_holds_the_clock_and_a_calibration_inside_it() {
 fn a_reading_of_the_registers_writes_no_clock() {
     writes_no_clock(|phy, _sensor| {
         let mut open = open(phy);
-        let hardware = open.hardware();
-        let _fields =
-            oer_soc_espressif_esp32s31_hal::radio::phy::baseband::observe_tx_dc_pwdet(&hardware);
+        let mut hardware = open.hardware();
+        let _fields = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(&mut hardware)
+            .observe_txdc_power_detector();
     });
 }
 
@@ -640,7 +640,8 @@ fn a_channel_tuned_is_every_later_view_s() {
 #[test]
 fn a_wake_tunes_the_channel_rf_was_closed_on() {
     let frequency = |open: &mut Open<'_, '_, '_>| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware())
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(&mut open.hardware())
+            .observe()
     };
     ready(|_log, place, sensor| {
         let mut phy = registered(place, sensor);

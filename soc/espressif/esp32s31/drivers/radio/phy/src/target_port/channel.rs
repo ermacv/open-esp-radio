@@ -193,7 +193,7 @@ where
         frequency: tuned,
         width,
     } = request;
-    frequency::configure_bss_cbw(registers, width);
+    crate::hardware::configure_phy_bss_bandwidth(registers, width);
     agc::configure_rx_compensation(registers);
     let capacitance = state
         .tx_results()

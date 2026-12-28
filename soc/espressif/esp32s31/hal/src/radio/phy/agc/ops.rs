@@ -19,11 +19,6 @@ const POST_INITIALIZATION_SATURATION_GAIN: u32 = 0x0818_212d;
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
 const RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM: u8 = 0x4c;
 
-/// Complete `phy_agc_reg_init` adds this offset to parameter 120.
-///
-/// SOURCE: ROM_REV0_PHY_AGC.
-const PARAMETER_120_OFFSET: u8 = 0x50;
-
 /// Apply all fourteen internal MMIO edges of `phy_bb_agc_reg_update`.
 pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb_brx.initialize_agc_update_8070();
@@ -125,15 +120,12 @@ pub fn clear_pbus_work_mode_pulse<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     });
 }
 
-/// Apply all ten fresh-read updates of complete `phy_agc_reg_init`.
+/// The baseband's first four of the ten fresh-read updates of complete `phy_agc_reg_init`: its
+/// limits. The front end's two parameters follow them.
 ///
 /// SOURCE: ROM_REV0_PHY_AGC. The first two limits take parameter 121 less
 /// one, the gain index parameter 121 itself, each kept to seven bits.
-pub fn initialize_registers<P: PhyPlacement>(
-    agc: &mut AgcRegisters<P>,
-    parameter_121: u8,
-    parameter_120: u8,
-) {
+pub fn initialize_limits<P: PhyPlacement>(agc: &mut AgcRegisters<P>, parameter_121: u8) {
     let limit = parameter_121.wrapping_sub(1);
     agc.wifi_bb.modify_rx_gain_limit_control(|w| {
         w.set_rx_initial_gain_index_low_bits(limit);
@@ -148,12 +140,12 @@ pub fn initialize_registers<P: PhyPlacement>(
     agc.wifi_bb.modify_agc_saturation_control(|w| {
         w.set_bits_0_18_opaque(U32::constant::<0xbb8>());
     });
-    agc.fe.modify_agc_parameter_control(|w| {
-        w.set_bits_4_11_opaque(parameter_121);
-    });
-    agc.fe.modify_agc_parameter_control(|w| {
-        w.set_bits_12_19_opaque(parameter_120.wrapping_add(PARAMETER_120_OFFSET));
-    });
+}
+
+/// The baseband's last four updates of complete `phy_agc_reg_init`, after the front end's two.
+///
+/// SOURCE: ROM_REV0_PHY_AGC.
+pub fn initialize_forced_gain<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
         w.set_forced_gain_index(0x32);

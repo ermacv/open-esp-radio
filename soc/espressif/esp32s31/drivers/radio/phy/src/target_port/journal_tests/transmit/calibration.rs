@@ -9,7 +9,6 @@ use crate::tx::calibration::{
     PhyPowerAttenuationOutcome, PhyPowerAttenuationRequest, PhyTxCapOutcome, PhyTxCapParameters,
     PhyTxCapSearchOutcome, PhyTxCapSearchRequest, enter_tx_calibration, exit_tx_calibration,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
@@ -26,7 +25,11 @@ fn ran_out(site: WaitSite, (selector, path, value): (Selector, PbusPath, u16)) -
 /// The vendor's power control tone (`phy_start_tx_tone_step`'s original
 /// leaf) at `step` with the selector 0x80.
 fn vendor_tone_at<A: Answers>(hardware: &mut Journalled<'_, '_, A>, step: u8) {
-    hardware.configure_power_control_tone(0x80, step);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_power_control_tone(
+            crate::journal_runs::selector(0x80),
+            crate::journal_runs::attenuation(step),
+        );
 }
 
 mod environment {
@@ -305,7 +308,8 @@ fn vendor_search<A: Answers>(
             return false;
         }
     }
-    hardware.stop_power_detector_tone();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .stop_power_detector_tone();
     true
 }
 
@@ -477,7 +481,13 @@ mod tx_cap {
                         Err(_) => break,
                     }
                 }
-                if !vendor_search(counter, hardware, attenuation.byte(), clear, best) {
+                if !vendor_search(
+                    counter,
+                    hardware,
+                    attenuation.quarters().cast_unsigned(),
+                    clear,
+                    best,
+                ) {
                     break;
                 }
             }

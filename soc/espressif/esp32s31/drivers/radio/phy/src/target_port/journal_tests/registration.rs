@@ -2,14 +2,25 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
 use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
 use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::power_detector::Conversion;
+use oer_ip_espressif_fe_model::power_detector::Samples;
+use oer_ip_espressif_fe_model::power_detector::Sar;
+use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
@@ -20,24 +31,12 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemorie
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_soc_espressif_esp32s31_hal::types::PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 use std::vec::Vec;
 
 use super::state::leaves;
@@ -161,13 +160,15 @@ pub(super) fn registered_accesses(
     // frequency the hardware's, and past the prelude the BBPLL calibration and its clock off.
     leaves(log, || {
         with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-            frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+                .set_hardware_control(PhyFrequencyControl::Hardware);
             force_txrx::<_>(log, hardware, ForceTxRx::Release);
             if state.record().last().map(|last| last.site)
                 != Some(crate::record::WaitSite::RegistrationMasterReset)
             {
                 hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-                hardware.disable_phy_calibration_clock();
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+                    .disable_calibration_clock();
             }
         })
         .expect("each memory holds its block's window")
@@ -205,7 +206,8 @@ fn force_down() -> Vec<Place> {
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Release);
     })
     .expect("each memory holds its block's window");
@@ -230,7 +232,10 @@ fn bbpll_down() -> Vec<Place> {
 
 /// The calibration clock's take-down.
 fn clock_down() -> Vec<Place> {
-    places_of(|hardware| hardware.disable_phy_calibration_clock())
+    places_of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+            .disable_calibration_clock()
+    })
 }
 
 /// `places` ends with `tail`.
@@ -311,14 +316,16 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
         hardware.begin_registration();
         frequency::prepare_common_phy_control(hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Hold);
-        frequency::reset_module(hardware);
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_hardware_control(PhyFrequencyControl::Software);
         crate::journal_runs::settle(log, 2);
         for host in [Host::Host0, Host::Host1] {
             assert!(!hal_i2c::sample_master_reset_busy(hardware, host));
         }
         prelude::configure_fixed_xtal_40mhz(hardware);
-        hardware.enable_phy_calibration_clock();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+            .enable_calibration_clock();
         super::run(crate::target_port::rf_init::rf_init::<_, _>(
             log, hardware, &mut state,
         ))
@@ -331,7 +338,8 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::channel::REGISTRATION_CHANNEL,
         )
         .expect("the baseband ends");
-        hardware.disable_phy_calibration_clock();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+            .disable_calibration_clock();
         let mut record = crate::record::PhyRecord::CLEAN;
         crate::analog::temperature::temperature(
             log,
@@ -348,7 +356,8 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::journal_runs::poll(log, 20),
         )
         .expect("the host idles");
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+            .set_hardware_control(PhyFrequencyControl::Hardware);
         force_txrx::<_>(log, hardware, ForceTxRx::Release);
     };
     let on = |log: &mut JournalLog<Devices>,

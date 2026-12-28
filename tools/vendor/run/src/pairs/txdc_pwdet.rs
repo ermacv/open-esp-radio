@@ -12,7 +12,7 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
-use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -115,7 +115,7 @@ fn run_ours<'c>(
 ) -> Result<super::Made, String> {
     with_sensed_hardware(log, memories, |hardware| {
         within(TxDcPwdetFields::new(hardware), |level| {
-            power_detector::configure_txdc_sar(level.registers());
+            front_end_baseband(level.registers()).configure_txdc_power_detector_sar();
             Ok::<(), oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault>(())
         })
         .map_err(|fault| format!("{fault:?}"))
@@ -143,7 +143,7 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
 ///    ones.** The vendor's last write of each word puts back what it read;
 ///    ours writes the values the registration's `phy_pwdet_reg_init`
 ///    leaves there, 0x64 in bits 7:0 of `fe+0x814` and 0x50 in bits 11:4
-///    of `fe+0x808` (`baseband::POWER_DETECTOR_REGISTRATION_TABLE`,
+///    of `fe+0x808` (`power_detector::POWER_DETECTOR_REGISTRATION_TABLE`,
 ///    `_CALIBRATION`), the rest of each word as the vendor writes it.
 ///
 /// SOURCE: the owner's word, 2026-12-14;
@@ -152,7 +152,7 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
 /// start (every word zero) the vendor writes back zero, so the difference is
 /// seen.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::{
+    use oer_ip_espressif_fe_block::power_detector::{
         POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,
         POWER_DETECTOR_REGISTRATION_TABLE as TABLE,
     };

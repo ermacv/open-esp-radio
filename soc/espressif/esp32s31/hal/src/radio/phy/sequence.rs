@@ -4,8 +4,7 @@ use super::{
     agc::ops as agc,
     baseband::ops as bb,
     frequency::ops as frequency,
-    power_detector::platform,
-    registers::{RadioPhyParts, RadioPhyRegisters, RadioPlacement},
+    registers::{RadioPhyParts, RadioPlacement},
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate;
 
@@ -15,24 +14,6 @@ pub(crate) fn update_agc<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     parts
         .modem_syscon_radio
         .set_agc_update(AgcUpdate::RegisterUpdatesEnabled);
-}
-pub(crate) fn begin_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
-    bb::begin_rxiq_root_correction(&mut parts.phy_baseband_config_oracle);
-}
-
-/// Leave the RXIQ root correction mode.
-pub(crate) fn end_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
-    bb::end_rxiq_root_correction(&mut parts.phy_baseband_config_oracle, &mut parts.phy_pbus);
-}
-// SOURCE: ROM_REV0_PHY_FE_REG_INIT. The table-base update stays between prefix and suffix.
-pub(crate) fn initialize_front_end<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
-    const TABLE_MEMORY_BASE_INDEX: u8 = 0xa0;
-    bb::initialize_front_end_prefix(&mut parts.phy_baseband_config_oracle, &mut parts.phy_pbus);
-    parts
-        .phy_clock_oracle
-        .fe
-        .set_table_base_index(TABLE_MEMORY_BASE_INDEX);
-    bb::initialize_front_end_suffix(&mut parts.phy_baseband_config_oracle);
 }
 // SOURCE: complete rev0 ROM phy_bb_reg_init.
 pub(crate) fn initialize_baseband<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
@@ -44,7 +25,7 @@ pub(crate) fn initialize_baseband<P: RadioPlacement>(parts: &mut RadioPhyParts<P
         .set_agc_update(AgcUpdate::Initialization);
     bb::initialize_baseband_tail(&mut parts.phy_baseband_config_oracle);
 }
-// SOURCE: complete rev0 ROM phy_bb_bss_cbw40.
+// SOURCE: complete rev0 ROM phy_bb_bss_cbw40; its last three writes are the front end's.
 pub(crate) fn configure_bss_cbw<P: RadioPlacement>(
     parts: &mut RadioPhyParts<P>,
     width: crate::radio::phy::frequency::PhyChannelWidth,
@@ -58,18 +39,4 @@ pub(crate) fn configure_bss_cbw<P: RadioPlacement>(
             BssCbw40Digital::Enabled
         }
     });
-    frequency::configure_bss_cbw_suffix(&mut parts.phy_frequency_channel_oracle, width);
-}
-// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
-pub(crate) fn initialize_power_detector<P: RadioPlacement>(phy: &mut RadioPhyRegisters<P>) {
-    bb::initialize_power_detector_registers(&mut phy.peripherals.phy_baseband_config_oracle);
-    platform::select_circuit_initialization_mode(&mut phy.peripherals.lp_aon_clkrst);
-}
-pub(crate) fn enable_power_detector<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
-    bb::configure_power_detector_enabled(&mut parts.phy_baseband_config_oracle);
-    platform::select_circuit_initialization_mode(&mut parts.lp_aon_clkrst);
-}
-pub(crate) fn configure_background_power_detector<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
-    enable_power_detector(parts);
-    bb::enable_power_detector_background_control(&mut parts.phy_baseband_config_oracle);
 }

@@ -12,165 +12,12 @@ use crate::{
 
 pub mod ops;
 
-pub use ops::FrequencyMemoryAddress;
-
-/// Software fields modified by a held frequency-memory read transaction.
-#[derive(Debug)]
-pub struct ReadConfiguration {
-    control: oer_ip_espressif_fe_block::registers::frequency_control::R,
-    number: oer_ip_espressif_fe_block::registers::i2c_number_control::R,
-}
-
-/// Ordered observations; READY is the only sourced completion indication here.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Observation {
-    pub control: oer_ip_espressif_fe_block::registers::frequency_control::R,
-    /// The whole word, for a diagnostic record.
-    pub parameter_image: u32,
-    pub result: u32,
-    pub ready: bool,
-}
-
-/// Refuse capture while a read, write or channel-switch pulse is asserted.
-pub fn capture_read_configuration(
-    registers: &mut impl SharedPhyAccess,
-) -> Option<ReadConfiguration> {
-    ops::capture_read_configuration(&phy_blocks_mut(registers).phy_frequency_channel_oracle)
-}
-
-/// Restore only the changed fields, without a write or channel-switch pulse.
-pub fn restore_read_configuration(registers: &mut impl SharedPhyAccess, saved: ReadConfiguration) {
-    ops::restore_read_configuration(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        saved,
-    );
-}
-
-/// Observe control, parameter/status and read-result through the current owner.
-pub fn observe(registers: &mut impl SharedPhyAccess) -> Observation {
-    ops::observe(&phy_blocks_mut(registers).phy_frequency_channel_oracle)
-}
-
-pub use ops::{FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses};
-
 /// Clear the shared Wi-Fi control state at the start of common PHY init.
 ///
 /// Pinned `libphy.a[phy_init.o]::register_chipv7_phy`, size `0x1e6`, performs
 /// this update before `phy_force_txrx_off`.
 pub fn prepare_common_phy_control(registers: &mut impl PhyInitializationAccess) {
     super::wifi_baseband::prepare_cold_start(phy_pac_mut(registers));
-}
-
-/// Select the two-bit baseband mode used by the Rust cold-init transition.
-pub fn set_baseband_mode(registers: &mut impl SharedPhyAccess, mode: crate::types::BasebandMode) {
-    ops::set_baseband_mode(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        mode,
-    );
-}
-
-/// Apply rev0 ROM `phy_freq_module_resetn`'s two fresh bit18 low/high RMWs.
-/// The electrical reset target and effective edge remain unqualified.
-pub fn reset_module(registers: &mut impl SharedPhyAccess) {
-    ops::reset_module(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
-}
-
-/// Select whether hardware owns frequency updates.
-pub fn set_hardware_control(
-    registers: &mut impl SharedPhyAccess,
-    control: crate::types::PhyFrequencyControl,
-) {
-    ops::set_hardware_control(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        control,
-    );
-}
-
-/// Apply complete rev0 ROM `phy_freq_reg_init(2, 4)`.
-pub fn initialize_registers(registers: &mut impl SharedPhyAccess) {
-    ops::initialize_registers(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
-}
-
-/// Apply complete rev0 ROM `phy_freq_i2c_mem_write`.
-pub fn write_memory(
-    registers: &mut impl SharedPhyAccess,
-    address: FrequencyMemoryAddress,
-    payload: FrequencyMemoryPayload,
-    mode: u8,
-) {
-    ops::write_memory(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        address,
-        payload,
-        mode,
-    );
-}
-
-/// Apply complete rev0 ROM `phy_read_rf_freq_mem`.
-pub fn read_memory(
-    registers: &mut impl SharedPhyAccess,
-    address: FrequencyMemoryAddress,
-) -> oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm {
-    ops::read_memory(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        address,
-    )
-}
-
-/// Held mode-0 frequency-memory read for the P-FREQ diagnostic sheet
-/// (HW19_S31_FREQUENCY_SELECTION_20261027). The empirical reference and
-/// high-address/reset ambiguity remain the diagnostic caller's contract.
-pub fn read_memory_mode0(
-    registers: &mut impl SharedPhyAccess,
-    address: FrequencyMemoryAddress,
-) -> u32 {
-    ops::read_memory_mode0(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        address,
-    )
-}
-
-/// Restore the frequency-control channel index without starting a switch.
-pub fn restore_channel_index(
-    registers: &mut impl SharedPhyAccess,
-    index: oer_portable_values_bounded::Index<256>,
-) {
-    ops::set_channel_index(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        index,
-    );
-}
-
-/// Publish complete rev0 ROM `phy_freq_i2c_num_addr`.
-pub fn configure_i2c_number_addresses(
-    registers: &mut impl SharedPhyAccess,
-    addresses: PhyFrequencyI2cNumberAddresses,
-) {
-    ops::configure_i2c_number_addresses(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        addresses,
-    );
-}
-
-/// Publish the pre-delay half of complete rev0 ROM `phy_freq_chan_en_sw`.
-pub fn start_channel_switch(
-    registers: &mut impl SharedPhyAccess,
-    index: oer_portable_values_bounded::Index<256>,
-) {
-    ops::start_channel_switch(
-        &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        index,
-    );
-}
-
-/// Complete the caller-delayed clear from rev0 ROM `phy_freq_chan_en_sw`.
-pub fn clear_channel_switch(registers: &mut impl SharedPhyAccess) {
-    ops::clear_channel_switch(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
-}
-
-/// Sample the channel parent's frequency-ready word exactly once.
-pub fn sample_frequency_ready(registers: &mut impl SharedPhyAccess) -> bool {
-    ops::frequency_ready(&phy_blocks_mut(registers).phy_frequency_channel_oracle)
 }
 
 /// Apply complete rev0 ROM `phy_nrx_freq_set`.
@@ -228,7 +75,8 @@ impl PhyChannelWidth {
     }
 }
 
-/// Apply complete rev0 ROM `phy_bb_bss_cbw40` and its finite children.
+/// Apply complete rev0 ROM `phy_bb_bss_cbw40` up to its last three writes, which are the front
+/// end's: the MAC's channel offset, then the modem's 40 MHz state.
 pub fn configure_bss_cbw(registers: &mut impl SharedPhyAccess, width: PhyChannelWidth) {
     crate::radio::phy::sequence::configure_bss_cbw(phy_blocks_mut(registers), width);
 }
@@ -259,19 +107,6 @@ pub fn disable_wifi(registers: &mut impl PhyInitializationAccess) {
 /// Apply complete rev0 ROM `phy_mac_enable_bb`.
 pub fn enable_mac_baseband(registers: &mut impl PhyInitializationAccess) {
     super::wifi_baseband::enable_mac_baseband(phy_pac_mut(registers));
-}
-
-/// Apply complete rev0 ROM `phy_bt_filter_reg`.
-pub fn configure_bt_filter(registers: &mut impl SharedPhyAccess) {
-    ops::configure_bt_filter(&mut phy_blocks_mut(registers).phy_frequency_channel_oracle);
-}
-
-/// The read that ends `phy_dis_hw_set_freq_new`, after its two microseconds: the
-/// frequency memory's number word.
-pub fn observe_software_frequency_boundary(registers: &mut impl SharedPhyAccess) {
-    ops::observe_software_frequency_boundary(
-        &phy_blocks_mut(registers).phy_frequency_channel_oracle,
-    );
 }
 
 #[cfg(test)]

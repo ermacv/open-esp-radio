@@ -2,8 +2,6 @@
 //! accesses, each against the PAC's accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
-use oer_ip_espressif_fe_block::registers as fe;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{modem_syscon::wifi_bb_cfg::WifiEnable, wifi_bb};
 
 use crate::{
@@ -30,28 +28,26 @@ fn the_rf_baseband_control_clears_the_wifi_enable() {
 }
 
 #[test]
-fn the_front_end_s_clocks_close_with_two_whole_words_and_one_field() {
-    // SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK: the first and
-    // last words are stored whole.
+fn the_baseband_s_gate_opens_and_closes_with_a_whole_word() {
+    // SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK, BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
     for fill in [0, u32::MAX] {
         same_accesses(
             quiet,
             fill,
             |hardware| {
-                super::close_frontend_baseband(hardware);
+                super::open_baseband(hardware);
+                super::close_baseband(hardware);
             },
             |hardware| {
                 let clock = &mut phy_blocks_mut(hardware).phy_clock_oracle;
-                clock.fe.write_word_0400_opaque(|w| {
-                    w.set_bits_0_2_opaque(U32::constant::<0x0>())
-                        .set_bits_5_8_opaque(U32::constant::<0x0>());
-                });
-                clock.fe.modify_word_0800_opaque(|w| {
-                    w.set_bits_0_1_opaque(fe::word_0800_opaque::Bits0_1Opaque::Closed);
-                });
-                clock.wifi_bb.write_word_0c80_opaque(|w| {
-                    w.set_state(wifi_bb::word_0c80_opaque::State::Closed);
-                });
+                for state in [
+                    wifi_bb::word_0c80_opaque::State::Open,
+                    wifi_bb::word_0c80_opaque::State::Closed,
+                ] {
+                    clock.wifi_bb.write_word_0c80_opaque(|w| {
+                        w.set_state(state);
+                    });
+                }
             },
         );
     }

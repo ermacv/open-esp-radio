@@ -45,6 +45,7 @@ oer-portable-memory-dma = { path = "../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
+oer-ip-espressif-fe-block = { path = "../../../ip/espressif/fe/block" }
 oer-ip-espressif-tsens-driver = { path = "../../../ip/espressif/tsens/driver" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }

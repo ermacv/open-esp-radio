@@ -47,9 +47,9 @@ impl ToneAttenuation {
         self.0
     }
 
-    /// The byte that the HAL's tone operations take.
-    pub const fn byte(self) -> u8 {
-        self.0.cast_unsigned()
+    /// The attenuation that the front end's tones take.
+    pub const fn tone(self) -> oer_ip_espressif_fe_block::tones::Attenuation {
+        oer_ip_espressif_fe_block::tones::Attenuation::from_quarters(self.0)
     }
 
     /// Of a search's halfword: its low byte, as the vendor's.
@@ -362,11 +362,10 @@ pub(crate) fn force_dco<
 pub(crate) fn calibration_path_on(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .set_tx_clock_pair(PhyClockPair::Enabled);
-    power_detector::configure_enabled(registers);
-    power_detector::configure_calibration_mode(registers);
+    crate::hardware::configure_phy_power_detector_enabled(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::select_calibration_mode(registers);
 }
 
 /// The calibration path off: the tone stopped, the TX clock off, then the

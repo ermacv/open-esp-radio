@@ -1,131 +1,78 @@
-//! Owned ESP32-S31 PHY power-detector register leaves.
-//!
-//! These methods own only finite MMIO. Delays, readiness repetition, PBus
-//! transactions, calibration policy, and cleanup sequencing remain explicit
-//! in the PHY state machines.
+//! The circuit mode of the PHY's power detector, a field of the low-power system's
+//! `LP_AON_CLKRST`; the detector's other words are the front end's.
 
-use crate::{
-    phy_blocks_mut,
-    radio::phy::baseband::ops,
-    system::owner::{SharedPhyAccess, phy_pac_mut},
-};
+#![forbid(unsafe_code)]
 
-/// Apply the complete power-detector register initialization leaf.
+use oer_portable_values_bounded::bits::U32;
+
+use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
+
+/// Complete power-detector initialization and enable bodies select circuit
+/// mode four.
 ///
-/// Complete rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`,
-/// performs six finite stores through the PAC's table-zero, table-one,
-/// control, reference, and auxiliary-mode identities.
-pub fn initialize_registers(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::sequence::initialize_power_detector(phy_pac_mut(registers));
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
+const INITIALIZATION_MODE: U32<3> = U32::constant::<4>();
+
+/// Complete TX-calibration debug mode selects circuit mode two.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
+const CALIBRATION_MODE: U32<3> = U32::constant::<2>();
+
+/// The system register's edge that ends complete ROM `phy_pwdet_reg_init` and, through its
+/// complete `phy_pwdet_sar2_init` callee, complete ROM `phy_en_pwdet`.
+///
+/// SOURCE\[rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`; `phy_pwdet_sar2_init` at
+/// `0x2f82_63a6`, size `0x34`].
+pub fn select_initialization_mode(registers: &mut impl SharedPhyAccess) {
+    phy_blocks_mut(registers)
+        .lp_aon_clkrst
+        .modify_rtc_sar2_pwdet_cct(|w| {
+            w.set_rtc_sar2_pwdet_cct(INITIALIZATION_MODE);
+        });
 }
 
-/// Configure and enable the background TX power-control path.
+/// The system register's edge of complete ROM `phy_txcal_debuge_mode_`.
 ///
-/// Complete rev0 ROM `phy_tx_pwctrl_bg_init` at `0x2f82_67f6`, size `0x1e`,
-/// calls complete `phy_en_pwdet` (`0x2f82_63da`, size `0x26`) and
-/// `phy_pwdet_sar2_init` (`0x2f82_63a6`, size `0x34`), then sets bit 16 at
-/// `POWER_DETECTOR_CONTROL`. All eight fresh-read/full-write operations are
-/// preserved.
-pub fn configure_background(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::sequence::configure_background_power_detector(phy_blocks_mut(registers));
+/// SOURCE\[rev0 ROM `phy_txcal_debuge_mode_` at `0x2f82_44fe`, size `0x56`].
+pub fn select_calibration_mode(registers: &mut impl SharedPhyAccess) {
+    phy_blocks_mut(registers)
+        .lp_aon_clkrst
+        .modify_rtc_sar2_pwdet_cct(|w| {
+            w.set_rtc_sar2_pwdet_cct(CALIBRATION_MODE);
+        });
 }
 
-/// Configure the power-detector/SAR path without enabling background control.
-///
-/// Complete rev0 ROM `phy_en_pwdet` at `0x2f82_63da`, size `0x26`, and its
-/// complete `phy_pwdet_sar2_init` callee at `0x2f82_63a6`, size `0x34`,
-/// supply the eight ordered operations.
-pub fn configure_enabled(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::sequence::enable_power_detector(phy_blocks_mut(registers));
-}
-
-/// Select the auxiliary power-detector calibration mode.
-///
-/// Complete rev0 ROM `phy_txcal_debuge_mode_` at `0x2f82_44fe`, size `0x56`,
-/// replaces the PAC's three-bit auxiliary-mode field with mode two after
-/// enabling PWDET.
-pub fn configure_calibration_mode(registers: &mut impl SharedPhyAccess) {
-    crate::radio::phy::power_detector::platform::select_calibration_mode(registers);
-}
-
-/// Prepare the two TX-DC power-detector fields for calibration.
-///
-/// Pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size
-/// `0x232`, replaces the low table byte with `0xf0` and the calibration
-/// field with `0x78`: the TX DC calibration level's set-up. The vendor reads
-/// both fields first to write them back; ours writes the registration's
-/// values back ([`restore_txdc_calibration`]) and reads nothing.
-pub fn prepare_txdc_calibration(registers: &mut impl SharedPhyAccess) {
-    ops::apply_txdc_power_detector_calibration(
-        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
-    );
-}
-
-/// Select the TX-DC PWDET SAR mode after the initial PBus setup.
-///
-/// Pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size
-/// `0x232`, replaces the two-bit PAC SAR-mode field with one at this point.
-pub fn configure_txdc_sar(registers: &mut impl SharedPhyAccess) {
-    ops::configure_txdc_power_detector_sar(
-        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
-    );
-}
-
-/// Restore the saved TX-DC fields and select the final SAR mode.
-///
-/// The cleanup-enabled tail of the pinned esp-phy-lib
-/// `phy_txdc_cal_pwdet_init`, size `0x232`, writes the table-one low byte
-/// and the control's calibration field back, then sets the two-bit
-/// SAR-mode field: the TX DC calibration level's take-down. The vendor
-/// writes back what it read; ours writes the registration's values, which
-/// those fields hold whenever the calibration begins (no writer between).
-pub fn restore_txdc_calibration(registers: &mut impl SharedPhyAccess) {
-    ops::restore_txdc_power_detector(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
-}
-
-/// Publish one power-detector reference word.
-///
-/// Complete rev0 ROM `phy_get_tone_sar_dout_` at `0x2f82_66da`, size `0x40`,
-/// and its complete callers write the evidenced `0`, `0x5555`, or `0xaaaa`
-/// values to `POWER_DETECTOR_REFERENCE`; PWDET SAR initialization additionally
-/// uses `0x016a`. This finite leaf performs the full 32-bit zero-extended
-/// store.
-pub fn write_reference(registers: &mut impl SharedPhyAccess, value: u16) {
-    ops::write_power_detector_reference(
-        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
-        value,
-    );
-}
-
-/// Pulse the power-detector SAR trigger.
-///
-/// Rev0 ROM `phy_pwdet_tone_start` at `0x2f82_643c` clears then sets
-/// `SAR_TRIGGER` at +0x28/+0x34 through fresh reads and requests a 2 µs
-/// post-trigger wait at +0x38. Its caller `phy_get_tone_sar_dout_` invokes
-/// tone-start once per sample; the wait remains in the Rust caller.
-/// SOURCE: ROM_REV0_PHY_SAR_LANE_CONSUMERS.
-pub fn trigger_sar(registers: &mut impl SharedPhyAccess) {
-    ops::trigger_power_detector_sar(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
-}
-
-/// Read the power-detector readiness state through its SVD field.
-///
-/// Rev0 ROM `phy_pwdet_tone_start+0x42` and `phy_pwdet_wait_idle+0x6`
-/// sample the three-bit field and compare it with 7. The wrapper
-/// `phy_get_tone_sar_dout_` calls tone-start; repetition and deadline
-/// ownership remain in the Rust state machine.
-pub fn sample_ready(registers: &mut impl SharedPhyAccess) -> bool {
-    ops::power_detector_ready(&phy_blocks_mut(registers).phy_baseband_config_oracle)
-}
-
-/// Read one power-detector SAR sample through its SVD field.
-///
-/// Complete rev0 ROM `phy_get_tone_sar_dout_` at `0x2f82_66da`, size `0x40`,
-/// consumes the upper thirteen-bit sample from `POWER_DETECTOR_SAR_RESULT`.
-pub fn sample_sar(registers: &mut impl SharedPhyAccess) -> u16 {
-    ops::power_detector_sar_sample(&phy_blocks_mut(registers).phy_baseband_config_oracle)
-}
-
-pub mod platform;
 #[cfg(test)]
-mod tests;
+mod tests {
+    use oer_portable_values_bounded::bits::U32;
+
+    use crate::{
+        phy_blocks_mut,
+        radio::phy::on_journal::{quiet, same_accesses},
+    };
+
+    #[test]
+    fn each_circuit_mode_is_one_fresh_read_of_its_field() {
+        // SOURCE: ROM_REV0_PHY_POWER_DETECTOR: mode four for initialization,
+        // two for TX-calibration debug.
+        for fill in [0, u32::MAX] {
+            same_accesses(
+                quiet,
+                fill,
+                |hardware| {
+                    super::select_initialization_mode(hardware);
+                    super::select_calibration_mode(hardware);
+                },
+                |hardware| {
+                    let aon = &mut phy_blocks_mut(hardware).lp_aon_clkrst;
+                    aon.modify_rtc_sar2_pwdet_cct(|w| {
+                        w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
+                    });
+                    aon.modify_rtc_sar2_pwdet_cct(|w| {
+                        w.set_rtc_sar2_pwdet_cct(U32::constant::<2>());
+                    });
+                },
+            );
+        }
+    }
+}

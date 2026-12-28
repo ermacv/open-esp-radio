@@ -508,8 +508,8 @@ fn the_level_sets_the_fields_and_writes_them_back() {
             },
             |log| {
                 let _vendor = on(log, |timer, registers, record| {
-                    use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
-                    power_detector::prepare_txdc_calibration(registers);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                        .apply_txdc_power_detector_calibration();
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET);
                     let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
@@ -521,7 +521,8 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                         record,
                         WaitSite::TxDcPowerDetector,
                     );
-                    power_detector::restore_txdc_calibration(registers);
+                    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                        .restore_txdc_power_detector();
                 });
             },
         );

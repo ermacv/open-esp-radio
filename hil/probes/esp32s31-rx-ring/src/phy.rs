@@ -428,7 +428,9 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiCalibratedAttenuation,
-        [u32::from(wifi.calibrated_attenuation.byte())],
+        [u32::from(
+            wifi.calibrated_attenuation.quarters().cast_unsigned(),
+        )],
     );
     words(
         readings,
@@ -519,9 +521,10 @@ pub(crate) fn up(
         Rf::Open(mut open) => (
             Some(open.calibration_snapshot()),
             Some(
-                oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(
                     &mut open.hardware(),
-                ),
+                )
+                .observe(),
             ),
         ),
         Rf::Closed(_) | Rf::Out => (None, None),

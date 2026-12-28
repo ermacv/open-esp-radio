@@ -1,0 +1,115 @@
+//! The measurement of the transmitter's DC offset on the journal of register accesses, over its model.
+
+use oer_ip_espressif_fe_model::{
+    power_detector::SarScript,
+    transmit_dc_offset::{Comparator, Measurement, TxDcScript},
+};
+use oer_portable_machine_model::JournalLog;
+
+use super::on_journal::{devices, on_journal, quiet, same};
+
+#[test]
+fn a_tx_dc_measurement_sets_enable_then_pulses_start_and_its_clear_drops_both() {
+    // SOURCE(esp32s31): ROM_REV0_PHY_TXDC_CAL: the enable set, the start cleared then
+    // set; the ready flag one read, the I then the Q comparator a read
+    // each; the enable then the start cleared.
+    same(
+        quiet,
+        0,
+        |hardware| {
+            hardware.baseband.trigger_tx_dc_measurement();
+            let _ready = hardware.baseband.tx_dc_measurement_is_ready();
+            let _comparators = hardware.baseband.sample_tx_dc_comparators();
+            hardware.baseband.clear_tx_dc_measurement();
+        },
+        |hardware| {
+            let fe = &mut hardware.baseband;
+            fe.modify_tx_dc_measurement_control_status(|w| {
+                w.set_measurement_enable();
+            });
+            fe.modify_tx_dc_measurement_control_status(|w| {
+                w.clear_measurement_start();
+            });
+            fe.modify_tx_dc_measurement_control_status(|w| {
+                w.set_measurement_start();
+            });
+            let _ready = fe.read_tx_dc_measurement_control_status();
+            let _i = fe.read_tx_dc_measurement_control_status();
+            let _q = fe.read_tx_dc_measurement_control_status();
+            fe.modify_tx_dc_measurement_control_status(|w| {
+                w.clear_measurement_enable();
+            });
+            fe.modify_tx_dc_measurement_control_status(|w| {
+                w.clear_measurement_start();
+            });
+        },
+    );
+}
+
+/// A cycling comparator is high while the reads before it, modulo its
+/// period, lie in its window.
+#[test]
+fn a_cycling_comparator_is_high_within_its_window() {
+    let mut log = JournalLog::new(devices(
+        SarScript::QUIET,
+        TxDcScript {
+            ready: Measurement::After(0),
+            i: Comparator::Cycling {
+                every: 4,
+                from: 1,
+                until: 3,
+            },
+            q: Comparator::Constant(false),
+        },
+    ));
+    let seen = on_journal(&mut log, 0, |hardware| {
+        [0; 6].map(|_: u8| hardware.baseband.sample_tx_dc_comparators()[0])
+    });
+    // The comparators' two reads a sample: the I comparator's is the first
+    // of each pair, after 0, 2, 4, 6, 8 and 10 reads.
+    assert_eq!(seen, [false, true, false, true, false, true]);
+}
+
+#[test]
+fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
+    let mut log = JournalLog::new(devices(
+        SarScript::QUIET,
+        TxDcScript {
+            ready: Measurement::After(1),
+            i: Comparator::Constant(true),
+            q: Comparator::Cycling {
+                every: 3,
+                from: 0,
+                until: 1,
+            },
+        },
+    ));
+    let seen = on_journal(&mut log, 0, |hardware| {
+        let before = hardware.baseband.tx_dc_measurement_is_ready();
+        hardware.baseband.trigger_tx_dc_measurement();
+        let ready = [
+            hardware.baseband.tx_dc_measurement_is_ready(),
+            hardware.baseband.tx_dc_measurement_is_ready(),
+        ];
+        // Reads 3 and 4 of the word, then 5 and 6.
+        let comparators = [
+            hardware.baseband.sample_tx_dc_comparators(),
+            hardware.baseband.sample_tx_dc_comparators(),
+        ];
+        (before, ready, comparators)
+    });
+    assert_eq!(seen, (false, [false, true], [[true, false], [true, true]]));
+    assert_eq!(log.answers().tx_dc.measurements(), 1);
+    let mut never = JournalLog::new(devices(
+        SarScript::QUIET,
+        TxDcScript {
+            ready: Measurement::Never,
+            ..TxDcScript::QUIET
+        },
+    ));
+    let ready = on_journal(&mut never, 0, |hardware| {
+        hardware.baseband.trigger_tx_dc_measurement();
+        [0; 3].map(|_: u8| hardware.baseband.tx_dc_measurement_is_ready())
+    });
+    assert_eq!(ready, [false; 3]);
+}

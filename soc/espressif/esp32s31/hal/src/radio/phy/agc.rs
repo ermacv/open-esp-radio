@@ -33,17 +33,15 @@ pub fn disable(registers: &mut impl SharedPhyAccess) {
     ops::disable(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
-/// Apply all ten fresh-read updates of complete `phy_agc_reg_init`.
-pub fn initialize_registers(
-    registers: &mut impl SharedPhyAccess,
-    parameter_121: u8,
-    parameter_120: u8,
-) {
-    ops::initialize_registers(
-        &mut phy_blocks_mut(registers).phy_agc_oracle,
-        parameter_121,
-        parameter_120,
-    );
+/// The baseband's first four updates of complete `phy_agc_reg_init`: its limits, from the
+/// vendor's `phy_param[121]`.
+pub fn initialize_limits(registers: &mut impl SharedPhyAccess, parameter_121: u8) {
+    ops::initialize_limits(&mut phy_blocks_mut(registers).phy_agc_oracle, parameter_121);
+}
+
+/// The baseband's last four updates of complete `phy_agc_reg_init`, after the front end's two.
+pub fn initialize_forced_gain(registers: &mut impl SharedPhyAccess) {
+    ops::initialize_forced_gain(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
 /// Apply complete pinned `phy_set_rx_comp_new`.

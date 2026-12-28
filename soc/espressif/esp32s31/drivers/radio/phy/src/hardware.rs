@@ -5,6 +5,15 @@
 //! operations that realize each action. It does not own PAC capabilities,
 //! register identities, polling policy, or runtime/protocol state.
 
+use oer_ip_espressif_fe_block::{
+    front_end::AdcRate,
+    registers::{
+        rx_gain_dc_control::Bits5_6Opaque as RxGainDcCalibration,
+        tone_path_0_control::ToneEnableOrArm as ToneArm,
+    },
+    tones::Selector,
+};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
 
 /// Complete rev0 ROM `phy_bb_agc_reg_update`, size `0xa6`.
@@ -17,28 +26,136 @@ pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable(registers);
 }
 
+/// Complete `phy_agc_reg_init`, its ten updates: the baseband's limits, the front end's two
+/// parameters, the baseband's forced gain.
+///
+/// SOURCE: ROM_REV0_PHY_AGC.
+pub(crate) fn initialize_phy_agc(
+    registers: &mut impl SharedPhyAccess,
+    parameters: crate::calibration::baseband::PhyRegisterInitParameters,
+) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, front_end_agc};
+    let wifi = parameters.wifi.get();
+    agc::initialize_limits(registers, wifi);
+    front_end_agc(registers).set_gain_parameters(wifi, parameters.shared.get());
+    agc::initialize_forced_gain(registers);
+}
+
+/// Complete rev0 ROM `phy_tx_paon_set` at `0x2f82_764c`, size `0x78`: its six edges, the
+/// baseband's and the front end's by turns.
+///
+/// SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION.
+pub(crate) fn configure_phy_tx_pa_on(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, front_end_baseband};
+    baseband::configure_tx_pa_on_control(registers);
+    front_end_baseband(registers).configure_tx_pa_on();
+    baseband::configure_tx_pa_on_table(registers);
+    front_end_baseband(registers).configure_tx_pa_on_delays();
+}
+
+/// Complete rev0 ROM `phy_i2c_txrate_init` at `0x2f82_86d0`, size `0x38`: the MAC's two rate
+/// fields, then the front end's gain compensation, complete pinned `phy_txgain_comp_pacfg_new(1)`.
+pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, front_end_baseband};
+    baseband::configure_i2c_tx_rate(registers);
+    front_end_baseband(registers).restore_tx_gain_compensation();
+}
+
+/// Complete rev0 ROM `phy_bb_bss_cbw40`: the MAC's channel offset and the modem's 40 MHz state,
+/// then the front end's filters.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+pub(crate) fn configure_phy_bss_bandwidth(
+    registers: &mut impl SharedPhyAccess,
+    width: crate::PhyChannelWidth,
+) {
+    use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{frequency, front_end_frequency};
+    frequency::configure_bss_cbw(registers, width);
+    front_end_frequency(registers).configure_bss_filter(match width {
+        crate::PhyChannelWidth::Mhz20 => FilterBandwidth::Mhz20,
+        crate::PhyChannelWidth::Mhz40SecondaryAbove
+        | crate::PhyChannelWidth::Mhz40SecondaryBelow => FilterBandwidth::Mhz40,
+    });
+}
+
+/// The first three operations of complete rev0 ROM `phy_open_fe_bb_clk`: the front end's two clock
+/// gates, then the baseband's. The fourth is the power unit's, which the caller makes.
+///
+/// SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK.
+pub(crate) fn open_phy_front_end_clocks(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{clock, front_end_clocks};
+    front_end_clocks(registers).open();
+    clock::open_baseband(registers);
+}
+
+/// Complete pinned `libphy.a[phy_init.o]::phy_close_fe_bb_clk`: the front end's two clock gates,
+/// then the baseband's.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK.
+pub(crate) fn close_phy_front_end_clocks(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{clock, front_end_clocks};
+    front_end_clocks(registers).close();
+    clock::close_baseband(registers);
+}
+
+/// Complete rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`: the front end's five
+/// writes, then the circuit's mode in the low-power system.
+pub(crate) fn initialize_phy_power_detector(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, power_detector};
+    front_end_baseband(registers).initialize_power_detector_registers();
+    power_detector::select_initialization_mode(registers);
+}
+
+/// The power detector's path on, without its background control: complete rev0 ROM `phy_en_pwdet`
+/// at `0x2f82_63da`, size `0x26`, and its complete `phy_pwdet_sar2_init` callee at `0x2f82_63a6`,
+/// size `0x34`: the front end's six writes, then the circuit's mode.
+pub(crate) fn configure_phy_power_detector_enabled(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, power_detector};
+    front_end_baseband(registers).configure_power_detector_enabled();
+    power_detector::select_initialization_mode(registers);
+}
+
+/// The power detector's path and its background control: [`configure_phy_power_detector_enabled`],
+/// then bit 16 of `POWER_DETECTOR_CONTROL`.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
+pub(crate) fn configure_phy_power_detector_background(registers: &mut impl SharedPhyAccess) {
+    configure_phy_power_detector_enabled(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .enable_power_detector_background_control();
+}
+
+/// Leave the receive IQ root's correction mode: the complete pinned parent's suffix, the front
+/// end's three mode writes, then PBUS's status bit.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT.
+pub(crate) fn end_phy_rxiq_root_correction(registers: &mut impl SharedPhyAccess) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, pbus};
+    front_end_baseband(registers).end_rxiq_root_correction();
+    pbus(registers).clear_rxiq_root_status_second();
+}
+
 /// Complete rev0 ROM `phy_reg_init` at `0x2f82_3ef8`, size `0x52`, with
 /// every direct and tail child reproduced by source-owned safe HAL leaves.
 pub(crate) fn configure_phy_registers(
     registers: &mut impl CalibrationAccess,
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,
 ) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::agc::initialize_registers(
-        registers,
-        parameters.wifi.get(),
-        parameters.shared.get(),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .enable_iq_correction_modes();
+    initialize_phy_agc(registers, parameters);
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::set_saturation_gain(registers, 0x0008_1825);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::initialize_baseband(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_watchdog(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_tx_pa_on(registers);
+    configure_phy_tx_pa_on(registers);
     // Complete rev0 ROM `phy_rx_11b_opt` (size `0xc4`), its enabling branch.
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable_rx_11b_optimization(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::configure_background(registers);
+    configure_phy_power_detector_background(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_noise_floor_auto(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::configure_antenna(registers);
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::configure_bt_filter(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .configure_bt_filter();
     oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_mac_baseband(registers);
 }
 
@@ -73,12 +190,14 @@ pub(crate) fn configure_phy_rx_table(
 /// `phy_set_rx_gain_cal_dc`.
 pub(crate) fn configure_phy_rx_gain_dc_registers(
     registers: &mut impl SharedPhyAccess,
-    calibration: oer_soc_espressif_esp32s31_hal::types::PhyRxGainDcCalibration,
+    calibration: RxGainDcCalibration,
 ) {
-    if calibration == oer_soc_espressif_esp32s31_hal::types::PhyRxGainDcCalibration::Enabled {
-        registers.enable_phy_calibration_clock();
+    if calibration == RxGainDcCalibration::Enabled {
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
+            .enable_calibration_clock();
     }
-    registers.set_rx_gain_dc_calibration(calibration);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_rx_gain_dc_calibration(calibration);
 }
 
 /// Program the complete crystal-duty calibration tone without `g_phyFuns`.
@@ -99,7 +218,8 @@ pub(crate) fn start_phy_calibration_tone(
     selector: ToneSelector,
     attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.start_calibration_tone(selector.word(), attenuation.byte());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .start_calibration_tone(selector.code(), attenuation.tone());
 }
 
 /// The calibration tone's stop: the disabled path of the same leaf
@@ -109,7 +229,8 @@ pub(crate) fn stop_phy_calibration_tone(
     selector: ToneSelector,
     attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.stop_calibration_tone(selector.word(), attenuation.byte());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .stop_calibration_tone(selector.code(), attenuation.tone());
 }
 
 /// The tone the TX tone generator makes, as the vendor's
@@ -137,14 +258,14 @@ pub enum ToneSelector {
 }
 
 impl ToneSelector {
-    /// The word the HAL's tone operations take.
-    pub(crate) const fn word(self) -> u16 {
-        match self {
-            Self::Calibration => 0x80,
-            Self::Bluetooth => 0x20,
-            Self::TxDcPowerDetector => 0x200,
-            Self::TxDc => 600,
-        }
+    /// The selector that the front end's tones take.
+    pub(crate) const fn code(self) -> Selector {
+        Selector::new(match self {
+            Self::Calibration => U32::constant::<0x80>(),
+            Self::Bluetooth => U32::constant::<0x20>(),
+            Self::TxDcPowerDetector => U32::constant::<0x200>(),
+            Self::TxDc => U32::constant::<600>(),
+        })
     }
 }
 
@@ -158,7 +279,8 @@ pub(crate) fn configure_phy_power_control_tone(
     selector: ToneSelector,
     attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.configure_power_control_tone(selector.word(), attenuation.byte());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .configure_power_control_tone(selector.code(), attenuation.tone());
 }
 
 /// The ROM power-control tone's stop before its 5 µs wait: selectors and
@@ -168,13 +290,15 @@ pub(crate) fn disarm_phy_power_control_tone(
     selector: ToneSelector,
     attenuation: crate::tx::calibration::ToneAttenuation,
 ) {
-    registers.disarm_power_control_tone(selector.word(), attenuation.byte());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .disarm_power_control_tone(selector.code(), attenuation.tone());
 }
 
 /// The ROM power-control tone's stop after its 5 µs wait: the stop
 /// control, the TX gain compensation and the DAC scale.
 pub(crate) fn release_phy_power_control_tone(registers: &mut impl SharedPhyAccess) {
-    registers.release_power_control_tone();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .release_power_control_tone();
 }
 
 /// Publish a transmit IQ correction: its gain, then its phase.
@@ -182,8 +306,10 @@ pub(crate) fn configure_phy_tx_iq_correction(
     registers: &mut impl SharedPhyAccess,
     correction: crate::calibration::iq::IqCorrection,
 ) {
-    registers.set_tx_iq_gain_coefficient(correction.gain());
-    registers.set_tx_iq_phase_coefficient(correction.phase());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_tx_iq_gain_coefficient(correction.gain());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_tx_iq_phase_coefficient(correction.phase());
 }
 
 /// Publish a receive IQ correction: its gain, then its phase.
@@ -191,13 +317,16 @@ pub(crate) fn configure_phy_rx_iq_correction(
     registers: &mut impl SharedPhyAccess,
     correction: crate::calibration::iq::IqCorrection,
 ) {
-    registers.set_rx_iq_gain_coefficient(correction.gain());
-    registers.set_rx_iq_phase_coefficient(correction.phase());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_rx_iq_gain_coefficient(correction.gain());
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_rx_iq_phase_coefficient(correction.phase());
 }
 
 /// Select the finite correction path at entry to ROM `phy_rfcal_rxiq`.
 pub(crate) fn configure_phy_rxiq_calibration_mode(registers: &mut impl SharedPhyAccess) {
-    registers.configure_rx_iq_calibration_mode();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .configure_rx_iq_calibration_mode();
 }
 
 /// Apply the finite MMIO suffix of rev0 ROM `phy_adc_rate_set`.
@@ -205,11 +334,9 @@ pub(crate) fn configure_phy_rxiq_calibration_mode(registers: &mut impl SharedPhy
 /// The complete parent action performs its masked PHY-I2C transaction first.
 /// This leaf preserves the following two fresh-read writes to the generated
 /// PAC `ADC_RATE_AND_FRONT_END_CONTROL` identity.
-pub(crate) fn configure_phy_adc_rate(
-    registers: &mut impl SharedPhyAccess,
-    rate: oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate,
-) {
-    registers.configure_adc_rate(rate);
+pub(crate) fn configure_phy_adc_rate(registers: &mut impl SharedPhyAccess, rate: AdcRate) {
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .configure_adc_rate(rate);
 }
 
 /// Apply complete rev0 ROM `phy_fe_reg_init`.
@@ -219,7 +346,13 @@ pub(crate) fn configure_phy_adc_rate(
 /// repeated fresh-read writes to the same register. There is no wait, delay,
 /// loop, callback, or mutable software-state access.
 pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::initialize_front_end(registers);
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, front_end_clocks, pbus};
+    /// SOURCE: ROM_REV0_PHY_FE_REG_INIT.
+    const TABLE_MEMORY_BASE_INDEX: u8 = 0xa0;
+    pbus(registers).initialize_front_end();
+    front_end_baseband(registers).initialize_front_end_prefix();
+    front_end_clocks(registers).set_table_base_index(TABLE_MEMORY_BASE_INDEX);
+    front_end_baseband(registers).initialize_front_end_suffix();
 }
 
 /// The complete ROM `phy_fe_reg_update`: three fresh-read MMIO updates, then
@@ -230,17 +363,19 @@ pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAc
 /// and `phy_wakeup_init` run the ROM's function; `libphy.a` has a shorter one
 /// of that name, without the DAC scale, which no firmware of ESP-IDF links.
 pub(crate) fn configure_phy_front_end_update(registers: &mut impl SharedPhyAccess) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::update_front_end(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers).update_front_end();
 }
 
 /// Arm one PWDET tone sample before its one-microsecond minimum settle.
 pub(crate) fn arm_phy_power_detector_tone(registers: &mut impl SharedPhyAccess) {
-    registers.set_power_detector_tone(oer_soc_espressif_esp32s31_hal::types::PhyTone::Armed);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_power_detector_tone(ToneArm::Armed);
 }
 
 /// Clear the temporary tone-arm bit selected by the vendor's `phy_param[0x1aa]`.
 pub(crate) fn clear_phy_power_detector_tone_arm(registers: &mut impl SharedPhyAccess) {
-    registers.set_power_detector_tone(oer_soc_espressif_esp32s31_hal::types::PhyTone::Disarmed);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_power_detector_tone(ToneArm::Disarmed);
 }
 
 /// Stop the calibration tone exactly as `phy_stop_tx_tone(1)`.
@@ -249,35 +384,41 @@ pub(crate) fn clear_phy_power_detector_tone_arm(registers: &mut impl SharedPhyAc
 /// is an unconditional cleanup leaf with no wait, branch, callback, or
 /// software-global access.
 pub(crate) fn stop_phy_power_detector_tone(registers: &mut impl SharedPhyAccess) {
-    registers.stop_power_detector_tone();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .stop_power_detector_tone();
 }
 
 /// Stop the calibration tone exactly as libphy `phy_stop_tx_tone_new`:
 /// both paths off, the DAC scale and the TX gain compensation left as
 /// they are.
 pub(crate) fn stop_phy_calibration_tone_paths(registers: &mut impl SharedPhyAccess) {
-    registers.stop_calibration_tone_paths();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .stop_calibration_tone_paths();
 }
 
 /// Trigger one TX-DC comparator measurement using the three fresh-read writes
 /// at rev0 ROM `phy_txdc_cal+0x9c..=0xbe`.
 pub(crate) fn trigger_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) {
-    registers.trigger_tx_dc_measurement();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .trigger_tx_dc_measurement();
 }
 
 /// Read one TX-DC readiness sample. Repetition is the caller's poll.
 pub(crate) fn read_phy_tx_dc_ready_status(registers: &mut impl SharedPhyAccess) -> bool {
-    registers.tx_dc_measurement_is_ready()
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .tx_dc_measurement_is_ready()
 }
 
 /// Preserve the two independent post-ready comparator reads from the ROM.
 pub(crate) fn read_phy_tx_dc_comparator_status(registers: &mut impl SharedPhyAccess) -> [bool; 2] {
-    registers.sample_tx_dc_comparators()
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .sample_tx_dc_comparators()
 }
 
 /// Clear the TX-DC measurement controls as two fresh-read writes.
 pub(crate) fn clear_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) {
-    registers.clear_tx_dc_measurement();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .clear_tx_dc_measurement();
 }
 
 /// Encode and publish a finite PHY transmit-gain table.

@@ -298,7 +298,7 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
     use super::{
         analog_i2c::{bbpll, bbtop, bias, rfpll, saradc, sdm, txrf},
         commands::{
-            PhyAdcRate, PhyFilterDcapInputs, PhyI2cConfigurationOperation as Operation,
+            PhyFilterDcapInputs, PhyI2cConfigurationOperation as Operation,
             PhyI2cInitializationStageOneInputs,
         },
     };
@@ -306,11 +306,11 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
     use bbpll::rstb_div_adc::AdcRateConfiguration;
     let rate = bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION;
     same_steps(
-        Operation::ConfigureAdcRate(PhyAdcRate::Low),
+        Operation::ConfigureAdcRate(oer_ip_espressif_fe_block::front_end::AdcRate::Low),
         &[Placed(rate.place(AdcRateConfiguration::Low.code()))],
     );
     same_steps(
-        Operation::ConfigureAdcRate(PhyAdcRate::High),
+        Operation::ConfigureAdcRate(oer_ip_espressif_fe_block::front_end::AdcRate::High),
         &[Placed(rate.place(AdcRateConfiguration::High.code()))],
     );
     same_steps(

@@ -3,11 +3,10 @@
 //! the channel frequency's initialization over them and the RFPLL.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{radio::phy::frequency, system::owner::SharedPhyAccess};
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
-    NUMBER_ADDRESSES, PHY_FREQUENCY_MEMORY_MODE, PHY_FREQUENCY_TABLE_ENTRY_COUNT,
-    PHY_RF_FREQUENCY_MEMORY_WRITE_MODE, PhyChannelFrequencyCalibrationOutcome,
+    NUMBER_ADDRESSES, PHY_FREQUENCY_TABLE_ENTRY_COUNT, PhyChannelFrequencyCalibrationOutcome,
     PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapMemoryOutcome,
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cPublication,
     PhyFrequencyI2cRequest, PhyFrequencyTableOutcome, PhyFrequencyTableParameters,
@@ -22,7 +21,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
+use oer_ip_espressif_fe_block::frequency::{FrequencyMemoryPayload, MemoryWriteMode};
 
 const SEARCH_ENABLE: FieldValue = routed!(
     analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
@@ -47,12 +46,12 @@ pub(crate) fn frequency_table(
         let record = phy_frequency_memory_record(request, current);
         let mut word = Some(RecordWord::CapAndSdm);
         while let Some(written) = word {
-            frequency::write_memory(
-                registers,
-                record_address(current, written),
-                record.word(written),
-                PHY_FREQUENCY_MEMORY_MODE,
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+                .write_memory(
+                    record_address(current, written),
+                    record.word(written),
+                    MemoryWriteMode::ThreeBytes,
+                );
             word = written.next();
         }
         entry = current.next();
@@ -75,14 +74,17 @@ pub(crate) fn cap_memory(
     let mut entry = Some(TableEntry::FIRST);
     while let Some(current) = entry {
         let address = record_address(current, RecordWord::CapAndSdm);
-        let read = frequency::read_memory(registers, address);
+        let read = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+            .read_memory(address);
         match phy_frequency_cap_adjusted_word(read, request.correction) {
-            Some(value) => frequency::write_memory(
-                registers,
-                address,
-                FrequencyMemoryPayload::CapAndSdm(value),
-                PHY_RF_FREQUENCY_MEMORY_WRITE_MODE,
-            ),
+            Some(value) => {
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+                    .write_memory(
+                        address,
+                        FrequencyMemoryPayload::CapAndSdm(value),
+                        MemoryWriteMode::TwoBytes,
+                    )
+            }
             // A code outside nine bits is not written; the entry keeps its
             // tuning.
             None => out_of_range = out_of_range.saturating_add(1),
@@ -90,7 +92,8 @@ pub(crate) fn cap_memory(
         entry = current.next();
     }
     let frequency_index = request.current.index();
-    frequency::restore_channel_index(registers, frequency_index);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .set_channel_index(frequency_index);
     PhyFrequencyCapMemoryOutcome {
         entries_updated: PHY_FREQUENCY_TABLE_ENTRY_COUNT.saturating_sub(out_of_range),
         entries_out_of_range: out_of_range,
@@ -123,11 +126,13 @@ pub(crate) fn frequency_i2c<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
             frequency_i2c_descriptors(rfpll_register_0b, sdm_register_0, front_end_register_3)
         {
             descriptor.each(|address, value, mode| {
-                frequency::write_memory(registers, address, value, mode);
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+                    .write_memory(address, value, mode);
             });
         }
     }
-    frequency::configure_i2c_number_addresses(registers, NUMBER_ADDRESSES);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .configure_i2c_number_addresses(NUMBER_ADDRESSES);
     Ok(PhyFrequencyI2cOutcome {
         rfpll_register_0b,
         sdm_register_0,
@@ -170,7 +175,8 @@ pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally +
     record: &mut PhyRecord,
 ) -> Result<PhyChannelFrequencyInitOutcome, PhyFault> {
     const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
-    frequency::initialize_registers(registers);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(registers)
+        .initialize_registers();
     let calibration = {
         write_byte(counter, registers, CAP_LOW, 0xc8, record, SITE)?;
         write_field(counter, registers, CAP_HIGH_OFF, record, SITE)?;

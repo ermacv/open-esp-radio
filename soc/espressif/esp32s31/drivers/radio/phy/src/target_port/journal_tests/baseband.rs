@@ -7,25 +7,25 @@ use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
 use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_fe_model::power_detector::Conversion;
+use oer_ip_espressif_fe_model::power_detector::Samples;
+use oer_ip_espressif_fe_model::power_detector::Sar;
+use oer_ip_espressif_fe_model::power_detector::SarScript;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Comparator;
+use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
+use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Comparator;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::Measurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::TxDcScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
-use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
 use crate::{
     PhyConfig, PhyState,
@@ -123,16 +123,26 @@ fn vendor_order<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{baseband, frequency},
-        system::owner::SharedPhyAccess,
-        types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
+    use oer_ip_espressif_fe_block::registers::{
+        frequency_parameter_1_status::BasebandMode,
+        table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
     };
-    hardware.enable_phy_calibration_clock();
-    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
+    use oer_soc_espressif_esp32s31_hal::{radio::phy::baseband, types::PhyTxPowerTracking};
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .enable_calibration_clock();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Calibration);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .configure_forced_digital_gain(
+            PhyForcedDigitalGain::Enabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
     vendor_transmit(timer, hardware, state)?;
-    baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+        .configure_forced_digital_gain(
+            PhyForcedDigitalGain::Disabled,
+            oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+        );
     vendor_receive(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
     channel::<_, _, _>(
@@ -142,8 +152,9 @@ fn vendor_order<A: Answers>(
         state,
         crate::channel::REGISTRATION_CHANNEL,
     )?;
-    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
-    baseband::configure_i2c_tx_rate(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+        .set_baseband_mode(BasebandMode::Idle);
+    crate::hardware::configure_phy_i2c_tx_rate(hardware);
     baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
     Ok(())
 }
@@ -371,21 +382,15 @@ fn places_of<A: Answers>(
 /// The forced gain's take-down's places.
 fn gain_disable() -> std::vec::Vec<Place> {
     places_of(models, |_, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
-            hardware,
-            oer_soc_espressif_esp32s31_hal::types::PhyForcedDigitalGain::Disabled,
-            -120,
-            -120,
-        )
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware).configure_forced_digital_gain(oer_ip_espressif_fe_block::registers::table_memory_index_source::ForceDigitalGainEnable::Disabled, oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120))
     })
 }
 
 /// The calibration mode's take-down's places.
 fn idle() -> std::vec::Vec<Place> {
     places_of(models, |_, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            hardware,
-            oer_soc_espressif_esp32s31_hal::types::BasebandMode::Idle,
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).set_baseband_mode(
+            oer_ip_espressif_fe_block::registers::frequency_parameter_1_status::BasebandMode::Idle,
         )
     })
 }
@@ -425,15 +430,18 @@ fn failed(
     // Both levels are down by their values, whichever of them the fault was inside of.
     super::state::leaves(log, || {
         with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-            use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, frequency};
-            use oer_soc_espressif_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
-            baseband::configure_forced_digital_gain(
-                hardware,
-                PhyForcedDigitalGain::Disabled,
-                -120,
-                -120,
-            );
-            frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+            use oer_ip_espressif_fe_block::registers::{
+                frequency_parameter_1_status::BasebandMode,
+                table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
+            };
+
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
+                .configure_forced_digital_gain(
+                    PhyForcedDigitalGain::Disabled,
+                    oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+                );
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
+                .set_baseband_mode(BasebandMode::Idle);
         })
         .expect("each memory holds its block's window")
     });

@@ -230,10 +230,9 @@ impl<
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
             .set_tx_clock_pair(PhyClockPair::Enabled);
-        power_detector::configure_enabled(self.registers);
+        crate::hardware::configure_phy_power_detector_enabled(self.registers);
         crate::analog::pbus::debug_mode(self.registers);
         Ok(())
     }
@@ -333,9 +332,8 @@ pub(crate) fn tx_dc_pwdet<
                     force(counter, registers, command, record, site)?;
                 }
             }
-            oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::configure_txdc_sar(
-                registers,
-            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+                .configure_txdc_power_detector_sar();
             let mut total_measurements = 0_u16;
             let mut next = Some(Row::FIRST);
             while let Some(row) = next {

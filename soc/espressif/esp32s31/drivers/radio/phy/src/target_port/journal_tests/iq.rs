@@ -34,13 +34,11 @@ use oer_ip_espressif_fe_model::estimator::Estimator;
 use oer_ip_espressif_fe_model::estimator::EstimatorScript;
 use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
+use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
+use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_portable_machine_model::{Answers, AsWritten};
-use oer_soc_espressif_esp32s31_hal::radio::phy::baseband;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use std::vec::Vec;
 
 /// The chip's blocks over the models.
@@ -165,14 +163,18 @@ fn vendor_cover<A: Answers>(
     ready: crate::wait::Seen,
 ) -> bool {
     for (gain, phase) in [first, second] {
-        hardware.set_rx_iq_gain_coefficient(gain);
-        hardware.set_rx_iq_phase_coefficient(phase);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_rx_iq_gain_coefficient(gain);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .set_rx_iq_phase_coefficient(phase);
         if !vendor_mismatch(counter, hardware, control, ready) {
             return false;
         }
     }
-    hardware.set_rx_iq_gain_coefficient(gain);
-    hardware.set_rx_iq_phase_coefficient(phase);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_rx_iq_gain_coefficient(gain);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .set_rx_iq_phase_coefficient(phase);
     true
 }
 
@@ -189,10 +191,16 @@ fn vendor_rf_calibration<A: Answers>(
     cover: Cover,
     ready: crate::wait::Seen,
 ) -> bool {
-    hardware.configure_rx_iq_calibration_mode();
-    hardware.configure_power_control_tone(0x80, attenuation);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_rx_iq_calibration_mode();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .configure_power_control_tone(
+            crate::journal_runs::selector(0x80),
+            crate::journal_runs::attenuation(attenuation),
+        );
     let ended = vendor_cover(counter, hardware, 0x4000, cover, ready);
-    hardware.stop_power_detector_tone();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+        .stop_power_detector_tone();
     ended
 }
 
@@ -366,8 +374,10 @@ fn vendor_search<A: Answers>(
                 return false;
             }
             let (gain, phase) = search.loopback;
-            hardware.set_tx_iq_gain_coefficient(gain);
-            hardware.set_tx_iq_phase_coefficient(phase);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                .set_tx_iq_gain_coefficient(gain);
+            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                .set_tx_iq_phase_coefficient(phase);
         }
         if !vendor_dc_offset(counter, hardware, pass.dc_offset, pass.rounds, ready) {
             return false;
@@ -377,9 +387,14 @@ fn vendor_search<A: Answers>(
                 return false;
             }
         }
-        hardware.start_calibration_tone(0x80, pass.attenuation);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .start_calibration_tone(
+                crate::journal_runs::selector(0x80),
+                crate::journal_runs::attenuation(pass.attenuation),
+            );
         let ended = vendor_total_power(counter, hardware, crate::wait::Seen::Ready);
-        hardware.stop_calibration_tone_paths();
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .stop_calibration_tone_paths();
         if !ended {
             return false;
         }
@@ -453,15 +468,16 @@ fn vendor_root<A: Answers>(
     {
         return;
     }
-    baseband::configure_rxiq_root_status(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware).configure_rxiq_root_status();
     crate::analog::pbus::debug_mode(hardware);
     let set_up = RX_ON.iter().all(|&(selector, path, value)| {
         vendor_force(counter, hardware, selector, path, value).is_ok()
     }) && vendor_loopback(counter, hardware, PhyClockPair::Enabled);
     if set_up {
-        baseband::begin_rxiq_root_correction(hardware);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+            .begin_rxiq_root_correction();
         let _ended = vendor_search(counter, hardware, search, ready);
-        baseband::end_rxiq_root_correction(hardware);
+        crate::hardware::end_phy_rxiq_root_correction(hardware);
     }
     let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
     for (selector, path, value) in TX_OFF {

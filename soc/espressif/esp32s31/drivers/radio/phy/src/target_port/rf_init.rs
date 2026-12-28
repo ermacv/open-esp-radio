@@ -2,12 +2,9 @@
 //! each a procedure or a HAL operation, its values locals of the text
 //! (SOURCE: pinned libphy `phy_rf_init`, Blobray `function-records`).
 
+use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::{
-        analog_i2c, i2c as hal_i2c,
-        i2c::{PhyAdcRate, PhyI2cConfigurationOperation as Configuration},
-        power_detector,
-    },
+    radio::phy::{analog_i2c, i2c as hal_i2c, i2c::PhyI2cConfigurationOperation as Configuration},
     system::owner::SharedPhyContext,
     types::PhyBbpllCalibration,
 };
@@ -54,7 +51,7 @@ where
     let record = state.record_mut();
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
 
-    registers.open_frontend_baseband_internal_clocks();
+    crate::hardware::open_phy_front_end_clocks(registers);
     analog_i2c::enable_frontend_baseband_power(registers);
     hal_i2c::configure_bbpll_calibration(registers, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, registers, Configuration::BiasRegisters, record, I2C)?;
@@ -73,12 +70,12 @@ where
     )?;
     adc_rate(timer, registers, PhyAdcRate::High, record, I2C)?;
     hal_i2c::configure_master_registers(registers);
-    power_detector::initialize_registers(registers);
+    crate::hardware::initialize_phy_power_detector(registers);
     crate::hardware::configure_phy_front_end_registers(registers);
     // The vendor's `phy_tsens_read_init` and its override's power-on of
     // the temperature sensor stand here; the sensor's owner powered it
     // before the registration (the owner's word, 2026-12-14).
-    power_detector::configure_background(registers);
+    crate::hardware::configure_phy_power_detector_background(registers);
     i2c_configuration(
         timer,
         registers,

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The host models of the front end of Espressif's radio over a journal of register accesses: PBUS, the memory of its tables and the estimator of the receiver's I and Q"
+description = "The host models of the front end of Espressif's radio over a journal of register accesses: PBUS, the memory of its tables, the estimator of the receiver's I and Q, the synthesizer's memory, the power detector's converter and the measurement of the transmitter's DC offset"
 
 [dependencies]
 oer-ip-espressif-fe-block = { path = "../block" }

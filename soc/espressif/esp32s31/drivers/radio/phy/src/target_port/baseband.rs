@@ -32,9 +32,13 @@
 
 use core::convert::Infallible;
 
+use oer_ip_espressif_fe_block::registers::{
+    frequency_parameter_1_status::BasebandMode,
+    table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
+};
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::{CalibrationAccess, PhyInitializationAccess},
-    types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
+    types::PhyTxPowerTracking,
 };
 
 use super::{PhyFault, PhyObserver, Timer};
@@ -57,18 +61,14 @@ impl<R: PhyInitializationAccess> Level for CalibrationMode<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            self.registers,
-            BasebandMode::Calibration,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_baseband_mode(BasebandMode::Calibration);
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-            self.registers,
-            BasebandMode::Idle,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(self.registers)
+            .set_baseband_mode(BasebandMode::Idle);
         Ok(())
     }
 }
@@ -84,22 +84,20 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
     type TakeDownFault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
-            self.registers,
-            PhyForcedDigitalGain::Enabled,
-            -120,
-            -120,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
+            .configure_forced_digital_gain(
+                PhyForcedDigitalGain::Enabled,
+                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+            );
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
-            self.registers,
-            PhyForcedDigitalGain::Disabled,
-            -120,
-            -120,
-        );
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(self.registers)
+            .configure_forced_digital_gain(
+                PhyForcedDigitalGain::Disabled,
+                oer_ip_espressif_fe_block::clocks::DigitalGain::new(-120),
+            );
         Ok(())
     }
 }
@@ -118,7 +116,8 @@ where
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
-    registers.enable_phy_calibration_clock();
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
+        .enable_calibration_clock();
     let calibrated = within(
         CalibrationMode {
             registers: &mut *registers,
@@ -149,7 +148,7 @@ where
         },
     );
     calibrated?;
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_i2c_tx_rate(registers);
+    crate::hardware::configure_phy_i2c_tx_rate(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_tx_power_tracking(
         registers,
         PhyTxPowerTracking::Enabled,

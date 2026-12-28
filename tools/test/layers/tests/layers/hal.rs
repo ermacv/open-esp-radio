@@ -102,7 +102,7 @@ fn hal_production_code_gains_no_waits_or_sequences() {
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/phy/i2c.rs", 199, "762/5"),
-    ("radio/phy/i2c/commands.rs", 524, "762/5"),
+    ("radio/phy/i2c/commands.rs", 518, "762/5"),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
