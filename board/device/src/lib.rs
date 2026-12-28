@@ -27,6 +27,7 @@ pub mod boards;
 pub mod console;
 pub mod device;
 pub mod discovery;
+pub mod examine;
 pub mod flash;
 pub mod hold;
 pub mod host;

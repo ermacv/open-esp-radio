@@ -11,11 +11,16 @@ description = "One board plugged into this computer: found over USB, its port, c
 [dependencies]
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 oer-board-identity = { path = "../identity" }
+oer-build-chip-boot-chain = { path = "../../build/chip/boot-chain" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-registers-model = { path = "../../build/registers/model" }
 oer-build-pins-artifacts = { path = "../../build/pins/artifacts" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-os-files = { path = "../../os/files" }
 oer-os-process = { path = "../../os/process" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
+oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family/contracts/layout" }
 oer-os-serial = { path = "../../os/serial" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -26,6 +31,7 @@ serialport = { workspace = true }
 test-support = []
 
 [dev-dependencies]
+oer-build-registers-model = { path = "../../build/registers/model", features = ["test-support"] }
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 oer-os-process = { path = "../../os/process", features = ["test-support"] }
 

@@ -20,17 +20,18 @@ use oer_os_files::FileSystem;
 
 use oer_board_device::image::{Receipt, Store, Transport};
 use oer_board_identity::DeviceId;
-use oer_build_chip_boot_chain::second_stage::{self, SecondStage};
+use oer_build_chip_boot_chain::second_stage::SecondStage;
 use oer_build_chip_facts::Start;
 use oer_lab_model::{BoardRef, ResetStep, Stand};
 
 use oer_board_device::console;
+use oer_board_device::examine::{self, BoardExamination, ResetCauseField, Words};
 use oer_board_device::openocd::Openocd;
 use oer_board_device::port::{Port, retrying};
 use oer_board_device::reset;
 use oer_lab_model::rom::{RecoveryStep, ResetPath, Rung};
 
-use crate::power::{BoardPower, HubPower, PowerCycle, PowerLoss, ResetCauseField};
+use crate::power::{BoardPower, HubPower, PowerCycle, PowerLoss};
 
 /// How often, how long and how far apart the reset cause is read after a
 /// power cycle.
@@ -62,27 +63,6 @@ pub struct Board {
     power: BoardPower,
 }
 
-/// What [`ProfiledBoard::examine`] read of a board that stopped answering.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BoardExamination {
-    /// Each hart, read or with why it was not.
-    pub harts: Vec<oer_board_device::openocd::HartView>,
-    /// The code of the reset cause, when the profile names its field and
-    /// the word was read.
-    pub reset_cause: Option<u32>,
-    /// The boot's stage word, when the chip has one and it was read.
-    pub boot_stage: Option<BootStageRead>,
-}
-
-/// The boot's stage word as read by the board's JTAG: the raw word and the
-/// stage it records, none when it records no stage
-/// (`oer_soc_espressif_family_contracts_layout::boot_stage`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BootStageRead {
-    pub word: u32,
-    pub stage: Option<oer_soc_espressif_family_contracts_layout::boot_stage::BootStage>,
-}
-
 /// A board whose chip has a profile: the operations of its [`Board`] and
 /// those that depend on its chip.
 #[derive(Clone, Debug)]
@@ -90,10 +70,8 @@ pub struct ProfiledBoard {
     board: Board,
     /// The chip as espflash names it.
     espflash_chip: String,
-    /// Where the chip holds why it last reset, which a power cycle reads.
-    reset_cause: Option<ResetCauseField>,
-    /// The address of the boot's stage word, from the chip's facts.
-    boot_stage_word: Option<u32>,
+    /// What an examination reads of its memory.
+    words: Words,
 }
 
 impl std::ops::Deref for ProfiledBoard {
@@ -194,20 +172,12 @@ impl Board {
             )
         })?;
         let stage = stage.map_err(|error| format!("board `{}`: {error}", self.reference.id))?;
-        // The boot's stage word lies in the chip's retained memory, below
-        // the reserve of the second stage that boots it.
-        let boot_stage_word = match (&profile.facts.memory, &stage.memory) {
-            (Some(memory), Some(_)) if memory.retained.is_some() => Some(
-                second_stage::boot_stage_word(memory, &stage)
-                    .map_err(|error| format!("board `{}`: {error}", self.reference.id))?,
-            ),
-            _ => None,
-        };
+        let words = Words::of(&profile, &stage, reset_cause)
+            .map_err(|error| format!("board `{}`: {error}", self.reference.id))?;
         Ok(ProfiledBoard {
             board: self,
-            boot_stage_word,
             espflash_chip: profile.facts.espflash_chip,
-            reset_cause,
+            words,
         })
     }
 
@@ -579,31 +549,7 @@ impl ProfiledBoard {
     /// its profile names one. The chip runs on after it. For a board that
     /// stopped answering, before anything resets it.
     pub fn examine(&self) -> crate::stand::Result<BoardExamination> {
-        let openocd = Openocd::locate(self.parent)?;
-        let words = self
-            .reset_cause
-            .as_ref()
-            .map(|field| field.address)
-            .into_iter()
-            .chain(self.boot_stage_word)
-            .collect::<Vec<_>>();
-        let examination =
-            openocd.examine(self.chip(), self.mac().as_ref(), &words, RESET_CAUSE_READ)?;
-        let reset_cause = self.reset_cause.as_ref().and_then(|field| {
-            examination
-                .words
-                .iter()
-                .find(|(address, _)| *address == field.address)
-                .and_then(|(_, word)| word.map(|word| field.cause(word).code))
-        });
-        let boot_stage = self
-            .boot_stage_word
-            .and_then(|address| boot_stage_at(&examination.words, address));
-        Ok(BoardExamination {
-            harts: examination.harts,
-            reset_cause,
-            boot_stage,
-        })
+        examine::examine(self.parent, self.chip(), self.mac(), &self.words)
     }
 
     /// Power the board off and on, watching it leave USB and return, then
@@ -612,7 +558,7 @@ impl ProfiledBoard {
     /// lets it run on; the image in flash must leave the chip's JTAG on and
     /// not reset again, as the verification of a port arranges.
     pub fn prove_power_loss(&self) -> crate::stand::Result<PowerLoss> {
-        let field = self.reset_cause.as_ref().ok_or_else(|| {
+        let field = self.words.reset_cause.as_ref().ok_or_else(|| {
             format!(
                 "the {} profile names no reset cause, so a power cycle cannot be proven",
                 self.chip()
@@ -761,20 +707,6 @@ impl Rung for Power<'_> {
         self.0.require_power()?.cycle(self.0.parent)?;
         Ok(None)
     }
-}
-
-/// The boot's stage word among the `words` an examination read, found at
-/// its own `address`: its value and the stage it records, or none when the
-/// word was not read.
-fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStageRead> {
-    words
-        .iter()
-        .find(|(read, _)| *read == address)
-        .and_then(|(_, word)| *word)
-        .map(|word| BootStageRead {
-            word,
-            stage: oer_soc_espressif_family_contracts_layout::boot_stage::BootStage::read(word),
-        })
 }
 
 #[cfg(test)]
