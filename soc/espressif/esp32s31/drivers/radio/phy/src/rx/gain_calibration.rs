@@ -268,14 +268,63 @@ const fn maximum_iterations(stage: PhyRxDcCalibrationStage) -> u8 {
     }
 }
 
+/// A receive gain of the vendor's tables: the radio's and the baseband's settings in one word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ReceiveGainWord(u16);
+
+impl ReceiveGainWord {
+    /// A table of the vendor's halfwords, as his object holds them.
+    pub(crate) const fn table<const N: usize>(words: [u16; N]) -> [Self; N] {
+        let mut gains = [Self(0); N];
+        let mut places: &mut [Self] = &mut gains;
+        let mut rest: &[u16] = &words;
+        while let ([place, more @ ..], [word, later @ ..]) = (places, rest) {
+            *place = Self(*word);
+            places = more;
+            rest = later;
+        }
+        gains
+    }
+
+    /// The gain with the generator's fine code and step behind it, as ROM `phy_gen_rx_gain_table`
+    /// joins them; a calibration's has neither.
+    pub(crate) const fn encoded(self, fine: u16, step: u8) -> EncodedReceiveGain {
+        EncodedReceiveGain(
+            ((self.0 as u32) << 12)
+                .wrapping_add((fine as u32) << 4)
+                .wrapping_add(step as u32),
+        )
+    }
+}
+
+/// A receive gain as the PBUS's commands and the gain memory take it: [`ReceiveGainWord`] from
+/// bit 12 on, the fine code from bit 4, the step below.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EncodedReceiveGain(u32);
+
+impl EncodedReceiveGain {
+    /// A place of a table past its last gain.
+    pub(crate) const UNSET: Self = Self(0);
+
+    pub(crate) const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// How many bits of the fine code are set: what names the fine DC pair.
+    pub(crate) const fn fine_bits(self) -> usize {
+        ((self.0 >> 4) & 0x3f).count_ones() as usize
+    }
+}
+
 // Exact halfword tables at `.LANCHOR0 + 0x08` and `.LANCHOR0 + 0x18`
 // in vendor `phy_rx_cal.o`.  The final shared entries select the extended
 // 0x027f and 0x017f gain encodings; truncating them to 0x007f skips four
 // calibration points later consumed by the RX gain-memory setup.
-pub(crate) const WIFI_CALIBRATION_GAIN: [u16; 8] = [0x40, 0x41, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x7f];
-pub(crate) const SHARED_CALIBRATION_GAIN: [u16; 11] = [
+pub(crate) const WIFI_CALIBRATION_GAIN: [ReceiveGainWord; 8] =
+    ReceiveGainWord::table([0x40, 0x41, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x7f]);
+pub(crate) const SHARED_CALIBRATION_GAIN: [ReceiveGainWord; 11] = ReceiveGainWord::table([
     0x40, 0x41, 0x42, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x027f, 0x017f, 0x007f,
-];
+]);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainDcBank {
     Wifi,
@@ -345,7 +394,8 @@ pub(crate) fn fine_code(index: FinePosition) -> u16 {
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three
 /// independently completed PBus commands, in order. The final command's
 /// vendor `phy_param[0x002]` dependency is an explicit Rust-owned input.
-pub(crate) const fn set_rx_gain(encoded_gain: u32) -> [ForceTest; 3] {
+pub(crate) const fn set_rx_gain(gain: EncodedReceiveGain) -> [ForceTest; 3] {
+    let encoded_gain = gain.get();
     [
         ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),

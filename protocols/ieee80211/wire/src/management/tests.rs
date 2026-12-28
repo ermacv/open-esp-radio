@@ -109,7 +109,8 @@ fn an_ht_stations_probe_says_so() {
     .unwrap();
     assert_eq!(&frame[29..33], &[59, 2, 81, 81]);
     assert_eq!(&frame[33..61], &element);
-    assert_eq!(&frame[61..], &[127, 1, 0x04]);
+    assert_eq!(&frame[61..], &[127, 1, 0x05]);
+    assert_eq!(element[2] & 2, 2, "able of 40 MHz, so it takes reports");
 }
 
 #[test]

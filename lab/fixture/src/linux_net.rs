@@ -1,32 +1,20 @@
-//! Where the `linux-net` helper and its state are. The helper runs from the
-//! checkout under the operator, its network operations raised by the
-//! launcher (`lab/linux-net/README.md`), and keeps its state, its
-//! daemons' control sockets and pid files in the operator's runtime
-//! directory.
+//! Where the laptop's radio has its launcher and its files: its programs run
+//! under the operator, raised by the launcher (`lab/linux-net/README.md`),
+//! and keep what they have in the operator's runtime directory.
 
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
 
-/// The pinned DHCP client (`crate::udhcpc::build`) in the checkout this
-/// crate was built from.
-pub const UDHCPC: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../target/hil/udhcpc/busybox"
-);
-
-/// The variable that places the helper's state directory.
+/// The variable that places the directory of its files.
 pub const RUNTIME: &str = "XDG_RUNTIME_DIR";
 
-/// The state directory below `$XDG_RUNTIME_DIR`, as the helper names it.
+/// That directory below `$XDG_RUNTIME_DIR`.
 pub const STATE: &str = "open-esp-radio/linux-net";
 
-/// The private supplicant's control directory below [`STATE`].
-pub const SUPPLICANT: &str = "wpa-control";
-
 /// The launcher below `$HOME`: the copy of `setpriv` the one-time setup
-/// gives the helper's capabilities.
+/// gives its capabilities.
 pub const LAUNCHER: &str = ".local/libexec/oer-net-caps";
 
 /// The capabilities the launcher holds permitted and raises ambient, in
@@ -34,14 +22,9 @@ pub const LAUNCHER: &str = ".local/libexec/oer-net-caps";
 /// `CAP_NET_BIND_SERVICE` 10, `CAP_NET_ADMIN` 12, `CAP_NET_RAW` 13).
 pub const CAPABILITIES: u64 = (1 << 10) | (1 << 12) | (1 << 13);
 
-/// The helper's state directory.
+/// The directory of its files.
 pub fn state_dir() -> crate::Result<PathBuf> {
     state_dir_in(|name| std::env::var_os(name))
-}
-
-/// The private supplicant's control directory, which `wpa_cli -p` names.
-pub fn supplicant_dir() -> crate::Result<PathBuf> {
-    Ok(state_dir()?.join(SUPPLICANT))
 }
 
 /// The launcher of the user whose home `variable` names.
@@ -53,14 +36,13 @@ pub fn launcher_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result
 }
 
 /// [`state_dir`] with `variable` reading the environment. The directory
-/// is the runtime directory's alone: without `$XDG_RUNTIME_DIR` the helper
-/// has no place, and neither has this.
+/// is the runtime directory's alone: without `$XDG_RUNTIME_DIR` there is none.
 pub fn state_dir_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathBuf> {
     let runtime = variable(RUNTIME)
         .filter(|runtime| Path::new(runtime).is_absolute())
         .ok_or(
-            "XDG_RUNTIME_DIR is not set to an absolute path: the linux-net helper keeps its \
-             state there (loginctl enable-linger keeps it from boot)",
+            "XDG_RUNTIME_DIR is not set to an absolute path: the laptop's radio keeps its \
+             files there (loginctl enable-linger keeps it from boot)",
         )?;
     Ok(Path::new(&runtime).join(STATE))
 }
@@ -68,8 +50,6 @@ pub fn state_dir_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SCRIPT: &str = include_str!("../../linux-net/open-radio-net");
 
     fn environment(name: &str) -> Option<OsString> {
         match name {
@@ -102,55 +82,5 @@ mod tests {
             Path::new("/home/operator/.local/libexec/oer-net-caps")
         );
         assert!(launcher_in(|_| None).is_err());
-    }
-
-    #[test]
-    fn the_helper_names_the_same_places_and_capabilities() {
-        for line in [
-            format!("RUN_DIR=\"${{XDG_RUNTIME_DIR:?}}/{STATE}\""),
-            format!("WPA_CTRL=\"$RUN_DIR/{SUPPLICANT}\""),
-            format!("LAUNCHER=\"${{HOME:?}}/{LAUNCHER}\""),
-            format!("AMBIENT=0x{CAPABILITIES:x}"),
-            "UDHCPC=\"$ROOT/target/hil/udhcpc/busybox\"".to_owned(),
-        ] {
-            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
-        }
-        let contract = format!("/usr/bin/printf '{}\\n'", crate::network_client::CONTRACT);
-        assert!(
-            SCRIPT.lines().any(|found| found.trim() == contract),
-            "{contract}"
-        );
-        // The checkout's root is two folders above this package.
-        assert!(UDHCPC.ends_with("/lab/fixture/../../target/hil/udhcpc/busybox"));
-    }
-
-    #[test]
-    fn the_helper_keeps_nothing_outside_the_runtime_directory() {
-        for root in ["/run/", "/var/"] {
-            assert!(
-                !SCRIPT.contains(root),
-                "the helper names a path under {root}"
-            );
-        }
-        for line in [
-            "DNSMASQ_LEASES=\"$RUN_DIR/dnsmasq.leases\"",
-            "--dhcp-leasefile=\"$DNSMASQ_LEASES\" \\",
-        ] {
-            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
-        }
-    }
-
-    #[test]
-    fn each_operation_names_the_build_it_needs() {
-        for line in [
-            "HOSTAPD_BUILD=\"cargo stand fixture build-hostapd\"",
-            "UDHCPC_BUILD=\"cargo stand fixture build-udhcpc\"",
-            "CLIENT_BUILD=\"CARGO_TARGET_DIR=target cargo build --locked -p oer-lab-fixture-helpers\"",
-            "need \"$HOSTAPD\" \"$HOSTAPD_BUILD\"",
-            "need \"$CLIENT_TOOL\" \"$CLIENT_BUILD\"",
-            "need \"$UDHCPC\" \"$UDHCPC_BUILD\"",
-        ] {
-            assert!(SCRIPT.lines().any(|found| found.trim() == line), "{line}");
-        }
     }
 }

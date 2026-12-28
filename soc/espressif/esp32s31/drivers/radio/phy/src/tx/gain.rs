@@ -1,4 +1,87 @@
-//! Small arithmetic state shared by the whole-image and stepped publishers.
+//! The transmit gains: their base, their adjustment, and the generated table's entries, shared by
+//! the whole table's publisher and the stepped one.
+
+/// The base of the generated transmit gains, on the scale of the gain tables' references: what
+/// the tracking of the temperature moves.
+///
+/// **Bluetooth's is always zero here.** Its byte of the vendor's (`phy_param[0x124]`) is 0 in the
+/// initial data (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223). The one store to it that an analysis of
+/// the library finds is `phy_txpwr_cal_track_new`'s (+0xc0), in the branch that tracks Bluetooth,
+/// which no pass of ours runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GainBase(i8);
+
+impl GainBase {
+    pub(crate) const ZERO: Self = Self(0);
+
+    pub(crate) const fn new(base: i8) -> Self {
+        Self(base)
+    }
+
+    pub(crate) const fn get(self) -> i8 {
+        self.0
+    }
+}
+
+/// What the TX power's calibration found that the generated gains' target lies too high by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GainAdjustment(i8);
+
+impl GainAdjustment {
+    pub(crate) const fn new(adjustment: i8) -> Self {
+        Self(adjustment)
+    }
+
+    pub const fn get(self) -> i8 {
+        self.0
+    }
+}
+
+/// The baseband gain of a table's entry: each has its row of the image's seed, the power
+/// detector's row of the same number.
+///
+/// SOURCE(esp32s31): the middle tables of `phy_wifi_get_tx_tab_new` and `phy_bt_get_tx_tab_new`
+/// hold these three alone. The ROM's `phy_txbbgain_to_index` knows two gains more, 0x20 and 0xa0,
+/// which neither names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BasebandGain {
+    Zero,
+    Half,
+    Full,
+}
+
+impl BasebandGain {
+    /// The gain's hardware encoding.
+    pub const fn word(self) -> u16 {
+        match self {
+            Self::Zero => 0,
+            Self::Half => 0x0080,
+            Self::Full => 0x0100,
+        }
+    }
+
+    /// Its row of `rows`.
+    pub(crate) const fn row(self, rows: &SeedRows) -> [u16; 4] {
+        let [zero, half, full] = *rows;
+        match self {
+            Self::Zero => zero,
+            Self::Half => half,
+            Self::Full => full,
+        }
+    }
+}
+
+/// The seed of a gain image: the TX DC codes of the power detector's three rows, by the baseband
+/// gain that each was measured at.
+pub(crate) type SeedRows = [[u16; 4]; 3];
+
+/// A gain table before its publication: its generated gains, in the memory's order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Image<const N: usize> {
+    pub(crate) seed: SeedRows,
+    pub(crate) gains: [Gain; N],
+    pub(crate) config: u16,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Generator {
@@ -17,11 +100,23 @@ impl Default for Generator {
     }
 }
 
+/// A generated gain: an entry of the memory without its seed and its configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Value {
-    pub gain_72: u16,
-    pub gain_64: u16,
-    pub gain_32: u8,
+pub struct Gain {
+    /// The radio's setting, the vendor's first table (`gain_72` of the memory's entry).
+    pub(crate) radio: u16,
+    pub(crate) baseband: BasebandGain,
+    /// The digital correction of what the two settings leave (`gain_32`).
+    pub(crate) digital: u8,
+}
+
+impl Gain {
+    /// A place of a table before it is generated.
+    pub(crate) const UNSET: Self = Self {
+        radio: 0,
+        baseband: BasebandGain::Zero,
+        digital: 0,
+    };
 }
 
 /// A position in a transmit gain table.

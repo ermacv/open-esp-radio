@@ -119,7 +119,7 @@ pub fn run(parent: Parent) -> Result<()> {
     let _signals = oer_os_process::install_signal_handlers()?;
     let control = Control::new(std::io::stdin())?;
     use std::os::unix::fs::DirBuilderExt as _;
-    // The probe's lock lies in the network helper's state directory.
+    // The probe's lock lies beside the files of the laptop's radio.
     let state = oer_lab_fixture::linux_net::state_dir()?;
     std::fs::DirBuilder::new()
         .recursive(true)

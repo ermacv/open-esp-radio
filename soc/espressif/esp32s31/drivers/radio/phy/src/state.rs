@@ -12,7 +12,7 @@ use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::i2c::PhyRfInitParameterSnapshot,
     calibration::baseband::PhyRxGainMemoryParameters,
-    channel::{ChannelRequest, PhyWifiTxGainImage},
+    channel::{ChannelRequest, WifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
@@ -22,6 +22,7 @@ use crate::{
     tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
     tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
+    tx::gain::GainBase,
 };
 
 /// Channel 14's option of the vendor's channel procedure
@@ -74,7 +75,7 @@ impl PhyConfig {
 /// `field-accesses --offset 291 --width 1`); 0 in the pinned `phy_init.o`'s
 /// `.data.phy_param`. `phy_param[7]`, cited here before, is the flag that
 /// skips `phy_wifi_set_tx_gain_new`'s publication, not the base.
-const INITIAL_WIFI_TX_GAIN_BASE: i8 = 0;
+const INITIAL_WIFI_TX_GAIN_BASE: GainBase = GainBase::ZERO;
 
 /// The tracking reference temperatures of one registration, in °C.
 ///
@@ -173,7 +174,7 @@ impl TemperatureReferences {
 struct CommonPhyState {
     temperature: Temperature,
     references: TemperatureReferences,
-    tracking_gain_base: i8,
+    tracking_gain_base: GainBase,
     sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     /// The cold calibration's results: written whole by it, from
     /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
@@ -186,7 +187,7 @@ struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
     // zero; no full-calibration producer or physical unit is established yet.
     // The signed byte the vendor reads at `phy_param+0x123`.
-    tracking_gain_base: i8,
+    tracking_gain_base: GainBase,
     tx_i2c_tracking_band: PhyWifiI2cTrackingBand,
     /// The registration's saturation check: written by it, `Clear` from
     /// the profile step on; read by RX gain and the tracking's RX gain.
@@ -249,9 +250,9 @@ pub struct PhyWifiCalibration {
     pub tx_dco: [[u16; 4]; 5],
     pub tx_reference_codes: [i16; 2],
     pub tx_capacitance: [u8; 6],
-    pub tx_power_curve: [i8; 3],
-    pub tx_power_corrections: [i8; 3],
-    pub tx_power_adjustment: i8,
+    pub tx_power_curve: crate::GainCurve,
+    pub tx_power_corrections: crate::CurveCorrections,
+    pub tx_power_adjustment: crate::GainAdjustment,
     pub calibrated_attenuation: crate::ToneAttenuation,
     pub tx_iq_config: u16,
     pub tx_iq_coefficient: u16,
@@ -276,7 +277,7 @@ impl PhyState {
             common: CommonPhyState {
                 temperature: Temperature::from_celsius(0),
                 references: TemperatureReferences::ZERO,
-                tracking_gain_base: 0,
+                tracking_gain_base: GainBase::ZERO,
                 sensor_range:
                     oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
                 cold: crate::calibration::cold::ColdResults::UNMEASURED,
@@ -339,7 +340,7 @@ impl PhyState {
     pub(crate) fn tracking_gain_generator(
         &self,
         frequency: crate::analog::rfpll::TableFrequency,
-        gain_base: i8,
+        gain_base: GainBase,
     ) -> crate::tx::gain::Generator {
         crate::channel::begin_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
             &self.wifi.tx,
@@ -348,17 +349,13 @@ impl PhyState {
         ))
     }
 
+    /// What an entry of baseband gain `gain` has beside its gain: its seed and the
+    /// configuration.
     pub(crate) const fn tracking_gain_seed(
         &self,
-        row: crate::channel::WifiGainRow,
+        gain: crate::tx::gain::BasebandGain,
     ) -> ([u16; 4], u16) {
-        // The same quartet indices as the full concatenated view.
-        let [first, second, third] = self.wifi.tx.dc().power_detector_rows();
-        let row = match row {
-            crate::channel::WifiGainRow::First => first,
-            crate::channel::WifiGainRow::Second => second,
-            crate::channel::WifiGainRow::Third => third,
-        };
+        let row = gain.row(&self.wifi.tx.dc().power_detector_rows());
         let [coefficient, _] = self.wifi.tx.iq().coefficient;
         (row, coefficient)
     }
@@ -522,7 +519,7 @@ impl PhyState {
     /// recomputed at as the tracking's reference: the vendor's writes of
     /// `phy_param+0x4`, `+0x122` and Wi-Fi's `+0x123` in
     /// `phy_txpwr_cal_track_new`, here after the gain's publication.
-    pub(crate) fn set_tx_power_tracking(&mut self, gain_base: i8) {
+    pub(crate) fn set_tx_power_tracking(&mut self, gain_base: GainBase) {
         self.common
             .references
             .commit_power_tracking(self.common.temperature);
@@ -577,7 +574,7 @@ impl PhyState {
 
     /// The Wi-Fi gain base the channel's TX gain is computed at, as the
     /// signed byte the vendor reads.
-    pub(crate) const fn wifi_tx_gain_base(&self) -> i8 {
+    pub(crate) const fn wifi_tx_gain_base(&self) -> GainBase {
         self.wifi.tracking_gain_base
     }
 
@@ -594,28 +591,12 @@ impl PhyState {
     }
 
     /// Regenerate the Wi-Fi gain bank from live calibration state.
-    pub fn wifi_tracking_gain_image(
+    pub(crate) fn wifi_tracking_gain_image(
         &self,
         frequency: crate::analog::rfpll::TableFrequency,
-        gain_base: i8,
-    ) -> PhyWifiTxGainImage {
+        gain_base: GainBase,
+    ) -> WifiTxGainImage {
         crate::channel::wifi_tx_gain_image(&self.wifi.tx, frequency, gain_base)
-    }
-
-    /// Regenerate the Wi-Fi calibration gain bank from a just-completed
-    /// TXDC/PWDET result that has not yet reached the outer state commit.
-    ///
-    /// The periodic parent invokes the gain publisher immediately after TXDC
-    /// and commits both effects only after restoring the RF guards. Using the
-    /// retained state seed here would therefore republish the previous DCO.
-    pub fn wifi_calibration_gain_image(
-        &self,
-        frequency: crate::analog::rfpll::TableFrequency,
-        tx_dc_pwdet: PhyTxDcPwdetOutcome,
-    ) -> PhyWifiTxGainImage {
-        let mut image = self.wifi_tracking_gain_image(frequency, self.wifi.tracking_gain_base);
-        image.seed = crate::channel::packed_seed(&tx_dc_pwdet.dco);
-        image
     }
 
     /// The saturation check's verdict: any saturated sample is a

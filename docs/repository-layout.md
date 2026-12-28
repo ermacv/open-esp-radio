@@ -202,7 +202,8 @@ crate's module tree:
   package.
 - `lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
   `firmware.toml` entries form the image catalog.
-- `lab/linux-net/` contains the network helper and pinned build inputs.
+- `lab/linux-net/` contains the one-time setup of the laptop's radio and the pinned build
+  inputs of its programs.
 - The root `Cargo.toml` and `Cargo.lock` define one Rust workspace.
   `.cargo/config.toml` defines the host command aliases.
   `target/` holds rebuildable output; generated evidence stores and caches

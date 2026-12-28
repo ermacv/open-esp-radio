@@ -53,6 +53,10 @@
 //! management frames for the dwell, then narrows them again and waits until
 //! that is done. The engine writes the Nulls ([`StationCommand::Is`]).
 //!
+//! A link of 40 MHz whose access point takes the reports looks for the networks that overlap it
+//! (`overlap`), one short absence at a time, and nobody asks for it. An absence of it that is under way
+//! goes before a background scan.
+//!
 //! # States
 //!
 //! Its state is an enum whose variants hold their own types. Transitions
@@ -115,10 +119,11 @@ use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::channel::Channel;
+use oer_protocols_ieee80211_wire::channel::{Band, Channel, Ghz2_4Primary};
 use oer_protocols_ieee80211_wire::channel_switch::{
     ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
+use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence, HtSaid, HtWidth};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
@@ -133,7 +138,7 @@ use {
     },
     oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy,
     oer_protocols_ieee80211_wire::{
-        management::{MAX_SSID_LEN, ProbeRequest},
+        management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
         scan::ScanRecord,
         security::{AssociationAkm, AssociationSecurity, RsnAssociation},
         sequence::SequenceNumber,
@@ -152,13 +157,14 @@ use crate::association::{
 };
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
+use crate::overlap::{self, Overlaps, REPORT_CAPACITY, Visited};
 use crate::policy::StaPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo, LinkFacts,
@@ -1088,6 +1094,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             wake: Owing::Clear,
             transmission: Transmission::Free,
             background: None,
+            overlaps: Overlaps::None,
             rsn: None,
         });
     }
@@ -1173,6 +1180,15 @@ impl<C: InstanceChannel> ScanVisit<C> {
         Self {
             channel,
             left: channels.list,
+            began: channel.channel().primary(),
+        }
+    }
+
+    /// `channel`, and no other behind it.
+    fn alone(channel: C) -> Self {
+        Self {
+            channel,
+            left: &[],
             began: channel.channel().primary(),
         }
     }
@@ -1462,8 +1478,10 @@ struct Connected<T: StaTypes, C: InstanceChannel> {
     wake: Owing,
     /// Admission: at most one connected control transmission at a time.
     transmission: Transmission,
-    /// The background scan, if one runs.
+    /// The background scan, if one runs, or a visit of the search for overlapping networks.
     background: Option<Background<C>>,
+    /// The search for the networks that overlap this one.
+    overlaps: Overlaps,
     /// The supplicant of a protected link and its group key's handshake.
     rsn: Option<ConnectedRsn>,
 }
@@ -1612,6 +1630,8 @@ enum Sending {
     SaQuery,
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
+    /// The report of the networks that overlap this one.
+    Overlaps,
 }
 
 /// Whether the association of `peer` admits Block Ack agreements.
@@ -2189,8 +2209,26 @@ enum Rekey {
     Renewal(Renewal),
 }
 
-/// A connected station's background scan: one visit per channel.
+/// Whose absences are under way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Whose {
+    /// The application's scan: one visit per channel.
+    Scan,
+    /// One visit of the search for overlapping networks, and what is behind it.
+    Overlaps(Behind),
+}
+
+/// What waits for a visit of the search to be over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Behind {
+    Nothing,
+    /// The application's scan, which was asked for meanwhile.
+    Scan,
+}
+
+/// A connected station's absences: its background scan, or one visit of its search for overlapping networks.
 struct Background<C: InstanceChannel> {
+    whose: Whose,
     visit: ScanVisit<C>,
     skipped: u8,
     step: BackgroundStep,
@@ -3088,8 +3126,17 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     }
                     Standing::Confirms(_) | Standing::Tells | Standing::Reports => None,
                 };
+                let overlaps = if connected.background.is_some()
+                    || !connected.stands()
+                    || connected.is_silent()
+                {
+                    None
+                } else {
+                    connected.overlaps.deadline()
+                };
+                let absences = crate::time::earliest(background, overlaps);
                 crate::time::earliest(
-                    crate::time::earliest(crate::time::earliest(background, watch), management),
+                    crate::time::earliest(crate::time::earliest(absences, watch), management),
                     crate::time::earliest(tx_block_ack, renewal),
                 )
             }
@@ -3340,7 +3387,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             },
             StaInput::Tick => Done::Tick,
             StaInput::Arbiter(notice) => {
-                self.noticed(state, notice);
+                self.noticed(state, now, notice);
                 return;
             }
         };
@@ -3371,6 +3418,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if connected.power.asleep() {
                 // A PM=1 may have reached the access point: wake first.
                 BackgroundStep::NeedWake
+            } else if let Whose::Overlaps(_) = background.whose {
+                BackgroundStep::Over
             } else if background.skipped >= limit {
                 connected.background = None;
                 self.commands
@@ -3383,11 +3432,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             background.skipped = 0;
             BackgroundStep::NeedHome
         };
+        self.background_done(connected);
     }
 
     /// A notice of the arbiter.
     #[inline(never)]
-    fn noticed(&mut self, state: &mut State<T, C>, notice: StationNotice<'id, C, T::ArbiterPath>) {
+    fn noticed(
+        &mut self,
+        state: &mut State<T, C>,
+        now: Instant,
+        notice: StationNotice<'id, C, T::ArbiterPath>,
+    ) {
         let change = match notice {
             StationNotice::AbsenceStarted => {
                 if let State::Connected(connected) = &mut *state
@@ -3396,6 +3451,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     && background.step == BackgroundStep::AwaitStart
                 {
                     background.step = BackgroundStep::NeedConfigure;
+                    if let Whose::Overlaps(_) = background.whose {
+                        connected.overlaps.began(now);
+                    }
                 }
                 Change::Keep
             }
@@ -3560,12 +3618,21 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (State::Connected(connected), Done::Command(StaCommand::BackgroundScan))
                 if connected.stands() && connected.background.is_none() =>
             {
-                self.scan.clear();
-                connected.background = Some(Background {
-                    visit: ScanVisit::first(self.config.channels),
-                    skipped: 0,
-                    step: BackgroundStep::NeedAbsence,
-                });
+                self.begins_scan(connected);
+                Change::Keep
+            }
+            (
+                State::Connected(Connected {
+                    background:
+                        Some(Background {
+                            whose: whose @ Whose::Overlaps(_),
+                            ..
+                        }),
+                    ..
+                }),
+                Done::Command(StaCommand::BackgroundScan),
+            ) => {
+                *whose = Whose::Overlaps(Behind::Scan);
                 Change::Keep
             }
             (State::Connected(connected), done) => self.confirming_step(connected, now, done),
@@ -3804,7 +3871,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         self.renewed(rsn, renewed)?;
                     }
                 }
-                Sending::Probe | Sending::LinkProbe | Sending::SaQuery | Sending::Delba => {}
+                Sending::Probe
+                | Sending::LinkProbe
+                | Sending::SaQuery
+                | Sending::Delba
+                | Sending::Overlaps => {}
             }
             self.background_done(connected);
             return Ok(());
@@ -3832,8 +3903,24 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         Ok(())
     }
 
-    /// The next visit of the background scan, or its end.
+    /// The application's background scan begins.
+    fn begins_scan(&mut self, connected: &mut Connected<T, C>) {
+        self.scan.clear();
+        connected.background = Some(Background {
+            whose: Whose::Scan,
+            visit: ScanVisit::first(self.config.channels),
+            skipped: 0,
+            step: BackgroundStep::NeedAbsence,
+        });
+    }
+
+    /// The next visit of the background scan, or its end. The search for overlapping networks makes one at a
+    /// time.
     fn next_visit(&self, background: &mut Background<C>) {
+        if let Whose::Overlaps(_) = background.whose {
+            background.step = BackgroundStep::Over;
+            return;
+        }
         // A visit that was cancelled is made again.
         let next = if background.skipped > 0 {
             Some(background.visit)
@@ -3849,9 +3936,30 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
     }
 
-    /// End a background scan that ran out of channels or of tries.
+    /// End a background scan that ran out of channels or of tries, or a visit of the search for overlapping
+    /// networks that is over.
     fn background_done(&mut self, connected: &mut Connected<T, C>) {
         let interrupted = match &connected.background {
+            Some(Background {
+                whose: Whose::Overlaps(behind),
+                step: BackgroundStep::Over,
+                skipped,
+                ..
+            }) => {
+                connected.overlaps.visited(match skipped {
+                    0 => Visited::Whole,
+                    _ => Visited::Cancelled,
+                });
+                match *behind {
+                    Behind::Nothing => connected.background = None,
+                    Behind::Scan => self.begins_scan(connected),
+                }
+                return;
+            }
+            Some(Background {
+                whose: Whose::Overlaps(_),
+                ..
+            }) => return,
             Some(Background {
                 step: BackgroundStep::NeedAbsence,
                 skipped,
@@ -4416,6 +4524,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             step,
             Some(BackgroundStep::HomeProbe { .. } | BackgroundStep::HomeListen { .. })
         );
+        let scans = matches!(
+            &connected.background,
+            Some(Background {
+                whose: Whose::Scan,
+                ..
+            })
+        );
+        let coexistence = self.overlap_heard(connected, management, meta);
+        if away && !scans {
+            return Change::Keep;
+        }
         if away || home {
             let observation = observe_scan(&mut (*self.scan), management, meta, None);
             report_scan(events, observation);
@@ -4464,6 +4583,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 connected.moves = Moves::Stays;
             }
         }
+        if let (Ok(_), Some(says)) = (&beacon, &coexistence) {
+            let link = connected.peer.associated.format.mode();
+            let own = match link.ht_capability(self.config.association) {
+                Some(element) => said_width(element),
+                None => HtWidth::Mhz20,
+            };
+            connected.overlaps.beacon(now, says, (stands, own));
+        }
         if let Ok(beacon) = beacon {
             connected.peer.associated.beacons = beacon.observation.interval;
             if let Some(Ok(switch)) = beacon.observation.channel_switch {
@@ -4489,6 +4616,47 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         }
         Change::Keep
+    }
+
+    /// Take what a frame says of 40 MHz around the station: another BSS's for the search, the network's own
+    /// for its caller.
+    fn overlap_heard(
+        &self,
+        connected: &mut Connected<T, C>,
+        management: Management<'_>,
+        meta: &T::RxMeta,
+    ) -> Option<BssCoexistence> {
+        match management.subtype() {
+            ManagementSubtype::Beacon | ManagementSubtype::ProbeResponse => {}
+            ManagementSubtype::Action => {
+                let to_us = management.header().receiver() == self.config.address.get()
+                    || !to_one(management.frame());
+                if to_us && let Some(says) = coexistence_action(management) {
+                    let from = match management.is_of(connected.bssid) {
+                        true => overlap::From::AccessPoint,
+                        false => overlap::From::Another,
+                    };
+                    connected.overlaps.managed(says, from);
+                }
+                return None;
+            }
+            _ => return None,
+        }
+        let says = BssCoexistence::of_beacon(management.frame())?;
+        if management.header().address3() == connected.bssid.get() {
+            return Some(says);
+        }
+        let configured = self
+            .config
+            .channels
+            .iter()
+            .filter(|scanned| scanned.channel.channel().band() == Band::Ghz2_4)
+            .filter_map(|scanned| Ghz2_4Primary::new(scanned.channel.channel().number()));
+        let on = meta.common().channel;
+        connected
+            .overlaps
+            .hears(&says, on, Set::of_each(configured));
+        None
     }
 
     /// Set `receive`, while no other configuration is being set.
@@ -5467,6 +5635,67 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
     }
 
+    /// The report of the overlapping networks, or the beginning of the search's next visit.
+    fn owe_overlaps(
+        &mut self,
+        connected: &mut Connected<T, C>,
+        now: Instant,
+        arbiter: &Arbiter<'id, C, T::ArbiterPath>,
+    ) -> Result<ActionProgress<Owed<T, C>>, StaDisconnectReason> {
+        if !connected.stands() || connected.background.is_some() {
+            return Ok(ActionProgress::Wait);
+        }
+        connected.overlaps.turn(now);
+        if let Some(heard) = connected.overlaps.report()
+            && frame_room(connected, self.absence, self.courier) == SendRoom::Free
+        {
+            let mut place = [0; REPORT_CAPACITY];
+            let given = heard.encode(&mut place).map(|body| {
+                // A Public Action frame is not robust: it goes open on a protected link too.
+                self.encode_management(
+                    StaManagementSubtype::Action,
+                    connected.bssid,
+                    body,
+                    (connected.rate, self.lasts(now)),
+                    TxPurpose::Connected(Sending::Overlaps),
+                    FrameProtection::Unprotected,
+                )
+            });
+            match given {
+                Some(Ok(command)) => {
+                    connected.overlaps.reported();
+                    connected.transmission = Transmission::Busy;
+                    return Ok(ActionProgress::Action(Owed::Command(command)));
+                }
+                None | Some(Err(NotGiven::NotMade)) => connected.overlaps.reported(),
+                Some(Err(not)) => return not.reason().map_or(Ok(ActionProgress::Wait), Err),
+            }
+        }
+        let home = connected.channel.channel();
+        let others = self
+            .config
+            .channels
+            .iter()
+            .map(|scanned| scanned.channel)
+            .filter(move |channel| {
+                let channel = channel.channel();
+                channel.band() == Band::Ghz2_4 && channel.primary() != home.primary()
+            });
+        let Some(longest) = NonZeroDuration::new(arbiter.longest_listening()) else {
+            return Ok(ActionProgress::Wait);
+        };
+        let Some(channel) = connected.overlaps.visit(now, others, longest) else {
+            return Ok(ActionProgress::Wait);
+        };
+        connected.background = Some(Background {
+            whose: Whose::Overlaps(Behind::Nothing),
+            visit: ScanVisit::alone(channel),
+            skipped: 0,
+            step: BackgroundStep::NeedAbsence,
+        });
+        Ok(ActionProgress::Transition)
+    }
+
     /// The background scan's action, or a Null the access point is owed.
     fn owe_background(
         &mut self,
@@ -5474,6 +5703,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
     ) -> Result<ActionProgress<Owed<T, C>>, StaDisconnectReason> {
+        match self.owe_overlaps(connected, now, arbiter)? {
+            ActionProgress::Wait => {}
+            progress => return Ok(progress),
+        }
         let link = connected.peer.associated.format.mode();
         let bssid = connected.bssid;
         let home = connected.channel;
@@ -5495,7 +5728,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     behind(&owed, step, BackgroundStep::AwaitWidened)
                 }
                 BackgroundStep::NeedAbsence => {
-                    let listens = (background.visit.channel, self.config.dwell);
+                    let dwell = match background.whose {
+                        Whose::Scan => self.config.dwell,
+                        Whose::Overlaps(_) => arbiter.longest_listening(),
+                    };
+                    let listens = (background.visit.channel, dwell);
                     background.step = match self.absence.ask(arbiter, now, listens, self.lease) {
                         Asked::Granted(()) => BackgroundStep::NeedSleep,
                         Asked::Refused(NotThere) => BackgroundStep::AwaitLinkEnd,
@@ -5519,7 +5756,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let until = back.unwrap_or_else(|| now.saturating_add(self.config.dwell));
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel, link),
+                        (background.visit.channel, background.whose, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5543,7 +5780,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 {
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel, link),
+                        (background.visit.channel, background.whose, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5592,7 +5829,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn probe(
         &mut self,
         transmission: &mut Transmission,
-        (channel, link): (C, PhyMode),
+        (channel, whose, link): (C, Whose, PhyMode),
         until: Instant,
     ) -> Result<Probed<T, C>, StaDisconnectReason> {
         // Where the domain lets one only listen, the visit does.
@@ -5600,7 +5837,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return Ok(Probed::NotMade);
         };
         match self.encode_probe(
-            Asks::Everybody(channel),
+            match whose {
+                Whose::Scan => Asks::Everybody(channel),
+                Whose::Overlaps(_) => Asks::EveryNetwork(channel),
+            },
             Some(link),
             until,
             TxPurpose::Connected(Sending::Probe),
@@ -6131,9 +6371,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         }));
         let address = self.config.address.get();
-        let ssid = &self.profile.ssid;
+        let ssid: &[u8] = match &asks {
+            Asks::Everybody(_) | Asks::Bss(..) => &self.profile.ssid,
+            // The wildcard SSID (IEEE Std 802.11-2024, 9.4.2.2).
+            Asks::EveryNetwork(_) => &[],
+        };
         let on = match &asks {
-            Asks::Everybody(channel) => channel.channel(),
+            Asks::Everybody(channel) | Asks::EveryNetwork(channel) => channel.channel(),
             Asks::Bss(_, _, channel) => *channel,
         };
         let operates = self.operates(on);
@@ -6142,7 +6386,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let mode = link.unwrap_or_else(|| self.profile.phy.unassociated(self.config.wide_channels));
         let ht_capability = mode.ht_capability(self.config.association);
         let (to, order) = match asks {
-            Asks::Everybody(channel) => {
+            Asks::Everybody(channel) | Asks::EveryNetwork(channel) => {
                 let rate = before_link(channel.channel()).ok_or(NotGiven::NoRate)?;
                 let order = FrameOrder {
                     class: FrameClass::Probe,
@@ -6447,10 +6691,25 @@ fn leave_disabled<T: StaTypes, C: InstanceChannel>(_connected: &Connected<T, C>)
     }
 }
 
+/// The width that a station says in its HT Capabilities `element`.
+fn said_width(element: &[u8]) -> HtWidth {
+    match BssCoexistence::read(element).map(|says| says.ht) {
+        Some(HtSaid::Has { able, .. }) => able,
+        Some(HtSaid::Nothing) | None => HtWidth::Mhz20,
+    }
+}
+
+/// What a 20/40 BSS Coexistence Management frame says.
+fn coexistence_action(management: Management<'_>) -> Option<Coexistence> {
+    Coexistence::parse_action(management.frame().get(MANAGEMENT_HEADER_LEN..)?)
+}
+
 /// Whom a Probe Request asks.
 enum Asks<K> {
     /// Whoever is on the channel. It is the first word there, so the channel is one to begin on.
     Everybody(ActiveChannel<K>),
+    /// The same, of whatever network it is: the request names none.
+    EveryNetwork(ActiveChannel<K>),
     /// The access point of the station's link, at the rate of the station's frames to it and on the
     /// link's channel.
     Bss(Bssid, LegacyRate, Channel),

@@ -1,11 +1,7 @@
-//! The Linux fixture contract of the HIL stand: where the `linux-net`
-//! helper and its state are, the pinned builds of its daemons, and the
-//! requests and reports of its finite helpers.
-//!
-//! The helpers `open-radio-net-client` and `open-radio-probe`
-//! (`lab/fixture-helpers`) parse and answer with the same types as
-//! their callers. The helper and its programs run from the checkout under
-//! the operator (`lab/linux-net/README.md`).
+//! What the laptop's radio needs of its host: the launcher of its programs and
+//! the place of its files ([`linux_net`]), and the pinned builds of its
+//! daemons. Beside them the requests of `open-radio-probe`
+//! (`lab/fixture-helpers`).
 #![expect(
     clippy::cast_possible_truncation,
     reason = "the sites are the host line's debt"
@@ -19,7 +15,6 @@
 
 pub mod hostapd;
 pub mod linux_net;
-pub mod network_client;
 #[cfg(target_os = "linux")]
 pub mod probe;
 pub mod udhcpc;

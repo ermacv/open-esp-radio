@@ -63,7 +63,7 @@ impl Capture {
         }
         let script = format!(
             "exec timeout {} tcpdump -n -tt -l -c {} -i {} {}",
-            super::series(count, SPARE).as_secs(),
+            oer_lab_station::ping::series(count, SPARE).as_secs(),
             frames(count),
             quote(interface)?,
             quote(&format!("icmp and host {address}"))?

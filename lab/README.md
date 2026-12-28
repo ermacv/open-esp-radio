@@ -24,5 +24,7 @@ client's release answers with what was left unavailable.
 | `phone/` | a person's phone on USB, worked in its Wi-Fi settings |
 | `arbiter/`, `model/`, `records/` | the leases, the stand file's model, and the records the stand's programs exchange and store |
 | `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |
-| `fixture/`, `fixture-helpers/`, `linux-net/` | the Linux fixture's contract, its helper programs, their provider |
+| `station/` | a client of an access point, on the router's radio or the laptop's |
+| `fixture/`, `linux-net/` | what the laptop's radio needs of its host: its launcher, its programs' builds, the one-time setup |
+| `fixture-helpers/` | a load of probe requests |
 | `peers/` | ESP-IDF projects the stand's boards run beside ours |

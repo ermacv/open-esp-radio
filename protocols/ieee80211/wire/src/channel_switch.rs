@@ -17,6 +17,7 @@ use oer_portable_values_bounded::Length;
 use crate::action::{ActionCategory, PublicAction, SpectrumManagementAction};
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::element::ElementId;
+use crate::ht::{HT_CAPABILITY_IE_LEN, HtCapabilityInfo};
 
 crate::closed_code::closed_code! {
     /// Whether the BSS's stations may transmit until the switch: the
@@ -360,7 +361,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
-/// The Extended Capabilities element of who follows or announces an extended channel switch and says
+/// The Extended Capabilities element of an access point, which announces an extended channel switch and says
 /// nothing else in it: the octets behind the last bit that is set are left out.
 ///
 /// Who sets the bit says too that it is enabled for more than one regulatory domain
@@ -373,6 +374,41 @@ pub(crate) const EXTENDED_CHANNEL_SWITCHING: [u8; 3] = [
         .with_extended_channel_switching(true)
         .to_bytes()[0],
 ];
+
+/// The first octet of a station's Extended Capabilities whose request has the HT Capabilities element `ht`,
+/// where it has one: that it follows an extended channel switch, and that it takes and sends 20/40 BSS
+/// Coexistence Management frames where it is able of 40 MHz (IEEE Std 802.11-2024, 11.16).
+const fn station_capabilities(
+    others: ExtendedCapabilities,
+    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
+) -> ExtendedCapabilities {
+    let wide = match ht {
+        Some(&[_, _, first, second, ..]) => HtCapabilityInfo::from_bytes([first, second]).width40(),
+        None => false,
+    };
+    others
+        .with_extended_channel_switching(true)
+        .with_coexistence_management(wide)
+}
+
+/// The Extended Capabilities element of a station that says nothing else in it.
+pub(crate) const fn station_extended_capabilities(
+    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
+) -> [u8; 3] {
+    let [first] = station_capabilities(ExtendedCapabilities::from_bytes([0]), ht).to_bytes();
+    [ElementId::EXTENDED_CAPABILITIES.value(), 1, first]
+}
+
+/// `element`, an Extended Capabilities element, which says the same too.
+pub(crate) fn with_station_capabilities<const N: usize>(
+    mut element: [u8; N],
+    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
+) -> [u8; N] {
+    if let Some(first) = element.get_mut(2) {
+        [*first] = station_capabilities(ExtendedCapabilities::from_bytes([*first]), ht).to_bytes();
+    }
+    element
+}
 
 /// The global operating classes that [`Channel`]s are of: four of 2.4 GHz, and three of each of the
 /// four parts of 5 GHz.

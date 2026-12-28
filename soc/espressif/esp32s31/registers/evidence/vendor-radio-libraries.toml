@@ -492,6 +492,10 @@ id = "BLOB_LIBRFTEST_RX_INIT_GAIN"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete wifi.o rx_init_gain(gain), size 0x36. Two fresh-read RMWs write the same seven-bit argument into 0x2010713c bits 24:18 and then 0x20107094 bits 8:2, preserving every other bit; it has no other effect."
 
 [[sources]]
+id = "BLOB_LIBRFTEST_NOISE_FLOOR_MEASURE"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; check_noise_floor clears bit 23 of 0x20107018, raises and lowers bit 25, sets bit 23, polls bit 24, and behind it reads 0x20107050 as the noise floor and holds it between -0x188 and -0x160; set_noise_floor holds its argument between the same two, writes it to bits 14:5 and sets bit 4. Neither names a field."
+
+[[sources]]
 id = "BLOB_LIBRFTEST_RF_RX_SATURATION_PROBES"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o get_rfrx_sat, size 0x2c, reads 0x2010708c one hundred times and returns how many reads had bits 18:12 equal to 49. Complete phy_test.o phy_rx_sat_test, size 0x136, forces receive gain, then records bits 18:12 of 0x2010708c in one hundred samples and prints them. Neither body names the field or assigns a unit to its value."
 

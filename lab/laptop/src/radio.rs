@@ -4,7 +4,7 @@ use oer_lab_capture::{Machine, monitor::shell, quote};
 
 use crate::Result;
 
-/// The mark of a radio that the service holds, beside the helper's state.
+/// The mark of a radio that the service holds.
 pub const MARK: &str = "held-by-the-service";
 
 /// The laptop's radio by the interface that the host has of it.
@@ -12,13 +12,13 @@ pub struct Radio<M> {
     pub(crate) machine: M,
     /// The interface that the host has, a word of the shell.
     pub(crate) interface: String,
-    /// The mark's directory, quoted, and the one of the helper's state.
+    /// The mark's directory, quoted, and the one of our files.
     mark: String,
     pub(crate) state: String,
 }
 
 impl<M: Machine> Radio<M> {
-    /// The radio of `interface` (`wlan0`), the helper's state in `state`.
+    /// The radio of `interface` (`wlan0`), our files in `state`.
     ///
     /// # Errors
     /// `interface` is no name of one.
@@ -53,20 +53,14 @@ impl<M: Machine> Radio<M> {
         )
     }
 
-    /// Hold it for the service, where nobody works it by hand.
+    /// Hold it for the service: from here on its end state is ours to restore.
     ///
     /// # Errors
-    /// Somebody does, or the host has no such radio.
+    /// The host has no such radio.
     pub fn hold(&mut self) -> Result<()> {
         self.machine
             .run(&format!(
-                "set -e\n{phy}\nif ! test -d {mark}; then\n\
-                 for file in {state}/hostapd.pid {state}/wpa-supplicant.pid; do\n\
-                 if test -s \"$file\" && kill -0 \"$(cat \"$file\")\" 2>/dev/null; then \
-                 echo 'it is worked by hand: `lab/linux-net/open-radio-net managed` first' >&2; exit 4; fi\ndone\n\
-                 if test -e /sys/class/net/mon0; then \
-                 echo 'it is worked by hand (mon0): `lab/linux-net/open-radio-net managed` first' >&2; exit 4; fi\n\
-                 mkdir -p -m 0700 {state}\nmkdir {mark}\nfi\n",
+                "set -e\n{phy}\ntest -d {mark} || {{ mkdir -p -m 0700 {state}; mkdir {mark}; }}\n",
                 phy = self.phy(),
                 mark = self.mark,
                 state = self.state,
@@ -105,15 +99,15 @@ impl<M: Machine> Radio<M> {
         )
     }
 
-    /// The end state: the credentials of a network that was served gone, the host's interface alone on the radio, managed, down and without an address, the radio
-    /// switched off, and no mark. A radio without our mark is not ours to touch, and is left as it stands.
+    /// The end state: a client and the credentials of a network that was served gone, the host's interface alone on the
+    /// radio, managed, down and without an address, the radio switched off, and no mark. A radio without our mark is not ours to touch, and is left as it stands.
     ///
     /// # Errors
     /// What is left. The mark stays, so that nobody takes the radio for free.
     pub fn settle(&mut self) -> Result<()> {
         self.machine
             .run(&format!(
-                "set -e\ntest -d {mark} || exit 0\n{phy}\n{switch}\
+                "set -e\ntest -d {mark} || exit 0\n(\n{leave})\n{phy}\n{switch}\
                  for net in /sys/class/ieee80211/\"$phy\"/device/net/*; do\n\
                  test -e \"$net\" || continue\n\
                  test \"${{net##*/}}\" = {interface} || iw dev \"${{net##*/}}\" del\ndone\n\
@@ -124,6 +118,7 @@ impl<M: Machine> Radio<M> {
                  test \"$(cat /sys/class/rfkill/rfkill\"$id\"/soft)\" = 1\n\
                  iw dev {interface} info | grep -q 'type managed'\nrm -rf {state}/served\nrmdir {mark}\n",
                 mark = self.mark,
+                leave = self.place(String::new()).leave_script(),
                 phy = self.phy(),
                 switch = SWITCH,
                 interface = self.interface,
@@ -177,13 +172,6 @@ mod tests {
             .unwrap_or_else(|| panic!("{what} in\n{script}"))
     }
 
-    /// The helper refuses by the same mark, and looks for it wherever it keeps state.
-    #[test]
-    fn the_helper_knows_the_mark() {
-        let helper = include_str!("../../linux-net/open-radio-net");
-        assert!(helper.contains(&format!("if test -d \"$RUN_DIR/{MARK}\"; then")));
-    }
-
     #[test]
     fn a_name_that_a_shell_would_read_is_no_interface() {
         for name in [
@@ -209,8 +197,8 @@ mod tests {
         let [holds, takes] = &scripts[..] else {
             panic!("{scripts:?}");
         };
-        assert!(at(holds, "worked by hand") < at(holds, &format!("mkdir {STATE}/{MARK}")));
-        for changes in ["iw dev \"", "rfkill unblock", "ip link"] {
+        assert!(holds.contains(&format!("mkdir {STATE}/{MARK}")));
+        for changes in ["iw dev ", "rfkill unblock", "ip link"] {
             assert!(!holds.contains(changes), "{changes}");
         }
         assert!(at(takes, "rfkill unblock") < at(takes, " del"));
@@ -226,6 +214,8 @@ mod tests {
         let script = &scripts[0];
         assert!(script.starts_with(&format!("set -e\ntest -d {STATE}/{MARK} || exit 0\n")));
         let steps = [
+            "kill -TERM",
+            "ip rule del table",
             " del\n",
             "interface add wlan0 type managed",
             "ip link set wlan0 down",

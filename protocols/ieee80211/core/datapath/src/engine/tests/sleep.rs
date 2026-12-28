@@ -294,6 +294,33 @@ fn a_poll_whose_msdu_is_given_up_unsent_brings_no_other() {
     });
 }
 
+/// The MSDU that was to answer a poll outlived its lifetime before it went: the next of the client's,
+/// of a lower category, answers it in the same section.
+#[test]
+fn a_poll_whose_msdu_expired_brings_the_next_at_once() {
+    on_clients(|engine, mut around| {
+        for (client, first) in [(CLIENT_B, 11), (CLIENT_A, 1)] {
+            offer(engine, &mut around, (client, UP0), first..first + 1);
+            offer(
+                engine,
+                &mut around,
+                (client, WmmUserPriority::UP1),
+                first + 1..first + 2,
+            );
+        }
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [11, 12], "both categories are busy");
+        around.pass(AP_LIFETIME.as_micros());
+        for category in [BEST_EFFORT, WmmAccessCategory::Background] {
+            around.port.set_air(category, Air::Ack);
+        }
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::Expired)]);
+        assert_eq!(went(&around), [11, 12, 2]);
+    });
+}
+
 /// The bit that more waits is of a client that sleeps: awake, it is sent the MSDU that missed
 /// with that bit clear.
 #[test]

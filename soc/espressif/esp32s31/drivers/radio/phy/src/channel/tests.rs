@@ -57,40 +57,14 @@ fn a_clamped_frequency_is_its_own_inside_the_table_and_the_nearer_end_outside() 
 }
 
 #[test]
-fn the_gain_request_reads_the_tx_power_s_curve_corrections_and_adjustment() {
+fn the_gain_request_reads_the_tx_power_s_curve_and_adjustment() {
     let tx = crate::tx::chain::TxResults::UNMEASURED;
-    let power = tx.power();
-    let request = wifi_tx_gain_request(&tx, crate::analog::rfpll::table_frequency!(6), -2);
+    let base = GainBase::new(-2);
+    let request = wifi_tx_gain_request(&tx, crate::analog::rfpll::table_frequency!(6), base);
     assert_eq!(ChannelNumber::of(request.frequency).number(), 6);
-    assert_eq!(request.base_and_delta, -2);
-    assert_eq!(request.correction, power.power_adjustment);
-    assert_eq!(
-        request.calibration_curve,
-        [
-            power.power_curve[0],
-            power.power_curve[1],
-            power.power_curve[2],
-            power.point_corrections[0],
-            power.point_corrections[1],
-            power.point_corrections[2],
-        ]
-    );
-}
-
-#[test]
-fn the_seed_packs_two_halfwords_a_word_row_by_row() {
-    let rows = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
-    assert_eq!(
-        packed_seed(&rows),
-        [
-            0x0002_0001,
-            0x0004_0003,
-            0x0006_0005,
-            0x0008_0007,
-            0x000a_0009,
-            0x000c_000b,
-        ]
-    );
+    assert_eq!(request.base, base);
+    assert_eq!(request.adjustment, tx.power().power_adjustment);
+    assert_eq!(request.curve, tx.power().power_curve);
 }
 
 #[test]
@@ -145,12 +119,15 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
 /// truncates toward zero.
 #[test]
 fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
-    let curve = [0, 20, -10, 0, 0, 0];
+    let curve = GainCurve {
+        channel_1: 0,
+        channel_6: 20,
+        channel_11: -10,
+    };
     let at = |channel| {
-        interpolate_tx_gain_curve(
+        curve.at(ChannelNumber::of(
             crate::analog::rfpll::TableFrequency::new(channel).expect("a channel of the table"),
-            curve,
-        )
+        ))
     };
     assert_eq!(at(1), 0);
     assert_eq!(at(2), 4);
@@ -161,24 +138,25 @@ fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
     assert_eq!(at(11), -10);
     assert_eq!(at(12), -8);
     assert_eq!(at(13), -8);
+    assert_eq!(at(14), -8);
 }
 
 /// `phy_get_tx_gain_value`'s target: the base and delta, plus 0x54, less
 /// the correction.
 #[test]
 fn the_gain_target_is_the_base_plus_0x54_less_the_correction() {
-    let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
+    let generator = begin_wifi_tx_gain(WifiTxGainRequest {
         frequency: crate::analog::rfpll::table_frequency!(1),
-        calibration_curve: [0; 6],
-        correction: 3,
-        base_and_delta: 10,
+        curve: crate::tx::power::PhyTxPowerOutcome::UNMEASURED.power_curve,
+        adjustment: GainAdjustment::new(3),
+        base: GainBase::new(10),
     });
     assert_eq!(generator.target, 91);
-    let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
+    let generator = begin_wifi_tx_gain(WifiTxGainRequest {
         frequency: crate::analog::rfpll::table_frequency!(1),
-        calibration_curve: [0; 6],
-        correction: -5,
-        base_and_delta: -20,
+        curve: crate::tx::power::PhyTxPowerOutcome::UNMEASURED.power_curve,
+        adjustment: GainAdjustment::new(-5),
+        base: GainBase::new(-20),
     });
     assert_eq!(generator.target, 69);
 }

@@ -16,11 +16,11 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 
 use super::{
-    PhyRxIqCoefficientKind, PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome,
-    PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitParameters,
-    PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, ROOT_TX_OFF,
-    bounded_rxiq_coefficient, convert_rxiq_coefficient, decode_txiq_coefficient,
-    loopback_gain_transaction, rxiq_mismatch, tone_pbus_transaction,
+    LoopbackGain, PhyRxIqCoefficientKind, PhyRxIqCoverOutcome, PhyRxIqCoverRequest,
+    PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters,
+    PhyRxIqInitParameters, PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome,
+    PhyRxIqRfCalibrationRequest, ROOT_TX_OFF, bounded_rxiq_coefficient, convert_rxiq_coefficient,
+    decode_txiq_coefficient, loopback_gain_transaction, rxiq_mismatch, tone_pbus_transaction,
 };
 use crate::{
     fault::PhyFault,
@@ -454,7 +454,7 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<PhyRxIqGainOutcome, PhyFault> {
     let site = WaitSite::RxIqGain;
     let mut attenuation = ToneAttenuation::from_quarters(0x30);
-    let mut baseband_gain = 0x20_u8;
+    let mut baseband_gain = LoopbackGain::Raised;
     let mut dco_configuration = [0x0100_0100, 0];
     // The set-up, once: the loopback's gains, channel six's D-codes when
     // both are known, the loopback TX-IQ word, the RX DC offset.
@@ -525,8 +525,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
             break;
         }
         if power > WINDOW_TOP {
-            if baseband_gain != 0 {
-                baseband_gain = 0;
+            if baseband_gain == LoopbackGain::Raised {
+                baseband_gain = LoopbackGain::Zero;
             } else {
                 attenuation = attenuation.raised(ATTENUATION_STEP);
             }

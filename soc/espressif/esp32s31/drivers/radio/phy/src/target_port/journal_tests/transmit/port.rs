@@ -385,15 +385,17 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
 #[test]
 fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
     use crate::analog::pbus::ForceTxRxDepth;
-    let image = crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
-        crate::calibration::bluetooth::PhyBluetoothTxGainParameters {
-            seed: [0x0101_0101; 6],
-            config: 0x0123,
-            calibration_curve: [3, 4, 5],
-            correction: -7,
-            base: 0,
-        },
-    );
+    let image = crate::tx::gain::Image {
+        seed: [[0x0101; 4]; 3],
+        gains: crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
+            crate::calibration::bluetooth::BluetoothTxGainRequest {
+                curve: crate::GainCurve::of([3, 4, 5]),
+                adjustment: crate::GainAdjustment::new(-7),
+                base: crate::tx::gain::GainBase::ZERO,
+            },
+        ),
+        config: 0x0123,
+    };
     for depth in [
         ForceTxRxDepth::Outermost,
         ForceTxRxDepth::Outermost.nested(),

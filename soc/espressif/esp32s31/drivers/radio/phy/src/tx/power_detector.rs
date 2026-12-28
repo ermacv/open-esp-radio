@@ -41,7 +41,7 @@ pub const fn sar_signal_reference(sample: u16, reference_codes: [i16; 2]) -> [i1
 
 /// The SAR's reference control before each reference measurement and
 /// after the last: rev0 ROM `phy_pwdet_ref_code`'s three stores.
-const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
+pub(super) const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
 
 /// The four conversions of a reference code.
 const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =

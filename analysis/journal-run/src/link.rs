@@ -356,21 +356,47 @@ pub enum Missing {
     AtZero,
 }
 
-/// Link `library` by `script` into `directory`, its `missing` names taken so,
-/// and return the linked file's bytes. The script and the image stay in `directory`, which lies
-/// under the checkout's `target/`.
+/// Link `library` by `script`, its `missing` names taken so, and return the linked file's bytes.
+/// The link is made in a directory of this process inside `directory`, which lies under the
+/// checkout's `target/`, so that runs at the same time do not write one file. The finished script
+/// and image are then moved to `directory`, where the last run's stay for a reader.
 pub fn link(
     library: &Path,
     script: &str,
     directory: &Path,
     missing: Missing,
 ) -> Result<Vec<u8>, LinkError> {
-    std::fs::create_dir_all(directory)
-        .map_err(|error| LinkError::File(directory.to_owned(), error))?;
-    let script_path = directory.join("link.ld");
+    let own = directory.join(std::process::id().to_string());
+    std::fs::create_dir_all(&own).map_err(|error| LinkError::File(own.clone(), error))?;
+    let linked = link_in(&own, library, script, missing);
+    // A refused link has a script and no image.
+    for name in [SCRIPT, IMAGE] {
+        match std::fs::rename(own.join(name), directory.join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(LinkError::File(directory.join(name), error));
+            }
+            Ok(()) | Err(_) => {}
+        }
+    }
+    std::fs::remove_dir(&own).map_err(|error| LinkError::File(own, error))?;
+    linked
+}
+
+/// The files of a link, by name.
+const SCRIPT: &str = "link.ld";
+const IMAGE: &str = "library.elf";
+
+/// [`link`] in `own`, which no other process writes.
+fn link_in(
+    own: &Path,
+    library: &Path,
+    script: &str,
+    missing: Missing,
+) -> Result<Vec<u8>, LinkError> {
+    let script_path = own.join(SCRIPT);
     std::fs::write(&script_path, script)
         .map_err(|error| LinkError::File(script_path.clone(), error))?;
-    let image = directory.join("library.elf");
+    let image = own.join(IMAGE);
     let output = Command::new(lld()?)
         .args(["-flavor", "gnu", "-m", "elf32lriscv", "--no-relax"])
         .arg("--orphan-handling=error")
