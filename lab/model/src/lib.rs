@@ -430,6 +430,17 @@ pub struct Router {
     pub lan_address: Option<std::net::Ipv4Addr>,
 }
 
+/// `[phone]`: a person's phone on this host's USB, worked over ADB in its
+/// Wi-Fi settings alone.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Phone {
+    /// Its system; `android` is the one the service drives.
+    pub kind: String,
+    /// The serial number that `adb devices` prints.
+    pub adb_serial: Secret,
+}
+
 /// `[local_station]`: a station on this host: its interface, country,
 /// address and coexistence.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -482,6 +493,8 @@ pub struct Stand {
     pub access_point: Option<AccessPoint>,
     #[serde(default)]
     pub router: Option<Router>,
+    #[serde(default)]
+    pub phone: Option<Phone>,
     #[serde(default)]
     pub local_station: Option<LocalStation>,
     #[serde(default)]

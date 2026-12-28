@@ -7,7 +7,7 @@ scenarios and their own commands, judge results, and ask the service for
 every lease and every operation on a board, a hub port or the router. They
 build against its protocol and client ([`oer-lab-client`](../client/README.md))
 and the records they exchange ([`oer-lab-records`](../records/README.md))
-only: the service, the board drivers and the router's SSH stay out of their
+only: the service, the board drivers, the phone's ADB and the router's SSH stay out of their
 builds (`oer-tools-test-layers` checks the lock). The tools are trusted: nothing
 keeps a process from opening a port or the router's SSH itself, and nothing
 needs to.
@@ -91,7 +91,7 @@ client's protocol version and its run (above).
 ## Life cycle
 
 A lease is granted once the scheduler serves it; then the drivers prepare
-its resources (the real stand's drivers have nothing to prepare), and only
+its resources (of the real stand the phone alone has something to prepare), and only
 once the preparation left the lease does its client hear the grant. A
 resource that cannot be prepared ends the lease, which recovers it, and
 the client hears why.
@@ -155,6 +155,12 @@ the air, shared at least.
   power loss need the profile.
 - **Hub ports.** A port is switched off and on only under a lease of
   `hub-port:LOCATION:PORT`. The service runs `uhubctl` for every report.
+- **The phone.** It is a resource when the stand file names a `[phone]`
+  ([`oer-lab-phone`](../phone/README.md)): a person's, which may be away. The
+  grant of a lease that names it wakes it and refuses one that is away or
+  locked. Its end state: nothing of ours on it, which is known without asking
+  where nothing was put there. One that is left unavailable closes the air to
+  nobody. Joining and pinging need a lease that holds the air.
 - **The router.** It is a resource when the stand file names a `[router]`.
   Its end state: the stand's AP section disabled with the rest of its
   configuration kept, and its radio quiet: netifd's status (`ubus call

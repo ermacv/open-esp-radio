@@ -2,7 +2,7 @@
 //! `cargo fw`, `cargo hil`, `cargo stand`, the HIL harness and the HIL
 //! scenarios that read the service's answers build against
 //! its protocol and client (`oer-lab-client`), never against the service,
-//! the board drivers (`oer-board-device` beneath them) or the router's SSH, directly or through another crate.
+//! the board drivers (`oer-board-device` beneath them) the phone's ADB or the router's SSH, directly or through another crate.
 //! The records they exchange (`oer-lab-records`) lie below every one
 //! of their writers and readers. One package, named here, holds both the
 //! service and the client commands: `cargo stand`'s executable
@@ -11,10 +11,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The service's implementation and the drivers only it runs.
-const IMPLEMENTATION: [&str; 4] = [
+const IMPLEMENTATION: [&str; 5] = [
     "oer-board-device",
     "oer-lab-service",
     "oer-lab-board",
+    "oer-lab-phone",
     "oer-lab-router",
 ];
 /// The one package that reaches both the service and a client: `cargo
@@ -31,9 +32,10 @@ const CLIENTS: [&str; 5] = [
 ];
 
 /// The records' writers and readers, none of which the records reach.
-const RECORD_USERS: [&str; 8] = [
+const RECORD_USERS: [&str; 9] = [
     "oer-lab-arbiter",
     "oer-lab-client",
+    "oer-lab-phone",
     "oer-lab-router",
     "oer-lab-service",
     "oer-lab-cli",
