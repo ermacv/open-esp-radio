@@ -3144,6 +3144,12 @@ code = "9c71d5ffcaed89cd5be1978f8326404f3789cfd5e85cc5f3216b2c4ef0cf5196"
 [[function]]
 artifact = "libphy"
 member = "phy_api.o"
+symbol = "ant_tx_cfg"
+code = "c1f698ebd7b5577888a4162ae6b279dd2c4f1943c0d09398b2e8f4704c7c71c6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_api.o"
 symbol = "bb_wdt_get_status"
 code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
@@ -8042,6 +8048,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_pbus_xpd_tx_on"
 code = "e39c2768c1cae3ee2edb0c8f5f46c61f4a6ae9ce38085ccd14cbed505ec50823"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pkdet_vol_start"
+code = "d3f7c71b04816cf4b04c61601a14c8f01edcde2c273583700e0aa401f4827c06"
 
 [[function]]
 artifact = "rom"

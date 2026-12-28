@@ -218,7 +218,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
-    pub(crate) phy_fectrl_recovered: oer_ip_espressif_fe_block::registers::FrontEndControl<P::Fe>,
+    pub(crate) phy_fectrl_recovered: oer_ip_espressif_fe_block::registers::AntennaSwitch<P::Fe>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"

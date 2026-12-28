@@ -47,7 +47,7 @@ pub const POWER_DETECTOR_REGISTRATION_CALIBRATION: u8 = 0x50;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxIqToneControlFields {
     selector_high: u8,
-    low_reserved_clear_opaque: U32<2>,
+    selector_top: U32<2>,
     negated_step_or_attenuation: u8,
     tone: crate::types::PhyTone,
     txiq_mismatch_mode_opaque: U32<3>,
@@ -62,7 +62,7 @@ impl TxIqToneControlFields {
         let control = bb.fe.read_tone_path_0_control();
         Self {
             selector_high: control.selector_high(),
-            low_reserved_clear_opaque: control.bits_8_9_opaque(),
+            selector_top: control.selector_top(),
             negated_step_or_attenuation: control.negated_step_or_attenuation(),
             tone: control.tone_enable_or_arm(),
             txiq_mismatch_mode_opaque: control.bits_19_21_opaque(),
@@ -81,7 +81,7 @@ impl TxIqToneControlFields {
     pub fn restore<P: PhyPlacement>(self, bb: &mut BasebandRegisters<P>) {
         bb.fe.modify_tone_path_0_control(|w| {
             w.set_selector_high(self.selector_high)
-                .set_bits_8_9_opaque(self.low_reserved_clear_opaque)
+                .set_selector_top(self.selector_top)
                 .set_negated_step_or_attenuation(self.negated_step_or_attenuation)
                 .set_tone_enable_or_arm(self.tone)
                 .set_bits_19_21_opaque(self.txiq_mismatch_mode_opaque)
@@ -116,7 +116,7 @@ pub(crate) fn configure_tone_path_0<P: PhyPlacement>(
 ) {
     bb.fe.modify_tone_path_0_control(|w| {
         w.set_selector_high(path.selector_high)
-            .set_bits_8_9_opaque(U32::constant::<0>())
+            .set_selector_top(U32::constant::<0>())
             .set_negated_step_or_attenuation(path.negated_step)
             .set_tone_enable_or_arm(path.tone)
             .set_bits_19_21_opaque(path.mismatch_mode)
@@ -665,7 +665,7 @@ fn configure_tone_paths<P: PhyPlacement>(
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_tone_path_1_control(|w| {
         w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
-            .set_bits_8_9_opaque(fe::tone_path_1_control::Bits8_9Opaque::Cleared)
+            .set_selector_top(fe::tone_path_1_control::SelectorTop::Cleared)
             .set_negated_step_or_attenuation(
                 fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
             )

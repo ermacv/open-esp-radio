@@ -464,7 +464,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             });
             fe.modify_tone_path_0_control(|w| {
                 w.set_selector_high(0x40)
-                    .set_bits_8_9_opaque(U32::constant::<0>())
+                    .set_selector_top(U32::constant::<0>())
                     .set_negated_step_or_attenuation(0xd8)
                     .set_tone_enable_or_arm(crate::types::PhyTone::Armed)
                     .set_bits_19_21_opaque(U32::constant::<0>())
@@ -473,7 +473,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             });
             fe.modify_tone_path_1_control(|w| {
                 w.set_selector_high(path_1::SelectorHigh::Cleared)
-                    .set_bits_8_9_opaque(path_1::Bits8_9Opaque::Cleared)
+                    .set_selector_top(path_1::SelectorTop::Cleared)
                     .set_negated_step_or_attenuation(path_1::NegatedStepOrAttenuation::Cleared)
                     .clear_tone_enable_or_arm()
                     .set_bits_19_27_opaque(path_1::Bits19_27Opaque::Cleared);

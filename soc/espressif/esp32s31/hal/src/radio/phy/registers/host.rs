@@ -72,7 +72,7 @@ pub(crate) fn with_registers_memory<R>(
         phy_bb_recovered_gaps: wifi_bb::PhyBbRecoveredGaps,
         phy_brx_recovered_gaps: wifi_bb_brx::PhyBrxRecoveredGaps,
         phy_btagc_recovered: bt_bb::PhyBtagcRecovered,
-        phy_fectrl_recovered: fe::FrontEndControl,
+        phy_fectrl_recovered: fe::AntennaSwitch,
         phy_adc_dump_recovered_fe: fe::AdcDump,
         phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb,
         phy_adc_dump_recovered_wifi_bb: wifi_bb::PhyAdcDumpRecoveredWifiBb,

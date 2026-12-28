@@ -676,7 +676,7 @@ registers = ["WORD_0C80_OPAQUE"]
 [[partitions.parts]]
 name = "PhyFectrlRecovered"
 instance = "FE"
-division = "FrontEndControl"
+division = "AntennaSwitch"
 
 [[partitions.parts]]
 name = "PhyAdcDumpRecoveredFe"

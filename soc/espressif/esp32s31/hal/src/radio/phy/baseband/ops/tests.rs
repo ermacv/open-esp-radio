@@ -50,7 +50,7 @@ fn a_tone_path_edge_zeroes_both_reserved_lanes_and_keeps_the_high_nibble() {
     );
     assert_eq!(control.bits_19_21_opaque().get(), 5);
     assert_eq!(control.txiq_polarity_image().get(), 4);
-    assert_eq!(control.bits_8_9_opaque().get(), 0);
+    assert_eq!(control.selector_top().get(), 0);
     assert_eq!(control.bits_22_23_opaque().get(), 0);
     assert_eq!(control.bits_28_31_opaque().get(), 0xf, "the RMW keeps it");
     assert_eq!(changed(&before, &after).len(), 1);
@@ -446,7 +446,7 @@ mod operations {
         });
         bb.fe.modify_tone_path_0_control(|w| {
             w.set_selector_high(0x55)
-                .set_bits_8_9_opaque(U32::constant::<0>())
+                .set_selector_top(U32::constant::<0>())
                 .set_negated_step_or_attenuation(0xfd)
                 .set_tone_enable_or_arm(tone)
                 .set_bits_19_21_opaque(U32::constant::<0>())
@@ -455,7 +455,7 @@ mod operations {
         });
         bb.fe.modify_tone_path_1_control(|w| {
             w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
-                .set_bits_8_9_opaque(fe::tone_path_1_control::Bits8_9Opaque::Cleared)
+                .set_selector_top(fe::tone_path_1_control::SelectorTop::Cleared)
                 .set_negated_step_or_attenuation(
                     fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
                 )
@@ -519,7 +519,7 @@ mod operations {
                 });
                 bb.fe.modify_tone_path_0_control(|w| {
                     w.set_selector_high(0x96)
-                        .set_bits_8_9_opaque(U32::constant::<0>())
+                        .set_selector_top(U32::constant::<0>())
                         .set_negated_step_or_attenuation(0x88)
                         .set_tone_enable_or_arm(PhyTone::Disarmed)
                         .set_bits_19_21_opaque(U32::constant::<0>())
@@ -528,7 +528,7 @@ mod operations {
                 });
                 bb.fe.modify_tone_path_1_control(|w| {
                     w.set_selector_high(fe::tone_path_1_control::SelectorHigh::Cleared)
-                        .set_bits_8_9_opaque(fe::tone_path_1_control::Bits8_9Opaque::Cleared)
+                        .set_selector_top(fe::tone_path_1_control::SelectorTop::Cleared)
                         .set_negated_step_or_attenuation(
                             fe::tone_path_1_control::NegatedStepOrAttenuation::Cleared,
                         )
@@ -580,7 +580,7 @@ mod operations {
                 |bb| {
                     bb.fe.modify_tone_path_0_control(|w| {
                         w.set_selector_high(0xa9)
-                            .set_bits_8_9_opaque(U32::constant::<0>())
+                            .set_selector_top(U32::constant::<0>())
                             .set_negated_step_or_attenuation(0xf9)
                             .set_tone_enable_or_arm(PhyTone::Armed)
                             .set_bits_19_21_opaque(U32::constant::<5>())

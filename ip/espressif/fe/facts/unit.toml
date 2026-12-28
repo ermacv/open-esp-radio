@@ -26,9 +26,9 @@ registers = ["WORD_0400_OPAQUE", "TABLE_MEMORY_INDEX_SOURCE", "WORD_0800_OPAQUE"
 sources = ["ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT"]
 
 [[divisions]]
-name = "FrontEndControl"
-description = "Four words of the front end's control, of which no operation has a meaning yet."
-registers = ["WORD_0834_OPAQUE", "WORD_0838_OPAQUE", "WORD_083C_OPAQUE", "WORD_0840_OPAQUE"]
+name = "AntennaSwitch"
+description = "The patterns of an outer antenna switch, for Wi-Fi and Bluetooth, sending and receiving. No operation reaches them."
+registers = ["ANTENNA_PATTERNS_0", "ANTENNA_PATTERNS_1", "ANTENNA_PATTERNS_2", "ANTENNA_PATTERNS_3"]
 sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
 
 [[divisions]]

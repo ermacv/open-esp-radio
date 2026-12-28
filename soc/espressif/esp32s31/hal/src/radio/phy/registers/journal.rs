@@ -306,7 +306,7 @@ fn parts<A: Answers, M: Copy>(
         phy_bb_recovered_gaps: wifi_bb::PhyBbRecoveredGaps @ wifi_bb,
         phy_brx_recovered_gaps: wifi_bb_brx::PhyBrxRecoveredGaps @ wifi_bb_brx,
         phy_btagc_recovered: bt_bb::PhyBtagcRecovered @ bt_bb,
-        phy_fectrl_recovered: fe::FrontEndControl @ fe,
+        phy_fectrl_recovered: fe::AntennaSwitch @ fe,
         phy_adc_dump_recovered_fe: fe::AdcDump @ fe,
         phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb @ bt_bb,
         phy_adc_dump_recovered_wifi_bb: wifi_bb::PhyAdcDumpRecoveredWifiBb @ wifi_bb,
