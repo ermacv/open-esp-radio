@@ -20,7 +20,7 @@ use oer_portable_time_values::Instant;
 use oer_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
-    readiness::Readiness,
+    readiness::{PHONE, Readiness},
     standing::Standing,
 };
 
@@ -97,16 +97,27 @@ impl Scheduler {
     /// still held ends as abandoned. Its resources, those whose recovery did
     /// not finish, those never confirmed, and the ready ones too are
     /// recovered before they are granted again: a ready board's end state
-    /// held only while the stopped service kept its port open. The time since
+    /// held only while the stopped service kept its port open.
+    ///
+    /// What the state has of a resource that `stand` does not name goes: a service of another
+    /// tree, which knows it, meets it as one never seen, and never in a state that this one gave
+    /// it without a driver. An unavailable resource waits for a person, but the phone: it goes
+    /// away and comes back with its owner, and its recovery is asked again.
+    ///
+    /// The time since
     /// the stopped service last settled is the wall clock's, the one clock
     /// both services read.
     pub(crate) fn resume(mut state: State, stand: Vec<String>, now: Now) -> (Self, Resumed) {
         state.queue.clear();
+        state
+            .readiness
+            .retain(|resource, _| stand.contains(resource));
         let mut recoveries = Vec::new();
         for (resource, readiness) in &mut state.readiness {
             let lease = match readiness {
                 Readiness::Recovering { lease, .. } => *lease,
                 Readiness::Ready { .. } => None,
+                Readiness::Unavailable { .. } if resource == PHONE => None,
                 Readiness::InUse { .. } | Readiness::Unavailable { .. } => continue,
             };
             let generation = readiness.generation() + 1;
