@@ -11,8 +11,7 @@ fn equal_numeric_generations_never_route_a_completion_into_another_requester() {
         let session = FtmRequester::<1>::new(config(2, 1))
             .start(peer, Instant::from_micros(0))
             .unwrap();
-        let FtmRequesterService::Transmit(transmission) =
-            session.service(Instant::from_micros(0)).unwrap()
+        let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(0))
         else {
             panic!()
         };
@@ -26,12 +25,10 @@ fn equal_numeric_generations_never_route_a_completion_into_another_requester() {
         second.transmission_generation()
     );
     assert_eq!(first.body(), second.body());
-    let (session, _) = first
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-            Instant::from_micros(10),
-        )
-        .unwrap();
+    let (session, _) = first.complete(
+        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+        Instant::from_micros(10),
+    );
     assert_eq!(session.operation().peer(), individual(1));
     let (second_terminal, _) = second.reject_hardware_admission();
     let (_, FtmOutcome::Failed { partial, reason }) = second_terminal.into_parts() else {
@@ -86,8 +83,7 @@ fn cancellation_failure_and_timeout_return_samples_and_unmatched_local_timing() 
             }
             _ => {
                 let deadline = session.next_deadline().unwrap();
-                let FtmRequesterService::Finished(terminal) = session.service(deadline).unwrap()
-                else {
+                let FtmRequesterService::Finished(terminal) = session.service(deadline) else {
                     panic!("deadline produces terminal")
                 };
                 terminal
@@ -181,10 +177,10 @@ fn request_parameters(count: u8) -> FtmRequestParameters {
 fn config(count: u8, attempts: u8) -> FtmRequesterConfig {
     FtmRequesterConfig::new(
         request_parameters(count),
-        oer_portable_time_values::Duration::from_micros(1_000),
-        oer_portable_time_values::Duration::from_micros(100),
-        oer_portable_time_values::Duration::from_micros(10_000),
-        attempts,
+        NonZeroDomainDuration::constant::<1_000>(),
+        NonZeroDomainDuration::constant::<100>(),
+        NonZeroDomainDuration::constant::<10_000>(),
+        NonZeroU8::new(attempts).unwrap(),
     )
     .unwrap()
 }
@@ -269,8 +265,7 @@ fn start_published<const N: usize>(
     peer: IndividualAddress,
 ) -> FtmSession<N> {
     let session = requester.start(peer, Instant::from_micros(10)).unwrap();
-    let FtmRequesterService::Transmit(transmission) =
-        session.service(Instant::from_micros(10)).unwrap()
+    let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(10))
     else {
         panic!("request must be ready")
     };
@@ -280,14 +275,11 @@ fn start_published<const N: usize>(
             oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             Instant::from_micros(20),
         )
-        .unwrap()
         .0
 }
 
 fn finish<const N: usize>(session: FtmSession<N>) -> (FtmRequester<N>, FtmSessionResult<N>) {
-    let FtmRequesterService::Finished(terminal) =
-        session.service(Instant::from_micros(50)).unwrap()
-    else {
+    let FtmRequesterService::Finished(terminal) = session.service(Instant::from_micros(50)) else {
         panic!("measurement already completed")
     };
     let (requester, FtmOutcome::Complete(result)) = terminal.into_parts() else {
@@ -319,10 +311,10 @@ fn config_rejects_unbounded_or_scheduled_profiles() {
     assert_eq!(
         FtmRequesterConfig::new(
             multiple,
-            oer_portable_time_values::Duration::from_micros(1),
-            oer_portable_time_values::Duration::from_micros(1),
-            oer_portable_time_values::Duration::from_micros(1),
-            1
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroU8::MIN
         ),
         Err(FtmRequesterConfigError::MultipleBurstsUnsupported)
     );
@@ -340,10 +332,10 @@ fn config_rejects_unbounded_or_scheduled_profiles() {
     assert_eq!(
         FtmRequesterConfig::new(
             unbounded,
-            oer_portable_time_values::Duration::from_micros(1),
-            oer_portable_time_values::Duration::from_micros(1),
-            oer_portable_time_values::Duration::from_micros(1),
-            1
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroDomainDuration::constant::<1>(),
+            NonZeroU8::MIN
         ),
         Err(FtmRequesterConfigError::NoMeasurementCountPreferenceUnsupported)
     );
@@ -360,126 +352,56 @@ fn request_retries_transfer_the_only_session_owner() {
         refused.wait,
         FtmWaitSource::SessionTerminal(session.operation())
     );
-    let FtmRequesterService::Transmit(first) = session.service(Instant::from_micros(0)).unwrap()
-    else {
+    let FtmRequesterService::Transmit(first) = session.service(Instant::from_micros(0)) else {
         panic!()
     };
     let first_generation = first.transmission_generation();
-    let (session, event) = first
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Unacknowledged,
-            Instant::from_micros(10),
-        )
-        .unwrap();
+    let (session, event) = first.complete(
+        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Unacknowledged,
+        Instant::from_micros(10),
+    );
     assert_eq!(
         event,
         FtmRequesterEvent::RequestRetryScheduled {
             retry_at: Instant::from_micros(110)
         }
     );
-    let FtmRequesterService::Wait(session) = session.service(Instant::from_micros(109)).unwrap()
-    else {
+    let FtmRequesterService::Wait(session) = session.service(Instant::from_micros(109)) else {
         panic!("retry must wait")
     };
-    let FtmRequesterService::Transmit(second) = session.service(Instant::from_micros(110)).unwrap()
-    else {
+    let FtmRequesterService::Transmit(second) = session.service(Instant::from_micros(110)) else {
         panic!("retry due")
     };
     assert_ne!(first_generation, second.transmission_generation());
-    let (session, _) = second
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-            Instant::from_micros(111),
-        )
-        .unwrap();
+    let (session, _) = second.complete(
+        oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+        Instant::from_micros(111),
+    );
     assert_eq!(session.next_deadline(), Some(Instant::from_micros(1_111)));
 }
 
+/// A deadline past the end of time is that end, and the diagnostic numbers wrap: neither refuses.
 #[test]
-fn scheduling_overflow_returns_the_unchanged_requester_or_transmission() {
-    let requester = FtmRequester::<1>::new(config(2, 2));
-    let FtmRefusal {
-        error,
-        owner: requester,
-    } = requester
-        .start(individual(1), Instant::from_micros(u64::MAX))
-        .err()
-        .unwrap();
-    assert_eq!(error, FtmRequesterError::DeadlineOverflow);
-    let session = requester
-        .start(individual(1), Instant::from_micros(0))
-        .unwrap();
-    assert_eq!(session.operation().session_generation(), 1);
-    let FtmRequesterService::Transmit(transmission) =
-        session.service(Instant::from_micros(0)).unwrap()
-    else {
-        panic!()
+fn the_ends_of_the_clock_and_of_the_numbers_refuse_nothing() {
+    let end = Instant::from_micros(u64::MAX);
+    let mut requester = FtmRequester::<1>::new(config(2, 2));
+    requester.session_generation = u32::MAX;
+    requester.transmission_generation = u32::MAX;
+    let session = requester.start(individual(1), end).unwrap();
+    assert_eq!(session.operation().session_generation(), 0);
+    let FtmRequesterService::Transmit(transmission) = session.service(end) else {
+        panic!("the request is due");
     };
-    let body = *transmission.body();
-    let FtmRefusal {
-        error,
-        owner: transmission,
-    } = transmission
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-            Instant::from_micros(u64::MAX),
-        )
-        .err()
-        .unwrap();
-    assert_eq!(error, FtmRequesterError::DeadlineOverflow);
-    assert_eq!(transmission.body(), &body);
-    assert_eq!(transmission.transmission_generation(), 1);
-    let FtmRefusal {
-        error,
-        owner: transmission,
-    } = transmission
-        .complete(
-            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Unacknowledged,
-            Instant::from_micros(u64::MAX),
-        )
-        .err()
-        .unwrap();
-    assert_eq!(error, FtmRequesterError::DeadlineOverflow);
-    let terminal = transmission.cancel();
-    let (requester, FtmOutcome::Cancelled(partial)) = terminal.into_parts() else {
-        panic!()
-    };
-    assert_eq!(partial.sample_count(), 0);
+    assert_eq!(transmission.transmission_generation(), 0);
+    let (session, event) = transmission.complete(MpduOutcome::Acknowledged, end);
     assert_eq!(
-        requester
-            .start(individual(2), Instant::from_micros(0))
-            .unwrap()
-            .operation()
-            .session_generation(),
-        2
+        event,
+        FtmRequesterEvent::RequestPublished {
+            response_deadline: end,
+            session_deadline: end,
+        }
     );
-}
-
-#[test]
-fn a_late_service_returns_the_queued_session_before_minting_a_transmission() {
-    let session = FtmRequester::<1>::new(config(2, 2))
-        .start(individual(1), Instant::from_micros(0))
-        .unwrap();
-    let operation = session.operation();
-    let deadline = session.next_deadline();
-    let FtmRefusal {
-        error,
-        owner: session,
-    } = session
-        .service(Instant::from_micros(u64::MAX))
-        .err()
-        .unwrap();
-    assert_eq!(error, FtmRequesterError::DeadlineOverflow);
-    assert_eq!(session.operation(), operation);
-    assert_eq!(session.next_deadline(), deadline);
-    let FtmRequesterService::Transmit(transmission) =
-        session.service(Instant::from_micros(1)).unwrap()
-    else {
-        panic!("the queued request must remain available")
-    };
-    assert_eq!(transmission.transmission_generation(), 1);
-    let (_, outcome) = transmission.cancel().into_parts();
-    assert!(matches!(outcome, FtmOutcome::Cancelled(_)));
+    assert_eq!(session.next_deadline(), Some(end));
 }
 
 #[test]
@@ -659,7 +581,7 @@ fn capacity_and_hardware_admission_fail_before_publication() {
     assert_eq!(session.operation().session_generation(), 1);
     assert!(matches!(
         session.service(Instant::from_micros(0)),
-        Ok(FtmRequesterService::Transmit(_))
+        FtmRequesterService::Transmit(_)
     ));
     let too_small = FtmRequester::<1>::new(config(3, 1));
     let refusal = too_small
@@ -677,8 +599,7 @@ fn capacity_and_hardware_admission_fail_before_publication() {
     let session = FtmRequester::<2>::new(config(3, 1))
         .start(individual(1), Instant::from_micros(0))
         .unwrap();
-    let FtmRequesterService::Transmit(transmission) =
-        session.service(Instant::from_micros(0)).unwrap()
+    let FtmRequesterService::Transmit(transmission) = session.service(Instant::from_micros(0))
     else {
         panic!()
     };

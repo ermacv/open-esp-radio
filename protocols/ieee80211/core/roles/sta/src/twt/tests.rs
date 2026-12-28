@@ -3,15 +3,12 @@ use oer_protocols_ieee80211_wire::tsf::TsfInstant;
 use oer_protocols_ieee80211_wire::twt::IndividualTwtFlowType;
 use oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit;
 
-const CONFIG: IndividualTwtRequesterConfig = match IndividualTwtRequesterConfig::new(
-    oer_portable_time_values::Duration::from_micros(1_000),
-    oer_portable_time_values::Duration::from_micros(100),
-    2,
-    2,
-) {
-    Ok(config) => config,
-    Err(_) => panic!("valid requester config"),
-};
+const CONFIG: IndividualTwtRequesterConfig = IndividualTwtRequesterConfig::new(
+    NonZeroDomainDuration::constant::<1_000>(),
+    NonZeroDomainDuration::constant::<100>(),
+    NonZeroU8::new(2).unwrap(),
+    NonZeroU8::new(2).unwrap(),
+);
 
 fn parameters(implicit: IndividualTwtImplicit) -> IndividualTwtParameterSet {
     IndividualTwtParameterSet {
@@ -34,34 +31,25 @@ fn proposal(implicit: IndividualTwtImplicit) -> IndividualTwtProposal {
     }
 }
 
+/// Neither the last identity nor the end of time refuses a setup.
 #[test]
-fn generation_exhaustion_never_reissues_a_stale_identity() {
+fn the_ends_of_the_identities_and_of_the_clock_refuse_nothing() {
+    let end = Instant::from_micros(u64::MAX);
     let mut requester = IndividualTwtRequester::new(CONFIG);
-    requester.generation = u32::MAX;
-    idle_flow(
-        &mut requester,
-        proposal(IndividualTwtImplicit::Implicit)
-            .parameters
-            .flow_id(),
-    )
-    .queue_setup(
-        proposal(IndividualTwtImplicit::Implicit),
-        oer_portable_time_values::Instant::from_micros(0),
-    )
-    .unwrap();
-
-    assert_eq!(
-        requester.service(oer_portable_time_values::Instant::from_micros(0)),
-        Err(IndividualTwtRequesterError::GenerationExhausted)
-    );
-    assert_eq!(
-        requester.status(IndividualTwtFlowId::new(2).unwrap()),
-        IndividualTwtFlowStatus::SetupQueued
-    );
-    assert_eq!(requester.next_dialog_token, DialogToken::new(1));
-
-    requester.reset_for_reconnect();
-    assert_eq!(requester.generation, u32::MAX);
+    requester.generation = u64::MAX;
+    let proposal = proposal(IndividualTwtImplicit::Implicit);
+    idle_flow(&mut requester, proposal.parameters.flow_id())
+        .queue_setup(proposal, end)
+        .unwrap();
+    let Ok(IndividualTwtService::Transmit(setup)) = requester.service(end) else {
+        panic!("the setup is due");
+    };
+    assert_eq!(setup.generation, 0);
+    assert!(matches!(
+        requester.complete_transmission(setup, MpduOutcome::Acknowledged, end),
+        Ok(IndividualTwtRequesterEvent::SetupPublished { response_deadline, .. })
+            if response_deadline == end
+    ));
 }
 
 #[test]
