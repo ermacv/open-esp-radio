@@ -51,6 +51,7 @@ pub mod chain_started;
 pub mod chain_taken_back;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
+pub mod foreign_words;
 pub mod he_ampdu_length;
 pub mod he_co_hosted;
 pub mod he_leave;
@@ -75,6 +76,7 @@ pub mod ring_published;
 mod rx_agreement_added;
 mod rx_agreement_ended;
 mod rx_agreement_moved;
+pub mod scan_rule;
 pub mod second_bank;
 pub mod station_rule_end;
 pub mod systimer_target;
@@ -1105,6 +1107,12 @@ pub enum Paired {
     /// `hal_crypto_clr_key_entry`, then `ic_set_rx_policy`: an access point's key and its rule at its
     /// end, against ours in the other order.
     InterfaceEnd,
+    /// `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: a station's receive rule in a scan,
+    /// against ours.
+    ScanRule,
+    /// `hal_init`'s accesses to the words of the MAC's block that others own, against our write-back
+    /// behind the block's reset.
+    ForeignWords,
     /// `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: the end of a station's receive rule,
     /// against ours.
     StationRuleEnd,
@@ -1130,7 +1138,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1166,6 +1174,8 @@ impl Paired {
         Self::MacInterrupt,
         Self::KeyEnd,
         Self::InterfaceEnd,
+        Self::ScanRule,
+        Self::ForeignWords,
         Self::StationRuleEnd,
         Self::InterfaceEdca,
         Self::SystimerTarget,
@@ -1216,6 +1226,8 @@ impl Paired {
             Self::MacInterrupt => mac_interrupt::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
             Self::InterfaceEnd => interface_end::PAIR.name,
+            Self::ScanRule => scan_rule::PAIR.name,
+            Self::ForeignWords => foreign_words::PAIR.name,
             Self::StationRuleEnd => station_rule_end::PAIR.name,
             Self::InterfaceEdca => interface_edca::PAIR.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
@@ -1267,6 +1279,8 @@ impl Paired {
             Self::MacInterrupt => mac_interrupt::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::InterfaceEnd => interface_end::PAIR.vendor,
+            Self::ScanRule => scan_rule::PAIR.vendor,
+            Self::ForeignWords => foreign_words::PAIR.vendor,
             Self::StationRuleEnd => station_rule_end::PAIR.vendor,
             Self::InterfaceEdca => interface_edca::PAIR.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
@@ -1320,6 +1334,8 @@ impl Paired {
             Self::MacInterrupt => mac_interrupt::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::InterfaceEnd => interface_end::PAIR.standing(),
+            Self::ScanRule => scan_rule::PAIR.standing(),
+            Self::ForeignWords => foreign_words::PAIR.standing(),
             Self::StationRuleEnd => station_rule_end::PAIR.standing(),
             Self::InterfaceEdca => interface_edca::PAIR.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
@@ -1371,6 +1387,8 @@ impl Paired {
             Self::MacInterrupt => mac_interrupt::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::InterfaceEnd => interface_end::PAIR.differences.len(),
+            Self::ScanRule => scan_rule::PAIR.differences.len(),
+            Self::ForeignWords => foreign_words::PAIR.differences.len(),
             Self::StationRuleEnd => station_rule_end::PAIR.differences.len(),
             Self::InterfaceEdca => interface_edca::PAIR.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
@@ -1422,6 +1440,8 @@ impl Paired {
             Self::MacInterrupt => mac_interrupt::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
             Self::InterfaceEnd => interface_end::PAIR.start,
+            Self::ScanRule => scan_rule::PAIR.start,
+            Self::ForeignWords => foreign_words::PAIR.start,
             Self::StationRuleEnd => station_rule_end::PAIR.start,
             Self::InterfaceEdca => interface_edca::PAIR.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
@@ -1571,6 +1591,12 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::InterfaceEnd => report(&interface_end::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::ScanRule => report(&scan_rule::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::ForeignWords => report(&foreign_words::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::StationRuleEnd => {
