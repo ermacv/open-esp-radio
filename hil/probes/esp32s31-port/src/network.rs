@@ -42,6 +42,10 @@ const _: () = {
         panic!("the ring has a place for the next unit");
     }
 };
+/// A measure: the turns of the network, and those that read a frame.
+pub(crate) static TURNS: [core::sync::atomic::AtomicU32; 2] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 2];
+
 /// The bound of a wait, far above the time of the frames of one request.
 const BOUND: Duration = Duration::from_secs(5);
 
@@ -569,6 +573,7 @@ impl Network {
     /// Read what came and answer what is lent, until neither port has anything: each wakes `cx` for what
     /// comes next.
     fn turn(&mut self, cx: &mut Context<'_>, now: Instant) {
+        let read = &mut 0_u32;
         let Self {
             sides,
             spare,
@@ -581,7 +586,9 @@ impl Network {
             let own = side.own;
             loop {
                 side.port.take_places(|| spare.pop());
-                while reads(side, (peers, work, ways, came), spare, now) {}
+                while reads(side, (peers, work, ways, came), spare, now) {
+                    *read = read.saturating_add(1);
+                }
                 match work {
                     Work::Offers(offers) if offers.side == at && offers.goes(now) => {
                         let _way = side.port.raise(Eui48::new(offers.to), offers.priority);
@@ -612,6 +619,9 @@ impl Network {
                 }
             }
         }
+        let [turns, reads] = &TURNS;
+        turns.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        reads.fetch_add(u32::from(*read > 0), core::sync::atomic::Ordering::Relaxed);
     }
 
     /// Turn after turn until `over`, or until `until` is past: whether it was over.

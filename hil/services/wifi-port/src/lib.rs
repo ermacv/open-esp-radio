@@ -608,6 +608,8 @@ pub struct Gathers {
     pub steps: [[u32; 3]; 4],
     /// The entries of the MAC's handler and of the level's timer.
     pub interrupts: [u32; 2],
+    /// The network's turns, and those that read a frame.
+    pub network: [u32; 2],
     /// The units without a place in the ring.
     pub full: u16,
 }

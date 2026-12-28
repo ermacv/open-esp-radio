@@ -860,6 +860,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             interrupts: crate::image::ENTRIES
                 .each_ref()
                 .map(|of| of.swap(0, Relaxed)),
+            network: crate::network::TURNS
+                .each_ref()
+                .map(|of| of.swap(0, Relaxed)),
             full: self.port.ring_full().unwrap_or(u16::MAX),
         })
     }

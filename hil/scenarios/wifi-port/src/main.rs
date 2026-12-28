@@ -1073,6 +1073,8 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
         (0_u8, 0_u16, false, false),
         (4, 1_000, false, false),
         (4, 1_000, true, false),
+        // The cause opens behind an empty look alone.
+        (1, 0, false, true),
         (1, 200, false, true),
         (1, 300, false, true),
         (1, 500, false, true),
