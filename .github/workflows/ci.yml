@@ -381,6 +381,8 @@ jobs:
         # What a pass of the data engine costs on this revision, by its steps
         # and its functions (tools/test/passes): a report beside the sizes.
         if: ${{ !cancelled() }}
+        # Named, the shell fails a pipe by its first command: a count that was not made.
+        shell: bash
         run: cargo passes | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Probe images
         # Compile every probe, including board self-checks, without vendor pins.
@@ -569,6 +571,8 @@ jobs:
           echo "asked=$asked" >> "$GITHUB_OUTPUT"
       - name: The passes of the base and of the change
         if: steps.under.outputs.asked == 'yes'
+        # Named, the shell fails a pipe by its first command: a count that was not made.
+        shell: bash
         run: |
           git worktree add --detach target/base HEAD^1
           cargo passes --against target/base | tee -a "$GITHUB_STEP_SUMMARY"
