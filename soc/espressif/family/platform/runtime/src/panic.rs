@@ -63,9 +63,18 @@ impl<const MOST: usize> Text<MOST> {
 
     /// Its characters, without the part of one at a cut.
     fn as_str(&self) -> &str {
-        let mut runs = self.length.prefix(&self.octets).utf8_chunks();
-        runs.find_map(|run| (!run.valid().is_empty()).then_some(run.valid()))
-            .unwrap_or("")
+        let octets = self.length.prefix(&self.octets);
+        // The rest of a character that the cut of a path halved.
+        let halved = octets.iter().take_while(|octet| **octet & 0xc0 == 0x80);
+        let whole = octets.get(halved.count()..).unwrap_or(&[]);
+        match core::str::from_utf8(whole) {
+            Ok(text) => text,
+            // The first part of one that the cut of a message halved.
+            Err(cut) => whole
+                .get(..cut.valid_up_to())
+                .and_then(|kept| core::str::from_utf8(kept).ok())
+                .unwrap_or(""),
+        }
     }
 }
 
