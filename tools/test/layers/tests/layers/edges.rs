@@ -702,6 +702,22 @@ const BUILD_ON_A_CHIP: [&str; 2] = [
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
 ];
 
+/// `cargo fw` works on anybody's board, and knows of a laboratory by the way to a board alone: what a lease, a claim
+/// or an owner is stays behind it.
+#[test]
+fn the_firmware_tool_knows_of_the_laboratory_by_the_way_to_a_board_alone() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let found = root_breaches(
+        "tools/fw",
+        |path| !path.starts_with("lab/") || path == "lab/access",
+        &packages(&root),
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// How an image comes of facts and code needs no board, no laboratory and no
 /// comparison with a vendor.
 #[test]

@@ -2,7 +2,7 @@
 
 `lab/` holds the HIL stand's equipment and its programs: which boards there are,
 who uses them and since when ([repository layout](../docs/repository-layout.md)).
-Who has no laboratory needs nothing of it. The stand has one user; a tool has no
+Who has no laboratory needs nothing of it: `cargo fw` goes to the board itself then (`access/`). The stand has one user; a tool has no
 protection against its operator. A tool runs as the operator, takes what
 the host's one-time setup gives that account (a group, a udev rule, a file
 capability), and checks nothing of its operator: no sudoers policy, no
@@ -22,6 +22,7 @@ client's release answers with what was left unavailable.
 | `laptop/` | the Wi-Fi radio of the service's host |
 | `capture/` | a capture of the air, on the router's radio or the laptop's |
 | `phone/` | a person's phone on USB, worked in its Wi-Fi settings |
+| `access/` | the way to a board, for a program that works on one: directly, or through the service |
 | `arbiter/`, `model/`, `records/` | the leases, the stand file's model, and the records the stand's programs exchange and store |
 | `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |
 | `station/` | a client of an access point, on the router's radio or the laptop's |

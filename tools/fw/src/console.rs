@@ -6,12 +6,12 @@
 //! gave nothing; whatever is heard makes the bound whole again.
 
 use std::{
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::mpsc::RecvTimeoutError,
     time::{Duration, Instant},
 };
 
 use oer_board_host_link::REOPENED;
-use oer_lab_client::client::{Input, Running};
+use oer_lab_access::console::Chunks;
 use oer_os_process::deadline::{Deadline, Remaining};
 
 /// How long is left until `deadline`; the longest there is for one that never
@@ -40,57 +40,8 @@ pub const REOPENS: Reopens = Reopens {
     pause: Duration::from_millis(500),
 };
 
-/// The octets of a console as they came, and at last why it ended.
-pub type Chunks = Receiver<Result<Vec<u8>, String>>;
-
 /// An opening of a console: its octets, and what stops it; or why it was not opened.
 pub type Opened<S> = Result<(Chunks, S), String>;
-
-/// Stops the console's operation as it goes.
-pub struct Stops(Input);
-
-impl Stops {
-    /// Send `bytes` to the board.
-    pub fn send(&self, bytes: &[u8]) -> Result<(), String> {
-        self.0.send(bytes)
-    }
-}
-
-impl Drop for Stops {
-    fn drop(&mut self) {
-        // An operation that has ended needs no stop, and the lease's end stops any.
-        let _ = self.0.cancel();
-    }
-}
-
-/// What the operation `console` gives, as it comes.
-pub fn chunks(console: Running) -> (Chunks, Stops) {
-    let stop = Stops(console.input());
-    let (send, chunks) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut console = console;
-        let mut place = [0; 4096];
-        loop {
-            let why = match std::io::Read::read(&mut console, &mut place) {
-                Ok(0) => {
-                    let ended = console.finish(&mut std::io::sink());
-                    ended.map_or_else(|why| why, |_| "it closed".to_owned())
-                }
-                Ok(length) => {
-                    let octets = place.get(..length).unwrap_or_default().to_vec();
-                    if send.send(Ok(octets)).is_err() {
-                        return;
-                    }
-                    continue;
-                }
-                Err(error) => error.to_string(),
-            };
-            let _ = send.send(Err(why));
-            return;
-        }
-    });
-    (chunks, stop)
-}
 
 /// A console and how it is opened again: `open` opens it without a reset, and gives with its
 /// octets what stops it.

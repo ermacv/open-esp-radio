@@ -2882,6 +2882,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-lab-access"
+version = "0.1.0"
+dependencies = [
+ "oer-board-device",
+ "oer-board-identity",
+ "oer-build-chip-profile",
+ "oer-build-image-bundle",
+ "oer-build-repository-checkout",
+ "oer-lab-client",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-os-files",
+ "oer-os-process",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-lab-arbiter"
 version = "0.1.0"
 dependencies = [
@@ -4945,10 +4962,7 @@ dependencies = [
  "oer-build-image-bundle",
  "oer-build-image-esp-idf",
  "oer-build-image-report",
- "oer-build-repository-checkout",
- "oer-lab-client",
- "oer-lab-model",
- "oer-lab-records",
+ "oer-lab-access",
  "oer-os-clock",
  "oer-os-command-line",
  "oer-os-files",

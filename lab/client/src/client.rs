@@ -10,6 +10,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
+    time::Duration,
 };
 
 use oer_lab_records::claims::Claim;
@@ -25,7 +26,7 @@ pub type Result<T> = std::result::Result<T, String>;
 /// the replies behind it.
 pub const ROUTE_BUDGET: usize = 1 << 20;
 /// How often a client waiting for its lease looks whether it was cancelled.
-const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+const WAIT_POLL: Duration = Duration::from_millis(200);
 
 /// The exit code of a command whose work passed and whose lease's end did
 /// not ([`Ended::exit_code`]).
@@ -275,6 +276,32 @@ impl Credits {
     }
 }
 
+/// How long the service has to answer a hello, and how long until a person hears that it is waited for. The
+/// socket is systemd's, which takes a connection while the service is down or starts, so a taken connection
+/// says nothing of the service. One that answers that somebody holds the stand has answered.
+const GREETING: Duration = Duration::from_secs(20);
+const GREETING_SAID: Duration = Duration::from_secs(2);
+
+/// The first thing that `receive` gives within [`GREETING`]; `say` is called once, where it takes longer than
+/// [`GREETING_SAID`].
+fn first_answer<T>(
+    mut receive: impl FnMut(Duration) -> std::result::Result<T, mpsc::RecvTimeoutError>,
+    say: impl FnOnce(),
+) -> Result<T> {
+    let mut answer = receive(GREETING_SAID);
+    if matches!(answer, Err(mpsc::RecvTimeoutError::Timeout)) {
+        say();
+        answer = receive(GREETING.saturating_sub(GREETING_SAID));
+    }
+    answer.map_err(|why| match why {
+        mpsc::RecvTimeoutError::Timeout => format!(
+            "the LAB service took the connection and said nothing for {} s",
+            GREETING.as_secs()
+        ),
+        mpsc::RecvTimeoutError::Disconnected => "the LAB service closed the connection".to_owned(),
+    })
+}
+
 /// How the service answered a hello.
 pub enum Greeting {
     /// Served by run `run`; `holder` names whose lease or queue kept a
@@ -286,6 +313,8 @@ pub enum Greeting {
     },
     /// The service ends: the client publishes its run and connects again.
     Retiring,
+    /// It serves no client of this kind, and says why.
+    Refused(String),
     /// The client's protocol differs and the service of `run` holds a lease
     /// or a queue: the client waits for `holder`.
     Busy {
@@ -345,8 +374,7 @@ impl Client {
         let socket = oer_lab_model::paths::socket().map_err(|error| error.to_string())?;
         UnixStream::connect(&socket).map_err(|error| {
             format!(
-                "the LAB service does not answer at {}: {error}; install its units once with \
-                 `cargo stand install`",
+                "nobody is at the LAB service's socket {}: {error}",
                 socket.display()
             )
         })
@@ -358,6 +386,7 @@ impl Client {
         match Self::greet(stream, client, None)? {
             Greeting::Served { client, .. } => Ok(client),
             Greeting::Retiring => Err("the LAB service is ending; connect again".to_owned()),
+            Greeting::Refused(reason) => Err(reason),
             Greeting::Busy {
                 protocol,
                 run,
@@ -441,7 +470,7 @@ impl Client {
                 route.events.close();
             }
         });
-        let mut this = Self {
+        let this = Self {
             stream,
             writer: Arc::new(Mutex::new(writer)),
             replies,
@@ -457,7 +486,11 @@ impl Client {
             client: client.to_owned(),
             run: run.map(str::to_owned),
         })?;
-        match this.reply()? {
+        let greeted = first_answer(
+            |wait| this.replies.recv_timeout(wait),
+            || eprintln!("stand: the LAB service has not answered yet; it may be starting"),
+        )?;
+        match greeted {
             Reply::Welcome { run, holder, .. } => Ok(Greeting::Served {
                 client: this,
                 run,
@@ -473,7 +506,7 @@ impl Client {
                 run,
                 holder,
             }),
-            Reply::Refused { reason } => Err(reason),
+            Reply::Refused { reason } => Ok(Greeting::Refused(reason)),
             other => Err(format!("unexpected reply to hello: {other:?}")),
         }
     }
@@ -915,6 +948,37 @@ mod tests {
             Event::Output(bytes) => Some(bytes),
             _ => None,
         }
+    }
+
+    /// What a service that answers behind `waits` waits came to: the answer, how long it was waited for,
+    /// and how often a person heard of it.
+    fn greeted(waits: usize, end: mpsc::RecvTimeoutError) -> (Result<u8>, Duration, u32) {
+        let (mut waited, mut said, mut left) = (Duration::ZERO, 0, waits);
+        let answer = first_answer(
+            |wait| match left.checked_sub(1) {
+                None => Ok(7),
+                Some(fewer) => {
+                    left = fewer;
+                    waited += wait;
+                    Err(end)
+                }
+            },
+            || said += 1,
+        );
+        (answer, waited, said)
+    }
+
+    #[test]
+    fn a_service_that_says_nothing_is_waited_for_so_long_and_no_longer() {
+        use mpsc::RecvTimeoutError::{Disconnected, Timeout};
+        assert_eq!(greeted(0, Timeout), (Ok(7), Duration::ZERO, 0));
+        assert_eq!(greeted(1, Timeout), (Ok(7), GREETING_SAID, 1));
+        let (silent, waited, said) = greeted(2, Timeout);
+        assert!(silent.unwrap_err().contains("said nothing for 20 s"));
+        assert_eq!((waited, said), (Duration::from_secs(20), 1));
+        let (closed, _, said) = greeted(1, Disconnected);
+        assert!(closed.unwrap_err().contains("closed the connection"));
+        assert_eq!(said, 0);
     }
 
     #[test]
