@@ -28,7 +28,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::image_harts::{ImageHart, ImageStack, StackGuard, StackSize};
 use oer_build_chip_facts::RegionName;
+use oer_build_chip_facts::RuntimeRegion;
 use oer_build_chip_facts::stacks::{self, Stack};
 use serde::Deserialize;
 
@@ -79,58 +81,30 @@ pub struct StackPolicy {
     pub bootstrap_stack: Option<BootstrapStack>,
     /// The guard below each used hart's interrupt stack, by hart: a power of
     /// two of at least 16 bytes, its NAPOT watch (debug trigger 2). An image
-    /// that declines the guard places none ([`StackGuard`]).
+    /// that declines the guard places none ([`StackGuard`](crate::image_harts::StackGuard)).
     #[serde(default)]
     pub isr_stack_guard_bytes: BTreeMap<u32, u32>,
     /// The guard below each used hart's task stack, by hart: a power of two
     /// of at least 16 bytes, its NAPOT watch (debug trigger 0).
     #[serde(default)]
     pub stack_guard_bytes: BTreeMap<u32, u32>,
-    /// The image's choice of the interrupt stacks' guard; not in the policy
-    /// file (`[package.metadata.open-radio] isr-stack-guard`).
+    /// What the image says of each hart it runs; not in the policy file
+    /// (`[package.metadata.open-radio] harts`).
     #[serde(skip)]
-    pub isr_stack_guard: StackGuard,
-    /// The image's choice of the task stacks' guard; not in the policy file
-    /// (`[package.metadata.open-radio] stack-guard`).
-    #[serde(skip)]
-    pub stack_guard: StackGuard,
+    pub image: BTreeMap<u32, ImageHart>,
     /// Whether the image's start paints its stacks; not in the policy file: an image that the
     /// HIL asks how deep they went does.
     #[serde(skip)]
     pub stack_paint: StackPaint,
 }
 
-/// Whether an image places a kind of stack's guards.
-#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum StackGuard {
-    /// The policy's guard below each stack, watched by its trigger.
-    #[default]
-    Placed,
-    /// No guard bytes, no rounding and no arming code: an overflow runs
-    /// into what lies below the stack.
-    Declined,
-}
+/// The variable that carries the harts whose interrupt stack's guard the image
+/// places, one bit a hart, to the runtime's build script, which compiles the
+/// arming of these alone.
+pub const ISR_STACK_GUARDS_ENV: &str = "OPEN_RADIO_ISR_STACK_GUARDS";
 
-impl StackGuard {
-    /// The value the runtime's build script reads
-    /// ([`ISR_STACK_GUARD_ENV`], [`STACK_GUARD_ENV`]).
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Placed => "placed",
-            Self::Declined => "declined",
-        }
-    }
-}
-
-/// The variable that carries an image's choice of the interrupt stacks'
-/// [`StackGuard`] to the runtime's build script, which compiles the guard's
-/// arming only when it is placed.
-pub const ISR_STACK_GUARD_ENV: &str = "OPEN_RADIO_ISR_STACK_GUARD";
-
-/// The variable that carries an image's choice of the task stacks'
-/// [`StackGuard`] to the runtime's build script.
-pub const STACK_GUARD_ENV: &str = "OPEN_RADIO_STACK_GUARD";
+/// The same of the task stacks' guards.
+pub const STACK_GUARDS_ENV: &str = "OPEN_RADIO_STACK_GUARDS";
 
 /// Whether an image's start paints its stacks, so that how deep each went can be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -613,10 +587,9 @@ impl StackPolicy {
         Ok(())
     }
 
-    /// This policy for an image that runs the harts `declared`: each launch
-    /// template a declared hart names becomes used and every other template
-    /// unused. A declared
-    /// hart without a stack policy of its own, or without a template, is
+    /// This policy for an image that runs the harts `declared`, with what the
+    /// image says of the stacks of each: each launch template a declared hart
+    /// names becomes used and every other template unused. A declared hart without a stack policy of its own, or without a template, is
     /// refused.
     ///
     /// # Errors
@@ -624,9 +597,10 @@ impl StackPolicy {
     /// A declared hart the policy does not name, one whose stacks are no
     /// launch template and not used, or a resolved policy that does not
     /// validate.
-    pub fn for_image(&self, declared: &[u32]) -> Result<Self> {
+    pub fn for_image(&self, declared: &[ImageHart]) -> Result<Self> {
         let mut policy = self.clone();
-        for &hart in declared {
+        policy.image = declared.iter().map(|of| (of.hart, *of)).collect();
+        for &hart in policy.image.keys() {
             let stacks = policy.core.get(&hart).ok_or_else(|| {
                 format!("the image declares hart {hart}, which the stack policy does not name")
             })?;
@@ -641,7 +615,7 @@ impl StackPolicy {
             if stacks.stack.template().is_none() {
                 continue;
             }
-            if declared.contains(&hart) {
+            if policy.image.contains_key(&hart) {
                 if let Slot::Used(stack) = &mut stacks.stack {
                     stack.clear_launch();
                 }
@@ -732,25 +706,36 @@ impl StackPolicy {
             .collect()
     }
 
-    /// This policy with the stacks' margin the image chose, where it chose
-    /// one (`[package.metadata.open-radio] stack-margin-percent`, zero
-    /// included); else the policy's own.
-    #[must_use]
-    pub fn with_image_stack_margin(mut self, percent: Option<u32>) -> Self {
-        if percent.is_some() {
-            self.stack_margin_percent = percent;
-        }
-        self
+    /// What the image says of hart `hart`: nothing beyond the policy where it
+    /// was resolved for none.
+    fn image_hart(&self, hart: u32) -> ImageHart {
+        self.image
+            .get(&hart)
+            .copied()
+            .unwrap_or(ImageHart::plain(hart))
     }
 
-    /// This policy with the image's choices of the interrupt stacks' and the
-    /// task stacks' guards (`[package.metadata.open-radio] isr-stack-guard`,
-    /// `stack-guard`).
-    #[must_use]
-    pub fn with_image_guards(mut self, irq: StackGuard, task: StackGuard) -> Self {
-        self.isr_stack_guard = irq;
-        self.stack_guard = task;
-        self
+    /// What the image says of hart `hart`'s `stack`.
+    pub fn image_stack(&self, hart: u32, stack: Stack) -> ImageStack {
+        let of = self.image_hart(hart);
+        match stack {
+            Stack::Main => of.stack,
+            Stack::Isr => of.isr_stack,
+        }
+    }
+
+    /// The octets above its guard that the image declares for each hart's
+    /// `stack` whose size is its word.
+    pub fn declared(&self, stack: Stack) -> BTreeMap<u32, u32> {
+        self.image
+            .keys()
+            .filter_map(|&hart| Some((hart, self.image_stack(hart, stack).size.declared()?)))
+            .collect()
+    }
+
+    /// The region hart `hart`'s task stack lies in: the image's word, or `chip`, the chip's.
+    pub fn stack_region(&self, hart: u32, chip: RuntimeRegion) -> RuntimeRegion {
+        self.image_hart(hart).region.unwrap_or(chip)
     }
 
     /// This policy with the image's stacks painted by its start, or not.
@@ -760,39 +745,60 @@ impl StackPolicy {
         self
     }
 
-    /// The guard below hart `hart`'s interrupt stack in this image: the
-    /// policy's, or zero where the image declines it.
+    /// The guard below hart `hart`'s `stack` in this image: the policy's, or
+    /// zero where the image declines it.
     ///
     /// # Errors
     ///
     /// The image places the guard and the policy names none for the hart.
-    pub fn isr_stack_guard_bytes(&self, hart: u32) -> Result<u32> {
-        guard_bytes(
-            self.isr_stack_guard,
-            &self.isr_stack_guard_bytes,
-            hart,
-            "interrupt",
-        )
+    pub fn guard_bytes(&self, hart: u32, stack: Stack) -> Result<u32> {
+        let (guards, kind) = match stack {
+            Stack::Main => (&self.stack_guard_bytes, "task"),
+            Stack::Isr => (&self.isr_stack_guard_bytes, "interrupt"),
+        };
+        match self.image_stack(hart, stack).guard {
+            StackGuard::Declined => Ok(0),
+            StackGuard::Placed => guards.get(&hart).copied().ok_or_else(|| {
+                format!("the stack policy names no {kind} guard for hart {hart}").into()
+            }),
+        }
     }
 
-    /// The guard below hart `hart`'s task stack in this image: the policy's,
-    /// or zero where the image declines it.
+    /// The margin above the proven bound of hart `hart`'s `stack`, in percent:
+    /// the image's, or the policy's.
     ///
     /// # Errors
     ///
-    /// The image places the guard and the policy names none for the hart.
-    pub fn stack_guard_bytes(&self, hart: u32) -> Result<u32> {
-        guard_bytes(self.stack_guard, &self.stack_guard_bytes, hart, "task")
-    }
-
-    /// The margin above a runtime stack's proven bound, in percent.
-    ///
-    /// # Errors
-    ///
-    /// The policy names none.
-    pub fn stack_margin_percent(&self) -> Result<u32> {
-        self.stack_margin_percent
+    /// Neither names one.
+    pub fn margin_percent(&self, hart: u32, stack: Stack) -> Result<u32> {
+        let own = match self.image_stack(hart, stack).size {
+            StackSize::Proven { margin_percent } => margin_percent,
+            StackSize::Declared { .. } => None,
+        };
+        own.or(self.stack_margin_percent)
             .ok_or_else(|| "the stack policy names no `stack_margin_percent`".into())
+    }
+
+    /// The margin of each hart's interrupt stack ([`Self::margin_percent`]).
+    ///
+    /// # Errors
+    ///
+    /// A hart has none.
+    pub fn isr_margins(&self) -> Result<BTreeMap<u32, u32>> {
+        self.core
+            .keys()
+            .map(|&hart| Ok((hart, self.margin_percent(hart, Stack::Isr)?)))
+            .collect()
+    }
+
+    /// The harts that use `stack` and place its guard, one bit a hart.
+    fn guarded(&self, stack: Stack) -> u32 {
+        self.core
+            .keys()
+            .filter(|&&hart| self.image_stack(hart, stack).guard == StackGuard::Placed)
+            .filter_map(|&hart| 1_u32.checked_shl(hart))
+            .fold(0, |mask, bit| mask | bit)
+            & self.used_harts()
     }
 
     /// What the first, analysis-only link places for a used task stack.
@@ -812,14 +818,12 @@ impl StackPolicy {
         let mut variables = Vec::new();
         if !self.core.is_empty() {
             variables.push((
-                ISR_STACK_GUARD_ENV.to_owned(),
-                self.isr_stack_guard.name().to_owned(),
+                ISR_STACK_GUARDS_ENV.to_owned(),
+                self.guarded(Stack::Isr).to_string(),
             ));
-        }
-        if !self.core.is_empty() {
             variables.push((
-                STACK_GUARD_ENV.to_owned(),
-                self.stack_guard.name().to_owned(),
+                STACK_GUARDS_ENV.to_owned(),
+                self.guarded(Stack::Main).to_string(),
             ));
             variables.push((
                 STACK_PAINT_ENV.to_owned(),
@@ -851,6 +855,9 @@ impl StackPolicy {
                     variables.push((stacks::size_environment(hart, stack), bytes.to_string()));
                 }
             }
+            if let Some(region) = self.image_hart(hart).region {
+                variables.push((stacks::region_environment(hart), region.name().to_owned()));
+            }
         }
         variables
     }
@@ -864,13 +871,11 @@ impl StackPolicy {
             .ok_or("stack geometry requires interrupt facts")?;
         self.check_cores(base.facts.properties.cores, contract.boot_hart)?;
         let mut profile = base.clone();
-        let task_region = profile
+        let memory = profile
             .facts
             .memory
-            .as_ref()
-            .ok_or("task stacks require a memory map")?
-            .stacks
-            .region();
+            .clone()
+            .ok_or("task stacks require a memory map")?;
         let placement = profile
             .facts
             .placement
@@ -909,12 +914,19 @@ impl StackPolicy {
         interrupts.isr_stack_guard_bytes = interrupts
             .harts
             .iter()
-            .map(|&hart| Ok((hart, self.isr_stack_guard_bytes(hart)?)))
+            .map(|&hart| Ok((hart, self.guard_bytes(hart, Stack::Isr)?)))
             .collect::<Result<_>>()?;
         // A used stack is sized at link time: an interrupt stack's range
-        // lies in SRAM, a task stack's in the region `[memory] stacks`
-        // names, with no size fixed; the region limits it.
+        // lies in SRAM, a task stack's in the region the image or
+        // `[memory] stacks` names, with no size fixed; the region limits it.
         for (&hart, stacks) in &self.core {
+            let chosen = self.stack_region(hart, memory.stacks).region();
+            if memory.region(chosen).is_none() {
+                return Err(format!(
+                    "hart {hart}'s task stack in `{chosen}`, which the chip does not map"
+                )
+                .into());
+            }
             for (stack, kind, region, used) in [
                 (
                     Stack::Isr,
@@ -925,7 +937,7 @@ impl StackPolicy {
                 (
                     Stack::Main,
                     "task",
-                    task_region,
+                    memory.stacks.region(),
                     stacks.stack.used().is_some(),
                 ),
             ] {
@@ -936,7 +948,7 @@ impl StackPolicy {
                 let names = [bottom, top];
                 let rule = placement
                     .range
-                    .iter()
+                    .iter_mut()
                     .find(|rule| rule.range == names)
                     .ok_or_else(|| format!("missing hart {hart}'s {kind} stack placement rule"))?;
                 if rule.region != region || rule.bytes.is_some() {
@@ -946,25 +958,12 @@ impl StackPolicy {
                     )
                     .into());
                 }
+                if stack == Stack::Main {
+                    rule.region = chosen;
+                }
             }
         }
         Ok(profile)
-    }
-}
-
-/// The guard of `kind` below hart `hart`'s stack: the policy's `guards`
-/// entry, or zero where the image declines it.
-fn guard_bytes(
-    choice: StackGuard,
-    guards: &BTreeMap<u32, u32>,
-    hart: u32,
-    kind: &str,
-) -> Result<u32> {
-    match choice {
-        StackGuard::Declined => Ok(0),
-        StackGuard::Placed => guards.get(&hart).copied().ok_or_else(|| {
-            format!("the stack policy names no {kind} guard for hart {hart}").into()
-        }),
     }
 }
 
@@ -1118,7 +1117,8 @@ mod tests {
             ("OPEN_RADIO_STACK_HART0_BYTES", "16384"),
             ("OPEN_RADIO_STACK_HART1_BYTES", "0"),
             ("OPEN_RADIO_ISR_STACK_HART1_BYTES", "0"),
-            (STACK_GUARD_ENV, "placed"),
+            (STACK_GUARDS_ENV, "1"),
+            (ISR_STACK_GUARDS_ENV, "1"),
         ] {
             assert!(
                 environment.contains(&(expected.0.into(), expected.1.into())),
@@ -1252,18 +1252,20 @@ mod tests {
     #[test]
     fn the_task_guards_are_the_policy_s_and_a_declining_image_gets_none() {
         let placed = policy();
-        assert_eq!(placed.stack_guard_bytes(0).unwrap(), 1024);
-        let declined = policy().with_image_guards(StackGuard::Placed, StackGuard::Declined);
-        assert_eq!(declined.stack_guard_bytes(0).unwrap(), 0);
-        assert_eq!(declined.isr_stack_guard_bytes(0).unwrap(), 4096);
+        assert_eq!(placed.guard_bytes(0, Stack::Main).unwrap(), 1024);
+        let mut hart = ImageHart::plain(0);
+        hart.stack.guard = StackGuard::Declined;
+        let declined = policy().for_image(&[hart]).unwrap();
+        assert_eq!(declined.guard_bytes(0, Stack::Main).unwrap(), 0);
+        assert_eq!(declined.guard_bytes(0, Stack::Isr).unwrap(), 4096);
         assert!(
             declined
                 .runtime_environment()
-                .contains(&(STACK_GUARD_ENV.into(), "declined".into()))
+                .contains(&(STACK_GUARDS_ENV.into(), "0".into()))
         );
         let mut unnamed = policy();
         unnamed.stack_guard_bytes.clear();
-        assert!(unnamed.stack_guard_bytes(0).is_err());
+        assert!(unnamed.guard_bytes(0, Stack::Main).is_err());
         let mut odd = policy();
         odd.stack_guard_bytes.insert(0, 1000);
         assert!(odd.validate().is_err());
@@ -1300,8 +1302,7 @@ mod tests {
             bootstrap_stack: None,
             isr_stack_guard_bytes: [(0, 4096), (1, 1024)].into_iter().collect(),
             stack_guard_bytes: [(0, 1024), (1, 1024)].into_iter().collect(),
-            isr_stack_guard: StackGuard::Placed,
-            stack_guard: StackGuard::Placed,
+            image: BTreeMap::new(),
             stack_paint: StackPaint::Plain,
         }
     }
@@ -1331,9 +1332,11 @@ mod tests {
         assert!(
             policy()
                 .runtime_environment()
-                .contains(&(ISR_STACK_GUARD_ENV.into(), "placed".into()))
+                .contains(&(ISR_STACK_GUARDS_ENV.into(), "1".into()))
         );
-        let declining = policy().with_image_guards(StackGuard::Declined, StackGuard::Placed);
+        let mut hart = ImageHart::plain(0);
+        hart.isr_stack.guard = StackGuard::Declined;
+        let declining = policy().for_image(&[hart]).unwrap();
         let declined = declining.runtime_profile(&base).unwrap();
         assert_eq!(
             declined
@@ -1347,7 +1350,7 @@ mod tests {
         assert!(
             declining
                 .runtime_environment()
-                .contains(&(ISR_STACK_GUARD_ENV.into(), "declined".into()))
+                .contains(&(ISR_STACK_GUARDS_ENV.into(), "0".into()))
         );
     }
 
@@ -1394,7 +1397,7 @@ mod tests {
                 .iter()
                 .any(|(key, _)| *key == format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 0))
         );
-        assert_eq!(policy().stack_margin_percent().unwrap(), 10);
+        assert_eq!(policy().margin_percent(0, Stack::Isr).unwrap(), 10);
     }
 
     #[test]
@@ -1427,7 +1430,7 @@ mod tests {
         sizeless.stack_margin_percent = None;
         assert!(
             sizeless
-                .stack_margin_percent()
+                .margin_percent(0, Stack::Main)
                 .unwrap_err()
                 .to_string()
                 .contains("stack_margin_percent")
@@ -1688,7 +1691,7 @@ mod launch_tests {
         let raw = parse(TEMPLATE).unwrap();
         // Unresolved, the template reads as unused.
         assert_eq!(raw.unused_task_cores(), [1]);
-        let policy = raw.for_image(&[0]).unwrap();
+        let policy = raw.for_image(&[ImageHart::plain(0)]).unwrap();
         assert_eq!(policy.unused_task_cores(), [1]);
         assert_eq!(policy.unused_interrupt_cores(), [1]);
         assert_eq!(policy.used_harts(), 0b01);
@@ -1701,7 +1704,10 @@ mod launch_tests {
 
     #[test]
     fn a_declared_template_is_used_with_the_placeholder_and_its_root() {
-        let policy = parse(TEMPLATE).unwrap().for_image(&[0, 1]).unwrap();
+        let policy = parse(TEMPLATE)
+            .unwrap()
+            .for_image(&[0, 1].map(ImageHart::plain))
+            .unwrap();
         assert!(policy.unused_task_cores().is_empty());
         assert!(policy.unused_interrupt_cores().is_empty());
         assert_eq!(policy.used_harts(), 0b11);
@@ -1723,6 +1729,56 @@ mod launch_tests {
     }
 
     #[test]
+    fn what_an_image_says_of_one_hart_s_stacks_is_read_for_no_other() {
+        let mut first = ImageHart::plain(0);
+        first.region = Some(RuntimeRegion::Sram);
+        first.isr_stack.size = StackSize::Declared { bytes: 8192 };
+        let mut second = ImageHart::plain(1);
+        second.stack = ImageStack {
+            size: StackSize::Proven {
+                margin_percent: Some(0),
+            },
+            guard: StackGuard::Declined,
+        };
+        let source = TEMPLATE.replace(
+            "[core.0.stack]",
+            "stack_margin_percent = 10\nstack_guard_bytes = { 0 = 1024, 1 = 1024 }\n[core.0.stack]",
+        );
+        let policy = parse(&source).unwrap().for_image(&[first, second]).unwrap();
+        let margins = |stack| [0, 1].map(|hart| policy.margin_percent(hart, stack).unwrap());
+        assert_eq!(margins(Stack::Main), [10, 0]);
+        assert_eq!(margins(Stack::Isr), [10, 10]);
+        let guards = |stack| [0, 1].map(|hart| policy.guard_bytes(hart, stack).unwrap());
+        assert_eq!(guards(Stack::Main), [1024, 0]);
+        assert_eq!(guards(Stack::Isr), [4096, 1024]);
+        let environment = policy.runtime_environment();
+        for (key, value) in [
+            (STACK_GUARDS_ENV, "1"),
+            (ISR_STACK_GUARDS_ENV, "3"),
+            ("OPEN_RADIO_STACK_HART0_REGION", "sram"),
+        ] {
+            assert!(environment.contains(&(key.into(), value.into())), "{key}");
+        }
+        let region = |key: &str| environment.iter().any(|(name, _)| name == key);
+        assert!(!region("OPEN_RADIO_STACK_HART1_REGION"));
+        // Each hart's rule holds its stack to its own region.
+        let profile = policy
+            .runtime_profile(&crate::Profile::tracked("esp32s31").unwrap())
+            .unwrap();
+        let ranges = profile.facts.placement.unwrap().range;
+        let regions = [0, 1].map(|hart| {
+            let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Main);
+            let names = [bottom, top];
+            ranges
+                .iter()
+                .find(|rule| rule.range == names)
+                .unwrap()
+                .region
+        });
+        assert_eq!(regions, [RegionName::Sram, RegionName::Psram]);
+    }
+
+    #[test]
     fn a_declared_hart_without_a_template_or_policy_is_refused() {
         let unused = TEMPLATE
             .replace(
@@ -1734,9 +1790,14 @@ mod launch_tests {
                 "[core.1.interrupt_stack]\nunused = true\n",
             );
         let policy = parse(&unused).unwrap();
-        assert!(policy.for_image(&[0, 1]).is_err());
-        assert!(policy.for_image(&[0]).is_ok());
-        assert!(parse(TEMPLATE).unwrap().for_image(&[0, 2]).is_err());
+        assert!(policy.for_image(&[0, 1].map(ImageHart::plain)).is_err());
+        assert!(policy.for_image(&[ImageHart::plain(0)]).is_ok());
+        assert!(
+            parse(TEMPLATE)
+                .unwrap()
+                .for_image(&[0, 2].map(ImageHart::plain))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1764,7 +1825,7 @@ mod launch_tests {
         assert_eq!(policy.used_harts(), 0b01);
         let template = policy.core[&1].stack.template().unwrap();
         assert_eq!(template.root, "runtime_secondary_main_h1");
-        let declared = policy.for_image(&[0, 1]).unwrap();
+        let declared = policy.for_image(&[0, 1].map(ImageHart::plain)).unwrap();
         assert_eq!(declared.used_harts(), 0b11);
         assert!(declared.runtime_environment().contains(&(
             "OPEN_RADIO_STACK_HART1_BYTES".into(),

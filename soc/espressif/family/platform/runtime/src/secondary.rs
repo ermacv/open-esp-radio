@@ -501,14 +501,9 @@ where
         crate::halt()
     }
     #[cfg(stack_guard)]
-    {
-        let guarded = oer_soc_espressif_family_contracts_platform::Hart::new(u32::from(H))
-            .map_err(|_| crate::BootError::NoInterruptStack)
-            .and_then(crate::stacks::guard_stack);
-        if let Err(error) = guarded {
-            HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
-            crate::halt()
-        }
+    if let Err(error) = crate::stacks::guard_stack::<H>() {
+        HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
+        crate::halt()
     }
     // ORDERING: Release, stronger than it needs: the boot hart reads nothing after it but
     // the word itself.

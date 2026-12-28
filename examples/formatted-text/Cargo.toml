@@ -21,7 +21,7 @@ workspace = true
 # analysis bounds its stack, so its size is declared. The interrupt stack and
 # every other task of the image keep their proven bounds, without which the
 # link stops.
-stack = { boot = 16384 }
+harts = { boot = { stack = { bytes = 16384 } } }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

@@ -386,9 +386,9 @@ impl InterruptStacks {
                     hart.partial
                 }
             };
-            let percent = self.contract.isr_margin_percent;
+            let percent = self.contract.isr_margin(hart.core)?;
             let usable = self.usable_bytes(hart.core)?;
-            if self.contract.isr_stack_with_margin(bytes)? > u64::from(usable.get()) {
+            if self.contract.isr_stack_with_margin(hart.core, bytes)? > u64::from(usable.get()) {
                 return Err(format!(
                     "hart {}'s interrupt stack needs {} bytes and a {}% margin, more than \
                      its usable {} bytes:\n{}",
@@ -1388,8 +1388,12 @@ pub(crate) mod tests {
     fn allocation_uses_a_proven_bound_in_every_build_and_reports_its_source() {
         let mut stacks = partial(1000);
         let select = |stacks: &InterruptStacks| {
-            crate::linker::isr_stacks::select(stacks, &[], &std::collections::BTreeMap::new())
-                .map(|mut planned| planned.remove(0))
+            crate::linker::isr_stacks::select(
+                stacks,
+                &std::collections::BTreeMap::new(),
+                &std::collections::BTreeMap::new(),
+            )
+            .map(|mut planned| planned.remove(0))
         };
         // No proof and no declaration: no size.
         assert!(select(&stacks).is_err());
@@ -1804,10 +1808,13 @@ pub(crate) mod tests {
         );
         // Another hart has none.
         assert!(report.open_sites(1).is_empty());
-        let error =
-            crate::linker::isr_stacks::select(&report, &[], &std::collections::BTreeMap::new())
-                .unwrap_err()
-                .to_string();
+        let error = crate::linker::isr_stacks::select(
+            &report,
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("left open by 2 site(s)"), "{error}");
         for line in &sites {
             assert!(error.contains(line.as_str()), "{error}");
@@ -1937,8 +1944,10 @@ pub(crate) mod tests {
     #[test]
     fn the_margin_is_a_share_of_the_bound() {
         assert_eq!(
-            contract().isr_stack_with_margin(Offset::new(1000)).unwrap(),
-            1000 + 1000 * u64::from(contract().isr_margin_percent) / 100
+            contract()
+                .isr_stack_with_margin(0, Offset::new(1000))
+                .unwrap(),
+            1000 + 1000 * u64::from(contract().isr_margin(0).unwrap()) / 100
         );
     }
 }

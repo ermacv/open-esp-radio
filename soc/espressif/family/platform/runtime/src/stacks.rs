@@ -80,6 +80,9 @@ pub use crate::vectors::VECTOR_TABLE_WORDS;
 #[cfg(chip_vectors)]
 pub use crate::vectors::VECTOR_TABLE_ALIGNMENT_BYTES;
 
+#[cfg(all(chip_vectors, target_arch = "riscv32"))]
+include!(concat!(env!("OUT_DIR"), "/guards.rs"));
+
 /// Debug trigger of the interrupt-stack guard. Trigger 0 is the task stack
 /// guard ([`guard_stack`]); trigger 1 stays free.
 #[cfg(target_arch = "riscv32")]
@@ -159,10 +162,12 @@ pub fn install_interrupt_stack<const H: u8>(
     let hart = Hart::new(u32::from(admission.hart().id()))
         .map_err(|_| crate::BootError::NoInterruptStack)?;
     let stack = interrupt_stack(hart).ok_or(crate::BootError::NoInterruptStack)?;
-    // An image that declines the guard has no arming code: its stack has no
-    // guard bytes and no trigger watches it.
+    // A hart whose guard the image declines has no arming code: its stack has
+    // no guard bytes and no trigger watches it.
     #[cfg(isr_stack_guard)]
-    guard_interrupt_stack(hart, stack)?;
+    if const { ISR_STACK_GUARDS >> H & 1 == 1 } {
+        guard_interrupt_stack(hart, stack)?;
+    }
     let Vectors { mtvec, mtvt } = vectors_of(hart);
     // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to
     // `MTVEC_ALIGNMENT_BYTES`, and `mtvt` this hart's table in SRAM, aligned
@@ -176,15 +181,19 @@ pub fn install_interrupt_stack<const H: u8>(
     Ok(())
 }
 
-/// Arm trigger 0 as a store watchpoint on the guard below `hart`'s
-/// task stack; a trigger a connected debugger owns stays its own. Compiled
-/// only in an image that places its task stacks' guards
-/// (`stack_guard`); there the linked guard is the stack policy's.
+/// Arm trigger 0 as a store watchpoint on the guard below hart `H`'s
+/// task stack, where the image places it: a hart whose guard it declines has
+/// no arming code. A trigger a connected debugger owns stays its own. The
+/// linked guard is the stack policy's.
 ///
 /// Call with local interrupts disabled; the runtime reserves trigger 0 for
 /// this guard.
 #[cfg(all(target_arch = "riscv32", stack_guard))]
-pub(crate) fn guard_stack(hart: Hart) -> Result<(), crate::BootError> {
+pub(crate) fn guard_stack<const H: u8>() -> Result<(), crate::BootError> {
+    if const { STACK_GUARDS >> H & 1 == 0 } {
+        return Ok(());
+    }
+    let hart = Hart::new(u32::from(H)).map_err(|_| crate::BootError::NoInterruptStack)?;
     let guard = Stretch::linked(&hart.at(&crate::layout::stack_symbols()).task_guard);
     let data2 = guard::napot_guard(guard)?;
     oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2 as usize);

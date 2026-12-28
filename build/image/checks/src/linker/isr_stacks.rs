@@ -3,10 +3,11 @@
 //!
 //! A hart whose bound is proven takes `align16(bound with the policy's
 //! margin) + guard`; a hart whose bound is not proven takes the size its
-//! image declares (`[package.metadata.open-radio] isr-stack`) plus its guard.
+//! image declares for it (`[package.metadata.open-radio.harts.<hart>]
+//! isr-stack`) plus its guard.
 //! A size has one source: a declaration where the bound is proven, or neither
 //! a proof nor a declaration, fails the build. The guard is the stack
-//! policy's, placed unless the image declines it (`isr-stack-guard`), and the
+//! policy's, placed unless the image declines it (its `guard`), and the
 //! stack is rounded so that the next hart's placed guard is aligned; what
 //! limits the allocation is the SRAM it is placed in.
 
@@ -15,7 +16,7 @@ use oer_portable_values_address_space::Offset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The key an image declares its unproven interrupt stacks' sizes under.
+/// The key of a hart's interrupt stack in an image's declaration of the hart.
 pub const DECLARATION: &str = "isr-stack";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -27,15 +28,6 @@ pub struct Allocation {
     /// The first link's bound; the final link's must equal it.
     pub first_bound: Option<u64>,
     pub from_bound: bool,
-}
-
-/// The size an image declares for the interrupt stack of a hart whose bound
-/// is not proven: the bytes the stack holds above its guard.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeclaredIsrStack {
-    pub hart: u32,
-    pub bytes: u32,
 }
 
 /// How the image names `hart` in its declarations: `boot` or its number.
@@ -53,7 +45,7 @@ pub(crate) fn report_and_select(
     fs: &dyn oer_os_files::FileSystem,
     directory: &std::path::Path,
     stacks: &InterruptStacks,
-    declared: &[DeclaredIsrStack],
+    declared: &BTreeMap<u32, u32>,
     unknown: &BTreeMap<
         oer_portable_values_address_space::Address<oer_portable_values_address_space::Image>,
         String,
@@ -92,25 +84,12 @@ fn unknown_frames<'a>(
 
 pub(crate) fn select(
     stacks: &InterruptStacks,
-    declared: &[DeclaredIsrStack],
+    declared: &BTreeMap<u32, u32>,
     unknown: &BTreeMap<
         oer_portable_values_address_space::Address<oer_portable_values_address_space::Image>,
         String,
     >,
 ) -> Result<Vec<Allocation>> {
-    for declaration in declared {
-        if !stacks
-            .harts
-            .iter()
-            .any(|hart| hart.core == declaration.hart)
-        {
-            return Err(format!(
-                "`{DECLARATION}` declares hart {}'s interrupt stack, which the image does not use",
-                hart_name(stacks, declaration.hart)
-            )
-            .into());
-        }
-    }
     stacks
         .harts
         .iter()
@@ -123,30 +102,28 @@ pub(crate) fn select(
                 .bytes
                 .filter(|_| !stacks.may_nest(hart) && frames.is_empty());
             let name = hart_name(stacks, hart.core);
-            let declaration = declared
-                .iter()
-                .find(|declaration| declaration.hart == hart.core);
+            let declaration = declared.get(&hart.core).copied();
             let usable = match (proven, declaration) {
                 (Some(bound), Some(declaration)) => {
                     return Err(format!(
                         "hart {name}'s interrupt stack has a proven bound of {} bytes, which \
-                         sizes it; its declared size {} in `[package.metadata.open-radio] \
-                         {DECLARATION}` is a second source: remove `{name}` from it",
+                         sizes it; its declared size {declaration} in \
+                         `[package.metadata.open-radio.harts.{name}] {DECLARATION}` is a second \
+                         source: remove `bytes` from it",
                         bound.get(),
-                        declaration.bytes
                     )
                     .into());
                 }
-                (Some(bound), None) => stacks.contract.isr_stack_with_margin(bound)?,
-                (None, Some(declaration)) => u64::from(declaration.bytes),
+                (Some(bound), None) => stacks.contract.isr_stack_with_margin(hart.core, bound)?,
+                (None, Some(declaration)) => u64::from(declaration),
                 (None, None) => {
                     let sites = stacks.open_sites(hart.core);
                     return Err(format!(
                         "hart {name}'s interrupt stack has no proven bound ({}{} bytes), \
                          left open by {} site(s) and {} reached function(s) without a frame \
                          record or its review ({}):\n  {}\ndeclare its size as \
-                         `{DECLARATION} = {{ {name} = <bytes> }}` under \
-                         `[package.metadata.open-radio]`, or close the sites and review the \
+                         `{DECLARATION} = {{ bytes = <bytes> }}` under \
+                         `[package.metadata.open-radio.harts.{name}]`, or close the sites and review the \
                          functions",
                         hart.bytes.unwrap_or(hart.partial).get(),
                         if hart.bytes.is_some() { "" } else { " + ?" },
@@ -241,7 +218,7 @@ fn verify_bound(
     let Some(bound) = bound.filter(|_| allocation.from_bound) else {
         return Ok(());
     };
-    let needed = contract.isr_stack_with_margin(bound)?;
+    let needed = contract.isr_stack_with_margin(hart, bound)?;
     let guard = allocation.guard_bytes;
     // A guard larger than its stack leaves none: a refusal, not zero.
     let usable = Offset::new(allocation.bytes)
@@ -253,7 +230,7 @@ fn verify_bound(
             )
         })?;
     if needed > u64::from(usable.get()) {
-        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {} usable bytes; no further link attempted", bound.get(), contract.isr_margin_percent, allocation.bytes, usable.get()).into());
+        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {} usable bytes; no further link attempted", bound.get(), contract.isr_margin(hart)?, allocation.bytes, usable.get()).into());
     }
     Ok(())
 }
@@ -285,11 +262,13 @@ mod tests {
         for bound in [1000, 29000, 29789, 40000] {
             let mut stacks = partial(bound);
             stacks.harts[0].bytes = Some(Offset::new(bound));
-            let planned = select(&stacks, &[], &BTreeMap::new())?;
+            let planned = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
             let allocation = &planned[0];
             assert!(allocation.from_bound);
             assert_eq!(allocation.guard_bytes, 4096);
-            let usable = stacks.contract.isr_stack_with_margin(Offset::new(bound))?;
+            let usable = stacks
+                .contract
+                .isr_stack_with_margin(0, Offset::new(bound))?;
             assert_eq!(
                 allocation.bytes,
                 stacks
@@ -315,27 +294,22 @@ mod tests {
             .reached
             .insert(Address::new(0x4000_0040));
         let unknown = BTreeMap::from([(Address::new(0x4000_0040), "asm_helper".to_owned())]);
-        let error = select(&stacks, &[], &unknown).unwrap_err().to_string();
+        let error = select(&stacks, &BTreeMap::new(), &unknown)
+            .unwrap_err()
+            .to_string();
         for named in [
             "hart boot",
             "1 reached function(s) without a frame record or its review (asm_helper)",
-            "isr-stack = { boot = <bytes> }",
+            "isr-stack = { bytes = <bytes> }",
         ] {
             assert!(error.contains(named), "{error}");
         }
         // Declared, it takes the declared size, not the bound.
-        let planned = select(
-            &stacks,
-            &[DeclaredIsrStack {
-                hart: 0,
-                bytes: 0x8000,
-            }],
-            &unknown,
-        )?;
+        let planned = select(&stacks, &BTreeMap::from([(0, 0x8000)]), &unknown)?;
         assert!(!planned[0].from_bound);
         // A function of unknown frame the hart does not reach changes nothing.
         let elsewhere = BTreeMap::from([(Address::new(0x4000_0080), "elsewhere".to_owned())]);
-        assert!(select(&stacks, &[], &elsewhere)?[0].from_bound);
+        assert!(select(&stacks, &BTreeMap::new(), &elsewhere)?[0].from_bound);
         Ok(())
     }
 
@@ -343,25 +317,18 @@ mod tests {
     fn a_bound_whose_handler_may_lower_the_level_is_not_proven() -> Result<()> {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
-        assert!(select(&stacks, &[], &BTreeMap::new())?[0].from_bound);
+        assert!(select(&stacks, &BTreeMap::new(), &BTreeMap::new())?[0].from_bound);
         // A trap return in the exception's code: the sum over levels the
         // bound is breaks, and the bound sizes nothing.
         stacks.harts[0].exception.bound.level_drops = vec![(
             Address::new(0x2f00_1000),
             oer_build_image_stack::LevelDrop::Return,
         )];
-        let error = select(&stacks, &[], &BTreeMap::new())
+        let error = select(&stacks, &BTreeMap::new(), &BTreeMap::new())
             .unwrap_err()
             .to_string();
         assert!(error.contains("no proven bound"), "{error}");
-        let planned = select(
-            &stacks,
-            &[DeclaredIsrStack {
-                hart: 0,
-                bytes: 0x8000,
-            }],
-            &BTreeMap::new(),
-        )?;
+        let planned = select(&stacks, &BTreeMap::from([(0, 0x8000)]), &BTreeMap::new())?;
         assert!(!planned[0].from_bound);
         Ok(())
     }
@@ -371,14 +338,11 @@ mod tests {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
         stacks.enters_again = vec![(Address::new(0x2f00_1000), Address::new(0x2f00_1004))];
-        let error = select(&stacks, &[], &BTreeMap::new())
+        let error = select(&stacks, &BTreeMap::new(), &BTreeMap::new())
             .unwrap_err()
             .to_string();
         assert!(error.contains("no proven bound"), "{error}");
-        let declared = [DeclaredIsrStack {
-            hart: 0,
-            bytes: 0x8000,
-        }];
+        let declared = BTreeMap::from([(0, 0x8000)]);
         assert!(!select(&stacks, &declared, &BTreeMap::new())?[0].from_bound);
         Ok(())
     }
@@ -390,7 +354,7 @@ mod tests {
         let directory = std::path::Path::new("/out");
         fs.create_dir(directory).unwrap();
         let stacks = partial(1000);
-        let error = report_and_select(&fs, directory, &stacks, &[], &BTreeMap::new())
+        let error = report_and_select(&fs, directory, &stacks, &BTreeMap::new(), &BTreeMap::new())
             .unwrap_err()
             .to_string();
         assert!(error.contains("no proven bound"), "{error}");
@@ -403,26 +367,18 @@ mod tests {
     #[test]
     fn a_hart_without_a_proof_takes_its_declared_size_and_without_one_fails_naming_the_key() {
         let stacks = partial(1000);
-        let error = select(&stacks, &[], &BTreeMap::new())
+        let error = select(&stacks, &BTreeMap::new(), &BTreeMap::new())
             .unwrap_err()
             .to_string();
         for named in [
             "hart boot",
-            "isr-stack = { boot = <bytes> }",
+            "isr-stack = { bytes = <bytes> }",
             "1000 + ?",
             "left open by",
         ] {
             assert!(error.contains(named), "{error}");
         }
-        let planned = select(
-            &stacks,
-            &[DeclaredIsrStack {
-                hart: 0,
-                bytes: 0x8000,
-            }],
-            &BTreeMap::new(),
-        )
-        .unwrap();
+        let planned = select(&stacks, &BTreeMap::from([(0, 0x8000)]), &BTreeMap::new()).unwrap();
         assert!(!planned[0].from_bound);
         assert_eq!(planned[0].guard_bytes, 4096);
         assert_eq!(planned[0].bytes, 0x8000 + 4096);
@@ -435,35 +391,17 @@ mod tests {
     fn a_declared_size_where_the_bound_is_proven_fails_naming_the_proof() {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
-        let error = select(
-            &stacks,
-            &[DeclaredIsrStack {
-                hart: 0,
-                bytes: 0x8000,
-            }],
-            &BTreeMap::new(),
-        )
-        .unwrap_err()
-        .to_string();
+        let error = select(&stacks, &BTreeMap::from([(0, 0x8000)]), &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
         for named in [
             "hart boot",
             "proven bound of 1000 bytes",
             "second source",
-            "remove `boot`",
+            "harts.boot] isr-stack",
         ] {
             assert!(error.contains(named), "{error}");
         }
-        let error = select(
-            &stacks,
-            &[DeclaredIsrStack {
-                hart: 1,
-                bytes: 0x8000,
-            }],
-            &BTreeMap::new(),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("does not use"), "{error}");
     }
 
     #[test]
@@ -489,7 +427,7 @@ mod tests {
     fn a_final_bound_one_byte_apart_fails_with_both_bounds() {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
-        let planned = select(&stacks, &[], &BTreeMap::new()).unwrap();
+        let planned = select(&stacks, &BTreeMap::new(), &BTreeMap::new()).unwrap();
         link(&mut stacks, &planned);
         verify(&stacks, &planned).unwrap();
         for changed in [999, 1001] {
@@ -515,7 +453,7 @@ mod tests {
         let mut second = stacks.harts[0].clone();
         second.core = 1;
         stacks.harts.push(second);
-        let planned = select(&stacks, &[], &BTreeMap::new())?;
+        let planned = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
         assert_eq!(planned.len(), 2);
         assert_eq!(planned[0].guard_bytes, 4096);
         assert_eq!(planned[1].guard_bytes, 1024);
@@ -532,7 +470,7 @@ mod tests {
         stacks.harts.push(second);
         stacks.contract.interrupts.isr_stack_guard_bytes = [(0, 0), (1, 0)].into_iter().collect();
         stacks.allocations.clear();
-        let planned = select(&stacks, &[], &BTreeMap::new())?;
+        let planned = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
         // align16(ceil(1000 * 1.1)) = 1104 for each hart, nothing above it.
         for allocation in &planned {
             assert_eq!((allocation.guard_bytes, allocation.bytes), (0, 1104));
@@ -568,7 +506,7 @@ mod tests {
                 .into();
             link(&mut stacks, &first);
             let free_sram = SRAM_FOR_STACKS_AND_CODE - 2 * u64::from(placeholder);
-            let selected = select(&stacks, &[], &BTreeMap::new())?;
+            let selected = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
             let free = super::super::strict::free_after_stacks(&stacks, free_sram, &selected)?;
             outcomes.push((
                 selected
@@ -594,7 +532,7 @@ mod tests {
             from_bound: false,
         }];
         link(&mut stacks, &first);
-        let selected = select(&stacks, &[], &BTreeMap::new()).unwrap();
+        let selected = select(&stacks, &BTreeMap::new(), &BTreeMap::new()).unwrap();
         let error = super::super::strict::free_after_stacks(&stacks, 0, &selected)
             .unwrap_err()
             .to_string();
@@ -610,8 +548,8 @@ mod tests {
     fn the_image_s_margin_sizes_the_stack_and_a_declared_size_takes_none() -> Result<()> {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
-        stacks.contract.isr_margin_percent = 0;
-        let planned = select(&stacks, &[], &BTreeMap::new())?;
+        stacks.contract.isr_margins.insert(0, 0);
+        let planned = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
         assert_eq!(
             planned[0].bytes,
             stacks
@@ -622,8 +560,8 @@ mod tests {
         );
         link(&mut stacks, &planned);
         verify(&stacks, &planned)?;
-        stacks.contract.isr_margin_percent = 50;
-        let wider = select(&stacks, &[], &BTreeMap::new())?;
+        stacks.contract.isr_margins.insert(0, 50);
+        let wider = select(&stacks, &BTreeMap::new(), &BTreeMap::new())?;
         assert_eq!(
             wider[0].bytes,
             stacks
@@ -633,15 +571,8 @@ mod tests {
                 .bytes
         );
         let mut declared = partial(1000);
-        declared.contract.isr_margin_percent = 50;
-        let planned = select(
-            &declared,
-            &[DeclaredIsrStack {
-                hart: 0,
-                bytes: 2048,
-            }],
-            &BTreeMap::new(),
-        )?;
+        declared.contract.isr_margins.insert(0, 50);
+        let planned = select(&declared, &BTreeMap::from([(0, 2048)]), &BTreeMap::new())?;
         assert_eq!(
             planned[0].bytes,
             declared

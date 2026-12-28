@@ -8,12 +8,12 @@
 //! `chip_vectors`. Without a chip (host tests of
 //! this package alone) it generates nothing.
 //!
-//! It also sets `isr_stack_guard` unless the image declines its interrupt
-//! stacks' guards (`OPEN_RADIO_ISR_STACK_GUARD`, which the image pipeline
-//! sets from `[package.metadata.open-radio] isr-stack-guard`; absent, as in
-//! host tests, the key's default, placed), and `stack_guard` unless it
-//! declines its task stacks' (`OPEN_RADIO_STACK_GUARD`, from
-//! `stack-guard`): only then is a guard's arming compiled. And `stack_paint`
+//! It also sets `isr_stack_guard` where a hart's interrupt stack has its guard
+//! (`OPEN_RADIO_ISR_STACK_GUARDS`, one bit a hart, which the image pipeline sets
+//! from each hart's declaration, `[package.metadata.open-radio.harts]`; absent,
+//! as in host tests, every hart's), and `stack_guard` where a task stack has its
+//! own (`OPEN_RADIO_STACK_GUARDS`): only then is a guard's arming compiled, for
+//! the harts of `guards.rs` alone. And `stack_paint`
 //! unless the pipeline says that the image's stacks are `plain`
 //! (`OPEN_RADIO_STACK_PAINT`): only then does the start paint them and is their depth asked.
 
@@ -26,25 +26,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
-    for (variable, cfg, words) in [
-        (
-            "OPEN_RADIO_ISR_STACK_GUARD",
-            "isr_stack_guard",
-            ["placed", "declined"],
-        ),
-        (
-            "OPEN_RADIO_STACK_GUARD",
-            "stack_guard",
-            ["placed", "declined"],
-        ),
-        (
-            "OPEN_RADIO_STACK_PAINT",
-            "stack_paint",
-            ["painted", "plain"],
-        ),
-    ] {
-        choice(variable, cfg, words)?;
-    }
+    choice(
+        "OPEN_RADIO_STACK_PAINT",
+        "stack_paint",
+        ["painted", "plain"],
+    )?;
+    let isr_guards = guards("OPEN_RADIO_ISR_STACK_GUARDS", "isr_stack_guard")?;
+    let task_guards = guards("OPEN_RADIO_STACK_GUARDS", "stack_guard")?;
     let Some(id) = std::env::var_os("DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP") else {
         return Ok(());
     };
@@ -95,6 +83,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             oer_build_chip_render::sections::runtime_entry(&layout),
         ),
         ("secondary.s", secondary_assembly),
+        (
+            "guards.rs",
+            format!(
+                "// Generated from the image's declaration of each hart: one bit a hart.\n\
+                 #[cfg(isr_stack_guard)]\nconst ISR_STACK_GUARDS: u32 = {isr_guards:#b};\n\
+                 #[cfg(stack_guard)]\nconst STACK_GUARDS: u32 = {task_guards:#b};\n"
+            ),
+        ),
         ("secondary.rs", secondary_rust),
         (
             "vectors.rs",
@@ -125,6 +121,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("cargo::rustc-cfg=chip_vectors");
     Ok(())
+}
+
+/// The harts whose guard `variable` places, one bit a hart: every hart where it
+/// is absent. Sets `cfg` where there is one.
+fn guards(variable: &str, cfg: &str) -> Result<u32, Box<dyn std::error::Error>> {
+    println!("cargo::rustc-check-cfg=cfg({cfg})");
+    println!("cargo:rerun-if-env-changed={variable}");
+    let harts = match std::env::var(variable) {
+        Err(std::env::VarError::NotPresent) => u32::MAX,
+        Ok(mask) => mask
+            .parse()
+            .map_err(|_| format!("{variable} is a mask of harts, not {mask:?}"))?,
+        Err(std::env::VarError::NotUnicode(value)) => {
+            return Err(format!("{variable} {value:?} is not UTF-8").into());
+        }
+    };
+    if harts != 0 {
+        println!("cargo::rustc-cfg={cfg}");
+    }
+    Ok(harts)
 }
 
 /// Set `cfg` unless `variable` declines it: absent or the first of its two words sets it, the

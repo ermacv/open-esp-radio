@@ -451,6 +451,18 @@ impl RuntimeRegion {
         }
     }
 
+    /// The region's name in the facts and in an image's manifest.
+    pub const fn name(self) -> &'static str {
+        self.region().as_str()
+    }
+
+    /// The region of that name.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Sram, Self::Psram]
+            .into_iter()
+            .find(|region| region.name() == name)
+    }
+
     /// The region's name in the runtime's linker scripts.
     pub const fn script(self) -> &'static str {
         match self {

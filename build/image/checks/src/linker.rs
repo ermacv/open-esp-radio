@@ -416,7 +416,7 @@ fn link(
     crate::write_over(
         fs,
         directory.join(parts::IMAGE),
-        parts::image(&profile.facts, &rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
+        parts::image(&rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
     )?;
     let mut data = parts::LinkData {
         stacks: stacks.clone(),
@@ -425,7 +425,7 @@ fn link(
     crate::write_over(
         fs,
         directory.join(parts::LINK),
-        parts::link(&profile.facts, &rows, &data)?.as_bytes(),
+        parts::link(&rows, &data)?.as_bytes(),
     )?;
     arguments.push("-L".into());
     arguments.push(directory.into());
@@ -489,7 +489,7 @@ fn link(
         crate::write_over(
             fs,
             directory.join(parts::LINK),
-            parts::link(&profile.facts, &rows, &data)?.as_bytes(),
+            parts::link(&rows, &data)?.as_bytes(),
         )?;
         let code = run_linker(arguments);
         laps.lap("the second link");

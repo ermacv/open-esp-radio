@@ -34,6 +34,7 @@ pub fn platform_dir(id: &str) -> PathBuf {
     PathBuf::from(oer_build_chip_facts::platform_dir(id))
 }
 
+pub mod image_harts;
 pub mod policy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

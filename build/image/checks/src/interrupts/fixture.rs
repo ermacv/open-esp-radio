@@ -14,10 +14,10 @@ pub(crate) fn contract() -> Contract {
         .into_iter()
         .map(crate::stack::contract::tracked_profile)
         .find_map(|profile| {
-            let margin = crate::stack::contract::tracked_margin(&profile.facts.id);
+            let margins = crate::stack::contract::tracked_margins(&profile.facts.id);
             Contract::of(
                 &profile,
-                margin,
+                margins,
                 oer_build_chip_facts::roots::Stage::Runtime,
             )
             .expect("the tracked roots")

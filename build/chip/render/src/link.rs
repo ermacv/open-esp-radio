@@ -14,8 +14,9 @@ extern crate std;
 use crate::StagedLayout;
 use crate::parts::{Datum, HartStacks, Source};
 use alloc::{format, string::String, vec::Vec};
+use oer_build_chip_facts::RuntimeRegion;
 use oer_build_chip_facts::Vectors;
-use oer_build_chip_facts::stacks::{Stack, size_environment};
+use oer_build_chip_facts::stacks::{Stack, region_environment, size_environment};
 use std::{
     boxed::Box,
     error::Error,
@@ -101,9 +102,15 @@ const MODULE_SCRIPT: &str = "module.x";
 
 /// The link of a stage of the tracked chip `id` with its entry script
 /// `script`: the scripts rendered into `directory`, which is searched for
-/// them, and the files they come from rerun on.
-fn link(id: &str, script: &str, directory: &Path) -> LinkResult<Link> {
-    let (scripts, files) = crate::script::tracked(id)?;
+/// them, and the files they come from rerun on. `variable` reads the image's word of each task
+/// stack's region.
+fn link(
+    id: &str,
+    script: &str,
+    directory: &Path,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Link> {
+    let (scripts, files) = crate::script::tracked_with(id, |hart| stack_region(variable, hart))?;
     let entry = if script == RUNTIME_SCRIPT {
         scripts.runtime
     } else {
@@ -130,6 +137,20 @@ fn link(id: &str, script: &str, directory: &Path) -> LinkResult<Link> {
         out.arguments.push(argument);
     }
     Ok(out)
+}
+
+/// The region the image names for hart `hart`'s task stack.
+fn stack_region(
+    variable: &dyn Fn(&str) -> Option<String>,
+    hart: u32,
+) -> crate::Result<Option<RuntimeRegion>> {
+    let key = region_environment(hart);
+    variable(&key)
+        .map(|name| {
+            RuntimeRegion::named(&name)
+                .ok_or_else(|| format!("{key} is `sram` or `psram`, not {name:?}").into())
+        })
+        .transpose()
 }
 
 /// The build directory Cargo gives the build script that calls.
@@ -168,12 +189,13 @@ fn runtime_link(
     directory: &Path,
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Link> {
-    let mut out = link(id, RUNTIME_SCRIPT, directory)?;
+    let mut out = link(id, RUNTIME_SCRIPT, directory, variable)?;
     let (facts, _) = oer_build_chip_facts::tracked::facts(id)?;
     for hart in 0..Vectors::of(&facts)?.harts {
         for stack in Stack::ALL {
             out.variables.push(size_environment(hart, stack));
         }
+        out.variables.push(region_environment(hart));
     }
     out.variables.push(LAYOUT_SEED_ENV.into());
     out.arguments.extend(seed_arguments(variable)?);
@@ -213,7 +235,11 @@ pub fn first_link_stacks(
                     value: default_task,
                     source: Source::new(policy, policy_file),
                 },
-                layout.stacks.length(),
+                match stack_region(variable, hart)? {
+                    Some(RuntimeRegion::Sram) => layout.sram.length(),
+                    Some(RuntimeRegion::Psram) => layout.runtime_psram.length(),
+                    None => layout.stacks.length(),
+                },
                 layout.alignments.stack_bytes,
             )?;
             let interrupt = stack_allocation(
@@ -319,7 +345,7 @@ fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
 /// Link binary `bin` as the Flash-resident bootstrap of the tracked chip
 /// `id` from its build script.
 pub fn configure_bootstrap(id: &str, bin: &str) -> LinkResult<()> {
-    link(id, BOOTSTRAP_SCRIPT, &out_directory()?)?.print(bin);
+    link(id, BOOTSTRAP_SCRIPT, &out_directory()?, &|_| None)?.print(bin);
     Ok(())
 }
 

@@ -231,7 +231,7 @@ impl<P> Entered<P> {
         // Interrupts are disabled and trigger 0 is the runtime's; the
         // generated table names this checked hart's stack guard.
         #[cfg(stack_guard)]
-        stacks::guard_stack(oer_soc_espressif_family_contracts_platform::BOOT_HART)?;
+        stacks::guard_stack::<DEFAULT_HART>()?;
         Ok(Adopted {
             router,
             admission: self.admission,

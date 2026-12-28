@@ -2,6 +2,8 @@
 //! `[memory]` map, the `[interrupts]` contract and the interrupt stacks'
 //! margin.
 
+use std::collections::BTreeMap;
+
 use oer_build_chip_profile::Profile;
 use oer_portable_values_address_space::Offset;
 
@@ -14,8 +16,8 @@ use oer_build_chip_facts::{InterruptContract, Memory};
 pub struct Contract {
     pub memory: Memory,
     pub interrupts: InterruptContract,
-    /// `stack_margin_percent` of the chip's stack policy.
-    pub isr_margin_percent: u32,
+    /// Each hart's, the image's or the chip's stack policy's.
+    pub isr_margins: BTreeMap<u32, u32>,
     /// The image's stage, and the roots and the layout's bounds the facts
     /// declare for it (`oer_build_chip_facts::roots::roots`, `layout_bounds`), which
     /// the image is checked to hold.
@@ -34,7 +36,7 @@ impl Contract {
     /// The facts declare no roots for `stage`.
     pub fn of(
         profile: &Profile,
-        isr_margin_percent: u32,
+        isr_margins: BTreeMap<u32, u32>,
         stage: Stage,
     ) -> oer_build_chip_facts::Result<Option<Self>> {
         let (Some(memory), Some(interrupts)) = (&profile.facts.memory, &profile.facts.interrupts)
@@ -49,27 +51,43 @@ impl Contract {
         Ok(Some(Self {
             memory: memory.clone(),
             interrupts: interrupts.clone(),
-            isr_margin_percent,
+            isr_margins,
             stage,
             roots,
             bounds,
         }))
     }
 
-    /// What an interrupt stack whose bound is `bound` must hold above its
-    /// guard: the bound plus the policy's margin.
-    pub fn isr_stack_with_margin(&self, bound: Offset) -> oer_build_chip_facts::Result<u64> {
+    /// The margin of hart `hart`'s interrupt stack, in percent.
+    ///
+    /// # Errors
+    ///
+    /// The contract was read for no such hart.
+    pub fn isr_margin(&self, hart: u32) -> oer_build_chip_facts::Result<u32> {
+        self.isr_margins
+            .get(&hart)
+            .copied()
+            .ok_or_else(|| format!("hart {hart}'s interrupt stack has no margin").into())
+    }
+
+    /// What hart `hart`'s interrupt stack whose bound is `bound` must hold
+    /// above its guard: the bound plus its margin.
+    pub fn isr_stack_with_margin(
+        &self,
+        hart: u32,
+        bound: Offset,
+    ) -> oer_build_chip_facts::Result<u64> {
         // The reported bound leaves the analysis here: the chip's sizing
         // counts the margin in its own width.
-        oer_build_chip_facts::isr_stack_with_margin(u64::from(bound.get()), self.isr_margin_percent)
+        oer_build_chip_facts::isr_stack_with_margin(u64::from(bound.get()), self.isr_margin(hart)?)
     }
 }
 
 /// The interrupt-stack margin of the tracked chip `id`'s stack policy, for
 /// tests that build a [`Contract`] from a tracked profile.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn tracked_margin(id: &str) -> u32 {
-    tracked_policy(id).stack_margin_percent().expect("a margin")
+pub(crate) fn tracked_margins(id: &str) -> BTreeMap<u32, u32> {
+    tracked_policy(id).isr_margins().expect("margins")
 }
 
 #[cfg(any(test, feature = "test-support"))]

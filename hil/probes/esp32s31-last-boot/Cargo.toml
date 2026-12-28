@@ -36,7 +36,7 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run last-boot`'s.
 console = "hil"
-harts = ["boot"]
+harts = { boot = {} }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

@@ -47,7 +47,6 @@ pub mod panic_budget;
 pub mod probe;
 pub mod sizes;
 mod stack_reviews;
-mod stacks;
 pub mod staged;
 mod strict;
 mod taken;
@@ -156,8 +155,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
     let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
-    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
-    let stacks = stacks::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let (harts, paint) = harts::declared(parent, &spec.root, &spec.application, &profile)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
@@ -181,7 +179,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
         staged::Declared {
             instrumentation: &instrumentation,
             harts: &harts,
-            stacks: &stacks,
+            paint,
             installed: &installed,
             cached_polls: &cached_polls,
             reviews: &reviews,
@@ -225,7 +223,7 @@ pub fn check(parent: oer_os_process::Parent, spec: &ImageSpec, check: RuntimeChe
         return Err("a runtime check builds no image; its gates need a build".into());
     }
     let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
-    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let (harts, _) = harts::declared(parent, &spec.root, &spec.application, &profile)?;
     let policy = StackPolicy::load(&oer_os_files::Host, &spec.root.join(&spec.stack_policy))?
         .for_image(&harts)?;
     let instrumentation =

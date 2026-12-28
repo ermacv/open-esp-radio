@@ -153,9 +153,6 @@ pub struct Layout {
     /// each stack in the second link from its bound or the image's declared
     /// size.
     pub analysis_stack_bytes: u32,
-    /// The region the task stacks lie in (the chip's `[memory] stacks`),
-    /// which limits a task stack's allocation.
-    pub stacks: Region,
     /// What the first, analysis-only link places for every used interrupt
     /// stack: a placeholder of the stack policy, no limit. The image linker
     /// sizes each stack in the second link from its bound or the image's

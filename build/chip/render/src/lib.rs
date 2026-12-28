@@ -409,7 +409,6 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          \x20   retained_reserved_tail: {tail},\n\
          \x20   boot_stage_word: {boot_stage:#010x},\n\
          \x20   analysis_stack_bytes: {task:#x},\n\
-         \x20   stacks: {stacks},\n\
          \x20   analysis_isr_stack_bytes: {irq:#x},\n\
          \x20   harts: {harts},\n\
          \x20   boot_hart: {boot_hart},\n\
@@ -443,7 +442,6 @@ pub fn layout_source(staged: &StagedLayout) -> String {
         tail = staged.retained_reserved_tail,
         boot_stage = staged.boot_stage_word,
         task = staged.analysis_stack_bytes,
-        stacks = region(staged.stacks),
         harts = staged.harts,
         boot_hart = staged.boot_hart,
         irq = staged.analysis_isr_stack_bytes,
@@ -1123,7 +1121,6 @@ mod tests {
             "boot_stage_word: 0x2e007fe4,",
             "analysis_isr_stack_bytes: 0x8000,",
             "analysis_stack_bytes: 0x4000,",
-            "stacks: const { oer_soc_espressif_family_contracts_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
             "mmu_page_bytes: 0x10000,",
         ] {

@@ -24,7 +24,7 @@ fn link(parent: oer_os_process::Parent) -> std::process::ExitCode {
         harts_isa: std::env::var(linker::HARTS_ISA_ENV).ok(),
         steps: std::env::var_os(linker::STEPS_ENV).map(Into::into),
         stack_sizes: std::env::vars()
-            .filter(|(key, _)| oer_build_chip_facts::stacks::is_size_environment(key))
+            .filter(|(key, _)| oer_build_chip_facts::stacks::is_stack_environment(key))
             .collect(),
     };
     // The host's monotonic clock, from the link's start.
