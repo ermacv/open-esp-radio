@@ -1749,7 +1749,7 @@ impl oer_hil_agent::serve::Answer for Given<'_> {
                 rf: read.rf,
                 start_micros: turn.start_micros,
                 channel_micros: turn.channel_micros,
-                temperature_dac: read.range.map(Range::dac),
+                temperature_dac: read.first_range.map(Range::dac),
                 record: read.record,
             }),
             Self::Stopped(answer) => frame.write(*answer),

@@ -78,7 +78,7 @@ pub(crate) enum Told {
 #[derive(Clone, Copy)]
 pub(crate) struct TurnRead {
     pub(crate) rf: service::TurnedRf,
-    pub(crate) range: Option<Range>,
+    pub(crate) first_range: Option<Range>,
     pub(crate) record: service::PhyRecord,
 }
 
@@ -685,7 +685,11 @@ async fn run<'t, N: QueueNotify>(
                     });
                 }
                 if let Some(rf) = turning.take() {
-                    kept.stored.turned = Some(TurnRead { rf, range, record });
+                    kept.stored.turned = Some(TurnRead {
+                        rf,
+                        first_range: range,
+                        record,
+                    });
                 }
             }
             Came::First(Turned::Tracked(Ok(outcome))) => {
