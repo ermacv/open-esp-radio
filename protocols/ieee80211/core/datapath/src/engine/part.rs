@@ -923,7 +923,9 @@ macro_rules! of_one_part {
                 self,
                 queue.peer(),
                 |part, own| {
-                    part.plane.gave_up(own.queue(queue.tid()), record.sequence);
+                    if let Some(linked) = part.plane.linked_mut(own) {
+                        linked.gave_up(queue.tid(), record.sequence);
+                    }
                     part.own_came(own::left(record));
                 },
                 |_ap, _group| {}
@@ -965,18 +967,23 @@ macro_rules! of_one_part {
                         (did, given.map_or(Came::Nothing, |given| given.came))
                     });
                     part.own_came(came);
+                    // Of an ended link nothing goes, and nothing is learned.
+                    let Some(linked) = part.plane.linked_mut(own) else {
+                        return did;
+                    };
+                    let kept = &mut linked.kept;
                     if let Attempt::Dropped(GivenUp::After(attempts)) = did {
                         let left = AloneLeft::GivenUp;
                         let lesson = RateLesson::Single { attempts, left };
-                        part.learns::<P::Ack, P::BlockAck, P::Denial>(own, lesson, starting.now);
+                        kept.learns::<P::Ack, P::BlockAck, P::Denial>(lesson, starting.now);
                     }
                     match (form, &did) {
                         (Form::Alone(_), Attempt::Went) => {
-                            part.poll_is(own, Retrieval::Sent(queue.tid()));
+                            kept.poll_is(Retrieval::Sent(queue.tid()));
                         }
                         // What answered the poll is given up; of one not answered yet the next
                         // frame does.
-                        (Form::Alone(_), Attempt::Dropped(_)) => part.answered(own, queue.tid()),
+                        (Form::Alone(_), Attempt::Dropped(_)) => kept.answered(queue.tid()),
                         (Form::Alone(_), Attempt::Busy | Attempt::Waits)
                         | (Form::Fits | Form::Given, _) => {}
                     }
@@ -1059,15 +1066,18 @@ macro_rules! of_one_part {
                     part.plane
                         .settled(own.queue(queue.tid()), &ended, now, port, events);
                     part.own_came(ended.given);
-                    if let Some(lesson) = ended.lesson {
-                        part.learns(own, lesson, now);
-                    }
-                    // What answered a poll was delivered or given up.
-                    if ended.kept == 0 || ended.delivered != 0 {
-                        part.answered(own, queue.tid());
-                    }
-                    if ended.delivered != 0 {
-                        part.answered_by_another(own);
+                    // Its link may have ended while the chain was on the air.
+                    if let Some(linked) = part.plane.linked_mut(own) {
+                        if let Some(lesson) = ended.lesson {
+                            linked.kept.learns(lesson, now);
+                        }
+                        // What answered a poll was delivered or given up.
+                        if ended.kept == 0 || ended.delivered != 0 {
+                            linked.kept.answered(queue.tid());
+                        }
+                        if ended.delivered != 0 {
+                            linked.kept.answered_by_another();
+                        }
                     }
                     ended
                 },
@@ -2305,25 +2315,6 @@ impl<
             .map_or(0, |linked| linked.kept.rates.alone(width).transmissions())
     }
 
-    /// What an end of `peer`'s data teaches its controller.
-    fn learns<A: AckSnr, B: BlockAckSnr, D>(
-        &mut self,
-        peer: PeerOf<I, COUNT>,
-        lesson: RateLesson<A, B, D>,
-        now: Instant,
-    ) {
-        let Some(linked) = self.plane.linked_mut(peer) else {
-            return;
-        };
-        let rates = &mut linked.kept.rates;
-        match lesson {
-            RateLesson::Single { attempts, left } => rates.alone_left(now, attempts, &left),
-            RateLesson::Aggregate { tally, outcome } => {
-                rates.aggregate_settled(now, tally, &outcome);
-            }
-        }
-    }
-
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
@@ -2373,9 +2364,8 @@ impl<
         if !self.at().addressed::<I>(receiver) {
             return None;
         }
-        let (peer, _) = self.plane.at(transmitter)?;
-        let carrying = self.plane.linked(peer)?.kept.carriage.is();
-        Some((peer.peer(), carrying))
+        let (peer, linked) = self.plane.at(transmitter)?;
+        Some((peer.peer(), linked.kept.carriage.is()))
     }
 
     /// When the wait for the oldest hole of its agreements ends.
@@ -2392,18 +2382,18 @@ impl<
         let given = self.given.lines().iter().filter_map(Line::until);
         let queries = self
             .plane
-            .links()
-            .filter_map(|peer| match self.query(peer) {
+            .each()
+            .filter_map(|(_, linked)| match linked.kept.query {
                 Query::Waits(_, SaysHow { until, .. }) => Some(until),
                 Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
             });
-        let idle =
-            self.plane
-                .links()
-                .filter_map(|peer| match self.plane.linked(peer)?.kept.watch {
-                    Watch::Out { idle, .. } => idle,
-                    Watch::Nothing | Watch::Says(_) => None,
-                });
+        let idle = self
+            .plane
+            .each()
+            .filter_map(|(_, linked)| match linked.kept.watch {
+                Watch::Out { idle, .. } => idle,
+                Watch::Nothing | Watch::Says(_) => None,
+            });
         [self.agreements.deadline(), self.written.until(), says]
             .into_iter()
             .flatten()
@@ -2529,13 +2519,9 @@ impl<
 
     /// Whether a client whose data goes sleeps.
     pub(super) fn sleeper(&self) -> Sleeper {
-        let sleeps = self
-            .plane
-            .links()
-            .filter_map(|peer| self.plane.linked(peer))
-            .any(|linked| {
-                linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
-            });
+        let sleeps = self.plane.each().any(|(_, linked)| {
+            linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
+        });
         if sleeps { Sleeper::One } else { Sleeper::None }
     }
 
@@ -2547,35 +2533,10 @@ impl<
         }
     }
 
-    /// The poll of `peer`, which sleeps, is `next`; of one that listens nothing changes.
+    /// The poll of `peer` is `next` ([`Kept::poll_is`]).
     fn poll_is(&mut self, peer: PeerOf<I, COUNT>, next: Retrieval) {
-        if let Some(linked) = self.plane.linked_mut(peer)
-            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-        {
-            *poll = next;
-        }
-    }
-
-    /// The MSDU of `tid` left: a poll that it answered is over.
-    fn answered(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) {
-        if let Some(linked) = self.plane.linked_mut(peer)
-            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-            && *poll == Retrieval::Sent(tid)
-        {
-            *poll = Retrieval::Nothing;
-        }
-    }
-
-    /// A chain of `peer` was delivered. While its poll is owed an answer that chain is from before
-    /// the client slept: it takes it for the answer, and dozes when no more was said to wait. So
-    /// the poll is over: an MSDU that went now would go to nobody, through its whole plan. If the
-    /// client had heard it before it polled, it polls again at the next beacon.
-    fn answered_by_another(&mut self, peer: PeerOf<I, COUNT>) {
-        if let Some(linked) = self.plane.linked_mut(peer)
-            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-            && *poll == Retrieval::Owed
-        {
-            *poll = Retrieval::Nothing;
+        if let Some(linked) = self.plane.linked_mut(peer) {
+            linked.kept.poll_is(next);
         }
     }
 
@@ -2605,9 +2566,8 @@ impl<
         I::ROLE == VifRole::Station
             && self
                 .plane
-                .links()
-                .filter_map(|peer| self.plane.linked(peer))
-                .any(|linked| linked.kept.carriage.is_silent())
+                .each()
+                .any(|(_, linked)| linked.kept.carriage.is_silent())
     }
 
     /// Whether a frame that goes so waits, over a port that runs on the channel `on`. Of a station that
@@ -2989,23 +2949,14 @@ impl<
                 peer: peer.index(),
                 tid,
             }),
-            Owed::Request(tid, _) => self.plane.bar_written(peer.queue(tid)),
+            Owed::Request(tid, _) => linked.bar_written(tid),
             Owed::Empty => {}
             Owed::Null(_) => self.says = Says::Written,
-            Owed::Query(_) | Owed::Ends(_) => self.question_written(peer),
+            Owed::Query(_) | Owed::Ends(_) => linked.kept.question_written(),
             Owed::Ask(ask, first) => {
-                self.question_written(peer);
-                if let Some(linked) = self.plane.linked_mut(peer) {
-                    linked.kept.hold = Hold::Named(ask.tid, first);
-                }
+                linked.kept.question_written();
+                linked.kept.hold = Hold::Named(ask.tid, first);
             }
-        }
-    }
-
-    /// The question to `peer`, which waited, was written.
-    fn question_written(&mut self, peer: PeerOf<I, COUNT>) {
-        if let Query::Waits(question, how) = self.query(peer) {
-            self.query_is(peer, Query::Written(question, how));
         }
     }
 
@@ -3126,7 +3077,9 @@ impl<
             if port.queue(list).laid.get() == 1
                 && let Some(record) = port.withdraw(list)
             {
-                self.plane.gave_up(queue, record.sequence);
+                if let Some(linked) = self.plane.linked_mut(queue.peer()) {
+                    linked.gave_up(tid, record.sequence);
+                }
                 self.own_came(own::left(&record));
             } else {
                 self.given.at_mut(at).rest();
@@ -3386,8 +3339,7 @@ impl<
         if let Came::Left(id, Fate::Answered) = ended.came
             && let OwnKind::Request(tid) = id.kind
             && let Some(link) = self.written.of(id).map(|lying| lying.link)
-            && let Some((peer, _)) = self.plane.of_serial(link)
-            && let Some(linked) = self.plane.linked_mut(peer)
+            && let Some((_, linked)) = self.plane.of_serial_mut(link)
         {
             linked.block_ack_came(tid, now);
         }
@@ -3410,17 +3362,16 @@ impl<
             ..
         }) = came
             && let Some(link) = self.written.lies().map(|lying| lying.link)
-            && let Some((peer, _)) = self.plane.of_serial(link)
+            && let Some((_, linked)) = self.plane.of_serial_mut(link)
         {
-            self.poll_is(peer, Retrieval::Reply);
+            linked.kept.poll_is(Retrieval::Reply);
         }
         let answered = match came {
             Came::Left(id, Fate::Answered) => self.lines().find_map(|line| line.of(id)),
             Came::Left(..) | Came::Went(_) | Came::Stays(..) | Came::Nothing => None,
         };
         if let Some(link) = answered.map(|lying| lying.link)
-            && let Some((peer, _)) = self.plane.of_serial(link)
-            && let Some(linked) = self.plane.linked_mut(peer)
+            && let Some((_, linked)) = self.plane.of_serial_mut(link)
         {
             linked.answers();
         }
@@ -3447,9 +3398,13 @@ impl<
         let Some((peer, _)) = self.plane.of_serial(link) else {
             return;
         };
+        let goes = self.goes(peer);
+        let Some(linked) = self.plane.linked_mut(peer) else {
+            return;
+        };
         match id.kind {
             OwnKind::Response(tid) | OwnKind::Delba(tid) => {
-                self.replied(peer, fate);
+                linked.kept.replied(fate);
                 let lane = RxLane {
                     peer: peer.index(),
                     tid,
@@ -3460,53 +3415,19 @@ impl<
                 }
             }
             OwnKind::Query | OwnKind::Ends(_) => {
-                self.replied(peer, fate);
+                linked.kept.replied(fate);
                 // Its client fell asleep or its link rests, and it is owed again; its time ends it.
-                let next = match (fate, self.query(peer)) {
+                linked.kept.query = match (fate, linked.kept.query) {
                     (Fate::Unsent | Fate::CutShort, Query::Written(question, how)) => {
                         Query::Waits(question, how)
                     }
                     (fate, _) => Query::Ended(fate),
                 };
-                self.query_is(peer, next);
             }
-            OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
-            OwnKind::Empty => self.replied(peer, fate),
-            OwnKind::Ask(tid) => self.ask_ended(peer, tid, fate),
+            OwnKind::Request(tid) => linked.request_ended(tid, fate),
+            OwnKind::Empty => linked.kept.replied(fate),
+            OwnKind::Ask(tid) => linked.kept.ask_ended(tid, fate, goes),
             OwnKind::Null(_) | OwnKind::Given => {}
-        }
-    }
-
-    /// The ADDBA Request of `tid` to `peer` came to `fate`. One that did not end before its peer fell asleep or
-    /// its link rests waits again, and its TID's data goes until it may go itself, with another number.
-    fn ask_ended(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority, fate: Fate) {
-        let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
-        let rests = self.goes(peer) != Goes::All;
-        let next = match self.query(peer) {
-            Query::Written(question, how)
-                if cut
-                    && rests
-                    && let Some(linked) = self.plane.linked_mut(peer)
-                    && linked.kept.hold.tid() == Some(tid) =>
-            {
-                linked.kept.hold = Hold::Nothing;
-                Query::Waits(question, how)
-            }
-            _ => Query::Ended(fate),
-        };
-        self.query_is(peer, next);
-    }
-
-    /// A reply to `peer` came to `fate`: the poll that it answered is over. One that was delivered
-    /// from before the client slept answers a poll as a chain of data does
-    /// ([`Self::answered_by_another`]).
-    fn replied(&mut self, peer: PeerOf<I, COUNT>, fate: Fate) {
-        if let Some(linked) = self.plane.linked_mut(peer)
-            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
-            && (matches!(*poll, Retrieval::Reply | Retrieval::Empty)
-                || (*poll == Retrieval::Owed && fate == Fate::Answered))
-        {
-            *poll = Retrieval::Nothing;
         }
     }
 
@@ -3603,22 +3524,25 @@ impl<
     {
         let went = withdraw_queue(queue.id(), port, events);
         self.withdrawn(queue);
-        let plane = &mut self.plane;
+        // Of an ended link nothing is numbered any more.
+        let Some((linked, own)) = self.plane.numbered(queue.peer()) else {
+            return;
+        };
         // A number never transmitted named nothing to anyone: the
         // TID's counter goes back to the oldest of them, when they are
         // its last draws. A named TID's list holds nothing of it, so
         // nothing sets it back below its told number.
-        plane.rewind(queue, |next| went.rewind_to(next));
+        linked.rewind(queue.tid(), own, |next| went.rewind_to(next));
         // A number that was transmitted was seen: the window moves past
         // it and a BlockAckReq to its new head is owed.
         if went.transmitted {
-            plane.rehead(queue);
+            linked.rehead(queue.tid());
         }
     }
 
     /// `peer`'s pairwise key was replaced, no chain of it on the air: what the
     /// port holds of it, written under the old one, takes the new one's numbers
-    /// ([`DataPlane::renumber`]), whatever chain of another peer is on the air.
+    /// ([`Linked::renumber`]), whatever chain of another peer is on the air.
     /// What finds no number is withdrawn.
     fn rekeyed<
         E: EventSink<DataEvent>,
@@ -3633,20 +3557,24 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
+        // Without a link nothing of the peer waits.
+        let Some(serial) = self.plane.linked(peer).map(Linked::serial) else {
+            return;
+        };
         for tid in WmmUserPriority::ALL {
             let queue = peer.queue(tid);
-            let renumbered = match peer.index().slot(&mut self.keys).air() {
-                KeyAir::Quiet(Some(numbers)) => self.plane.renumber(queue, port, numbers, events),
-                KeyAir::Quiet(None) | KeyAir::Waits => Err(NotRenumbered),
+            let air = peer.index().slot(&mut self.keys).air();
+            let renumbered = match (air, self.plane.linked_mut(peer)) {
+                (KeyAir::Quiet(Some(numbers)), Some(linked)) => {
+                    linked.renumber(queue.id(), port, numbers, events)
+                }
+                (KeyAir::Quiet(_) | KeyAir::Waits, _) => Err(NotRenumbered),
             };
             if let Err(NotRenumbered) = renumbered {
                 self.left_behind(queue, port, events);
             }
         }
         // What lies of the peer's in the interface's own lists goes on as its data does.
-        let Some(serial) = self.plane.linked(peer).map(Linked::serial) else {
-            return;
-        };
         let key = peer.index().slot(&mut self.keys);
         for list in TxList::own(I::ROLE) {
             port.rewrite(list, |record, waiting| {
@@ -3702,6 +3630,18 @@ impl<
                 continue;
             };
             linked.kept.hold = Hold::Named(tid, number);
+        }
+    }
+}
+
+impl<Pace: RateControl> Kept<Pace> {
+    /// What an end of the peer's data teaches its controller.
+    fn learns<A: AckSnr, B: BlockAckSnr, D>(&mut self, lesson: RateLesson<A, B, D>, now: Instant) {
+        match lesson {
+            RateLesson::Single { attempts, left } => self.rates.alone_left(now, attempts, &left),
+            RateLesson::Aggregate { tally, outcome } => {
+                self.rates.aggregate_settled(now, tally, &outcome);
+            }
         }
     }
 }

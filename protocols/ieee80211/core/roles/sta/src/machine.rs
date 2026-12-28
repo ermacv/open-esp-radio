@@ -3011,6 +3011,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
 
     /// When the station next needs a [`StaInput::Tick`], even without an
     /// event.
+    /// What it owes now is not a deadline: poll it first ([`Self::poll_action`]).
     pub fn poll_deadline(&self) -> Option<Instant> {
         match &self.state {
             State::Join(Join {
@@ -3066,7 +3067,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     .tx_agreements
                     .as_deref()
                     .and_then(|tx| match agreements {
-                        SendRoom::Free => crate::time::earliest(tx.deadline(), tx.owes_at()),
+                        SendRoom::Free => crate::time::earliest(tx.deadline(), tx.asks_at()),
                         SendRoom::Blocked => tx.deadline(),
                     });
                 let renewal = connected

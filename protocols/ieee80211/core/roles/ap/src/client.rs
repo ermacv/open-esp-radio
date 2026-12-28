@@ -1362,7 +1362,7 @@ impl Place {
                 let answer = agreements.and_then(Negotiator::deadline);
                 let asks = agreements
                     .filter(|_| client.may_negotiate(ready))
-                    .and_then(Negotiator::owes_at);
+                    .and_then(Negotiator::asks_at);
                 let agreements = answer.into_iter().chain(asks);
                 watch.into_iter().chain(query).chain(agreements).min()
             }

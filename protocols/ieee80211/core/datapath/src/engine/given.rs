@@ -228,7 +228,7 @@ where
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        let queue = peer.queue(tid);
+        let queue = peer.queue(tid).id::<PEERS>();
         let Some(linked) = self.plane.linked_mut(peer) else {
             return;
         };
@@ -240,19 +240,20 @@ where
             // The window begins where the request said.
             (Agreed::Window(size, idle), Hold::Named(named, first)) if named == tid => {
                 let window = TxWindow::new(first, size);
-                self.plane.agreement(queue, window);
-                self.plane.idles(queue, idle, now);
-                if empty(port, queue.id::<PEERS>()) {
-                    self.plane.begins(queue);
+                linked.agreement(tid, window);
+                linked.idles(tid, idle, now);
+                if empty(port, queue) {
+                    linked.begins(tid);
                 }
             }
             (Agreed::Window(..) | Agreed::Nothing, _) => {
-                self.plane.agreement_ended(queue, port, events);
+                linked.agreement_ended(queue, port, events);
             }
         }
         // The request has not been written: nobody hears it.
-        if matches!(self.query(peer), Query::Waits(Question::Agreement(ask), _) if ask.tid == tid) {
-            self.query_is(peer, Query::Ended(Fate::Unsent));
+        let query = &mut linked.kept.query;
+        if matches!(*query, Query::Waits(Question::Agreement(ask), _) if ask.tid == tid) {
+            *query = Query::Ended(Fate::Unsent);
         }
     }
 }

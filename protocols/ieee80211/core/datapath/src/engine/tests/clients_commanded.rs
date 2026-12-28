@@ -643,6 +643,31 @@ fn a_request_for_an_agreement_waits_for_the_waking() {
     });
 }
 
+/// A request that its client did not hear before it fell asleep waits for its waking as one that was not
+/// written: until then the client's polls are answered with the TID's data, whose number is another.
+#[test]
+fn a_request_that_a_client_slept_through_lets_the_tids_data_go() {
+    on_clients(|engine, mut around| {
+        let request = Question::Agreement(super::commanded::ask(UP0));
+        asks(engine, &mut around, (A, request), 1_000_000);
+        let last = |around: &Beside<'_>| around.port.published().last().unwrap().frames[0].clone();
+        assert_eq!(own(&last(&around)), Some((CLIENT_A, Own::Ask(0, 0))));
+        let asleep = StaPowerManagement::PowerSave;
+        let _ = says(engine, &mut around, CLIENT_A, asleep);
+        answers(engine, &mut around, Air::NoAck);
+        assert!(ends(engine, &mut around).is_empty(), "it waits again");
+        around.net.offer(1, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        polls(engine, &mut around);
+        assert_eq!(last(&around)[0] & 0x0c, 0x08, "the poll brought data");
+        around.port.set_air(WmmAccessCategory::BestEffort, Air::Ack);
+        let _ = engine.transmitted(&mut around.turn());
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(own(&last(&around)), Some((CLIENT_A, Own::Ask(0, 1))));
+    });
+}
+
 /// The end of an agreement is kept for a client that sleeps, and a poll brings it.
 #[test]
 fn a_poll_brings_the_end_of_an_agreement() {

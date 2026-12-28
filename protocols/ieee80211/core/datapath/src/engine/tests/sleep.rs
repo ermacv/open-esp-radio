@@ -208,6 +208,29 @@ fn a_poll_brings_one_msdu_of_the_highest_category() {
     });
 }
 
+/// The polls of a client that has an MSDU in each category bring them by the categories' precedence.
+#[test]
+fn polls_go_through_the_categories_by_their_precedence() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        for (id, tid) in [1, 0, 5, 6].into_iter().enumerate() {
+            let tid = WmmUserPriority::ALL[tid];
+            let id = u32::try_from(id).unwrap();
+            offer(engine, &mut around, (CLIENT_A, tid), id..id + 1);
+        }
+        for category in [
+            VOICE,
+            WmmAccessCategory::Video,
+            BEST_EFFORT,
+            WmmAccessCategory::Background,
+        ] {
+            polls(engine, &mut around);
+            ends(engine, &mut around, category, Air::Ack);
+        }
+        assert_eq!(went(&around), [3, 2, 1, 0]);
+    });
+}
+
 /// Until the MSDU is delivered another poll asks for nothing. A miss of it goes again by
 /// itself, and says anew whether more waits.
 #[test]

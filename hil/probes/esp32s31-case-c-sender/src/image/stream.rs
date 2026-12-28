@@ -628,7 +628,7 @@ impl<'id> Sender<'_, 'id> {
     ) -> Result<(), Failure> {
         let Linked {
             bss,
-            peer,
+            mut peer,
             tid,
             start,
             window,
@@ -685,14 +685,12 @@ impl<'id> Sender<'_, 'id> {
             key,
             cycles: intake,
         };
+        *queue.tid().select_mut(&mut peer.windows) = window;
         let made = NewLink {
             data: peer,
             first: start,
         };
-        laying.plane.link(queue.peer(), made, ());
-        if let Some(window) = window {
-            laying.plane.agreement(queue, window);
-        }
+        laying.plane.link(queue.peer(), made, (), timer.now());
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
         loop {
