@@ -7,7 +7,7 @@ use std::vec::Vec;
 use std::{format, vec};
 
 use oer_protocols_ieee80211_wire::sae::{
-    SAE_COMMIT_LEN, SaeCommitValues, anti_clogging_token, element_coordinates,
+    SAE_COMMIT_LEN, SaeOfferedCommit, anti_clogging_token, element_coordinates,
 };
 
 use super::super::SaePassword;
@@ -28,6 +28,8 @@ const POLICY: SaePolicy = SaePolicy {
     token_period: SaeTokenPeriod::new(NonZeroDuration::constant::<60_000_000>()),
 };
 const METHODS: [SaePwe; 2] = [SaePwe::HashToElement, SaePwe::HuntingAndPecking];
+
+const HEARD: SequenceControl = SequenceControl::from_bytes([0x30, 1]);
 
 const fn address(octets: [u8; 6]) -> IndividualAddress {
     IndividualAddress::new(Eui48::new(octets)).unwrap()
@@ -108,10 +110,13 @@ impl Bench {
     ) -> SaeReceived<'_> {
         self.responder.receive(
             at(self.now),
-            address(peer),
-            transaction,
-            status,
-            body,
+            SaeFrame {
+                peer: address(peer),
+                heard: HEARD,
+                transaction,
+                status,
+                body,
+            },
             &self.tokens,
         )
     }
@@ -298,7 +303,7 @@ impl Station {
 
     fn keys(&self, body: &[u8]) -> SaeKeys {
         self.commit
-            .process(SaeCommitValues::parse(body, self.method).unwrap())
+            .process(SaeOfferedCommit::parse(body, self.method).unwrap().values)
             .unwrap()
     }
 }
@@ -361,7 +366,11 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
         hex::<SAE_COMMIT_LEN>(LOCAL_COMMIT)
     );
     let commit = hex::<SAE_COMMIT_LEN>(PEER_COMMIT);
-    let claimed = Claimed::new(SaeCommitValues::parse(&commit, method).unwrap(), &[]).unwrap();
+    let claimed = Claimed::new(
+        SaeOfferedCommit::parse(&commit, method).unwrap().values,
+        &[],
+    )
+    .unwrap();
     let completion = curve.run(claimed.operation(&asker));
     let commit = claimed.completed(completion).unwrap();
     let mut part = KeysPart::new();
@@ -480,6 +489,128 @@ fn another_commit_of_a_station_is_answered_by_the_same_one() {
             }
         }
     }
+}
+
+/// A bench whose station has our Commit and begins anew: the new Commit, and the keys that it makes of the first copy
+/// of ours.
+fn begun_anew(method: SaePwe) -> (Bench, Station, SaeKeys) {
+    let first = Station::new(1, method, PASSWORD);
+    let mut bench = Bench::new(PASSWORD);
+    bench.commit(&first);
+    bench.compute();
+    let ours = bench.responder.reply().unwrap();
+    let station = Station {
+        commit: Station::with_secrets(first.address, 0x29, method, PASSWORD),
+        ..first
+    };
+    assert_eq!(bench.commit(&station), "taken");
+    let keys = station.keys(ours.body.as_bytes());
+    (bench, station, keys)
+}
+
+/// Compute to the end, and hear `confirm` before the operation of this number, or while it is out.
+fn hears_at(bench: &mut Bench, station: &Station, confirms: &[(usize, bool, &[u8])]) {
+    for (operation, _) in REPEATED.iter().enumerate() {
+        for (at, out, confirm) in confirms {
+            if (*at, *out) == (operation, false) {
+                assert_eq!(bench.confirm_word(station, confirm), "taken");
+            }
+        }
+        let asked = bench.responder.operation(&bench.credential).unwrap();
+        let completion = bench.curve.run(asked);
+        for (at, out, confirm) in confirms {
+            if (*at, *out) == (operation, true) {
+                assert_eq!(bench.confirm_word(station, confirm), "taken");
+            }
+        }
+        bench.complete(completion);
+    }
+}
+
+/// A station that begins anew may answer the first copy of our Commit before we have the keys. Its Confirm is kept, in
+/// every place of the computation, and accepts it as the keys are there, with no frame of its more.
+#[test]
+fn a_confirm_that_comes_before_the_keys_is_read_with_them() {
+    for method in METHODS {
+        for operation in 0..REPEATED.len() {
+            for out in [false, true] {
+                let (mut bench, station, keys) = begun_anew(method);
+                let confirm = keys.own_confirm(1);
+                assert!(bench.responder.read_early(at(0)).is_none());
+                hears_at(&mut bench, &station, &[(operation, out, &confirm)]);
+                let proven = bench.responder.read_early(at(0)).expect("it verifies");
+                assert_eq!(proven.heard(), HEARD);
+                let accepted = proven.admitted();
+                assert_eq!(accepted.pmk.as_bytes(), keys.pmk().as_bytes());
+                // Our Confirm is all that the station waits for.
+                let ours = bench.responder.reply().unwrap();
+                assert_eq!(ours.transaction, AuthenticationTransaction::SAE_CONFIRM);
+                assert_eq!(keys.verify_peer_confirm(ours.body.as_bytes()), Ok(1));
+                assert!(bench.responder.reply().is_none());
+                assert!(bench.responder.read_early(at(0)).is_none(), "once");
+            }
+        }
+    }
+}
+
+/// Anybody can send a Confirm, and the last that came has the place. A stranger's that took it from the station's own
+/// ends the attempt as a lost one does: nobody is told anything, our Commit goes again, and the exchange waits for its
+/// time. The station's own that comes last, or behind the keys, still accepts it.
+#[test]
+fn a_strangers_confirm_in_the_place_of_the_stations_ends_nothing() {
+    let nothing = [0; SAE_CONFIRM_LEN];
+    for method in METHODS {
+        let (mut bench, station, keys) = begun_anew(method);
+        let own = keys.own_confirm(1);
+        hears_at(
+            &mut bench,
+            &station,
+            &[(1, false, &own), (2, true, &nothing)],
+        );
+        assert!(bench.responder.read_early(at(0)).is_none());
+        assert_eq!(bench.responder.counts().wrong_confirms, 1);
+        let commit = format!("1: commit {}", method_status(method).value());
+        assert_eq!(bench.replies(), commit);
+        assert_eq!(bench.places(), ["committed", "free"]);
+        assert_eq!(bench.confirm_word(&station, &own), "accepted");
+
+        let (mut bench, station, _) = begun_anew(method);
+        hears_at(
+            &mut bench,
+            &station,
+            &[(1, false, &own), (2, true, &nothing)],
+        );
+        assert!(bench.responder.read_early(at(0)).is_none());
+        bench.now = POLICY.kept.get().as_micros();
+        bench.responder.settle(at(bench.now));
+        assert_eq!(bench.places(), ["free", "free"]);
+
+        let (mut bench, station, keys) = begun_anew(method);
+        let own = keys.own_confirm(1);
+        hears_at(
+            &mut bench,
+            &station,
+            &[(1, false, &nothing), (2, true, &own)],
+        );
+        assert!(bench.responder.read_early(at(0)).is_some());
+    }
+}
+
+/// A Confirm to the pair before the last Commit is of no use for the next one, and what is no Confirm is not kept.
+#[test]
+fn a_kept_confirm_is_of_its_pair_alone() {
+    let (mut bench, station, keys) = begun_anew(SaePwe::HashToElement);
+    let confirm = keys.own_confirm(1);
+    assert_eq!(bench.confirm_word(&station, &confirm[..9]), "State");
+    assert_eq!(bench.confirm_word(&station, &confirm), "taken");
+    let again = Station {
+        commit: Station::with_secrets(station.address, 0x31, station.method, PASSWORD),
+        ..station
+    };
+    assert_eq!(bench.commit(&again), "taken");
+    bench.compute();
+    assert!(bench.responder.read_early(at(0)).is_none());
+    assert_eq!(bench.responder.counts().wrong_confirms, 0);
 }
 
 /// Our Commit goes when the keys are there, by both methods: before that
@@ -736,7 +867,9 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         let ours = bench.responder.reply().unwrap();
         // The station's side, written out: its secret, and HKDF-Extract under
         // the groups.
-        let theirs = SaeCommitValues::parse(ours.body.as_bytes(), SaePwe::HashToElement).unwrap();
+        let theirs = SaeOfferedCommit::parse(ours.body.as_bytes(), SaePwe::HashToElement)
+            .unwrap()
+            .values;
         let scalar = super::super::whole::scalar_from(&theirs.scalar).unwrap();
         let element = super::super::whole::peer_element(&theirs.element).unwrap();
         let secret = ((station.commit.pwe.0 * scalar) + element) * station.commit.rand;
@@ -1179,6 +1312,8 @@ fn the_sizes_of_an_exchange() {
         size_of::<OwnCommit>(),
         size_of::<SaeResponder<'_, 4>>() + size_of::<SaeRoom<4>>(),
     );
-    let largest = size_of::<Computing>().max(size_of::<SaeKeys>() + size_of::<OwnCommit>());
+    // The Confirm that came before the keys lies beside them until it is read.
+    let committed = size_of::<SaeKeys>() + size_of::<OwnCommit>() + size_of::<EarlyConfirm>();
+    let largest = size_of::<Computing>().max(committed);
     assert!(size_of::<Exchange>() <= largest + 40);
 }

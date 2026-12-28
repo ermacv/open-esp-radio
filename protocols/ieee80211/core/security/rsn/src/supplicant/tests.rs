@@ -10,6 +10,7 @@ use crate::{
 };
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RSN_KEY_DATA_CAPACITY;
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 
 const LOCAL: [u8; 6] = [1; 6];
 const AP: [u8; 6] = [2; 6];
@@ -216,7 +217,7 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     assert!(key.check_mic(&expected_ptk, &mut SoftwareAes128).is_ok());
 
     let plain = message3_plain();
-    let rsc = [7, 6, 5, 4, 3, 2, 1, 0];
+    let rsc = [7, 6, 5, 4, 3, 2, 0, 0];
     let message3 = encrypted_message3(&expected_ptk, rsc, plain.as_bytes());
     let RsnStaEapol::Connected(connected) = process(&mut handshake, message3, &pmk).unwrap() else {
         panic!("Message 3 must produce one key transaction")
@@ -231,7 +232,10 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
         connected.keys.group.group().kind(),
         RsnKeyKind::Group(oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap())
     );
-    assert_eq!(connected.keys.group.group().receive_sequence(), &rsc);
+    assert_eq!(
+        connected.keys.group.group().received(),
+        CcmpPacketNumber::from_receive_sequence(rsc)
+    );
     assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
 
     let message4 = written(&connected.supplicant.answer(connected.keys.group.response()));

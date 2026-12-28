@@ -71,7 +71,7 @@ use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata;
-use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId};
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -1985,9 +1985,6 @@ struct Renewal {
     /// It is delivered by this deadline, or the station leaves.
     deadline: RsnStaResponseDeadline,
 }
-
-/// The packet number that a Key RSC says, or that it says none.
-type KeyRsc = Result<CcmpPacketNumber, CcmpReceiveSequenceError>;
 
 /// Where a renewal's Message 4 is.
 enum RenewalAnswer {
@@ -5292,8 +5289,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The key is no group's, or it is new and its Key RSC is no packet number.
     fn group_word(&self, request: &RsnKeyInstall) -> Result<Option<GroupWord>, NoGroupKey> {
         let (key_id, key) = group_key(request).ok_or(NoGroupKey)?;
-        let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence());
-        self.keys.groups.word(key_id, &key, received)
+        self.keys.groups.word(key_id, &key, request.received())
     }
 
     #[inline(never)]

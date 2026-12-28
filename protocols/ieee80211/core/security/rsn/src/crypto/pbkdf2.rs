@@ -20,8 +20,26 @@ struct State {
     previous: [u8; 20],
     sum: [u8; 20],
     output: [u8; 32],
-    block: u32,
+    #[zeroize(skip)]
+    block: Block,
     round: Rounds,
+}
+
+/// The two blocks of 20 octets that a PMK of 32 is cut of.
+#[derive(Clone, Copy)]
+enum Block {
+    First,
+    Second,
+}
+
+impl Block {
+    /// Its number in the salt of its first round (RFC 8018, 5.2, step 3).
+    const fn number(self) -> u32 {
+        match self {
+            Self::First => 1,
+            Self::Second => 2,
+        }
+    }
 }
 
 /// A finite sequence of exactly one block's HMAC rounds.
@@ -48,7 +66,7 @@ impl PmkDerivation {
             previous: [0; 20],
             sum: [0; 20],
             output: [0; 32],
-            block: 1,
+            block: Block::First,
             round: Rounds(0..PSK_PBKDF2_ITERATIONS),
         };
         Ok(Self { state: Some(state) })
@@ -79,7 +97,7 @@ impl State {
                 self.password.as_slice(),
                 self.ssid.as_slice(),
                 &BlockIndex::from_bytes([0; 4])
-                    .with_value(self.block)
+                    .with_value(self.block.number())
                     .to_bytes(),
             )
         } else {
@@ -91,20 +109,23 @@ impl State {
         if !self.round.0.is_empty() {
             return None;
         }
-        if self.block == 1 {
-            for (target, source) in self.output.iter_mut().zip(&self.sum) {
-                *target = *source;
+        match self.block {
+            Block::First => {
+                for (target, source) in self.output.iter_mut().zip(&self.sum) {
+                    *target = *source;
+                }
+                self.block = Block::Second;
+                self.round = Rounds(0..PSK_PBKDF2_ITERATIONS);
+                self.sum.zeroize();
+                self.previous.zeroize();
+                None
             }
-            self.block = 2;
-            self.round = Rounds(0..PSK_PBKDF2_ITERATIONS);
-            self.sum.zeroize();
-            self.previous.zeroize();
-            None
-        } else {
-            for (target, source) in self.output.iter_mut().skip(20).zip(&self.sum) {
-                *target = *source;
+            Block::Second => {
+                for (target, source) in self.output.iter_mut().skip(20).zip(&self.sum) {
+                    *target = *source;
+                }
+                Some(Pmk(self.output))
             }
-            Some(Pmk(self.output))
         }
     }
 }
@@ -179,10 +200,7 @@ mod tests {
             assert_eq!(state.previous, [0; 20]);
             assert_eq!(state.sum, [0; 20]);
             assert_eq!(state.output, [0; 32]);
-            assert_eq!(
-                (state.block, state.round.0.start, state.round.0.end),
-                (0, 0, 0)
-            );
+            assert_eq!((state.round.0.start, state.round.0.end), (0, 0));
             derive.zeroize();
             assert!(derive.state.is_none());
         }

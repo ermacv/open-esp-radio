@@ -359,6 +359,31 @@ impl SaeCommit {
     /// keyseed salt of hunting and pecking or H2E without rejected groups:
     /// zeros.
     pub fn process(&self, peer: SaeCommitValues) -> Result<SaeKeys, WholeError> {
+        self.process_with(peer, KeyseedSalt([0; 64]))
+    }
+
+    /// The same of an exchange in which a peer names the `groups` that were rejected before: they are the salt, padded
+    /// to the block of the HMAC, or their digest where they are longer (RFC 2104, 2).
+    pub fn process_behind(
+        &self,
+        peer: SaeCommitValues,
+        groups: &[u8],
+    ) -> Result<SaeKeys, WholeError> {
+        use sha2::Digest;
+        let mut salt = [0; 64];
+        if groups.len() > salt.len() {
+            salt[..32].copy_from_slice(&sha2::Sha256::digest(groups));
+        } else {
+            salt[..groups.len()].copy_from_slice(groups);
+        }
+        self.process_with(peer, KeyseedSalt(salt))
+    }
+
+    fn process_with(
+        &self,
+        peer: SaeCommitValues,
+        salt: KeyseedSalt,
+    ) -> Result<SaeKeys, WholeError> {
         let peer_scalar = scalar_from(&peer.scalar).ok_or(WholeError::InvalidScalar)?;
         if bool::from(peer_scalar.is_zero() | peer_scalar.ct_eq(&Scalar::ONE)) {
             return Err(WholeError::InvalidScalar);
@@ -378,7 +403,7 @@ impl SaeCommit {
         }
         let mut k: [u8; SAE_PRIME_LEN] = shared.to_affine().x().into();
         let keys = SaeKeys::derive(
-            &KeyseedSalt([0; 64]),
+            &salt,
             &k,
             &engine_scalar(self.own_scalar),
             &engine_scalar(peer_scalar),
