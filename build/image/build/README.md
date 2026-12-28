@@ -42,7 +42,7 @@ relax them.
 Every Rust image build (runtime, bootstrap and probes) is compiled for the
 whole standard set of its chip's harts. `src/target_features.rs` reads the
 chip facts' `isa` and passes every name it holds beyond the Rust target's
-letters as one `-C target-feature`, after the flags above: on the ESP32-S31
+letters, after the flags above: on the ESP32-S31
 `+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs` beside the target's `imafc`.
 No name of the standard the harts hold is left out, `zcmt` among them. The
 vendor's extensions (the facts' `vendor-extensions`) are not names of the
@@ -51,9 +51,15 @@ standard and are not passed.
 - `core` and the compiler's builtins are the toolchain's, compiled for the
   target alone. Every name of the set changes instructions and none the
   ABI, so they link with code compiled for the set.
-- The pinned compiler warns that `zcmp` and `zcmt` are "unknown and
-  unstable" features, once for each crate it compiles; the warning stops
-  nothing.
+- What rustc knows goes by one `-C target-feature`. It knows no `zcmp` and no
+  `zcmt`, which LLVM has: there each is a warning that will be an error
+  (rust-lang/rust#162235), so the two go by `-Z llvm-target-feature`, the flag
+  made for such names (`LLVM_ALONE`). rustc then compares that flag over every
+  crate it links, and the toolchain's `core` was built without it;
+  `-C unsafe-allow-abi-mismatch=llvm-target-feature` allows this one
+  difference, and neither name changes the ABI. Tests on the pinned toolchain
+  hold that the two reach the code without a warning, and that a name leaves
+  the list once rustc knows it.
 - Zcmt's `cm.jt` and `cm.jalt` come from no compiler: they are a linker
   relaxation that no linker of ours performs, and a program that holds
   them must set the CSR `jvt` before the first. The decoder names their

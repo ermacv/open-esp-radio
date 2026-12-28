@@ -1,9 +1,10 @@
 //! The harts' extensions an image is compiled for, derived from the chip
 //! facts: every standard name the harts' `isa` holds beyond the Rust
-//! target's letters, as `-C target-feature`. The vendor's extensions
+//! target's letters, as `-C target-feature`, or as `-Z llvm-target-feature` where rustc has
+//! no name for one that LLVM has ([`LLVM_ALONE`]). The vendor's extensions
 //! (`vendor-extensions`) are no names of the standard and stay out; no
 //! name of the standard is left out. Beside them stands what the harts do with a misaligned
-//! access (`misaligned-access`). The same option asks for the
+//! access (`misaligned-access`). The first option asks for the
 //! linker's relaxation (`relax`), which is no extension of the harts.
 
 use oer_build_chip_facts::MisalignedAccess;
@@ -20,6 +21,17 @@ pub const RELAX: &str = "relax";
 /// The compiler's feature by which it holds a load and a store of a half or a word off its
 /// alignment for fast, and makes them; without it, it takes such a value by octets.
 pub const MISALIGNED: &str = "unaligned-scalar-mem";
+
+/// The names that LLVM has and rustc has not. `-C target-feature` takes such a name with a warning
+/// and will refuse it (rust-lang/rust#162235), so they go by `-Z llvm-target-feature`, which is
+/// made for them. A test on the pinned toolchain holds the list: a name that rustc has learnt
+/// leaves it.
+pub const LLVM_ALONE: [Name; 2] = [Name::Zcmp, Name::Zcmt];
+
+/// rustc compares the LLVM features of every crate that it links, and the toolchain's `core` was
+/// built without ours. The allowance is for this one flag, and the names in it change
+/// instructions and nothing of the ABI.
+const ALLOWS_THE_TOOLCHAINS_CORE: &str = "-Cunsafe-allow-abi-mismatch=llvm-target-feature";
 
 /// What the harts have beyond the Rust target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,21 +69,39 @@ impl TargetFeatures {
         })
     }
 
-    /// The codegen option enabling the names, in the order of
+    /// The compiler's options enabling the names: those that rustc has, in the order of
     /// [`oer_portable_machine_isa::Name`], then [`MISALIGNED`] where the harts are fast at it,
-    /// and then [`RELAX`].
-    pub fn option(self) -> String {
-        let names: Vec<String> = self
+    /// and then [`RELAX`]; behind them those of [`LLVM_ALONE`].
+    pub fn options(self) -> Vec<String> {
+        let (llvm, rustc): (Vec<Name>, Vec<Name>) = self
             .names
             .members()
-            .map(|name| format!("+{}", name.text()))
+            .partition(|name| LLVM_ALONE.contains(name));
+        let enabled = |names: Vec<Name>| {
+            names
+                .into_iter()
+                .map(|name| format!("+{}", name.text()))
+                .collect::<Vec<_>>()
+        };
+        let names: Vec<String> = enabled(rustc)
+            .into_iter()
             .chain(match self.misaligned {
                 MisalignedAccess::Fast => Some(format!("+{MISALIGNED}")),
                 MisalignedAccess::Avoided => None,
             })
             .chain([format!("+{RELAX}")])
             .collect();
-        format!("target-feature={}", names.join(","))
+        let mut options = vec![
+            "-C".to_owned(),
+            format!("target-feature={}", names.join(",")),
+        ];
+        if !llvm.is_empty() {
+            options.extend([
+                format!("-Zllvm-target-feature={}", enabled(llvm).join(",")),
+                ALLOWS_THE_TOOLCHAINS_CORE.to_owned(),
+            ]);
+        }
+        options
     }
 }
 
@@ -88,8 +118,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            features.option(),
-            "target-feature=+zifencei,+zcb,+zcmp,+zcmt,+zba,+zbb,+zbs,+unaligned-scalar-mem,+relax"
+            features.options(),
+            [
+                "-C",
+                "target-feature=+zifencei,+zcb,+zba,+zbb,+zbs,+unaligned-scalar-mem,+relax",
+                "-Zllvm-target-feature=+zcmp,+zcmt",
+                "-Cunsafe-allow-abi-mismatch=llvm-target-feature",
+            ]
         );
     }
 
@@ -102,7 +137,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(features, TargetFeatures::NONE);
-        assert_eq!(features.option(), "target-feature=+relax");
+        assert_eq!(features.options(), ["-C", "target-feature=+relax"]);
     }
 
     #[test]
