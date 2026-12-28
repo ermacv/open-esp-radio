@@ -275,7 +275,7 @@ impl<N: QueueNotify> Questions<N> {
 fn station_policy<Q>(access: &mut OpenMac<Chip, Q>) {
     let broadcast = oer_ip_espressif_wifi_mac_block::MacBssid::new([0xff; 6]);
     access.mac_mut().receive_as_station(broadcast);
-    access.mac_mut().receive_as_scanning_station();
+    access.mac_mut().receive_as_scanning_station(broadcast);
 }
 
 /// The MAC's run of either image: the port's.
