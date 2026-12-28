@@ -4,7 +4,7 @@
 //! reaching every stand hub without sudo, `/dev/rfkill` and every attached
 //! board's USB node open to this user for reading and writing,
 //! NetworkManager leaving `wlan0` to the fixtures, and the one-time root
-//! setup of the `linux-net` helper (`linux_net`), which only a stand that
+//! setup of the laptop's radio (`linux_net`), which only a stand that
 //! declares the host's own station (`[local_station]`) requires.
 
 use std::{path::Path, time::Duration};

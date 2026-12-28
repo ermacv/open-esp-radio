@@ -23,6 +23,7 @@
 pub mod fixtures;
 
 pub mod channel;
+pub mod client;
 pub mod credentials;
 pub mod mac;
 pub mod router;

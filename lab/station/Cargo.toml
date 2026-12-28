@@ -1,0 +1,18 @@
+[package]
+name = "oer-lab-station"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "A radio of the laboratory's as the client of an access point, whichever machine has it"
+
+[dependencies]
+oer-lab-capture = { path = "../capture" }
+oer-lab-records = { path = "../records" }
+oer-os-process = { path = "../../os/process" }
+serde = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

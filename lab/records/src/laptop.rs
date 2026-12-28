@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::router::{CaptureWidth, RouterChannelWidth, RouterSecurity};
+use crate::router::{CaptureWidth, EchoCount, RouterChannelWidth, RouterSecurity};
+use crate::station::StationProfile;
 
 /// One operation on the laptop's radio.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -34,6 +35,20 @@ pub enum LaptopOperation {
         channel: u8,
         network: LaptopNetwork,
     },
+    /// Join the access point of `profile`, and leave it when the operation stops. The output is a [`StationJoined`],
+    /// and then the client hears `Ready`. What leaves from another address of the laptop's goes its own way as
+    /// before. The lease holds the air. Result: a [`StationLeft`].
+    ///
+    /// [`StationJoined`]: crate::station::StationJoined
+    /// [`StationLeft`]: crate::station::StationLeft
+    Join { profile: StationProfile },
+    /// `count` pings, a second apart, to `address` from the laptop's address in the network that a [`Self::Join`] or a
+    /// [`Self::Serve`] beside this operation is in. The lease holds the air. Result: the report of `ping`, the
+    /// router's.
+    Ping {
+        address: core::net::Ipv4Addr,
+        count: EchoCount,
+    },
 }
 
 impl core::fmt::Debug for LaptopOperation {
@@ -47,6 +62,8 @@ impl core::fmt::Debug for LaptopOperation {
                 network,
                 ..
             } => write!(f, "Serve({ssid}, {channel}, {network:?})"),
+            Self::Join { profile } => write!(f, "Join({profile:?})"),
+            Self::Ping { address, count } => write!(f, "Ping({address}, {count:?})"),
         }
     }
 }

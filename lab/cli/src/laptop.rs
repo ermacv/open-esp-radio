@@ -25,6 +25,8 @@ use oer_lab_records::{
     },
 };
 use oer_os_process::Parent;
+
+use crate::membership::{Joins, MembershipArgs};
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 use crate::Result;
@@ -68,6 +70,8 @@ enum LaptopCommand {
         #[arg(long, value_name = "SECONDS")]
         seconds: u16,
     },
+    /// The laptop joins the router's network, twenty echoes go each way by the radio and it leaves.
+    Check(MembershipArgs),
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -136,6 +140,9 @@ pub(crate) fn laptop(
     cli: LaptopCli,
 ) -> Result<ExitCode> {
     match cli.command {
+        LaptopCommand::Check(args) => {
+            crate::membership::check(parent, root, owner, &Joins::TheLaptop, &args)
+        }
         LaptopCommand::Listen {
             channel,
             width,

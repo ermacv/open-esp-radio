@@ -1,26 +1,9 @@
-# Linux fixture contract
+# What the laptop's radio needs of its host
 
-`oer-lab-fixture` is the library of the Linux fixture software of the HIL
-stand: where the `linux-net` helper and its state are (`linux_net`), the
-typed station profiles and the DHCP and ping reports of the station client
-(`network_client`), the requests and reports of the finite helper
-`open-radio-probe` (`probe`), and the pinned builds of the fixture's
-`hostapd` and `udhcpc` (`cargo stand fixture build-hostapd|build-udhcpc`).
+`oer-lab-fixture` says where the launcher of the laptop's radio and its files are (`linux_net`), and builds its two
+programs, `hostapd` and `udhcpc` (`cargo stand fixture build-hostapd|build-udhcpc`). They stand beside the runs of the LAB
+service, which starts them without a checkout ([linux-net](../linux-net/README.md)). A build downloads its archive again
+where it is absent or fails its digest, and does nothing where its inputs are the same.
 
-The helper programs are packages without a library, so the contract has one
-definition: `lab/fixture-helpers` holds `open-radio-net-client` and
-`open-radio-probe`. They and the helper script
-(`lab/linux-net/open-radio-net`) run from the checkout under the
-operator, with the capabilities the launcher raises
-([one-time setup](../linux-net/README.md#one-time-setup)); nothing installs
-them and nothing runs as root. The library's repository dependencies are
-`oer-os-files`, `oer-os-process`, `oer-portable-time-values` and
-`oer-protocols-ieee80211-wire`.
-
-The helper keeps its state, its daemons' control sockets, pid files and
-leases in `$XDG_RUNTIME_DIR/open-esp-radio/linux-net/`, a directory of the
-operator alone. `linux_net` names the same places as the script, and its
-tests hold the two to the same words.
-
-The pinned `hostapd` and `udhcpc` builds download an archive again when it
-is absent or fails its digest.
+`probe` is the requests and reports of `open-radio-probe` (`lab/fixture-helpers`), which runs from the checkout by the same
+launcher.

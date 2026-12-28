@@ -28,7 +28,7 @@ pub(crate) enum StandCli {
     },
     /// Check the host around the stand file: the file itself, `uhubctl`
     /// without sudo, NetworkManager leaving `wlan0` alone and the
-    /// `linux-net` helper's one-time setup.
+    /// one-time setup of the laptop's radio.
     Doctor,
 }
 

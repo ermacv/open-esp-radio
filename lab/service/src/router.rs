@@ -19,9 +19,11 @@ use oer_lab_records::{
     journal::{AirtimeChange, AirtimePhase, BoardEventKind},
     router::{CAPTURE_OCTETS, RouterAccessCategory, RouterOperation},
     spans,
+    station::StationJoined,
 };
 use oer_lab_router::{
     channel::StationChannel,
+    client,
     mac::Mac,
     router::{self, Profile},
     ssh::{Remote, Ssh},
@@ -32,6 +34,7 @@ use oer_lab_router::{
     },
     station_wpa2,
 };
+use oer_lab_station::client::{Client, Member, join};
 use serde::Serialize;
 
 use crate::service::OperationIo;
@@ -137,6 +140,52 @@ pub(crate) fn run(
             let applied = router::apply(&mut router.ssh, &profile)?;
             router::runs(&mut router.ssh, &profile)?;
             json(applied.describe())
+        }
+        RouterOperation::Join {
+            profile,
+            forward_host,
+        } => {
+            let client = Client::new(profile)?;
+            if !router.channels.contains(&profile.channel) {
+                return Err(format!(
+                    "channel {} is not among the router's channels {:?} in the stand file",
+                    profile.channel, router.channels
+                ));
+            }
+            // What a client that was cut left there, its rules among it.
+            router.ssh.run(&client::leave_script())?;
+            let mut rules = router.ssh.parallel();
+            let mut member = Membership {
+                io,
+                stands: |joined: &StationJoined| match forward_host {
+                    Some(host) => rules
+                        .run(&client::forward_script(
+                            *host,
+                            joined.address,
+                            joined.access_point,
+                        ))
+                        .map(drop)
+                        .map_err(|error| format!("the host's way to the access point: {error}")),
+                    None => Ok(()),
+                },
+            };
+            let left = join(
+                &mut router.ssh,
+                &client::place(&router.radio)?,
+                &client,
+                &mut member,
+            );
+            let clean = router.ssh.run(&client::leave_script());
+            match (left, clean) {
+                (Ok(left), Ok(_)) => json(left),
+                (Err(why), Ok(_)) => Err(why),
+                (Ok(_), Err(error)) => {
+                    Err(format!("the client's rules were not taken away: {error}"))
+                }
+                (Err(why), Err(error)) => Err(format!(
+                    "{why}; the client's rules were not taken away: {error}"
+                )),
+            }
         }
         RouterOperation::StopAccessPoint => {
             router::stop(&mut router.ssh, &router.radio, &router.interface)?;
@@ -290,6 +339,27 @@ pub(crate) fn beside_a_run(channel: Ghz2_4Channel, air: &[Spectrum]) -> Result<(
     }
 }
 
+/// A client's membership of a network: the operation's output says how it joined, and its stop ends it.
+pub(crate) struct Membership<'a, F> {
+    pub(crate) io: &'a OperationIo,
+    /// What has to stand on the membership before its asker hears of it.
+    pub(crate) stands: F,
+}
+
+impl<F: FnMut(&StationJoined) -> Result<()>> Member for Membership<'_, F> {
+    fn joined(&mut self, joined: &StationJoined) -> Result<()> {
+        (self.stands)(joined)?;
+        let told = serde_json::to_vec(joined).map_err(|error| error.to_string())?;
+        self.io.output.try_write(&told)?;
+        self.io.output.ready();
+        Ok(())
+    }
+
+    fn cancelled(&self) -> bool {
+        self.io.stop.load(Ordering::SeqCst)
+    }
+}
+
 /// The capture's stream: the operation's output, which refuses what its
 /// client does not take, and its readiness (`Reply::Ready`); the
 /// operation's stop is the cancellation.
@@ -384,7 +454,7 @@ fn wait(io: &OperationIo) {
 const AP_DOWN: Duration = Duration::from_secs(20);
 
 /// Park the router: its end state after a lease is the stand's AP section
-/// disabled, no `obss_interval` of ours on its radio, the rest of its configuration kept, and no wireless interface
+/// disabled, no client of ours with its rules, no `obss_interval` of ours on its radio, the rest of its configuration kept, and no wireless interface
 /// on its radio's PHY, so it does not radiate between leases: one netifd
 /// does not own, as a monitor a run added, is removed. A run's profile
 /// enables the section again. Its radio's airtime limits return to
@@ -411,6 +481,8 @@ fn end_state(quiet: Result<()>, airtime: Result<()>) -> Result<()> {
 
 /// The AP section disabled and no interface on the radio's PHY.
 fn quiet(router: &mut Fixture) -> Result<()> {
+    // A client that was cut: its program would outlive its interface, and its rules both.
+    router.ssh.run(&client::leave_script())?;
     router
         .ssh
         .run(&router::park_script(&router.radio, &router.ap_section)?)?;

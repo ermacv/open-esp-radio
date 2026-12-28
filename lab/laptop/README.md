@@ -1,7 +1,7 @@
 # The laptop's Wi-Fi radio
 
 `oer-lab-laptop` holds the Wi-Fi radio of the laboratory's laptop, the host of the LAB service, for the service, which
-alone builds it ([`oer-lab-service`](../service/README.md)). It listens beside a run, or is an access point: one at a time.
+alone builds it ([`oer-lab-service`](../service/README.md)). It listens beside a run, is an access point or is the client of one: one at a time.
 
 The stand file names it by the interface that the host has of it:
 
@@ -16,11 +16,10 @@ Its programs run by the launcher of the one-time setup ([linux-net](../linux-net
 
 `laptop` is a resource, held exclusively.
 
-- **The grant** marks the radio as the service's (`held-by-the-service`, beside the state of the helper that hands work),
-  and refuses one that hands work now. The helper refuses while the mark stands.
+- **The grant** marks the radio as the service's (`held-by-the-service`, a directory beside its files).
 - **An operation** switches the radio on and takes every interface off it, the host's and what a cut run left.
-- **The end**: the credentials of a network that was served gone, the host's interface alone, managed, down and without an address, the radio switched off, and then the
-  mark. A radio without our mark is left as it stands.
+- **The end**: a client and the credentials of a network that was served gone, the host's interface alone, managed, down
+  and without an address, the radio switched off, and then the mark. A radio without our mark is left as it stands.
 
 ## Listening
 
@@ -54,4 +53,18 @@ file names, made anew, since the host's NetworkManager leaves that name alone an
 ```console
 cargo stand laptop serve --channel 13 --network ht40-below --coexist 30 --unscanned --seconds 60
 cargo stand phone check --laptop --security wpa3
+```
+
+## Joining
+
+`LaptopOperation::Join` is the client of an access point until the operation stops, by the same code as the router
+([`oer-lab-station`](../station/README.md)): WPA2 or WPA3, an address by DHCP or of its own. `LaptopOperation::Ping` sends
+echoes from its address there, beside that operation.
+
+**The host's other ways stay.** The laptop is the stand's wired host too, whose route into the router's station network
+goes by the cable. So the client's address has a table of its own: what leaves from that address goes by the radio, and
+everything else goes as before.
+
+```console
+cargo stand laptop check --security wpa3
 ```

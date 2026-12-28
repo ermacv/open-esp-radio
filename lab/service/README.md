@@ -158,8 +158,8 @@ the air, shared at least.
 - **The laptop's radio.** It is a resource when the stand file's
   `[local_station]` names an interface ([`oer-lab-laptop`](../laptop/README.md)).
   Its end state: the host's interface alone on it, managed and down, and the
-  radio switched off, no network of ours on it. A capture on it follows the rules of
-  the router's below; an access point needs a lease that holds the air.
+  radio switched off, no network and no client of ours on it. A capture on it follows the rules of
+  the router's below; an access point and a client need a lease that holds the air.
 - **The phone.** It is a resource when the stand file names a `[phone]`
   ([`oer-lab-phone`](../phone/README.md)): a person's, which may be away. The
   grant of a lease that names it wakes it and refuses one that is away or
@@ -167,7 +167,7 @@ the air, shared at least.
   where nothing was put there. One that is left unavailable closes the air to
   nobody. Joining and pinging need a lease that holds the air.
 - **The router.** It is a resource when the stand file names a `[router]`.
-  Its end state: the stand's AP section disabled with the rest of its
+  Its end state: no client of ours with its rules, the stand's AP section disabled with the rest of its
   configuration kept, and its radio quiet: netifd's status (`ubus call
   network.wireless status`) shows the radio's configuration applied, not
   pending, and `iw dev` lists no interface of any type on the radio's PHY

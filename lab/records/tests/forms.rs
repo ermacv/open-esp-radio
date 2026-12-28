@@ -743,3 +743,70 @@ fn a_queue_window_names_every_change() {
         r#"{"open":"a term is not the window's"}"#,
     );
 }
+
+/// The same words join the laptop's radio and the router's.
+#[test]
+fn a_station_s_membership_keeps_its_form() {
+    use oer_lab_records::{
+        laptop::LaptopOperation,
+        router::{EchoCount, RouterChannelWidth, RouterOperation},
+        station::{StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity},
+    };
+    let address = core::net::Ipv4Addr::new(192, 0, 2, 8);
+    let access_point = core::net::Ipv4Addr::new(192, 0, 2, 1);
+    let profile = |security, address| StationProfile {
+        ssid: "s".into(),
+        passphrase: "a-secret".into(),
+        channel: 9,
+        security,
+        address,
+    };
+    let laptop = LaptopOperation::Join {
+        profile: profile(StationSecurity::Wpa3, StationAddress::Dhcp),
+    };
+    form(
+        &laptop,
+        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp"}}"#,
+    );
+    assert!(!format!("{laptop:?}").contains("a-secret"));
+    let router = RouterOperation::Join {
+        profile: profile(
+            StationSecurity::Wpa2,
+            StationAddress::Static {
+                address,
+                prefix: 24,
+                access_point,
+            },
+        ),
+        forward_host: Some(address),
+    };
+    form(
+        &router,
+        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}}},"forward_host":"192.0.2.8"}"#,
+    );
+    assert!(!format!("{router:?}").contains("a-secret"));
+    form(
+        &LaptopOperation::Ping {
+            address,
+            count: EchoCount::Ten,
+        },
+        r#"{"laptop":"ping","address":"192.0.2.8","count":10}"#,
+    );
+    form(
+        &StationJoined {
+            address,
+            access_point,
+            width: RouterChannelWidth::Mhz40Below,
+            management_protected: true,
+        },
+        r#"{"address":"192.0.2.8","access_point":"192.0.2.1","width":"mhz40-below","management_protected":true}"#,
+    );
+    form(
+        &StationLeft {
+            joins: 1,
+            sent: 2,
+            received: 3,
+        },
+        r#"{"joins":1,"sent":2,"received":3}"#,
+    );
+}

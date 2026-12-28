@@ -4,7 +4,7 @@
 use std::{io::Read as _, net::Ipv4Addr, path::Path, process::ExitCode};
 
 use oer_lab_client::{
-    client::{Client, Event, Running},
+    client::{Client, Running},
     protocol::Operation,
 };
 use oer_lab_records::{
@@ -12,7 +12,7 @@ use oer_lab_records::{
         Claim,
         spectrum::{Emits, Need, Spectrum},
     },
-    laptop::{LaptopOperation, SERVED_ADDRESS},
+    laptop::{LaptopNetwork, LaptopOperation, SERVED_ADDRESS},
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
@@ -65,7 +65,7 @@ struct CheckArgs {
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum SecurityArg {
+pub(crate) enum SecurityArg {
     Wpa2,
     /// WPA2 whose management frames may be protected.
     Wpa2Offered,
@@ -79,7 +79,7 @@ enum SecurityArg {
 }
 
 impl SecurityArg {
-    const fn is(self) -> RouterSecurity {
+    pub(crate) const fn is(self) -> RouterSecurity {
         match self {
             Self::Wpa2 => RouterSecurity::Wpa2(ManagementProtection::Off),
             Self::Wpa2Offered => RouterSecurity::Wpa2(ManagementProtection::Offered),
@@ -92,7 +92,7 @@ impl SecurityArg {
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum FormatArg {
+pub(crate) enum FormatArg {
     NonHt,
     Ht20,
     Ht40,
@@ -102,7 +102,7 @@ enum FormatArg {
 
 impl FormatArg {
     /// The part of the air that it takes on `channel`.
-    fn over(self, channel: u8) -> Result<Ghz2_4Channel> {
+    pub(crate) fn over(self, channel: u8) -> Result<Ghz2_4Channel> {
         let width = match self {
             Self::NonHt | Self::Ht20 | Self::He20 => ChannelWidth::Mhz20,
             Self::Ht40 | Self::He40 if channel < 7 => ChannelWidth::Mhz40Above,
@@ -112,7 +112,7 @@ impl FormatArg {
     }
 
     /// On `channel`, the secondary where the router has an HE network's too.
-    const fn on(self, channel: u8) -> RouterFormat {
+    pub(crate) const fn on(self, channel: u8) -> RouterFormat {
         let wide = if channel < 7 {
             RouterChannelWidth::Mhz40Above
         } else {
@@ -126,11 +126,41 @@ impl FormatArg {
             Self::He40 => RouterFormat::He(wide),
         }
     }
+
+    /// The laptop's network of it on `channel`.
+    pub(crate) fn of_the_laptop(
+        self,
+        channel: u8,
+        security: RouterSecurity,
+        coexist: Option<u16>,
+    ) -> Result<LaptopNetwork> {
+        let network = match self {
+            Self::Ht20 => NetworkArg::Ht20,
+            Self::Ht40 if channel < 7 => NetworkArg::Ht40Above,
+            Self::Ht40 => NetworkArg::Ht40Below,
+            Self::NonHt | Self::He20 | Self::He40 => {
+                return Err("the laptop serves ht20 and ht40".into());
+            }
+        };
+        Ok(network.of(security, coexist, false))
+    }
 }
 
 /// Echoes each way: so many series of ten.
-const SERIES: usize = 2;
-const SENT: usize = SERIES * 10;
+pub(crate) const SERIES: usize = 2;
+pub(crate) const SENT: usize = SERIES * 10;
+
+/// The first of the channels that the stand file allows the router.
+pub(crate) fn channel() -> Result<u8> {
+    let stand =
+        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
+    stand
+        .router
+        .as_ref()
+        .and_then(|router| router.channels.first())
+        .copied()
+        .ok_or_else(|| "the stand file names no [router] with a channel".into())
+}
 
 pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -> Result<ExitCode> {
     match cli.command {
@@ -145,16 +175,7 @@ pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -
             Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
         }
         PhoneCommand::Check(args) => {
-            let stand = oer_lab_model::Stand::load(
-                &oer_os_files::Host,
-                &oer_lab_model::paths::stand_file()?,
-            )?;
-            let channel = stand
-                .router
-                .as_ref()
-                .and_then(|router| router.channels.first())
-                .copied()
-                .ok_or("the stand file names no [router] with a channel for the phone to join")?;
+            let channel = channel()?;
             if args.laptop {
                 oer_lab_fixture::hostapd::build(parent, root)?;
             }
@@ -219,7 +240,10 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
     let (ssid, passphrase) = (format!("oer-phone-{}", random(4)?), random(16)?);
     // The laptop serves as long as its operation runs, and its end tells of the network.
     let served = if args.laptop {
-        Some(serves(client, channel, args, &ssid, &passphrase)?)
+        let network = args
+            .format
+            .of_the_laptop(channel, args.security.is(), args.coexist)?;
+        Some(serves(client, channel, network, &ssid, &passphrase)?)
     } else {
         let profile = router(
             client,
@@ -287,7 +311,7 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
     }
     println!("phone to the access point: {}", said(&from_the_phone));
     let mut whole = from_the_phone.len() == SENT;
-    // The laptop has no operation that pings: its echoes are the phone's.
+    // The laptop's echoes are the phone's.
     if !args.laptop {
         let mut from_the_router = Vec::new();
         for _ in 0..SERIES {
@@ -312,51 +336,31 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
     Ok(whole)
 }
 
-/// The laptop's network of `args`, once it is on the air.
-fn serves(
+/// The laptop's `network` on `channel`, once it is on the air.
+pub(crate) fn serves(
     client: &mut Client,
     channel: u8,
-    args: &CheckArgs,
+    network: LaptopNetwork,
     ssid: &str,
     passphrase: &str,
 ) -> Result<Running> {
-    let network = match args.format {
-        FormatArg::Ht20 => NetworkArg::Ht20,
-        FormatArg::Ht40 if channel < 7 => NetworkArg::Ht40Above,
-        FormatArg::Ht40 => NetworkArg::Ht40Below,
-        FormatArg::NonHt | FormatArg::He20 | FormatArg::He40 => {
-            return Err("the laptop serves ht20 and ht40".into());
-        }
-    };
-    let mut running = client.start(Operation::Laptop {
-        request: LaptopOperation::Serve {
-            ssid: ssid.to_owned(),
-            passphrase: passphrase.to_owned(),
-            channel,
-            network: network.of(args.security.is(), args.coexist, false),
+    let (running, _) = crate::membership::begin(
+        client,
+        Operation::Laptop {
+            request: LaptopOperation::Serve {
+                ssid: ssid.to_owned(),
+                passphrase: passphrase.to_owned(),
+                channel,
+                network,
+            },
         },
-    })?;
-    loop {
-        match running.event() {
-            Event::Ready => break,
-            Event::Finished(result) => {
-                return Err(match result {
-                    Ok(_) => "the laptop's network ended before it began".into(),
-                    Err(why) => why.into(),
-                });
-            }
-            Event::Output(_) | Event::Lost(_) => {}
-        }
-    }
-    println!(
-        "network: {:?}, the laptop's, on channel {channel}",
-        args.security
-    );
+    )?;
+    println!("network: {network:?}, the laptop's, on channel {channel}");
     Ok(running)
 }
 
 /// The time of each echo in the router's report of a series, each once.
-fn answered(echoes: &serde_json::Value) -> Result<Vec<u32>> {
+pub(crate) fn answered(echoes: &serde_json::Value) -> Result<Vec<u32>> {
     let replies = echoes["replies"]
         .as_array()
         .ok_or("the router's report of its echoes names no replies")?;
@@ -373,9 +377,9 @@ fn answered(echoes: &serde_json::Value) -> Result<Vec<u32>> {
 }
 
 /// The router's address on the stand's station network (`lab/router/README.md`).
-const STATION_NETWORK: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
+pub(crate) const STATION_NETWORK: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
 
-fn said(answered_us: &[u32]) -> String {
+pub(crate) fn said(answered_us: &[u32]) -> String {
     let range = answered_us.iter().min().zip(answered_us.iter().max());
     match range {
         Some((least, most)) => format!(
