@@ -390,6 +390,11 @@ impl Message1<'_> {
 }
 
 impl Message3<'_> {
+    /// By which the client joins.
+    pub const fn akm(&self) -> Akm {
+        self.akm
+    }
+
     /// The pairwise key, for its installation, which goes before the
     /// message.
     pub const fn pairwise_key(&self) -> Ccmp128Key {

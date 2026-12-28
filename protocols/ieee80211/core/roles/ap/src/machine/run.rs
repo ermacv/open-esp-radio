@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use super::admission::{Admission, SaeAdmission};
@@ -42,10 +43,12 @@ pub(super) enum Security {
     Wpa2AndWpa3 {
         pmk: Pmk,
         credential: SaeCredential,
+        transition: PersonalTransition,
         run: Run<SaeKeys>,
     },
     Wpa3 {
         credential: SaeCredential,
+        transition: PersonalTransition,
         run: Run<SaeKeys>,
     },
 }
@@ -199,12 +202,14 @@ pub(super) enum RunStep<const CLIENTS: usize> {
     Notify(ApNotice<CLIENTS>),
 }
 
-/// A network that serves, as its steps need it: the group keys that a client is told of, and the
-/// credential with which the exchanges of a WPA3 network compute.
+/// A network that serves, as its steps need it.
 #[derive(Clone, Copy)]
 pub(super) struct Serves<'m> {
+    /// The group's keys, of which a client is told.
     pub group: Option<&'m NetworkKeys>,
-    pub credential: Option<&'m SaeCredential>,
+    /// Of a network that offers SAE: the credential with which its exchanges compute, and what a client that
+    /// came by it is told of the whole network.
+    pub sae: Option<(&'m SaeCredential, PersonalTransition)>,
 }
 
 /// What is left of a run whose clients left.
@@ -469,15 +474,30 @@ impl Security {
 
     /// What the steps of a network that serves need; `None` of one that does not.
     pub(super) fn serves(&self) -> Option<Serves<'_>> {
-        let (group, credential) = match self {
-            Self::Open(run) => (run.serving()?.group(), None),
-            Self::Wpa2 { run, .. } => (run.serving()?.group(), None),
+        Some(match self {
+            Self::Open(run) => Serves {
+                group: run.serving()?.group(),
+                sae: None,
+            },
+            Self::Wpa2 { run, .. } => Serves {
+                group: run.serving()?.group(),
+                sae: None,
+            },
             Self::Wpa2AndWpa3 {
-                run, credential, ..
+                run,
+                credential,
+                transition,
+                ..
             }
-            | Self::Wpa3 { run, credential } => (run.serving()?.group(), Some(credential)),
-        };
-        Some(Serves { group, credential })
+            | Self::Wpa3 {
+                run,
+                credential,
+                transition,
+            } => Serves {
+                group: run.serving()?.group(),
+                sae: Some((credential, *transition)),
+            },
+        })
     }
 
     /// What admits a client now: nothing unless the network serves.
