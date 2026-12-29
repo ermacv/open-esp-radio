@@ -240,6 +240,7 @@ struct Failed {
     micros: u32,
     record: PhyRecord,
     first: Option<ExhaustedWait>,
+    loopback: Option<u8>,
 }
 
 impl Failed {
@@ -261,6 +262,7 @@ fn fail(cx: &mut Cx<'_>, how: TrialFailure, at: u32) -> Result<Failed, Failure> 
             micros,
             record,
             first,
+            loopback,
         } => Ok(Failed {
             at,
             ended_well,
@@ -268,6 +270,7 @@ fn fail(cx: &mut Cx<'_>, how: TrialFailure, at: u32) -> Result<Failed, Failure> 
             micros,
             record,
             first,
+            loopback,
         }),
         other => Err(Failure::Fail(format!("fail {how:?} at {at}: {other:?}"))),
     }
@@ -385,5 +388,46 @@ pub(crate) fn fails(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     plain(cx, "end", &mut failed)?;
+    verdict(&failed)
+}
+
+/// Each poll around the writes of the TX IQ's loopback, as it is and with the command in flight
+/// ended, a good registration behind each.
+pub(crate) fn loopback(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    down(cx, "first")?;
+    let found = found(cx)?;
+    let begins = |site: &str, last: bool| {
+        let mut at = found
+            .iter()
+            .filter(|(_, one)| one.stage().starts_with(site))
+            .map(|(_, one)| one.at);
+        if last { at.next_back() } else { at.next() }
+    };
+    let next_of = |at: u32| found.iter().map(|(_, one)| one.at).find(|next| *next > at);
+    let mut polls = std::collections::BTreeSet::new();
+    for begin in [
+        begins("TxIqField", true),
+        begins("RxIqLoopback", false),
+        begins("RxIqLoopback", true),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        polls.extend(begin.saturating_sub(2)..begin + 8);
+        if let Some(end) = next_of(begin) {
+            polls.extend(end.saturating_sub(8)..end + 2);
+        }
+    }
+    for how in [TrialFailure::Time, TrialFailure::TimeHeld] {
+        for at in &polls {
+            let name = format!("{how:?}-{at}");
+            let one = fail(cx, how, *at)?;
+            keep(cx, RECEIVER, &format!("trial/{name}/failed"), &one);
+            next(cx, sender, &name, &mut failed)?;
+            down(cx, &name)?;
+        }
+    }
     verdict(&failed)
 }

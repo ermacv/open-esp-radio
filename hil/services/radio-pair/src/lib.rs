@@ -211,6 +211,8 @@ pub enum TrialAsk {
 pub enum TrialFailure {
     /// This poll and those behind it look once, until one finds its hardware not ready.
     Time,
+    /// As `Time`, and 20 us held behind the poll that ran out: the command in flight ends.
+    TimeHeld,
     /// The analog master's gate closed as the poll begins.
     Gate,
 }
@@ -246,6 +248,8 @@ pub enum Tried {
         record: PhyRecord,
         /// The first wait that ran out: the record keeps the last, a take-down's with the gate closed.
         first: Option<ExhaustedWait>,
+        /// BBTOP 0 behind a failure, bit 6 the TX IQ's loopback.
+        loopback: Option<u8>,
     },
     Refused(Refusal),
 }

@@ -438,6 +438,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                                 micros: micros_between(began, timer.now()),
                                 record: phy::phy_record_of(place.trial_record()),
                                 first: place.trial_record().trial_first.map(phy::wait_of),
+                                loopback: place.trial_record().trial_loopback,
                             }
                             .into(),
                         ));
