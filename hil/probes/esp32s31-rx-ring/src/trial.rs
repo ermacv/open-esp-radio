@@ -28,6 +28,8 @@ const SYSCON_RST_CONF: usize = 0x2010_9c10;
 const SYSCON_CLK_CONF1: usize = 0x2010_9c14;
 const SYSCON_WIFI_BB_CFG: usize = 0x2010_9c18;
 const LPCON_CLK_CONF: usize = 0x2010_f018;
+/// Bit 2, `CLK_I2C_MST_FO`: the loader leaves it set, and it holds the clock on over the gate.
+const LPCON_FORCE_ON: usize = 0x2010_f01c;
 const LPCON_RST_CONF: usize = 0x2010_f024;
 const ANA_CONF1: usize = 0x2010_f81c;
 const MARK: u32 = 0x123;
@@ -56,6 +58,8 @@ pub(crate) struct Breaker {
     cycles: CycleCounter,
     begun: Cell<u32>,
     armed: Cell<Option<(TrialFailure, u32)>>,
+    /// `CLK_CONF_FORCE_ON` as it stood before the gate was closed, until the registration has ended.
+    forced: Cell<Option<u32>>,
 }
 
 impl Breaker {
@@ -64,6 +68,7 @@ impl Breaker {
             cycles,
             begun: Cell::new(0),
             armed: Cell::new(None),
+            forced: Cell::new(None),
         }
     }
 
@@ -75,6 +80,9 @@ impl Breaker {
     /// The polls begun since it was armed.
     pub(crate) fn disarm(&self) -> u32 {
         self.armed.set(None);
+        if let Some(word) = self.forced.take() {
+            write(LPCON_FORCE_ON, word);
+        }
         self.begun.get()
     }
 
@@ -90,6 +98,9 @@ impl Breaker {
         match self.armed.get() {
             Some((TrialFailure::Time, at)) => this >= at,
             Some((TrialFailure::Gate, at)) if this >= at => {
+                let forced = read(LPCON_FORCE_ON);
+                self.forced.set(Some(forced));
+                write(LPCON_FORCE_ON, forced & !I2C_MASTER);
                 write(LPCON_CLK_CONF, read(LPCON_CLK_CONF) & !I2C_MASTER);
                 self.armed.set(None);
                 false
