@@ -38,13 +38,13 @@ pub(crate) const DATAGRAMS: usize = 2 * CHAIN;
 include!(concat!(env!("OUT_DIR"), "/chain.rs"));
 /// Of their blocks, those that the socket holds ready as it sends; the others are out with its credits. **Both together
 /// are no more than its datagrams**, however fast it sends.
-pub(crate) const AHEAD: usize = DATAGRAMS / 8 * 3;
+pub(crate) const AHEAD: usize = DATAGRAMS / 4 * 3;
 /// Beyond them the pool has blocks for a whole chain that comes meanwhile.
 const COMES: usize = CHAIN;
 /// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', what comes, and those that the port copies into.
 const POOL: usize = 11 + DATAGRAMS + COMES + COPIES;
 const NEIGHBORS: usize = 4;
-const CREDITS: usize = DATAGRAMS - AHEAD;
+const CREDITS: usize = DATAGRAMS;
 const RECEIVED: usize = DATAGRAMS;
 /// A command for each credit, one that asks for blocks and the socket's end.
 const REQUESTS: usize = CREDITS + 2;
