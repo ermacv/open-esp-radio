@@ -10,9 +10,12 @@
 //! 4.4.5; a renewal goes to the server identifier, RFC 2131, 4.1; an ACK
 //! without a lease time or subnet mask is refused, not given a default; a link
 //! that comes back with a lease runs INIT-REBOOT, RFC 2131, 3.2 and 4.4.2,
-//! its REQUEST at once and repeated on the DISCOVER's schedule until an ACK,
-//! a NAK or the lease's end. The address stays in use meanwhile (RFC 2131,
-//! 3.7), but only an ACK ends REBOOTING; the repeats never extend the lease,
+//! its REQUEST at once and three times in all on the DISCOVER's schedule.
+//! Unanswered, it discovers anew with the address in use: the link may be
+//! another network's, whose server has no record of this client and so "MUST
+//! remain silent" (4.3.2), or our server is away for a while, and gives the
+//! same address as it is back. The address goes with a NAK, with another
+//! one's ACK, or at the lease's end (3.7); no repeat extends the lease,
 //! whose times count from the REQUEST that won it.
 //!
 //! No address conflict detection: an offered address is bound without an ARP
@@ -48,14 +51,15 @@ const DISCOVER_MOST: Duration = Duration::from_secs(10);
 const REQUEST_FIRST: Duration = Duration::from_secs(5);
 /// REQUESTs to an OFFER before discovery starts again.
 const REQUEST_TRIES: u8 = 5;
-/// An INIT-REBOOT's REQUEST repeats on the DISCOVER's schedule, from
-/// [`DISCOVER_FIRST`] doubling to [`DISCOVER_MOST`], each wait jittered down
-/// by up to a quarter, until an ACK, a NAK or the lease's end: a rejoin meets
-/// the same race as a first join, its first message reaching the access point
-/// before the pairwise key and AUTHORIZED. RFC 2131, 3.7 lets a client use an
-/// unexpired lease while no server answers; asking for the whole remaining
-/// time is this client's policy. A repeat never extends the lease. RFC 2131,
-/// 4.4.5: the shortest wait between renewal or rebinding REQUESTs.
+/// REQUESTs of an INIT-REBOOT before the client discovers anew. They go on the
+/// DISCOVER's schedule, from [`DISCOVER_FIRST`] doubling, so that this takes
+/// 1.3 to 1.75 s: a rejoin meets the same race as a first join, its first
+/// message reaching the access point before the pairwise key and AUTHORIZED,
+/// and two are left. RFC 2131, 3.2 (3) leaves the number to the client and
+/// has four in 60 s as an example; this one loses nothing by asking sooner,
+/// for its address stays in use.
+const REBOOT_TRIES: u8 = 3;
+/// RFC 2131, 4.4.5: the shortest wait between renewal or rebinding REQUESTs.
 const RENEW_LEAST: Duration = Duration::from_secs(60);
 /// RFC 2132, 9.8: the subnet mask, router and domain name servers.
 const PARAMETERS: [u8; 3] = [
@@ -92,6 +96,13 @@ pub enum DhcpState {
     /// INIT-REBOOT and REBOOTING: the link came back, and a REQUEST asks to
     /// keep the lease; the address stays in use meanwhile, RFC 2131, 3.7.
     Rebooting(Lease),
+    /// Nobody answered that: a DISCOVER names the address held as the wanted
+    /// one, or a REQUEST answers an OFFER, and the address stays in use until
+    /// a server says otherwise or the lease ends.
+    // RFC 2131, Figure 5 has no such state. 3.2 (3) and 3.7 let the client use
+    // its address for the rest of the lease, and nothing forbids to discover
+    // meanwhile.
+    Reselecting(Lease),
 }
 
 impl DhcpState {
@@ -101,7 +112,8 @@ impl DhcpState {
             Self::Bound(lease)
             | Self::Renewing(lease)
             | Self::Rebinding(lease)
-            | Self::Rebooting(lease) => Some(lease),
+            | Self::Rebooting(lease)
+            | Self::Reselecting(lease) => Some(lease),
             Self::Selecting | Self::Requesting => None,
         }
     }
@@ -361,6 +373,8 @@ enum Phase {
     Selecting {
         turn: Turn,
         wait: Duration,
+        /// The lease in use, of a client that nobody let keep it.
+        held: Option<Lease>,
     },
     Requesting {
         turn: Turn,
@@ -368,6 +382,8 @@ enum Phase {
         tries: u8,
         server: Ipv4Address,
         offered: Ipv4Address,
+        /// As there.
+        held: Option<Lease>,
     },
     Bound(Lease),
     Renewing {
@@ -384,6 +400,7 @@ enum Phase {
         turn: Turn,
         taken: Taken,
         wait: Duration,
+        tries: u8,
         lease: Lease,
     },
 }
@@ -395,7 +412,8 @@ impl Phase {
             | Self::Renewing { lease, .. }
             | Self::Rebinding { lease, .. }
             | Self::Rebooting { lease, .. } => Some(lease),
-            Self::Init | Self::Selecting { .. } | Self::Requesting { .. } => None,
+            Self::Selecting { held, .. } | Self::Requesting { held, .. } => held.as_ref(),
+            Self::Init => None,
         }
     }
 
@@ -498,8 +516,14 @@ impl Client {
 
     pub(crate) const fn state(&self) -> DhcpState {
         match self.phase {
-            Phase::Init | Phase::Selecting { .. } => DhcpState::Selecting,
-            Phase::Requesting { .. } => DhcpState::Requesting,
+            Phase::Selecting {
+                held: Some(lease), ..
+            }
+            | Phase::Requesting {
+                held: Some(lease), ..
+            } => DhcpState::Reselecting(lease),
+            Phase::Init | Phase::Selecting { held: None, .. } => DhcpState::Selecting,
+            Phase::Requesting { held: None, .. } => DhcpState::Requesting,
             Phase::Bound(lease) => DhcpState::Bound(lease),
             Phase::Renewing { lease, .. } => DhcpState::Renewing(lease),
             Phase::Rebinding { lease, .. } => DhcpState::Rebinding(lease),
@@ -512,12 +536,13 @@ impl Client {
         self.began = now;
     }
 
-    /// INIT: a new transaction, its DISCOVER owed now.
-    fn restart(&mut self, now: Instant, serial: &mut Serials) {
+    /// INIT: a new transaction, its DISCOVER owed now, the lease `held` in use meanwhile.
+    fn restart(&mut self, now: Instant, held: Option<Lease>, serial: &mut Serials) {
         self.new_transaction(now);
         self.phase = Phase::Selecting {
             turn: owe(serial),
             wait: DISCOVER_FIRST,
+            held,
         };
     }
 
@@ -537,10 +562,11 @@ impl Client {
                 turn: owe(serial),
                 taken: Taken::NotYet,
                 wait: DISCOVER_FIRST,
+                tries: 0,
                 lease,
             };
         } else {
-            self.restart(now, serial);
+            self.restart(now, None, serial);
         }
     }
 
@@ -558,7 +584,7 @@ impl Client {
         for _ in 0..4 {
             if self.expired(now) {
                 // RFC 2131, 4.4.5: the client MUST stop using the address.
-                self.restart(now, serial);
+                self.restart(now, None, serial);
             }
             if self.step(now, serial) == Step::Nothing {
                 break;
@@ -573,16 +599,26 @@ impl Client {
             // A repeat keeps its transaction: a slow OFFER answers it as
             // well as the last DISCOVER.
             Phase::Selecting { turn, .. } if due(*turn) => *turn = owe(serial),
-            Phase::Requesting { turn, tries, .. } if due(*turn) => {
+            Phase::Requesting {
+                turn, tries, held, ..
+            } if due(*turn) => {
                 if *tries >= REQUEST_TRIES {
-                    self.restart(now, serial);
+                    let held = *held;
+                    self.restart(now, held, serial);
                 } else {
                     *turn = owe(serial);
                 }
             }
-            // Repeated until an answer, or the lease's end, which the tick
-            // takes before this.
-            Phase::Rebooting { turn, .. } if due(*turn) => *turn = owe(serial),
+            Phase::Rebooting {
+                turn, tries, lease, ..
+            } if due(*turn) => {
+                if *tries >= REBOOT_TRIES {
+                    let held = Some(*lease);
+                    self.restart(now, held, serial);
+                } else {
+                    *turn = owe(serial);
+                }
+            }
             Phase::Bound(lease) | Phase::Renewing { lease, .. } if now >= lease.rebind => {
                 let lease = *lease;
                 self.new_transaction(now);
@@ -623,7 +659,10 @@ impl Client {
             Phase::Bound(lease) => Some(lease.renew.min(lease.expires)),
             Phase::Renewing { lease, .. } => Some(lease.rebind.min(lease.expires)),
             Phase::Rebinding { lease, .. } | Phase::Rebooting { lease, .. } => Some(lease.expires),
-            Phase::Init | Phase::Selecting { .. } | Phase::Requesting { .. } => None,
+            Phase::Selecting { held, .. } | Phase::Requesting { held, .. } => {
+                held.as_ref().map(|lease| lease.expires)
+            }
+            Phase::Init => None,
         };
         [next, lease].into_iter().flatten().min()
     }
@@ -650,7 +689,11 @@ impl Client {
             return None;
         }
         let (kind, ciaddr, requested, server) = match &self.phase {
-            Phase::Selecting { .. } => (MessageType::Discover, None, None, None),
+            // RFC 2131, 4.4.1: the client "MAY suggest a network address".
+            Phase::Selecting { held, .. } => {
+                let wanted = held.as_ref().map(|lease| lease.ipv4.address());
+                (MessageType::Discover, None, wanted, None)
+            }
             Phase::Requesting {
                 server, offered, ..
             } => (MessageType::Request, None, Some(*offered), Some(*server)),
@@ -697,8 +740,11 @@ impl Client {
         self.end_attempt(now);
         match &mut self.phase {
             Phase::Selecting { wait, .. } => *wait = doubled(*wait),
-            Phase::Rebooting { wait, taken, .. } => {
+            Phase::Rebooting {
+                wait, taken, tries, ..
+            } => {
                 *wait = doubled(*wait);
+                *tries = tries.saturating_add(1);
                 taken.note(now);
             }
             Phase::Requesting { tries, taken, .. } => {
@@ -732,7 +778,7 @@ impl Client {
         let random = &mut self.random;
         let (turn, wait) = match &mut self.phase {
             Phase::Init | Phase::Bound(_) => return,
-            Phase::Selecting { turn, wait } | Phase::Rebooting { turn, wait, .. } => {
+            Phase::Selecting { turn, wait, .. } | Phase::Rebooting { turn, wait, .. } => {
                 (turn, random.jitter(*wait))
             }
             Phase::Requesting { turn, tries, .. } => {
@@ -801,6 +847,7 @@ impl Client {
                     tries: 0,
                     server,
                     offered: fixed.yiaddr,
+                    held: self.phase.lease().copied(),
                 };
                 Ok(())
             }
@@ -831,8 +878,9 @@ impl Client {
                 | Phase::Rebooting { .. },
                 MessageType::Nak,
             ) => {
-                // RFC 2131, Figure 5 and 3.2 (3): back to INIT.
-                self.restart(now, serial);
+                // RFC 2131, Figure 5 and 3.2 (3): back to INIT, and no address
+                // is used any more.
+                self.restart(now, None, serial);
                 Ok(())
             }
             _ => Err(DhcpDrop::Unexpected),

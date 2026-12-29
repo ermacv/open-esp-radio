@@ -140,11 +140,7 @@ pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
 pub(crate) type Journalled<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
         'h,
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
-            'a,
-            A,
-            Unmarked,
-        >,
+        oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<'a, A, Unmarked>,
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
     >;
 

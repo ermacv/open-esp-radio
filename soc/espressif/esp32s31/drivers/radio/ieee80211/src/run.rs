@@ -45,7 +45,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
 
 use crate::ClosedLine;
 
@@ -87,13 +87,13 @@ enum RunState {
 /// of the MAC stays as it is until the block is reset, and enters nobody, for the guard of the
 /// handler's line goes with it.
 #[must_use = "a run ends by its halt, whose part the radio's domain resets"]
-pub struct MacRun<M: MacPlacement = Chip, Q = Sends> {
+pub struct MacRun<M: RadioPlaces = ChipPlaces, Q = Sends> {
     open: OpenMac<M, Q>,
     state: RunState,
 }
 
 /// The view of the state the run is in ([`MacRun::now`]).
-pub enum Run<'r, M: MacPlacement = Chip, Q = Sends> {
+pub enum Run<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
     /// The MAC runs.
     Up(RunUp<'r, M, Q>),
     /// The MAC is idle, its stop request standing.
@@ -104,23 +104,23 @@ pub enum Run<'r, M: MacPlacement = Chip, Q = Sends> {
 
 /// The run while the MAC runs.
 #[must_use = "a view is used or let go; the state is the place's"]
-pub struct RunUp<'r, M: MacPlacement = Chip, Q = Sends> {
+pub struct RunUp<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
 /// The run while the MAC is quiet.
 #[must_use = "a quiet MAC receives nothing until it is resumed"]
-pub struct RunQuiet<'r, M: MacPlacement = Chip, Q = Sends> {
+pub struct RunQuiet<'r, M: RadioPlaces = ChipPlaces, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
-impl<M: MacPlacement, Q> MacRun<M, Q> {
+impl<M: RadioPlaces, Q> MacRun<M, Q> {
     /// The run of an open MAC, its walker started: the MAC's interrupt
     /// banks cleared and the handler's causes enabled, then the MAC's receive released. The
     /// handler's line is closed still: what the MAC raises waits for its opening
     /// ([`MacSeen::listen`](crate::MacSeen::listen)). The core stays open until the block's
     /// reset.
-    pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled<M::Mac>) -> Self {
+    pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled<M::WifiMac>) -> Self {
         open.mac_mut().open_interrupts();
         open.start_receive(walker);
         Self {
@@ -159,7 +159,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     pub fn halt<L: ClosedLine, K: SettleCounter + ?Sized>(
         self,
         _line: &L,
-        edge: WalkerEdge<M::Mac>,
+        edge: WalkerEdge<M::WifiMac>,
         counter: &K,
     ) -> HaltedMac<M> {
         let Self { open, state: _ } = self;
@@ -167,7 +167,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     }
 }
 
-impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
+impl<'r, M: RadioPlaces, Q> RunUp<'r, M, Q> {
     /// Ask the MAC to stop, and wait until it is idle: the PHY may tune then.
     /// `out` proves that the request cuts no chain. The walker, the ring, its
     /// keeper and both banks stay as they are.
@@ -202,7 +202,7 @@ impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
     }
 }
 
-impl<'r, M: MacPlacement> RunUp<'r, M, Silent> {
+impl<'r, M: RadioPlaces> RunUp<'r, M, Silent> {
     /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
     /// up at its opening
     /// ([`OpenMac::without_transmit`]).
@@ -218,7 +218,7 @@ impl<'r, M: MacPlacement> RunUp<'r, M, Silent> {
     }
 }
 
-impl<'r, M: MacPlacement, Q> RunQuiet<'r, M, Q> {
+impl<'r, M: RadioPlaces, Q> RunQuiet<'r, M, Q> {
     /// Let the MAC run again, on the channel that the PHY is tuned to, whose `powers` it takes
     /// before.
     pub fn resume(self, powers: &TxPowerTable) -> RunUp<'r, M, Q> {

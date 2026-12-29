@@ -1,12 +1,16 @@
 use super::*;
-use crate::radio::phy::registers::host::with_registers_memory;
+use crate::radio::phy::registers::journal::with_hardware;
+use oer_portable_machine_model::{AsWritten, JournalLog};
 
 /// Every bit set: the registration's fields at their most.
 const ALL: u32 = 0xffff_ffff;
 
 #[test]
 fn the_take_down_switches_power_enables_and_resets_off() {
-    let (read, _) = with_registers_memory(ALL, |registers| {
+    let log = JournalLog::new(AsWritten);
+    log.fill(ALL);
+    let read = with_hardware(&log, |hardware| {
+        let registers = &mut *hardware.registers;
         switch_off_parts(&mut registers.peripherals);
         let parts = &registers.peripherals;
         let baseband = parts.modem_syscon_radio.read();
@@ -23,7 +27,7 @@ fn the_take_down_switches_power_enables_and_resets_off() {
 }
 
 /// The configuration the registration writes and the take-down leaves.
-fn config<P: RadioPlacement>(
+fn config<P: RadioPlaces>(
     parts: &RadioPhyParts<P>,
 ) -> (
     oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital,
@@ -42,7 +46,10 @@ fn config<P: RadioPlacement>(
 
 #[test]
 fn configuration_is_left_for_the_next_take() {
-    let ((before, after), _) = with_registers_memory(ALL, |registers| {
+    let log = JournalLog::new(AsWritten);
+    log.fill(ALL);
+    let (before, after) = with_hardware(&log, |hardware| {
+        let registers = &mut *hardware.registers;
         let before = config(&registers.peripherals);
         switch_off_parts(&mut registers.peripherals);
         (before, config(&registers.peripherals))

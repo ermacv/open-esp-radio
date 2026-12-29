@@ -8,11 +8,9 @@
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 
 use oer_ip_espressif_fe_model::estimator::Accumulators;
 use oer_ip_espressif_fe_model::estimator::Activity;
@@ -38,7 +36,7 @@ use oer_ip_espressif_fe_block::{
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
-    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    JournalPlaces<'b, A, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

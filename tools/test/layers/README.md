@@ -439,6 +439,12 @@ roots, as the HAL scan below does, and compares what it finds with its list:
   `protocols/` and `soc/` whose return type is `bool`
   (`BOOL_TRAIT_METHODS`). A `Result<bool, _>`, a free function and an
   `impl` are not taken.
+- `an_operation_of_the_radio_is_written_over_its_places`: each function of the
+  HAL and of the radio's drivers that names the chip's places alone, by
+  `ChipPlaces` or by a type whose places are left out (`CHIP_ALONE`). Such a
+  function does not run over a journal, and no other test would tell. The
+  listed ones hand on a partition and access no register. A name brought in by
+  a glob, a type inside a body and a function made by a macro are not seen.
 
 ## HAL atoms
 

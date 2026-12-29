@@ -38,10 +38,10 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
-type Journal<'l> = JournalPlacement<'l, MacTransmitQueues<AsWritten>, Unmarked>;
+type Journal<'l> = JournalPlaces<'l, MacTransmitQueues<AsWritten>, Unmarked>;
 
 use oer_protocols_ieee80211_contracts_lower_mac::owner::{AccessPoint, Station};
 
@@ -284,10 +284,10 @@ fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
 }
 
 /// What a test is lent: the model of the queues and the device's parts.
-struct Bench<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
+struct Bench<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> {
     log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
     queues: &'a MacTransmitQueues<AsWritten>,
-    mac: &'a mut TxQueues<'m, M::Mac, DmaWindow>,
+    mac: &'a mut TxQueues<'m, M::WifiMac, DmaWindow>,
     /// The MAC at its reset, over the same registers.
     reset: &'a ResetMac<M>,
     installation: &'a mut TxInstallation<B, PLACE, COUNT, BYTES>,
@@ -299,7 +299,7 @@ struct Bench<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
     raised: &'a mut Raised,
 }
 
-impl<'m, M: MacPlacement, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
+impl<'m, M: RadioPlaces, B: Brand<Window = DmaWindow>> Bench<'_, 'm, M, B> {
     /// The device, lent for one call.
     fn device(&mut self) -> Lent<'_, 'm, M, B> {
         TxDevice {
@@ -905,7 +905,7 @@ fn a_timeout_edge_before_the_air_took_the_chain_takes_it_back() {
 }
 
 /// Whether a chain ended, as the port's transmit fact says it.
-fn has_ended<M: MacPlacement, B: Brand<Window = DmaWindow>>(
+fn has_ended<M: RadioPlaces, B: Brand<Window = DmaWindow>>(
     bench: &mut Bench<'_, '_, M, B>,
 ) -> bool {
     bench.device().has_ended() == Signal::Raised
@@ -1237,7 +1237,7 @@ fn an_aggregate_is_linked_in_the_books_order_and_told_whole_to_its_program() {
 /// The chain `chain` on [`QUEUE`] ended and sent again by `send`: the start
 /// writes what the program of an aggregate of `octets` and `count` frames
 /// does, headed by the buffer, the interface and the key's entry of `head`.
-fn assert_programmed<M: MacPlacement, B: Brand<Window = DmaWindow>>(
+fn assert_programmed<M: RadioPlaces, B: Brand<Window = DmaWindow>>(
     bench: &mut Bench<'_, '_, M, B>,
     send: impl Fn(&mut Bench<'_, '_, M, B>),
     (head, interface, entry): (Index<COUNT>, MacInterface, usize),

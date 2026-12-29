@@ -24,8 +24,8 @@ use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -46,7 +46,7 @@ use crate::{
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
-    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    JournalPlaces<'b, A, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

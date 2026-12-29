@@ -51,9 +51,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, wifi_off, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, with_phy_module,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
 };
@@ -161,7 +160,7 @@ impl Answers for Devices {
 }
 
 type Log = JournalLog<Devices, Unmarked>;
-type Placed = JournalPlacement<'static, Devices, Unmarked>;
+type Placed = JournalPlaces<'static, Devices, Unmarked>;
 type Up<'p, 'a> = Phy<'p, 'a, Time, Placed>;
 
 /// The powered sensor, in a cell because the two halves of a run by hand both use it.

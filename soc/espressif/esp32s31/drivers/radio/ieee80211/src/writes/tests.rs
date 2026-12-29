@@ -20,9 +20,9 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 
-type Mac<'j> = OpenMac<JournalPlacement<'j, AsWritten, Unmarked>>;
+type Mac<'j> = OpenMac<JournalPlaces<'j, AsWritten, Unmarked>>;
 
 const OURS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 const BSS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 9]);

@@ -23,7 +23,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     },
     tx_dc, tx_power,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 
 use crate::{
@@ -424,7 +424,7 @@ impl Family {
         counter: &Counting<'_, Devices>,
         hardware: &mut SensedHardware<
             '_,
-            JournalPlacement<'_, Devices, Mark>,
+            JournalPlaces<'_, Devices, Mark>,
             oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
         >,
         state: &mut PhyState,
@@ -449,7 +449,7 @@ impl Family {
         counter: &Counting<'_, Devices>,
         hardware: &mut SensedHardware<
             '_,
-            JournalPlacement<'_, Devices, Mark>,
+            JournalPlaces<'_, Devices, Mark>,
             oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
         >,
         state: &mut PhyState,
@@ -604,7 +604,7 @@ fn close(
     counter: &Counting<'_, Devices>,
     hardware: &mut SensedHardware<
         '_,
-        JournalPlacement<'_, Devices, Mark>,
+        JournalPlaces<'_, Devices, Mark>,
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
     >,
     state: &mut PhyState,

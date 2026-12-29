@@ -60,8 +60,8 @@ pub fn leases(cx: &mut Cx<'_>, limit: Duration) -> Result<Ipv4Addr, Failure> {
     leases_in(cx, limit, ROUTER)
 }
 
-/// The address that it leased of `server`, in whose network of 254 it lies. One of a network before is given up as the
-/// server refuses it.
+/// The address that it leased of `server`, in whose network of 254 it lies. One of a network before is given up as this
+/// server grants its own.
 pub fn leases_in(cx: &mut Cx<'_>, limit: Duration, server: Ipv4Addr) -> Result<Ipv4Addr, Failure> {
     let begun = Instant::now();
     loop {

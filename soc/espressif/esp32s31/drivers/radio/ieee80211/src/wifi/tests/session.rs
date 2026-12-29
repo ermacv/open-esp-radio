@@ -28,7 +28,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
@@ -36,7 +36,7 @@ use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 /// The memory that its receive walker reaches is of another arena in each test.
 pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>>;
 pub(super) type Log = JournalLog<Model, Unmarked>;
-pub(super) type Mac = JournalPlacement<'static, Model, Unmarked>;
+pub(super) type Mac = JournalPlaces<'static, Model, Unmarked>;
 
 /// The port's counter: the time of whatever registers the MAC has now.
 #[derive(Clone, Copy)]

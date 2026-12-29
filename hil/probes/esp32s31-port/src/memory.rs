@@ -46,9 +46,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
+use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::{
-    layouts::DmaWindow,
-    radio::ieee80211::registers::{Chip, WifiRxDmaRegisters},
+    layouts::DmaWindow, radio::ieee80211::registers::WifiRxDmaRegisters,
     system::cycles::CycleCounter,
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
@@ -127,7 +127,7 @@ impl Home for Lent {
 }
 
 pub(crate) type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
-type Served = OwnRing<PortBuffers, PLACE, RING, Chip>;
+type Served = OwnRing<PortBuffers, PLACE, RING, ChipPlaces>;
 /// The ring is served by the port's own task: the simpler of the two servers. What a level of its
 /// own buys is measured by the probe of the data path.
 type Server = TaskServer<Served, LONG_OCTETS>;
@@ -152,7 +152,7 @@ impl<'e> PortTypes for Types<'e> {
     type Layout = Layout;
     type Counter = CycleCounter;
     type Clock = crate::LevelClock;
-    type Mac = Chip;
+    type Mac = ChipPlaces;
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
     type Notify = crate::image::RadioNotify;
     type Platform = crate::radio::Sources;
@@ -370,7 +370,7 @@ pub(crate) struct Words {
 type RingParts = RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 
 /// The ring at rest.
-pub(crate) type RingAtRest = RingRest<PortBuffers, PLACE, RING, Chip>;
+pub(crate) type RingAtRest = RingRest<PortBuffers, PLACE, RING, ChipPlaces>;
 /// Its server at rest.
 pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 

@@ -247,7 +247,7 @@ fn opened(octets: usize, began: Reading<MacTime>) -> [u8; HEADER] {
 
 impl<H: Dma> KeeperRing for SuiteRing<H> {
     type Enabled = crate::ring::Enabled<Mac>;
-    type Edge = WalkerEdge<<Mac as MacPlacement>::Mac>;
+    type Edge = WalkerEdge<<Mac as RadioPlaces>::WifiMac>;
     type Spares = HandleSet<H::Brand>;
     type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = RING;

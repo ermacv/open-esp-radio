@@ -11,7 +11,7 @@
 
 use crate::radio::phy::RadioPhyRegisters;
 
-impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
+impl<P: crate::radio::places::RadioPlaces> RadioPhyRegisters<P> {
     /// The first hold of anything: the bus clock, the active ICG code and
     /// both maps.
     ///

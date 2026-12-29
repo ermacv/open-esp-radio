@@ -3,9 +3,11 @@
 //! The bank stays closed: no run opens it, since nobody starts a station's beat yet. The vendor opens
 //! it together with the beat, and so does the beat's owner, by [`Masked::publish`](crate::Masked::publish).
 
-use oer_ip_espressif_modem_pwr_block::MacPowerInterruptRegisters;
 use oer_ip_espressif_wifi_mac_block::Open;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{MacPlacement, RadioAccess};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
+    MacPowerInterrupts, RadioAccess,
+};
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::BankEnable;
 
@@ -17,16 +19,16 @@ pub enum PowerEvents {
 }
 
 /// The power bank of an open MAC, lent to its guard.
-pub struct PowerBank<'r, M: MacPlacement>(&'r mut MacPowerInterruptRegisters<M::Power>);
+pub struct PowerBank<'r, M: RadioPlaces>(&'r mut MacPowerInterrupts<M>);
 
-impl<'r, M: MacPlacement> PowerBank<'r, M> {
+impl<'r, M: RadioPlaces> PowerBank<'r, M> {
     /// The bank of the MAC that `access` holds open.
-    pub const fn of<Q>(access: &'r mut RadioAccess<M, Open<M::Mac, Q>>) -> Self {
+    pub const fn of<Q>(access: &'r mut RadioAccess<M, Open<M::WifiMac, Q>>) -> Self {
         Self(access.power_interrupts())
     }
 }
 
-impl<M: MacPlacement> BankEnable for PowerBank<'_, M> {
+impl<M: RadioPlaces> BankEnable for PowerBank<'_, M> {
     type Mask = PowerEvents;
 
     /// What an earlier run latched is cleared first, by one sample of it.

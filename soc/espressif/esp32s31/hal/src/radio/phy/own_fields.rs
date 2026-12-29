@@ -15,7 +15,8 @@
 
 use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
 
-use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
+use crate::radio::phy::registers::RadioPhyParts;
+use crate::radio::places::RadioPlaces;
 use crate::system::owner::{SharedPhyAccess, phy_blocks_mut};
 
 /// Write the PHY's own power, enable and reset fields off: the Wi-Fi
@@ -27,7 +28,7 @@ pub fn switch_off(registers: &mut impl SharedPhyAccess) {
     switch_off_parts(phy_blocks_mut(registers));
 }
 
-fn switch_off_parts<P: RadioPlacement>(blocks: &mut RadioPhyParts<P>) {
+fn switch_off_parts<P: RadioPlaces>(blocks: &mut RadioPhyParts<P>) {
     blocks.modem_syscon_radio.set_wifi(WifiEnable::Disabled);
     blocks
         .modem_syscon_radio

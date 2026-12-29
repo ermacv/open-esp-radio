@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::places::journal::JournalPlaces;
 
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
@@ -28,10 +28,7 @@ fn held(log: &Log, micros: u32) {
 }
 
 /// `run` over the open MAC of a fresh journal.
-fn over(
-    log: &mut Log,
-    run: impl for<'l> FnOnce(&mut OpenMac<JournalPlacement<'l, Model, Unmarked>>),
-) {
+fn over(log: &mut Log, run: impl for<'l> FnOnce(&mut OpenMac<JournalPlaces<'l, Model, Unmarked>>)) {
     with_mac(&*log, run);
 }
 

@@ -56,8 +56,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 mod channel;
 mod policy;
@@ -77,7 +76,7 @@ pub struct Release;
 
 /// What a run is served with: the powered sensor, the timer, the application's
 /// policy and what the PHY's operations are observed by.
-pub struct With<'w, 's, T, P: RadioPlacement, O> {
+pub struct With<'w, 's, T, P: RadioPlaces, O> {
     /// The sensor, powered: RF is open, or opened by the run.
     pub sensor: &'w mut Powered<'s, SensorSupply<P>>,
     /// The application level's timer.
@@ -98,7 +97,7 @@ enum Next<H, R, C> {
 
 /// What one turn of a run did ([`Run::turn`]).
 #[must_use = "the MAC that came home is the body's to give back"]
-pub enum Turned<M: MacPlacement> {
+pub enum Turned<P: RadioPlaces> {
     /// A channel was tuned, or was not.
     Channel(Tuned),
     /// A tracking pass ran, and each child's outcome; or it failed, and the
@@ -107,7 +106,7 @@ pub enum Turned<M: MacPlacement> {
     /// The halted MAC's block was reset.
     Halted,
     /// The MAC is home: the run is over.
-    Home(MacAtRest<M>, After),
+    Home(MacAtRest<P>, After),
 }
 
 /// What becomes of the PHY's registration after a run.
@@ -121,7 +120,7 @@ pub enum After {
 }
 
 /// The port's question for its MAC, to be answered by the run it begins.
-pub type Asked<'e, N, M> = Reply<'e, 'static, NeedsMac, Lent<M>, AtomicWaker, N>;
+pub type Asked<'e, N, P> = Reply<'e, 'static, NeedsMac, Lent<P>, AtomicWaker, N>;
 
 /// One run under Wi-Fi's level, from the MAC's lending to its home. What lies in
 /// the PHY, when its next pass is due among it, is asked of the PHY.
@@ -149,16 +148,15 @@ impl Run {
     /// # Errors
     ///
     /// The MAC back at rest: the question was refused, with what failed.
-    pub async fn begin<T, P, M, N, O>(
+    pub async fn begin<T, P, N, O>(
         on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
-        mac: UnresetMac<M>,
-        asked: Asked<'_, N, M>,
+        mac: UnresetMac<P>,
+        asked: Asked<'_, N, P>,
         with: &mut With<'_, '_, T, P, O>,
-    ) -> Result<Self, MacAtRest<M>>
+    ) -> Result<Self, MacAtRest<P>>
     where
         T: Timer + SettleCounter + WaitTally,
-        P: RadioPlacement,
-        M: MacPlacement<Radio = P>,
+        P: RadioPlaces,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -181,16 +179,15 @@ impl Run {
     /// The one wait is for what comes next: a turn let go before it came took
     /// nothing, and from there the turn runs to its end. So its caller may wait
     /// for something of its own beside it.
-    pub async fn turn<T, P, M, N, O>(
+    pub async fn turn<T, P, N, O>(
         &mut self,
         on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
-        link: &mut RunLink<N, M>,
+        link: &mut RunLink<N, P>,
         with: &mut With<'_, '_, T, P, O>,
-    ) -> Turned<M>
+    ) -> Turned<P>
     where
         T: Timer + SettleCounter + WaitTally,
-        P: RadioPlacement,
-        M: MacPlacement<Radio = P>,
+        P: RadioPlaces,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -283,17 +280,16 @@ impl Run {
 
 /// One run whole, the body of [`WifiOff::on`]: its beginning, then its turns
 /// until the MAC is home.
-pub async fn serve<T, P, M, N, O>(
+pub async fn serve<T, P, N, O>(
     on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
-    mac: UnresetMac<M>,
-    asked: Asked<'_, N, M>,
-    link: &mut RunLink<N, M>,
+    mac: UnresetMac<P>,
+    asked: Asked<'_, N, P>,
+    link: &mut RunLink<N, P>,
     with: &mut With<'_, '_, T, P, O>,
-) -> (MacAtRest<M>, After)
+) -> (MacAtRest<P>, After)
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
-    M: MacPlacement<Radio = P>,
+    P: RadioPlaces,
     N: QueueNotify,
     O: PhyObserver + Copy,
 {
@@ -320,7 +316,7 @@ async fn ready<T, P, O>(
 ) -> Result<(), NoRadio>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
     O: PhyObserver + Copy,
 {
     match phy.rf() {
@@ -350,7 +346,7 @@ where
 fn next_pass<T, P, O>(phy: &Phy<'_, '_, T, P>, with: &With<'_, '_, T, P, O>) -> Instant
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     let now = with.timer.now();
     match tracking_due(phy.state(), now, with.policy.tracking_period) {
@@ -370,7 +366,7 @@ async fn track<T, P, O>(
 ) -> Result<PhyParamTrackingOutcome, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
     O: PhyObserver + Copy,
 {
     let mut observer = with.observer;
@@ -395,7 +391,7 @@ fn tune<T, P, O>(
 ) -> Result<Option<QuarterDbm>, PhyFault>
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
     O: PhyObserver + Copy,
 {
     let Rf::Open(open) = phy.rf() else {
@@ -411,7 +407,7 @@ where
 fn width<T, P>(phy: &mut Phy<'_, '_, T, P>) -> PhyChannelWidth
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     match phy.rf() {
         Rf::Open(open) => open.channel().width,
@@ -442,7 +438,7 @@ enum Came<A, B> {
 }
 
 /// What the session owns for its life, each in its owner's frame, everything off.
-pub struct Radio<'r, 'a, T, P: RadioPlacement>
+pub struct Radio<'r, 'a, T, P: RadioPlaces>
 where
     T: Timer + SettleCounter + WaitTally,
 {
@@ -458,18 +454,17 @@ where
 /// it for good. Let go all the same, it takes the PHY down and gives the port the question back that it
 /// had in work; what it owned is gone with it, `wifi` too. Whoever wants the radio back asks for it by
 /// [`Release`], which is answered with everything down and the MAC at home.
-pub async fn session<T, P, M, N, R, O>(
+pub async fn session<T, P, N, R, O>(
     radio: Radio<'_, '_, T, P>,
-    wifi: WifiOff<M>,
-    link: &mut SessionLink<N, M>,
+    wifi: WifiOff<P>,
+    link: &mut SessionLink<N, P>,
     release: &mut Answers<Release, (), R>,
     policy: &Policy,
     observer: O,
 ) -> !
 where
     T: Timer + SettleCounter + WaitTally,
-    P: RadioPlacement,
-    M: MacPlacement<Radio = P>,
+    P: RadioPlaces,
     N: QueueNotify,
     R: QueueNotify,
     O: PhyObserver + Copy,
