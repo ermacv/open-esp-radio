@@ -58,9 +58,8 @@ type MacWords<R> =
     <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiMac;
 
 /// The placement of the modem's system words of the PHY that `R` lends.
-type Modem<R> = <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as Places>::At<
-    instances::ModemSyscon,
->;
+type Modem<R> =
+    <<R as crate::radio::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::ModemSystem;
 
 /// The parallel bus to the RF circuits, lent.
 pub fn pbus<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> fe::Pbus<On<'_, FrontEnd<R>>> {
@@ -257,8 +256,9 @@ pub fn active_power<R: SharedPhyAccess + ?Sized>(
 /// every writer of it is a `phy_*` function (BLOB_S31_WIFI_BB_CFG_WRITERS_20261214).
 pub fn modem_baseband<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut BasebandConfig<Modem<R>> {
-    &mut crate::radio::owner::phy_blocks_mut(registers).modem_syscon_radio
+) -> BasebandConfig<On<'_, Modem<R>>> {
+    let (blocks, phy) = clocked_blocks_mut(registers);
+    BasebandConfig::new(blocks.modem_syscon_radio.opened(phy))
 }
 
 /// The Wi-Fi baseband's enable as it stands.
@@ -267,8 +267,11 @@ pub fn modem_baseband<R: SharedPhyAccess + ?Sized>(
 /// branches on `WIFI_ENABLE` (bit 1): the vendor's own read of the bit (Blobray
 /// `register-accesses`, the rev0 ROM).
 pub fn wifi_baseband(registers: &impl SharedPhyContext) -> crate::types::PhyWifiEnable {
-    crate::radio::owner::phy_blocks(registers)
+    let (registers, phy) = crate::radio::owner::sealed::SharedPhyAccess::clocked_to_read(registers);
+    registers
+        .peripherals
         .modem_syscon_radio
-        .read()
+        .read(phy)
+        .read_wifi_bb_cfg()
         .wifi_enable()
 }

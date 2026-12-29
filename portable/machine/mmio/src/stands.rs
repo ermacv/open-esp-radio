@@ -302,6 +302,28 @@ impl<D: RegisterOwner, R> Shut<D, R> {
         self.owner.lent()
     }
 
+    /// The owner itself, lent for as long as `proof` is borrowed: for what it lends in turn, a line of its word whose one
+    /// type the line's block knows by the owner's own place. Nothing is written.
+    ///
+    /// ```compile_fail,E0505
+    /// use oer_portable_machine_mmio::{RegisterOwner, Shut, StandsOn};
+    /// fn work<D: RegisterOwner, C>(owner: &mut Shut<D, ()>, clock: C)
+    /// where
+    ///     D::Place: StandsOn<(), C>,
+    /// {
+    ///     let lent = owner.lent(&clock);
+    ///     drop(clock);
+    ///     let _used = lent;
+    /// }
+    /// ```
+    #[inline(always)]
+    pub const fn lent<'c, C>(&'c mut self, _proof: &'c C) -> &'c mut D
+    where
+        D::Place: StandsOn<R, C>,
+    {
+        &mut self.owner
+    }
+
     /// The owner itself, for the states of its block. Nothing is written. The way back is [`Shut::new`], where the block
     /// comes to rest.
     ///

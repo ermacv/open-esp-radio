@@ -118,7 +118,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     access.mac.close_interrupts();
                     access.mac.request_stop_without_power_save();
                     held(log, 20);
-                    super::pulse(&radio.clocks.mac_reset());
+                    super::pulse(&radio.clocks.mac_reset(&WifiBusHeld::by_a_module()));
                     radio
                         .phy
                         .write_back_in_the_mac(width, &WifiBusHeld::by_a_module());

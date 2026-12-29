@@ -6,7 +6,7 @@ use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::Shut;
 use oer_soc_espressif_esp32s31_pac::{
-    instances, modem_lpcon,
+    instances, modem_lpcon, modem_syscon,
     ownership::{CoexistencePeripherals, RadioPhyPeripherals, SharedRadioPeripherals},
 };
 
@@ -39,9 +39,8 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
         oer_soc_espressif_esp32s31_ip_pmu_block::Radio,
         P::At<instances::Pmu>,
     >,
-    pub(crate) modem_syscon_radio: oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig<
-        P::At<instances::ModemSyscon>,
-    >,
+    pub(crate) modem_syscon_radio:
+        Shut<modem_syscon::ModemSysconRadio<P::ModemSystem>, modem_syscon::clocks::Bus>,
     pub(crate) phy_fedata_recovered: Shut<fe::FrontEndData<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_iq_estimator_oracle: Shut<fe::Estimator<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) modem_lpcon_phy_tick:
@@ -80,10 +79,7 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
                 active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                     parts.pmu_active_ck_power,
                 ),
-                modem_syscon_radio:
-                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig::new(
-                        parts.modem_syscon_radio,
-                    ),
+                modem_syscon_radio: parts.modem_syscon_radio,
                 phy_fedata_recovered: parts.phy_fedata_recovered,
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
                 modem_lpcon_phy_tick: parts.modem_lpcon_phy_tick,
