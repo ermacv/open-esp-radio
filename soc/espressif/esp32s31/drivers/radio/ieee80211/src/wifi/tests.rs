@@ -774,7 +774,7 @@ enum Wrong {
     Phy,
 }
 
-type Writes = Vec<(u32, u32)>;
+type Writes = Vec<oer_portable_machine_model::Access>;
 
 /// The words that hold something, by their memory and offset.
 type Words = std::collections::BTreeMap<(&'static str, u32), u32>;
@@ -791,7 +791,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     type Port = TestPort<'p, 'id, H, L>;
     type Record = Writes;
     type State = Words;
-    type Programmed = (&'static str, u32, u32);
+    type Programmed = oer_portable_machine_model::Access;
     type InterfaceState = Words;
 
     fn port(&mut self) -> &mut Self::Port {
@@ -954,7 +954,6 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             .accesses()
             .into_iter()
             .filter(|access| access.direction == Direction::Write)
-            .map(|access| (access.offset.get(), access.value))
             .collect()
     }
     /// The words that do not hold what a running chip begins with, Wi-Fi's level being the session's: a memory comes to be with the first block over
@@ -971,13 +970,25 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         named(words)
     }
     fn interface_record<I: InterfaceRole>(&self) -> Vec<Self::Programmed> {
-        let accesses = self.session.log().accesses();
+        let log = self.session.log();
+        let accesses = log.accesses();
+        // The bits of each word that are the interface's, by its place.
+        let bits: std::collections::BTreeMap<_, _> = log
+            .memories()
+            .into_iter()
+            .flat_map(|(region, words)| {
+                let offsets = (0..words.len()).map(|index| 4 * index);
+                offsets.filter_map(move |offset| {
+                    let at = oer_portable_values_address_space::Offset::of_usize(offset)?;
+                    let place = oer_portable_machine_model::Place::at(region, at);
+                    Some((place, whose::bits(I::ROLE, region, offset)))
+                })
+            })
+            .collect();
         accesses
             .into_iter()
             .filter(|access| access.direction == Direction::Write)
-            .map(|access| (access.region, access.offset.get(), access.value))
-            .filter(|(region, offset, _)| whose::bits(I::ROLE, *region, *offset as usize) != 0)
-            .map(|(region, offset, value)| (region.name(), offset, value))
+            .filter(|access| bits.get(&access.place()).is_some_and(|bits| *bits != 0))
             .collect()
     }
     fn interface_state<I: InterfaceRole>(&self) -> Words {

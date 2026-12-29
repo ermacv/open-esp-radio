@@ -2,7 +2,9 @@
 //! agreements and its clock lie in, by the blocks' own geometry.
 
 use core::ops::RangeInclusive;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::TSF_LOAD_REQUEST;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
+    TSF_LOAD_REQUEST, mac_words as words,
+};
 use std::collections::BTreeMap;
 
 use oer_ip_espressif_wifi_mac_block::interface_index;
@@ -138,27 +140,25 @@ fn holds(region: Region, offset: usize, held: impl Fn(usize) -> u32) -> bool {
     }
 }
 
-/// The control words of the extra bank's live entries, by their number, as the writes of `log` left
+/// The traffic identifiers of the extra bank's live entries, by their number, as the writes of `log` left
 /// them: an entry takes the window's words at a commit.
 fn extra_agreements(log: &[Access]) -> BTreeMap<u32, u32> {
-    let (mut window, mut entries) = (0, BTreeMap::new());
-    let writes = log
-        .iter()
-        .filter(|at| at.region == wifi_mac::REGION && at.direction == Direction::Write);
-    for access in writes {
-        match access.offset.get() as usize {
-            extra_softap_rx_block_ack_control::OFFSET => window = access.value,
-            rx_block_ack_agreement_update::OFFSET
-                if access.value & rx_block_ack_agreement_update::EXTRA_SOFTAP_COMMIT_MASK != 0 =>
-            {
-                let entry = window & extra_softap_rx_block_ack_control::INDEX_MASK;
-                if window & extra_softap_rx_block_ack_control::VALID_MASK == 0 {
-                    entries.remove(&entry);
-                } else {
-                    entries.insert(entry, window);
-                }
+    let (mut window, mut entries) = (None, BTreeMap::new());
+    for write in log.iter().filter(|at| at.direction == Direction::Write) {
+        let control = write.by(|at| words(at).read_extra_softap_rx_block_ack_control());
+        window = control.or(window);
+        let commit = write.by(|at| {
+            words(at)
+                .read_rx_block_ack_agreement_update()
+                .extra_softap_commit()
+        });
+        if let (Some(true), Some(window)) = (commit, window) {
+            let entry = window.index().get();
+            if window.valid() {
+                entries.insert(entry, window.tid().get());
+            } else {
+                entries.remove(&entry);
             }
-            _ => {}
         }
     }
     entries
@@ -182,7 +182,8 @@ pub(super) fn state(role: VifRole, words: Vec<((Region, u32), u32)>, log: &[Acce
     }
     if role == VifRole::AccessPoint {
         let entries = extra_agreements(log).into_iter();
-        state.extend(entries.map(|(entry, control)| (("extra agreements", entry), control)));
+        // A number of zero is a word that holds nothing.
+        state.extend(entries.map(|(entry, tid)| (("extra agreements", entry), tid + 1)));
     }
     state
 }

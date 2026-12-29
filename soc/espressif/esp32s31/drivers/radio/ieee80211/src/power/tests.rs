@@ -2,7 +2,7 @@
 
 extern crate std;
 
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
@@ -22,62 +22,24 @@ fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, FromFacts, Un
     with_mac_parts(log, |parts| body(log, parts));
 }
 
-/// The writes `log` holds from access `from` on.
-fn writes(log: &Log, from: usize) -> Vec<Access> {
-    let made = log.accesses().split_off(from);
-    made.into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .collect()
-}
-
-/// The writes `body` makes.
-fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
-    let from = log.accesses().len();
-    body();
-    writes(log, from)
-}
-
-/// The bank opens masked first, then without what an earlier one
-/// latched, then with its own event: an old cause is not taken for a new one.
+/// The bank opens masked first, then without what stood in it, by the one sample that found it, then with its own
+/// event: an old cause is not taken for a new one. Over a bank where nothing stands and over one with causes left.
 #[test]
 fn the_bank_opens_without_what_was_latched() {
-    over(0, |log, parts| {
-        let MacParts { mut access, .. } = parts;
-        let power = access.power_interrupts();
-        let mut steps = writes_of(log, || power.mask_all_power_interrupts());
-        steps.extend(writes_of(log, || power.clear_standing_power_interrupts()));
-        steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
-        let from = log.accesses().len();
-        let mut bank = PowerBank::of(&mut access);
-        let open = Masked::take(&mut bank).publish(PowerEvents::StationTbtt);
-        assert_eq!(writes(log, from), steps);
-        drop(open);
-    });
-}
-
-/// The order of an opening: the bank masked, then one sample of what stands,
-/// then that sample alone cleared, then the run's own event enabled.
-#[test]
-fn an_opening_clears_what_it_sampled_after_the_mask() {
-    over(0x5a5a_5a5a, |log, parts| {
-        let MacParts { mut access, .. } = parts;
-        let mut bank = PowerBank::of(&mut access);
-        let masked = Masked::take(&mut bank);
-        let from = log.accesses().len();
-        let open = masked.publish(PowerEvents::StationTbtt);
-        let made = log.accesses().split_off(from);
-        let [_, mask, sample, clear, _, enable] = made.as_slice() else {
-            panic!("the mask, the sample, its clear and the enable: {made:?}");
-        };
-        assert_eq!((mask.direction, mask.value), (Direction::Write, 0));
-        assert_eq!(sample.direction, Direction::Read);
-        assert_ne!(sample.offset, mask.offset);
-        assert_eq!(
-            (clear.direction, clear.value),
-            (Direction::Write, sample.value)
-        );
-        assert_eq!(enable.offset, mask.offset);
-        assert_ne!(enable.value, 0);
-        drop(open);
-    });
+    for fill in [0, 0x5a5a_5a5a] {
+        let mut steps = Vec::new();
+        over(fill, |log, MacParts { mut access, .. }| {
+            let power = access.power_interrupts();
+            power.mask_all_power_interrupts();
+            power.clear_standing_power_interrupts();
+            power.enable_station_tbtt_interrupt();
+            steps = log.accesses();
+        });
+        over(fill, |log, MacParts { mut access, .. }| {
+            let mut bank = PowerBank::of(&mut access);
+            let open = Masked::take(&mut bank).publish(PowerEvents::StationTbtt);
+            assert_eq!(log.accesses(), steps, "over {fill:#x}");
+            drop(open);
+        });
+    }
 }
