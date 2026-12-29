@@ -509,6 +509,7 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
         Planed::Time(Time::Wait {
             word: WORD,
             bound,
+            pace: None,
             ended,
         })
     };
