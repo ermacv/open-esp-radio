@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
+use oer_portable_machine_mmio::hook::Hook as _;
 use oer_portable_machine_model::{Direction, JournalLog, RunInstant};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
@@ -159,9 +159,13 @@ fn changed(log: &JournalLog<Chip>) -> Turned {
         regions::wifi_bb::REGION,
         regions::wifi_mac::REGION,
     ];
-    // The stores made once more, whose memory says what each changed.
+    // The stores made once more over the reset values, whose memory says what each changed.
     let again = JournalLog::<FromFacts>::new(FromFacts);
-    again.fill(0);
+    let _memories = [
+        again.memory::<regions::fe::Instance>(),
+        again.memory::<regions::wifi_bb::Instance>(),
+        again.memory::<regions::wifi_mac::Instance>(),
+    ];
     let mut changed = Turned::new();
     for access in log.accesses() {
         if !blocks.contains(&access.region) || access.direction == Direction::Read {
@@ -203,7 +207,6 @@ fn turn_over_the_analog(log: &JournalLog<Chip>) {
 
 /// The places that a use leaves other than usual to the end of the next registration, with the bits.
 fn left_for_good() -> BTreeMap<Place, u32> {
-    use fe::word_0440_opaque as pulse;
     use oer_ip_espressif_coex_block::registers::{configuration, disable_control};
     // The PHY's timer of the arbiter is the fifth.
     let timer = |first: usize, stride: usize| {
@@ -213,11 +216,6 @@ fn left_for_good() -> BTreeMap<Place, u32> {
         )
     };
     BTreeMap::from([
-        // The pulse of the front end's reset in a wake: cleared and set, so whole from either value.
-        (
-            front_end(pulse::OFFSET),
-            pulse::TX_RX_RESET_BIT_25_MASK | pulse::TX_RX_RESET_BIT_26_MASK,
-        ),
         // The arbiter's timer behind a request that was withdrawn: off, and each request writes its words.
         (
             timer(configuration::OFFSET, configuration::STRIDE),
@@ -295,12 +293,18 @@ fn a_use_that_fails_leaves_nothing_for_the_next_calibration() {
 
 /// Nothing that the PHY ever changed has to stand at a value for a registration to end as usual: it writes every bit.
 /// This is of the end alone: a bit written late stands other while a result is read, and the tests above and those
-/// behind a failure look at that.
+/// behind a failure look at that. The pulse of the front end's reset in a wake clears its two bits and sets them,
+/// so it is whole from either value, and a registration does not write them.
 #[test]
 fn a_registration_ends_as_usual_whatever_bits_the_phy_left() {
+    use oer_ip_espressif_fe_block::registers::word_0440_opaque as pulse;
     let [_, usual] = references().map(Walk::ended);
     let made = behind_uses(&USES, Late::None, Bits::TurnedOver);
-    let left = left_for_good();
+    let mut left = left_for_good();
+    left.insert(
+        front_end(pulse::OFFSET),
+        pulse::TX_RX_RESET_BIT_25_MASK | pulse::TX_RX_RESET_BIT_26_MASK,
+    );
     let mut parts = Walk::of(made.next).ended().parts_from(&usual);
     parts.retain(|place, bits| *bits & !left.get(place).copied().unwrap_or(0) != 0);
     assert_eq!(parts, BTreeMap::new());

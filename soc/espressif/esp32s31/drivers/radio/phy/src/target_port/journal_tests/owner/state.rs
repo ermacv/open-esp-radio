@@ -30,7 +30,7 @@ fn devices() -> Devices {
     devices
 }
 
-/// A close and a wake leave every word and every analog register as they found it, but for three
+/// A close and a wake leave every word and every analog register as they found it, but for two
 /// that the wake leaves otherwise, each as the vendor's wake does (the comparison `wake`).
 #[test]
 fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
@@ -47,9 +47,6 @@ fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
         assert_eq!(
             parted(&before, &every(log)),
             [
-                // The front end's reset pulsed (`phy_fe_txrx_reset`), which a registration does not
-                // do: it ends with its two bits set, and nothing of ours clears them.
-                "Fe+0x440 0x00000000 -> 0x06000000",
                 // The 11b receiver's window: `phy_bb_agc_reg_update` stores the whole word behind
                 // `phy_reg_update_new` here, and before it in a registration.
                 "WifiBb+0x104 0x06acc7c0 -> 0x06acc7c8",
