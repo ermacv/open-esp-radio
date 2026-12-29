@@ -103,7 +103,7 @@ impl RadioPartitions {
 /// ```compile_fail,E0382
 /// use core::mem::MaybeUninit;
 /// use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
-/// use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
+/// use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 ///
 /// # fn split_twice(hardware: RadioHardware, one: Reference, other: Reference) {
 /// let (mut first, mut second) = (MaybeUninit::<RadioDomain>::uninit(), MaybeUninit::<RadioDomain>::uninit());
