@@ -450,6 +450,7 @@ impl EventSink<DataEvent> for Told {
             DataEvent::BlockAckStartsAhead { frames, .. } => self.before_start = frames,
             DataEvent::AloneSettled { .. }
             | DataEvent::MsduRefused(_)
+            | DataEvent::NextChain(_)
             | DataEvent::BlockAckOverstated { .. } => {}
         }
     }

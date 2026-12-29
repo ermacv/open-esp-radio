@@ -903,7 +903,7 @@ step! {
                 let access_point = clients!(engine);
                 let done = match (flows, told) {
                     (Data::Flowing, Some(told)) => {
-                        access_point.plane.protects(told);
+                        access_point.plane.protects(told, turn.port);
                         Done::Done
                     }
                     (Data::Flowing | Data::Stopped | Data::Rested, _) => Done::Stopped,
@@ -976,7 +976,7 @@ step! {
         let access_point = clients!(engine);
         access_point.plane.join(bss.facts.bss);
         // Its own rates and its preamble hold from now on, whether its members ask for more or not.
-        access_point.plane.protects(bss.asks());
+        access_point.plane.protects(bss.asks(), turn.port);
         // The first beacon is due at the zero, behind everything that it stands for.
         let zero = match access_point.clock.now() {
             TsfNow::Stopped(stands) => stands.start(turn.port).zero(),

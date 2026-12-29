@@ -860,6 +860,26 @@ of its order. The clause lets the last MPDU be tried once more, first and alone:
 (10.23.2.2): one that the air was denied to, that was withdrawn or outlived its time leaves it where it
 was.
 
+**The next chain is made ready while one is on the air, and goes before the settlement of that one.** At
+the end of an intake the engine makes ready, behind a chain out of a category, the category's next
+publication when it lies whole: when nothing that the network answers or is granted would make it longer.
+Whose it is the accounts of the air say, the chain on the air taken as charged. Its rate is chosen then,
+before the end of the one ahead teaches anything: behind a whole end that is one chain's delay in going
+up. When the chain ahead ends, the ready one goes first if every frame of the other was acknowledged, its
+BlockAck said nothing of a number that never went, and nothing is to go before it; the backoff is drawn
+and the lifetime worked out there. What takes it back:
+
+| What | Where it is held |
+|---|---|
+| a frame missed, no answer, a collision, a reset | the settlement, and the publication behind it as ever |
+| a key, the receive rule, a frame withdrawn or written again, the link's end | the port, by itself |
+| an agreement that begins or ends, another word of the BSS on contention, width, colour or protection | the plane's methods that change it, which are given the port; a word that says the same takes nothing back |
+| an own frame that waits, a beacon that lies, the group's window, a link that is held, a client asleep, the gate, a frame past its lifetime | asked at the end, and remembered from nowhere |
+
+A more important category takes nothing back: it has a hardware queue of its own. Neither does a peer that
+came to have less air, nor a client whose poll came behind it: each waits for one chain more, as behind a
+published one. `DataEvent::NextChain` tells of each what became of it; the port's probe counts them.
+
 `DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
 acknowledged frames are delivered; missing ones are kept where they lie,
 with the same numbers, until their MSDU's lifetime runs out, or their

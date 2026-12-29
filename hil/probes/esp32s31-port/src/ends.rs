@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
-    events::{AloneEnd, DataEvent},
+    events::{AloneEnd, DataEvent, NextChain},
     heard::{Heard as HeardUnit, Shares, Stranger, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, Receives, Sends},
@@ -310,6 +310,21 @@ impl Steady {
         });
     }
 
+    /// What became of a chain that was made ready, or that one is.
+    fn next(&self, next: NextChain) {
+        let mut settled = self.settled.get();
+        let of = &mut settled.next;
+        let count = match next {
+            NextChain::Ready => &mut of.ready,
+            NextChain::Went => &mut of.went,
+            NextChain::Missed => &mut of.missed,
+            NextChain::Unanswered => &mut of.unanswered,
+            NextChain::Held => &mut of.held,
+        };
+        *count = count.saturating_add(1);
+        self.settled.set(settled);
+    }
+
     /// A chain settled, its end of the kind that `of` names.
     fn settles(&self, of: impl FnOnce(&mut Settled) -> &mut u16) {
         self.chains.set(self.chains.get().wrapping_add(1));
@@ -437,6 +452,7 @@ impl EventSink<DataEvent> for Losses {
                 self.lost = self.lost.saturating_add(1);
             }
             DataEvent::AloneSettled { end, .. } => self.steady.ended(end),
+            DataEvent::NextChain(next) => self.steady.next(next),
             DataEvent::AggregateSettled(_)
             | DataEvent::BlockAckOverstated { .. }
             | DataEvent::BlockAckStartsAhead { .. } => {}

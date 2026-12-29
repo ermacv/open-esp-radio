@@ -57,7 +57,7 @@ use crate::events::{DataEvent, DataLoss, Overstated};
 use crate::names::{PeerOf, PeerSet, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
-use crate::queues::{QueueId, QueueSet, TxList};
+use crate::queues::{AirTime, QueueId, QueueSet, TxList};
 use crate::record::{
     Attempt, Believes, Ended, EngineTx, Frame, GivenUp, Holds, LinkSerial, Miss, NextWindow,
     OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
@@ -74,12 +74,12 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNE
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
-    EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish,
-    Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Station, SupportedEdca,
-    TxResponse, VifRole, WindowExponent,
+    EdcaParameterSet, Frames, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
+    LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Prepared, Protection,
+    Publish, Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Start, Station,
+    SupportedEdca, TxContender, TxResponse, VifRole, WindowExponent,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs, TxEstimate};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
@@ -536,6 +536,9 @@ pub(crate) struct Linked<X> {
     /// held: what a publication is lent for at the most, so that a peer that is slow gathers no more
     /// than goes.
     held: ByCategory<u8>,
+    /// Of each category, what one attempt of its last aggregate costs the air: whose turn it is behind a
+    /// chain that no account has yet ([`TxQueues::least_air_behind`](crate::queues::TxQueues::least_air_behind)).
+    costs: ByCategory<Option<AirTime>>,
     /// When it was made, or its data was let go last, after it waited: no frame's lifetime
     /// counts from before ([`Frame::could_go`]).
     pub(crate) let_go: Instant,
@@ -552,6 +555,7 @@ impl<X> Linked<X> {
             generation,
             under: [Under::Runs; 8],
             held: ByCategory::from_fn(|_| u8::MAX),
+            costs: ByCategory::from_fn(|_| None),
             given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
             wants: Priorities::EMPTY,
             idle: [Idle::Never; 8],
@@ -777,26 +781,8 @@ impl<X> Linked<X> {
             Some(Given { going, came }) => (Some(&*going), Some(came)),
             None => (None, None),
         };
-        let mut publication = Publication {
-            bss: air.bss,
-            policy: air.policy,
-            linked: self,
-            queue,
-            rates,
-            form,
-            rule,
-            key,
-            going,
-            now,
-            head: Head::Asked,
-            contention: Contending {
-                edca: &air.bss.edca,
-                category,
-                window: air.window,
-            },
-            draws,
-            brand: PhantomData,
-        };
+        let order = Order { form, rule, key };
+        let mut publication = self.publication(air, queue, (order, going), (now, rates, draws));
         let published = port.publish(queue.list(), &mut publication);
         let head = publication.head;
         match published {
@@ -804,9 +790,7 @@ impl<X> Linked<X> {
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
                 }
-                if let Head::Joining(joining) = &head {
-                    *self.held.at_mut(category) = joining.held();
-                }
+                self.bounded(category, &head);
                 if let (Head::Given(id, ..), Some(came)) = (head, came) {
                     *came = Came::Went(id);
                 }
@@ -824,6 +808,93 @@ impl<X> Linked<X> {
             }
         };
         self.head_over(port, queue, (loss, sequence), came, events)
+    }
+
+    /// The publication of the frames of `queue` that wait.
+    fn publication<'p, 'r, 'c, K, R, D, const PEERS: usize>(
+        &'p self,
+        air: Air<'p, K>,
+        queue: QueueId<PEERS>,
+        (Order { form, rule, key }, going): (Order, Option<&'p Going<'c, K>>),
+        (now, rates, draws): (Instant, &'r mut R, &'r mut D),
+    ) -> Publication<'p, 'r, 'c, K, X, R, D, PEERS> {
+        Publication {
+            bss: air.bss,
+            policy: air.policy,
+            linked: self,
+            queue,
+            rates,
+            form,
+            rule,
+            key,
+            going,
+            now,
+            head: Head::Asked,
+            contention: Contending {
+                edca: &air.bss.edca,
+                category: queue.category(),
+                window: air.window,
+            },
+            draws,
+            brand: PhantomData,
+        }
+    }
+
+    /// The last aggregate of `category` is the one that `head` began: what its bound held, and what it
+    /// costs.
+    fn bounded(&mut self, category: WmmAccessCategory, head: &Head) {
+        if let Head::Joining(joining) = head {
+            *self.held.at_mut(category) = joining.held();
+            *self.costs.at_mut(category) = joining.cost();
+        }
+    }
+
+    /// Make the frames of `queue` that wait ready behind the chain out ([`TxPort::prepare`]).
+    ///
+    /// The rate is chosen here, before the end of the chain ahead has taught anything: behind a whole
+    /// end, the only one behind which this chain goes, the controller goes up one chain later than it
+    /// would have. A fall comes in time, for a chain that missed a frame takes this one back.
+    pub(crate) fn prepare<
+        'id,
+        'c,
+        P,
+        K: Ieee80211Capabilities,
+        R,
+        D,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        air: Air<'_, K>,
+        queue: QueueId<PEERS>,
+        order: Order,
+        starting: &mut Starting<'_, R, D>,
+    ) -> Prepared
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'c, K, X, PEERS>,
+        D: BackoffSource,
+    {
+        let turn = (starting.now, &mut *starting.rates, &mut *starting.draws);
+        let mut publication = self.publication(air, queue, (order, None), turn);
+        let prepared = port.prepare(queue.list(), &mut publication);
+        let head = publication.head;
+        if prepared == Prepared::Ready {
+            self.bounded(queue.category(), &head);
+        }
+        prepared
+    }
+
+    /// The chain of `category` that was ready went, its last number `last`: it is the one given last.
+    pub(crate) fn next_went(&mut self, category: WmmAccessCategory, last: SequenceNumber) {
+        *self.given.at_mut(category) = last;
+    }
+
+    /// What the last aggregate of `category` costs the air.
+    pub(crate) fn costs(&self, category: WmmAccessCategory) -> Option<AirTime> {
+        *self.costs.at(category)
     }
 
     /// Withdraw the head of `queue`, of the number `sequence`, which is not to go any more for `loss`.
@@ -1021,7 +1092,17 @@ impl<X> Linked<X> {
 
     /// A transmit agreement of `tid` runs from now on, with `window`. It may be idle for as long as
     /// it is ([`Self::idles`]).
-    pub(crate) fn agreement(&mut self, tid: WmmUserPriority, window: TxWindow) {
+    ///
+    /// What is ready went by none: it is taken back.
+    pub(crate) fn agreement<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        tid: WmmUserPriority,
+        window: TxWindow,
+        port: &mut P,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        take_back(port);
         *tid.select_mut(&mut self.link.windows) = Some(window);
         self.wants = self.wants.without(tid);
         *tid.select_mut(&mut self.idle) = Idle::Never;
@@ -1058,6 +1139,7 @@ impl<X> Linked<X> {
         if tid.select_mut(&mut self.link.windows).take().is_none() {
             return;
         }
+        take_back(port);
         *tid.select_mut(&mut self.idle) = Idle::Never;
         let list = queue.list();
         if port.queue(list).out.get() != 0 {
@@ -1589,7 +1671,19 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// beacons announced them. Each access category's window is held inside its new
     /// bounds; a chain on the air keeps the contention it started with, and
     /// the next start contends by the new set.
-    pub fn follow(&mut self, bss: BssData<K>) {
+    ///
+    /// What is ready was made by the old: it is taken back, but not for a word that says the same.
+    pub fn follow<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        bss: BssData<K>,
+        port: &mut P,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        if self.bss == bss {
+            return;
+        }
+        take_back(port);
         let edca = bss.edca;
         self.bss = bss;
         for (category, window) in self.windows.each_mut() {
@@ -1598,7 +1692,16 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The protection facts of the interface's BSS are these from now on.
-    pub(crate) fn protects(&mut self, protection: BssProtection) {
+    pub(crate) fn protects<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        protection: BssProtection,
+        port: &mut P,
+    ) where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        if self.bss.protection != protection {
+            take_back(port);
+        }
         self.bss.protection = protection;
     }
 
@@ -1782,6 +1885,74 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         linked.publish_head(port, air, queue.id(), (order, given), starting, events)
     }
 
+    /// Make the frames of `queue` that wait ready behind the chain that its hardware queue has out.
+    pub(crate) fn prepare<
+        'id,
+        'c,
+        P,
+        R,
+        D,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        queue: QueueOf<I, COUNT>,
+        order: Order,
+        starting: &mut Starting<'_, R, D>,
+    ) -> Prepared
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'c, K, X, PEERS>,
+        D: BackoffSource,
+    {
+        let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
+            return Prepared::Nothing;
+        };
+        let air = Air {
+            bss: &self.bss,
+            policy: ProtectionPolicy::new(self.bss.protection, self.rts),
+            window: *self.windows.at(queue.category()),
+        };
+        linked.prepare(port, air, queue.id(), order, starting)
+    }
+
+    /// How the chain `ready` of `queue` starts at `now`, behind one of its category that was
+    /// acknowledged whole: with the least window where that one was of `role`, this interface, whose
+    /// window its settlement sets so, and with the interface's own behind another's. `None`: a frame
+    /// of it outlived its time.
+    ///
+    /// Its frames lie in the order of their times, so the last has the most left.
+    pub(crate) fn starts<Q>(
+        &self,
+        queue: QueueOf<I, COUNT>,
+        ready: &Frames<'_, Q, Frame>,
+        role: VifRole,
+        now: Instant,
+        draws: &mut impl BackoffSource,
+    ) -> Option<Start<K>> {
+        let linked = self.linked(queue.peer())?;
+        let category = queue.category();
+        let edca = &self.bss.edca;
+        if expired(ready.head, linked.let_go, now, edca.msdu_lifetime(category)) {
+            return None;
+        }
+        let contending = Contending {
+            edca,
+            category,
+            window: if role == I::ROLE {
+                edca.least(category)
+            } else {
+                *self.windows.at(category)
+            },
+        };
+        Some(Start {
+            contention: contending.start(draws),
+            lifetime: contending.lifetime(now, linked.let_go, ready.last, core::iter::empty()),
+        })
+    }
+
     /// What a chain of the interface in `category` contends by.
     pub(crate) fn air(&self, category: WmmAccessCategory) -> Air<'_, K> {
         Air {
@@ -1889,6 +2060,16 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 }
 
+/// What a chain is made of changes: each that is ready is none.
+fn take_back<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(port: &mut P)
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    for category in WmmAccessCategory::ALL {
+        port.unprepare(TxContender::Category(category));
+    }
+}
+
 /// Tell `events` that a BlockAck of `tid` said more than was sent.
 fn report_overstated(
     events: &mut impl EventSink<DataEvent>,
@@ -1970,6 +2151,8 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
                 // Its caller writes nothing of its own.
                 manner: |_, _: &Frame| None,
             },
+            // Nobody makes a chain ready here.
+            |_| None,
             events,
         )?;
         let Settled::Data(ended) = ended else {
@@ -2004,6 +2187,8 @@ pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, con
                 settling: |_| Settling::Resting,
                 manner: |_, _: &Frame| None,
             },
+            // Nobody makes a chain ready here.
+            |_| None,
             events,
         );
         if ended.is_none() {
@@ -2201,6 +2386,15 @@ impl Joining {
         let held = octets.checked_div(self.length.octets().get().into());
         held.and_then(|held| u8::try_from(held).ok())
             .unwrap_or(u8::MAX)
+    }
+
+    /// What one attempt of it costs the air; none where that cannot be told.
+    fn cost(&self) -> Option<AirTime> {
+        let phy = (self.rate, self.protection());
+        match cost::transmission(phy, self.length.octets(), TxResponse::BlockAck) {
+            TxEstimate::Estimated(airtime) => AirTime::of(airtime),
+            TxEstimate::Unknown => None,
+        }
     }
 
     /// What goes ahead of the aggregate as long as it is now.

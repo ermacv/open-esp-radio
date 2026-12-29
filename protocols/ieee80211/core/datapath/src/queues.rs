@@ -93,6 +93,16 @@ pub enum TxList<const PEERS: usize> {
     Own(VifRole, OwnList),
 }
 
+impl<const PEERS: usize> TxList<PEERS> {
+    /// The queue, when the list is a peer's data.
+    pub const fn data(self) -> Option<QueueId<PEERS>> {
+        match self {
+            Self::Data(queue) => Some(queue),
+            Self::Own(..) => None,
+        }
+    }
+}
+
 /// A list of an interface's own. A list goes from its head alone, so what may lie while another goes
 /// has a list of its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -603,6 +613,26 @@ impl<const PEERS: usize> TxQueues<PEERS> {
             .min_by_key(|queue| self.taken(*queue))
     }
 
+    /// The same, where a chain of `out` is on the air that no account has yet and that costs `cost`, or
+    /// as much as the dearest where that is not known.
+    pub fn least_air_behind(
+        &self,
+        among: &QueueSet<PEERS>,
+        (out, cost): (QueueId<PEERS>, Option<AirTime>),
+    ) -> Option<QueueId<PEERS>> {
+        let cost = cost.unwrap_or_else(|| self.dearest.max(AirTime::LEAST));
+        among.each_of(out.category()).min_by_key(|queue| {
+            let (mut peer, mut own) = self.taken(*queue);
+            if queue.peer() == out.peer() {
+                peer.add(cost);
+            }
+            if *queue == out {
+                own.add(cost);
+            }
+            (peer, own)
+        })
+    }
+
     /// One attempt of `queue` ended, costing `cost`: its queue and its peer
     /// take it once. An attempt of unknown cost takes the dearest known
     /// one, never nothing.
@@ -654,7 +684,7 @@ impl AirTime {
     const LEAST: Self = Self(1);
 
     /// What an attempt of `airtime` took; `None` past the account's bits, which says nothing of it.
-    fn of(airtime: Duration) -> Option<Self> {
+    pub(crate) fn of(airtime: Duration) -> Option<Self> {
         u32::try_from(airtime.as_micros()).ok().map(Self)
     }
 

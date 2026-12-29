@@ -181,12 +181,15 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
             }),
         );
         // Every exchange lasts longer than 32 us, so each begins with an RTS.
-        engine.parts.0.plane.protects(BssProtection {
-            he_txop_rts_threshold: TxopRtsThreshold::At(
-                HeTxopDurationRtsThreshold::new(1).unwrap(),
-            ),
-            ..BssProtection::UNPROTECTED
-        });
+        engine.parts.0.plane.protects(
+            BssProtection {
+                he_txop_rts_threshold: TxopRtsThreshold::At(
+                    HeTxopDurationRtsThreshold::new(1).unwrap(),
+                ),
+                ..BssProtection::UNPROTECTED
+            },
+            &mut around.port,
+        );
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..3);
         offer(engine, &mut around, CLIENT_A, 100..110);
         for _ in 0..30 {
