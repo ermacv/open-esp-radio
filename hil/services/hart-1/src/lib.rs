@@ -28,6 +28,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint Stray = "hart-1/stray" => Strayed;
     endpoint TrapBoth = "hart-1/trap" => Trapping;
     endpoint Lock = "hart-1/lock" => Locking;
+    endpoint Crash = "hart-1/crash" => Crashing;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Windowed = "hart-1/windowed";
@@ -47,6 +48,7 @@ oer_protocols_host_link_wire::messages! {
     topic Strayed = "hart-1/strayed";
     topic Trapping = "hart-1/trapping";
     topic Locking = "hart-1/locking";
+    topic Crashing = "hart-1/crashing";
     topic Hanging = "hart-1/hanging";
 }
 
@@ -230,6 +232,8 @@ pub struct Half {
 pub enum Held {
     /// It stands, with its clock on.
     Stalled,
+    /// The same, asked for while it waits for an interrupt.
+    StalledAtRest,
     /// Its reset held, its clock off.
     Parked,
 }
@@ -252,6 +256,14 @@ pub struct Holding;
 
 /// The store passed, and the hart took the ring once it ran again.
 pub const RUNG_LATER: &str = "held-rung-later";
+/// The hart at rest was told as stalled at once.
+pub const REST_STALLED: &str = "rest-stalled";
+/// It was told so once it was rung, and did not take the ring.
+pub const REST_STALLED_WHEN_RUNG: &str = "rest-stalled-when-rung";
+/// It took the ring, though it was asked to stand.
+pub const REST_WENT_ON: &str = "rest-went-on";
+/// It took no ring, and was not told as stalled.
+pub const REST_UNTOLD: &str = "rest-untold";
 /// The store passed, and the hart did not.
 pub const RUNG_NEVER: &str = "held-rung-never";
 /// The store passed, on a hart that does not run again.
@@ -562,6 +574,61 @@ pub struct Lock;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Locking;
 
+/// The program ends by a crash of this kind, once the answer is out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Crash {
+    /// Hart 1 executes an illegal instruction, and hart 0 panics so many microseconds before
+    /// that instant, at most [`MOST_AHEAD_MICROS`]: a panic comes to its record later than an exception.
+    PanicBesideATrap { ahead_micros: u32 },
+    /// Hart 0 executes an illegal instruction while hart 1 does as `peer` says.
+    TrapBeside { peer: Peer, stop: Stop },
+    /// A hart executes an illegal instruction in a handler of the doors' level, entered from the
+    /// handler of the line below.
+    TrapInNestedInterrupts { hart: Which, then: Then },
+}
+
+/// What hart 1 does as hart 0 traps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Peer {
+    Computes,
+    /// It waits for an interrupt, as its executor does.
+    Rests,
+}
+
+/// What the program's own platform answers the fatal path that would stop the other hart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stop {
+    /// As the chip's does.
+    Taken,
+    /// The core-control words are another's.
+    Refused,
+}
+
+/// What follows the first exception.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Then {
+    /// Its handler ends the program.
+    Ends,
+    /// A second one inside its handler, which locks the hart.
+    TrapsAgain,
+}
+
+/// The most of [`Crash::PanicBesideATrap`].
+pub const MOST_AHEAD_MICROS: u32 = 500;
+/// The probe's file that the panic of [`Crash::PanicBesideATrap`] is in.
+pub const PANICS_IN: &str = "hart-1/src/harts.rs";
+/// The functions of the probe that a trap in nested interrupts is told to have been in, from the
+/// inner to the outer.
+pub const NESTED_IN: [&str; 2] = ["trap_in_the_upper", "ring_from_the_lower"];
+/// The level of the lower of the two handlers. `mcause` has it at the trap: an exception leaves there
+/// the level that the last interrupt's entry interrupted.
+/// SOURCE: `HW_S31_EXCEPTION_KEEPS_MPIL_20261229`.
+pub const LOWER_LEVEL: u32 = 0x1f;
+
+/// It is told to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Crashing;
+
 /// Hart 1 keeps its executor for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hang;
@@ -696,6 +763,7 @@ oer_protocols_host_link_device::service! {
         Stray(Stray) => command stray,
         TrapBoth(TrapBoth) => command trap,
         Lock(Lock) => command lock,
+        Crash(Crash) => command crash,
         Hang(Hang) => command hang,
     }
 }

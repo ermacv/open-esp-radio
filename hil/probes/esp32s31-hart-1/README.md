@@ -14,7 +14,7 @@ their wakers:
 |---|---|---|
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
-| `job` | hart 0: ask so many questions, open a line without a row, trap at an instant, or keep the hart for good | hart 1, how its questions went |
+| `job` | hart 0: ask so many questions, open a line without a row, trap at an instant or in nested interrupts, or keep the hart for good | hart 1, how its questions went |
 | `beside` | hart 0: poll a word until it is zero, read the counter or walk a memory until hart 0 is through, its part of the whole PSRAM, or wait for so many instants | hart 1, how that went |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
@@ -28,6 +28,9 @@ their wakers:
   on, and the table begins at line 3. The harts keep themselves for the run and meet by words in
   the SRAM. The time is the core-local timer's count, which both read. `hold` stalls hart 1 or
   holds it in its reset, rings it, and ends the program by a word that says how it went.
+- **`hart-1/crash`** ends the program: a panic of hart 0 beside a trap of hart 1, a trap of hart 0
+  with the stop of hart 1 taken or refused (`src/ends.rs`), or a trap of either in the handler of
+  its `msip`, which the handler of the line below rang (`src/doors.rs`).
 - **`hart-1/miss`** has hart 1 poll a word of the PSRAM, by a load and a branch, while hart 0 reads one word of each
   of 2 048 lines in turn, 128 KiB, and takes the cycles of every read, its end awaited by a
   fence. The data cache's arbitration is the image's or the one that holds a bus until its fetch ends, by the request; the

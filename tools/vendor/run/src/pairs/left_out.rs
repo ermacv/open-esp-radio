@@ -20,6 +20,8 @@ pub type Place = (Region, Offset);
 pub enum Gone {
     /// A read that no write of the same word follows at once: its value is the hardware's.
     Read(Place),
+    /// A read as [`Self::Read`] that ours makes too, and which stays: what is named next lies behind it.
+    Stays(Place),
     /// The read right before a write of the same word, which stays.
     ReadOfAWrite(Place),
     /// A read and the write of the same word behind it, which holds what was read without the bits `clears` and with
@@ -47,7 +49,7 @@ impl Gone {
             _ => None,
         };
         match self {
-            Self::Read(place) => {
+            Self::Read(place) | Self::Stays(place) => {
                 access(0, place, Direction::Read)?;
                 access(1, place, Direction::Write).is_none().then_some(1)
             }
@@ -77,7 +79,7 @@ impl Gone {
     pub(super) fn text(self) -> String {
         let place = |(region, offset): Place| format!("{}+{offset:#05x}", region.name());
         match self {
-            Self::Read(at) => format!("Read {}", place(at)),
+            Self::Read(at) | Self::Stays(at) => format!("Read {}", place(at)),
             Self::ReadOfAWrite(at) => format!("Read {} before its write", place(at)),
             Self::Change {
                 place: at,
@@ -127,9 +129,15 @@ pub(super) fn left_out(vendor: &[Step], gone: &[Gone]) -> Vec<Step> {
     let mut rest = vendor;
     for gone in gone {
         let found = (0..rest.len()).find_map(|at| {
-            let (before, from) = rest.split_at_checked(at)?;
+            let from = rest.get(at..)?;
             let steps = gone.begins(from)?;
-            Some((before, from.get(steps..)?))
+            // What stays goes with what lies ahead of it.
+            let kept = if matches!(gone, Gone::Stays(_)) {
+                steps
+            } else {
+                0
+            };
+            Some((rest.get(..at.checked_add(kept)?)?, from.get(steps..)?))
         });
         match found {
             Some((before, behind)) => {

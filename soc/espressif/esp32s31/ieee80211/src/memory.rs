@@ -113,7 +113,12 @@ pub(crate) const GROUPS: usize = 2;
 const AGREEMENTS: usize = 1;
 /// Its one peer has every receive agreement. Where each frame comes alone it is refused each: the engine has the
 /// place of one for all that.
-pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { AGREEMENTS as u8 } else { 0 };
+pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { 1 } else { 0 };
+const _: () = {
+    if RECEIVE_AGREEMENTS as usize > AGREEMENTS {
+        panic!("the engine has a place for each receive agreement");
+    }
+};
 /// The buffers that the network fills at once: a chain's, so that one way there and back brings the next
 /// one, and four for a higher category, which so waits for no chain to be written; no more than there are.
 pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {

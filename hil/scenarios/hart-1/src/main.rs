@@ -7,14 +7,15 @@
 use std::time::{Duration, Instant};
 
 use oer_board_host_link::CallError;
-use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_host_harness::{Case, CrashChain, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
-    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Door, Entered,
-    Hang, Harts, Held, Hold, Kept, Level, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed,
-    OPENED, Other, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring, RingBoth, Rung,
-    RungBoth, Runs, SILENT, Span, Spoil, State, Stray, Strayed, Together, TrapBoth, UPKEEPS,
-    Upkeep, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work,
-    Wrong, Wrote,
+    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Crash, Cross, Crossed, Door,
+    Entered, Hang, Harts, Held, Hold, Kept, LOWER_LEVEL, Level, Lies, Lock, Looks,
+    MOST_AHEAD_MICROS, MOST_KEPT, MOST_READS, Miss, Missed, NESTED_IN, OPENED, Other, PANICS_IN,
+    Peer, REST_STALLED_WHEN_RUNG, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring,
+    RingBoth, Rung, RungBoth, Runs, SILENT, Span, Spoil, State, Stop, Stray, Strayed, Then,
+    Together, TrapBoth, UPKEEPS, Upkeep, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which,
+    Whole, Window, Windowed, Work, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::Service as _;
@@ -81,12 +82,23 @@ const RESET_THE_CHIP: u8 = 0x03;
 /// The RTC watchdog's reset of its whole domain, which alone has hart 0 go on after hart 1
 /// stopped it.
 const WATCHDOG_OF_ALL: u8 = 0x10;
+/// Its reset of the harts' system, at its first stage.
+const WATCHDOG_OF_THE_SYSTEM: u8 = 0x09;
+/// How long after the order the next start answers where that stage is enough: nine seconds after the
+/// last feed, which came up to a second before the order.
+const FIRST_STAGE: core::ops::RangeInclusive<Duration> =
+    Duration::from_millis(7_900)..=Duration::from_millis(11_000);
 /// How long after the order the next start answers: the watchdog's first stage nine seconds
 /// after the last feed, which came up to a second before the order, its second four later,
 /// the board's return to USB, some 1.6 s, the harness's pause between two looks for it, and a
 /// start of less than half a second.
 const BOTH_STAGES: core::ops::RangeInclusive<Duration> =
     Duration::from_millis(11_900)..=Duration::from_millis(16_000);
+/// The next start answers within it where a fatal path reset the chip itself: the watchdog's first
+/// stage comes eight seconds after the order at the earliest.
+const AT_ONCE: Duration = Duration::from_secs(5);
+/// By how much nearer or farther the next panic is asked.
+const AHEAD_STEP: u32 = 2;
 
 const CASES: &[Case] = &[
     Case {
@@ -160,6 +172,26 @@ const CASES: &[Case] = &[
     Case {
         name: "both-harts-trap",
         run: both_harts_trap,
+    },
+    Case {
+        name: "a-panic-beside-a-trap",
+        run: a_panic_beside_a_trap,
+    },
+    Case {
+        name: "a-stop-that-is-refused",
+        run: a_stop_that_is_refused,
+    },
+    Case {
+        name: "a-resting-hart-is-stalled",
+        run: a_resting_hart_is_stalled,
+    },
+    Case {
+        name: "a-trap-in-nested-interrupts",
+        run: a_trap_in_nested_interrupts,
+    },
+    Case {
+        name: "nested-interrupts-that-lock",
+        run: nested_interrupts_that_lock,
     },
     Case {
         name: "hart-1-stops-hart-0-and-locks",
@@ -964,6 +996,37 @@ fn one_hart_s(left: Left) -> bool {
     left.causes.get(usize::from(left.recorded)) == Some(&RESET_THE_CHIP)
 }
 
+/// The ends of [`Crash::PanicBesideATrap`]: hart 0's panic or hart 1's exception, whole, with the
+/// causes that the harts read; none where it is another.
+fn left_beside(told: &BootEvidence) -> Option<Left> {
+    let recorded = match &told.end {
+        End::Panic(panic)
+            if panic.hart == 0 && !panic.in_interrupt && panic.file.ends_with(PANICS_IN) =>
+        {
+            0
+        }
+        End::Exception(fault)
+            if fault.trap.hart == 1 && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION =>
+        {
+            1
+        }
+        _ => return None,
+    };
+    Some(Left {
+        recorded,
+        causes: [told.raw_reset_reason, told.raw_reset_reason_hart1],
+    })
+}
+
+/// How far ahead the next panic is asked: nearer to where either may come first.
+fn ahead(last: u32, left: Left) -> u32 {
+    if left.recorded == 0 {
+        last.saturating_sub(AHEAD_STEP)
+    } else {
+        last.saturating_add(AHEAD_STEP).min(MOST_AHEAD_MICROS)
+    }
+}
+
 /// Why the times do not show that one hart records and resets; none where they do.
 fn torn(times: &[Left]) -> Result<(), Failure> {
     if let Some(at) = times.iter().position(|&left| !one_hart_s(left)) {
@@ -1020,37 +1083,288 @@ fn both_harts_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
     torn(&times)
 }
 
-/// Why the start after a lock-up of hart 1, which had stopped hart 0, was not told what it
-/// is; none where it was. The wide reset leaves the program's record alone: the chip's of the
-/// lock-up is gone, and so is where the harts stood.
-fn unlike_a_lock_up(told: &BootEvidence) -> Option<String> {
-    let trapped = matches!(
+fn a_panic_beside_a_trap(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (mut times, mut asked) = (Vec::new(), Vec::new());
+    let (mut ahead_micros, mut other) = (0, None);
+    while times.len() < TRAPS || (never_first(&times).is_some() && times.len() < MOST_TRAPS) {
+        cx.call(Crash::PanicBesideATrap { ahead_micros }, ANSWER)?;
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        let Some(left) = left_beside(&told) else {
+            other = Some(told);
+            break;
+        };
+        times.push(left);
+        asked.push(ahead_micros);
+        ahead_micros = ahead(ahead_micros, left);
+    }
+    cx.measure(
+        "recorded",
+        times
+            .iter()
+            .zip(&asked)
+            .map(|(left, ahead)| {
+                serde_json::json!({
+                    "hart": left.recorded, "causes": left.causes, "ahead_micros": ahead
+                })
+            })
+            .collect::<serde_json::Value>(),
+    );
+    if let Some(told) = other {
+        return Err(Failure::Fail(format!(
+            "time {}: expected hart 0's panic or hart 1's trap, read the causes {:#04x} and \
+             {:#04x} and {:?}",
+            times.len(),
+            told.raw_reset_reason,
+            told.raw_reset_reason_hart1,
+            told.end
+        )));
+    }
+    torn(&times)
+}
+
+/// What hart 1 does as hart 0 traps, and what the fatal path is answered that would stop it.
+const BESIDE: [(Peer, Stop); 3] = [
+    (Peer::Computes, Stop::Taken),
+    (Peer::Rests, Stop::Taken),
+    (Peer::Computes, Stop::Refused),
+];
+
+/// What the start behind a trap of hart 0 beside hart 1 was told is not as `stop` has it; none
+/// where it is. A hart that waits for an interrupt is not told as stopped.
+fn unlike_a_stop(told: &BootEvidence, peer: Peer, stop: Stop) -> Option<String> {
+    let stopped = stop == Stop::Taken && peer == Peer::Computes;
+    let lawful = matches!(
         &told.end,
         End::Exception(fault)
-            if fault.trap.hart == 1 && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
-    );
-    let lawful =
-        trapped && told.raw_reset_reason == WATCHDOG_OF_ALL && told.stood == [Stood::Untold; 2];
+            if fault.trap.hart == 0
+                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && fault.observed.as_ref().is_some_and(|read| read.stopped == stopped)
+    ) && told.raw_reset_reason == RESET_THE_CHIP;
     (!lawful).then(|| {
         format!(
-            "expected hart 1's illegal instruction and the cause {WATCHDOG_OF_ALL:#04x}, and no \
-             word of where a hart stood; read {:#04x}, {:x?} and {:?}",
+            "{peer:?}, {stop:?}: expected hart 0's illegal instruction, hart 1 told as stopped: \
+             {stopped}, and the cause {RESET_THE_CHIP:#04x}; read {:#04x} and {:?}",
+            told.raw_reset_reason, told.end
+        )
+    })
+}
+
+fn a_stop_that_is_refused(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for (peer, stop) in BESIDE {
+        cx.call(Crash::TrapBeside { peer, stop }, ANSWER)?;
+        let ordered = Instant::now();
+        cx.follow_restart()?;
+        let after = ordered.elapsed();
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.measure(
+            format!("told-{peer:?}-{stop:?}").to_lowercase(),
+            serde_json::json!({
+                "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
+                "stood": format!("{:x?}", told.stood),
+                "end": format!("{:x?}", told.end),
+                "after_ms": after.as_millis(),
+            }),
+        );
+        differ.extend(unlike_a_stop(&told, peer, stop));
+        if after > AT_ONCE {
+            differ.push(format!(
+                "{peer:?}, {stop:?}: the next start answered after {after:?}"
+            ));
+        }
+    }
+    all_as_expected(&differ)
+}
+
+fn a_resting_hart_is_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for door in DOORS {
+        let way = Held::StalledAtRest;
+        cx.call(Hold { way, door }, ANSWER)?;
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.measure(
+            format!("rest/{door:?}").to_lowercase(),
+            serde_json::json!({
+                "stood": format!("{:x?}", told.stood),
+                "end": format!("{:x?}", told.end),
+            }),
+        );
+        let as_expected = matches!(
+            &told.end,
+            End::Program { reason } if reason.as_str() == REST_STALLED_WHEN_RUNG
+        );
+        if !as_expected {
+            differ.push(format!(
+                "{door:?}: expected {REST_STALLED_WHEN_RUNG}, read {:?}",
+                told.end
+            ));
+        }
+    }
+    all_as_expected(&differ)
+}
+
+/// A case whose every step was measured before any was judged.
+fn all_as_expected(differ: &[String]) -> Result<(), Failure> {
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(differ.join("; ")))
+    }
+}
+
+const fn number(hart: Which) -> u8 {
+    match hart {
+        Which::Hart0 => 0,
+        Which::Hart1 => 1,
+    }
+}
+
+/// What the start behind a trap in `hart`'s nested interrupts was told is not as it is; none where
+/// it is: the last interrupt interrupted the lower handler, and the stack is the interrupts'.
+fn unlike_nested(told: &BootEvidence, hart: Which) -> Option<String> {
+    let lawful = matches!(
+        &told.end,
+        End::Exception(fault)
+            if fault.trap.hart == number(hart)
+                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && fault.trap.mcause >> 16 & 0xff == LOWER_LEVEL
+                && fault.trap.sp != fault.trap.mscratch
+                && fault.observed.is_some()
+    ) && [told.raw_reset_reason, told.raw_reset_reason_hart1]
+        .get(usize::from(number(hart)))
+        == Some(&RESET_THE_CHIP);
+    (!lawful).then(|| {
+        format!(
+            "{hart:?}: expected its illegal instruction above the level {LOWER_LEVEL:#04x} on the \
+             interrupts' stack; read {:x?}",
+            told.end
+        )
+    })
+}
+
+/// Why `chain` does not lead through both handlers to the interrupts' entry; none where it does.
+fn unlike_through_both(chain: Option<&CrashChain>, hart: Which) -> Option<String> {
+    let through = chain.is_some_and(|chain| {
+        let mut at = chain.lines.iter();
+        chain.whole
+            && NESTED_IN
+                .iter()
+                .all(|name| at.any(|line| line.contains(name)))
+    });
+    (!through)
+        .then(|| format!("{hart:?}: expected a whole chain through {NESTED_IN:?}, read {chain:?}"))
+}
+
+fn a_trap_in_nested_interrupts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for hart in [Which::Hart0, Which::Hart1] {
+        let then = Then::Ends;
+        cx.call(Crash::TrapInNestedInterrupts { hart, then }, ANSWER)?;
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        let chain = cx.crash_chain(ANSWER)?;
+        cx.measure(
+            format!("told-{hart:?}").to_lowercase(),
+            serde_json::json!({
+                "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
+                "end": format!("{:x?}", told.end),
+                "chain": chain.as_ref().map(|chain| &chain.lines),
+            }),
+        );
+        differ.extend(unlike_nested(&told, hart));
+        differ.extend(unlike_through_both(chain.as_ref(), hart));
+    }
+    all_as_expected(&differ)
+}
+
+fn nested_interrupts_that_lock(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for hart in [Which::Hart0, Which::Hart1] {
+        let then = Then::TrapsAgain;
+        let name = format!("told-{hart:?}").to_lowercase();
+        let (told, after) = locked_by(cx, &name, |cx| {
+            cx.call(Crash::TrapInNestedInterrupts { hart, then }, ANSWER)
+                .map(|_| ())
+        })?;
+        match hart {
+            Which::Hart0 => {
+                differ.extend(unlike_a_lock_up_of_hart_0(&told));
+                if !FIRST_STAGE.contains(&after) {
+                    differ.push(format!(
+                        "the next start answered after {after:?}, expected within {FIRST_STAGE:?}"
+                    ));
+                }
+            }
+            Which::Hart1 => {
+                differ.extend(unlike_a_lock_up(&told, 1));
+                differ.extend(unlike_both_stages(after));
+            }
+        }
+    }
+    all_as_expected(&differ)
+}
+
+/// Why the start after a lock-up of hart 0, which had asked for hart 1's stall, was not told what
+/// it is; none where it was. Hart 0 itself is not stalled, so the narrow reset has it go on, and the
+/// chip's record of the lock-up is kept.
+fn unlike_a_lock_up_of_hart_0(told: &BootEvidence) -> Option<String> {
+    let lawful = matches!(
+        &told.end,
+        End::Exception(fault)
+            if fault.trap.hart == 0
+                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && fault.observed.is_none()
+    ) && told.raw_reset_reason == WATCHDOG_OF_THE_SYSTEM
+        && matches!(told.stood, [Stood::Locked { .. }, _]);
+    (!lawful).then(|| {
+        format!(
+            "expected hart 0's illegal instruction and its lock-up, and the cause \
+             {WATCHDOG_OF_THE_SYSTEM:#04x}; read {:#04x}, {:x?} and {:?}",
             told.raw_reset_reason, told.stood, told.end
         )
     })
 }
 
-fn hart_1_stops_hart_0_and_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// Why the start after a lock-up of `hart`, which had stopped the other, was not told what it
+/// is; none where it was. The wide reset leaves the program's record alone: the chip's of the
+/// lock-up is gone, and so is where the harts stood.
+fn unlike_a_lock_up(told: &BootEvidence, hart: u8) -> Option<String> {
+    let trapped = matches!(
+        &told.end,
+        End::Exception(fault)
+            if fault.trap.hart == hart
+                && fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                && fault.observed.is_none()
+    );
+    let lawful =
+        trapped && told.raw_reset_reason == WATCHDOG_OF_ALL && told.stood == [Stood::Untold; 2];
+    (!lawful).then(|| {
+        format!(
+            "expected hart {hart}'s illegal instruction and the cause {WATCHDOG_OF_ALL:#04x}, and \
+             no word of where a hart stood; read {:#04x}, {:x?} and {:?}",
+            told.raw_reset_reason, told.stood, told.end
+        )
+    })
+}
+
+/// Have a hart lock by `order`; what the start behind it was told, and how long after the order.
+fn locked_by(
+    cx: &mut Cx<'_>,
+    name: &str,
+    order: impl FnOnce(&mut Cx<'_>) -> Result<(), Failure>,
+) -> Result<(BootEvidence, Duration), Failure> {
     // From the host's reset on the watchdog has both its stages, whatever case came before.
     cx.reset()?;
-    cx.call(Lock, ANSWER)?;
+    order(cx)?;
     let ordered = Instant::now();
     cx.leaves_its_boot(BOTH_STAGES.end().saturating_add(ANSWER))?;
     cx.follow_restart()?;
     let after = ordered.elapsed();
     let told = cx.call(GetBootStatus, ANSWER)?;
     cx.measure(
-        "told",
+        name,
         serde_json::json!({
             "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
             "stood": format!("{:x?}", told.stood),
@@ -1058,16 +1372,24 @@ fn hart_1_stops_hart_0_and_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "after_ms": after.as_millis(),
         }),
     );
-    if let Some(why) = unlike_a_lock_up(&told) {
-        return Err(Failure::Fail(why));
-    }
-    if BOTH_STAGES.contains(&after) {
-        Ok(())
-    } else {
-        Err(Failure::Fail(format!(
-            "the next start answered after {after:?}, expected within {BOTH_STAGES:?}"
-        )))
-    }
+    Ok((told, after))
+}
+
+/// Why the next start was too early or too late for the watchdog's second stage; none where it
+/// was neither.
+fn unlike_both_stages(after: Duration) -> Option<String> {
+    (!BOTH_STAGES.contains(&after)).then(|| {
+        format!("the next start answered after {after:?}, expected within {BOTH_STAGES:?}")
+    })
+}
+
+fn hart_1_stops_hart_0_and_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (told, after) = locked_by(cx, "told", |cx| cx.call(Lock, ANSWER).map(|_| ()))?;
+    let differ: Vec<_> = unlike_a_lock_up(&told, 1)
+        .into_iter()
+        .chain(unlike_both_stages(after))
+        .collect();
+    all_as_expected(&differ)
 }
 
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -1100,7 +1422,10 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
 mod tests {
     use super::*;
     use oer_hil_services_hart_1::{Half, Look};
-    use oer_protocols_hil_protocol::{ExceptionFault, TrapState};
+    use oer_protocols_hil_protocol::{
+        ExceptionFault, LockupException, PlatformPanic, TRAP_SOURCE_WORDS, TrapObservation,
+        TrapState,
+    };
 
     const RUN: Crossed = Crossed {
         to_hart0: 2 * ROUNDS,
@@ -1175,38 +1500,189 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_lock_up_of_hart_1_passes_by_its_record_the_wide_reset_and_no_place_alone() {
-        let told = |hart, cause, stood| BootEvidence {
-            reset_reason: ResetReason::RtcWatchdog,
+    const UNTOLD: [Stood; 2] = [Stood::Untold; 2];
+
+    /// What a start is told behind an exception of `hart`: `observed` is whether the other was
+    /// stopped, where that was read.
+    fn trapped(hart: u8, cause: u8, observed: Option<bool>) -> BootEvidence {
+        BootEvidence {
+            reset_reason: ResetReason::Other,
             raw_reset_reason: cause,
             raw_reset_reason_hart1: cause,
-            stood,
+            stood: UNTOLD,
             end: End::Exception(ExceptionFault {
                 trap: TrapState {
                     hart,
-                    mcause: ILLEGAL_INSTRUCTION,
+                    mcause: LOWER_LEVEL << 16 | ILLEGAL_INSTRUCTION,
                     mepc: 0,
                     mtval: 0,
                     ra: 0,
-                    sp: 0,
-                    mscratch: 0,
+                    sp: 0x100,
+                    mscratch: 0x200,
                     failed_access: None,
                 },
-                observed: None,
+                observed: observed.map(|stopped| TrapObservation {
+                    stopped,
+                    mtvec: 0,
+                    mtvt: 0,
+                    pending: [0; TRAP_SOURCE_WORDS],
+                }),
             }),
             starts: 2,
-        };
-        let untold = [Stood::Untold; 2];
-        assert_eq!(unlike_a_lock_up(&told(1, WATCHDOG_OF_ALL, untold)), None);
-        for other in [
-            told(0, WATCHDOG_OF_ALL, untold),
-            // The narrow reset, which leaves hart 0 stopped, or did so until now.
-            told(1, 0x09, untold),
-            told(1, WATCHDOG_OF_ALL, [Stood::At(4), Stood::Untold]),
-        ] {
-            assert!(unlike_a_lock_up(&other).is_some(), "{other:?} passes");
         }
+    }
+
+    fn panicked(hart: u8, file: &str) -> BootEvidence {
+        BootEvidence {
+            end: End::Panic(PlatformPanic {
+                hart,
+                in_interrupt: false,
+                interrupted_pc: None,
+                file: file.parse().expect("it fits"),
+                line: 1,
+                column: 1,
+            }),
+            ..trapped(0, RESET_THE_CHIP, None)
+        }
+    }
+
+    #[test]
+    fn a_lock_up_passes_by_its_record_the_wide_reset_and_no_place_alone() {
+        for hart in [0, 1] {
+            let locked = trapped(hart, WATCHDOG_OF_ALL, None);
+            assert_eq!(unlike_a_lock_up(&locked, hart), None);
+            for other in [
+                trapped(1 - hart, WATCHDOG_OF_ALL, None),
+                // The narrow reset, which leaves the other hart stopped, or did so until now.
+                trapped(hart, 0x09, None),
+                // The handler came through its reading: nothing trapped in it.
+                trapped(hart, WATCHDOG_OF_ALL, Some(true)),
+                BootEvidence {
+                    stood: [Stood::At(4), Stood::Untold],
+                    ..trapped(hart, WATCHDOG_OF_ALL, None)
+                },
+            ] {
+                assert!(unlike_a_lock_up(&other, hart).is_some(), "{other:?} passes");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lock_up_of_hart_0_passes_by_its_record_and_the_chip_s() {
+        let exception = LockupException {
+            cause: ILLEGAL_INSTRUCTION,
+            mtval: 0,
+            mepc: 4,
+        };
+        let locked = BootEvidence {
+            stood: [
+                Stood::Locked {
+                    first: exception,
+                    later: exception,
+                },
+                Stood::At(4),
+            ],
+            ..trapped(0, WATCHDOG_OF_THE_SYSTEM, None)
+        };
+        assert_eq!(unlike_a_lock_up_of_hart_0(&locked), None);
+        for other in [
+            trapped(0, WATCHDOG_OF_THE_SYSTEM, None),
+            BootEvidence {
+                raw_reset_reason: WATCHDOG_OF_ALL,
+                ..locked.clone()
+            },
+            BootEvidence {
+                end: trapped(1, 0, None).end,
+                ..locked.clone()
+            },
+        ] {
+            assert!(
+                unlike_a_lock_up_of_hart_0(&other).is_some(),
+                "{other:?} passes"
+            );
+        }
+    }
+
+    #[test]
+    fn a_panic_of_hart_0_or_a_trap_of_hart_1_is_the_end_of_both_at_once() {
+        let file = format!("probes/esp32s31-{PANICS_IN}");
+        let recorded = |told: &BootEvidence| left_beside(told).map(|left| left.recorded);
+        assert_eq!(recorded(&panicked(0, &file)), Some(0));
+        assert_eq!(recorded(&trapped(1, RESET_THE_CHIP, Some(true))), Some(1));
+        for other in [
+            panicked(1, &file),
+            panicked(0, "src/other.rs"),
+            trapped(0, RESET_THE_CHIP, Some(true)),
+            BootEvidence {
+                end: End::Unrecorded,
+                ..panicked(0, &file)
+            },
+        ] {
+            assert_eq!(recorded(&other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_next_panic_is_asked_nearer_to_where_either_comes_first() {
+        let left = |recorded| Left {
+            recorded,
+            causes: [RESET_THE_CHIP; 2],
+        };
+        assert_eq!(ahead(0, left(0)), 0);
+        assert_eq!(ahead(0, left(1)), AHEAD_STEP);
+        assert_eq!(ahead(AHEAD_STEP, left(0)), 0);
+        assert_eq!(ahead(MOST_AHEAD_MICROS, left(1)), MOST_AHEAD_MICROS);
+    }
+
+    #[test]
+    fn a_stop_is_told_as_it_was_answered() {
+        for ((peer, stop), stopped) in BESIDE.into_iter().zip([true, false, false]) {
+            let told = |stopped| trapped(0, RESET_THE_CHIP, stopped);
+            assert_eq!(unlike_a_stop(&told(Some(stopped)), peer, stop), None);
+            for other in [
+                told(Some(!stopped)),
+                told(None),
+                trapped(1, RESET_THE_CHIP, Some(stopped)),
+                trapped(0, WATCHDOG_OF_ALL, Some(stopped)),
+            ] {
+                assert!(
+                    unlike_a_stop(&other, peer, stop).is_some(),
+                    "{other:?} passes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_trap_in_nested_interrupts_is_told_by_its_level_and_its_stack() {
+        let told = trapped(1, RESET_THE_CHIP, Some(true));
+        assert_eq!(unlike_nested(&told, Which::Hart1), None);
+        assert!(unlike_nested(&told, Which::Hart0).is_some());
+        let with = |change: fn(&mut TrapState)| {
+            let mut told = told.clone();
+            if let End::Exception(fault) = &mut told.end {
+                change(&mut fault.trap);
+            }
+            unlike_nested(&told, Which::Hart1)
+        };
+        // An interrupt of the task, and the task's stack.
+        assert!(with(|trap| trap.mcause = ILLEGAL_INSTRUCTION).is_some());
+        assert!(with(|trap| trap.sp = trap.mscratch).is_some());
+    }
+
+    #[test]
+    fn a_chain_leads_through_both_handlers_in_their_order_to_the_entry() {
+        let [inner, outer] = NESTED_IN;
+        let chain = |whole, lines: &[&str]| CrashChain {
+            whole,
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        let unlike = |chain: CrashChain| unlike_through_both(Some(&chain), Which::Hart0);
+        assert_eq!(unlike(chain(true, &[inner, "between", outer, "end"])), None);
+        assert!(unlike(chain(false, &[inner, outer])).is_some());
+        assert!(unlike(chain(true, &[outer, inner])).is_some());
+        assert!(unlike(chain(true, &[inner])).is_some());
+        assert!(unlike_through_both(None, Which::Hart0).is_some());
     }
 
     #[test]

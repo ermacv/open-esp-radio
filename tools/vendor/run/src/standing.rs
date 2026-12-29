@@ -25,13 +25,13 @@ use std::{
 
 use oer_analysis_journal_run::planes::{Planed, Viewed};
 use oer_portable_machine_model::{Direction, EntryIndex};
-use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image, Offset};
 
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
 
 use crate::{
     blocks::{self, Block, Item, Plane},
-    pairs::{Bus, Departure, Extent, Step, matched},
+    pairs::{Bus, Departure, End, Extent, Step, found_at, matched},
     registration::State,
 };
 
@@ -224,12 +224,47 @@ pub struct Stood {
     pub place: Option<&'static crate::pairs::Before>,
 }
 
+/// A word of the hardware's that a held call leaves as each side's own last read of it found it
+/// ([`End::Found`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Found {
+    pub region: oer_portable_machine_model::Region,
+    pub offset: Offset,
+    pub ours: u32,
+    pub vendor: u32,
+}
+
+/// The words that `expected` says are left as they were found, by the last read of each side's steps.
+fn found(expected: &[Step], ours: &[Step], vendor: &[Step]) -> Vec<Found> {
+    let last = |steps: &[Step], region, offset| {
+        steps
+            .iter()
+            .rev()
+            .find_map(|step| found_at(step, region, offset))
+    };
+    expected
+        .iter()
+        .filter_map(|step| match *step {
+            Step::Ends(End::Found { region, offset, .. }) => Some(Found {
+                region,
+                offset,
+                ours: last(ours, region, offset)?,
+                vendor: last(vendor, region, offset)?,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The pairs' calls compared, and what of each view is left to the planes.
 pub struct Standing {
     pub stood: Vec<Stood>,
     pub ours: Vec<Viewed>,
     pub vendor: Vec<Viewed>,
     pub own: Own,
+    /// What the calls that hold leave of the hardware's, in the record's order: the last of a word is what it holds,
+    /// where nothing changes it behind them.
+    pub found: Vec<Found>,
 }
 
 impl Standing {
@@ -277,12 +312,13 @@ impl Standing {
             blocks::items(ours, Plane::Accesses),
             blocks::items(vendor, Plane::Accesses),
         );
-        let found = blocks::blocks(&our_items, &vendor_items, calls);
+        let parted = blocks::blocks(&our_items, &vendor_items, calls);
         let accesses = accesses(&vendor_items, extents);
         let mut stood = Vec::new();
         let mut own = Own::default();
+        let mut left_found = Vec::new();
         let (mut ours_done, mut vendor_done) = (BTreeSet::new(), BTreeSet::new());
-        for region in regions(&found, &accesses) {
+        for region in regions(&parted, &accesses) {
             let (our_part, vendor_part) = (part(ours, &region.ours), part(vendor, &region.vendor));
             let here: Vec<Extent> = extents
                 .iter()
@@ -300,6 +336,11 @@ impl Standing {
             let expected = expected(&vendor_part, vendor_bus, &here);
             let departs = match matched(&steps_made, &expected) {
                 Ok(ranges) => {
+                    left_found.extend(found(
+                        &expected,
+                        &steps_made,
+                        &steps(&vendor_part, vendor_bus),
+                    ));
                     ours_done.extend(our_part.iter().map(|(place, _)| *place));
                     vendor_done.extend(vendor_part.iter().map(|(place, _)| *place));
                     own.ours.extend(ranges.into_iter().filter_map(|range| {
@@ -334,6 +375,7 @@ impl Standing {
             vendor: left(vendor, &vendor_done),
             stood,
             own,
+            found: left_found,
         }
     }
 
