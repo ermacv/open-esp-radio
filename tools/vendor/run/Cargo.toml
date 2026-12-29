@@ -14,6 +14,7 @@ oer-ip-espressif-fe-model = { path = "../../../ip/espressif/fe/model" }
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../ip/espressif/wifi-mac/model" }
+oer-ip-espressif-modem-pwr-block = { path = "../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../../soc/espressif/family/radio/coex" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
