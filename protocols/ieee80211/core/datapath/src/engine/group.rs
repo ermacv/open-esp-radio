@@ -52,7 +52,7 @@ use super::{
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink,
-    PlanRates, PpduPlan, Rewritten, Starting,
+    PlanRates, PpduPlan, Starting,
 };
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
@@ -488,7 +488,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
                 Some(drawn)
             }
         };
-        let rewritten = linked.rewrite_head(queue, port, events, |ends, record, mpdu| {
+        linked.rewrite_head(queue, port, |ends, record, mpdu| {
             if let Some(Drawn { ccmp, under }) = drawn {
                 ends.renumber(mpdu, ccmp);
                 record.number = PacketNumberOf::Key(under);
@@ -497,9 +497,6 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
                 set_more_data(field, more);
             }
         });
-        if rewritten == Rewritten::Lost {
-            return Attempt::Dropped(GivenUp::Unheard);
-        }
         let order = Order {
             form: Form::Alone(more),
             rule,

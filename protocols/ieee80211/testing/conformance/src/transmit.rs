@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, FrameSet, FrontLength, GroupAt, HardwareIs, Ieee80211Capabilities,
     IndeterminateCause, Joins, Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish,
     Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse,
-    Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
+    Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, OnChannel, PhyRate, Protection, Single, SingleAt, SinglePpdu,
@@ -407,7 +407,7 @@ fn publish<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>
     harness: &mut H,
     queue: WmmAccessCategory,
     choice: &mut Choice<H::Caps>,
-) -> Published<Record> {
+) -> Published {
     let aggregate = harness.aggregate_rate();
     choice.protected.clear();
     let published = harness.on_channel(|port, on| {
@@ -426,7 +426,7 @@ fn publish<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>
                 "a start asks its protection once, of all that joined"
             );
         }
-        Published::Nothing | Published::Busy | Published::Lost(_) => {
+        Published::Nothing | Published::Busy => {
             assert!(
                 choice.protected.is_empty(),
                 "what does not go asks no protection"
@@ -630,10 +630,6 @@ impl Settlement<Record> for Settle {
         } else {
             Delivery::Leaves
         }
-    }
-
-    fn lost(&mut self, record: &mut Record) {
-        panic!("the frame of tag {} has no buffer", record.tag);
     }
 
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
@@ -1072,8 +1068,6 @@ impl Settlement<Record> for Back {
         Delivery::Leaves
     }
 
-    fn lost(&mut self, _record: &mut Record) {}
-
     fn retry(&mut self, _record: &Record, _mpdu: &mut [u8]) {}
 }
 
@@ -1262,10 +1256,7 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     // Rewrite `category`: the frames lent, each marked.
     let rewrite = |harness: &mut H, category| {
         let mut lent = Vec::new();
-        harness.port().rewrite(category, |record, found| {
-            let Waiting::Mpdu(mpdu) = found else {
-                panic!("the frame of tag {} has no buffer", record.tag);
-            };
+        harness.port().rewrite(category, |record, mpdu| {
             lent.push((record.tag, mpdu.len()));
             mpdu[MARKED] = 0xc0 | record.tag;
             record.attempts = record.attempts.saturating_add(16);

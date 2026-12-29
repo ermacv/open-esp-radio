@@ -246,16 +246,6 @@ pub enum NotLaid<T> {
     Refused(T),
 }
 
-/// A frame that waits, as its port finds it for a rewrite.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Waiting<'m> {
-    /// Its MPDU, of the length it was laid with, which stays.
-    Mpdu(&'m mut [u8]),
-    /// Its buffer is not the port's: a fault of the port's own book. The frame has
-    /// left its queue and goes nowhere.
-    Lost,
-}
-
 /// A PPDU of a publication, with what the engine gives it: a single
 /// MPDU's `S` or an aggregate's `A`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -275,9 +265,9 @@ pub enum Joins {
     No,
 }
 
-/// What a publication did, of frames with the records `R`.
+/// What a publication did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Published<R> {
+pub enum Published {
     /// A chain went.
     Sent,
     /// Nothing went: the queue holds no frame, or the publication chose
@@ -286,9 +276,6 @@ pub enum Published<R> {
     /// The queue's hardware queue has a chain out: nothing went; its
     /// settlement comes first.
     Busy,
-    /// Nothing went: the buffer of the queue's head is not the port's, a fault of the
-    /// port's own book. The frame of this record has left its queue and goes nowhere.
-    Lost(R),
 }
 
 /// The engine's publication of one queue's head, asked of the records in
@@ -382,10 +369,6 @@ pub trait Settlement<R> {
     /// frame [`Delivery::Kept`] rests in its queue with what the settlement
     /// wrote in it (its attempts).
     fn frame(&mut self, record: &mut R) -> Delivery;
-    /// The next frame of the chain, asked in place of [`Self::frame`]: its buffer is
-    /// not the port's, a fault of the port's own book, so it cannot be marked for
-    /// another send. It leaves its queue, whatever the peer did with it.
-    fn lost(&mut self, record: &mut R);
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
     /// Retry bit set (IEEE Std 802.11-2024, 9.2.4.1.6), in `mpdu`, its
     /// bytes, of the length it was laid with, which stays.
@@ -534,7 +517,7 @@ pub trait TxPort<
     /// while it joins, in their order.
     /// The chain starts with the contention the publication gives it, asked
     /// once as it starts.
-    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published<R>;
+    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published;
 
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the
@@ -568,5 +551,5 @@ pub trait TxPort<
     /// whose packet number it takes: the record is written with it, since the chain's key is
     /// told of it ([`Publish::key`]). What the hardware reads is not touched, the
     /// frames of a chain out: so it is never refused, whatever is on the air.
-    fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, Waiting<'_>));
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, &mut [u8]));
 }

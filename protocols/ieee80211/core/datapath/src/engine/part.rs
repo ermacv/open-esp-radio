@@ -49,7 +49,7 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OnChannel,
     OpenGate, PairwiseSlot, PortBase, QueueNow, ReceivePort, Single, Station, Stopped, TxContender,
-    TxTypes, UnitHandle, Waiting,
+    TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
@@ -3303,9 +3303,8 @@ impl<
         } else {
             more(port, peer.peer())
         };
-        port.rewrite(TxList::Own(I::ROLE, list), |record, waiting| {
+        port.rewrite(TxList::Own(I::ROLE, list), |record, mpdu| {
             if matches!(record.what, What::Own(whose, _) if whose == id)
-                && let Waiting::Mpdu(mpdu) = waiting
                 && let Some(field) = mpdu.first_chunk_mut::<2>()
             {
                 set_more_data(field, says);
@@ -3691,7 +3690,7 @@ impl<
             let air = peer.index().slot(&mut self.keys).air();
             let renumbered = match (air, self.plane.linked_mut(peer)) {
                 (KeyAir::Quiet(Some(numbers)), Some(linked)) => {
-                    linked.renumber(queue.id(), port, numbers, events)
+                    linked.renumber(queue.id(), port, numbers)
                 }
                 (KeyAir::Quiet(_) | KeyAir::Waits, _) => Err(NotRenumbered),
             };
@@ -3702,10 +3701,9 @@ impl<
         // What lies of the peer's in the interface's own lists goes on as its data does.
         let key = peer.index().slot(&mut self.keys);
         for list in TxList::own(I::ROLE) {
-            port.rewrite(list, |record, waiting| {
+            port.rewrite(list, |record, mpdu| {
                 if record.link == serial
                     && record.number != PacketNumberOf::Nobody
-                    && let Waiting::Mpdu(mpdu) = waiting
                     && let KeyAir::Quiet(Some(numbers)) = key.air()
                     // Without a number it stays under the old key, and does not go.
                     && let Ok(drawn) = numbers.draw(CcmpKeyId::PAIRWISE)

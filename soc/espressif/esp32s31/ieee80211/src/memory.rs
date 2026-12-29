@@ -390,7 +390,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             link: MaybeUninit::uninit(),
             ring: MaybeUninit::uninit(),
             long: [[0; LONG_OCTETS]; LONG],
-            book: BookPlace::new(Frame::NONE, TxLaid::NONE),
+            book: BookPlace::EMPTY,
             engine: zeroed(),
             air: zeroed(),
             fragments: [const { FragmentContext::new() }; LEAST_CONTEXTS],

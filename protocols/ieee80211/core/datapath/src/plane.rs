@@ -77,7 +77,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish,
     Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Station, SupportedEdca,
-    TxResponse, VifRole, Waiting, WindowExponent,
+    TxResponse, VifRole, WindowExponent,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
@@ -802,9 +802,6 @@ impl<X> Linked<X> {
                 return Attempt::Went;
             }
             Published::Busy => return Attempt::Busy,
-            Published::Lost(record) => {
-                return self.head_lost(queue, &record, came, events);
-            }
             Published::Nothing => {}
         }
         let (loss, sequence) = match head {
@@ -816,28 +813,6 @@ impl<X> Linked<X> {
             }
         };
         self.head_over(port, queue, (loss, sequence), came, events)
-    }
-
-    /// The head of `queue`, whose record this is, lost its buffer.
-    #[cold]
-    #[inline(never)]
-    fn head_lost<E: EventSink<DataEvent>, const PEERS: usize>(
-        &mut self,
-        queue: QueueId<PEERS>,
-        record: &Frame,
-        came: Option<&mut Came>,
-        events: &mut E,
-    ) -> Attempt {
-        match record.what {
-            What::Msdu(_) => report(events, || DataEvent::DataLost(DataLoss::BufferLost)),
-            What::Own(..) => {
-                if let Some(came) = came {
-                    *came = own::left(record);
-                }
-            }
-        }
-        self.passed(queue.tid(), record.sequence.wrapping_add(1));
-        Attempt::Dropped(GivenUp::Unheard)
     }
 
     /// Withdraw the head of `queue`, of the number `sequence`, which is not to go any more for `loss`.
@@ -883,7 +858,6 @@ impl<X> Linked<X> {
     pub(crate) fn rewrite_head<
         'id,
         P,
-        E,
         const PEERS: usize,
         const BYTES: usize,
         const FRAMES: usize,
@@ -891,56 +865,30 @@ impl<X> Linked<X> {
         &mut self,
         queue: QueueId<PEERS>,
         port: &mut P,
-        events: &mut E,
         write: impl FnOnce(DataLinkEnds, &mut Frame, &mut [u8]),
-    ) -> Rewritten
-    where
+    ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-        E: EventSink<DataEvent>,
     {
         let mut write = Some(write);
-        self.rewrite(queue, port, events, |ends, record, mpdu| {
+        self.rewrite(queue, port, |ends, record, mpdu| {
             if let Some(write) = write.take() {
                 write(ends, record, mpdu);
             }
-        })
+        });
     }
 
     /// Lend each frame that waits in `queue` to `write`, oldest first, with its record and the
     /// link's ends.
-    /// One without its buffer is lost, and the TID's window moves past it.
-    fn rewrite<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    fn rewrite<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         queue: QueueId<PEERS>,
         port: &mut P,
-        events: &mut E,
         mut write: impl FnMut(DataLinkEnds, &mut Frame, &mut [u8]),
-    ) -> Rewritten
-    where
+    ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-        E: EventSink<DataEvent>,
     {
         let ends = self.link.ends;
-        // The oldest that still waits.
-        let mut oldest = None;
-        let mut rewritten = Rewritten::All;
-        port.rewrite(queue.list(), |record, found| match found {
-            Waiting::Mpdu(mpdu) => {
-                oldest = oldest.or(Some(record.sequence));
-                write(ends, record, mpdu);
-            }
-            Waiting::Lost => {
-                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
-                rewritten = Rewritten::Lost;
-            }
-        });
-        if rewritten == Rewritten::Lost {
-            let tid = queue.tid();
-            if let Some(head) = oldest.or_else(|| self.numbers.next(tid)) {
-                self.passed(tid, head);
-            }
-        }
-        rewritten
+        port.rewrite(queue.list(), |record, mpdu| write(ends, record, mpdu));
     }
 
     /// Move `tid`'s window to `head`, never back, when `tid` has a window.
@@ -1006,29 +954,25 @@ impl<X> Linked<X> {
     ///
     /// [`NotRenumbered`]: some may still have a number of the old key, and none
     /// of the queue may go.
-    pub(crate) fn renumber<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    pub(crate) fn renumber<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         queue: QueueId<PEERS>,
         port: &mut P,
         numbers: &mut KeyNumbers,
-        events: &mut E,
     ) -> Result<(), NotRenumbered>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-        E: EventSink<DataEvent>,
     {
         let mut spent = Ok(());
-        let _: Rewritten = self.rewrite(queue, port, events, |ends, record, mpdu| {
-            match record.number {
-                PacketNumberOf::Nobody => {}
-                PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
-                    Ok(drawn) => {
-                        ends.renumber(mpdu, drawn.ccmp);
-                        record.number = PacketNumberOf::Key(drawn.under);
-                    }
-                    Err(_) => spent = Err(NotRenumbered),
-                },
-            }
+        self.rewrite(queue, port, |ends, record, mpdu| match record.number {
+            PacketNumberOf::Nobody => {}
+            PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
+                Ok(drawn) => {
+                    ends.renumber(mpdu, drawn.ccmp);
+                    record.number = PacketNumberOf::Key(drawn.under);
+                }
+                Err(_) => spent = Err(NotRenumbered),
+            },
         });
         spent
     }
@@ -1193,14 +1137,6 @@ pub(crate) struct Air<'a, K> {
     bss: &'a BssData<K>,
     policy: ProtectionPolicy,
     window: WindowExponent<K>,
-}
-
-/// Whether every frame that waited was there to be rewritten.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Rewritten {
-    All,
-    /// One had no buffer, and is lost.
-    Lost,
 }
 
 /// Why a frame the network wrote was not laid: it is lost, and its buffer is free.
@@ -1826,14 +1762,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         };
         if let Form::Alone(more) = order.form {
             // The head's alone is read: the others are written as they go.
-            let rewritten = linked.rewrite_head(queue.id(), port, events, |_, _, mpdu| {
+            linked.rewrite_head(queue.id(), port, |_, _, mpdu| {
                 if let Some(field) = mpdu.first_chunk_mut::<2>() {
                     set_more_data(field, more);
                 }
             });
-            if rewritten == Rewritten::Lost {
-                return Attempt::Dropped(GivenUp::Unheard);
-            }
         }
         linked.publish_head(port, air, queue.id(), (order, given), starting, events)
     }
@@ -1933,7 +1866,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 let by = window.newest.forward_distance(start);
                 report_overstated(events, tid, Overstated::Window(by));
                 let mut next = SequenceCounter::new(start);
-                let _: Rewritten = linked.rewrite(queue.id(), port, events, |_, record, mpdu| {
+                linked.rewrite(queue.id(), port, |_, record, mpdu| {
                     record.sequence = next.take();
                     set_sequence_number(mpdu, record.sequence);
                 });

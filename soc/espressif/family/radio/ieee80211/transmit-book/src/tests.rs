@@ -787,7 +787,7 @@ fn publish<const N: usize, const H: usize>(
     port: &mut Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>,
     queue: Queue,
     publication: &mut Publication,
-) -> Published<Rec> {
+) -> Published {
     on_channel(|on| port.publish(queue, &mut Minting(publication, on)))
 }
 
@@ -862,7 +862,6 @@ struct ByPosition {
     acked: u64,
     position: u32,
     left: Vec<u16>,
-    lost: Vec<u16>,
 }
 
 impl Settlement<Rec> for ByPosition {
@@ -876,11 +875,6 @@ impl Settlement<Rec> for ByPosition {
             record.attempts += 1;
             Delivery::Kept
         }
-    }
-
-    fn lost(&mut self, record: &mut Rec) {
-        self.position += 1;
-        self.lost.push(record.msdu);
     }
 
     fn retry(&mut self, _: &Rec, mpdu: &mut [u8]) {
@@ -916,7 +910,6 @@ fn settle_with<const N: usize, const H: usize>(
                 acked,
                 position: 0,
                 left: Vec::new(),
-                lost: Vec::new(),
             }
         },
     )?;
@@ -962,7 +955,7 @@ fn each_in_one_list<const N: usize, const H: usize>(
     let mut out = [0; QUEUES];
     for (seen, buffer) in seen.iter_mut().zip(&book.buffers) {
         match buffer {
-            Buffer::Here(_) => {}
+            Buffer::Free(_) | Buffer::Lies(_) => {}
             Buffer::Lent(queue) => {
                 *seen += 1;
                 *queue.place().slot(&mut out) += 1;
@@ -988,7 +981,7 @@ const ALL: u64 = u64::MAX;
 
 #[test]
 fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 3, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1012,7 +1005,7 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
 /// is home as it comes back, laid or unused.
 #[test]
 fn every_buffer_that_is_out_is_counted() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 4, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1042,7 +1035,7 @@ fn every_buffer_that_is_out_is_counted() {
 
 #[test]
 fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1092,7 +1085,7 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
 
 #[test]
 fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1132,7 +1125,7 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
 /// The next publication reads that order, and a withdrawal takes the oldest.
 #[test]
 fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1182,7 +1175,7 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
 
 #[test]
 fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1203,7 +1196,7 @@ fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
 
 #[test]
 fn a_kept_frame_rests_with_what_its_settlements_wrote() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1250,7 +1243,7 @@ fn a_queue_that_cannot_go_holds_no_other() {
 
 fn holds_no_other(other: Queue) {
     const N: usize = 6;
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, N, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1293,7 +1286,7 @@ fn holds_no_other(other: Queue) {
 
 #[test]
 fn a_chain_out_refuses_a_send_and_settles_only_when_it_ended_and_let_go() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1343,7 +1336,7 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     let second: Index<H> = Index::constant::<1>();
     let mut hardware = all_on(Index::FIRST);
     *hardware.at_mut(TxContender::Category(B.category)) = second;
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
         &mut place, hardware,
     ));
@@ -1378,7 +1371,7 @@ fn a_beacons_air_is_that_of_its_hardware_queue() {
             beacon,
             ..all_on(Index::FIRST)
         };
-        let mut place = BookPlace::new(Rec::default(), Stamp::default());
+        let mut place = BookPlace::EMPTY;
         let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, H, QUEUES>::place(
             &mut place, hardware,
         ));
@@ -1400,7 +1393,7 @@ fn a_beacons_air_is_that_of_its_hardware_queue() {
 
 #[test]
 fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1432,7 +1425,7 @@ fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
 /// as they went, and it settles as it was.
 #[test]
 fn a_withdrawal_takes_the_oldest_that_waits_whatever_is_on_the_air() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -1483,7 +1476,7 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     let mut hardware = all_on(Index::FIRST);
     *hardware.at_mut(TxContender::Category(A.category)) = one;
     *hardware.at_mut(TxContender::Category(B.category)) = three;
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 8, H, QUEUES>::place(
         &mut place, hardware,
     ));
@@ -1863,7 +1856,7 @@ impl<'b, const H: usize> World<'b, H> {
     fn check(&self) {
         let lengths = each_in_one_list(self.book);
         let out = self.book.buffers.iter();
-        let out = out.filter(|buffer| !matches!(buffer, Buffer::Here(_)));
+        let out = out.filter(|buffer| !matches!(buffer, Buffer::Free(_) | Buffer::Lies(_)));
         assert_eq!(out.count(), self.rooms.len());
         for queue in Queue::all() {
             let lent = self.rooms.iter().filter(|(_, of)| *of == Some(queue));
@@ -1884,7 +1877,7 @@ impl<'b, const H: usize> World<'b, H> {
 fn every_order<const H: usize>(hardware: ByContender<Index<H>>, steps: &[Step], depth: u32) -> u64 {
     let mut orders = 0_u64;
     for number in 0..steps.len().pow(depth) {
-        let mut place = BookPlace::new(Rec::default(), Stamp::default());
+        let mut place = BookPlace::EMPTY;
         let mut world = World::new(&mut place, hardware);
         let mut rest = number;
         for _ in 0..depth {
@@ -1927,46 +1920,24 @@ fn every_order_with_buffers_lent_keeps_each_buffer_in_one_place() {
     assert_eq!(orders, 2_985_984);
 }
 
-/// What the book's own order excludes: the buffer of the frame at `position` of `queue`
-/// is out while the list holds it. It comes back by the room this answers.
-fn astray<const N: usize, const H: usize>(
-    book: &mut Book<Queue, Rec, Memory, Stamp, N, H, QUEUES>,
-    queue: Queue,
-    position: usize,
-) -> Room<Memory, N> {
-    let at = walk(book, queue.place().read(&book.queues).list)[position];
-    let buffer = core::mem::replace(at.slot(&mut book.buffers), Buffer::Disowned);
-    let Buffer::Here(memory) = buffer else {
-        panic!("a list holds buffers that are here");
-    };
-    Room {
-        memory,
-        at: Place::of(at),
-        front: 3,
-    }
-}
-
 /// Every frame that the publication let join is in the chain that starts, and the protection is
 /// asked once, behind the last of them: the publication goes by the length that it counted.
-/// Whatever ends the chain (the publication's own no, a frame of another seal, a buffer that is
-/// out, the end of the queue, the longest chain) is met before a frame is asked about.
+/// Whatever ends the chain (the publication's own no, a frame of another seal, the end of the
+/// queue, the longest chain) is met before a frame is asked about.
 #[test]
 fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
     const LAID: u16 = 66;
     let rts = Protection::RtsCts {
         rate: LegacyRate::Ofdm24M,
     };
-    // How many the publication lets join, where another seal begins, whose buffer is out, and how
-    // many go.
-    for (lets, seal_ends, out, goes) in [
-        (0, None, None, 1),
-        (1, None, None, 2),
-        (99, Some(3), None, 3),
-        (99, None, Some(2), 2),
-        (99, Some(4), Some(2), 2),
-        (99, None, None, CHAIN_FRAMES),
+    // How many the publication lets join, where another seal begins, and how many go.
+    for (lets, seal_ends, goes) in [
+        (0, None, 1),
+        (1, None, 2),
+        (99, Some(3), 3),
+        (99, None, CHAIN_FRAMES),
     ] {
-        let mut place = BookPlace::new(Rec::default(), Stamp::default());
+        let mut place = BookPlace::EMPTY;
         let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 66, 1, QUEUES>::place(
             &mut place,
             all_on(ONE),
@@ -1984,7 +1955,6 @@ fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
             let room = port.lend(A, FRONT).unwrap();
             assert_eq!(port.lay::<Station, _>(room, sealed(msdu, seal)), Ok(()));
         }
-        let _room = out.map(|at| astray(port.book, A, at));
         let mut chain = Publication::aggregate(lets);
         chain.protection = rts;
         assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
@@ -1997,90 +1967,13 @@ fn a_chain_holds_every_frame_that_joined_as_its_protection_is_asked() {
     }
 }
 
-/// A frame whose buffer is out never goes as it lies there. Each walk that meets it
-/// takes it off its list and tells it as lost, and the frames around it go on; its
-/// buffer is free once it comes back, and not before.
-#[test]
-fn a_frame_without_its_buffer_leaves_its_list_and_is_told() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
-    let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
-        &mut place,
-        all_on(ONE),
-    ));
-    let mut model = M::<6, 1>::new();
-    let mut engine = Engine::default();
-    let mut port = Port {
-        book: &mut *book,
-        device: &mut model,
-    };
-    for _ in 0..6 {
-        assert!(engine.lay(&mut port, A).is_some());
-    }
-    // A rewrite.
-    let mut rooms = std::vec![astray(port.book, A, 1)];
-    let mut found = Vec::new();
-    TxPort::<Queue, Rec, Caps, BYTES, 6>::rewrite(&mut port, A, |record, waiting| {
-        found.push((record.msdu, waiting != Waiting::Lost));
-    });
-    let whole = [
-        (0, true),
-        (1, false),
-        (2, true),
-        (3, true),
-        (4, true),
-        (5, true),
-    ];
-    assert_eq!(found, whole);
-    assert_eq!(records(port.book, A), [0, 2, 3, 4, 5]);
-    assert!(engine.lay(&mut port, A).is_none(), "it is not free yet");
-    // A publication: the chain ends before it, and it is lost as the head.
-    rooms.push(astray(port.book, A, 1));
-    let mut chain = Publication::aggregate(9);
-    assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
-    assert_eq!(chain.next, [None]);
-    port.device.finish(ONE);
-    assert_eq!(settle_with(&mut port, ALL), Some((A, std::vec![0])));
-    let mut chain = Publication::aggregate(9);
-    assert_eq!(
-        publish(&mut port, A, &mut chain),
-        Published::Lost(Rec::laid(2))
-    );
-    assert!(chain.asked.is_empty(), "nothing is asked of it");
-    assert_eq!(records(port.book, A), [3, 4, 5]);
-    // A settlement.
-    assert_eq!(publish(&mut port, A, &mut chain), Published::Sent);
-    rooms.push(astray(port.book, A, 1));
-    port.device.finish(ONE);
-    let settled = port.settle(
-        |queue, _: SentOf<Port<'_, Queue, Rec, M<6, 1>, 6, 1, QUEUES>>| ByPosition {
-            queue,
-            acked: 0b100,
-            position: 0,
-            left: Vec::new(),
-            lost: Vec::new(),
-        },
-    );
-    let settled = settled.expect("the chain ended");
-    assert_eq!((settled.left, settled.lost), (std::vec![5], std::vec![4]));
-    // A withdrawal.
-    rooms.push(astray(port.book, A, 0));
-    assert_eq!(port.withdraw(A).map(|record| record.msdu), Some(3));
-    let free = |port: &Port<'_, Queue, Rec, M<6, 1>, 6, 1, QUEUES>| port.book.free.length;
-    assert_eq!(free(&port), 2, "of 0 and 5");
-    for (back, room) in (3..).zip(rooms) {
-        TxPort::<Queue, Rec, Caps, BYTES, 6>::unused(&mut port, room);
-        assert_eq!(free(&port), back);
-    }
-    each_in_one_list(port.book);
-}
-
 /// A frame of another seal than the head's ends the chain, and the engine is neither asked
 /// about it nor shown it. A sealed chain starts under the key that its head's record gives, asked once; an
 /// open one is asked for none. A frame that a chain leaves keeps its seal for the next.
 #[test]
 fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
     use Seal::{Ccmp128, Open};
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 6, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2126,7 +2019,7 @@ fn a_chain_is_of_one_seal_and_an_open_one_is_asked_for_no_key() {
 /// A free list that holds a buffer which is out lends nothing by it, and lends the next.
 #[test]
 fn a_free_buffer_that_is_out_is_not_lent() {
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 2, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2142,8 +2035,8 @@ fn a_free_buffer_that_is_out_is_not_lent() {
     assert_eq!([lend(), lend(), lend()], [false, true, false]);
 }
 
-/// A buffer costs its record, what its lay answered, an octet and where its memory
-/// is; a queue of the engine's four octets: 544 for an access point of sixteen clients
+/// A buffer costs its frame, which its memory, its record and what its lay answered are of, a word
+/// that says what it is and an octet of its list; a queue of the engine's four octets: 544 for an access point of sixteen clients
 /// and its group, of eight TIDs each. A buffer lent is two words.
 #[test]
 fn a_queue_costs_four_octets_and_a_room_two_words() {
@@ -2153,9 +2046,8 @@ fn a_queue_costs_four_octets_and_a_room_two_words() {
     assert_eq!(size_of::<[Line<32>; 17 * 8]>(), 544);
     assert_eq!(size_of::<Room<Octets, 32>>(), 2 * size_of::<usize>());
     assert_eq!(
-        size_of::<Buffer<Queue, Octets>>(),
-        2 * size_of::<usize>(),
-        "the reference and which of the three"
+        size_of::<Buffer<Queue, Rec, Octets, Stamp>>(),
+        size_of::<Lies<Rec, Octets, Stamp>>() + size_of::<usize>(),
     );
 }
 
@@ -2165,7 +2057,7 @@ fn a_queue_costs_four_octets_and_a_room_two_words() {
 #[test]
 fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     const N: usize = 5;
-    let mut place = BookPlace::new(Rec::default(), Stamp::default());
+    let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, N, 1, QUEUES>::place(
         &mut place,
         all_on(ONE),
@@ -2203,7 +2095,6 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
                 acked: u64::MAX,
                 position: 0,
                 left: Vec::new(),
-                lost: Vec::new(),
             }
         },
     );
@@ -2358,7 +2249,7 @@ mod suite {
 
     /// Every transmit case of the suite over the book of `hardware`.
     fn every_case<const H: usize>(hardware: ByContender<Index<H>>) {
-        let mut place = BookPlace::new(Record::default(), Stamp::default());
+        let mut place = BookPlace::EMPTY;
         let book = with_memory(Book::<
             WmmAccessCategory,
             Record,

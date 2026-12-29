@@ -55,7 +55,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveOff, ReceivePort, Receiving, Rest, RingUnits, RxCryptoStatus, RxHead, RxHeader, SentOf,
     Settlement, Signal, Staged, StagedPlaces, SupportedBlockAck, SupportedChannel, Taken,
     TsfRunning, TsfStopped, TxContender, TxPort, TxQueue, TxQueuePlace, TxTypes, ValueCommand,
-    Waiting, data::Sealed,
+    data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel, power::Dbm};
@@ -1131,7 +1131,7 @@ where
         &mut self,
         queue: Q,
         publication: &mut impl Publish<'c, R, C::Caps>,
-    ) -> Published<R> {
+    ) -> Published {
         self.transmit(|port| port.publish(queue, publication))
     }
 
@@ -1159,7 +1159,7 @@ where
         self.transmit(|port| port.withdraw(queue))
     }
 
-    fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, &mut [u8])) {
         self.transmit(|port| port.rewrite(queue, write));
     }
 }
