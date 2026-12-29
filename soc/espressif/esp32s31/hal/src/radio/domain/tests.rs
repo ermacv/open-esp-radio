@@ -47,9 +47,11 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
 fn the_mac_block_reset_pulses_before_it_writes_back() {
     use crate::radio::phy::registers::journal::with_domain;
     use oer_ip_espressif_wifi_mac_block::registers::resets;
-    use oer_portable_machine_mmio::ResetLine;
-    use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
-    use oer_soc_espressif_esp32s31_testing_models::regions;
+    use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+    use oer_portable_machine_model::{Direction, JournalLog, Probe, Unmarked};
+    use oer_soc_espressif_esp32s31_pac::{
+        dictionaries::Reset, instances, modem_syscon::ModemSysconResets,
+    };
 
     let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
     let log = &log;
@@ -65,23 +67,25 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
         )
     });
     let made = log.accesses();
-    let writes = |accesses: &[oer_portable_machine_model::Access]| {
-        accesses
-            .iter()
-            .filter(|access| access.direction == Direction::Write)
-            .map(|access| (access.region, access.value))
-            .collect::<std::vec::Vec<_>>()
-    };
+    let is_write =
+        |access: &&oer_portable_machine_model::Access| access.direction == Direction::Write;
     let (pulse, back) = made.split_at(pulsed);
-    assert_eq!(
-        writes(pulse),
-        [
-            (regions::modem_syscon::REGION, 0x200),
-            (regions::modem_syscon::REGION, 0)
-        ]
-    );
+    let resets: std::vec::Vec<_> = pulse
+        .iter()
+        .filter(is_write)
+        .map(|write| {
+            write.by(|at| {
+                ModemSysconResets::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(
+                    at,
+                ))
+                .read_modem_rst_conf()
+                .rst_wifimac()
+            })
+        })
+        .collect();
+    assert_eq!(resets, [Some(Reset::Asserted), Some(Reset::Released)]);
     assert!(
-        !writes(back).is_empty(),
+        back.iter().any(|access| is_write(&access)),
         "the domain's words are written back"
     );
 }

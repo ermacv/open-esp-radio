@@ -1,8 +1,4 @@
 //! The console's parts over host memory from the block's base.
-//!
-//! Word offsets are ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h`'s (`EP1` 0x0,
-//! `EP1_CONF` 0x4, `INT_ST` 0xc, `INT_ENA` 0x10, `INT_CLR` 0x14, `CONF0`
-//! 0x18).
 
 use core::{
     pin::pin,
@@ -20,7 +16,12 @@ use super::{
 };
 use oer_ip_espressif_usb_serial_jtag_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Asked, Direction, Entry, JournalLog};
+use oer_portable_machine_model::{Access, Asked, Direction, Entry, JournalLog, Probe};
+use oer_soc_espressif_esp32s31_pac::{
+    cnnt_sys::sys_hp_usb_device_ctrl,
+    dictionaries::{ClockGate, Reset},
+    hp_sys_clkrst::usb_device_ctrl0,
+};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -42,17 +43,17 @@ fn the_console_parts_read_what_the_block_shows() {
 #[test]
 fn the_handler_acknowledges_exactly_the_events_it_sampled() {
     let mut events = memory(0);
-    // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h`: `SERIAL_IN_EMPTY`
-    // bit 3, `SERIAL_OUT_RECV_PKT` bit 2, `USB_BUS_RESET` bit 9; every other status bit set too.
-    events[0xc / 4] = !(1 << 2);
+    // Every status bit but the packet's.
+    events[registers::int_st::OFFSET / 4] = !registers::int_st::SERIAL_OUT_RECV_PKT_INT_ST_MASK;
     let mut interrupt = Handler::new(registers::Events::host(&mut events).expect("the block"));
     assert_eq!(
         interrupt.take_events(),
         Event::InEmpty.set() | Event::BusReset.set()
     );
     assert_eq!(
-        events[0x14 / 4],
-        1 << 3 | 1 << 9,
+        events[registers::int_clr::OFFSET / 4],
+        registers::int_clr::SERIAL_IN_EMPTY_INT_CLR_MASK
+            | registers::int_clr::USB_BUS_RESET_INT_CLR_MASK,
         "only the sampled events are cleared"
     );
 }
@@ -105,8 +106,60 @@ enum Did {
     Waited(u64),
 }
 
-/// A switch: which of the three words it lies in, its bits, and what their change is.
-type Switch = (usize, u32, fn(bool) -> Did);
+/// What the three words of the console say.
+#[derive(Clone, Copy)]
+struct Stood {
+    /// The pull-up of D+ and the pads.
+    pads: [bool; 2],
+    bus_clock: bool,
+    phy_clock: bool,
+    reset: bool,
+}
+
+/// What one access says of the console, by its register.
+#[derive(Clone, Copy)]
+enum Said {
+    Pads([bool; 2]),
+    BusClock(bool),
+    Phy { clock: bool, reset: bool },
+}
+
+impl Said {
+    /// What `access` says: the test fails at a register that is none of the three.
+    fn by(access: &Access) -> Self {
+        let pads = access.by(|at| {
+            let word =
+                registers::Pads::<Hooked<'_, Probe, instances::UsbDevice>>::new(Block::hooked(at))
+                    .read_conf0();
+            Self::Pads([word.dp_pullup(), word.usb_pad_enable()])
+        });
+        let bus = || {
+            access.by(|at| {
+                let word = UsbSerialJtagBusClock::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+                    Block::hooked(at),
+                )
+                .read_usb_device_ctrl0();
+                Self::BusClock(word.reg_usb_device_apb_clk_en() == ClockGate::Enabled)
+            })
+        };
+        let phy = || {
+            access.by(|at| {
+                let word =
+                    UsbSerialJtagPhyClockReset::<Hooked<'_, Probe, instances::CnntSys>>::new(
+                        Block::hooked(at),
+                    )
+                    .read_sys_hp_usb_device_ctrl();
+                Self::Phy {
+                    clock: word.sys_usb_device_48m_clk_en() == ClockGate::Enabled,
+                    reset: word.sys_usb_device_rst_en() == Reset::Asserted,
+                }
+            })
+        };
+        pads.or_else(bus)
+            .or_else(phy)
+            .unwrap_or_else(|| panic!("no word of the console: {access:?}"))
+    }
+}
 
 /// `run` over the console of which the three words read `words`: what the writes changed, and
 /// how many accesses there were to the block's own word before the first write.
@@ -120,9 +173,6 @@ fn on_journal(
         >,
     ),
 ) -> (Vec<Did>, bool) {
-    // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18: `DP_PULLUP` bit 9,
-    // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0` at 0x144, bit 0) and
-    // `cnnt_sys_reg.h` (`HP_USB_DEVICE_CTRL` at 0x34, the 48 MHz clock bit 30, the reset bit 31).
     let [conf0, bus_clock, phy_clock] = words;
     let log = Log::new(FromFacts);
     assert!(log.block(regions::usb_device::REGION, conf0).is_some());
@@ -145,7 +195,12 @@ fn on_journal(
         );
         run(log, &mut console);
     }
-    let mut stood = [conf0, bus_clock, phy_clock];
+    let mut stood = Stood {
+        pads: [true; 2],
+        bus_clock: bus_clock & usb_device_ctrl0::REG_USB_DEVICE_APB_CLK_EN_MASK != 0,
+        phy_clock: phy_clock & sys_hp_usb_device_ctrl::SYS_USB_DEVICE_48M_CLK_EN_MASK != 0,
+        reset: phy_clock & sys_hp_usb_device_ctrl::SYS_USB_DEVICE_RST_EN_MASK != 0,
+    };
     let mut did = Vec::new();
     let mut read_closed = false;
     for entry in log.entries() {
@@ -157,33 +212,39 @@ fn on_journal(
             }
             other => panic!("{other:?}"),
         };
-        let bits: &[Switch] = match access.region {
-            region if region == regions::usb_device::REGION => {
-                // The block answers behind an open clock and a released reset alone.
-                read_closed |= stood[1] & 1 == 0 || stood[2] >> 30 != 1;
-                assert_eq!(access.offset.get(), 0x18, "{access:?}");
-                &[(0, 1 << 9 | 1 << 14, Did::OnTheBus)]
-            }
-            region if region == regions::hp_sys_clkrst::REGION => {
-                assert_eq!(access.offset.get(), 0x144, "{access:?}");
-                &[(1, 1, Did::BusClock)]
-            }
-            region if region == regions::cnnt_sys::REGION => {
-                assert_eq!(access.offset.get(), 0x34, "{access:?}");
-                &[(2, 1 << 30, Did::PhyClock), (2, 1 << 31, Did::Reset)]
-            }
-            other => panic!("{other:?}"),
-        };
-        if access.direction == Direction::Write {
-            for (word, mask, name) in bits {
-                if (stood[*word] ^ access.value) & mask != 0 {
-                    did.push(name(access.value & mask != 0));
+        let said = Said::by(&access);
+        if matches!(said, Said::Pads(_)) {
+            // The block answers behind an open clock and a released reset alone.
+            read_closed |= !stood.bus_clock || !stood.phy_clock || stood.reset;
+        }
+        if access.direction == Direction::Read {
+            continue;
+        }
+        match said {
+            Said::Pads(pads) => {
+                if pads != stood.pads {
+                    did.push(Did::OnTheBus(pads != [false; 2]));
                 }
+                stood.pads = pads;
             }
-            stood[bits[0].0] = access.value;
-            // The pulse gives the pads back; the journal's memory is no block.
-            if access.region == regions::cnnt_sys::REGION && access.value >> 31 == 1 {
-                stood[0] = 0x4200;
+            Said::BusClock(open) => {
+                if open != stood.bus_clock {
+                    did.push(Did::BusClock(open));
+                }
+                stood.bus_clock = open;
+            }
+            Said::Phy { clock, reset } => {
+                if clock != stood.phy_clock {
+                    did.push(Did::PhyClock(clock));
+                }
+                if reset != stood.reset {
+                    did.push(Did::Reset(reset));
+                }
+                (stood.phy_clock, stood.reset) = (clock, reset);
+                // The pulse gives the pads back; the journal's memory is no block.
+                if reset {
+                    stood.pads = [true; 2];
+                }
             }
         }
     }

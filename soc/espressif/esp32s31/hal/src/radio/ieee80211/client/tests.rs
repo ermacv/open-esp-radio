@@ -9,10 +9,16 @@ use crate::radio::places::journal::JournalPlaces;
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_mac_block::Mac;
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
-use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_mmio::ResetLine;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, compare_runs, offset};
+use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+use oer_portable_machine_model::{
+    Access, Direction, JournalLog, Probe, Unmarked, compare_runs, offset,
+};
+use oer_soc_espressif_esp32s31_pac::{
+    hp_sys_clkrst::{HpSysClkrstRadio, modem_ctrl0::RegModemClkEn},
+    instances,
+};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -123,16 +129,14 @@ fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
         assert!(writes(log).len() > selected);
         let made = log.accesses().split_off(from);
         for word in &made {
-            let same =
-                |access: &&Access| (access.region, access.offset) == (word.region, word.offset);
+            let same = |access: &&Access| access.place() == word.place();
             // Nothing is written unread, so the first access found the word.
-            let found = made.iter().find(same);
-            let left = made.iter().rfind(same);
-            assert_eq!(
-                found.map(|access| (access.direction, access.value)),
-                left.map(|access| (Direction::Read, access.value)),
-                "{word:?}"
-            );
+            let (Some(found), Some(left)) = (made.iter().find(same), made.iter().rfind(same))
+            else {
+                panic!("the word itself is among them");
+            };
+            assert_eq!(found.direction, Direction::Read, "{word:?}");
+            assert!(found.has_the_word_of(left), "{found:?} {left:?}");
         }
     });
 }
@@ -220,22 +224,17 @@ fn a_second_life_is_as_the_first() {
     });
 }
 
-/// The write that opens the modem's register bus: the first of a first hold.
-fn bus_opens() -> Access {
-    let mut log = Log::new(FromFacts);
-    over(&mut log, |log, mut domain, _| {
-        domain.hold_wifi();
-        *writes(log).first().expect("a first hold writes")
-    })
-}
-
-/// Whether the bus is open behind `made`.
-fn is_open(opens: Access, made: &[Access]) -> bool {
-    let last = made.iter().rfind(|access| {
-        access.direction == Direction::Write
-            && (access.region, access.offset) == (opens.region, opens.offset)
+/// Whether the modem's register bus is open behind `made`.
+fn is_open(made: &[Access]) -> bool {
+    let gate = made.iter().rev().find_map(|access| {
+        let gate = access.by(|at| {
+            HpSysClkrstRadio::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(Block::hooked(at))
+                .read_modem_ctrl0()
+                .reg_modem_clk_en()
+        });
+        gate.filter(|_| access.direction == Direction::Write)
     });
-    last.is_some_and(|access| access.value & opens.value == opens.value)
+    gate == Some(RegModemClkEn::Enabled)
 }
 
 /// A second start with RF closed. Between the two the PHY let its module go, so nothing holds the
@@ -257,7 +256,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
             module.clocked().release();
         }
     });
-    let (made, opens) = (log.accesses(), bus_opens());
+    let made = log.accesses();
     // Its own clock, the code of the modem's clocks and the slow clock's choice lie before it.
     let before = [
         regions::hp_sys_clkrst::REGION,
@@ -271,22 +270,23 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
     let mut seen = 0;
     for (at, access) in behind {
         seen += 1;
-        assert!(is_open(opens, &made[..at]), "a closed bus: {access:?}");
+        assert!(is_open(&made[..at]), "a closed bus: {access:?}");
     }
     assert_ne!(seen, 0);
-    assert!(!is_open(opens, &made), "nothing holds it at the end");
+    assert!(!is_open(&made), "nothing holds it at the end");
 }
 
-/// The words of the key table `writes` holds, in their order, with what was
-/// written.
-fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
-    let first = words::KEY_TABLE.get();
-    writes
-        .iter()
-        .filter(|access| access.region == regions::wifi_mac::REGION && access.offset.get() >= first)
-        .map(|access| ((access.offset.get() - first) / 4, access.value))
-        .filter(|(word, _)| (*word as usize) < words::KEY_TABLE_WORDS)
-        .collect()
+/// The stores that erase the key table, over words of `fill`.
+fn erasure(fill: u32) -> std::vec::Vec<Access> {
+    let log = Log::new(FromFacts);
+    log.fill(fill);
+    Mac::<Hooked<'_, Log, instances::WifiMac>>::hooked(&log).erase_key_table();
+    writes(&log)
+}
+
+/// Whether `write` goes to a word that `erasure` erases.
+fn is_of(erasure: &[Access], write: &Access) -> bool {
+    erasure.iter().any(|erased| erased.place() == write.place())
 }
 
 /// A stop erases every key's words, last, once the block's reset has made its
@@ -295,7 +295,8 @@ fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
 fn a_stop_s_reset_ends_with_the_keys_erased() {
     let log = Log::new(FromFacts);
     // Every bit a field names: an entry's control word keeps the two others.
-    log.fill(0xcfff_ffff);
+    const FILL: u32 = 0xcfff_ffff;
+    log.fill(FILL);
     let log = &log;
     with_mac_parts(log, |parts: MacParts<'_, FromFacts, Unmarked>| {
         let MacParts {
@@ -309,12 +310,10 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
         let from = writes(log).len();
         let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, WIDTH);
         let made = writes(log).split_off(from);
-        let erased: std::vec::Vec<_> = (0..words::KEY_TABLE_WORDS as u32)
-            .map(|word| (word, 0))
-            .collect();
-        assert_eq!(key_words(&made), erased);
-        let last = made.split_at(made.len() - erased.len()).1;
-        assert_eq!(key_words(last), erased, "nothing is written after them");
+        let erasure = erasure(FILL);
+        let (before, last) = made.split_at(made.len() - erasure.len());
+        assert!(last == erasure, "nothing is written after them");
+        assert!(!before.iter().any(|write| is_of(&erasure, write)));
     });
 }
 
@@ -326,7 +325,8 @@ fn a_first_reset_writes_no_word_of_a_key() {
         let _off = at_once(wifi.on(&mut domain, async |on, mac| {
             (on.first_reset(mac, WIDTH).into(), ())
         }));
-        assert_eq!(key_words(&writes(log)), []);
+        let erasure = erasure(0);
+        assert!(!writes(log).iter().any(|write| is_of(&erasure, write)));
     });
 }
 

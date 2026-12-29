@@ -174,8 +174,8 @@ fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
 /// between two fences, behind the clocks and the reset it depends on.
 #[test]
 fn a_release_writes_the_boot_word_between_two_fences() {
-    use oer_portable_machine_mmio::{Block, Fence};
-    use oer_portable_machine_model::{Direction, Entry, JournalLog};
+    use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
+    use oer_portable_machine_model::{Entry, JournalLog, Probe};
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     let log = JournalLog::new(FromFacts);
@@ -196,13 +196,16 @@ fn a_release_writes_the_boot_word_between_two_fences() {
     )
     .expect("nothing says it is stalled");
     let entries = log.entries();
-    let boot = entries
-        .iter()
-        .position(|step| {
-            matches!(step, Entry::Access(access)
-                if access.direction == Direction::Write && access.value == entry)
-        })
-        .expect("the boot word is written");
+    let boots = log.writes_of(|at| {
+        super::LpSysCoreControl::<Hooked<'_, Probe, instances::LpSys>>::new(Block::hooked(at))
+            .read_boot_addr_hp_core(oer_portable_values_bounded::Index::constant::<0>())
+            .boot_addr_hp_core()
+    });
+    let [(boot, address)] = boots[..] else {
+        panic!("the boot word is written once: {boots:?}");
+    };
+    assert_eq!(address, entry);
+    let boot = boot.get();
     let is_fence = |step: Option<&Entry<_>>| step == Some(&Entry::Fence(Fence::All));
     let last_fence_before = entries
         .iter()
