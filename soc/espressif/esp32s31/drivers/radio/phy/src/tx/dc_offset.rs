@@ -257,13 +257,13 @@ impl<'a> TxDcWritten<'a> {
     }
 
     /// Hand the place to the power detector's search, `revise`, and take
-    /// its proof back: the search's measurements, or its error.
+    /// its proof back, or its error.
     pub(crate) fn revise<E>(
         self,
-        revise: impl FnOnce(&mut TxDc) -> Result<u16, E>,
-    ) -> Result<(TxDcRevised<'a>, u16), E> {
-        let measurements = revise(self.place)?;
-        Ok((TxDcRevised { place: self.place }, measurements))
+        revise: impl FnOnce(&mut TxDc) -> Result<(), E>,
+    ) -> Result<TxDcRevised<'a>, E> {
+        revise(self.place)?;
+        Ok(TxDcRevised { place: self.place })
     }
 }
 

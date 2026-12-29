@@ -384,11 +384,10 @@ fn vendor_tx_dc_pwdet<A: Answers>(
         .set_tx_clock_pair(PhyClockPair::Disabled);
 }
 
-/// What a run left: the three rows, as the vendor's words, and its count.
+/// What a run left: the three rows, as the vendor's words.
 #[derive(Debug, Eq, PartialEq)]
 struct Revised {
     dco: [[u16; 4]; 3],
-    total_measurements: u16,
 }
 
 /// The TX DC by the power detector in `mode` from `dco` over `make`
@@ -416,13 +415,12 @@ fn run(
                 record,
                 WaitSite::TxDcPowerDetector,
             )
-            .map(|total_measurements| Revised {
+            .map(|()| Revised {
                 dco: place.power_detector_rows().map(|points| {
                     points
                         .codes()
                         .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)
                 }),
-                total_measurements,
             })
         },
         |counter, hardware| {
@@ -481,10 +479,7 @@ fn the_rows_are_searched_in_their_path() {
         assert_eq!(record, six_missed(0x100), "{mode:?} {first:#x}");
         assert_eq!(
             result,
-            Ok(Revised {
-                dco: [INITIAL; 3],
-                total_measurements: 18,
-            }),
+            Ok(Revised { dco: [INITIAL; 3] }),
             "{mode:?} {first:#x}"
         );
     }
@@ -505,13 +500,7 @@ fn each_row_is_searched_from_its_own_word() {
         words.map(flat_row),
     );
     assert_eq!(record, six_missed(0x107));
-    assert_eq!(
-        result,
-        Ok(Revised {
-            dco: words,
-            total_measurements: 18,
-        })
-    );
+    assert_eq!(result, Ok(Revised { dco: words }));
 }
 
 /// A force test of the body that runs out ends it; the take-down tries

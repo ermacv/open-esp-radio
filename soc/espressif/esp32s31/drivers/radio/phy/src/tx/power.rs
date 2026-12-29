@@ -421,8 +421,8 @@ impl GainCurve {
     }
 
     /// The points of channels 1, 6 and 11, in order.
-    pub const fn points(self) -> [i8; 3] {
-        [self.channel_1.0, self.channel_6.0, self.channel_11.0]
+    pub const fn points(self) -> [CurvePoint; 3] {
+        [self.channel_1, self.channel_6, self.channel_11]
     }
 
     /// The curve at `channel`, by the ROM's 32-bit arithmetic: bytes and a channel's difference,
@@ -465,9 +465,8 @@ impl CurveCorrections {
     }
 
     /// The corrections of channels 1, 6 and 11, in order.
-    pub const fn points(self) -> [i8; 3] {
-        let [channel_1, channel_6, channel_11] = self.0;
-        [channel_1.0, channel_6.0, channel_11.0]
+    pub const fn points(self) -> [CurvePoint; 3] {
+        self.0
     }
 }
 

@@ -620,9 +620,8 @@ where
 {
     let slot = ObserverSlot::new(observer);
     let (dc, record) = state.tx_dc_and_record();
-    // The search revises the power detector's rows in their place; its
-    // count of measurements has no reader.
-    let _measurements = super::calibration::tx_dc_pwdet::<_, _>(
+    // The search revises the power detector's rows in their place.
+    super::calibration::tx_dc_pwdet::<_, _>(
         counter,
         registers,
         dc,

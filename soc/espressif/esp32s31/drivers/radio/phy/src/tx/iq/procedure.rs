@@ -121,10 +121,10 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
         // one. `None` is that zero reference: the quotient by one is the
         // dividend. The signal `<< 10` lies within 26 bits, so no quotient
         // wraps; the vendor keeps its low 16 bits.
-        let dividend = i32::from(signal) << 10;
+        let dividend = i32::from(signal.get()) << 10;
         let ratio = crate::calibration::math::low_i16(
             dividend
-                .checked_div(i32::from(reference))
+                .checked_div(i32::from(reference.get()))
                 .unwrap_or(dividend),
         );
         power = power.wrapping_add(ratio);

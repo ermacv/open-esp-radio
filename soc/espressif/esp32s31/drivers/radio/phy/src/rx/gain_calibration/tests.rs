@@ -77,7 +77,12 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
 #[test]
 fn correction_thresholds_and_shared_mixer_commands_keep_the_reference_policy() {
     let correction = |delta, shift| {
-        rx_dc_calibration_correction(DcOffset::new(delta), DcOffset::new(2), shift).get()
+        rx_dc_calibration_correction(
+            DcOffset::new(delta),
+            DcOffset::new(2),
+            Slope::halvings(shift),
+        )
+        .get()
     };
     assert_eq!(correction(1, 0), 0);
     assert_eq!(correction(-1, 0), 0);
