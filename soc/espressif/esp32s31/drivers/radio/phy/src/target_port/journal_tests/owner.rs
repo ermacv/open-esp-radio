@@ -16,7 +16,9 @@ use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{hold_wifi, with_phy_module};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
+    WIFI_BUS, hold_wifi, with_phy_module,
+};
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use std::vec::Vec;
@@ -215,7 +217,7 @@ fn tuned<'g, 'a, 'l>(
     sensor: &mut Sensor<'_, 'l>,
     request: ChannelRequest,
 ) -> Result<Open<'g, 'a, 'l>, PhyFault> {
-    open.select_channel(sensor.settled(), request, &mut NoopPhyObserver)
+    open.select_channel(sensor.settled(), request, &WIFI_BUS, &mut NoopPhyObserver)
 }
 
 // The clock's words, an operation a case.
@@ -343,7 +345,12 @@ fn written_by_a_pass<'l>(
     let measured = open
         .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
         .expect("the sensor reads");
-    let tracked = open.track(sensor.settled(), NoopPhyObserver, measured.decide(decision));
+    let tracked = open.track(
+        sensor.settled(),
+        NoopPhyObserver,
+        measured.decide(decision),
+        &WIFI_BUS,
+    );
     assert!(tracked.is_ok());
     clock.among(log, from)
 }
@@ -506,7 +513,12 @@ fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
             oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(60),
         );
         open(phy)
-            .track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY))
+            .track(
+                sensor.settled(),
+                NoopPhyObserver,
+                measured.decide(EVERY),
+                &WIFI_BUS,
+            )
             .map(|_tracked| ())
     });
 }
@@ -717,7 +729,12 @@ fn a_pass_that_ended_is_the_last_one() {
             .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
             .expect("the sensor reads");
         let (open, _outcome) = open
-            .track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY))
+            .track(
+                sensor.settled(),
+                NoopPhyObserver,
+                measured.decide(EVERY),
+                &WIFI_BUS,
+            )
             .expect("the pass ends");
         assert!(open.state().tracked_at().is_some());
     });

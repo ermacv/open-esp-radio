@@ -166,7 +166,7 @@ fn the_rom_s_clear(
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
     log.label("phy_pbus_clear_reg: debug mode");
-    let bus = pbus(hardware);
+    let mut bus = pbus(hardware);
     bus.set_work_mode(WorkModeEnable::Disabled);
     bus.set_debug_mode(DebugModeEnable::Enabled);
     for (label, selector, path, value) in [
@@ -222,7 +222,7 @@ fn the_rom_s_clear(
         .expect("the force test ends idle");
     }
     log.label("phy_pbus_clear_reg: work mode");
-    let bus = pbus(hardware);
+    let mut bus = pbus(hardware);
     bus.set_debug_mode(DebugModeEnable::Disabled);
     bus.set_work_mode(WorkModeEnable::Enabled);
     let _ = oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(hardware);
@@ -528,7 +528,7 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
                     let data = words[usize::from(index)];
                     let command =
                         PbusMemoryCommand::new(0x200 | u16::from(index)).expect("ten bits");
-                    let memory = pbus_memory(hardware);
+                    let mut memory = pbus_memory(hardware);
                     if let Some(boundary) = boundary {
                         memory.set_group_boundary(boundary);
                     }

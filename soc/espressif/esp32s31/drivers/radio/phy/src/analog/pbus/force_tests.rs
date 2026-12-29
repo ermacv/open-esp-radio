@@ -386,7 +386,7 @@ fn a_mode_is_entered_behind_the_one_it_leaves() {
         WifiBaseband::Enabled,
         |hardware, _| super::debug_mode(hardware),
         |hardware, _| {
-            let pbus = pbus(hardware);
+            let mut pbus = pbus(hardware);
             pbus.modify_mode(|w| {
                 w.set_work_mode_enable(WorkModeEnable::Disabled);
             });
@@ -404,7 +404,7 @@ fn a_mode_is_entered_behind_the_one_it_leaves() {
             baseband,
             |hardware, _| assert_eq!(super::leave_debug_mode(hardware), enable),
             |hardware, _| {
-                let bus = pbus(hardware);
+                let mut bus = pbus(hardware);
                 bus.modify_pbus_command(|w| {
                     w.set_debug_mode_enable(DebugModeEnable::Disabled);
                 });

@@ -232,7 +232,7 @@ fn the_i2c_transmit_rate_writes_the_mac_s_fields_then_the_gain_compensation() {
         |hardware| super::configure_phy_i2c_tx_rate(hardware),
         |hardware| {
             oer_soc_espressif_esp32s31_hal::radio::phy::mac_i2c_tx_rate(hardware).configure();
-            let fe = front_end_baseband(hardware);
+            let mut fe = front_end_baseband(hardware);
             fe.modify_tx_gain_compensation(|w| {
                 w.set_bits_0_7_opaque(0x0);
             });
@@ -286,7 +286,7 @@ fn the_bss_bandwidth_is_the_mac_s_offset_the_modem_s_state_and_the_front_end_s_f
                     w.set_primary_20_channel_offset(offset);
                 });
                 modem_baseband(hardware).set_40mhz(state);
-                let fe = front_end_frequency(hardware);
+                let mut fe = front_end_frequency(hardware);
                 fe.modify_fbw_bt_filter_control(|w| {
                     w.clear_bit_16_opaque().clear_bit_19_opaque();
                 });
@@ -311,7 +311,7 @@ fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s
         devices,
         |hardware| super::open_phy_front_end_clocks(hardware),
         |hardware| {
-            let fe = front_end_clocks(hardware);
+            let mut fe = front_end_clocks(hardware);
             fe.write_word_0400_opaque(|w| {
                 w.set_bits_0_2_opaque(U32::constant::<0x7>())
                     .set_bits_5_8_opaque(U32::constant::<0xf>());
@@ -326,7 +326,7 @@ fn the_clocks_open_and_close_with_two_words_of_the_front_end_then_the_baseband_s
         devices,
         |hardware| super::close_phy_front_end_clocks(hardware),
         |hardware| {
-            let fe = front_end_clocks(hardware);
+            let mut fe = front_end_clocks(hardware);
             fe.write_word_0400_opaque(|w| {
                 w.set_bits_0_2_opaque(U32::constant::<0x0>())
                     .set_bits_5_8_opaque(U32::constant::<0x0>());
@@ -377,7 +377,7 @@ fn the_front_end_initialization_writes_pbus_s_bit_its_prefix_the_table_base_0xa0
             pbus(hardware).modify_read_result_0(|w| {
                 w.set_bit_20_opaque();
             });
-            let fe = front_end_baseband(hardware);
+            let mut fe = front_end_baseband(hardware);
             fe.modify_word_0c08_opaque(|w| {
                 w.set_bit_25_opaque();
             });
@@ -404,7 +404,7 @@ fn the_root_correction_s_end_raises_the_high_modes_lowers_the_receive_low_and_th
         devices,
         |hardware| super::end_phy_rxiq_root_correction(hardware),
         |hardware| {
-            let fe = front_end_baseband(hardware);
+            let mut fe = front_end_baseband(hardware);
             fe.modify_iq_correction_control(|w| {
                 w.set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });

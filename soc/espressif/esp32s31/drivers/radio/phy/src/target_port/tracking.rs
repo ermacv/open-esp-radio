@@ -39,7 +39,9 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
+use oer_soc_espressif_esp32s31_hal::system::owner::{
+    SharedPhyAccess, SharedPhyContext, WifiBusAccess,
+};
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
@@ -198,7 +200,7 @@ struct BandwidthZero<'r, R> {
     width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 }
 
-impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
+impl<R: WifiBusAccess> Level for BandwidthZero<'_, R> {
     type SetUpFault = Infallible;
     type TakeDownFault = Infallible;
 
@@ -394,7 +396,9 @@ pub fn calibration<K, R, G, O>(
 ) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+        + SharedPhyContext
+        + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
@@ -439,7 +443,9 @@ fn common<K, R, G, O>(
 ) -> Result<crate::tracking::parameters::CommonProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
+        + SharedPhyContext
+        + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
@@ -504,7 +510,7 @@ fn transmit<K, R, G, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: SharedPhyContext,
+    R: SharedPhyContext + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
