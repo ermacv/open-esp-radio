@@ -39,7 +39,14 @@ The book implements the engine's side of the port contract
   which it carries as a generic parameter it cannot make, and with the protection, the contention and the lifetime the publication gives
   once before the start (`Publish::protection`, `Publish::contention`, `Publish::lifetime` of
   the frames the device linked);
-- **settle** asks the device which chain ended, one the stop ended among
+- **prepare** links in the same way the frames behind the chain that the hardware queue has out, and
+  the device keeps the linked chain beside that one (`Rests`), as plain values: there is no ready chain
+  without one ahead of it, by type. **ready** and **unprepare** read it and let it go; a withdrawal and
+  a rewrite of its queue let it go first;
+- **settle** first lets the ready chain go (`Settled::next`) where the engine says that the one ahead
+  was acknowledged whole, once the device has read all that the hardware says of the end, for the
+  start writes over the same words. It
+  asks the device which chain ended, one the stop ended among
   them, and settles it; one with nothing to settle yet hides no other:
   the device gives the chain's value back with what went of the
   publication it was linked with and its end, of one kind by type (`Sent`:
@@ -69,8 +76,8 @@ which the book knows: its lists say which frames a chain has. The device is lent
 buffer's memory for both. A `rewrite` lends the
 MPDU as long as its lay's answer says, to the engine's settlement, which sets Retry
 in a kept frame once its chain is detached, and to the engine's own rewrite. A
-hardware queue's free view links a chain and does nothing else, and the device gives
-it only while that queue runs no chain. Nothing writes a frame while the hardware reads it. A hardware queue
+hardware queue's free view links a chain that starts, and the device gives
+it only while that queue runs no chain; the view of a queue with a chain out links one that rests. Nothing writes a frame while the hardware reads it. A hardware queue
 that holds an ended chain the device must let go gives nothing from then
 on: its device raised the port's indication, and the stop takes it down.
 

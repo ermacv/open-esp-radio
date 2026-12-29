@@ -18,11 +18,11 @@ use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength, HardwareIs,
-    InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
-    OpenGate, PhyRate, PortBase, PortRate, PortRates, Publish, Published, QueueNow, RetryPlan,
-    RetryStage, RuleIs, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender,
-    TxOutcome, TxPort, TxTypes,
+    AggregateEnd, BackoffDraw, BackoffSource, Behind, BlockAckReport, FrameRoom, FrontLength,
+    HardwareIs, InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid,
+    OnChannel, OpenGate, PhyRate, PortBase, PortRate, PortRates, Prepared, Publish, Published,
+    QueueNow, RetryPlan, RetryStage, RuleIs, Sent, SentOf, Settlement, SingleEnd, Start, Station,
+    SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -240,12 +240,29 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         self.port.publish(queue, publication)
     }
 
+    fn prepare<'c>(
+        &mut self,
+        queue: TxList<1>,
+        publication: &mut impl Publish<'c, Record, Caps>,
+    ) -> Prepared {
+        self.port.prepare(queue, publication)
+    }
+
+    fn ready(&self, contender: TxContender) -> Option<TxList<1>> {
+        self.port.ready(contender)
+    }
+
+    fn unprepare(&mut self, contender: TxContender) {
+        self.port.unprepare(contender);
+    }
+
     fn settle<T: Settlement<Record>>(
         &mut self,
+        next: impl FnOnce(Behind<'_, TxList<1>, Record, SentOf<Self>>) -> Option<Start<Caps>>,
         ended: impl FnOnce(TxList<1>, SentOf<Self>) -> T,
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
-        port.settle(|queue, sent| ended(queue, seen(at, sent)))
+        port.settle(next, |queue, sent| ended(queue, seen(at, sent)))
     }
 
     fn held(&self) -> TxHeld<1> {
