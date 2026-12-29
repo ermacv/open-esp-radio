@@ -611,6 +611,20 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// [`Socket::reserve_ahead`].
     fn reserve_ahead(&mut self, blocks: usize) {
         self.ahead = Batch::clamped(blocks);
+        self.lets_go();
+    }
+
+    /// Give back what is ready beyond the look-ahead, which was more: another socket, or what comes for this
+    /// one, has no block of it otherwise until this one sends again. One that was asked for and comes yet goes as
+    /// the socket is read next.
+    fn lets_go(&mut self) {
+        while self.asked > self.ahead.blocks() {
+            let Some(block) = self.told.grants.take() else {
+                return;
+            };
+            self.asked = self.asked.saturating_sub(1);
+            drop(block);
+        }
     }
 
     /// A reservation that came, if any.
@@ -763,6 +777,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         loop {
             // In this order: nothing arrives behind a close.
             self.told.news.take();
+            self.lets_go();
             if let Some(arrival) = self.arrivals.try_receive() {
                 return Ok(arrival);
             }
@@ -775,6 +790,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// [`Socket::try_receive`].
     fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
+        self.lets_go();
         self.arrivals.try_receive()
     }
 
@@ -832,7 +848,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// Taking a block asks again once half of them are gone, ready or asked
     /// for.
     /// They count toward this socket's group while they wait here, and stay
-    /// out of every other socket's reach.
+    /// out of every other socket's reach. Fewer than before, and what is ready
+    /// beyond them goes back.
     pub fn reserve_ahead(&mut self, blocks: usize) {
         if let Some(side) = &mut self.side {
             side.reserve_ahead(blocks);
