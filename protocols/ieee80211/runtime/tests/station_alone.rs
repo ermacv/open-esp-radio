@@ -15,16 +15,14 @@ use std::task::Wake;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
-use oer_portable_memory_hand_over::{
-    AtomicWaker, Circulating, Circulation, Grant, WakingSpscQueue, WakingSpscSender,
-};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, PhyRate, PortPools, RxMeta, StationChannel, TxPort as _,
+    Install, PhyRate, PortPools, RxMeta, StationChannel,
 };
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
@@ -238,7 +236,7 @@ impl<E> level::Reads<E> for &Asked {
     }
 }
 
-/// Whether the radio's level lends the first block of an installation, and what is under the port goes down.
+/// Whether the radio's level begins an installation, and what is under the port goes down.
 struct Gate {
     open: Cell<bool>,
     /// Those that wait at it.
@@ -278,7 +276,6 @@ struct Radio<'p, T> {
     lane: radio::RadioEnd<'p, OfRadio<T>, PortOn>,
     station: station::RadioEnd<'p, OfStation<T>, ModelBlock, ModelCaps>,
     up: Up<'p, OfUnits<T>, ModelLent, ModelMeta, 1, UNITS>,
-    blocks: WakingSpscSender<'p, ModelBlock, 1>,
 }
 
 async fn radio_level<T: Once>(
@@ -293,22 +290,20 @@ async fn radio_level<T: Once>(
         mut lane,
         mut station,
         mut up,
-        blocks,
     } = level;
-    loop {
+    for installation in 0.. {
         up.take_read();
         assert!(
             up.desk().is_whole(),
             "an installation begins with every ticket"
         );
-        let (lane, station, up, blocks) = (&mut lane, &mut station, &mut up, &blocks);
+        let (lane, station, up) = (&mut lane, &mut station, &mut up);
         let installed = pin!(branded::<PortPools<StationModel>, _>(
             async move |mint, _grant| {
                 let install: Install<'_, _> = mint.into_pools();
-                let mut port = Port::new(install.key, port_on(1));
-                let block = port.lend_block().expect("nobody has one yet");
+                // The station has its block for the program's life, one of this port's too.
+                let mut port = Port::new(install.key, port_on(1)).behind(installation, 1);
                 world.gate.passes(0).await;
-                assert!(blocks.try_send(block).is_ok(), "the last one was taken");
                 let mut behind = Keeps(&world.kept);
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut place = MaybeUninit::uninit();
@@ -526,7 +521,7 @@ fn with_secrets<T: Once>(
 ) -> (Vec<Shown>, u32) {
     let (radio_lane, station_lane) = (&mut RadioLane::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
-    let (blocks, desk) = (&mut WakingSpscQueue::new(), &mut Desk::new());
+    let desk = &mut Desk::new();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
     let (of_radio, rights) = Rights::<Own<T>>::of_one_test().next();
     let (of_station, rights) = rights.next();
@@ -579,7 +574,6 @@ fn with_secrets<T: Once>(
         units: receive,
         read: raise,
     };
-    let (block_in, block_out) = blocks.split();
     let (asks, answers) = desk.split();
     let (ask_curve, _nobody_asks) = curve.split();
     let (ask_down, asked_down) = down.split();
@@ -606,7 +600,6 @@ fn with_secrets<T: Once>(
                 lane: radio_end,
                 station: station_end,
                 up,
-                blocks: block_in
             },
             &world,
             &shown,
@@ -648,13 +641,13 @@ fn with_secrets<T: Once>(
                     rest: AtRest {
                         radio: radio_tickets,
                         station: station_tickets,
+                        block: ModelBlock::of_nobody(),
                         link: leaked(),
                         pairwise: leaked(),
                         group: leaked(),
                         curve: ask_curve,
                         under_the_port: ask_down,
                     },
-                    blocks: block_out,
                     answers,
                     secrets: (secret_answers, ask_token),
                     making: Box::leak(Box::new(MaybeUninit::uninit())),

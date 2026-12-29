@@ -10,7 +10,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
-use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify, WakingSpscQueue};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify};
 use oer_portable_memory_placement::{Ground, Next, Rights, UncachedRef, zeroed::zeroed};
 use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Marks};
@@ -369,7 +369,6 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) radio_lane: RadioLane,
     pub(crate) station_lane: StationLane,
     pub(crate) unit_lane: HeardLane,
-    pub(crate) blocks: WakingSpscQueue<OwnFrame, 1>,
     pub(crate) desk: Desk<Caps>,
     pub(crate) curve: Exchange<Question<StationAsker>, Completion<StationAsker>>,
     pub(crate) secret: secret::Desk,
@@ -406,7 +405,6 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             radio_lane: Circulation::new(),
             station_lane: Circulation::new(),
             unit_lane: Circulation::new(),
-            blocks: WakingSpscQueue::new(),
             desk: Desk::new(),
             curve: Exchange::new(),
             secret: secret::Desk::new(),

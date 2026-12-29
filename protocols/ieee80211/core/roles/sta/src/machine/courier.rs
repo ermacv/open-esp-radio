@@ -21,120 +21,13 @@ use crate::epoch::LinkEpoch;
 /// ([`StaFinalOutput::Permits`](super::StaFinalOutput::Permits)).
 pub struct StationPermits<T: StaTypes, K: 'static> {
     pub tickets: StationTickets<T::Ticket>,
-    /// The block that the port lent for the first frame. Each has room for
+    /// The block of its next frame, the station's for the program's life. It has room for
     /// [`STA_FRAME_CAPACITY`](super::STA_FRAME_CAPACITY) octets.
     pub block: T::Block,
     pub link: EmptyLinkRoom<K>,
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
     /// The right to ask the curve's engine.
-    pub curve: T::Curve,
-}
-
-impl<T: StaTypes, K> StationPermits<T, K> {
-    /// Give the block back to the port, which lent it: the command that does it, and what is left until that
-    /// one's end.
-    pub fn returns(self) -> (Command<T, K>, StationReturns<T, K>) {
-        let Self {
-            tickets:
-                StationTickets {
-                    frame,
-                    ask,
-                    agreement,
-                    watch,
-                    link: links,
-                    unlink,
-                    release,
-                    rest,
-                    receive,
-                    he,
-                    is,
-                    stop,
-                    back,
-                },
-            block,
-            link,
-            pairwise,
-            group,
-            curve,
-        } = self;
-        let left = StationReturns {
-            frame,
-            ask,
-            agreement,
-            watch,
-            links,
-            unlink,
-            release,
-            rest,
-            receive,
-            he,
-            is,
-            stop,
-            link,
-            pairwise,
-            group,
-            curve,
-        };
-        (StationCommand::Return(back, block), left)
-    }
-}
-
-/// The permits of a station whose block is on its way to the port.
-pub struct StationReturns<T: StaTypes, K: 'static> {
-    frame: Ticket<kind::Frame, T>,
-    ask: Ticket<kind::Ask, T>,
-    agreement: Ticket<kind::Agreement, T>,
-    watch: Ticket<kind::Watch, T>,
-    links: Ticket<kind::Link, T>,
-    unlink: Ticket<kind::Unlink, T>,
-    release: Ticket<kind::Release, T>,
-    rest: Ticket<kind::Rest, T>,
-    receive: Ticket<kind::Receive, T>,
-    he: Ticket<kind::He, T>,
-    is: Ticket<kind::Is, T>,
-    stop: Ticket<kind::Stop, T>,
-    link: EmptyLinkRoom<K>,
-    pairwise: EmptyKeyRoom,
-    group: EmptyGroupRoom,
-    curve: T::Curve,
-}
-
-impl<T: StaTypes, K> StationReturns<T, K> {
-    /// The port has the block, as the end of its command says by its ticket: what the composition's own
-    /// memory is put together of again.
-    pub fn returned(self, back: TicketOf<kind::Return, T::Ticket>) -> StationLeft<T, K> {
-        StationLeft {
-            tickets: StationTickets {
-                frame: self.frame,
-                ask: self.ask,
-                agreement: self.agreement,
-                watch: self.watch,
-                link: self.links,
-                unlink: self.unlink,
-                release: self.release,
-                rest: self.rest,
-                receive: self.receive,
-                he: self.he,
-                is: self.is,
-                stop: self.stop,
-                back,
-            },
-            link: self.link,
-            pairwise: self.pairwise,
-            group: self.group,
-            curve: self.curve,
-        }
-    }
-}
-
-/// What a station leaves whose block the port has again: every ticket of its lane, for the lane's reunion,
-/// the places of what crossed, and the right to ask the curve's engine.
-pub struct StationLeft<T: StaTypes, K: 'static> {
-    pub tickets: StationTickets<T::Ticket>,
-    pub link: EmptyLinkRoom<K>,
-    pub pairwise: EmptyKeyRoom,
-    pub group: EmptyGroupRoom,
     pub curve: T::Curve,
 }
 
@@ -181,7 +74,6 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     is: Permit<Ticket<kind::Is, T>, StationIs>,
     stop: Permit<Ticket<kind::Stop, T>, ()>,
     /// It goes with the block once the station gave its permits.
-    back: Permit<Ticket<kind::Return, T>, ()>,
     /// The places of keys: they are out with a frame that brings any.
     pairwise: Permit<EmptyKeyRoom, ()>,
     group: Permit<EmptyGroupRoom, ()>,
@@ -220,7 +112,6 @@ impl<T: StaTypes, K> Courier<T, K> {
             he: Permit::Home(tickets.he),
             is: Permit::Home(tickets.is),
             stop: Permit::Home(tickets.stop),
-            back: Permit::Home(tickets.back),
             pairwise: Permit::Home(pairwise),
             group: Permit::Home(group),
             curve: Permit::Home(curve),
@@ -452,7 +343,6 @@ impl<T: StaTypes, K> Courier<T, K> {
             StationEnd::He(ticket, _) => has.he.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
             StationEnd::Stopped(ticket) => has.stop.back(ticket).map(|()| Ended::Stopped),
-            StationEnd::Returned(ticket) => has.back.back(ticket).map(|()| Ended::Told),
         }
     }
 
@@ -473,7 +363,6 @@ impl<T: StaTypes, K> Courier<T, K> {
                 he: Permit::Home(_),
                 is: Permit::Home(_),
                 stop: Permit::Home(_),
-                back: Permit::Home(_),
                 pairwise: Permit::Home(_),
                 group: Permit::Home(_),
                 curve: Permit::Home(_),
@@ -498,7 +387,6 @@ impl<T: StaTypes, K> Courier<T, K> {
                 he: Permit::Home(he),
                 is: Permit::Home(is),
                 stop: Permit::Home(stop),
-                back: Permit::Home(back),
                 pairwise: Permit::Home(pairwise),
                 group: Permit::Home(group),
                 curve: Permit::Home(curve),
@@ -516,7 +404,6 @@ impl<T: StaTypes, K> Courier<T, K> {
                     he,
                     is,
                     stop,
-                    back,
                 },
                 block,
                 link: room,

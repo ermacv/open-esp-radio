@@ -609,7 +609,7 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 ///   record keeps [`WaitSite::TxIq`].
 ///
 /// Every level set up is taken down first.
-pub(crate) fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+pub fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     request: PhyTxIqCalibrationRequest,

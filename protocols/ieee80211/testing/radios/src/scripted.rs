@@ -57,7 +57,6 @@ impl Radio for ByScript {
             on: None,
             run: None,
             released: false,
-            lent: true,
             linked: false,
             fails: false,
             move_ends: MoveEnds::There,
@@ -84,7 +83,6 @@ struct Scripted<'p, 'r, 's, 'u> {
     run: Option<radio::RadioTicket<Scope<'r>>>,
     released: bool,
     /// The station has the block.
-    lent: bool,
     linked: bool,
     /// The next start fails.
     fails: bool,
@@ -222,7 +220,6 @@ impl Scripted<'_, '_, '_, '_> {
             }
             RadioWord::Release(_) => {
                 assert!(self.on.is_none(), "a release of a running radio");
-                assert!(!self.lent, "the port waits for the block that it lent");
                 assert!(
                     self.side.station.commands.receive().is_none(),
                     "a release with a command of the station's out"
@@ -293,11 +290,6 @@ impl Scripted<'_, '_, '_, '_> {
             StationWord::Receive(..) => EndWord::Receives(done),
             StationWord::He(_) => EndWord::He(done),
             StationWord::Is(..) => EndWord::Is(sent),
-            StationWord::Return(block) => {
-                drop(block);
-                self.lent = false;
-                EndWord::Returned()
-            }
             StationWord::Stop() => {
                 self.linked = false;
                 EndWord::Stopped()

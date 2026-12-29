@@ -1001,10 +1001,10 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
     each_in_one_list(book);
 }
 
-/// A buffer that is out is counted for whomever it is: lent for a queue, disowned, or a block. It
-/// is home as it comes back, laid or unused.
+/// A buffer that was lent for a queue is out until it comes back, a disowned one too, and the book is not home. A
+/// block holds nothing up: it is its holder's, and comes back as any other buffer.
 #[test]
-fn every_buffer_that_is_out_is_counted() {
+fn what_was_lent_for_a_queue_is_out_and_a_block_is_its_holders() {
     let mut place = BookPlace::EMPTY;
     let book = with_memory(Book::<Queue, Rec, Memory, Stamp, 4, 1, QUEUES>::place(
         &mut place,
@@ -1017,20 +1017,50 @@ fn every_buffer_that_is_out_is_counted() {
     };
     let mut engine = Engine::default();
     let out = |port: &Port<'_, _, _, _, 4, 1, QUEUES>| {
-        (port.book.out().get(), port.book.rooms_out().get())
+        let out = port.book.rooms_out().get();
+        assert_eq!(port.book.home().err().map_or(0, Length::get), out);
+        out
     };
     assert!(engine.lay(&mut port, A).is_some());
-    assert_eq!(out(&port), (0, 0), "a frame that is laid is home");
+    assert_eq!(out(&port), 0, "a frame that is laid is home");
     let lent = port.lend(A, FRONT).expect("a buffer is free");
     let disowned = port.lend(B, FRONT).expect("a buffer is free");
     port.disown(B);
     let block = port.lend_block().expect("a buffer is free");
-    assert_eq!(out(&port), (3, 2), "a block is no queue's");
+    assert_eq!(out(&port), 2, "a block is no queue's");
     port.block_unused(block);
-    assert_eq!(out(&port), (2, 2));
+    assert_eq!(out(&port), 2);
+    assert_eq!(port.book.buffers_free().get(), 1, "it is free again");
     port.unused(disowned);
     port.unused(lent);
-    assert_eq!(out(&port), (0, 0));
+    assert_eq!(out(&port), 0);
+}
+
+/// A block that its holder is given in place of its buffer's gift is laid in a queue of the book's as any other, and
+/// its buffer is free behind that.
+#[test]
+fn a_block_of_the_composition_is_laid_as_any_other() {
+    let mut place = BookPlace::EMPTY;
+    let book = Book::<Queue, Rec, Memory, Stamp, 2, 1, QUEUES>::place(&mut place, all_on(ONE));
+    let block = book.block(Index::constant::<0>(), [0xee; BYTES]);
+    assert!(book.home().is_err(), "the other has no memory yet");
+    book.give(Index::constant::<1>(), [0xee; BYTES]);
+    assert!(book.home().is_ok());
+    let mut model = M::<2, 1>::new();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    let laid = port.lay_block::<Station, ()>(A, block, Length::constant::<30>(), |_| {
+        Ok(LayingBlock {
+            seal: Seal::Open,
+            record: Rec::default(),
+        })
+    });
+    assert_eq!(laid, Ok(()));
+    assert_eq!(port.book.buffers_free().get(), 1);
+    assert!(port.withdraw(A).is_some());
+    assert_eq!(port.book.buffers_free().get(), 2);
 }
 
 #[test]

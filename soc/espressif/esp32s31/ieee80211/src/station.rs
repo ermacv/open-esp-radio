@@ -246,16 +246,19 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     let (parts, walker) = parts::split(&mut places.domain, radio, reference);
     let (link, session_link) = places.link.write(Link::new(&notify)).split();
 
-    // The receive side: the ring's buffers first, then the transmit side's, and the rest are spares.
+    // The receive side: the ring's buffers first, then the station's own block, then the transmit side's, and the
+    // rest are spares.
     let Dma {
         arena,
         fresh,
         rx,
         tx,
     } = dma;
-    let (handles, mut fresh) = fresh.first::<RING>();
+    let ([handles @ .., own], mut fresh) = fresh.first::<{ RING + 1 }>();
     let book = Book::place(&mut places.book, CONTENDER_QUEUES);
-    for (at, room) in Index::<BUFFERS>::every().zip(fresh.by_ref()) {
+    // The first is the station's own for good, and the others are the port's to lend.
+    let block = book.block(Index::constant::<0>(), TxRoom::of(arena.whole(own)));
+    for (at, room) in Index::<BUFFERS>::every().skip(1).zip(fresh.by_ref()) {
         book.give(at, TxRoom::of(arena.whole(room)));
     }
     let (at, down) = ReceiveQueues::open(uncached.between, places.long.each_mut(), fresh);
@@ -324,7 +327,6 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         units: whole.receive,
         read: whole.raise,
     };
-    let (block, blocks) = places.blocks.split();
     let (asks, answers) = places.desk.split();
     let (ask_curve, curve) = places.curve.split();
     let (secrets, secret_answers) = places.secret.split();
@@ -355,7 +357,6 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 radio: radio_end,
                 station: station_end,
                 up,
-                blocks: block,
                 told,
             },
             refused: Refused(refused_answers),
@@ -383,13 +384,13 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 rest: AtRest {
                     radio: radio_tickets,
                     station: station_tickets,
+                    block,
                     link: &mut places.facts,
                     pairwise: &mut places.key,
                     group: &mut places.group,
                     curve: ask_curve,
                     under_the_port: ask_down,
                 },
-                blocks,
                 answers,
                 secrets: (secret_answers, ask_token),
                 making: &mut places.making,

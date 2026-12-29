@@ -168,7 +168,7 @@ const SDM_REGISTER_SIX: Byte = routed_byte!(analog_i2c::sdm::low::LOW.address())
 ///
 /// [`PhyFault`]: a wait of a bus call ran out; the record
 /// keeps its byte and [`WaitSite::ChannelFrequencyInit`].
-pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyChannelFrequencyInitRequest,

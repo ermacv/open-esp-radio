@@ -226,6 +226,10 @@ another.
 | `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd`, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples |
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
 | `xpd-rf` | the library's `phy_xpd_rf_new`, which its close makes | `power_off_rf` | the word of the immediate clock ties is not read before its store |
+| `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
+| `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
+| `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word, which the end writes back, is read before the environment is entered, and once more where it is written back |
+| `mac-address` | the ROM's `phy_get_mac_addr` | nothing | the station's address is not read: ours keeps no calibration's data to mark with it |
 | `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureSensor::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's; in a registration it stands before it |
 | `tsens-power` | the library's `phy_set_tsens_power(1)`, which its wake calls | `SwitchedOff::power_on` | it is ESP-IDF's override, from its source; the override's range write is the reading's; in a wake it stands before it |
 | `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
@@ -239,6 +243,7 @@ another.
 | `dco-xtal-duty` | `phy_xtal_duty_cal`, every call it makes answered | `ControlCleared` within | the RX DCO's control field is not read before it is cleared; it is left at zero in place of the read value |
 | `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
 | `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
+| `dco-whole` | the ROM's `phy_pbus_rx_dco_cal`, the same | `ControlCleared` within | the same |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 | `mac-interrupt` | the ROM's `wDev_ProcessFiq` over a bank whose causes stand until they are cleared: each cause alone and two together, one that rises again and another that rises behind the clear, and none; what serves a cause answered | the driver's `mac_entry` | nothing but the first bank is asked, and nothing else is cleared; another cause behind the clear is left for an entry of its own; a fatal assertion has the RAW word read beside it, and ends the entry; an entry ends behind three looks at a cause that stands |
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered); a MAC idle at once, and one busy by each of the activity's three bits | the unit's `Open::quiet` | the activity is not read before the request; the poll of the activity has a bound; a busy activity is read once before that poll |

@@ -1,6 +1,6 @@
 //! The pairs of the RX DCO's control field, held cleared over a calibration: the three procedures
 //! of the library that hold it (`phy_xtal_duty_cal`, `phy_set_rx_gain_table`,
-//! `phy_pbus_rx_dco_cal_1step_new`), each as a frame: the vendor's function runs with every call it
+//! `phy_pbus_rx_dco_cal_1step_new`) and the ROM's (`phy_pbus_rx_dco_cal`), each as a frame: the vendor's function runs with every call it
 //! makes answered, ours is the level `ControlCleared` set up and taken down, with the one more
 //! operation that `phy_set_rx_gain_table` makes itself behind it.
 
@@ -74,6 +74,39 @@ pub const RX_GAIN_TABLE: Pair<Stack> = frame(
     None,
     held_and_limited,
 );
+
+/// The pair of `phy_pbus_rx_dco_cal`, the ROM's whole calibration.
+pub const WHOLE: Pair<Stack> = Pair {
+    start: Start::RomInLibrary,
+    ..frame(
+        "dco-whole",
+        "phy_pbus_rx_dco_cal",
+        // SOURCE: the same of `phy_pbus_rx_dco_cal`: `phy_set_rx_gain_cal_iq_new`'s, the codes' place
+        // its caller's own, nothing printed.
+        |_| {
+            vec![
+                (Reg::A0, 0xfa0),
+                (Reg::A1, GIVEN.get()),
+                (Reg::constant::<12>(), 10),
+                (Reg::constant::<13>(), 0),
+                (Reg::constant::<14>(), 0),
+            ]
+        },
+        &[
+            ("phy_pbus_rd", Answered::By(0)),
+            ("phy_pbus_force_test", Answered::By(0)),
+            ("ets_delay_us", Answered::By(0)),
+            ("phy_dc_iq_est", Answered::By(0)),
+            ("phy_abs_temp", Answered::By(0)),
+            ("phy_get_dco_comp", Answered::By(0)),
+        ],
+        Some(Structures {
+            given: |_| vec![super::structure(GIVEN, &[])],
+            left: |_| Vec::new(),
+        }),
+        held_alone,
+    )
+};
 
 /// Where the vendor's one step is given what its caller's arguments name.
 const GIVEN: Address<oer_portable_values_address_space::Image> = Address::new(0xfffd_1000);
@@ -212,7 +245,7 @@ fn of_control(step: &Step) -> Option<Access> {
     }
 }
 
-/// How ours differs from each of the three, computed from the vendor's steps: the vendor's, but
+/// How ours differs from each of the four, computed from the vendor's steps: the vendor's, but
 ///
 /// 1. **the field is not read before it is cleared.** The vendor reads the word (`fe+0x434`) to
 ///    keep its bits 23:22, then reads it again to clear them; the first read is dropped: the one

@@ -25,7 +25,7 @@ use crate::access_point::{AccessPointAlone, AccessPointFailure, AccessPointUnit}
 use crate::failing::RadioFailure;
 use crate::station::{StationAlone, StationUnit};
 use crate::{
-    Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
+    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
 };
 
 /// Of the station, or of the access point.
@@ -315,7 +315,7 @@ impl<
             (Wants::Run(on), _) | (_, Wants::Run(on)) => Wants::Run(on),
             (Wants::Enough, _) | (_, Wants::Enough) => Wants::Enough,
             (Wants::Gone(station), Wants::Gone(access_point)) => {
-                Wants::Gone(BlocksHome::of_both(station, access_point))
+                Wants::Gone(AllHome::of_both(station, access_point))
             }
             (Wants::Nothing, _) | (_, Wants::Nothing) => Wants::Nothing,
         }
@@ -359,11 +359,9 @@ impl<
         self.access_point.begins_anew();
     }
 
-    fn returns(&mut self) -> Option<Self::Order> {
-        if let Some(order) = self.station.returns() {
-            return Some(Of::Station(order));
-        }
-        self.access_point.returns().map(Of::AccessPoint)
+    fn begins_no_more(&mut self) {
+        self.station.begins_no_more();
+        self.access_point.begins_no_more();
     }
 
     fn gives(&mut self) -> Option<Self::Permits> {

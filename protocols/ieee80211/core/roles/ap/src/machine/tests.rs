@@ -562,7 +562,6 @@ impl<'p> Bench<'p> {
     /// Take `command` of the BSS, in words.
     fn command(&mut self, command: BssCommand<(), Block, ModelCaps, CLIENTS>) -> Option<String> {
         match command {
-            BssCommand::Return(..) => panic!("the machine keeps its blocks"),
             BssCommand::Frame(ticket, to, mut given) => {
                 let tag = self.ap.courier.tag(ticket.at()).expect("the frame is out");
                 self.frame = given.mpdu().to_vec();

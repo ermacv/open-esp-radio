@@ -530,11 +530,6 @@ station_commands! {
         /// The interface is empty: it has no rule, no link and no key, and nothing of it lies in the
         /// port or is on the air. It is told behind the end of every other command.
         Stopped ();
-    /// The block of the controller's frames goes back to the port that lent it, in every state of the data:
-    /// no frame is given any more. The installation's retirement waits for it.
-    Return back (block: B) ->
-        /// The port has it.
-        Returned ();
 }
 
 /// The commands of a station that were taken and have not ended, a place a kind: their tickets.
@@ -552,7 +547,6 @@ pub struct StationLane<T, B, K: 'static> {
     he: Place<(TicketOf<kind::He, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
     stop: StopPlace<TicketOf<kind::Stop, T>>,
-    back: Place<TicketOf<kind::Return, T>>,
     /// The places of the frame's keys that are empty again.
     rooms: EmptyRooms,
 }
@@ -608,7 +602,11 @@ pub(super) enum FramePlace<T, B> {
     Lies(T, Then),
     /// It came to this, and what follows it is being done.
     Follows(T, FrameEnd, Following),
-    /// All of it is done, and its end waits for a block.
+    /// All of it is done, and its end is told with a block for the next frame. The frame's own buffer is free by
+    /// then, but for a frame that was given up behind others of its list; the network is lent none of the last
+    /// [`OWN_BLOCKS`](super::Parts::OWN_BLOCKS). Where none is free, one comes back as a chain is settled, as a frame
+    /// is withdrawn or as the network answers a loan. Each of them is a section of the data, and whoever runs one
+    /// asks for the ends behind it again (`give_ends` of the runtime).
     Ended(T, FrameEnd),
     /// It was not laid, and this is done behind it all the same.
     Refused(T, Unsent, B, Behind),
@@ -656,7 +654,6 @@ impl<T, B, K> StationLane<T, B, K> {
             && free(&self.receive)
             && free(&self.he)
             && free(&self.is)
-            && free(&self.back)
     }
 
     /// The place of a pairwise key is empty again. It is of a frame that is here; `Some`: of none.
@@ -724,7 +721,6 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             he: Place::Free,
             is: Place::Free,
             stop: StopPlace::Free,
-            back: Place::Free,
             rooms: EmptyRooms::NONE,
         }
     }
@@ -1026,10 +1022,6 @@ where
                 Data::Stopped | Data::Rested => Done::Stopped,
             };
             engine.parts.lane().he = Place::Taken((ticket, done));
-        }
-        StationCommand::Return(ticket, block) => {
-            turn.port.block_unused(block);
-            engine.parts.lane().back = Place::Taken(ticket);
         }
         StationCommand::Stop(ticket) => {
             engine.parts.lane().stop = StopPlace::Waits(ticket);
@@ -1494,9 +1486,6 @@ pub(super) fn station_ends<
     if let Some(ticket) = lane.is.give() {
         end(StationEnd::Is(ticket, said));
     }
-    if let Some(ticket) = lane.back.give() {
-        end(StationEnd::Returned(ticket));
-    }
     // The last, as in a run.
     if let Some(ticket) = lane.stop.give() {
         end(StationEnd::Stopped(ticket));
@@ -1570,9 +1559,6 @@ where
     {
         return Some(StationEnd::Watched(ticket, what));
     }
-    if let Some(ticket) = lane.back.give() {
-        return Some(StationEnd::Returned(ticket));
-    }
     if unlinked && let Some(ticket) = lane.unlink.give() {
         return Some(StationEnd::Unlinked(ticket));
     }
@@ -1602,8 +1588,7 @@ where
             ))
         }
         FramePlace::Ended(ticket, end) => {
-            // Its end is told with a block for the next frame: without one free, behind a later
-            // section.
+            // Without a block free, behind a later section ([`FramePlace::Ended`]).
             let Ok(block) = port.lend_block() else {
                 lane.frame = FramePlace::Ended(ticket, end);
                 return None;

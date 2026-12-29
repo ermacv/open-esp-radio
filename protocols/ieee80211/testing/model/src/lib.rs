@@ -754,10 +754,21 @@ impl Exchange<ModelLent> for ModelRoom {
 }
 
 /// One of the model's buffers, lent for no queue.
-#[must_use = "a buffer that is let go is lost to its port until the installation's \
-              retirement, which waits for it and never ends"]
+#[must_use = "a buffer that is let go is lost to its port"]
 #[derive(Debug)]
 pub struct ModelBlock(ModelRoom);
+
+impl ModelBlock {
+    /// A block that its holder had before any port of these: a port counts it once it is told of it
+    /// ([`ModelPort::behind`]).
+    pub fn of_nobody() -> Self {
+        Self(ModelRoom {
+            serial: u32::MAX,
+            octets: alloc::vec![LEFT_OCTET; MODEL_TX_BYTES],
+            front: FrontLength::ZERO,
+        })
+    }
+}
 
 impl FrameRoom for ModelBlock {
     fn front(&self) -> FrontLength {
@@ -784,14 +795,19 @@ enum LentFor<Q> {
 struct Lent<Q> {
     out: Vec<(u32, LentFor<Q>)>,
     next: u32,
+    /// The blocks of the installations before that their holders have yet.
+    earlier: usize,
 }
 
 impl<Q> Lent<Q> {
-    /// `room` came back: the queue it was for; `None` for nobody's, another port's
+    /// `room` came back: the queue it was for; `None` for nobody's, an earlier port's
     /// among them.
     fn back(&mut self, room: &ModelRoom) -> Option<Q> {
-        let at = self.out.iter().position(|(of, _)| *of == room.serial);
-        match self.out.remove(at?).1 {
+        let Some(at) = self.out.iter().position(|(of, _)| *of == room.serial) else {
+            self.earlier = self.earlier.saturating_sub(1);
+            return None;
+        };
+        match self.out.remove(at).1 {
             LentFor::Queue(queue) => Some(queue),
             LentFor::Nobody | LentFor::Block => None,
         }
@@ -972,8 +988,8 @@ pub enum Fault {
     JoinedIsPassed,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
-    /// A block that is lent is not.
-    BlockForgotten,
+    /// One that is a block is waited for too.
+    BlockWaitedFor,
     /// The port says of a protected unit that it did not open that its key verified it.
     SealedIsVerified,
     /// A service of the ring stops one place early.
@@ -1299,6 +1315,16 @@ enum KeyOf {
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
     ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
+    /// This port behind `installations` others of the same memory: `blocks` of its buffers are with their holders,
+    /// who had them before it.
+    #[must_use]
+    pub fn behind(mut self, installations: u16, blocks: usize) -> Self {
+        // No buffer that this one lends is taken for an earlier one's.
+        self.lent.next = u32::from(installations) << 16;
+        self.lent.earlier = blocks;
+        self
+    }
+
     /// The model of one installation, from what its mint gave the port, on
     /// `channel` before its first start.
     pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
@@ -1318,6 +1344,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             lent: Lent {
                 out: Vec::new(),
                 next: 0,
+                earlier: 0,
             },
             chains: Vec::new(),
             fault: None,
@@ -2391,7 +2418,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         self.free(returned);
         let lent =
             !self.out.get().is_empty() || self.places.iter().any(|place| place.is == PlaceIs::Lent);
-        let block = !self.has(Fault::BlockForgotten);
+        let block = self.has(Fault::BlockWaitedFor);
         let mut out = self.lent.out.iter();
         let written =
             out.any(|(_, of)| block || *of != LentFor::Block) && !self.has(Fault::LentForgotten);
@@ -2602,7 +2629,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
     }
 
     fn buffers_free(&self) -> Length<BUFFERS> {
-        let taken = self.laid().saturating_add(self.lent.out.len());
+        let lent = self.lent.out.len().saturating_add(self.lent.earlier);
+        let taken = self.laid().saturating_add(lent);
         Length::clamped(BUFFERS.saturating_sub(taken))
     }
 

@@ -192,7 +192,7 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
 /// `phy_set_pbus_mem`, whole: the sixty entries in their order, each
 /// group's first publishing its boundary. Its only varying words are the
 /// two parameters'.
-pub(crate) fn pbus_memory(
+pub fn pbus_memory(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
 ) {
     for slot in &SLOTS {
