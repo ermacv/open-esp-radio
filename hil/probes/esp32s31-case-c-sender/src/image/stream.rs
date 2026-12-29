@@ -12,6 +12,7 @@ use super::transmit::{
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
+use core::ops::Deref;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
@@ -265,7 +266,7 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         port.settle(next, |queue, sent| ended(queue, seen(at, sent)))
     }
 
-    fn held(&self) -> TxHeld<1> {
+    fn held(&self) -> impl Deref<Target = TxHeld<1>> {
         self.port.held()
     }
 

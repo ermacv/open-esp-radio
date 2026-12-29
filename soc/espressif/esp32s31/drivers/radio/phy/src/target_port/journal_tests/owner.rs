@@ -14,13 +14,13 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     WIFI_BUS, hold_wifi, with_phy_module,
 };
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
+use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
 use std::vec::Vec;
 
 use super::{Devices, registration::models_of, run};

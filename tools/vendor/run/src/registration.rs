@@ -24,7 +24,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     radio::owner::{CalibrationAccess, SensedHardware},
@@ -37,6 +36,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 
 use crate::ours::{Counting, to_end};
 

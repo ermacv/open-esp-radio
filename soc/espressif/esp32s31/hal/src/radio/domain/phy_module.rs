@@ -311,9 +311,10 @@ mod tests {
     /// them, as it leaves them where it found them on.
     #[test]
     fn a_take_down_with_the_clocks_off_switches_them_on_for_its_body() {
-        use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
+        use crate::radio::phy::registers::journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+        use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
 
         let log = JournalLog::new(FromFacts);
         let body = with_phy_module(&log, |mut module, _sensor| {
@@ -356,9 +357,10 @@ mod tests {
     /// which the module's last release closes last, reads disabled again.
     #[test]
     fn the_take_down_frame_releases_the_module_s_clock() {
-        use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
+        use crate::radio::phy::registers::journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+        use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
 
         let log = JournalLog::new(FromFacts);
         let (held, body) = with_phy_module(&log, |mut module, _sensor| {

@@ -33,6 +33,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-supp
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../../ip/i2c-ana-mst/model" }
+oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }
 oer-ip-espressif-tsens-model = { path = "../../../../../../ip/espressif/tsens/model" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }

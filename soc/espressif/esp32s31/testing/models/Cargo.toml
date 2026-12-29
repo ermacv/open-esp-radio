@@ -14,6 +14,7 @@ oer-ip-espressif-fe-model = { path = "../../../../../ip/espressif/fe/model" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-tsens-model = { path = "../../../../../ip/espressif/tsens/model" }
 oer-ip-espressif-wifi-bb-block = { path = "../../../../../ip/espressif/wifi-bb/block" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../../ip/espressif/wifi-mac/block" }
 oer-ip-espressif-wifi-bb-model = { path = "../../../../../ip/espressif/wifi-bb/model" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../ip/i2c-ana-mst/model" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../ip/modem-syscon/model" }

@@ -88,9 +88,14 @@ use oer_portable_values_bounded::Set;
 /// shows them whole.
 pub const RX_AMSDU_IN_AMPDU: bool = false;
 
-/// How many units of one PPDU the MAC receives for one interrupt: eight, as many as a turn of the
-/// network takes. The rest of a PPDU is told of as it ends, also where its last unit was lost, so no
+/// How many units of one PPDU the MAC receives for one interrupt, over a ring of `RING` descriptors and
+/// with aggregates of `WINDOW` units at the most: the most of eight, four, two and one that is no more than a
+/// quarter of the ring, so that three quarters of it still take what comes until its server runs, nor more
+/// than an aggregate has. The rest of a PPDU is told of as it ends, also where its last unit was lost, so no
 /// unit waits for another PPDU, and nobody counts or times what lies in the ring.
+///
+/// Never more than eight, as many as a turn of the network takes: with sixteen over a ring of 32 frames were
+/// lost on a board.
 ///
 /// A departure from the vendor, by decision: its `hal_init` stores one. A full frame in aggregates of
 /// sixteen at HT40 took the radio's level 17 400 cycles for 32 300, and 20 700 with four; one of them
@@ -98,7 +103,21 @@ pub const RX_AMSDU_IN_AMPDU: bool = false;
 /// longer at all.
 ///
 /// SOURCE(esp32s31): `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
-pub const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
+pub const fn units_per_interrupt<const RING: usize, const WINDOW: usize>() -> RxUnitsPerInterrupt {
+    const {
+        if RING == 0 || WINDOW == 0 {
+            panic!("a ring has a descriptor, and an aggregate a unit");
+        }
+    }
+    let quarter = RING / 4;
+    let most = if quarter < WINDOW { quarter } else { WINDOW };
+    match most {
+        0 | 1 => RxUnitsPerInterrupt::One,
+        2 | 3 => RxUnitsPerInterrupt::Two,
+        4..=7 => RxUnitsPerInterrupt::Four,
+        _ => RxUnitsPerInterrupt::Eight,
+    }
+}
 
 #[cfg(test)]
 mod tests;

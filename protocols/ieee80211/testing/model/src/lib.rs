@@ -40,6 +40,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::Cell;
+use core::ops::Deref;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
@@ -1208,6 +1209,17 @@ pub enum BeaconQueue {
     Apart,
     /// Voice's: a chain of either is a chain out of both.
     WithVoice,
+}
+
+/// What the model works out as it is asked for, where a port lends what it keeps.
+struct Counted<T>(T);
+
+impl<T> Deref for Counted<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
 }
 
 /// The model port of one installation of the layout `L`, staging received
@@ -3048,7 +3060,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         Some(settlement)
     }
 
-    fn held(&self) -> Q::Set {
+    fn held(&self) -> impl Deref<Target = Q::Set> {
         let laid = self.lists.0.iter().filter(|(_, list)| !list.is_empty());
         let lent = self.lent.out.iter().filter_map(|(_, of)| match of {
             LentFor::Queue(queue) => Some(*queue),
@@ -3058,7 +3070,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         for queue in laid.map(|(queue, _)| *queue).chain(lent) {
             held.insert(queue);
         }
-        held
+        Counted(held)
     }
 
     fn queue(&self, queue: Q) -> QueueNow<BUFFERS> {

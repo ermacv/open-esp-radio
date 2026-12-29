@@ -1,6 +1,6 @@
 use super::*;
 use crate::ours::Counting;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
+use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 
 fn of(case: Case) -> Vec<Step> {
     let log = JournalLog::marked(models(case));

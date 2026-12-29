@@ -9,6 +9,8 @@
 //!   first step, and each cache's arbitration is written ([`ARBITRATION`],
 //!   [`INSTRUCTION_ARBITRATION`]), whatever the loader left. Autoload off is the
 //!   known state of the three caches, compared once; one that is on is turned off in all three.
+//!   **It stays off while a program runs**: with the instruction caches loading ahead over code in the
+//!   PSRAM a hart soon ends in an instruction access fault (HW_S31_ICACHE_AUTOLOAD_FAULTS_20261229).
 //!   Neither the ROM's suspension nor what runs under it meets a cache that
 //!   loads ahead by itself, so a suspension saves and restarts nothing.
 //! - **The suspension** ([`suspend`]): a core's instruction fetch stopped
