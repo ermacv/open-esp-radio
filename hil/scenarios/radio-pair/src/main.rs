@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -114,6 +114,10 @@ const CASES: [Case; 18] = [
     Case {
         name: "queues",
         run: queues::queues,
+    },
+    Case {
+        name: "trial-lines",
+        run: trial::lines,
     },
 ];
 
@@ -230,6 +234,24 @@ const HT40: [Case; 1] = [Case {
 }];
 
 /// The streams that the stand's router hears, each for the build of its like without an ear.
+const TRIAL: [Case; 4] = [
+    Case {
+        name: "trial-stalls",
+        run: trial::stalls,
+    },
+    Case {
+        name: "trial-up",
+        run: trial::up,
+    },
+    Case {
+        name: "trial-modem",
+        run: trial::modem,
+    },
+    Case {
+        name: "trial-front-end",
+        run: trial::front_end,
+    },
+];
 const HEARD: [Case; 1] = [Case {
     name: "heard-short",
     run: heard::short,
@@ -363,6 +385,7 @@ mod silent;
 mod stream;
 mod take_down;
 mod tracked;
+mod trial;
 mod whole_list;
 
 /// The case of the receiver built with `restore-fields`: the restore
@@ -373,7 +396,8 @@ const RESTORE: [Case; 1] = [Case {
 }];
 
 /// The scenario's cases by the build they are for.
-const GROUPS: [oer_hil_host_harness::Group; 8] = [
+const GROUPS: [oer_hil_host_harness::Group; 9] = [
+    oer_hil_host_harness::Group::for_role(RECEIVER, &[], &TRIAL),
     oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES)
         .behind(&[("take-down", "cold-snapshots"), ("peer", "bring-up")]),
     oer_hil_host_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
