@@ -631,10 +631,12 @@ where
 ///    are clocked for the writes. A calibration's level wrote its fields' known values back at its
 ///    own end, and a pass's request to the arbiter ended with its guard, both inside the operation
 ///    that made them;
-/// 2. the close's edges (`phy_close_rf`), each of them;
-/// 3. the PHY's own power, enable and reset fields are written off
+/// 2. the baseband's own watchdog is disarmed, which the registration and the wake arm: a timeout
+///    behind this would reset the baseband amid the steps that follow;
+/// 3. the close's edges (`phy_close_rf`), each of them;
+/// 4. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 4. the frame releases the PHY's module, which this function has no way to leave out. The
+/// 5. the frame releases the PHY's module, which this function has no way to leave out. The
 ///    calibration's ended with its own guard.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
@@ -655,8 +657,8 @@ pub(crate) fn take_down_hardware<P: oer_soc_espressif_esp32s31_hal::radio::place
     PhyTakeDown { close_control }
 }
 
-/// The PHY's take-down on its registers: every edge of the RF's close (the
-/// AGC's disable among them), the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
+/// The PHY's take-down on its registers: the baseband's watchdog disarmed, every edge of the RF's
+/// close (the AGC's disable among them), the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
 /// answer, and the rest goes on.
 pub(in crate::target_port) fn take_down_phy_registers<
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -669,6 +671,7 @@ pub(in crate::target_port) fn take_down_phy_registers<
      ),
     registers: &mut R,
 ) -> Written {
+    oer_soc_espressif_esp32s31_hal::radio::phy::baseband_configuration(registers).disarm_watchdog();
     // The take-down's own record: a bus write that missed its bound is in
     // its answer; the close's writes all run whatever one of them met.
     let mut record = crate::record::PhyRecord::CLEAN;

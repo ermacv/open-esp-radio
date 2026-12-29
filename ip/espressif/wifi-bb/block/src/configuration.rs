@@ -106,6 +106,22 @@ impl<P: Placement> Configuration<P> {
         });
     }
 
+    /// Take back what [`Self::configure_watchdog`] sets: no timeout resets the baseband any more, and no
+    /// search is watched. The limit stays, a setting that nothing compares with.
+    ///
+    /// The vendor's libraries have no caller for either: the ROM's `phy_bb_wdt_rst_enable` is the first
+    /// (SOURCE(esp32s31): ROM_REV0_BB_WATCHDOG_LANES_20261026).
+    pub fn disarm_watchdog(&mut self) {
+        self.modify_baseband_watchdog_enable(|w| {
+            w.set_watchdog_reset_enable(
+                crate::registers::baseband_watchdog_enable::WatchdogResetEnable::Disabled,
+            );
+        });
+        self.modify_baseband_watchdog_control(|w| {
+            w.clear_search_check_enable();
+        });
+    }
+
     /// Enable all four recovered automatic noise-floor controls.
     pub fn configure_noise_floor_auto(&mut self) {
         // SOURCE(esp32s31): ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
