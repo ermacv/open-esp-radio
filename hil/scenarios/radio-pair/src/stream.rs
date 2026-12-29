@@ -5,14 +5,12 @@
 //! receiver's scoreboard, and HE's rate and colour read in the HE-SIG-A the
 //! receiver captured.
 
-use std::time::Duration;
-
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     Agreed, Agreement, AgreementEntry, AmpduAir, AskRecord, BlockAckSeen, Carried, Category,
-    Disturb, EntryIs, Guard, HeAir, HeGuard, HtAir, Rate, Record, RecordTold, RtsThreshold,
-    SingleAir, Spacing, Stream, StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits,
-    Streamed, UnitAir, UnitFormat, Width, Window, Windowed,
+    Disturb, EntryIs, Guard, HeAir, HeGuard, HtAir, Rate, RecordTold, RtsThreshold, SingleAir,
+    Spacing, Stream, StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed,
+    UnitAir, UnitFormat, Width, Windowed,
 };
 use oer_protocols_ieee80211_wire::signal::HeSuSigA1;
 
@@ -30,11 +28,6 @@ const MOST_OF_64: u8 = 64;
 /// frames of 1 500 octets at 65 Mb/s, is on the air about 40 ms, and one
 /// whose every answer is lost ends by its attempts.
 const WINDOW_MS: u32 = 700;
-/// How long the receiver's window is open before the stream is asked: two
-/// boards take two requests in no order of their own, and a receiver whose
-/// window opens after the stream's first 56 frames has no buffer left for
-/// the next, which go unanswered.
-const LEAD: Duration = Duration::from_millis(100);
 /// The sequence numbers' space.
 const SEQUENCES: u16 = 4_096;
 /// The payload whose open MPDU is 100 octets: a QoS header of 26 and
@@ -439,13 +432,8 @@ pub(crate) fn by_request(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// `stream` sent while a window of the receiver takes its units.
 fn beside_a_window(cx: &mut Cx<'_>, stream: Stream) -> Result<Streamed, Failure> {
-    let opened = cx.device(RECEIVER)?.post(Window {
-        millis: WINDOW_MS,
-        record: Record::Counts,
-    })?;
-    std::thread::sleep(LEAD);
-    let sent = cx.device(SENDER)?.call(stream, within(WINDOW_MS))?;
-    match cx.device(RECEIVER)?.wait(opened, within(WINDOW_MS))? {
+    let (sent, windowed) = crate::under_a_window(cx, WINDOW_MS, stream, within(WINDOW_MS))?;
+    match windowed {
         Windowed::Counted { .. } => Ok(sent),
         windowed => Err(Failure::Fail(format!("receiver: window: {windowed:?}"))),
     }
@@ -957,15 +945,7 @@ fn run_under(
         )?),
     };
     let (before, _) = mac(cx)?;
-    let opened_window = cx.device(RECEIVER)?.post(Window {
-        millis: WINDOW_MS,
-        record: Record::Counts,
-    })?;
-    std::thread::sleep(LEAD);
-    let sent: Streamed = cx.device(SENDER)?.call(*stream, within(WINDOW_MS))?;
-    let windowed = cx
-        .device(RECEIVER)?
-        .wait(opened_window, within(WINDOW_MS))?;
+    let (sent, windowed) = crate::under_a_window(cx, WINDOW_MS, *stream, within(WINDOW_MS))?;
     let Windowed::Counted { counts, stream, .. } = windowed else {
         return Err(Failure::Fail(format!("receiver: window: {windowed:?}")));
     };
