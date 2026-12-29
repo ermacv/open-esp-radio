@@ -131,7 +131,7 @@ pub const BEACON: Pair<Beacon> = exact(
     "beacon-priorities",
     "hal_set_rx_beacon_pti",
     "oer_ip_espressif_modem_pwr_block::WifiPowerWords::set_rx_beacon_pti",
-    &[Beacon(0x5, 0xa), Beacon(0xc, 0x3)],
+    &[Beacon(0x5, 0xa), Beacon(0xa, 0x5)],
     |Beacon(first, second)| vec![(Reg::A0, u32::from(first)), (Reg::A1, u32::from(second))],
     |Beacon(first, second), _, log| {
         let priority = |of| RxBeaconPriority::new(of).ok_or("a priority has four bits");
