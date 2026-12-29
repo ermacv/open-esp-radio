@@ -44,7 +44,7 @@ fn the_take_down_disarms_the_baseband_s_watchdog_first() {
     use oer_ip_espressif_wifi_bb_block::registers::{
         baseband_watchdog_control as control, baseband_watchdog_enable as enable,
     };
-    use oer_portable_machine_model::{Direction, Width};
+    use oer_portable_machine_model::{Direction, Place, Width, offset};
     use oer_soc_espressif_esp32s31_testing_models::regions::{modem_syscon, wifi_bb};
     let log = JournalLog::new(PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
@@ -63,14 +63,15 @@ fn the_take_down_disarms_the_baseband_s_watchdog_first() {
             .into_iter()
             .filter(|access| access.direction == Direction::Write && access.width == Width::Word)
             .filter(|access| [wifi_bb::REGION, modem_syscon::REGION].contains(&access.region))
-            .map(|access| (access.region, access.offset.get() as usize, access.value))
+            .map(|access| access.place())
             .collect::<std::vec::Vec<_>>()
     });
-    let [(first, at, word), (second, then, limits), ..] = writes[..] else {
-        panic!("the end's writes: {writes:x?}");
-    };
-    assert_eq!((first, at), (wifi_bb::REGION, enable::OFFSET));
-    assert_eq!(word & enable::WATCHDOG_RESET_ENABLE_MASK, 0);
-    assert_eq!((second, then), (wifi_bb::REGION, control::OFFSET));
-    assert_eq!(limits & control::SEARCH_CHECK_ENABLE_MASK, 0);
+    let (first, second) = (
+        Place::at(wifi_bb::REGION, offset!(enable::OFFSET)),
+        Place::at(wifi_bb::REGION, offset!(control::OFFSET)),
+    );
+    assert_eq!(writes.get(..2), Some([first, second].as_slice()));
+    let left = |place| log.stands_at(place).expect("a word that was written");
+    assert_eq!(left(first) & enable::WATCHDOG_RESET_ENABLE_MASK, 0);
+    assert_eq!(left(second) & control::SEARCH_CHECK_ENABLE_MASK, 0);
 }
