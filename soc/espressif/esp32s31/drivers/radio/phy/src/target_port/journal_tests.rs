@@ -1154,6 +1154,7 @@ mod analog_bus {
 
 mod baseband;
 mod behind_a_failure;
+mod behind_a_use;
 mod channel;
 mod iq;
 mod owner;

@@ -132,6 +132,13 @@ pub fn hold_wifi<P: crate::radio::places::RadioPlaces>(
     module.radio().hold_wifi();
 }
 
+/// The end of [`hold_wifi`], as Wi-Fi's level ends before the PHY does.
+pub fn release_wifi<P: crate::radio::places::RadioPlaces>(
+    module: &mut crate::radio::domain::PhyModule<'_, P>,
+) {
+    module.radio().wifi_held().release();
+}
+
 /// The radio's domain over `log`, its modem clocks free: what a
 /// test of its operations on another part of the same journal runs on.
 pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(
@@ -385,4 +392,22 @@ pub mod words {
     };
     /// The sensor powered (`POWER_UP`).
     pub const SENSOR_POWER: u32 = oer_ip_espressif_tsens_block::registers::ctrl::POWER_UP_MASK;
+
+    /// `MODEM_SYSCON.WIFI_BB_CFG`: the baseband's switches in the modem.
+    pub const BASEBAND_SWITCHES: Word = Word {
+        region: regions::modem_syscon::REGION,
+        offset: offset!(pac::modem_syscon::wifi_bb_cfg::OFFSET),
+    };
+    /// The baseband at 40 MHz (`BSS_CBW_40_DIGITAL`).
+    pub const BASEBAND_AT_40_MHZ: u32 = pac::modem_syscon::wifi_bb_cfg::BSS_CBW_40_DIGITAL_MASK;
+
+    /// `WIFI_MAC.CHANNEL_TX_OFFSET_CONTROL`: the MAC's word that a tuning writes.
+    pub const MAC_CHANNEL: Word = Word {
+        region: regions::wifi_mac::REGION,
+        offset: offset!(
+            oer_ip_espressif_wifi_mac_block::registers::channel_tx_offset_control::OFFSET
+        ),
+    };
+    /// The primary 20 MHz channel's place in it (`PRIMARY_20_CHANNEL_OFFSET`).
+    pub const PRIMARY_PLACE: u32 = oer_ip_espressif_wifi_mac_block::registers::channel_tx_offset_control::PRIMARY_20_CHANNEL_OFFSET_MASK;
 }
