@@ -4,9 +4,7 @@
 //! each side asks of the run's time. The vendor's steps that several leaves share are written
 //! here once.
 
-use oer_portable_machine_model::{
-    Answers, Entry, EntryIndex, JournalLog, Unmarked, compare_runs, compare_runs_by,
-};
+use oer_portable_machine_model::{Answers, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
@@ -208,29 +206,6 @@ pub(crate) fn same_over_fills<A: Answers>(
         );
         assert_eq!(difference, None, "{fill:#x}");
     }
-}
-
-/// As [`same`], the two records compared by `view` of each: where a
-/// procedure departs from the vendor's order in what the view leaves out.
-pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
-    make: impl Fn() -> A,
-    view: impl Fn(&[Entry<Unmarked>]) -> std::vec::Vec<(EntryIndex, Entry<V>)>,
-    run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>),
-) -> (T, PhyRecord) {
-    let mut ran = None;
-    let difference = compare_runs_by(
-        make,
-        view,
-        |log| {
-            ran = Some(journalled(log, run));
-        },
-        |log| {
-            let ((), _) = journalled(log, |counter, hardware, _| vendor(counter, hardware));
-        },
-    );
-    assert_eq!(difference, None);
-    ran.expect("the procedure ran")
 }
 
 /// The vendor's force test of `value` at `selector` on `path`, its busy

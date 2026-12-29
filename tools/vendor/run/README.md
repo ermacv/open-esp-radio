@@ -228,7 +228,7 @@ another.
 | `xpd-rf` | the library's `phy_xpd_rf_new`, which its close makes | `power_off_rf` | the word of the immediate clock ties is not read before its store |
 | `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
 | `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
-| `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word, which the end writes back, is read before the environment is entered, and once more where it is written back |
+| `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word is not read ahead of the measurement; the end clears the tone's path, where the vendor stores the word that it read |
 | `mac-address` | the ROM's `phy_get_mac_addr` | nothing | the station's address is not read: ours keeps no calibration's data to mark with it |
 | `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureSensor::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's; in a registration it stands before it |
 | `tsens-power` | the library's `phy_set_tsens_power(1)`, which its wake calls | `SwitchedOff::power_on` | it is ESP-IDF's override, from its source; the override's range write is the reading's; in a wake it stands before it |

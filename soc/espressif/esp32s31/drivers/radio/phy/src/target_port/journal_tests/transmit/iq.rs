@@ -2,12 +2,10 @@
 //! order written out on a journal of its own; the outcomes and the
 //! records against the vendor's arithmetic.
 //!
-//! The calibration reads the first tone path's control word before its
-//! environment's set-up, where the vendor reads it after (the debt at the
-//! procedure's `ToneWord`): its runs are compared without the word's
-//! reads ([`without_tone_word_reads`]), every write of the word kept, and
-//! each run first leaves the word holding a tone, so that the write back
-//! shows what the read found.
+//! The calibration clears the first tone path's control at its end, where the
+//! vendor stores it as it read it: a stated difference of the pair
+//! `tx-iq` of `tools/vendor/run`. Each run first leaves the word holding a tone, so that
+//! the comparison shows what the end makes of it.
 
 use super::*;
 use crate::analog::dcode::DcodePair;
@@ -30,7 +28,6 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
-use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 
@@ -230,9 +227,9 @@ struct Measured {
 /// correction mode; in the Initial form the TX calibration's entry and its
 /// four DCO points forced again (`phy_pbus_set_dco`), in the
 /// Loopback form PBUS's debug mode, the loopback enabled and its seven
-/// gain force tests; the tone word read; the attenuation's search, each
+/// gain force tests; the attenuation's search, each
 /// tone at the selector 0x80 and two conversions with the arm kept; the
-/// cover; then the exit, the tone word written back, in the Loopback form
+/// cover; then the exit, the tone path cleared (ours, in the place of the vendor's store of the word it read), in the Loopback form
 /// the loopback disabled, and the correction mode left. A step that does
 /// not end ends the set-up or the measurement; the take-down runs whole.
 /// Whether it ended.
@@ -265,8 +262,6 @@ fn vendor_calibration<A: Answers>(
                 })
         }
     };
-    let word = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .read_tone_control();
     let ended = set_up
         && measured.tones.iter().all(|&step| {
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
@@ -294,7 +289,7 @@ fn vendor_calibration<A: Answers>(
         );
     vendor_exit(counter, hardware);
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .write_back_tone_control(word);
+        .clear_first_tone_path();
     if variant == Loopback {
         let _ended = vendor_loopback(counter, hardware, PhyClockPair::Disabled);
     }
@@ -303,7 +298,7 @@ fn vendor_calibration<A: Answers>(
 }
 
 /// A tone left in the first tone path's control word before a run: the
-/// word the calibration reads is not zero.
+/// word that the calibration clears is not zero.
 fn toned<A: Answers>(hardware: &mut Journalled<'_, '_, A>) {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .configure_power_control_tone(
@@ -323,16 +318,14 @@ fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest 
 }
 
 /// The calibration in `variant`'s form over `make`, after [`toned`],
-/// against the vendor's measuring as `measured` says, compared without
-/// the tone word's reads: its result and its record.
+/// against the vendor's measuring as `measured` says: its result and its record.
 fn calibrated(
     make: impl Fn() -> Devices,
     variant: PhyTxIqCalibrationVariant,
     measured: Measured,
 ) -> (Result<PhyTxIqCalibrationOutcome, PhyFault>, PhyRecord) {
-    runs::same_by(
+    runs::same(
         make,
-        without_tone_word_reads,
         |counter, hardware, record| {
             toned(hardware);
             tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
@@ -605,54 +598,6 @@ fn each_form_nests_its_levels_in_the_vendor_s_order() {
             "{variant:?}"
         );
         assert_eq!(record, PhyRecord::CLEAN, "{variant:?}");
-    }
-}
-
-/// The departure the comparison leaves out: the calibration's first
-/// difference from the vendor's whole order is its read of the tone word,
-/// in either form, and it reads the word as many times as the vendor: one
-/// read moved, none added.
-#[test]
-fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone() {
-    for variant in [Initial, Loopback] {
-        let measured = Measured {
-            tones: &[0x40],
-            cover: [0x34, 0x40],
-            written: MOVED,
-        };
-        // The reads of the word in each run's journal.
-        let reads = [core::cell::Cell::new(0), core::cell::Cell::new(0)];
-        let count = |run: usize, log: &JournalLog<Devices>| {
-            let entries = log.entries();
-            reads[run].set(entries.len() - without_tone_word_reads(&entries).len());
-        };
-        let difference = oer_portable_machine_model::compare_runs(
-            || models(found_at_once_then_moving()),
-            |log| {
-                let (result, _) = journalled(log, |counter, hardware, record| {
-                    toned(hardware);
-                    tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
-                });
-                assert!(result.is_ok(), "{variant:?}");
-                count(0, log);
-            },
-            |log| {
-                let ((), _) = journalled(log, |counter, hardware, _| {
-                    toned(hardware);
-                    assert!(vendor_calibration(counter, hardware, variant, measured));
-                });
-                count(1, log);
-            },
-        )
-        .expect("the read departs");
-        // Every read-modify-write of the tone's and the calibration's own:
-        // as many in either run.
-        assert_eq!(reads[0].get(), reads[1].get(), "{variant:?}");
-        let read = difference.first.expect("the procedure's entry");
-        assert!(
-            without_tone_word_reads(&[read]).is_empty(),
-            "{variant:?}: {difference:?}"
-        );
     }
 }
 
@@ -991,16 +936,14 @@ fn vendor_root<A: Answers>(
 }
 
 /// The root over `make` with `parameters`, against the vendor's as `root`
-/// says, compared without the tone word's reads: its result and its
-/// record.
+/// says: its result and its record.
 fn rooted<A: Answers>(
     make: impl Fn() -> A,
     parameters: PhyTxIqInitParameters,
     root: &Root,
 ) -> (Result<PhyTxIqInitOutcome, PhyFault>, PhyRecord) {
-    runs::same_by(
+    runs::same(
         make,
-        without_tone_word_reads,
         |counter, hardware, record| {
             toned(hardware);
             let mut place = PhyTxIqInitOutcome::UNMEASURED;

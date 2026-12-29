@@ -5,9 +5,8 @@
 //!
 //! `phy_rfcal_txiq` runs in levels through [`within`], nested from the
 //! outside in: the correction mode, then in the Initial form the first
-//! tone path's control word and the TX calibration's environment, in the
-//! Loopback form one level that holds the word and runs the debug mode,
-//! the loopback and its gain forces in the vendor's order both ways.
+//! tone path and the TX calibration's environment, in the
+//! Loopback form one level of the tone path, the debug mode, the loopback and its gain forces in the vendor's order both ways.
 //! Every level is taken down on every way out, in the reverse of its
 //! set-up.
 
@@ -347,60 +346,23 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
     }
 }
 
-/// The first tone path's control word as a calibration read it, written
-/// back whole at the calibration's end; both forms' levels hold it.
+/// The Initial form's use of the first tone path, a level run by [`within`]: its set-up writes nothing, for
+/// each tone writes the path's control whole as it starts; its take-down clears it.
 ///
-/// DEBT ("Set up, take down": a value kept from before a set-up for its
-/// take-down). The vendor reads the word after its environment's entry and
-/// stores it back after the exit; here the read comes first, where the
-/// level that holds it is made. What removes the read: the table of the
-/// word's readers after the write-back, and a stand read of the word in
-/// the calibration area, which together name the known value the
-/// take-down writes.
-#[derive(Clone, Copy)]
-struct ToneWord(oer_ip_espressif_fe_block::tones::ToneControl);
-
-impl ToneWord {
-    /// One read of the whole word, no write.
-    fn read(registers: &mut impl SharedPhyAccess) -> Self {
-        Self(
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-                .read_tone_control(),
-        )
-    }
-
-    /// One write of the whole word as it was read.
-    fn write_back(self, registers: &mut impl SharedPhyAccess) {
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-            .write_back_tone_control(self.0);
-    }
-}
-
-/// The Initial form's tone word, a level run by [`within`]: made by the
-/// word's read, which it holds; its set-up writes nothing; its take-down
-/// writes the word back.
-struct ToneWordLevel<'a, R> {
+/// The vendor stores the word there as he read it behind his environment's entry: a stated difference
+/// of the pair `cargo vendor-run pair tx-iq`.
+struct TonePath<'a, R> {
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    word: ToneWord,
 }
 
-impl<'a, R: SharedPhyAccess> ToneWordLevel<'a, R> {
-    fn read(registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
-        let word = ToneWord::read(registers);
-        Self {
-            registers,
-            record,
-            word,
-        }
-    }
-
+impl<R: SharedPhyAccess> TonePath<'_, R> {
     fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 }
 
-impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
+impl<R: SharedPhyAccess> Level for TonePath<'_, R> {
     type SetUpFault = crate::fault::PhyFault;
     type TakeDownFault = core::convert::Infallible;
 
@@ -409,17 +371,21 @@ impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        self.word.write_back(self.registers);
+        clear_tone_path(self.registers);
         Ok(())
     }
 }
 
-/// The Loopback form's environment, one level run by [`within`], made by
-/// the tone word's read, which it holds. Its set-up is the vendor's in
+fn clear_tone_path(registers: &mut impl SharedPhyAccess) {
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .clear_first_tone_path();
+}
+
+/// The Loopback form's environment, one level run by [`within`]. Its set-up is the vendor's in
 /// order: PBUS in its debug mode, `phy_loopback_mode_en(1)`, the
 /// loopback's seven gain forces (`phy_set_loopback_gain`). Its take-down
 /// is the vendor's in order too: the TX calibration's exit
-/// (`phy_txcal_work_mode`) whole, the tone word written back,
+/// (`phy_txcal_work_mode`) whole, the tone path cleared ([`TonePath`]),
 /// `phy_loopback_mode_en(0)`; every write runs and the first fault
 /// answers. A set-up that fails in its middle is taken down whole, so
 /// every way out ends in the work mode with the loopback off.
@@ -427,20 +393,9 @@ struct LoopbackForm<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    word: ToneWord,
 }
 
-impl<'a, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, K, R> {
-    fn read(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
-        let word = ToneWord::read(registers);
-        Self {
-            counter,
-            registers,
-            record,
-            word,
-        }
-    }
-
+impl<K: ?Sized, R: SharedPhyAccess> LoopbackForm<'_, K, R> {
     fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
@@ -478,7 +433,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
             self.record,
             WaitSite::TxIqEnvironment,
         );
-        self.word.write_back(self.registers);
+        clear_tone_path(self.registers);
         let loopback = tx_iq_loopback(
             self.counter,
             self.registers,
@@ -529,7 +484,7 @@ fn measure<K: SettleCounter + WaitTally + ?Sized>(
 }
 
 /// The environment of the request's form around [`measure`]: in the
-/// Initial form the tone word's level and, inside it, the TX
+/// Initial form the tone path's level and, inside it, the TX
 /// calibration's; in the Loopback form its one level.
 fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
@@ -539,7 +494,7 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 ) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
     match request.variant {
         PhyTxIqCalibrationVariant::Initial => {
-            within(ToneWordLevel::read(registers, record), |tone| {
+            within(TonePath { registers, record }, |tone| {
                 let (registers, record) = tone.parts();
                 within(
                     crate::tx::calibration::TxCalibration::<K, _>::new(
@@ -583,7 +538,11 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
             })
         }
         PhyTxIqCalibrationVariant::Loopback => within(
-            LoopbackForm::<K, _>::read(counter, registers, record),
+            LoopbackForm::<K, _> {
+                counter,
+                registers,
+                record,
+            },
             |environment| {
                 let (registers, record) = environment.parts();
                 measure::<K>(counter, registers, request, record)
@@ -593,7 +552,7 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 }
 
 /// `phy_rfcal_txiq`, whole, in its levels (the module's head): the
-/// correction mode; the tone word and the environment of the request's
+/// correction mode; the tone path and the environment of the request's
 /// form; inside them the attenuation's search at target 0x40 and the
 /// cover. The outcome is the bounded coefficients, packed.
 ///

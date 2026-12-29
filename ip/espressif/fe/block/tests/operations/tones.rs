@@ -335,13 +335,11 @@ fn the_tone_s_arm_is_one_read_modify_write_of_its_bit() {
 }
 
 #[test]
-fn a_control_word_read_and_written_back_is_the_word() {
+fn a_cleared_first_tone_path_keeps_its_high_nibble_alone() {
     for fill in [0, u32::MAX, 0x9a5c_3e71] {
         let mut log = oer_portable_machine_model::JournalLog::new(quiet());
         on_journal(&mut log, fill, |hardware| {
-            let read = hardware.baseband.read_tone_control();
-            hardware.baseband.write_back_tone_control(read);
-            assert_eq!(hardware.baseband.read_tone_control(), read);
+            hardware.baseband.clear_first_tone_path();
         });
         let written: Vec<u32> = log
             .accesses()
@@ -349,6 +347,6 @@ fn a_control_word_read_and_written_back_is_the_word() {
             .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
             .map(|access| access.value)
             .collect();
-        assert_eq!(written, [fill]);
+        assert_eq!(written, [fill & 0xf000_0000]);
     }
 }
