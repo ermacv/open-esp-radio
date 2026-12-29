@@ -96,7 +96,9 @@ was still owed, and what it was granted stays its own.
 
 ## Publishing
 
-A turn's publishing first raises the ready work at the port, then fills each buffer that the port
+A datagram is told to the port in the turn that takes it. A turn's publishing first raises what is owed
+to control and each connection, and all that is ready where a neighbor was written or a link of the port changed
+since, or the port is another; then it fills each buffer that the port
 lends, until it lends none or the turn's frames are spent. How many those are is the image's
 value, `LongestTurn`: 8 or 32. A turn that wrote a frame of video or
 voice ends at eight. Before the ninth frame, and each eighth behind that, it looks for received

@@ -393,6 +393,7 @@ impl FrameSource for Medium {
         oer_protocols_network_contracts_ethernet::LinkSnapshot {
             state: oer_protocols_network_contracts_ethernet::LinkState::Up,
             epoch: 1,
+            changes: 0,
         }
     }
 }

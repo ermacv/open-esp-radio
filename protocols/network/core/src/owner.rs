@@ -16,9 +16,11 @@ use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
-    Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, NetEvent, OpenRefused, Outcome,
-    Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
+    Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused,
+    Outcome, Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState,
+    Undelivered, WorkId,
 };
+use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
@@ -89,6 +91,28 @@ pub enum Unsent {
     /// The producer declined to fill a declared work: it ended
     /// [`Outcome::Declined`](crate::Outcome::Declined).
     Declined,
+}
+
+/// Which of the works that wait a port is told of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tells {
+    /// What is owed to control, each connection, and each socket's first. The port has heard of the datagrams behind
+    /// it as they came ([`NetworkOwner::tell`]), and keeps that until it lends a buffer for them, whose answer says
+    /// whether more wait ([`FramePort`]).
+    Firsts,
+    /// All: a neighbor was found, a link came or went, a buffer went back without its frame, or the port is another.
+    All,
+}
+
+/// What a port said to a datagram that it was told of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Told {
+    /// It lends a buffer: whatever else goes from this socket to that remote is told by it.
+    Raised,
+    /// It waits for its neighbor or its link, and [`Tells::All`] tells of it then.
+    Waits,
+    /// No link reaches its station, so it ended.
+    Ended,
 }
 
 /// Tell `port` that `grant`'s work waits, and hear whether there is a way for it.
@@ -192,7 +216,31 @@ impl<
         }
     }
 
-    /// Tell the port of every work that may go, and end those that no link of it reaches: a
+    /// Tell the port of the datagram `work` of `socket`, which the core just took.
+    #[inline(never)]
+    pub fn tell<P: FramePort>(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+        socket: &SocketId<B>,
+        work: WorkId,
+    ) -> Told {
+        let Some(demand) = self.core.demand_of(now, socket, work) else {
+            return Told::Waits;
+        };
+        let grant = demand.grant();
+        match raised(port, &grant) {
+            Way::Raised(_) => Told::Raised,
+            Way::Later => Told::Waits,
+            Way::Nowhere => {
+                self.core
+                    .reject(now, &grant, Outcome::Unreachable, &mut self.pool);
+                Told::Ended
+            }
+        }
+    }
+
+    /// Tell the port of the works that may go, as many as `tells` says, and end those that no link of it reaches: a
     /// datagram [`Outcome::Unreachable`](crate::Outcome::Unreachable). The first that waits comes
     /// back, for [`Self::publish`].
     #[inline(never)]
@@ -200,7 +248,7 @@ impl<
         &mut self,
         port: &mut P,
         now: Instant,
-        goes: impl Fn(&Demand<B>) -> bool,
+        (tells, goes): (Tells, impl Fn(&Demand<B>) -> bool),
         count: &C,
     ) -> Option<Grant<B>> {
         let Self { core, pool } = self;
@@ -211,7 +259,8 @@ impl<
         loop {
             let mut first = None;
             let mut nowhere = None;
-            for demand in core.demands(now, count).filter(|demand| goes(demand)) {
+            let mut demands = core.demands(now, count);
+            while let Some(demand) = demands.find(|demand| goes(demand)) {
                 let grant = demand.grant();
                 let way = raised(port, &grant);
                 if way == Way::Nowhere {
@@ -223,6 +272,7 @@ impl<
                     // All that waits belongs there, or waits for the one link.
                     Way::Raised(asked) if asked.is_any() => break,
                     Way::Later => break,
+                    Way::Raised(_) if tells == Tells::Firsts => demands.next_source(),
                     Way::Raised(_) | Way::Nowhere => {}
                 }
             }
@@ -377,8 +427,14 @@ impl<
     }
 
     /// Tell the core the port's link at `now`; see [`Core::link`].
-    pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) {
-        self.core.link(now, port.link());
+    pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) -> LinkNews {
+        self.core.link(now, port.link())
+    }
+
+    /// Whether a link of the port came or went since [`Self::observe_link`]: a port that reads its links with its
+    /// frames has them in the middle of a turn.
+    pub fn link_news(&self, port: &impl FrameSource) -> LinkNews {
+        self.core.link_news(port.link())
     }
 
     /// See [`Core::configuration`].
@@ -590,6 +646,11 @@ impl<
         count: &C,
     ) -> Option<(WorkId, T, Outcome)> {
         self.core.next_declared_end(ends, count)
+    }
+
+    /// The writes of the neighbors until now.
+    pub const fn neighbor_writes(&self) -> NeighborWrites {
+        self.core.neighbor_writes()
     }
 
     /// See [`Core::neighbors_changed`].

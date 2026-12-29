@@ -473,6 +473,7 @@ impl FrameSource for LocalPort {
             LinkSnapshot {
                 state: LinkState::Up,
                 epoch: 1,
+                changes: 0,
             }
         }
     }
