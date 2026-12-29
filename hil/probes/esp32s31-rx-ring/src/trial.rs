@@ -87,7 +87,14 @@ impl Clocks {
 
 /// Words that no registration changed behind a pulse, and four that nothing writes, each with the bits turned over
 /// to see whether the pulse takes them back.
-const MARKS: [(u16, u32); 7] = [
+const MARKS: [(u16, u32); 14] = [
+    (0x3c, 1),
+    (0x414, 1),
+    (0x420, 1),
+    (0x424, 1 << 5),
+    (0x428, 1),
+    (0x434, 1),
+    (0x890, 1 << 12),
     (0x418, 1 << 2),
     (0x88c, 1 << 16),
     (0xc20, 0xf),

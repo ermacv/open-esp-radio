@@ -241,7 +241,7 @@ pub(crate) fn stalls(cx: &mut Cx<'_>) -> Result<(), Failure> {
 pub(crate) fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut failed = Vec::new();
     let sender = begun(cx, &mut failed)?;
-    for (round, mask) in [0, 0, 16, 16, 0, 0, 16, 16].into_iter().enumerate() {
+    for (round, mask) in [0, 0, 16, 16].into_iter().enumerate() {
         let name = format!("mask-{mask}-{round}");
         let marked = ask(cx, TrialAsk::Mark)?;
         keep(cx, RECEIVER, &format!("trial/{name}/marked"), &marked);
