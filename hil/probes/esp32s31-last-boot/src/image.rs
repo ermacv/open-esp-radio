@@ -79,6 +79,47 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     static CAME: [u32; 1 + CAUSES];
 }
 
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The arbiter's gate: the step before the access under [`GATE`], the runs, the words read.
+    static ARBITER: [u32; service::ARBITER];
+}
+/// What tells a step of [`ARBITER`]'s from any other word.
+const GATE: u32 = 0xa7b1_0000;
+
+/// Measure the arbiter behind its gate, unless a run before this one stopped at an access: its step is kept.
+fn arbiter(
+    radio: &mut oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
+) -> [u32; service::ARBITER] {
+    let put = |at: usize, word: u32| {
+        if let Some(mut kept) = ARBITER.try_lock()
+            && let Some(place) = kept.get_mut(at)
+        {
+            *place = word;
+        }
+        oer_portable_machine_riscv::fence();
+    };
+    let kept = || {
+        ARBITER
+            .try_lock()
+            .map_or([0; service::ARBITER], |kept| *kept)
+    };
+    let [step, runs, ..] = kept();
+    if step & 0xffff_0000 == GATE && step != GATE | 9 {
+        return kept();
+    }
+    let runs = if step == GATE | 9 { runs } else { 0 };
+    put(1, runs.wrapping_add(1));
+    let mut at = 2;
+    radio.measure_arbiter(
+        |step| put(0, GATE | step),
+        |word| {
+            put(at, word);
+            at = at.wrapping_add(1);
+        },
+    );
+    kept()
+}
+
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// What the host asked, on its way to the future that ends the program.
@@ -127,6 +168,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         alarm,
         trap,
     } = irq;
+    let mut chip = chip;
+    let arbiter = arbiter(&mut chip.radio);
     let brownout = switched(chip.brownout);
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -136,6 +179,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             .and_then(|counted| u32::try_from(counted.as_micros()).ok())
             .unwrap_or(u32::MAX),
         causes,
+        arbiter,
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();

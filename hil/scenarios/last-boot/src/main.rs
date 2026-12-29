@@ -636,6 +636,7 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 "stood": format!("{:x?}", told.stood),
                 "end": format!("{:?}", told.end),
                 "starts": told.starts,
+                "arbiter": format!("{:08x?}", started.arbiter),
                 "gone_ms": gone.map(|(_, after)| after.as_millis()),
                 "began_ms": started.after_micros / 1_000,
             }),
@@ -734,6 +735,7 @@ mod tests {
             let started = Started {
                 after_micros,
                 causes: [0; CAUSES],
+                arbiter: [0; oer_hil_services_last_boot::ARBITER],
             };
             assert_eq!(began_untimely(act, &started).is_none(), timely);
         }

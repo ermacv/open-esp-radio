@@ -838,6 +838,57 @@ impl RadioHardware {
         self.partitions.sensor_supply.observe_power_word()
     }
 
+    /// Measure the arbiter's registers behind `CLK_COEX_EN`: with the gate open a store and a load, with it shut a load, a
+    /// store and a load, with it open again a load. `step` is told each access before it is made, and `read` each word.
+    pub fn measure_arbiter(&mut self, mut step: impl FnMut(u32), mut read: impl FnMut(u32)) {
+        use oer_portable_machine_mmio::Fence;
+        use oer_portable_values_bounded::bits::U32;
+        use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
+        let bus = crate::radio::domain::WithPhy::held();
+        let shared = &mut self.partitions.shared;
+        let mut clocks = shared
+            .radio_phy
+            .peripherals
+            .modem_lpcon_chip_clocks
+            .opened(&bus);
+        let timer = &mut shared.coexistence.phy_grant_protect_timer;
+        let mut gate = |state| {
+            clocks.modify_clk_conf(|w| {
+                w.set_clk_coex_en(state);
+            });
+            clocks.order(Fence::All);
+            clocks.read_clk_conf().record_word()
+        };
+        step(1);
+        read(gate(ClockGate::Enabled));
+        step(2);
+        timer.modify_configuration5(|w| {
+            w.set_primary_tick_image(U32::constant::<0x005a_1234>());
+        });
+        timer.order(Fence::All);
+        read(timer.read_configuration5().primary_tick_image().get());
+        step(3);
+        read(gate(ClockGate::Disabled));
+        step(4);
+        read(timer.read_configuration5().primary_tick_image().get());
+        step(5);
+        timer.modify_configuration5(|w| {
+            w.set_primary_tick_image(U32::constant::<0x00a5_4321>());
+        });
+        timer.order(Fence::All);
+        step(6);
+        read(timer.read_configuration5().primary_tick_image().get());
+        step(7);
+        gate(ClockGate::Enabled);
+        read(timer.read_configuration5().primary_tick_image().get());
+        step(8);
+        timer.modify_configuration5(|w| {
+            w.set_primary_tick_image(U32::constant::<0>());
+        });
+        gate(ClockGate::Disabled);
+        step(9);
+    }
+
     /// The radio's power, clock and reset words and the modem bus, as the
     /// domain observes them ([`RadioDomain::observe_power`]), before the
     /// split. Writes nothing.

@@ -66,7 +66,6 @@ pub struct WithPhy(());
 
 impl WithPhy {
     /// The proof of a loan over a journal, whose clocks are taken as held.
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn held() -> Self {
         Self(())
     }
