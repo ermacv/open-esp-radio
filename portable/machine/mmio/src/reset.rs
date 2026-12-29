@@ -90,6 +90,7 @@ mod held {
     pub trait Held<R, L> {}
     impl<'a, R, I: Resets<R>> Held<R, I::Line<'a>> for At<I> {}
     impl<R, L> Held<R, L> for Host<'_> {}
+    impl<R, L, P: Held<R, L>> Held<R, L> for crate::On<'_, P> {}
     #[cfg(any(test, feature = "test-support"))]
     impl<R, L, H: crate::hook::Hook, I: crate::Instance> Held<R, L> for crate::hook::Hooked<'_, H, I> {}
 }

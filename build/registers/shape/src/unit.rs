@@ -741,7 +741,7 @@ impl Unit {
         if !self.outputs().is_empty() {
             render_outputs(&mut output, self);
         }
-        render_resets(&mut output, self);
+        render_roles(&mut output, self);
         for (position, division) in self.file.divisions.iter().enumerate() {
             let Some(owner) = self.owner(position) else {
                 continue;
@@ -964,33 +964,50 @@ fn render_outputs(output: &mut String, unit: &Unit) {
     output.push_str("}\n\n");
 }
 
-/// A type for each reset the type asks its instance for: the role by which the chip
-/// says whose line holds the instance (`oer_portable_machine_mmio::Resets`).
-fn render_resets(output: &mut String, unit: &Unit) {
+/// A type for each reset and each clock the type asks its instance for: the role by which the chip says whose line
+/// holds the instance (`oer_portable_machine_mmio::Resets`), and which value shows its clock running
+/// (`oer_portable_machine_mmio::StandsOn`).
+fn render_roles(output: &mut String, unit: &Unit) {
     let inputs = unit.inputs();
-    if inputs.resets.is_empty() {
-        return;
-    }
-    line(
-        output,
-        format_args!(
-            "/// The resets `{}` asks its instance for, a type each: an operation of the\n\
-             /// block that pulses one takes the line of its own instance\n\
-             /// (`oer_portable_machine_mmio::ResetBy`).\npub mod resets {{",
-            unit.name()
-        ),
-    );
-    for role in &inputs.resets {
-        line(
-            output,
-            format_args!(
-                "/// The reset `{role}`.\n///\n/// SOURCE: {}.\npub enum {} {{}}",
-                inputs.sources.join(", "),
-                names::camel(role)
+    let name = unit.name();
+    for (module, kind, roles, doc) in [
+        (
+            "resets",
+            "reset",
+            &inputs.resets,
+            format!(
+                "/// The resets `{name}` asks its instance for, a type each: an operation of the\n\
+                 /// block that pulses one takes the line of its own instance\n\
+                 /// (`oer_portable_machine_mmio::ResetBy`)."
             ),
-        );
+        ),
+        (
+            "clocks",
+            "clock",
+            &inputs.clocks,
+            format!(
+                "/// The clocks `{name}` asks its instance for, a type each: the clock's owner gives a\n\
+                 /// value as long as it runs, and says of which instance it is the proof\n\
+                 /// (`oer_portable_machine_mmio::StandsOn`)."
+            ),
+        ),
+    ] {
+        if roles.is_empty() {
+            continue;
+        }
+        line(output, format_args!("{doc}\npub mod {module} {{"));
+        for role in roles {
+            line(
+                output,
+                format_args!(
+                    "/// The {kind} `{role}`.\n///\n/// SOURCE: {}.\npub enum {} {{}}",
+                    inputs.sources.join(", "),
+                    names::camel(role)
+                ),
+            );
+        }
+        output.push_str("}\n\n");
     }
-    output.push_str("}\n\n");
 }
 
 /// Take the named registers and trigger fields out of `left`: each named

@@ -312,6 +312,16 @@ pub fn render_owner(
             ),
         );
     }
+    line(
+        output,
+        format_args!(
+            "impl<{hart}P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::RegisterOwner for {name}<{hart_use}P> {{\n\
+             type Place = P;\n\
+             type At<Q: oer_portable_machine_mmio::Placement> = {name}<{hart_use}Q>;\n\n\
+             #[inline(always)]\n\
+             fn lent<'c>(&'c mut self) -> {name}<{hart_use}oer_portable_machine_mmio::On<'c, P>> {{\n{name}(self.0.lent())\n}}\n}}\n"
+        ),
+    );
     if copy {
         line(
             output,

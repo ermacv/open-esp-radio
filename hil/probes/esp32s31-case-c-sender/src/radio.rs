@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_wire::channel::{Channel, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, Mbm, Permitted, PowerLimits, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Sensor, SensorPlacement, SensorSupply,
+    SensorPlacement, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::{
@@ -51,7 +51,7 @@ pub struct SessionParts {
     /// The analog bus, lent to a registration for its life.
     pub(crate) bus: AnalogBus,
     /// The temperature sensor.
-    pub(crate) sensor: Sensor<SensorPlacement>,
+    pub(crate) sensor: ShutSensor<SensorPlacement>,
     /// What the sensor stands on.
     pub(crate) sensor_supply: SensorSupply,
     /// Wi-Fi, off.

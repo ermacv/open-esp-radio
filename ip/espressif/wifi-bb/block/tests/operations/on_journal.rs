@@ -1,13 +1,10 @@
 //! The baseband's divisions over a journal of register accesses: what one run does, and two runs
 //! compared, each on a journal of its own.
 
-use oer_ip_espressif_wifi_bb_block::{
-    clocked::clocks,
-    registers::{
-        Agc, Channel, Clock as Gate, Configuration, LowRateReceiver, NoiseFloor, ReceiverAgc, SIZE,
-    },
+use oer_ip_espressif_wifi_bb_block::registers::{
+    Agc, Channel, Clock as Gate, Configuration, LowRateReceiver, NoiseFloor, ReceiverAgc, SIZE,
 };
-use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog, OneBlock, compare_runs};
 
 /// The tests' instance of the block.
@@ -21,8 +18,6 @@ pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
 
 /// The receive block's clock, which a journal's memory does not ask for.
 pub struct Clock;
-
-impl<A: Answers> ClockedBy<clocks::Bus, Clock> for Placed<'_, A> {}
 
 /// The divisions of the block, each over the words of one memory.
 pub struct Baseband<'l, A: Answers> {

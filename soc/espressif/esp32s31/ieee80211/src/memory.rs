@@ -22,6 +22,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf,
     STATION_COMMANDS, StationLayout, StationWord,
 };
+use oer_protocols_ieee80211_core_datapath::network::Stands;
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{RADIO_TICKETS, RadioEndWord, RadioWord};
@@ -67,6 +68,8 @@ pub trait Table: 'static {
     type Notify: QueueNotify + 'static;
     /// The line of the MAC's handler, closed.
     type Line<'h>: ClosedLine;
+    /// Where the network's task runs: below the radio's level on its hart, or on the other.
+    type Network: Stands;
     /// Where the radio's level copies a frame for the network that it cannot lend.
     type Copied: CopyPlace + Send + 'static;
     /// What the image hears of the engine's decisions; `()` nothing.
@@ -285,6 +288,7 @@ type NetLanes<T> = bridge::Lanes<
     LANE,
     <T as Table>::Notify,
     AtomicWaker,
+    <T as Table>::Network,
 >;
 pub(crate) type NetRadio<T> = bridge::Radio<
     'static,
@@ -299,6 +303,7 @@ pub(crate) type NetRadio<T> = bridge::Radio<
     LANE,
     <T as Table>::Notify,
     AtomicWaker,
+    <T as Table>::Network,
 >;
 /// The port that the network behind the station has.
 pub type NetPort<T> = bridge::Port<
@@ -314,6 +319,7 @@ pub type NetPort<T> = bridge::Port<
     LANE,
     <T as Table>::Notify,
     AtomicWaker,
+    <T as Table>::Network,
 >;
 
 /// What the radio's level and the network write between them: the lanes, and what is said without one. The network

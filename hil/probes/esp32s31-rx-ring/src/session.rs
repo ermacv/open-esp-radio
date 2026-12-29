@@ -21,7 +21,7 @@ use core::mem::MaybeUninit;
 use core::task::Poll;
 use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, Refusal};
-use oer_ip_espressif_tsens_driver::{Powered, SwitchedOff, TemperatureSensor};
+use oer_ip_espressif_tsens_driver::{Powered, TemperatureSensor};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -330,18 +330,10 @@ async fn either<A, B>(
 }
 
 /// The sensor between two runs.
-enum Sensor<'s> {
+enum Rest<'s> {
     On(Powered<'s, SensorSupply>),
-    Off(SwitchedOff<'s, SensorSupply>),
-}
-
-impl<'s> Sensor<'s> {
-    fn on(self, timer: &SessionTimer<'_>) -> Powered<'s, SensorSupply> {
-        match self {
-            Self::On(sensor) => sensor,
-            Self::Off(sensor) => sensor.power_on(|| settle(timer), timer),
-        }
-    }
+    /// Off behind the close of RF: its device is free.
+    Off,
 }
 
 /// The SAR's reset held for its named settle before its power.
@@ -476,18 +468,18 @@ pub(crate) fn life<'a, N: QueueNotify>(
                         After::Ends => break (Down::Failed, powered),
                     }
                     // Nobody needs RF. It stays open for the policy's time.
-                    let mut sensor = Sensor::On(powered);
+                    let mut rest = Rest::On(powered);
                     let mut close_micros = None;
                     let down = loop {
                         let idle = async {
-                            match &sensor {
-                                Sensor::On(_) => {
+                            match &rest {
+                                Rest::On(_) => {
                                     match went_down.checked_add(kept.stored.policy.rf_idle) {
                                         Some(at) => timer.wait_until(at).await,
                                         None => core::future::pending().await,
                                     }
                                 }
-                                Sensor::Off(_) => core::future::pending().await,
+                                Rest::Off => core::future::pending().await,
                             }
                         };
                         match either(either(link.mac.arrived(), inbox.arrived()), idle).await {
@@ -501,7 +493,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                                 }
                             }
                             Came::Other(()) => {
-                                let Sensor::On(mut on) = sensor else {
+                                let Rest::On(mut on) = rest else {
                                     continue;
                                 };
                                 let began = timer.now();
@@ -510,16 +502,24 @@ pub(crate) fn life<'a, N: QueueNotify>(
                                     Rf::Closed(_) | Rf::Out => false,
                                 };
                                 if !closed {
-                                    sensor = Sensor::On(on);
+                                    rest = Rest::On(on);
                                     break Some(Down::Failed);
                                 }
                                 close_micros = Some(micros_between(began, timer.now()));
-                                sensor = Sensor::Off(on.switch_off());
+                                drop(on);
+                                rest = Rest::Off;
                             }
                         }
                     };
                     // The override's acquire at `phy_wakeup_init`, before the wake.
-                    powered = sensor.on(&timer);
+                    powered = match rest {
+                        Rest::On(on) => on,
+                        Rest::Off => {
+                            // Its type says that it may borrow the sensor: gone before the sensor is lent again.
+                            drop(rest);
+                            sensor.power_on(|| settle(&timer), &timer)
+                        }
+                    };
                     if let Some(down) = down {
                         break (down, powered);
                     }

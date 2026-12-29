@@ -209,16 +209,27 @@ fn a_unit_asks_its_instance_for_the_source_of_each_handler_s_part() {
 }
 
 #[test]
-fn each_reset_a_unit_asks_for_is_a_type_of_it() {
+fn each_reset_and_each_clock_a_unit_asks_for_is_a_type_of_its_own_kind() {
     let rust = unit().render().expect("the unit renders");
-    let resets = rust
-        .split_once("pub mod resets {")
-        .and_then(|(_, rest)| rest.split_once("\n}\n"))
-        .expect("the module of the roles")
-        .0;
-    assert!(resets.contains("pub enum Block {}"), "{resets}");
-    assert_eq!(resets.matches("enum").count(), 1, "{resets}");
-    assert!(!rust.contains("enum Bus"), "a clock is no reset");
+    for (module, role) in [("resets", "Block"), ("clocks", "Bus")] {
+        let roles = rust
+            .split_once(&format!("pub mod {module} {{"))
+            .and_then(|(_, rest)| rest.split_once("\n}\n"))
+            .expect("the module of the roles")
+            .0;
+        assert!(roles.contains(&format!("pub enum {role} {{}}")), "{roles}");
+        assert_eq!(roles.matches("enum").count(), 1, "{roles}");
+    }
+}
+
+#[test]
+fn each_division_goes_over_to_another_place() {
+    let rust = unit().render().expect("the unit renders");
+    for division in ["Counter", "FirstInterrupt", "SecondInterrupt"] {
+        assert!(rust.contains(&format!(
+            "oer_portable_machine_mmio::RegisterOwner for {division}<P> {{"
+        )));
+    }
 }
 
 #[test]

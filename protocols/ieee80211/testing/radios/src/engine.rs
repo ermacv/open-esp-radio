@@ -25,7 +25,9 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     Peer, PeerPlace, ReceivePolicy, Rest, Room, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -101,6 +103,7 @@ impl<const PEERS: usize> Receives<ModelLent, PEERS> for Nobody {
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
     /// It raises nothing, so it is granted none.
     const BUFFERS: usize = usize::MAX;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
@@ -198,6 +201,7 @@ impl<const PEERS: usize> Receives<ModelLent, PEERS> for Talks<PEERS> {
 
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
     const BUFFERS: usize = usize::MAX;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
         // Nothing of it is for an access point's group.

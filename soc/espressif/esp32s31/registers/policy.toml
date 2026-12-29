@@ -2,6 +2,8 @@
 # partitions of parts, unclaimed words and the transactions the PAC renders.
 # Format: build/registers/model/README.md, "Ownership policy".
 chip = "esp32s31"
+# Instances behind a gate whose parts are given out open: a debt that none joins.
+not-shut-yet = ["FE", "IEEE802154", "WIFI_MAC", "WIFI_BB", "MODEM_LPCON", "USB_DEVICE", "SYSTIMER", "TIMG0", "TIMG1", "TRNG", "AXI_DMA"]
 
 [[partitions]]
 name = "SocPeripherals"

@@ -80,50 +80,62 @@ fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<Step> {
     told.into_iter().map(|(_, step)| step).collect()
 }
 
-/// The analog side's reset is held across the settle, its power on before its reset's release. The
-/// chip's reset leaves its power on; off, it has none, and goes on again by the same steps.
+/// The clock's end, then the analog side's.
+const OFF: [Step; 3] = [
+    Step::Sensor(false, false),
+    Step::Side(false, true),
+    Step::Side(false, false),
+];
+
+/// The analog side's reset is held across the settle, its power on before its reset's release; then
+/// the sensor's clock, and its reset set and released. The
+/// chip's reset leaves the side's power on; off, it has none, and goes on again by the same steps.
 #[test]
-fn the_analog_side_goes_on_behind_its_settle_from_the_reset_and_from_off() {
+fn the_supply_goes_on_and_off_in_one_order_from_the_reset_and_from_off() {
     const ON: u32 = words::SAR_POWERED | words::SAR_RESET_RELEASED;
     let mut settled = 0;
     let made = stores(|supply| {
-        supply.power_side_on(|| settled += 1);
-        assert_eq!(supply.observe_power_word(), ON);
-        supply.power_side_off();
-        assert_eq!(supply.observe_power_word(), 0);
-        supply.power_side_on(|| settled += 1);
-        assert_eq!(supply.observe_power_word(), ON);
+        for _ in 0..2 {
+            let on = supply.on(|| settled += 1);
+            assert_eq!(on.supply().observe_power_word(), ON);
+            drop(on);
+            assert_eq!(supply.observe_power_word(), 0);
+        }
     });
     assert_eq!(settled, 2);
+    let on = |held| {
+        [
+            held,
+            Step::Side(true, false),
+            Step::Side(true, true),
+            Step::Sensor(true, false),
+            Step::Sensor(true, true),
+            Step::Sensor(true, false),
+        ]
+    };
     assert_eq!(
         made,
         [
-            Step::Side(true, false),
-            Step::Side(true, false),
-            Step::Side(true, true),
-            Step::Side(false, true),
-            Step::Side(false, false),
-            Step::Side(false, false),
-            Step::Side(true, false),
-            Step::Side(true, true),
+            &on(Step::Side(true, false))[..],
+            &OFF,
+            &on(Step::Side(false, false)),
+            &OFF,
         ]
+        .concat()
     );
 }
 
 #[test]
-fn the_sensor_s_clock_and_reset_are_its_own_word_s() {
-    let made = stores(|supply| {
-        supply.open_clock();
-        supply.pulse_reset();
-        supply.close_clock();
-    });
+fn the_clock_alone_is_opened_and_its_end_is_the_whole_supply_s() {
+    let made = stores(|supply| drop(supply.with_clock()));
+    // The side's power is on and its reset held behind the chip's own.
     assert_eq!(
         made,
         [
             Step::Sensor(true, false),
-            Step::Sensor(true, true),
-            Step::Sensor(true, false),
             Step::Sensor(false, false),
+            Step::Side(false, false),
+            Step::Side(false, false),
         ]
     );
 }
@@ -160,7 +172,10 @@ fn sensed<R>(
     let answer = with_hardware_and_sensor(log, |hardware, sensor, _supply| {
         run(
             log,
-            &mut SensedHardware::new(hardware, Reader::new(sensor, &mut range)),
+            &mut SensedHardware::new(
+                hardware,
+                Reader::new(Sensor::new(sensor.opened(&())), &mut range),
+            ),
         )
     });
     (answer, range)

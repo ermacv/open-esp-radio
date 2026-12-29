@@ -12,7 +12,7 @@ use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
 use oer_soc_espressif_esp32s31_composition::platform::Entropy;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Sensor, SensorPlacement, SensorSupply,
+    SensorPlacement, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
@@ -32,7 +32,7 @@ pub struct SessionParts {
     pub right: PhyStateRight<ChipPhy>,
     /// The analog bus, lent to a registration for its life.
     pub bus: AnalogBus,
-    pub sensor: Sensor<SensorPlacement>,
+    pub sensor: ShutSensor<SensorPlacement>,
     /// What the sensor stands on.
     pub sensor_supply: SensorSupply,
     /// Wi-Fi, off.

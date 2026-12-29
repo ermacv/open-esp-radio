@@ -29,8 +29,8 @@ extern crate std;
 
 use embassy_futures::select::{Either, select};
 use oer_ip_espressif_ecc_block::{
-    Calculation, Ecc, Memory, ModBase, Number, Raising, Right, SecurityMode, Supply,
-    VerificationResult, WORDS, WorkMode, registers::resets,
+    Calculation, Clocked, Ecc, Memory, ModBase, Number, Raising, Right, SecurityMode, Supplied,
+    Supply, VerificationResult, WORDS, WorkMode, registers::resets,
 };
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{
@@ -121,7 +121,7 @@ pub enum RawStatus {
 /// The accelerator, on.
 pub struct EccCurve<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> {
     accelerator: &'h mut Ecc<S::Place, L>,
-    supply: S,
+    on: S::On,
     waits: W,
     counter: K,
     /// What stopped it last; absent until it first stops.
@@ -139,15 +139,14 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
                 panic!("the wait of a multiplication holds for the chip's slowest clock");
             }
         };
-        let mut curve = Self {
+        let curve = Self {
             accelerator,
-            supply,
+            on: supply.on(),
             waits,
             counter,
             last_stop: None,
         };
-        curve.supply.switch_on();
-        curve.accelerator.erase();
+        curve.accelerator.clocked(curve.on.clocked()).erase();
         curve
     }
 
@@ -160,13 +159,14 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
     /// memories, or in the procedure's, when this returns. It refuses
     /// nothing; a block that does not run shows itself at the end.
     pub fn start<A>(&mut self, operation: Operation<'_, A>) -> Running<'_, A, S, L, W, K> {
-        let limit = limit(self.supply.rate());
+        let limit = limit(self.on.rate());
         // The ECDSA block takes the accelerator from no operation. The reset
         // that ended the last one may have let it go.
-        self.accelerator.hold();
+        let mut accelerator = self.accelerator.clocked(self.on.clocked());
+        accelerator.hold();
         let mut memories = Loading {
-            accelerator: self.accelerator,
-            reset: self.supply.reset_line(),
+            accelerator,
+            reset: self.on.reset_line(),
         };
         let work = match operation {
             Operation::Multiply {
@@ -221,7 +221,7 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> Engine for EccCurve<'h
 
 /// The accelerator while an operation's operands go into it.
 struct Loading<'e, P: Placement, L, R> {
-    accelerator: &'e mut Ecc<P, L>,
+    accelerator: Clocked<'e, P, L>,
     reset: &'e R,
 }
 
@@ -250,7 +250,7 @@ where
     }
 
     /// Calculate with the end polled each time.
-    const fn poll(self) -> Settled<'e, P, L, R> {
+    fn poll(self) -> Settled<'e, P, L, R> {
         Settled {
             accelerator: self.accelerator,
             reset: self.reset,
@@ -285,7 +285,7 @@ struct Told<'e, P: Placement, L: Right, R: ResetLine<resets::Block>> {
 /// Multiplications modulo p, whose ends are polled. Its destructor ends them as
 /// that of [`Raising`] does, with no interrupt to end.
 struct Settled<'e, P: Placement, L, R: ResetLine<resets::Block>> {
-    accelerator: &'e mut Ecc<P, L>,
+    accelerator: Clocked<'e, P, L>,
     reset: &'e R,
 }
 
@@ -425,15 +425,15 @@ impl<P: Placement, L: Right, R: ResetLine<resets::Block>> Told<'_, P, L, R> {
     }
 }
 
-impl<P: Placement, L, R: ResetLine<resets::Block>> Settled<'_, P, L, R> {
+impl<'e, P: Placement, L, R: ResetLine<resets::Block>> Settled<'e, P, L, R> {
     /// The block's multiplication for one turn of a procedure.
     const fn products<'t, K: SettleCounter>(
         &'t mut self,
         counter: &'t K,
         last_stop: &'t mut Option<EccStop>,
-    ) -> Products<'t, P, L, K> {
+    ) -> Products<'t, 'e, P, L, K> {
         Products {
-            accelerator: self.accelerator,
+            accelerator: &mut self.accelerator,
             counter,
             last_stop,
         }
@@ -441,13 +441,13 @@ impl<P: Placement, L, R: ResetLine<resets::Block>> Settled<'_, P, L, R> {
 }
 
 /// The block's multiplication modulo p.
-struct Products<'t, P: Placement, L, K: SettleCounter> {
-    accelerator: &'t mut Ecc<P, L>,
+struct Products<'t, 'e, P: Placement, L, K: SettleCounter> {
+    accelerator: &'t mut Clocked<'e, P, L>,
     counter: &'t K,
     last_stop: &'t mut Option<EccStop>,
 }
 
-impl<P: Placement, L, K: SettleCounter> Products<'_, P, L, K> {
+impl<P: Placement, L, K: SettleCounter> Products<'_, '_, P, L, K> {
     fn product(
         &mut self,
         value: &FieldElement,
@@ -473,7 +473,7 @@ impl<P: Placement, L, K: SettleCounter> Products<'_, P, L, K> {
     }
 }
 
-impl<P: Placement, L, K: SettleCounter> Modular for Products<'_, P, L, K> {
+impl<P: Placement, L, K: SettleCounter> Modular for Products<'_, '_, P, L, K> {
     fn multiply(
         &mut self,
         value: &mut FieldElement,
@@ -489,14 +489,13 @@ impl<P: Placement, L, K: SettleCounter> Modular for Products<'_, P, L, K> {
     }
 }
 
-/// The accelerator goes off: reset, its memories erased, and switched off.
+/// The accelerator goes off: reset, its memories erased, and switched off behind it, with the guard of its supply.
 impl<S: Supply, L: Right, W: Waits, K: SettleCounter> Drop for EccCurve<'_, S, L, W, K> {
     fn drop(&mut self) {
-        let reset = self.supply.reset_line();
+        let reset = self.on.reset_line();
         reset.assert();
         reset.release();
-        self.accelerator.erase();
-        self.supply.switch_off();
+        self.accelerator.clocked(self.on.clocked()).erase();
     }
 }
 

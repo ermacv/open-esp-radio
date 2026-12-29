@@ -66,6 +66,7 @@ mod clients_commanded;
 mod commanded;
 mod ends;
 mod first_data;
+mod gathers;
 mod grants;
 mod group;
 mod lists;
@@ -413,6 +414,7 @@ impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, PEERS, MSDU>> {
     /// Its queue grows.
     const BUFFERS: usize = usize::MAX;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         // Only the address that one test gives to an access point and to a client is of either.

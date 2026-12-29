@@ -1,10 +1,10 @@
 //! The PHY's request on a journal of register accesses, against the registers' accessors.
 
 use oer_ip_espressif_coex_block::{
-    grant_protect::{Priority, clocks},
+    grant_protect::Priority,
     registers::{GrantProtect, SIZE},
 };
-use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, OneBlock, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 
@@ -17,8 +17,6 @@ impl oer_portable_machine_mmio::Instance for Unit {
 
 /// The block's clock, which a journal's memory does not ask for.
 struct Clock;
-
-impl ClockedBy<clocks::Function, Clock> for Hooked<'_, Log, Unit> {}
 
 type Log = JournalLog<OneBlock, Withdrawn>;
 

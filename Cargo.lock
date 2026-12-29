@@ -2043,6 +2043,7 @@ dependencies = [
  "oer-hil-services-profile",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
+ "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",

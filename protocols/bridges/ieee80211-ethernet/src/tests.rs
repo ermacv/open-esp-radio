@@ -14,7 +14,7 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
-use oer_protocols_ieee80211_core_datapath::network::{Receives as _, Sends as _};
+use oer_protocols_ieee80211_core_datapath::network::{OnItsOwnHart, Receives as _, Sends as _};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort as _, FrameSource as _, LinkState, PortWakes as _, Priority, Way,
@@ -37,7 +37,8 @@ impl CopyPlace for Place {
     }
 }
 
-type Between = Lanes<ModelRoom, ModelLent, Place, 1, 1500, 1, 1, 1, 5, AtomicWaker, AtomicWaker>;
+type Between =
+    Lanes<ModelRoom, ModelLent, Place, 1, 1500, 1, 1, 1, 5, AtomicWaker, AtomicWaker, OnItsOwnHart>;
 type Radio = crate::Radio<
     'static,
     ModelRoom,
@@ -51,6 +52,7 @@ type Radio = crate::Radio<
     5,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Port = crate::Port<
     'static,
@@ -65,6 +67,7 @@ type Port = crate::Port<
     5,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 
 fn placed<T>(place: T) -> &'static mut T {

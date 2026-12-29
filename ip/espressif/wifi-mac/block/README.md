@@ -55,8 +55,8 @@ stop and waits until it is idle, for a channel's tune.
 ## The clocks
 
 The block switches no clock on and does not say that it is on. It names the two that it asks for
-(`clocks::Mac`, `clocks::Bus`), and the owner of their words gives a value that lives as long as they
-run; a chip says which value that is of its instance (`ClockedBy`). A MAC whose clocks are off (`Off`)
+(`registers::clocks::Mac`, `Bus`), and the owner of their words gives a value that lives as long as they
+run; a chip says which value that is of its instance (`StandsOn`). A MAC whose clocks are off (`Off`)
 offers no operation, so a write into a closed bus, which is lost without a word, is not written. The proof
 is the state from there on: nothing is carried beside the MAC. What no type holds is that the clocks
 stay on under a MAC that was handed on: the owner of the level awaits its return.
@@ -137,7 +137,7 @@ its MAC, so an edge of one halts no other:
 
 | Step | Takes | Gives |
 |---|---|---|
-| `Off::clocked` | itself, the proof of its two clocks (`ClockedBy`) | `Unreset` |
+| `Off::clocked` | itself, the proof of its two clocks (`StandsOn`) | `Unreset` |
 | `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
 | `AtReset::start` | itself, the walker's registers lent, whose enable it clears | `Starting` |
 | `Starting::look` | itself | `Look`: `Ready`, or `Starting` again |

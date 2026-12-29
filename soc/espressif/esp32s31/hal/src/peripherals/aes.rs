@@ -4,14 +4,16 @@
 //! AES IRQ and no transfer by DMA.
 
 use super::crypto_clocks::{AesClock, CryptoClocksPlacement};
-use oer_ip_espressif_aes_block::{Supply, registers::Interrupt};
-use oer_portable_machine_mmio::{At, InterruptSource};
+use oer_ip_espressif_aes_block::registers::{Interrupt, clocks};
+use oer_portable_machine_mmio::{At, InterruptSource, StandsOn};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::AesLine;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
 
 /// The accelerator, its named states and its words; a state without a name is
 /// none the driver accepts.
-pub use oer_ip_espressif_aes_block::{Accelerator, BlockWords, KeyWords, State};
+pub use oer_ip_espressif_aes_block::{
+    Accelerator, BlockWords, KeyWords, ShutEngine, State, Supplied, Supply,
+};
 
 /// Where the accelerator lies.
 pub type AesPlacement = At<instances::Aes>;
@@ -21,14 +23,15 @@ pub type AesPlacement = At<instances::Aes>;
 /// through that hart's launch parts. Its gate and its reset are the crypto clocks'
 /// (`Hardware::crypto_clocks`), whose owner goes with it and lends them there.
 pub struct AesParts {
-    accelerator: Accelerator<AesPlacement>,
+    /// Shut: its gate is the crypto clocks' to open.
+    accelerator: ShutEngine<AesPlacement>,
     interrupt: AesInterrupt,
 }
 
 impl AesParts {
     pub(crate) fn new(aes: AesPeripherals) -> Self {
         Self {
-            accelerator: Accelerator::new(aes.aes_engine),
+            accelerator: aes.aes_engine,
             interrupt: AesInterrupt {
                 _part: aes.aes_interrupt,
             },
@@ -49,13 +52,14 @@ impl AesParts {
 /// before the crypto clocks are lent to it. It may go to the task that owns
 /// them.
 pub struct AesPolled {
-    accelerator: Accelerator<AesPlacement>,
+    /// Shut: its gate is the crypto clocks' to open.
+    accelerator: ShutEngine<AesPlacement>,
     _interrupt: AesInterrupt,
 }
 
 impl AesPolled {
-    /// The accelerator, lent to the driver that polls it.
-    pub const fn accelerator(&mut self) -> &mut Accelerator<AesPlacement> {
+    /// The accelerator's registers, lent to the driver that polls it.
+    pub const fn accelerator(&mut self) -> &mut ShutEngine<AesPlacement> {
         &mut self.accelerator
     }
 }
@@ -84,17 +88,54 @@ impl<'h> AesSupply<'h> {
 impl<'h> Supply for AesSupply<'h> {
     type Place = AesPlacement;
     type Reset = AesLine<'h, CryptoClocksPlacement>;
+    type Clocked = AesClocked;
+    type On<'a>
+        = AesOn<'a, 'h>
+    where
+        Self: 'a;
+
+    fn on(&mut self) -> AesOn<'_, 'h> {
+        self.0.run_from_reset();
+        AesOn {
+            clock: &self.0,
+            clocked: AesClocked(()),
+        }
+    }
+}
+
+/// The proof that AES's gate is open: only [`AesOn`] has one.
+///
+/// ```compile_fail,E0423
+/// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::aes::AesClocked(());
+/// ```
+pub struct AesClocked(());
+
+/// [`AesOn`] opens the gate of this instance.
+impl StandsOn<clocks::Block, AesClocked> for AesPlacement {}
+
+/// The accelerator with its gate open. Its end closes it.
+#[must_use = "the gate closes with its guard"]
+pub struct AesOn<'a, 'h> {
+    clock: &'a AesClock<'h>,
+    clocked: AesClocked,
+}
+
+impl<'h> Supplied for AesOn<'_, 'h> {
+    type Reset = AesLine<'h, CryptoClocksPlacement>;
+    type Clocked = AesClocked;
 
     fn reset_line(&self) -> &Self::Reset {
-        self.0.reset_line()
+        self.clock.reset_line()
     }
 
-    fn switch_on(&mut self) {
-        self.0.run_from_reset();
+    fn clocked(&self) -> &AesClocked {
+        &self.clocked
     }
+}
 
-    fn switch_off(&mut self) {
-        self.0.close();
+impl Drop for AesOn<'_, '_> {
+    fn drop(&mut self) {
+        self.clock.close();
     }
 }
 

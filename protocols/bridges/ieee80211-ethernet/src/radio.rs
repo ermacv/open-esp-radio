@@ -1,6 +1,7 @@
 //! The radio's end: the network, as the engine sees it.
 
 use core::cell::Cell;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 use oer_portable_values_bounded::copy;
@@ -11,7 +12,7 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends, Stands};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -117,6 +118,7 @@ pub struct Radio<
     const LANE: usize,
     N,
     M,
+    H,
 > {
     lane: WakingSpscSender<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscReceiver<'p, Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
@@ -137,6 +139,7 @@ pub struct Radio<
     waits: [Peers; PRIORITIES],
     links: [Told; PEERS],
     lacked: Cell<Lacked>,
+    stands: PhantomData<fn() -> H>,
 }
 
 impl<
@@ -152,7 +155,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
@@ -189,6 +193,7 @@ impl<
             waits: [Peers::NONE; PRIORITIES],
             links: [Told::All; PEERS],
             lacked: Cell::new(Lacked::Nothing),
+            stands: PhantomData,
         })
     }
 
@@ -299,7 +304,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Receives<L, PEERS> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Receives<L, PEERS> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// The places to copy into are taken here alone: a round copies no more frames than there are at
     /// its beginning, whatever the network gives meanwhile on another hart.
@@ -375,9 +381,11 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Sends<B, PEERS, MSDU> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Sends<B, PEERS, MSDU> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     const BUFFERS: usize = BUFFERS;
+    type Stands = H;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.change(
@@ -444,8 +452,9 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
+    H: Stands,
 > RadioEnd<B, L, PEERS, MSDU>
-    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let answered = self.answers.poll_ready(cx);

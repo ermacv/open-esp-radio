@@ -1,12 +1,12 @@
 //! The model against known answers and the block's own atoms over it.
 
 use oer_ip_espressif_ecc_block::{
-    Calculation, Done, Ecc as Accelerator, Memory, ModBase, Number, Right, SecurityMode,
+    Calculation, Clocked, Done, Ecc as Accelerator, Memory, ModBase, Number, Right, SecurityMode,
     VerificationResult, WorkMode,
     registers::{Engine, SIZE, Status, resets},
     split,
 };
-use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::{Block, ResetLine, Shut, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Region, RunDuration, RunInstant};
 
 use super::{Ecc, Ending, NO_ANSWER, Pace, arithmetic::ZERO};
@@ -115,7 +115,7 @@ fn with<R>(
     let log = &*log;
     let status = Status::new(Block::hooked_at(log, Unit));
     let engine = Engine::new(Block::hooked_at(log, Unit));
-    let (accelerator, done) = split(engine, status);
+    let (accelerator, done) = split(Shut::new(engine), status);
     body(log, accelerator.served(Handler), done)
 }
 
@@ -141,7 +141,7 @@ fn scalar(log: &Log) -> Number {
 
 /// The answer in `Px` and `Py`.
 fn answer<P: oer_portable_machine_mmio::Placement>(
-    accelerator: &Accelerator<P, Handler>,
+    accelerator: &Clocked<'_, P, Handler>,
 ) -> (Number, Number) {
     let (mut x, mut y) = (ZERO, ZERO);
     accelerator.read(Memory::Px, &mut x);
@@ -152,7 +152,8 @@ fn answer<P: oer_portable_machine_mmio::Placement>(
 #[test]
 fn a_product_ends_in_its_time_with_the_interrupt_and_the_handler_clears_it() {
     let mut log = log(Pace::REFERENCE_240);
-    with(&mut log, |log, mut accelerator, mut done| {
+    with(&mut log, |log, mut block, mut done| {
+        let mut accelerator = block.clocked(&());
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
@@ -174,7 +175,8 @@ fn a_product_ends_in_its_time_with_the_interrupt_and_the_handler_clears_it() {
 #[test]
 fn a_polled_calculation_raises_nothing_and_is_seen_by_its_raw_status() {
     let mut log = log(Pace::REFERENCE_240);
-    with(&mut log, |log, mut accelerator, _done| {
+    with(&mut log, |log, mut block, _done| {
+        let mut accelerator = block.clocked(&());
         for _ in 0..2 {
             // The second start clears what the first one left.
             accelerator.load(Memory::Px, &TWO);
@@ -193,7 +195,8 @@ fn a_polled_calculation_raises_nothing_and_is_seen_by_its_raw_status() {
 #[test]
 fn a_sum_takes_a_jacobian_point_and_shows_infinity_as_zeros() {
     let mut log = log(Pace::REFERENCE_240);
-    with(&mut log, |log, mut accelerator, _done| {
+    with(&mut log, |log, mut block, _done| {
+        let mut accelerator = block.clocked(&());
         // The generator's opposite: p - y.
         let opposite = [
             0xc840_ae0a,
@@ -230,7 +233,8 @@ fn a_sum_takes_a_jacobian_point_and_shows_infinity_as_zeros() {
 #[test]
 fn a_check_tells_the_curve_and_a_product_off_it_has_no_answer() {
     let mut log = log(Pace::REFERENCE_240);
-    with(&mut log, |log, mut accelerator, _done| {
+    with(&mut log, |log, mut block, _done| {
+        let mut accelerator = block.clocked(&());
         for (y, verdict) in [
             (G.1, VerificationResult::OnCurve),
             (G.0, VerificationResult::OffCurve),
@@ -251,7 +255,8 @@ fn a_check_tells_the_curve_and_a_product_off_it_has_no_answer() {
 #[test]
 fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
     let mut log = log(Pace::REFERENCE_240);
-    with(&mut log, |log, mut accelerator, _done| {
+    with(&mut log, |log, mut block, _done| {
+        let mut accelerator = block.clocked(&());
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
@@ -265,6 +270,7 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
         // The guard erases what the reset leaves, and the next one is as the first.
         drop(running);
         assert_eq!(scalar(log), ZERO);
+        let mut accelerator = block.clocked(&());
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);
@@ -279,7 +285,8 @@ fn the_reset_ends_a_product_with_no_status_and_leaves_the_scalar() {
 #[test]
 fn a_start_over_a_running_calculation_spoils_it_and_one_that_never_ends_does_not() {
     let mut log = log(Pace::CRYSTAL);
-    with(&mut log, |log, mut accelerator, _done| {
+    with(&mut log, |log, mut block, _done| {
+        let mut accelerator = block.clocked(&());
         accelerator.load(Memory::K, &TWO);
         accelerator.load(Memory::Px, &G.0);
         accelerator.load(Memory::Py, &G.1);

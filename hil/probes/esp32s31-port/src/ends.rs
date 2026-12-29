@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, VifRole,
     Width,
 };
+use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
     events::{AloneEnd, DataEvent, NextChain},
@@ -212,6 +213,7 @@ impl Receives<Loan<Home, PLACE>, PEERS> for Net {
 impl Sends<Buffer, PEERS, MSDU> for Net {
     /// Each interface's lanes have room for as many.
     const BUFFERS: usize = LENT;
+    type Stands = BelowTheLevel;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.told(peer, Some(station.octets()));

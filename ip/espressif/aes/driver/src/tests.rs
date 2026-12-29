@@ -252,19 +252,39 @@ impl ResetLine<resets::Block> for Reset<'_> {
 impl<'a> Supply for Wired<'a> {
     type Place = Hooked<'a, Log, Unit>;
     type Reset = Reset<'a>;
+    type Clocked = ();
+    type On<'s>
+        = Fed<'s, 'a>
+    where
+        Self: 's;
 
-    fn reset_line(&self) -> &Reset<'a> {
-        &self.0
-    }
-
-    fn switch_on(&mut self) {
+    fn on(&mut self) -> Fed<'_, 'a> {
         let chip = self.0.0.answers();
         chip.gate.set(Gate::On);
         chip.step(Step::On);
         chip.reset();
+        Fed(&self.0)
+    }
+}
+
+/// The accelerator with its gate open.
+struct Fed<'s, 'a>(&'s Reset<'a>);
+
+impl<'a> Supplied for Fed<'_, 'a> {
+    type Reset = Reset<'a>;
+    type Clocked = ();
+
+    fn reset_line(&self) -> &Reset<'a> {
+        self.0
     }
 
-    fn switch_off(&mut self) {
+    fn clocked(&self) -> &() {
+        &()
+    }
+}
+
+impl Drop for Fed<'_, '_> {
+    fn drop(&mut self) {
         let chip = self.0.0.answers();
         chip.gate.set(Gate::Off);
         chip.step(Step::Off);
@@ -284,8 +304,8 @@ fn over<T>(
     body: impl for<'h, 'a> FnOnce(&Chip, &mut AesBlocks<'h, Wired<'a>, Ticking>) -> T,
 ) -> T {
     let log = JournalLog::new(chip);
-    let mut accelerator = Accelerator::new(Words::new(Registers::hooked(&log)));
-    let mut engine = AesBlocks::new(&mut accelerator, Wired(Reset(&log)), Ticking::default());
+    let mut registers = ShutEngine::new(Words::new(Registers::hooked(&log)));
+    let mut engine = AesBlocks::new(&mut registers, Wired(Reset(&log)), Ticking::default());
     body(log.answers(), &mut engine)
 }
 
