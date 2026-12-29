@@ -12,13 +12,14 @@ use oer_hil_services_station::{
     Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
     Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
 };
+use oer_lab_records::laptop::SERVED_ADDRESS;
 use oer_lab_records::router::{ManagementProtection, RouterSecurity};
 use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::network::Network;
-use crate::station::{ANSWER, joins, leases, names, stands};
+use crate::station::{ANSWER, joins, leases, leases_in, names, stands};
 
 const CASES: [Case; 6] = [
     Case {
@@ -259,7 +260,7 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, serves) = Network::of_the_laptop(cx)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
     let linked = joins(cx, LINK)?;
-    let address = leases(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
     let answered = traffic::of_the_laptop(cx, address)?;
     let now = stands(cx)?;
