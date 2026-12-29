@@ -59,7 +59,7 @@ where
     // keeps a poll that did not see the value.
     open_i2c_xpd::<_>(timer, registers, record, WaitSite::ColdOpenI2c).await?;
     super::known_values::known_values(timer, registers, record)?;
-    delay::<_>(timer, Kind::Settle, POST_I2C, record, WaitSite::ColdOpenI2c).await?;
+    delay::<_>(timer, Kind::Settle, POST_I2C).await;
     pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear)?;
     oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).configure_clock_selection();
     enable_bbpll_calibration(timer, registers, record, I2C)?;

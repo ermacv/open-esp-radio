@@ -68,9 +68,7 @@ pub enum SdmStability {
 ///
 /// # Errors
 ///
-/// [`PhyFault`]: the timer refused the delay, and nothing after the
-/// pre-delay registers ran, or a sample's wait ran out; the record keeps
-/// its byte and `site`.
+/// [`PhyFault`]: a sample's wait ran out; the record keeps its byte and `site`.
 pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
@@ -81,7 +79,7 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
-    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY, record, site).await?;
+    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY).await;
     open_i2c_power::<T>(timer, registers, record, site)
 }
 
@@ -547,8 +545,7 @@ impl RcCalibration {
 ///
 /// # Errors
 ///
-/// [`PhyFault`]: the timer refused the delay, after the start's writes,
-/// or a wait ran out; the record keeps its byte and `site`.
+/// [`PhyFault`]: a wait ran out; the record keeps its byte and `site`.
 pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
@@ -558,7 +555,7 @@ pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized
     for value in RC_START {
         write_field(timer, registers, value, record, site)?;
     }
-    delay::<T>(timer, Kind::Settle, RC_DELAY, record, site).await?;
+    delay::<T>(timer, Kind::Settle, RC_DELAY).await;
     rc_result(timer, registers, record, site).map(RcCalibration::from_result)
 }
 

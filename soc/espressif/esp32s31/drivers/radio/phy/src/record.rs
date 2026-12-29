@@ -203,9 +203,6 @@ pub enum Transaction {
     /// The TX DC comparators did not report their measurement ready within
     /// their poll.
     TxDcReady,
-    /// The wait's deadline is past the timer's range: the wait did not
-    /// run its length.
-    DeadlineRefused,
 }
 
 /// A transaction's kind, without its value: what a test compares where a
@@ -224,7 +221,6 @@ pub(crate) enum Cause {
     EstimatorReady,
     SarReady,
     TxDcReady,
-    DeadlineRefused,
 }
 
 #[cfg(test)]
@@ -243,7 +239,6 @@ impl Transaction {
             Self::EstimatorReady => Cause::EstimatorReady,
             Self::SarReady => Cause::SarReady,
             Self::TxDcReady => Cause::TxDcReady,
-            Self::DeadlineRefused => Cause::DeadlineRefused,
         }
     }
 }

@@ -234,7 +234,7 @@ const fn synchronous_settle(kind: Kind, length: Duration) -> Option<SettleLimit>
 
 /// A short settle of `limit`, spun at once through `S` on `timer`'s
 /// counter and tallied as [`Waited::SettleSpun`] where the tally counts,
-/// as [`delay`] tallies one. It takes no deadline, so nothing refuses it.
+/// as [`delay`] tallies one.
 pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, limit: SettleLimit) {
     let start = T::COUNTS.then(|| timer.now());
     short_settle(timer, limit);
@@ -249,49 +249,41 @@ pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, l
 /// A short settle completes at its first poll, spun on
 /// `timer`'s counter; every other wait ends on `timer` at the deadline taken
 /// when this is called, so the time before the first poll counts.
-///
-/// # Errors
-///
-/// [`crate::fault::PhyFault`]: the wait did not run its length (its
-/// deadline is past the timer's range); the caller must not act as if it
-/// had. `record` keeps the refusal at `site` before it is returned.
 pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &'a T,
     kind: Kind,
     length: Duration,
-    record: &'a mut crate::record::PhyRecord,
-    site: crate::record::WaitSite,
-) -> impl Future<Output = Result<(), crate::fault::PhyFault>> + 'a {
-    let settle = synchronous_settle(kind, length);
-    // A spun settle reads the clock only for a tally that counts.
-    let start = (T::COUNTS || settle.is_none()).then(|| timer.now());
-    let deadline = match (settle, start) {
-        (None, Some(start)) => Some(start.checked_add(length)),
-        _ => None,
+) -> impl Future<Output = ()> + 'a {
+    enum Ends {
+        Spun(SettleLimit),
+        At(oer_portable_time_values::Instant),
+    }
+    let (start, ends) = match synchronous_settle(kind, length) {
+        // A spun settle reads the clock only for a tally that counts.
+        Some(limit) => (T::COUNTS.then(|| timer.now()), Ends::Spun(limit)),
+        None => {
+            let start = timer.now();
+            (Some(start), Ends::At(start.saturating_add(length)))
+        }
     };
     async move {
-        let waited = match (settle, deadline) {
-            (Some(limit), _) => {
+        let waited = match ends {
+            Ends::Spun(limit) => {
                 short_settle(timer, limit);
                 Waited::SettleSpun
             }
-            (None, Some(Some(deadline))) => {
+            Ends::At(deadline) => {
                 timer.wait_until(deadline).await;
                 match kind {
                     Kind::Settle => Waited::SettleTimed,
                     Kind::Completion => Waited::Completion,
                 }
             }
-            (None, _) => {
-                record.exhausted(site, crate::record::Transaction::DeadlineRefused);
-                return Err(crate::fault::PhyFault);
-            }
         };
         if let (true, Some(start)) = (T::COUNTS, start) {
             let taken = timer.now().saturating_duration_since(start);
             timer.waited(waited, length, taken);
         }
-        Ok(())
     }
 }
 
