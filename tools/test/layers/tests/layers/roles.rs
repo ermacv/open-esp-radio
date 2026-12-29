@@ -142,7 +142,8 @@ pub(crate) enum Role {
     /// the writes to that block's words over the PAC and the journal; like
     /// test support, a product package takes it only as a dev-dependency.
     BlockModel,
-    /// The host model of a unit, which names no chip (`ip/<vendor>/<unit>/model`).
+    /// The host model of a unit, which names no chip (`ip/<vendor>/<unit>/model`), and the words of a
+    /// vendor's units that their models and tests begin from (`ip/<vendor>/testing/words`).
     /// Like test support, a product package takes it only as a
     /// dev-dependency.
     UnitModel,
@@ -193,7 +194,8 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["ip", _, _, "block"] => Role::Unit,
         ["ip", _, _, "access-order" | "receive-order"] => Role::UnitOrder,
         ["ip", _, _, "driver"] => Role::UnitDriver,
-        ["ip", _, _, "model"] => Role::UnitModel,
+        // What the facts of a vendor's units say of their words, for the units' tests and models.
+        ["ip", _, "testing", "words"] | ["ip", _, _, "model"] => Role::UnitModel,
         ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
         // What every chip of a vendor's family shares.
@@ -388,15 +390,17 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             Role::Pac | Role::ChipBlock | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
         // A unit's model has its unit's accessors and commands, no chip and no
-        // PAC.
-        Role::UnitModel => matches!(
-            to,
-            Role::Unit
-                | Role::UnitOrder
-                | Role::Portable
-                | Role::HardwareAccess
-                | Role::TestSupport
-        ),
+        // PAC, and of the other packages beside it the units' words alone.
+        Role::UnitModel => {
+            matches!(
+                to,
+                Role::Unit
+                    | Role::UnitOrder
+                    | Role::Portable
+                    | Role::HardwareAccess
+                    | Role::TestSupport
+            ) || (to == Role::UnitModel && to_path.ends_with("/testing/words"))
+        }
         // A driver of a block that is a unit has the unit as it is, its driver too: it knows more
         // than either.
         // The console's makes the frames of its early writer.

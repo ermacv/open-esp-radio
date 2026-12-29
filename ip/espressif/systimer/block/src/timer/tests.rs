@@ -30,7 +30,7 @@ impl Answers for Chip {
         &self,
         _: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        Some(&crate::facts::FACTS)
+        Some(&oer_ip_espressif_testing_words::SYSTIMER)
     }
 
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
@@ -104,7 +104,7 @@ fn a_start_loads_far_targets_then_lets_the_comparators_work_and_raise() {
     };
     let (work, enables) = (at(conf::OFFSET), at(int_ena::OFFSET));
     assert_eq!((work.len(), enables.len()), (1, 1), "each once: {stores:?}");
-    let at_reset = |offset| crate::facts::FACTS.at_reset(offset);
+    let at_reset = |offset| oer_ip_espressif_testing_words::SYSTIMER.at_reset(offset);
     assert_eq!(
         (work[0].1, enables[0].1),
         (at_reset(offset!(conf::OFFSET)) | WORK, ENABLES)

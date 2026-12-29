@@ -67,7 +67,7 @@ fn walks() -> (Log, Rc<List>) {
     let log = Log::new(MacReceiveWalker::new(
         region(),
         Rc::clone(&list),
-        OneBlock(&oer_ip_espressif_wifi_mac_block::facts::FACTS),
+        OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC),
     ));
     assert_eq!(
         log.answers().air(&[1; 100], Air::Unacknowledged),

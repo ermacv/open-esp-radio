@@ -377,7 +377,7 @@ impl Ecc {
 /// The accelerator alone in a journal.
 impl Answers for Ecc {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
-        (region == self.region).then_some(&oer_ip_espressif_ecc_block::facts::FACTS)
+        (region == self.region).then_some(&oer_ip_espressif_testing_words::ECC)
     }
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {

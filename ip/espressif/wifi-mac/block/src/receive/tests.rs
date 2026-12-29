@@ -399,7 +399,7 @@ type Placed = Hooked<'static, Log, Unit>;
 
 /// The registers of a MAC of the model walker's placement.
 fn mac() -> Mac<Placed> {
-    let log = Log::new(OneBlock(&crate::facts::FACTS));
+    let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC));
     Mac::hooked(Box::leak(Box::new(log)))
 }
 

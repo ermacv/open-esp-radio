@@ -168,7 +168,7 @@ impl Answers for Chip {
         &self,
         _: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        Some(&oer_ip_espressif_aes_block::facts::FACTS)
+        Some(&oer_ip_espressif_testing_words::AES)
     }
 
     fn written(&self, _: &mut DeviceWords<'_>, write: &Write) {

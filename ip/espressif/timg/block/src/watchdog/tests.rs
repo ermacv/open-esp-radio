@@ -45,7 +45,7 @@ impl Answers for Protection {
         &self,
         _: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        Some(&crate::facts::FACTS)
+        Some(&oer_ip_espressif_testing_words::TIMG)
     }
 
     fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}

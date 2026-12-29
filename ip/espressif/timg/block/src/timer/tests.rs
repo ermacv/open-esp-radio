@@ -60,7 +60,7 @@ fn a_state_gives_every_field_a_value_whatever_the_word_held() {
 /// what each stored of the reserved bits and of the divider count's reset.
 macro_rules! accesses {
     ($timer:ident, $config:ident, $act:expr) => {{
-        let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
+        let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::TIMG));
         log.fill(u32::MAX);
         let mut timer = $timer::new(Block::hooked_at(&log, Unit));
         let act: fn(&mut $timer<_>) = $act;

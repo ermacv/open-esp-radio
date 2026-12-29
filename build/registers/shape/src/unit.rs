@@ -1200,21 +1200,16 @@ fn join(name: &str, reached: &[Reached]) -> Result<Vec<usize>, Error> {
 }
 
 /// A unit's block crate's recipe: the unit at `directory` read from the
-/// host's file system, its module written to `out/registers.rs` and what its facts say of each word, for
-/// tests ([`crate::words`]), to `out/words.rs`; the directory of its facts, for the recipe to track.
+/// host's file system, its module written to `out/registers.rs`; the directory
+/// of its facts, for the recipe to track.
 ///
 /// # Errors
 ///
-/// The unit does not load or render, or a file is not written.
+/// The unit does not load or render, or the module is not written.
 pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 1], Error> {
     let unit = Unit::load(&oer_os_files::Host, directory)?;
-    for (name, text) in [
-        ("registers.rs", unit.render()?),
-        ("words.rs", crate::words::of_block(unit.block())?),
-    ] {
-        let path = out.join(name);
-        std::fs::write(&path, text)
-            .map_err(|error| Error::new(&path.display().to_string(), error))?;
-    }
+    let path = out.join("registers.rs");
+    std::fs::write(&path, unit.render()?)
+        .map_err(|error| Error::new(&path.display().to_string(), error))?;
     Ok([directory.join("facts")])
 }

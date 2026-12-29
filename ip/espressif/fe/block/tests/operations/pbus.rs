@@ -22,7 +22,7 @@ fn same_accesses(
     expected: impl FnOnce(&mut Hardware<'_>),
 ) {
     on_journal::same(
-        || OneBlock(&crate::on_journal::FACTS),
+        || OneBlock(&oer_ip_espressif_testing_words::FE),
         0,
         operation,
         expected,

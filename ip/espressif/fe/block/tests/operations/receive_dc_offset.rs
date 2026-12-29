@@ -10,7 +10,7 @@ use oer_portable_values_bounded::bits::U32;
 fn a_calibration_clears_the_field_and_leaves_it_clear_and_an_observation_writes_nothing() {
     for fill in [0, u32::MAX] {
         on_journal::same(
-            || OneBlock(&crate::on_journal::FACTS),
+            || OneBlock(&oer_ip_espressif_testing_words::FE),
             fill,
             |hardware| {
                 let correction = &mut hardware.receive_dc_offset;

@@ -239,7 +239,7 @@ impl UsbSerialJtag {
 
 impl Answers for UsbSerialJtag {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
-        (region == self.region).then_some(&oer_ip_espressif_usb_serial_jtag_block::facts::FACTS)
+        (region == self.region).then_some(&oer_ip_espressif_testing_words::USB_SERIAL_JTAG)
     }
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {

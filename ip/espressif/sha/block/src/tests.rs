@@ -28,7 +28,7 @@ fn stores(
     fill: u32,
     operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<OneBlock>, Unit>>),
 ) -> Vec<(usize, u32)> {
-    let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
+    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::SHA));
     log.fill(fill);
     operation(&mut Accelerator::new(Engine::new(Block::hooked_at(
         &log, Unit,
@@ -120,7 +120,7 @@ fn a_block_and_a_state_are_stored_from_their_first_word() {
         placed(registers::h::OFFSET, &STATE)
     );
     // The vendor's stores: no word is read for its own.
-    let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
+    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::SHA));
     let mut unit = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
     unit.write_block(&BLOCK);
     unit.write_state(&STATE);

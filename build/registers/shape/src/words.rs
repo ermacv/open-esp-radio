@@ -2,13 +2,18 @@
 //! of a unit, and the words that a chip's table is made of. For tests alone: no register's module has any
 //! of it.
 
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 use oer_portable_values_bounded::{Index, Length};
 
 use crate::{
     Error,
     mmio::{BlockType, Element, FieldClass, Register, Reset, parse_bits},
+    unit::Unit,
 };
 
 /// One word of a block. Bits of no field and those of any other class are held as they are written.
@@ -137,7 +142,7 @@ fn reset_of(register: &Register, element: &Element) -> Option<Reset> {
     register.element_resets.get(own).copied()
 }
 
-/// The table of a unit's `block`: `FACTS`, its words by their offset.
+/// The table of a unit's `block`: a static of its name, its words by their offset.
 ///
 /// # Errors
 ///
@@ -172,8 +177,26 @@ pub fn of_block(block: &BlockType) -> Result<String, Error> {
         );
     }
     Ok(format!(
-        "/// What the unit's facts say of each word of its block.\n\
-         pub static FACTS: ::oer_portable_machine_model::BlockFacts = {};\n",
-        words.render(block.name())
+        "/// The words of `{name}` by the unit's facts.\n\
+         pub static {name}: ::oer_portable_machine_model::BlockFacts = {};\n",
+        words.render(block.name()),
+        name = block.name(),
     ))
+}
+
+/// The recipe of the tests' tables of `units`, each its directory (`ip/<vendor>/<unit>`): their statics
+/// written to `out/words.rs`; the directories of their facts, for the recipe to track.
+///
+/// # Errors
+///
+/// A unit does not load, or the file is not written.
+pub fn render_into(units: &[PathBuf], out: &Path) -> Result<Vec<PathBuf>, Error> {
+    let mut text = String::new();
+    for directory in units {
+        let unit = Unit::load(&oer_os_files::Host, directory)?;
+        text.push_str(&of_block(unit.block())?);
+    }
+    let path = out.join("words.rs");
+    std::fs::write(&path, text).map_err(|error| Error::new(&path.display().to_string(), error))?;
+    Ok(units.iter().map(|unit| unit.join("facts")).collect())
 }

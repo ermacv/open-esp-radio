@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, OneBlock, Unmarked};
+use oer_portable_machine_model::{JournalLog, OneBlock, Unmarked};
 use oer_portable_values_address_space::Offset;
 
 use crate::registers::{
@@ -51,7 +51,7 @@ pub(crate) struct Registers {
 impl Registers {
     /// Every word `fill`.
     pub(crate) fn filled(fill: u32) -> Self {
-        let log = Log::new(OneBlock(&crate::facts::FACTS));
+        let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::MODEM_PWR));
         log.fill(fill);
         Self {
             log,
@@ -83,15 +83,6 @@ impl Registers {
         words
             .filter(|(_, (before, after))| *before != after)
             .map(|(offset, (_, after))| (offset, after))
-            .collect()
-    }
-
-    /// What was stored into the word at `offset`, which may hold nothing of it.
-    pub(crate) fn stored(&self, offset: Offset) -> Vec<u32> {
-        let stores = self.log.accesses().into_iter();
-        stores
-            .filter(|access| access.direction == Direction::Write && access.offset == offset)
-            .map(|access| access.value)
             .collect()
     }
 

@@ -346,7 +346,7 @@ impl Answers for Left {
         &self,
         _: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        Some(&crate::facts::FACTS)
+        Some(&oer_ip_espressif_testing_words::WIFI_MAC)
     }
 
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {

@@ -14,12 +14,6 @@
 #[cfg(test)]
 extern crate std;
 
-/// What the unit's facts say of each word, for a test's journal.
-#[cfg(any(test, feature = "test-support"))]
-pub mod facts {
-    include!(concat!(env!("OUT_DIR"), "/words.rs"));
-}
-
 /// The registers, the divisions and the layouts, rendered from the unit's
 /// facts.
 #[expect(

@@ -38,8 +38,11 @@ fn clearing_power_masks_the_bank_and_acknowledges_what_stands_in_raw() {
         .owners()
         .power_interrupts
         .clear_standing_power_interrupts();
-    assert_eq!(words.changes(), [(enable::OFFSET, 0)]);
-    assert_eq!(words.stored(offset!(clear::OFFSET)), [STANDING]);
+    let mut changes = words.changes();
+    changes.sort_unstable();
+    let mut expected = [(enable::OFFSET, 0), (clear::OFFSET, STANDING)];
+    expected.sort_unstable();
+    assert_eq!(changes, expected);
 }
 
 #[test]

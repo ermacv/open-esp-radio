@@ -51,12 +51,6 @@ use registers::{
     resets,
 };
 
-/// What the unit's facts say of each word, for a test's journal.
-#[cfg(any(test, feature = "test-support"))]
-pub mod facts {
-    include!(concat!(env!("OUT_DIR"), "/words.rs"));
-}
-
 /// The registers and the divisions, rendered from the unit's facts.
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));

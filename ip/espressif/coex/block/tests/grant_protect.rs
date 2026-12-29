@@ -14,12 +14,6 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
-/// What the unit's facts say of each word.
-mod facts {
-    include!(concat!(env!("OUT_DIR"), "/words.rs"));
-}
-use facts::FACTS;
-
 /// The block's clock, which a journal's memory does not ask for.
 struct Clock;
 
@@ -32,7 +26,7 @@ impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<OneBlock>, Uni
 #[test]
 fn the_request_stands_as_long_as_its_guard() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(OneBlock(&FACTS));
+        let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::COEX));
         log.fill(fill);
         let log = &log;
         let writes = || -> Vec<(u32, u32)> {

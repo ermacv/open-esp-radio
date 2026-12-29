@@ -278,7 +278,9 @@ instructions, and the PAC does not depend on it. A model
 (`ip/<vendor>/<unit>/model`, `soc/<vendor>/<soc>/ip/<block>/model`) is given its
 role by the path's component: a unit's stands on its unit, `portable/` and the
 register journal, a chip's block's on the PAC, its block and the journal; a
-product package takes either only as a dev-dependency.
+product package takes either only as a dev-dependency. What the facts of a
+vendor's units say of their words, from which a memory of a unit's test begins,
+is `ip/<vendor>/testing/words`, taken as a model is.
 
 ## Known deviations
 

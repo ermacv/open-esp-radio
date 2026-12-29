@@ -116,7 +116,7 @@ fn the_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second() {
 /// A frequency of zero, which no channel has, is the RV32 division's -1 in the field's 24 bits.
 #[test]
 fn a_frequency_of_zero_fills_the_field() {
-    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
+    let mut log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_BB));
     on_journal(&mut log, 0, |bb| {
         bb.channel.configure_receiver_frequency(ReceiverMhz::new(0));
     });

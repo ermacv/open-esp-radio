@@ -119,7 +119,7 @@ fn steps(
     fill: u32,
     body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>, Outside<'a>),
 ) -> Vec<(Offset, u32)> {
-    let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
+    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::ECC));
     log.fill(fill);
     let status = Status::new(Block::hooked_at(&log, Unit));
     let engine = Engine::new(Block::hooked_at(&log, Unit));

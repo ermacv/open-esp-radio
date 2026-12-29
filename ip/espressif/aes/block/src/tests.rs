@@ -38,7 +38,7 @@ fn same(
 ) {
     for fill in [0, u32::MAX] {
         let difference = compare_runs(
-            || OneBlock(&crate::facts::FACTS),
+            || OneBlock(&oer_ip_espressif_testing_words::AES),
             |log| {
                 log.fill(fill);
                 operation(&mut Accelerator::new(words(log)));
@@ -54,7 +54,7 @@ fn same(
 
 /// The words that `operation` stores over zeros, each with its byte offset.
 fn stores(operation: impl FnOnce(&mut Accelerator<Hooked<'_, Log, Unit>>)) -> Vec<(usize, u32)> {
-    let log = Log::new(OneBlock(&crate::facts::FACTS));
+    let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::AES));
     log.fill(0);
     operation(&mut Accelerator::new(words(&log)));
     log.accesses()

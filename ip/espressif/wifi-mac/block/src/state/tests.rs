@@ -265,7 +265,7 @@ fn quieted(
     let log = JournalLog::marked(MacActivityModel::new(
         region(),
         busy,
-        OneBlock(&crate::facts::FACTS),
+        OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC),
     ));
     {
         let log = &log;

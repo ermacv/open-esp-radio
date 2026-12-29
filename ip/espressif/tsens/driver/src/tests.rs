@@ -55,7 +55,7 @@ impl Answers for Chip {
         &self,
         _: oer_portable_machine_model::Region,
     ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
-        Some(&oer_ip_espressif_tsens_block::facts::FACTS)
+        Some(&oer_ip_espressif_testing_words::TSENS)
     }
 
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {

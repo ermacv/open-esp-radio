@@ -19,17 +19,16 @@ oer-portable-time-contracts-settle = { path = "../../../../portable/time/contrac
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
-oer-portable-machine-model = { path = "../../../../portable/machine/model", optional = true }
-oer-portable-values-address-space = { path = "../../../../portable/values/address-space", optional = true }
 
 [features]
 # What a test above the unit makes a completion of, and the unit over a test's hook.
-test-support = ["dep:oer-portable-machine-model", "dep:oer-portable-values-address-space", "oer-portable-machine-mmio/test-support"]
+test-support = ["oer-portable-machine-mmio/test-support"]
 
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
 oer-ip-espressif-wifi-mac-model = { path = "../model" }
 oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement", features = ["test-support"] }

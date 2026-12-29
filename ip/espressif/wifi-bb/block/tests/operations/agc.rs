@@ -51,7 +51,7 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
 #[test]
 fn the_baseband_update_stores_its_twelve_words_whole() {
     use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
-    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
+    let mut log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_BB));
     on_journal(&mut log, 0, |bb| {
         bb.receiver_agc.clocked(&Clock).update(&mut bb.agc);
     });
@@ -410,7 +410,7 @@ fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
 /// leaves it in the field.
 #[test]
 fn the_limits_of_the_first_index_are_the_last_of_seven_bits() {
-    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
+    let mut log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_BB));
     on_journal(&mut log, 0, |bb| {
         bb.agc.initialize_limits(GainIndex::constant::<0>());
         assert_eq!(

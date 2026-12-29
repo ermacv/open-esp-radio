@@ -19,7 +19,7 @@ fn same_accesses(
     expected: impl FnOnce(&mut Hardware<'_>),
 ) {
     on_journal::same(
-        || OneBlock(&crate::on_journal::FACTS),
+        || OneBlock(&oer_ip_espressif_testing_words::FE),
         0,
         operation,
         expected,
@@ -141,7 +141,7 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
 fn same_over_fills(operation: impl Fn(&mut Hardware<'_>), expected: impl Fn(&mut Hardware<'_>)) {
     for fill in [0, u32::MAX] {
         on_journal::same(
-            || OneBlock(&crate::on_journal::FACTS),
+            || OneBlock(&oer_ip_espressif_testing_words::FE),
             fill,
             &operation,
             &expected,
@@ -370,7 +370,7 @@ fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
             let _source = hardware.clocks.read_table_memory_index_source();
         },
     );
-    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
+    let mut log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::FE));
     on_journal::on_journal(&mut log, 0, |hardware| {
         hardware.clocks.modify_table_memory_index_source(|w| {
             w.set_base_index(0xa0);

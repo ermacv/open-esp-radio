@@ -18,7 +18,7 @@ fn same(operation: impl Fn(&mut Owners<'_>), expected: impl Fn(&mut Owners<'_>))
             run(&mut owners(log));
         };
         let parted = compare_runs(
-            || OneBlock(&crate::facts::FACTS),
+            || OneBlock(&oer_ip_espressif_testing_words::MODEM_PWR),
             |log| over(log, &operation),
             |log| over(log, &expected),
         );
