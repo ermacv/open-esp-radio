@@ -16,7 +16,6 @@ use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
@@ -24,6 +23,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::radio_lifecycle;
 
@@ -202,11 +202,7 @@ fn on<A: Answers, R>(
         &RunCounter<'_, A>,
         &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
             '_,
-            oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
-                '_,
-                A,
-                oer_portable_machine_model::Unmarked,
-            >,
+            oer_portable_machine_model::JournalPlaces<'_, A, oer_portable_machine_model::Unmarked>,
             oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
         >,
     ) -> R,
@@ -908,7 +904,6 @@ mod analog_bus {
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte;
@@ -919,6 +914,7 @@ mod analog_bus {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+    use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
     use super::{Address, RunCounter, analog_i2c};
     use crate::wait::poll::observation_settle;

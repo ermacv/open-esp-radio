@@ -152,6 +152,10 @@ pub(crate) enum Role {
     /// test support, a product package takes it only as a dev-dependency or
     /// the HAL under its `test-support` feature ([`test_support_breaches`]).
     ChipModels,
+    /// `soc/<vendor>/<soc>/testing/radio`: the chip's radio over the register journal, put together of the
+    /// HAL's own values and lent to the tests of the drivers above it. It alone of the test's packages stands on the
+    /// HAL; a product package takes it only as a dev-dependency, and the HAL never.
+    ChipRadio,
     Image,
     Tool,
 }
@@ -222,6 +226,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "composition"] => Role::Composition,
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
+        ["soc", _, _, "testing", "radio"] => Role::ChipRadio,
         // Either.
         ["soc", _, _, "platform", _] => Role::Platform,
         // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
@@ -272,6 +277,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::Portable
             | Role::Protocol(Wire | Port | Cipher | Contract)
     );
+    // A driver written over the places of its blocks names the chip's (`ChipPlaces`), its types' default.
+    let names_its_places = to_path == "portable/machine/mmio";
     // Everything a composition may assemble: runtimes and backends together,
     // the chip's drivers on its IP blocks among them.
     let assembled = matches!(
@@ -383,6 +390,17 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HardwareAccess
                 | Role::TestSupport
         ),
+        // The chip's radio for a test: the HAL's values over the PAC's partitions of a journal.
+        Role::ChipRadio => matches!(
+            to,
+            Role::Hal
+                | Role::Pac
+                | Role::ChipBlock
+                | Role::Unit
+                | Role::HardwareAccess
+                | Role::Portable
+                | Role::TestSupport
+        ),
         // A block's model reads the block's words through the PAC's
         // accessors and answers the journal.
         Role::BlockModel => matches!(
@@ -407,11 +425,13 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::HardwareDriver => {
             below_a_driver
                 || says_a_line
+                || names_its_places
                 || matches!(to, Role::Unit | Role::UnitOrder | Role::UnitDriver)
         }
         // A radio's driver takes its unit's operations as they are.
         Role::ChipAdapter => {
             below_a_driver
+                || names_its_places
                 || matches!(
                     to,
                     Role::ChipAdapter | Role::Unit | Role::UnitOrder | Role::UnitDriver
@@ -980,7 +1000,9 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
             false,
         ),
         (Role::Pac, "soc/espressif/esp32s31/pac", false),
-        (Role::HardwareAccess, "portable/machine/mmio", false),
+        // For the name of the chip's places alone: a driver forbids `unsafe`, so it makes no block over one.
+        (Role::HardwareAccess, "portable/machine/mmio", true),
+        (Role::HardwareAccess, "portable/machine/riscv", false),
         (
             Role::Platform,
             "soc/espressif/family/platform/runtime",

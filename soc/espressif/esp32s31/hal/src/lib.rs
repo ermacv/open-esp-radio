@@ -6,8 +6,8 @@
 //!
 //! Each first-level module uses those before it in this order alone:
 //!
-//! - [`types`]: values, without access to a register; [`places`]: where the chip's blocks lie;
-//!   [`power`]: the accounting of the modem's clocks, and sleep;
+//! - [`types`]: values, without access to a register; [`power`]: the accounting of the modem's
+//!   clocks, and sleep;
 //! - [`peripherals`]: the ordinary blocks;
 //! - [`radio`]: the radio's partitions and their root ([`radio::partitions`]), the domain that the
 //!   protocols share ([`radio::domain`]), what an operation of the PHY is lent ([`radio::owner`]),
@@ -23,7 +23,6 @@ extern crate std;
 #[cfg(any(test, feature = "test-support"))]
 extern crate alloc;
 
-pub mod places;
 pub mod power;
 pub mod radio;
 pub mod system;

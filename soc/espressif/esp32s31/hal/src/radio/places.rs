@@ -14,13 +14,14 @@ use oer_ip_espressif_wifi_mac_block::{
     Mac,
     registers::{clocks, resets},
 };
-use oer_portable_machine_mmio::{At, Reaches, ResetBy, StandsByStates, StandsOn};
+use oer_portable_machine_mmio::{
+    At, ChipPlaces, Places, Reaches, ResetBy, StandsByStates, StandsOn,
+};
 use oer_soc_espressif_esp32s31_pac::{instances, modem_lpcon::clocks as low_power};
 
 use crate::{
     layouts::DmaWindow,
     peripherals::temperature_sensor::SensorPlaces,
-    places::{ChipPlaces, Places, sealed},
     radio::{
         domain::{
             ModemBusHeld, WifiBusHeld, WifiPowered, WithCalibration, WithCoexistence, WithPhy,
@@ -34,8 +35,7 @@ use crate::{
 ///
 /// A name below is the same type as [`Places::At`] of its instance.
 pub trait RadioPlaces:
-    sealed::Sealed
-    + Sized
+    Sized
     + SensorPlaces
     + Places<At<instances::WifiBb> = Self::WifiBb>
     + Places<At<instances::WifiMac> = Self::WifiMac>
@@ -67,8 +67,6 @@ pub trait RadioPlaces:
         + for<'c> StandsOn<low_power::Bus, ModemBusOpen<'c>>;
     /// The placement of the coexistence's block, whose clock runs while its module is held.
     type Coex: StandsOn<coex::Function, WithCoexistence>;
-    /// The coexistence's blocks that the radio's domain holds at these places.
-    type Coexistence: crate::radio::modem::ownership::CoexistenceBlocks<Self::Coex>;
 }
 
 /// The analog bus at the places `P`: its master and the memory of its commands.
@@ -77,14 +75,32 @@ pub type RadioAnalogBus<P> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::An
     <P as Places>::At<instances::I2cAnaMstMem>,
 >;
 
-impl RadioPlaces for ChipPlaces {
-    type WifiBb = At<instances::WifiBb>;
-    type WifiMac = At<instances::WifiMac>;
-    type Coex = At<instances::Coex>;
-    type ModemPwr = At<instances::ModemPwr>;
-    type FrontEnd = At<instances::Fe>;
-    type LowPower = At<instances::ModemLpcon>;
-    type Coexistence = oer_soc_espressif_esp32s31_pac::ownership::CoexistencePeripherals;
+/// Every place whose blocks stand on these proofs is one.
+impl<P> RadioPlaces for P
+where
+    P: SensorPlaces,
+    P::At<instances::WifiBb>:
+        StandsOn<baseband::Bus, WithCalibration> + StandsOn<baseband::Bus, WithMac>,
+    P::At<instances::WifiMac>: Reaches<DmaWindow>
+        + for<'l> ResetBy<resets::Mac, MacResetLine<'l, P::At<instances::ModemSyscon>>>
+        + for<'c> StandsOn<clocks::Mac, WifiPowered<'c, P>>
+        + for<'c> StandsByStates<clocks::Bus, WifiPowered<'c, P>>
+        + StandsByStates<clocks::Bus, Mac<P::At<instances::WifiMac>>>
+        + StandsOn<clocks::Bus, WifiBusHeld>,
+    P::At<instances::ModemPwr>:
+        StandsByStates<power::Wifi, WithMac> + StandsOn<power::Wifi, TimersMayRun>,
+    P::At<instances::Fe>: StandsOn<front_end::Bus, WithPhy>,
+    P::At<instances::ModemLpcon>: StandsOn<low_power::Bus, ModemBusHeld>
+        + StandsOn<low_power::Bus, WithPhy>
+        + for<'c> StandsOn<low_power::Bus, ModemBusOpen<'c>>,
+    P::At<instances::Coex>: StandsOn<coex::Function, WithCoexistence>,
+{
+    type WifiBb = P::At<instances::WifiBb>;
+    type WifiMac = P::At<instances::WifiMac>;
+    type ModemPwr = P::At<instances::ModemPwr>;
+    type FrontEnd = P::At<instances::Fe>;
+    type LowPower = P::At<instances::ModemLpcon>;
+    type Coex = P::At<instances::Coex>;
 }
 
 /// The calibration module of the PHY's clocks holds `CLK_WIFI_APB_EN`.
@@ -114,6 +130,3 @@ impl StandsOn<low_power::Bus, WithPhy> for At<instances::ModemLpcon> {}
 impl StandsOn<low_power::Bus, ModemBusHeld> for At<instances::ModemLpcon> {}
 /// A diagnostic read the bus's gates open.
 impl StandsOn<low_power::Bus, ModemBusOpen<'_>> for At<instances::ModemLpcon> {}
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod journal;

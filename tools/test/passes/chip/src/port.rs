@@ -8,6 +8,7 @@ use core::task::Context;
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::QueueNotify;
@@ -35,7 +36,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacDelayEntropy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;

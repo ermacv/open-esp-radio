@@ -105,14 +105,18 @@ and the IEEE 802.11 wire reaches the ports of time by no path.
 
 ## Test support
 
+`soc/<vendor>/<soc>/testing/radio` makes the chip's radio over the journal of the HAL's own values. Its role,
+`ChipRadio`, stands on the HAL and the PAC; only a dev-dependency and a host tool take it
+(`the_radio_of_a_test_is_taken_by_tests_and_host_tools`).
+
 `TestSupport` is the role of a host library that a product package builds
 only for tests: the register journal's record, memories and comparison
 (`portable/machine/model`). `test_support_is_reached_only_by_tests` reads every
 member's manifest:
 
 - only the HAL, the models of units and blocks (`ip/<vendor>/<unit>/model`,
-  `soc/<vendor>/<soc>/ip/<block>/model`, `soc/<vendor>/<soc>/testing/models`)
-  and the host tools have a normal edge to a `TestSupport` package. The HAL's edge is optional, and only the HAL's own
+  `soc/<vendor>/<soc>/ip/<block>/model`, `soc/<vendor>/<soc>/testing/models`), the chip's
+  radio for a test (`soc/<vendor>/<soc>/testing/radio`) and the host tools have a normal edge to a `TestSupport` package. The HAL's edge is optional, and only the HAL's own
   `test-support` feature names it, as `dep:`; no other feature names it, so
   no implicit feature enables it. A host tool reaches no image and takes
   the edge plainly (`analysis/journal-run`, whose bus records a

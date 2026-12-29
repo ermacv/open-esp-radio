@@ -1,0 +1,19 @@
+[package]
+name = "oer-soc-espressif-esp32s31-testing-radio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The ESP32-S31's radio over a journal of register accesses, lent to the tests of its drivers and to the comparison with the vendor"
+
+[dependencies]
+oer-ip-espressif-tsens-block = { path = "../../../../../ip/espressif/tsens/block" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-pac = { path = "../../pac", features = ["test-support"] }
+
+[lints]
+workspace = true

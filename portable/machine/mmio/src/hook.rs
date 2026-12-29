@@ -87,6 +87,13 @@ impl<'a, H: Hook, I: Instance> sealed::Sealed for Hooked<'a, H, I> {
 
 impl<H: Hook, I: Instance> Placement for Hooked<'_, H, I> {}
 
+/// The places over one hook: each instance over the hook's memory of it.
+pub struct HookedPlaces<'a, H: Hook>(PhantomData<&'a H>);
+
+impl<'a, H: Hook> crate::Places for HookedPlaces<'a, H> {
+    type At<I: Instance> = Hooked<'a, H, I>;
+}
+
 /// The handle on a hook's memory a [`crate::Reader`] and a
 /// [`crate::Copies`] keep.
 pub struct HookedReading<'a, H: Hook> {

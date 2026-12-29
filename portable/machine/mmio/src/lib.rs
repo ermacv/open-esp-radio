@@ -255,6 +255,23 @@ pub trait Instance {
     const BYTES: usize;
 }
 
+/// A place for each instance: the chip's own ([`ChipPlaces`]), or a test's memories. What is generic
+/// over it is written once for both.
+///
+/// It grants nothing: a register block at a place is made by the maker of its [`Placement`] alone,
+/// and nobody outside this crate implements that.
+pub trait Places {
+    /// The placement of the parts of the instance `I`.
+    type At<I: Instance>: Placement;
+}
+
+/// The chip's own places: each instance at its base.
+pub enum ChipPlaces {}
+
+impl Places for ChipPlaces {
+    type At<I: Instance> = At<I>;
+}
+
 /// An instance whose registers take addresses: `Memory` names the memory it
 /// reaches, one an instance.
 pub trait Addresses: Instance {

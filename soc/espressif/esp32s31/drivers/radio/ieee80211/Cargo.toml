@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 oer-ip-espressif-modem-pwr-block = { path = "../../../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
@@ -39,6 +40,7 @@ oer-portable-values-address-space = { path = "../../../../../../portable/values/
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../../family/radio/ieee80211/policy" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-soc-espressif-esp32s31-testing-radio = { path = "../../../testing/radio" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac", features = ["test-support"] }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-protocols-ieee80211-core-datapath = { path = "../../../../../../protocols/ieee80211/core/datapath" }

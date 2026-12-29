@@ -25,68 +25,11 @@ const CHIP: &str = "ChipPlaces";
 /// The functions that name the chip's places alone, each by its file and its name, with what it is.
 /// None accesses a register: each hands on what the PAC's or the root's partition gives, which is the
 /// chip's. The list only shrinks: what accesses one is written over the parameter.
-const CHIP_ALONE: &[(&str, &str, &str)] = &[
-    (
-        "soc/espressif/esp32s31/drivers/radio/phy/src/target_port/owner.rs",
-        "PhyPlace::place",
-        "asks the module of the owner's three parts; the place is made by `over`",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/peripherals/temperature_sensor.rs",
-        "parts",
-        "from the PAC's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs",
-        "WifiOff::from_partition",
-        "from the root's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs",
-        "WifiOff::into_partition",
-        "back to it",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers.rs",
-        "RadioAccess::new",
-        "from the PAC's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers.rs",
-        "receive_walker",
-        "from the PAC's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/modem/ownership.rs",
-        "SharedRadioRegisters::new",
-        "from the PAC's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/phy/registers.rs",
-        "RadioPhyRegisters::new",
-        "from the PAC's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
-        "RadioHardware::reunite",
-        "the root's reunion",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
-        "RadioHardware::split",
-        "the root's split",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
-        "WifiPartition::from_parts",
-        "the root's partition",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/partitions.rs",
-        "WifiPartition::into_parts",
-        "the root's partition",
-    ),
-];
+const CHIP_ALONE: &[(&str, &str, &str)] = &[(
+    "soc/espressif/esp32s31/drivers/radio/phy/src/target_port/owner.rs",
+    "PhyPlace::place",
+    "asks the module of the owner's three parts; the place is made by `over`",
+)];
 
 /// The types of a crate that take the places as a parameter which is the chip's where it is left out:
 /// each by its name, with the index of that parameter among the type's own.

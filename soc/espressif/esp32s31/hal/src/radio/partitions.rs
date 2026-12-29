@@ -6,10 +6,13 @@
 use core::mem::MaybeUninit;
 
 use oer_ip_espressif_wifi_mac_block::receive::Limits;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_placement::Occupied;
-use oer_soc_espressif_esp32s31_pac::ownership::MacLocalTimePeripherals;
-#[cfg(any(test, feature = "test-support"))]
-use oer_soc_espressif_esp32s31_pac::ownership::Partitions;
+use oer_soc_espressif_esp32s31_pac::ownership::{
+    AnalogBusPeripherals, CoexistencePeripherals, MacLocalTimePeripherals, RadioPhyPeripherals,
+    SharedRadioPeripherals, TemperatureSensorPeripherals, WifiInterruptPeripherals,
+    WifiMacPeripherals, WifiRxDmaPeripherals,
+};
 
 use super::{
     domain::{RadioDomain, Reference},
@@ -19,78 +22,50 @@ use super::{
     },
     modem::SharedRadioRegisters,
     phy::RadioPhyRegisters,
+    places::{RadioAnalogBus, RadioPlaces},
 };
 
-/// The radio's partitions of the root, as `take()` hands them out.
-pub(crate) struct RadioParts {
-    pub(crate) wifi_mac: oer_soc_espressif_esp32s31_pac::ownership::WifiMacPeripherals,
-    pub(crate) wifi_rx_dma: oer_soc_espressif_esp32s31_pac::ownership::WifiRxDmaPeripherals,
-    pub(crate) wifi_interrupts: oer_soc_espressif_esp32s31_pac::ownership::WifiInterruptPeripherals,
-    pub(crate) mac_local_time: MacLocalTimePeripherals,
-    pub(crate) radio_phy: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals,
-    pub(crate) coexistence: oer_soc_espressif_esp32s31_pac::ownership::CoexistencePeripherals,
-    pub(crate) shared_radio: oer_soc_espressif_esp32s31_pac::ownership::SharedRadioPeripherals,
-    pub(crate) analog_bus: oer_soc_espressif_esp32s31_pac::ownership::AnalogBusPeripherals,
-    pub(crate) temperature_sensor:
-        oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals,
+/// The radio's partitions as the PAC gives them out: the root's, or a test's over its memories.
+pub struct RadioParts<P: RadioPlaces = ChipPlaces> {
+    pub wifi_mac: WifiMacPeripherals<P>,
+    pub wifi_rx_dma: WifiRxDmaPeripherals<P>,
+    pub wifi_interrupts: WifiInterruptPeripherals<P>,
+    pub mac_local_time: MacLocalTimePeripherals<P>,
+    pub radio_phy: RadioPhyPeripherals<P>,
+    pub coexistence: CoexistencePeripherals<P>,
+    pub shared_radio: SharedRadioPeripherals<P>,
+    pub analog_bus: AnalogBusPeripherals<P>,
+    pub temperature_sensor: TemperatureSensorPeripherals<P>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, H> RadioParts<oer_portable_machine_mmio::hook::HookedPlaces<'a, H>>
+where
+    H: oer_portable_machine_mmio::hook::Hook,
+{
+    /// The radio's partitions over the memories of `hook`.
+    pub fn hooked(hook: &'a H) -> Self {
+        Self {
+            wifi_mac: WifiMacPeripherals::hooked(hook),
+            wifi_rx_dma: WifiRxDmaPeripherals::hooked(hook),
+            wifi_interrupts: WifiInterruptPeripherals::hooked(hook),
+            mac_local_time: MacLocalTimePeripherals::hooked(hook),
+            radio_phy: RadioPhyPeripherals::hooked(hook),
+            coexistence: CoexistencePeripherals::hooked(hook),
+            shared_radio: SharedRadioPeripherals::hooked(hook),
+            analog_bus: AnalogBusPeripherals::hooked(hook),
+            temperature_sensor: TemperatureSensorPeripherals::hooked(hook),
+        }
+    }
 }
 
 /// The radio's owners: the shared radio owner and the protocol partitions.
-pub(crate) struct RadioPartitions {
-    pub(crate) shared: SharedRadioRegisters,
-    pub(crate) wifi: WifiPartition,
-    pub(crate) analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
-    pub(crate) sensor: crate::peripherals::temperature_sensor::ShutSensor<
-        crate::peripherals::temperature_sensor::SensorPlacement,
-    >,
-    pub(crate) sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
-}
-
-impl RadioPartitions {
-    /// The radio's owners of a fictitious host-test root
-    /// ([`RadioHardware::for_host_test`]): no test reaches a register
-    /// through them.
-    #[cfg(test)]
-    pub(crate) fn for_host_test() -> Self {
-        RadioHardware::for_host_test().partitions
-    }
-
-    /// Compose the radio's owners from the root's partitions. This performs
-    /// no MMIO.
-    ///
-    /// The shared baseband's RSSI word moves to the IEEE
-    /// 802.15.4 partition; the modem ETM channels go to their protocols. `dma` is what the MAC is
-    /// held to.
-    pub(crate) fn compose(parts: RadioParts, dma: core::ops::Range<usize>) -> Self {
-        let RadioParts {
-            wifi_mac,
-            wifi_rx_dma,
-            wifi_interrupts,
-            mac_local_time,
-            radio_phy,
-            coexistence,
-            shared_radio,
-            analog_bus,
-            temperature_sensor,
-        } = parts;
-        let (sensor, sensor_supply) =
-            crate::peripherals::temperature_sensor::parts(temperature_sensor);
-        let shared =
-            SharedRadioRegisters::new(RadioPhyRegisters::new(radio_phy), coexistence, shared_radio);
-        Self {
-            shared,
-            wifi: WifiPartition {
-                mac: RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time),
-                rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
-            },
-            analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
-                analog_bus.i2c_ana_mst,
-                analog_bus.phy_i2c_command_ram,
-            ),
-            sensor,
-            sensor_supply,
-        }
-    }
+struct RadioPartitions<P: RadioPlaces> {
+    shared: SharedRadioRegisters<P>,
+    wifi: WifiPartition<P>,
+    analog: RadioAnalogBus<P>,
+    sensor: crate::peripherals::temperature_sensor::ShutSensor<P::Sensor>,
+    sensor_supply: crate::peripherals::temperature_sensor::SensorSupply<P>,
 }
 
 /// Unique protocol-neutral owner of every ESP32-S31 radio partition.
@@ -112,11 +87,11 @@ impl RadioPartitions {
 /// # }
 /// ```
 #[must_use = "dropping the radio root permanently loses the unique hardware capability"]
-pub struct RadioHardware {
-    partitions: RadioPartitions,
+pub struct RadioHardware<P: RadioPlaces = ChipPlaces> {
+    partitions: RadioPartitions<P>,
 }
 
-impl RadioHardware {
+impl<P: RadioPlaces> RadioHardware<P> {
     /// The temperature sensor's SAR power and reset word, before the
     /// split ([`SensorSupply::observe_power_word`]). Writes nothing.
     ///
@@ -165,36 +140,9 @@ impl RadioHardware {
             .observe_agc_antenna_control(baseband)
     }
 
-    pub(crate) fn new(partitions: RadioPartitions) -> Self {
-        Self { partitions }
-    }
-
-    /// A fictitious complete radio root for one host test: no MMIO exists
-    /// behind it, and no test reaches a register through it.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn for_host_test() -> Self {
-        #[expect(
-            unsafe_code,
-            clippy::disallowed_methods,
-            reason = "a host-test root claims the typed blocks of its fictitious chip"
-        )]
-        // SAFETY: only host tests build this root. It is fictitious: no
-        // device registers exist behind the claimed addresses on the host
-        // and no test accesses one through it, so the claim need not be
-        // unique.
-        let claims = unsafe {
-            oer_portable_machine_mmio::assume_owned::<
-                oer_soc_espressif_esp32s31_pac::ownership::Claims,
-            >()
-        };
-        Self::of_partitions(oer_soc_espressif_esp32s31_pac::ownership::partition(claims))
-    }
-
-    /// The radio root of `partitions`, the rest dropped.
-    #[cfg(any(test, feature = "test-support"))]
-    fn of_partitions(partitions: Partitions) -> Self {
-        let Partitions {
+    /// The radio's root of its `parts`, the MAC held to the memory `dma`. This performs no MMIO.
+    pub fn compose(parts: RadioParts<P>, dma: core::ops::Range<usize>) -> Self {
+        let RadioParts {
             wifi_mac,
             wifi_rx_dma,
             wifi_interrupts,
@@ -204,38 +152,44 @@ impl RadioHardware {
             shared_radio,
             analog_bus,
             temperature_sensor,
-            ..
-        } = partitions;
-        Self::new(RadioPartitions::compose(
-            RadioParts {
-                wifi_mac,
-                wifi_rx_dma,
-                wifi_interrupts,
-                mac_local_time,
-                radio_phy,
-                coexistence,
-                shared_radio,
-                analog_bus,
-                temperature_sensor,
+        } = parts;
+        let (sensor, sensor_supply) =
+            crate::peripherals::temperature_sensor::parts(temperature_sensor);
+        let shared =
+            SharedRadioRegisters::new(RadioPhyRegisters::new(radio_phy), coexistence, shared_radio);
+        Self::new(RadioPartitions {
+            shared,
+            wifi: WifiPartition {
+                mac: RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time),
+                rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
             },
-            0..0,
-        ))
+            analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+                analog_bus.i2c_ana_mst,
+                analog_bus.phy_i2c_command_ram,
+            ),
+            sensor,
+            sensor_supply,
+        })
+    }
+
+    const fn new(partitions: RadioPartitions<P>) -> Self {
+        Self { partitions }
     }
 }
 
 /// The Wi-Fi MAC's partitions, taken from a concurrent split.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct WifiPartition {
-    mac: MacAtRest,
-    rx_dma: WifiRxDmaRegisters,
+pub struct WifiPartition<P: RadioPlaces = ChipPlaces> {
+    mac: MacAtRest<P>,
+    rx_dma: WifiRxDmaRegisters<P>,
 }
 
-impl WifiPartition {
-    pub(crate) fn into_parts(self) -> (MacAtRest, WifiRxDmaRegisters) {
+impl<P: RadioPlaces> WifiPartition<P> {
+    pub(crate) fn into_parts(self) -> (MacAtRest<P>, WifiRxDmaRegisters<P>) {
         (self.mac, self.rx_dma)
     }
 
-    pub(crate) const fn from_parts(mac: MacAtRest, rx_dma: WifiRxDmaRegisters) -> Self {
+    pub(crate) const fn from_parts(mac: MacAtRest<P>, rx_dma: WifiRxDmaRegisters<P>) -> Self {
         Self { mac, rx_dma }
     }
 }
@@ -244,43 +198,42 @@ impl WifiPartition {
 ///
 /// Each field can move to its own protocol driver; the shared radio stays in
 /// the [`RadioDomain`] returned beside it.
-pub struct ProtocolPartitions {
-    pub wifi: WifiPartition,
+pub struct ProtocolPartitions<P: RadioPlaces = ChipPlaces> {
+    pub wifi: WifiPartition<P>,
     /// The right to the PHY's one state place, and to hold the PHY's
     /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The analog bus: a PHY's registration is lent it for its life.
-    pub analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
+    pub analog: RadioAnalogBus<P>,
     /// The temperature sensor: its owner powers it by the unit's driver and lends the
     /// powered sensor to what reads it.
-    pub sensor: crate::peripherals::temperature_sensor::ShutSensor<
-        crate::peripherals::temperature_sensor::SensorPlacement,
-    >,
+    pub sensor: crate::peripherals::temperature_sensor::ShutSensor<P::Sensor>,
     /// What the sensor stands on, lent to its power-on.
-    pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
+    pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply<P>,
 }
 
-/// The radio's share of a test's own clock tree.
-#[cfg(test)]
-pub(crate) fn host_reference() -> Reference {
-    let mut words =
-        std::vec![0; oer_soc_espressif_esp32s31_pac::instances::hp_sys_clkrst::SIZE / 4];
-    let part =
-        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstBootClock::host(&mut words)
-            .expect("the words hold the part");
-    let clocks = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(part);
+/// The radio's share of a clock tree over the memories of `hook`. No access.
+#[cfg(any(test, feature = "test-support"))]
+pub fn reference_over<H: oer_portable_machine_mmio::hook::Hook>(hook: &H) -> Reference {
+    let boot = oer_soc_espressif_esp32s31_pac::ownership::BootPeripherals::hooked(hook);
+    let clocks = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(
+        boot.hp_sys_clkrst_boot_clock,
+    );
     let (_trunk, shares) = clocks.share_out();
     shares.radio
 }
 
-/// A test's place for a split's domain, its own memory for the test's
-/// length and after.
-#[cfg(test)]
-pub(crate) fn host_place<T>() -> &'static mut MaybeUninit<T> {
-    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
+/// The radio's domain over the memories of `hook`, by value.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn domain_over<H: oer_portable_machine_mmio::hook::Hook>(
+    hook: &H,
+) -> RadioDomain<oer_portable_machine_mmio::hook::HookedPlaces<'_, H>> {
+    let RadioPartitions { shared, .. } =
+        RadioHardware::compose(RadioParts::hooked(hook), 0..0).partitions;
+    RadioDomain::new(shared, reference_over(hook))
 }
 
-impl RadioHardware {
+impl<P: RadioPlaces> RadioHardware<P> {
     /// Split the root for concurrently running protocols into `place`. This
     /// performs no MMIO.
     ///
@@ -295,9 +248,9 @@ impl RadioHardware {
     /// It cannot refuse.
     pub fn split<'d>(
         self,
-        place: &'d mut MaybeUninit<RadioDomain>,
+        place: &'d mut MaybeUninit<RadioDomain<P>>,
         reference: Reference,
-    ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
+    ) -> (Occupied<'d, RadioDomain<P>>, ProtocolPartitions<P>) {
         let RadioPartitions {
             shared,
             wifi,
@@ -324,8 +277,8 @@ impl RadioHardware {
     /// The share of the
     /// reference comes back beside the root: a split takes it again, or the tree's owner.
     pub fn reunite(
-        shared: Occupied<'_, RadioDomain>,
-        partitions: ProtocolPartitions,
+        shared: Occupied<'_, RadioDomain<P>>,
+        partitions: ProtocolPartitions<P>,
     ) -> (Self, Reference) {
         // The domain leaves its place by value once, at the reunion: what
         // it held becomes the root's again.

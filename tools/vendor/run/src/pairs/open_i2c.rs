@@ -13,7 +13,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     record::{PhyRecord, WaitSite},
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
@@ -22,6 +21,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_models::words;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
@@ -70,6 +70,30 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         pair: |vendor| expected(PAIR_FOUND, vendor),
         in_run: |vendor| expected(RUN_FOUND, vendor),
     },
+};
+
+/// The power alone, from a SAR whose reset is released and whose power is off: the vendor holds the reset before he releases
+/// it, and from [`PAIR`]'s zeros that would not show.
+pub const RESET_RELEASED: Pair<OpenI2c> = Pair {
+    name: "open-i2c-xpd-reset-released",
+    cases: &[OpenI2c::PowerOnly],
+    fill: words::SAR_RESET_RELEASED,
+    // By the case, so that a whole run holds a call by the one pair.
+    expected: super::Expected::Case(|_, vendor| {
+        let mut expected = expected(PAIR_FOUND, vendor);
+        for step in &mut expected {
+            if let Step::Access(access) = step
+                && (access.region, access.offset)
+                    == (words::BB_I2C_TIE.region, words::BB_I2C_TIE.offset)
+            {
+                // The hardware's word reads zero; what the vendor reads and writes back of this start's bit is the
+                // start's own.
+                access.value &= !words::SAR_RESET_RELEASED;
+            }
+        }
+        expected
+    }),
+    ..PAIR
 };
 
 /// The vendor's argument: `true` for the registration's call.

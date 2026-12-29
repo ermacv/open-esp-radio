@@ -54,7 +54,6 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
-use crate::places::ChipPlaces;
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::registers::{
     MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac,
@@ -62,6 +61,7 @@ use crate::radio::ieee80211::registers::{
 use crate::radio::phy::PhyChannelWidth;
 use crate::radio::places::RadioPlaces;
 use crate::{radio::domain::RadioDomain, radio::partitions::WifiPartition};
+use oer_portable_machine_mmio::ChipPlaces;
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
 /// is on. The registered PHY's guard is one; a host test's is the domain
@@ -88,18 +88,18 @@ pub struct WifiOff<M: RadioPlaces = ChipPlaces> {
     mac: MacAtRest<M>,
 }
 
-impl WifiOff {
+impl<M: RadioPlaces> WifiOff<M> {
     /// Take the partition of a concurrent split: Wi-Fi, and the receive
     /// walker's registers by value, which the receive ring's parts hold
     /// (`RxRingParts`). This performs no MMIO.
-    pub fn from_partition(partition: WifiPartition) -> (Self, WifiRxDmaRegisters) {
+    pub fn from_partition(partition: WifiPartition<M>) -> (Self, WifiRxDmaRegisters<M>) {
         let (mac, rx_dma) = partition.into_parts();
         (Self { mac }, rx_dma)
     }
 
     /// Return the partition, with the walker's registers. This performs no
     /// MMIO.
-    pub fn into_partition(self, rx_dma: WifiRxDmaRegisters) -> WifiPartition {
+    pub fn into_partition(self, rx_dma: WifiRxDmaRegisters<M>) -> WifiPartition<M> {
         WifiPartition::from_parts(self.mac, rx_dma)
     }
 }
@@ -125,7 +125,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```no_run
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
+    /// use oer_portable_machine_mmio::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) -> WifiOff {
     ///     let (wifi, ()) = wifi.on(phy, async |_on, mac| (mac.into(), ())).await;
     ///     wifi
@@ -136,7 +136,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
+    /// use oer_portable_machine_mmio::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) {
     ///     let _ = wifi.on(phy, async |_on, _mac| ()).await;
     /// }
@@ -146,7 +146,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0505
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
+    /// use oer_portable_machine_mmio::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, mut phy: R) {
     ///     let on = wifi.on(&mut phy, async |_on, mac| (mac.into(), ()));
     ///     drop(phy);

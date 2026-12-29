@@ -1,23 +1,32 @@
 use super::*;
-use crate::radio::partitions::RadioPartitions;
+use crate::radio::over_journal::kept_log;
+use oer_portable_machine_model::{JournalPlaces, Unmarked};
+use oer_soc_espressif_esp32s31_pac::ownership::AnalogBusPeripherals;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-pub(super) fn radio_domain() -> RadioDomain {
-    let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
-    RadioDomain::new(shared, crate::radio::partitions::host_reference())
+type Kept = JournalPlaces<'static, FromFacts, Unmarked>;
+
+pub(super) fn radio_domain() -> RadioDomain<Kept> {
+    crate::radio::partitions::domain_over(kept_log())
 }
 
-/// The analog bus of a host test's fictitious root: no test reaches a
-/// register through it.
-pub(super) fn host_bus() -> oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus {
-    RadioPartitions::for_host_test().analog
+/// An analog bus over a journal that nobody reads.
+pub(super) fn host_bus() -> crate::radio::places::RadioAnalogBus<Kept> {
+    let AnalogBusPeripherals {
+        i2c_ana_mst,
+        phy_i2c_command_ram,
+    } = AnalogBusPeripherals::hooked(kept_log());
+    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+        i2c_ana_mst,
+        phy_i2c_command_ram,
+    )
 }
 
 /// The PHY's and calibration's holds turn their dependencies on; a release
 /// keeps on what the other module still lists.
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
-    use crate::radio::phy::registers::journal::with_domain;
+    use crate::radio::over_journal::with_domain;
     use oer_portable_machine_model::{JournalLog, Unmarked};
 
     let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
@@ -45,7 +54,7 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
 /// follows it, and nothing goes before it.
 #[test]
 fn the_mac_block_reset_pulses_before_it_writes_back() {
-    use crate::radio::phy::registers::journal::with_domain;
+    use crate::radio::over_journal::with_domain;
     use oer_ip_espressif_wifi_mac_block::registers::resets;
     use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
     use oer_portable_machine_model::{Direction, JournalLog, Probe, Unmarked};
@@ -119,7 +128,7 @@ fn the_last_take_down_is_the_one_recorded_last() {
 /// words alone.
 #[test]
 fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
-    use crate::radio::phy::registers::journal::with_phy_module;
+    use crate::radio::over_journal::with_phy_module;
     use oer_portable_machine_model::{Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::radio::{RegModemClkEn, modem_bus_clock};
     use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -161,7 +170,7 @@ fn the_macs_reset_is_its_own_line() {
 /// loan has the domain's registers; and its request is the one of event 48.
 #[test]
 fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers() {
-    use crate::radio::phy::registers::journal::with_phy_module;
+    use crate::radio::over_journal::with_phy_module;
     use oer_ip_espressif_coex_block::grant_protect::Priority;
     use oer_portable_machine_model::{Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -199,7 +208,7 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
 /// Where Wi-Fi's module holds the arbiter's clock, the pass's guard writes nothing of the clocks.
 #[test]
 fn under_wifi_the_pass_s_guard_writes_no_clock() {
-    use crate::radio::phy::registers::journal::with_phy_module;
+    use crate::radio::over_journal::with_phy_module;
     use oer_portable_machine_model::JournalLog;
 
     let log = JournalLog::new(FromFacts);
@@ -229,7 +238,7 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
 /// SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK.
 #[test]
 fn wifi_s_low_power_clock_follows_the_rtc_s() {
-    use crate::radio::phy::registers::journal::with_domain;
+    use crate::radio::over_journal::with_domain;
     use oer_portable_machine_model::{JournalLog, Unmarked};
 
     for (code, crystal) in [(0, false), (1, true), (2, false), (7, false)] {

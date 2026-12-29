@@ -16,20 +16,21 @@
 //! such a queue's entries of the table of lengths back here.
 
 use oer_ip_espressif_wifi_mac_block::with_open;
-use std::collections::BTreeSet;
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{Reg, Registers, Segment};
 use oer_ip_espressif_wifi_mac_block::registers::{
-    complete_clear, control_n, queue_state, tx_block_ack_bitmap_high_q2,
-    tx_block_ack_bitmap_low_q2, tx_block_ack_control_sequence_q2,
-    tx_block_ack_transmitter_address_high_q2,
+    control_n, queue_state, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_low_q2,
+    tx_block_ack_control_sequence_q2, tx_block_ack_transmitter_address_high_q2,
+    tx_queue_information_q2,
 };
 use oer_ip_espressif_wifi_mac_block::{MacTxEnd, MacTxQueueIndex};
-use oer_portable_machine_model::{JournalLog, RawAccess, offset};
+use oer_portable_machine_model::{JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
 
@@ -121,7 +122,7 @@ const BASE: Pair<Ended> = Pair {
         ("ppResortTxAMPDU", Answered::By(0)),
     ],
     differences: &[],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Case(expected),
 };
 
 /// The system's assertion: it returns where it holds. One that fails stops the run.
@@ -169,7 +170,6 @@ fn run_ours<'c>(
     Ok(Made::accesses(log))
 }
 
-const ACKNOWLEDGE: Offset = offset!(complete_clear::OFFSET);
 const QUEUE_STATE: Offset = offset!(queue_state::OFFSET);
 /// The BlockAck, and the word that says whether one came.
 const BLOCK_ACK: [Offset; 3] = [
@@ -178,9 +178,30 @@ const BLOCK_ACK: [Offset; 3] = [
     offset!(tx_block_ack_bitmap_high_q2::OFFSET),
 ];
 const ANSWERED: Offset = offset!(tx_block_ack_transmitter_address_high_q2::OFFSET);
+/// The words of the queue's end that ours reads once each: what ended it, and its counts.
+const INFORMATION: Offset = offset!(tx_queue_information_q2::OFFSET);
+const COUNTS: Offset = Offset::new(0x1444);
 /// The word of the queue's configuration, two before its control word, by which the vendor
 /// asks whether the queue is armed for a Trigger. The queues' words go down from queue seven's.
 const ARMED: Offset = offset!(control_n::OFFSET + 5 * control_n::STRIDE - 8);
+
+/// The vendor's reads that ours leaves out, the third of [`expected`]'s items: a word again, or one whose value nothing
+/// takes.
+pub(super) fn gone(ended: Ended) -> Vec<Gone> {
+    let read = |offset| Gone::Read((regions::wifi_mac::REGION, offset));
+    // Whether an answer came is asked three times, of a frame alone for the log.
+    let (asked, behind) = match ended {
+        Ended::Single => (3, 1),
+        Ended::Aggregate => (2, 2),
+    };
+    let mut gone = vec![read(ANSWERED); asked];
+    gone.extend([read(INFORMATION); 2]);
+    gone.extend([read(COUNTS); 4]);
+    gone.push(read(ARMED));
+    // Behind the acknowledgement: the frames of a TXOP, and of an aggregate its width.
+    gone.extend(vec![read(COUNTS); behind]);
+    gone
+}
 
 /// How ours differs from the vendor's `lmacProcessTxComplete`, computed from the vendor's steps:
 ///
@@ -201,37 +222,22 @@ const ARMED: Offset = offset!(control_n::OFFSET + 5 * control_n::STRIDE - 8);
 /// Neither side writes the queue's control word behind a completion: the MAC has cleared it and let the
 /// chain go. SOURCE: `HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`; Blobray `callers` of
 /// `hal_mac_txq_disable` on `pin:esp32s31/libpp`, its three ends without a completion.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let accesses: Vec<RawAccess> = vendor
-        .iter()
-        .filter_map(|step| match step {
-            Step::Access(access) => Some(*access),
-            _ => None,
-        })
-        .collect();
-    let acknowledged = accesses
-        .iter()
-        .position(|access| access.offset == ACKNOWLEDGE)
-        .unwrap_or(accesses.len());
-    let (before, behind) = accesses.split_at(acknowledged);
-    let of = |words: &'static [Offset], within: &[RawAccess]| -> Vec<RawAccess> {
-        let named = within
-            .iter()
-            .filter(|access| words.contains(&access.offset));
-        named.copied().collect()
+fn expected(ended: Ended, vendor: &[Step]) -> Vec<Step> {
+    let mut kept = left_out(vendor, &gone(ended)).into_iter();
+    let mut ours: Vec<Step> = kept.next().into_iter().collect();
+    let mut rest: Vec<Step> = kept.collect();
+    let of = |words: &'static [Offset]| {
+        move |step: &Step| {
+            matches!(step, Step::Access(access)
+                if access.region == regions::wifi_mac::REGION && words.contains(&access.offset))
+        }
     };
-
-    let block_ack = of(&BLOCK_ACK, behind);
-    let came = of(&[ANSWERED], before);
-    let answered = came.first().filter(|_| !block_ack.is_empty());
-    let mut seen = BTreeSet::from([ANSWERED, ARMED]);
-    let mut once = before.iter().filter(|access| seen.insert(access.offset));
-
-    let mut ours: Vec<RawAccess> = once.next().into_iter().copied().collect();
-    ours.extend(of(&[QUEUE_STATE], before).first());
-    ours.extend(block_ack);
-    ours.extend(answered);
-    ours.extend(once);
-    ours.extend(of(&[ACKNOWLEDGE], behind));
-    ours.into_iter().map(Step::Access).collect()
+    // The collisions' and the timeouts' word is read here too, and again in its place.
+    ours.extend(rest.iter().copied().find(of(&[QUEUE_STATE])));
+    // These go ahead of the rest: the BlockAck with whether one came, and of the information's three reads the first.
+    for words in [&BLOCK_ACK[..], &[ANSWERED], &[INFORMATION]] {
+        ours.extend(rest.extract_if(.., |step| of(words)(step)));
+    }
+    ours.extend(rest);
+    ours
 }

@@ -35,26 +35,28 @@ fn devices() -> Devices {
 #[test]
 fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
     over(devices(), |log, place, sensor| {
-        let mut phy = registered_under_wifi(place, sensor);
-        let tuned = tuned(open(&mut phy), sensor, FOURTEEN).expect("the tuning ends");
-        let before = every(log);
-        let closed = tuned.close(sensor.settled()).expect("the close ends");
-        assert!(
-            !parted(&before, &every(log)).is_empty(),
-            "the close turned it off"
-        );
-        run(closed.wake()).expect("the wake ends");
-        assert_eq!(
-            parted(&before, &every(log)),
-            [
-                // The 11b receiver's window: `phy_bb_agc_reg_update` stores the whole word behind
-                // `phy_reg_update_new` here, and before it in a registration.
-                "WifiBb+0x104 0x06acc7c0 -> 0x06acc7c8",
-                // The TX capacitance: a tuning leaves its first image, under 0xc0, and the wake the
-                // two nibbles of the channel's group (`phy_set_txcap_reset`).
-                "ByteAddress { block: 107, index: 2 } Some(199) -> 0xd7",
-            ]
-        );
+        let mut phy = registered(place, sensor);
+        inside_wifi(log, &mut phy, |phy| {
+            let tuned = tuned(open(phy), sensor, FOURTEEN).expect("the tuning ends");
+            let before = every(log);
+            let closed = tuned.close(sensor.settled()).expect("the close ends");
+            assert!(
+                !parted(&before, &every(log)).is_empty(),
+                "the close turned it off"
+            );
+            run(closed.wake()).expect("the wake ends");
+            assert_eq!(
+                parted(&before, &every(log)),
+                [
+                    // The 11b receiver's window: `phy_bb_agc_reg_update` stores the whole word behind
+                    // `phy_reg_update_new` here, and before it in a registration.
+                    "WifiBb+0x104 0x06acc7c0 -> 0x06acc7c8",
+                    // The TX capacitance: a tuning leaves its first image, under 0xc0, and the wake the
+                    // two nibbles of the channel's group (`phy_set_txcap_reset`).
+                    "ByteAddress { block: 107, index: 2 } Some(199) -> 0xd7",
+                ]
+            );
+        });
     });
 }
 

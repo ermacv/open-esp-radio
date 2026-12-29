@@ -26,7 +26,6 @@ use oer_portable_machine_model::{
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop, rfpll, sdm, txrf, ulp_bod};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
     AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
 };
@@ -36,6 +35,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{
 use oer_soc_espressif_esp32s31_testing_models::{
     facts, phy::devices::pbus_of, regions, words::POWER_DETECTOR_MODE,
 };
+use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 use super::{Devices, ready_at_once, run};
 use crate::record::WaitSite;

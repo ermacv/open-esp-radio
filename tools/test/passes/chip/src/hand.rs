@@ -1,0 +1,69 @@
+//! The network that is called and answers at once, and its cases.
+
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, InterfaceRights, Running, TransmitGate,
+};
+
+use crate::cases::around::{CLIENTS, Does, Network, Takes};
+use crate::cases::{Played, Way, asked, cases, play};
+use crate::port::{AGREEMENTS, ChipPort, GROUPS};
+
+/// The case that the evaluator asks for.
+pub(crate) fn run<'id>(
+    port: &mut ChipPort<'_, 'id>,
+    rights: (
+        InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
+        TransmitGate<'id>,
+    ),
+    running: Running<'id>,
+) -> ! {
+    let (way, linked) = asked(&WAYS);
+    let does = match way {
+        Way::Relayed => Does::Relays,
+        Way::HomeLate => Does::Keeps,
+        Way::Nothing | Way::Received(_) | Way::Behind | Way::Sent | Way::SentTogether(_) => {
+            Does::Reads
+        }
+    };
+    let network = &mut Network::new(does, way.octets());
+    play(port, rights, running, network, (way, linked))
+}
+
+impl Played for Network {
+    fn waits(&mut self, frames: u16) {
+        self.own += frames;
+        self.raises(1);
+    }
+    fn takes(&mut self, takes: Takes) {
+        self.takes = takes;
+    }
+    fn lets_go(&mut self) {
+        if self.kept.len() > 1 {
+            drop(self.kept.pop_front());
+        }
+    }
+    fn heard(&self) -> u32 {
+        self.heard
+    }
+    fn is_done(&self) -> bool {
+        self.own == 0 && self.held.is_empty()
+    }
+}
+
+cases! {
+    port_nothing: Way::Nothing, 1, 1_u16;
+    port_received_1: Way::Received(1), 1, 1_u16;
+    port_received_4_at_once: Way::Received(4), 1, 4_u16;
+    port_received_8_at_once: Way::Received(8), 1, 8_u16;
+    port_received_12_at_once: Way::Received(12), 1, 12_u16;
+    port_received_16_at_once: Way::Received(16), 1, 16_u16;
+    port_received_8_with_15_clients: Way::Received(8), 15, 8_u16;
+    port_received_and_home_late: Way::HomeLate, 1, 1_u16;
+    port_received_by_a_network_behind: Way::Behind, 1, 1_u16;
+    port_relayed: Way::Relayed, 2, 1_u16;
+    port_sent_1: Way::Sent, 2, 1_u16;
+    port_sent_4_at_once: Way::SentTogether(4), 2, 4_u16;
+    port_sent_8_at_once: Way::SentTogether(8), 2, 8_u16;
+    port_sent_32_at_once: Way::SentTogether(32), 2, 32_u16;
+    port_sent_32_with_15_clients: Way::SentTogether(32), 15, 32_u16;
+}

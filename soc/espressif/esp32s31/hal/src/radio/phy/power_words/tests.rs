@@ -1,5 +1,6 @@
 use super::*;
-use crate::radio::{phy::registers::journal::with_hardware, places::journal::JournalPlaces};
+use crate::radio::over_journal::with_hardware;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;

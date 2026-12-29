@@ -397,10 +397,13 @@ give it back, and a body that is let go drops it before the level's guard ends.
 
 The hold and the release are the module's own,
 no caller's. The domain, the module and
-the loans take a placement (the chip's by default): `test-support`'s
-`registers::journal::with_phy_module` places a domain over a journal
-whose clock words answer what was written, so a host test runs the
-frame and the PHY's take-down over it.
+the loans take the place of their blocks (`Places`, the chip's by default), and each is put together
+by one constructor whatever the place is. On the chip its parts are the PAC's one claim. Over a journal they
+are what the PAC gives under its `test-support` (`hooked`), and
+[`testing/radio`](../testing/radio/src/lib.rs) lends the result to a test, so a host test runs the
+frame and the PHY's take-down over it. A loan of the PHY's registers is made outside the guards by
+`PhyHardware::opened` alone, which asks for one value that shows every clock: no value on the chip does,
+and over a journal any.
 The PHY's registers are lent by `Clocked` for one operation:
 `hardware` gives `PhyHardware` (the register partition) and `loan` gives `PhyLoan` (the same with the grant-protect request);
 at rest, while no guard holds the PHY's place, a diagnostic reads the front end's settings through

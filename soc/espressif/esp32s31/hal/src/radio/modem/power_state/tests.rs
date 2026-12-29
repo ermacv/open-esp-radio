@@ -1,5 +1,5 @@
 use super::*;
-use crate::radio::phy::registers::journal::with_hardware;
+use crate::radio::over_journal::with_hardware;
 use oer_portable_machine_model::JournalLog;
 use oer_soc_espressif_esp32s31_pac::dictionaries::IcgStateMap;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;

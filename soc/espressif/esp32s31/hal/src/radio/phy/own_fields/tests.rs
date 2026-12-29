@@ -1,6 +1,8 @@
 use super::*;
-use crate::radio::phy::registers::journal::with_hardware;
+use crate::radio::over_journal::with_hardware;
+use oer_portable_machine_mmio::StandsOn;
 use oer_portable_machine_model::JournalLog;
+use oer_soc_espressif_esp32s31_pac::modem_lpcon::clocks as low_power;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// Every bit set: the registration's fields at their most.
@@ -28,7 +30,7 @@ fn the_take_down_switches_power_enables_and_resets_off() {
 }
 
 /// The configuration the registration writes and the take-down leaves.
-fn config<P: RadioPlaces>(
+fn config<P: RadioPlaces<LowPower: StandsOn<low_power::Bus, ()>>>(
     parts: &RadioPhyParts<P>,
 ) -> (
     oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital,
@@ -43,7 +45,7 @@ fn config<P: RadioPlaces>(
         baseband.bits_12_13_opaque(),
         parts
             .modem_lpcon_phy_tick
-            .read(&crate::radio::domain::WithPhy::held())
+            .read(&())
             .read_tick_conf()
             .modem_pwr_tick_target(),
     )

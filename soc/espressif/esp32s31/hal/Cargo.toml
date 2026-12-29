@@ -17,6 +17,7 @@ test-support = [
     "oer-portable-machine-mmio/test-support",
     "oer-portable-memory-dma/test-support",
     "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block/test-support",
+    "oer-soc-espressif-esp32s31-pac/test-support",
     "dep:oer-portable-machine-model",
 ]
 
@@ -94,6 +95,7 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
+oer-soc-espressif-esp32s31-pac = { path = "../pac", features = ["test-support"] }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
