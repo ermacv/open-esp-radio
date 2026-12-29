@@ -2,14 +2,14 @@
 //! operations of each state of RF.
 //!
 //! The PHY rests in one place in its owner's frame ([`PhyPlace`]): its
-//! module (the radio's domain, the PHY's right and the analog bus), its
+//! module (the radio's clocks, the PHY's partition and the analog bus), its
 //! state, the timer and RF's state. A registration ([`register`]) borrows
 //! the place and gives the guard, [`Phy`], whose destructor is the PHY's
 //! take-down. The guard is made before the registration's first write, so
 //! every way out of the PHY's life takes the PHY down once, in the reverse of
 //! its set-up, and no path of failure is written. The borrow is the proof
 //! that the PHY is down: while the guard lives a second registration does not
-//! compile, and the radio's domain and the right are reached only through it,
+//! compile, and the radio's clocks are reached only through it,
 //! so the reunion does not compile either.
 //!
 //! RF's state lies in the place and nowhere else. [`Phy::rf`] lends the view
@@ -44,11 +44,13 @@ use oer_ip_espressif_tsens_driver::Settled;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::radio::domain::{
-    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, ShowsWifiBus, Written,
-};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, WifiBusHeld};
 use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::FrontEndRead;
+use oer_soc_espressif_esp32s31_hal::radio::phy::{
+    FrontEndRead, PhyChannelWidth, PhyPartition,
+    power_words::{ModemBus, RadioPowerWords},
+};
+use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyHardware, PhyModule, ShowsWifiBus};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::tracking::{
@@ -59,7 +61,6 @@ use crate::tracking::{
 use super::domain::register_state;
 use super::{PhyFault, PhyObserver, PhyState, radio_lifecycle};
 use crate::channel::ChannelRequest;
-use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// RF's state, as the place holds it.
@@ -73,6 +74,25 @@ pub(in crate::target_port) enum RfState {
     Open(ChannelRequest),
     /// RF closed, the registration kept, the channel the wake's.
     Closed(ChannelRequest),
+}
+
+/// A bounded write of the PHY's take-down: made, or missed its bound and
+/// recorded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Written {
+    /// Made.
+    Made,
+    /// Its bound passed: the take-down went on.
+    Missed,
+}
+
+/// What the PHY's last take-down's bounded writes did: a diagnostic record
+/// of the PHY's place, for the take-down's destructor has nobody to return it
+/// to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhyTakeDown {
+    /// The close's write of the RF close control.
+    pub close_control: Written,
 }
 
 /// The PHY's one place in its owner's frame. [`PhyPlace::place`] makes it
@@ -89,6 +109,7 @@ where
     pub(in crate::target_port) state: PhyState,
     pub(in crate::target_port) timer: &'a T,
     pub(in crate::target_port) rf: RfState,
+    last_take_down: Option<PhyTakeDown>,
 }
 
 impl<'a, T> PhyPlace<'a, T>
@@ -98,16 +119,16 @@ where
         + crate::wait::WaitTally,
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
-    /// take. It holds the radio's domain, the PHY's right and the analog
+    /// take. It borrows the radio's clocks, the PHY's partition and the analog
     /// bus from here to its end ([`Self::over`]).
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
-        radio: &'a mut RadioDomain,
-        right: &'a mut PhyStateRight<ChipPhy>,
+        clocks: &'a mut RadioClocks,
+        phy: &'a mut PhyPartition,
         bus: &'a mut AnalogBus,
         timer: &'a T,
     ) -> &'s mut Self {
-        Self::over(slot, radio.phy_module(right, bus), timer)
+        Self::over(slot, PhyModule::over(clocks, phy, bus), timer)
     }
 }
 
@@ -135,6 +156,7 @@ where
             state: PhyState::new(crate::PhyConfig::production()),
             timer,
             rf: RfState::Out,
+            last_take_down: None,
         })
     }
 }
@@ -146,10 +168,16 @@ where
         + crate::wait::WaitTally,
     P: RadioPlaces,
 {
-    /// The radio's domain, reached through the place while no guard holds
-    /// it.
-    pub fn radio(&mut self) -> &mut RadioDomain<P> {
-        self.module.radio()
+    /// The radio's power, clock and reset words while no guard holds the place
+    /// ([`PhyModule::observe_power`]). Writes nothing.
+    pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
+        self.module.observe_power()
+    }
+
+    /// What the PHY's last take-down's bounded writes did; absent before
+    /// the first take-down.
+    pub const fn last_take_down(&self) -> Option<PhyTakeDown> {
+        self.last_take_down
     }
 
     /// A diagnostic's reading of the front end's settings at rest, while no guard holds the place
@@ -178,10 +206,13 @@ where
 {
     fn drop(&mut self) {
         let PhyPlace {
-            module, timer, rf, ..
+            module,
+            timer,
+            rf,
+            last_take_down,
+            ..
         } = &mut *self.0;
-        let record = take_down_hardware::<_>(*timer, module);
-        module.record_take_down(record);
+        *last_take_down = Some(take_down_hardware::<_>(*timer, module));
         *rf = RfState::Out;
     }
 }
@@ -199,21 +230,6 @@ where
     /// An operation failed or was let go: RF offers nothing until the
     /// guard's end takes the PHY down.
     Out,
-}
-
-/// Wi-Fi's level stands on the registered PHY.
-impl<T, P> oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::LendsRadio
-    for Phy<'_, '_, T, P>
-where
-    T: oer_portable_time_contracts_clock::Clock
-        + oer_portable_time_contracts_settle::SettleCounter
-        + crate::wait::WaitTally,
-    P: RadioPlaces,
-{
-    type Placement = P;
-    fn radio(&mut self) -> &mut RadioDomain<P> {
-        Phy::radio(self)
-    }
 }
 
 impl<'a, T, P> Phy<'_, 'a, T, P>
@@ -238,10 +254,21 @@ where
         &self.0.state
     }
 
-    /// The radio's domain, reached through the guard while the PHY is
-    /// registered, whatever RF's state.
-    pub fn radio(&mut self) -> &mut RadioDomain<P> {
-        self.0.module.radio()
+    /// The radio's clocks, reached through the guard while the PHY is
+    /// registered, whatever RF's state: Wi-Fi's level holds its own beside the PHY's.
+    pub const fn clocks(&mut self) -> &mut RadioClocks<P> {
+        self.0.module.clocks()
+    }
+
+    /// Write the PHY's words in the MAC's block back, which the reset of that block has just cleared, for a
+    /// channel of `width` ([`PhyModule::write_back_in_the_mac`]).
+    pub fn write_back_in_the_mac(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.0.module.write_back_in_the_mac(width, wifi);
+    }
+
+    /// The radio's power, clock and reset words ([`PhyModule::observe_power`]). Writes nothing.
+    pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
+        self.0.module.observe_power()
     }
 }
 
@@ -346,6 +373,7 @@ where
         state,
         timer,
         rf,
+        last_take_down: _,
     } = &mut *phy.0;
     let mut clocked = module.clocked();
     *state = PhyState::new(crate::PhyConfig::production());

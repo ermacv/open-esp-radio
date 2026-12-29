@@ -40,7 +40,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{
-    After, Asked, OnBusy, RfPolicy, Run, Thresholds, Turned, With,
+    After, Asked, OnBusy, OnPhy, RfPolicy, Run, Thresholds, Turned, With,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply, TemperatureShift,
@@ -393,8 +393,8 @@ pub(crate) fn life<'a, N: QueueNotify>(
     (app, clock): (&'a AppTimer<'a>, SystemClock),
 ) -> impl Future<Output = Infallible> + 'a {
     let SessionParts {
-        mut radio,
-        mut right,
+        mut clocks,
+        phy: mut words,
         mut bus,
         mut sensor,
         mut sensor_supply,
@@ -429,10 +429,10 @@ pub(crate) fn life<'a, N: QueueNotify>(
         reset,
     };
     async move {
-        kept.stored.fields.boot(&mut radio, &mut right, &mut bus);
+        kept.stored.fields.boot(&mut clocks, &mut words, &mut bus);
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut sensor_supply);
         let mut slot = MaybeUninit::uninit();
-        let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
+        let place = Place::place(&mut slot, &mut clocks, &mut words, &mut bus, &timer);
         loop {
             // Nothing is registered.
             while let Came::Other(()) = either(link.mac.arrived(), inbox.arrived()).await {
@@ -472,7 +472,8 @@ pub(crate) fn life<'a, N: QueueNotify>(
                 let mut powered = powered;
                 let down = loop {
                     // Pinned where it is made: a life's future is never moved.
-                    let (off, after) = apart!(wifi.on(&mut phy, async |on, mac| {
+                    let mut over = OnPhy(&mut phy);
+                    let (off, after) = apart!(wifi.on(&mut over, async |on, mac| {
                         apart!(run(
                             on,
                             mac,
@@ -489,7 +490,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     wifi = off;
                     power_words_into(
                         &mut kept.stored.words.last_down,
-                        phy.radio(),
+                        phy.observe_power(),
                         powered.supply().observe_power_word(),
                     );
                     let went_down = timer.now();
@@ -609,14 +610,14 @@ pub(crate) fn life<'a, N: QueueNotify>(
             };
             taken_down_words_into(
                 &mut kept.stored.taken_down,
-                place.radio(),
+                place,
                 sensor.supply().observe_power_word(),
             );
             kept.stored.fields.taken_down(place);
             match taken {
                 Some((Some((cycles, polls, finished)), reply)) => {
                     reply.answer(Told::TakenDown(TakenDown {
-                        record: place.radio().last_phy_take_down().map(phy::record_of),
+                        record: place.last_take_down().map(phy::record_of),
                         cycles,
                         polls,
                         finished,
@@ -641,7 +642,7 @@ struct Ends<'l, N: QueueNotify + 'static> {
 /// power-up read before it, the registers after its first channel, the passes
 /// counted.
 async fn run<'t, N: QueueNotify>(
-    on: &mut WifiOn<'_, Phy<'_, '_, 't>>,
+    on: &mut WifiOn<'_, OnPhy<'_, '_, '_, SessionTimer<'t>, ChipPlaces>>,
     mac: UnresetMac,
     asked: Asked<'_, N, ChipPlaces>,
     ends: Ends<'_, N>,
@@ -659,11 +660,11 @@ async fn run<'t, N: QueueNotify>(
     };
     power_words_into(
         words,
-        on.over().radio(),
+        on.over().0.observe_power(),
         sensor.supply().observe_power_word(),
     );
     let power_micros = between.map_or(0, |between| micros_between(between.went_down, timer.now()));
-    let closed = matches!(on.over().rf(), Rf::Closed(_));
+    let closed = matches!(on.over().0.rf(), Rf::Closed(_));
     kept.observer.range = FirstRange::default();
     let began = timer.now();
     let begun = {
@@ -683,7 +684,7 @@ async fn run<'t, N: QueueNotify>(
     if closed {
         power_words_into(
             &mut kept.stored.words.woken,
-            on.over().radio(),
+            on.over().0.observe_power(),
             sensor.supply().observe_power_word(),
         );
     }
@@ -717,7 +718,7 @@ async fn run<'t, N: QueueNotify>(
                 kept.told(ask, reply, Refusal::AlreadyUp);
             }
             Came::First(Turned::Channel(Ok(_cap))) => {
-                let phy = on.over();
+                let phy = &mut *on.over().0;
                 kept.stored.record = *phy.state().record();
                 let range = kept.observer.range.get();
                 let record = phy::phy_record_of(&kept.stored.record);
@@ -742,7 +743,7 @@ async fn run<'t, N: QueueNotify>(
                 }
             }
             Came::First(Turned::Tracked(Ok(outcome))) => {
-                let phy = on.over();
+                let phy = &mut *on.over().0;
                 kept.tracked(&outcome, phy);
                 if !pointed && kept.stored.brought.is_some() {
                     pointed = true;

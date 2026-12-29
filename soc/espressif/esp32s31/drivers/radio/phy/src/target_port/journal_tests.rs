@@ -203,7 +203,7 @@ fn on<A: Answers, R>(
         &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
             '_,
             oer_portable_machine_model::JournalPlaces<'_, A, oer_portable_machine_model::Unmarked>,
-            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
         >,
     ) -> R,
 ) -> R {
@@ -631,7 +631,7 @@ fn write_wake_take_downs<P: oer_soc_espressif_esp32s31_hal::radio::places::Radio
     hardware: &mut oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         '_,
         P,
-        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
     >,
 ) {
     use oer_ip_espressif_fe_block::registers::{

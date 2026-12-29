@@ -23,7 +23,7 @@ use crate::{
     layouts::DmaWindow,
     peripherals::temperature_sensor::SensorPlaces,
     radio::{
-        domain::{
+        clocks::{
             ModemBusHeld, WifiBusHeld, WifiPowered, WithCalibration, WithCoexistence, WithPhy,
         },
         ieee80211::registers::{MacResetLine, WithMac},
@@ -48,7 +48,7 @@ pub trait RadioPlaces:
     /// register bus: it runs while the PHY's calibration module holds it, and while a MAC is clocked.
     type WifiBb: StandsOn<baseband::Bus, WithCalibration> + StandsOn<baseband::Bus, WithMac>;
     /// The placement of the MAC's parts, whose descriptors lie in the chip's DMA window, whose block
-    /// its line of `MODEM_SYSCON` holds in its reset, and whose clocks run while the radio's domain
+    /// its line of `MODEM_SYSCON` holds in its reset, and whose clocks run while the radio's clocks
     /// says so. A MAC with its clocks on is the proof for what stands beside it, and Wi-Fi's bus held for the PHY's two
     /// words and the coexistence's one in the block.
     type WifiMac: Reaches<DmaWindow>

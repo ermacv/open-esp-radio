@@ -1,13 +1,13 @@
 //! Wi-Fi's level over a journal: its order up and down, its end on every way
 //! out, and a second life as the first.
 
-use super::{LendsRadio as _, WifiOff, WifiOn};
-use crate::radio::domain::WifiBusHeld;
+use super::{LendsRadio, WifiOff, WifiOn};
+use crate::radio::clocks::{RadioClocks, WifiBusHeld};
 use crate::radio::over_journal::running;
+use crate::radio::over_journal::{ClocksAndPhy, clocks_and_phy, with_phy_module};
 use crate::radio::over_journal::{MacParts, wifi_off, with_mac_parts};
-use crate::radio::over_journal::{with_domain, with_phy_module};
 use crate::radio::partitions::RadioHardware;
-use crate::radio::phy::PhyChannelWidth;
+use crate::radio::phy::{PhyChannelWidth, PhyModule};
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::Mac;
@@ -25,18 +25,31 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 type Log = JournalLog<FromFacts, Unmarked>;
-type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlaces<'l, FromFacts, Unmarked>>;
+type Below<'l> = ClocksAndPhy<JournalPlaces<'l, FromFacts, Unmarked>>;
 type Off<'l> = WifiOff<JournalPlaces<'l, FromFacts, Unmarked>>;
 
 const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 
-/// `body` over the domain and Wi-Fi, off, both over `log`'s memories.
-fn over<T>(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Domain<'l>, Off<'l>) -> T) -> T {
+/// `body` over what Wi-Fi's level stands on and Wi-Fi, off, both over `log`'s memories.
+fn over<T>(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Below<'l>, Off<'l>) -> T) -> T {
     let log = &*log;
     // The level opens what it reaches.
     log.begins_at_the_reset();
     let wifi = wifi_off(log);
-    with_domain(log, |domain| body(log, domain, wifi))
+    body(log, clocks_and_phy(log), wifi)
+}
+
+/// Wi-Fi's level over the PHY's module, as the session's is over the PHY's guard.
+struct OnModule<'m, 'a, 'l>(&'m mut PhyModule<'a, JournalPlaces<'l, FromFacts, Unmarked>>);
+
+impl<'l> LendsRadio for OnModule<'_, '_, 'l> {
+    type Placement = JournalPlaces<'l, FromFacts, Unmarked>;
+    fn clocks(&mut self) -> &mut RadioClocks<Self::Placement> {
+        self.0.clocks()
+    }
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.0.write_back_in_the_mac(width, wifi);
+    }
 }
 
 /// The answer of a future that waits for nothing.
@@ -82,10 +95,8 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
 #[test]
 fn wifi_off_returns_its_partition() {
     let log = Log::marked(FromFacts);
-    let mut place = core::mem::MaybeUninit::uninit();
-    let (_radio, partitions) =
-        RadioHardware::compose(crate::radio::over_journal::parts(&log), 0..0)
-            .split(&mut place, crate::radio::over_journal::reference(&log));
+    let partitions = RadioHardware::compose(crate::radio::over_journal::parts(&log), 0..0)
+        .split(crate::radio::over_journal::reference(&log));
     let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
     let _partition = off.into_partition(rx_dma);
 }
@@ -97,22 +108,25 @@ fn the_level_is_clocks_then_power_and_back() {
     let parted = compare_runs(
         || FromFacts,
         |log| {
-            over(log, |_, mut domain, wifi| {
-                let (_wifi, ()) = at_once(wifi.on(&mut domain, async |on, mac| {
+            over(log, |_, mut below, wifi| {
+                let (_wifi, ()) = at_once(wifi.on(&mut below, async |on, mac| {
                     (on.first_reset(mac, WIDTH).into(), ())
                 }));
             });
         },
         |log| {
-            over(log, |_, mut domain, mut wifi| {
-                let _powered = domain.hold_wifi().power_up();
+            over(log, |_, mut below, mut wifi| {
+                let _powered = below.clocks.hold_wifi().power_up();
                 // Its bank, the last of the way up.
                 wifi.mac
                     .power_interrupts
                     .opened(&())
                     .mask_all_power_interrupts();
-                domain.reset_wifi_mac_block(WIDTH, &WifiBusHeld::by_a_module(), |line| pulse(line));
-                let mut clocked = domain.wifi_held();
+                pulse(&below.clocks.mac_reset());
+                below
+                    .phy
+                    .write_back_in_the_mac(WIDTH, &WifiBusHeld::by_a_module());
+                let mut clocked = below.clocks.wifi_held();
                 clocked.power_down();
                 clocked.release();
             });
@@ -126,12 +140,12 @@ fn the_level_is_clocks_then_power_and_back() {
 #[test]
 fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
     let mut log = Log::new(FromFacts);
-    over(&mut log, |log, mut domain, _| {
-        let clocked = domain.hold_wifi();
+    over(&mut log, |log, mut below, _| {
+        let clocked = below.clocks.hold_wifi();
         let from = log.accesses().len();
         let _powered = clocked.power_up();
         let selected = writes(log).len();
-        domain.wifi_held().power_down();
+        below.clocks.wifi_held().power_down();
         assert!(writes(log).len() > selected);
         let made = log.accesses().split_off(from);
         for word in &made {
@@ -153,9 +167,9 @@ fn a_life_let_go_takes_the_level_down() {
     let parted = compare_runs(
         || FromFacts,
         |log| {
-            over(log, |log, mut domain, wifi| {
+            over(log, |log, mut below, wifi| {
                 let up = {
-                    let mut life = core::pin::pin!(wifi.on(&mut domain, async |_, mac| {
+                    let mut life = core::pin::pin!(wifi.on(&mut below, async |_, mac| {
                         one_wait().await;
                         (mac.into(), ())
                     }));
@@ -167,8 +181,8 @@ fn a_life_let_go_takes_the_level_down() {
             });
         },
         |log| {
-            over(log, |_, mut domain, wifi| {
-                let _off = at_once(wifi.on(&mut domain, async |_, mac| (mac.into(), ())));
+            over(log, |_, mut below, wifi| {
+                let _off = at_once(wifi.on(&mut below, async |_, mac| (mac.into(), ())));
             });
         },
     );
@@ -189,18 +203,17 @@ fn each_coming_up_closes_the_power_bank() {
     log.fill(u32::MAX);
     let log = &log;
     let mut wifi = wifi_off(log);
-    with_domain(log, |mut domain| {
-        for _ in 0..2 {
-            assert_ne!(enable(log), 0, "a cause stands open");
-            (wifi, ()) = at_once(wifi.on(&mut domain, async |_, mut mac| {
-                assert_eq!(enable(log), 0);
-                mac.power_interrupts
-                    .opened(&())
-                    .enable_station_tbtt_interrupt();
-                (mac.into(), ())
-            }));
-        }
-    });
+    let mut below = clocks_and_phy(log);
+    for _ in 0..2 {
+        assert_ne!(enable(log), 0, "a cause stands open");
+        (wifi, ()) = at_once(wifi.on(&mut below, async |_, mut mac| {
+            assert_eq!(enable(log), 0);
+            mac.power_interrupts
+                .opened(&())
+                .enable_station_tbtt_interrupt();
+            (mac.into(), ())
+        }));
+    }
 }
 
 /// The second life writes what the first did, and nothing of Wi-Fi is on
@@ -208,18 +221,22 @@ fn each_coming_up_closes_the_power_bank() {
 #[test]
 fn a_second_life_is_as_the_first() {
     let mut log = Log::new(FromFacts);
-    over(&mut log, |log, mut domain, mut wifi| {
+    over(&mut log, |log, mut below, mut wifi| {
         let mut ends = [0; 2];
         for end in &mut ends {
-            (wifi, ()) = at_once(wifi.on(&mut domain, async |on, mac| {
+            (wifi, ()) = at_once(wifi.on(&mut below, async |on, mac| {
                 assert!(
                     on.over()
-                        .radio()
-                        .module_held(crate::power::clock::ModemClockModule::Wifi)
+                        .clocks()
+                        .holds(crate::power::clock::ModemClockModule::Wifi)
                 );
                 (mac.into(), ())
             }));
-            assert!(!domain.module_held(crate::power::clock::ModemClockModule::Wifi));
+            assert!(
+                !below
+                    .clocks
+                    .holds(crate::power::clock::ModemClockModule::Wifi)
+            );
             *end = writes(log).len();
         }
         let [first, second] = ends;
@@ -257,7 +274,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
         // The PHY's registration holds its module over the first start.
         let _registered = module.clocked();
         for _ in 0..2 {
-            (wifi, ()) = at_once(wifi.on(module.radio(), async |on, mac| {
+            (wifi, ()) = at_once(wifi.on(&mut OnModule(&mut module), async |on, mac| {
                 (on.first_reset(mac, WIDTH).into(), ())
             }));
             // RF closes behind the stop.
@@ -329,13 +346,52 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
 #[test]
 fn a_first_reset_writes_no_word_of_a_key() {
     let mut log = Log::new(FromFacts);
-    over(&mut log, |log, mut domain, wifi| {
-        let _off = at_once(wifi.on(&mut domain, async |on, mac| {
+    over(&mut log, |log, mut below, wifi| {
+        let _off = at_once(wifi.on(&mut below, async |on, mac| {
             (on.first_reset(mac, WIDTH).into(), ())
         }));
         let erasure = erasure(0);
         assert!(!writes(log).iter().any(|write| is_of(&erasure, write)));
     });
+}
+
+/// The pulse is the first two writes, one word held and let go; what the PHY keeps in the block
+/// follows it, and nothing goes before it.
+#[test]
+fn the_mac_block_reset_pulses_before_it_writes_back() {
+    use oer_soc_espressif_esp32s31_pac::{dictionaries::Reset, modem_syscon::ModemSysconResets};
+
+    let log = Log::new(FromFacts);
+    let log = &log;
+    let mut below = clocks_and_phy(log);
+    let pulsed =
+        WifiOn::opened(&mut below, &()).pulse(PhyChannelWidth::Mhz40SecondaryBelow, |line| {
+            assert!(log.accesses().is_empty());
+            pulse(line);
+            log.accesses().len()
+        });
+    let made = log.accesses();
+    let is_write =
+        |access: &&oer_portable_machine_model::Access| access.direction == Direction::Write;
+    let (pulse, back) = made.split_at(pulsed);
+    let resets: std::vec::Vec<_> = pulse
+        .iter()
+        .filter(is_write)
+        .map(|write| {
+            write.by(|at| {
+                ModemSysconResets::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(
+                    at,
+                ))
+                .read_modem_rst_conf()
+                .rst_wifimac()
+            })
+        })
+        .collect();
+    assert_eq!(resets, [Some(Reset::Asserted), Some(Reset::Released)]);
+    assert!(
+        back.iter().any(|access| is_write(&access)),
+        "the PHY's words are written back"
+    );
 }
 
 mod start;

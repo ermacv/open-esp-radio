@@ -1,5 +1,5 @@
 use super::*;
-use crate::radio::over_journal::with_hardware;
+use crate::radio::over_journal::{ClocksAndPhy, clocks_and_phy};
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -31,19 +31,18 @@ impl Bus {
         self,
         run: impl for<'l> FnOnce(
             &JournalLog<FromFacts>,
-            &mut RadioPhyRegisters<JournalPlaces<'l, FromFacts, Unmarked>>,
+            &mut ClocksAndPhy<JournalPlaces<'l, FromFacts, Unmarked>>,
         ) -> T,
     ) -> T {
         let log = JournalLog::new(FromFacts);
         log.fill(self.fill());
-        with_hardware(&log, |hardware| {
-            let registers = &mut *hardware.registers;
-            match self.clock {
-                RegModemClkEn::Enabled => registers.peripherals.modem_clocks.open_register_bus(),
-                RegModemClkEn::Disabled => registers.peripherals.modem_clocks.close_register_bus(),
-            }
-            run(&log, registers)
-        })
+        let mut radio = clocks_and_phy(&log);
+        let bus = &mut radio.clocks.parts.modem_clocks;
+        match self.clock {
+            RegModemClkEn::Enabled => bus.open_register_bus(),
+            RegModemClkEn::Disabled => bus.close_register_bus(),
+        }
+        run(&log, &mut radio)
     }
 }
 
@@ -74,7 +73,7 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
         ),
     ] {
         let (words, modem) = bus.over(|_, registers| {
-            let (words, bus) = registers.observe_power();
+            let (words, bus) = observe_power(&registers.clocks.parts, &registers.phy.registers);
             let modem = match bus {
                 ModemBus::Open { words, .. } => Some(words),
                 ModemBus::Closed => None,
@@ -103,7 +102,7 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
 fn a_snapshot_writes_nothing() {
     let made = Bus::OPEN.over(|log, registers| {
         let begins = log.accesses().len();
-        let _ = registers.observe_power();
+        let _ = observe_power(&registers.clocks.parts, &registers.phy.registers);
         log.accesses().split_off(begins)
     });
     assert!(!made.is_empty(), "the snapshot reads");
@@ -190,47 +189,43 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     use oer_soc_espressif_esp32s31_pac::modem_syscon::{ModemSysconClocks, ModemSysconResets};
     let log = JournalLog::new(FromFacts);
     log.begins_at_the_reset();
-    let (answer, first) = with_hardware(&log, |hardware| {
-        let registers = &mut *hardware.registers;
-        let parts = &mut registers.peripherals;
-        parts.modem_clocks.open_register_bus();
-        // The modem's APB clock, which the chip's reset leaves on and no operation writes.
-        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(Block::hooked_at(
-            &log,
-            instances::HpSysClkrst,
-        ))
-        .modify_modem_conf(|w| {
-            w.set_modem_apb_clk_en();
-        });
-        parts
-            .modem_syscon_clocks
-            .open_wifi_baseband(&mut parts.modem_syscon_resets);
-        for gates in [
-            Gates::WifiBaseband44m,
-            Gates::WifiBaseband80x1,
-            Gates::WifiApb,
-        ] {
-            parts.modem_syscon_clocks.set(gates, ClockGate::Enabled);
-        }
-        // What no operation makes: one gate closed alone, and the reset held.
-        let mut clocks = ModemSysconClocks::new(Block::hooked_at(&log, instances::ModemSyscon));
-        for &gate in baseband.closed {
-            close(&mut clocks, gate);
-        }
-        let mut resets = ModemSysconResets::new(Block::hooked_at(&log, instances::ModemSyscon));
-        resets.modify_modem_rst_conf(|w| {
-            w.set_rst_wifibb(baseband.reset);
-        });
-        let first = log.accesses().len();
-        let registers = &*registers;
-        let (_, bus) = registers.observe_power();
-        let ModemBus::Open { proof, .. } = bus else {
-            panic!("the modem register bus is set open");
-        };
-        let answer = registers.observe_baseband(&proof).map(|open| {
-            let _ = registers.observe_agc_antenna_control(&open);
-        });
-        (answer, first)
+    let mut radio = clocks_and_phy(&log);
+    let parts = &mut radio.clocks.parts;
+    parts.modem_clocks.open_register_bus();
+    // The modem's APB clock, which the chip's reset leaves on and no operation writes.
+    oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(Block::hooked_at(
+        &log,
+        instances::HpSysClkrst,
+    ))
+    .modify_modem_conf(|w| {
+        w.set_modem_apb_clk_en();
+    });
+    parts
+        .modem_syscon_clocks
+        .open_wifi_baseband(&mut parts.modem_syscon_resets);
+    for gates in [
+        Gates::WifiBaseband44m,
+        Gates::WifiBaseband80x1,
+        Gates::WifiApb,
+    ] {
+        parts.modem_syscon_clocks.set(gates, ClockGate::Enabled);
+    }
+    // What no operation makes: one gate closed alone, and the reset held.
+    let mut clocks = ModemSysconClocks::new(Block::hooked_at(&log, instances::ModemSyscon));
+    for &gate in baseband.closed {
+        close(&mut clocks, gate);
+    }
+    let mut resets = ModemSysconResets::new(Block::hooked_at(&log, instances::ModemSyscon));
+    resets.modify_modem_rst_conf(|w| {
+        w.set_rst_wifibb(baseband.reset);
+    });
+    let first = log.accesses().len();
+    let (_, bus) = observe_power(&radio.clocks.parts, &radio.phy.registers);
+    let ModemBus::Open { proof, .. } = bus else {
+        panic!("the modem register bus is set open");
+    };
+    let answer = radio.clocks.parts.observe_baseband(&proof).map(|open| {
+        let _ = radio.phy.registers.observe_agc_antenna_control(&open);
     });
     let after = &log.accesses()[first..];
     let wifi_bb = after

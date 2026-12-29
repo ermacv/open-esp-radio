@@ -492,7 +492,7 @@ pub(super) const GONE: [Gone; 36] = {
 ///    ring: the HAL's test of the whole start does
 ///    (`the_start_makes_each_operation_once_in_its_order`).
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
-///    block's reset (`RadioDomain::reset_wifi_mac_block`), which clears them. SOURCE:
+///    block's reset (`WifiOn::first_reset`), which clears them. SOURCE:
 ///    `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`.
 /// 6. **Reads whose value nothing takes are left out**: the log's, which print
 ///    the word just written, and `hal_init_bf`'s of the baseband's `0x128`, whose

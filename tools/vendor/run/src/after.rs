@@ -428,7 +428,7 @@ impl Family {
         hardware: &mut SensedHardware<
             '_,
             JournalPlaces<'_, Devices, Mark>,
-            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
         >,
         state: &mut PhyState,
     ) -> Result<Option<Measured>, String> {
@@ -453,7 +453,7 @@ impl Family {
         hardware: &mut SensedHardware<
             '_,
             JournalPlaces<'_, Devices, Mark>,
-            oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+            oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
         >,
         state: &mut PhyState,
         tuned: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
@@ -608,7 +608,7 @@ fn close(
     hardware: &mut SensedHardware<
         '_,
         JournalPlaces<'_, Devices, Mark>,
-        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
     >,
     state: &mut PhyState,
 ) -> Result<String, String> {

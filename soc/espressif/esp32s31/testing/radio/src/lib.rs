@@ -3,37 +3,34 @@
 //! a test. What a test needs of the blocks alone lies in `testing/models`.
 #![forbid(unsafe_code)]
 
-use core::mem::MaybeUninit;
-
 use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
 use oer_portable_machine_model::{Answers, InJournal, JournalLog, JournalPlaces};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     self, Reader, Sensor, SensorSupply, ShutSensor,
 };
 use oer_soc_espressif_esp32s31_hal::radio::{
-    domain::{PhyHardware, PhyModule, WithCalibration},
+    clocks::{RadioClocks, Reference, WifiBusHeld, WithCalibration},
     owner::SensedHardware,
-    partitions::{ProtocolPartitions, RadioHardware, RadioParts},
-    phy::RadioPhyRegisters,
+    partitions::{RadioHardware, RadioPartitions, RadioParts},
+    phy::{PhyChannelWidth, PhyHardware, PhyModule, PhyPartition, RadioPhyRegisters},
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     ownership::{
         AnalogBusPeripherals, BootPeripherals, CoexistencePeripherals, MacLocalTimePeripherals,
-        RadioPhyPeripherals, SharedRadioPeripherals, TemperatureSensorPeripherals,
-        WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
+        RadioClockPeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
+        TemperatureSensorPeripherals, WifiInterruptPeripherals, WifiMacPeripherals,
+        WifiRxDmaPeripherals,
     },
 };
 
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_ip_espressif_wifi_mac_block::{AtReset, Mac, Open, receive::Limits};
-use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
-    client::{OpenMac, ResetMac, WifiOff},
+    client::{LendsRadio, OpenMac, ResetMac, WifiOff},
     registers::{MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters},
 };
-use oer_soc_espressif_esp32s31_hal::radio::modem::SharedRadioRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 
@@ -100,18 +97,16 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
         ),
     ) -> R,
 ) -> R {
-    let mut place = MaybeUninit::uninit();
-    let (mut radio, partitions) =
-        RadioHardware::compose(parts(log), 0..0).split(&mut place, reference(log));
-    let ProtocolPartitions {
-        phy: mut right,
+    let RadioPartitions {
+        mut clocks,
+        mut phy,
         mut analog,
         sensor,
         sensor_supply,
         ..
-    } = partitions;
+    } = RadioHardware::compose(parts(log), 0..0).split(reference(log));
     run(
-        radio.phy_module(&mut right, &mut analog),
+        PhyModule::over(&mut clocks, &mut phy, &mut analog),
         (sensor, sensor_supply),
     )
 }
@@ -126,6 +121,7 @@ fn parts<H: Hook>(log: &H) -> RadioParts<HookedPlaces<'_, H>> {
         wifi_rx_dma: WifiRxDmaPeripherals::hooked(log),
         wifi_interrupts: WifiInterruptPeripherals::hooked(log),
         mac_local_time: MacLocalTimePeripherals::hooked(log),
+        radio_clocks: RadioClockPeripherals::hooked(log),
         radio_phy: RadioPhyPeripherals::hooked(log),
         coexistence: CoexistencePeripherals::hooked(log),
         shared_radio: SharedRadioPeripherals::hooked(log),
@@ -141,19 +137,35 @@ fn reference<H: Hook>(log: &H) -> Reference {
     shares.radio
 }
 
-/// The radio's domain over `log`, its modem clocks free.
-fn domain<H: Hook>(log: &H) -> RadioDomain<HookedPlaces<'_, H>> {
+/// The radio's clocks with nothing held and the PHY's words, for a test of Wi-Fi's level without a PHY.
+pub struct ClocksAndPhy<P: RadioPlaces> {
+    pub clocks: RadioClocks<P>,
+    pub phy: PhyPartition<P>,
+}
+
+impl<P: RadioPlaces> LendsRadio for ClocksAndPhy<P> {
+    type Placement = P;
+    fn clocks(&mut self) -> &mut RadioClocks<P> {
+        &mut self.clocks
+    }
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.phy.write_back_in_the_mac(width, wifi);
+    }
+}
+
+/// Both over `log`.
+fn clocks_and_phy<H: Hook>(log: &H) -> ClocksAndPhy<HookedPlaces<'_, H>> {
     let RadioParts {
+        radio_clocks,
         radio_phy,
         coexistence,
         shared_radio,
         ..
     } = parts(log);
-    let phy = RadioPhyRegisters::new(radio_phy);
-    RadioDomain::new(
-        SharedRadioRegisters::new(phy, coexistence, shared_radio),
-        reference(log),
-    )
+    ClocksAndPhy {
+        clocks: RadioClocks::new(radio_clocks, reference(log)),
+        phy: PhyPartition::new(radio_phy, coexistence, shared_radio),
+    }
 }
 
 /// The Wi-Fi MAC's registers over `log`, the MAC taken as open.
@@ -177,11 +189,11 @@ pub fn with_mac<'l, A: Answers, M: Copy, R>(
 }
 
 /// What a run of the MAC holds and its stop needs, all over one journal or what stands before it: the
-/// radio's domain, the MAC's registers taken as clocked and the
+/// radio's clocks and the PHY's words, the MAC's registers taken as clocked and the
 /// receive walker's registers.
 pub struct MacParts<'l, H: Hook> {
-    /// The radio's domain, which resets the MAC's block.
-    pub radio: RadioDomain<HookedPlaces<'l, H>>,
+    /// What resets the MAC's block and writes the PHY's words back in it.
+    pub radio: ClocksAndPhy<HookedPlaces<'l, H>>,
     /// The MAC's registers.
     pub access: OpenMac<HookedPlaces<'l, H>>,
     /// The walker's registers.
@@ -193,7 +205,7 @@ pub struct MacParts<'l, H: Hook> {
 /// Give `run` a run's [`MacParts`] over `log`.
 pub fn with_mac_parts<'l, H: Hook, R>(log: &'l H, run: impl FnOnce(MacParts<'l, H>) -> R) -> R {
     run(MacParts {
-        radio: domain(log),
+        radio: clocks_and_phy(log),
         access: mac(log),
         walker: WifiRxDmaRegisters::<HookedPlaces<'l, H>>::hooked(log, Limits::round(DMA_MEMORY)),
         events: MacInterruptEventRegisters::<HookedPlaces<'l, H>>::hooked(log),
@@ -212,9 +224,7 @@ pub fn at_reset<P: RadioPlaces>(access: OpenMac<P>) -> ResetMac<P> {
 
 /// Wi-Fi off, its MAC's registers over `log`.
 pub fn wifi_off<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> WifiOff<JournalPlaces<'_, A, M>> {
-    let mut place = MaybeUninit::uninit();
-    let (_domain, partitions) =
-        RadioHardware::compose(parts(log), DMA_MEMORY).split(&mut place, reference(log));
+    let partitions = RadioHardware::compose(parts(log), DMA_MEMORY).split(reference(log));
     let (wifi, _walker) = WifiOff::from_partition(partitions.wifi);
     wifi
 }

@@ -26,7 +26,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::domain::WithCalibration,
+    radio::clocks::WithCalibration,
     radio::owner::{CalibrationAccess, SensedHardware},
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;

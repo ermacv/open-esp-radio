@@ -33,7 +33,7 @@ fn the_take_down_leaves_the_module_s_clock_released() {
     assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
     assert_eq!(
         record.close_control,
-        oer_soc_espressif_esp32s31_hal::radio::domain::Written::Made
+        crate::target_port::owner::Written::Made
     );
 }
 

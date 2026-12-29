@@ -41,8 +41,8 @@ is above every other module and joins them: the reset root (`root`), the harts (
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `places` says where each
 block lies. `power` holds the
-modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the shared domain
-(`domain`), what an operation of the PHY is lent (`owner`), the modem (`modem`), the PHY's registers
+modem clock accounting (`clock`) and the PMU sleep (`sleep`). `radio` holds the radio's root and its split (`partitions`), the radio's clocks
+(`clocks`), what an operation of the PHY is lent (`owner`), the PHY's registers
 (`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
 drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
@@ -59,22 +59,21 @@ with exact marker counts in `oer-tools-test-layers`
 new file joins it. The scan does not find driver code without such a marker.
 
 Wi-Fi's level (`radio::ieee80211::client`) is one guard over what lends the
-radio's domain, the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
+radio's clocks (`LendsRadio`), which the session is over the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
 modem clocks for the length of a body, and every way out of the body takes them
-down. Behind the clocks and the power gate it closes the WDEVPWR interrupt bank, whose enable lies
+down. Behind the clocks it closes the WDEVPWR interrupt bank, whose enable lies
 outside the reset of the MAC's block. The body is given the MAC's part, whose type says what its block is, and
 gives it back off (`MacAtRest`), with no operation: a MAC whose core is open comes back only through its
 halt and its block's reset.
 
 The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
-`WifiOn::reset_halted` after every stop): the domain pulses `RST_WIFIMAC` in the
-shared reset word and writes back the PHY's and the shared radio's words inside
-the block. The MAC at its reset is the proof: it alone is prepared
+`WifiOn::reset_halted` after every stop): the clocks lend the line `RST_WIFIMAC`, and in the same operation whoever has words inside
+the block writes them back (`LendsRadio::write_back`, the PHY's by `PhyPartition::write_back_in_the_mac`). The MAC at its reset is the proof: it alone is prepared
 (`ResetMac::begin_cold_start`), and the ring's release borrows it.
 
 No owner of common power exists. Wi-Fi's power-up, written only while its
 module's clocks are held (`WifiClocked`), is its own two things:
-its power gate and its low-power clock (at its reset values after its
+the clock gate of its power's block (`CLK_WIFIPWR_EN`) and its low-power clock (at its reset values after its
 power-down). The baseband is reset at its clock's first hold and the MAC by
 `WifiOn::first_reset`, each before its first use. Every
 field the radio's modules share is written only by the modem clock
@@ -249,7 +248,7 @@ The gates of the modem's low-power side (`MODEM_LPCON.CLK_CONF`) are the radio o
 run time (the PAC gives the word to one part); the split and the reunion write no register. The
 analog-I2C master's and the coexistence's go by the edges of one modem clock dependency each, which
 come once on and once off, so nothing counts or is kept; a release writes a known value, the gate
-closed and the master's source select at its reset value. Wi-Fi's power gate is opened first by
+closed and the master's source select at its reset value. Wi-Fi's (`CLK_WIFIPWR_EN`) is opened first by
 Wi-Fi's power-up and closed last by its power-down, both while Wi-Fi's clocks
 hold the modem's register bus open.
 
@@ -351,18 +350,18 @@ local timer0 pending. These stand facts do not qualify TBTT, beacon or opaque
 lanes, nor simultaneous set/clear priority.
 SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
-`RadioHardware::split` builds the radio domain in the place its owner gives
-and returns its handle (`Occupied<RadioDomain<B>>`) with the protocol
-partitions, the PHY's state right, `PhyStateRight<ChipPhy>`, and the analog
+`RadioHardware::split` gives each part to its owner (`RadioPartitions`): the radio's clocks
+(`RadioClocks`), the PHY's partition (`PhyPartition`), Wi-Fi's, the sensor, and the analog
 bus, `AnalogBus` (the master `I2C_ANA_MST` and the PHY's command memory),
-a device beside the radio's partitions; the reunion takes the handle and
-every partition, empties the place and cannot refuse. A PHY's registration
+a device beside the radio's partitions; the reunion takes them all
+and cannot refuse. The clocks are the set of the held modules, eight octets, and pass by value. A PHY's registration
 is lent the bus for its whole life, because the PHY's take-down writes over
 it: the module holds it and lends it inside `PhyHardware`.
-The radio domain carries no state of an upper layer: the PHY's state has its
-own owner. The PHY's place is made from its module: `RadioDomain::phy_module`
-holds the domain, the PHY's right and the bus, with no write. Whether
-`PERIPH_PHY_MODULE`'s modem clocks are held is the domain's accounting's to
+None of them carries a state of an upper layer: the PHY's state has its
+own owner. The PHY's place is made from its module: `PhyModule::over`
+borrows the clocks, the PHY's partition and the bus, with no write; whoever holds that partition by `&mut` is
+the one who may use the PHY. Whether
+`PERIPH_PHY_MODULE`'s modem clocks are held is the clocks' accounting's to
 know, and no value outside the module says it: `PhyModule::clocked` asks
 it, switches them on where they are off, and lends the view `Clocked`,
 the one that lends the PHY's registers; a view let go leaves them held, and

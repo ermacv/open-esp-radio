@@ -6,21 +6,16 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources;
 
 use super::*;
-use crate::{
-    power::clock::{ModemClockModule, ModemClocks},
-    radio::owner::phy_pac_mut,
-    radio::phy::{
-        on_journal::{Placement, same_accesses},
-        registers::RadioPhyParts,
-    },
-};
+use crate::power::clock::{ModemClockModule, ModemClocks};
+use oer_portable_machine_model::{JournalLog, JournalPlaces, Unmarked, compare_runs};
+use oer_soc_espressif_esp32s31_pac::ownership::RadioClockPeripherals;
 
-type Parts<'a> = RadioPhyParts<Placement<'a, FromFacts>>;
+type Parts<'a> = ClockParts<JournalPlaces<'a, FromFacts, Unmarked>>;
 
 /// The modem's power state published: the first hold's edge before any gate.
 fn published(parts: &mut Parts<'_>) {
     parts.modem_clocks.open_register_bus();
-    parts.radio_supply.gate_as_active();
+    parts.gating.gate_as_active();
     parts.modem_syscon_clocks.publish_maps();
     LowPowerSources::new(parts.modem_lpcon_power.opened(&())).publish_maps();
 }
@@ -29,7 +24,7 @@ fn published(parts: &mut Parts<'_>) {
 fn withdrawn(parts: &mut Parts<'_>) {
     LowPowerSources::new(parts.modem_lpcon_power.opened(&())).empty_maps();
     parts.modem_syscon_clocks.empty_maps();
-    parts.radio_supply.gate_as_asleep();
+    parts.gating.gate_as_asleep();
     parts.modem_clocks.close_register_bus();
 }
 
@@ -41,22 +36,29 @@ fn held_and_released(
     closed: impl Fn(&mut Parts<'_>),
 ) {
     for fill in [0, u32::MAX] {
-        same_accesses(
+        let over = |log: &mut JournalLog<FromFacts>, run: &dyn Fn(&mut Parts<'_>)| {
+            log.fill(fill);
+            run(&mut ClockParts::new(RadioClockPeripherals::hooked(&*log)));
+        };
+        let parted = compare_runs(
             || FromFacts,
-            fill,
-            |hardware| {
-                let mut clocks = ModemClocks::new();
-                clocks.acquire(module, phy_pac_mut(hardware));
-                clocks.release(module, phy_pac_mut(hardware));
+            |log| {
+                over(log, &|parts| {
+                    let mut clocks = ModemClocks::new();
+                    clocks.acquire(module, parts);
+                    clocks.release(module, parts);
+                });
             },
-            |hardware| {
-                let parts = &mut phy_pac_mut(hardware).peripherals;
-                published(parts);
-                opened(parts);
-                closed(parts);
-                withdrawn(parts);
+            |log| {
+                over(log, &|parts| {
+                    published(parts);
+                    opened(parts);
+                    closed(parts);
+                    withdrawn(parts);
+                });
             },
         );
+        assert_eq!(parted, None, "over {fill:#x}");
     }
 }
 

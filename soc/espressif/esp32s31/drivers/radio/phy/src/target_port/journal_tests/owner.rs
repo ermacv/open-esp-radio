@@ -15,6 +15,11 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_hal::radio::{
+    clocks::{RadioClocks, WifiBusHeld},
+    ieee80211::client::LendsRadio,
+    phy::PhyChannelWidth,
+};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
 use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
@@ -175,8 +180,23 @@ fn inside_wifi<'a, 'l, R>(
     body: impl FnOnce(&mut Guard<'_, 'a, 'l>) -> R,
 ) -> R {
     let wifi = oer_soc_espressif_esp32s31_testing_radio::wifi_off(log);
-    let (_wifi, out) = run(wifi.on(phy, async |on, mac| (mac.into(), body(on.over()))));
+    let (_wifi, out) = run(wifi.on(&mut OnPhy(phy), async |on, mac| {
+        (mac.into(), body(on.over().0))
+    }));
     out
+}
+
+/// What Wi-Fi's level stands on here, as the session has it.
+struct OnPhy<'g, 'p, 'a, 'l>(&'g mut Guard<'p, 'a, 'l>);
+
+impl<'l> LendsRadio for OnPhy<'_, '_, '_, 'l> {
+    type Placement = Placement<'l>;
+    fn clocks(&mut self) -> &mut RadioClocks<Placement<'l>> {
+        self.0.clocks()
+    }
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.0.write_back_in_the_mac(width, wifi);
+    }
 }
 
 /// The guard over a place as a registration leaves it, its clocks held and
@@ -490,14 +510,14 @@ fn fails_and_stays_up(
     operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &mut Sensor<'_, 'l>) -> Result<(), PhyFault>,
 ) {
     stuck(|log, place, sensor| {
-        assert_eq!(place.radio().last_phy_take_down(), None);
+        assert_eq!(place.last_take_down(), None);
         let mut phy = opened(place);
         assert_eq!(operation(&mut phy, sensor), Err(PhyFault));
         assert!(is_out(&mut phy));
-        assert_eq!(phy.radio().last_phy_take_down(), None);
+        assert_eq!(phy.0.last_take_down(), None);
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
         drop(phy);
-        assert!(place.radio().last_phy_take_down().is_some());
+        assert!(place.last_take_down().is_some());
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
         let mut again = opened(place);
         assert_eq!(open(&mut again).channel(), REGISTRATION_CHANNEL);
@@ -563,7 +583,7 @@ fn a_failed_registration_takes_the_phy_down_and_frees_the_place() {
         for _ in 0..2 {
             assert!(run(register(place, sensor.settled(), NoopPhyObserver)).is_err());
             assert_eq!(place.rf, RfState::Out);
-            assert!(place.radio().last_phy_take_down().is_some());
+            assert!(place.last_take_down().is_some());
             assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
         }
     });
@@ -586,7 +606,7 @@ fn a_registration_let_go_takes_the_phy_down_and_frees_the_place() {
         place.timer.stalled.set(true);
         let_go(register(place, settled, NoopPhyObserver));
         assert_eq!(place.rf, RfState::Out);
-        assert!(place.radio().last_phy_take_down().is_some());
+        assert!(place.last_take_down().is_some());
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
         place.timer.stalled.set(false);
         let mut phy = registered(place, sensor);
@@ -607,9 +627,9 @@ fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
         phy.0.timer.stalled.set(true);
         let_go(closed(&mut phy).wake());
         assert!(is_out(&mut phy));
-        assert_eq!(phy.radio().last_phy_take_down(), None);
+        assert_eq!(phy.0.last_take_down(), None);
         drop(phy);
-        assert!(place.radio().last_phy_take_down().is_some());
+        assert!(place.last_take_down().is_some());
         assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
     });
 }

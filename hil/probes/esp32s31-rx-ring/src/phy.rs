@@ -5,7 +5,6 @@
 
 use crate::apart::poll_apart;
 use crate::pair::{Readings, cause_and_power, power, push};
-use crate::radio::Radio;
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
 use oer_ip_espressif_tsens_driver::Powered;
 use oer_portable_time_values::Duration;
@@ -516,16 +515,12 @@ pub(crate) fn up(
     temperature: Code,
 ) {
     readings.clear();
-    {
-        let radio = phy.radio();
-        let observed = radio.observe_power();
-        cause_and_power(
-            readings,
-            reset_cause,
-            observed,
-            sensor.supply().observe_power_word(),
-        );
-    }
+    cause_and_power(
+        readings,
+        reset_cause,
+        phy.observe_power(),
+        sensor.supply().observe_power_word(),
+    );
     let (calibration, frequency) = match phy.rf() {
         Rf::Open(mut open) => (
             Some(open.calibration_snapshot()),
@@ -626,18 +621,12 @@ impl PowerRecord {
 /// lie there.
 pub(crate) fn power_words_into<'s>(
     slot: &'s mut Option<PowerReadings>,
-    radio: &Radio,
+    observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
 ) -> &'s mut PowerReadings {
     let readings = slot.insert(PowerReadings::new());
-    read_words_into(readings, radio, sar);
-    readings
-}
-
-/// The same, written behind what `readings` holds.
-fn read_words_into(readings: &mut PowerReadings, radio: &Radio, sar: u32) {
-    let observed = radio.observe_power();
     words_into(readings, observed, sar);
+    readings
 }
 
 /// The power words after a take-down. The last release leaves the modem's
@@ -650,8 +639,12 @@ fn read_words_into(readings: &mut PowerReadings, radio: &Radio, sar: u32) {
 /// Written into `slot`, the worker's place for them, in this function's
 /// own frame.
 #[inline(never)]
-pub(crate) fn taken_down_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, sar: u32) {
-    let words = power_words_into(slot, radio, sar);
+pub(crate) fn taken_down_words_into(
+    slot: &mut Option<PowerReadings>,
+    place: &Place<'_, '_>,
+    sar: u32,
+) {
+    let words = power_words_into(slot, place.observe_power(), sar);
     if words
         .iter()
         .all(|reading| reading.value != service::Value::Unreadable)
@@ -665,7 +658,7 @@ pub(crate) fn taken_down_words_into(slot: &mut Option<PowerReadings>, radio: &Ra
         );
     });
     let mut opened = PowerReadings::new();
-    read_words_into(&mut opened, radio, sar);
+    words_into(&mut opened, place.observe_power(), sar);
     bus.modify_modem_ctrl0(|w| {
         w.set_reg_modem_clk_en(
             oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,
@@ -714,9 +707,9 @@ pub(crate) fn modem_bus_clock() -> oer_soc_espressif_esp32s31_pac::hp_sys_clkrst
 
 /// The record of the domain's last take-down, for the host.
 pub(crate) fn record_of(
-    record: oer_soc_espressif_esp32s31_hal::radio::domain::PhyTakeDown,
+    record: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTakeDown,
 ) -> service::TakeDownRecord {
-    use oer_soc_espressif_esp32s31_hal::radio::domain::Written;
+    use oer_soc_espressif_esp32s31_drivers_radio_phy::Written;
     let written = |written: Written| match written {
         Written::Made => service::Written::Made,
         Written::Missed => service::Written::Missed,

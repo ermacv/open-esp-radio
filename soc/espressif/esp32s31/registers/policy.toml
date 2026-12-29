@@ -573,9 +573,9 @@ instance = "CACHE"
 registers = ["TRACE_ENA", "L1_CACHE_ACS_CNT_CTRL", "L1_CACHE_ACS_CNT_INT_CLR", "L1_CACHE_ACS_CNT_INT_RAW", "L1_IBUS0_ACS_HIT_CNT", "L1_IBUS0_ACS_MISS_CNT", "L1_IBUS0_ACS_CONFLICT_CNT", "L1_IBUS0_ACS_NXTLVL_RD_CNT", "L1_IBUS1_ACS_HIT_CNT", "L1_IBUS1_ACS_MISS_CNT", "L1_IBUS1_ACS_CONFLICT_CNT", "L1_IBUS1_ACS_NXTLVL_RD_CNT", "L1_DBUS0_ACS_HIT_CNT", "L1_DBUS0_ACS_MISS_CNT", "L1_DBUS0_ACS_CONFLICT_CNT", "L1_DBUS0_ACS_NXTLVL_RD_CNT", "L1_DBUS0_ACS_NXTLVL_WR_CNT", "L1_DBUS1_ACS_HIT_CNT", "L1_DBUS1_ACS_MISS_CNT", "L1_DBUS1_ACS_CONFLICT_CNT", "L1_DBUS1_ACS_NXTLVL_RD_CNT", "L1_DBUS1_ACS_NXTLVL_WR_CNT"]
 
 [[partitions]]
-name = "RadioPhyPeripherals"
-member = "radio_phy"
-description = "Role-neutral RF and PHY register views serialized by the shared radio lifecycle."
+name = "RadioClockPeripherals"
+member = "radio_clocks"
+description = "The words by which the modem is clocked: its bus and its source, the gates and the resets of its blocks, the state by which the PMU gates them, and its low-power side. One owner holds them, for the PHY and for each protocol."
 
 [[partitions.parts]]
 name = "HpSysClkrstRadio"
@@ -583,15 +583,10 @@ instance = "HP_SYS_CLKRST"
 registers = ["MODEM_CTRL0", "MODEM_CONF"]
 
 [[partitions.parts]]
-name = "PmuRadio"
+name = "PmuModemGating"
 instance = "PMU"
-registers = ["HP_ACTIVE_ICG_MODEM", "IMM_HP_CK_POWER_0", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG", "RF_PWC"]
-
-[[partitions.parts]]
-name = "PmuActiveCkPower"
-instance = "PMU"
-registers = ["HP_ACTIVE_HP_SYS_CNTL", "HP_ACTIVE_HP_CK_POWER", "HP_ACTIVE_BIAS", "HP_ACTIVE_SYSCLK"]
-description = "The active state, which holds awake and to which a wake returns. Its clock power: the PLLs' power fields, the bootstrap's, beside the radio front end's, the radio's; its system control, its bias and its system clock, the bootstrap's. The PMU's block gives each stage its own fields."
+registers = ["HP_ACTIVE_ICG_MODEM", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG"]
+description = "The code by which the modem's clocks are gated in the active state, with the two triggers that make it count."
 
 [[partitions.parts]]
 name = "ModemSysconClocks"
@@ -606,6 +601,72 @@ registers = ["MODEM_RST_CONF"]
 lent = true
 description = "The resets of the modem's blocks. Its owner is the radio's, which lends each block its own line and writes the lines that are no instance's; it is not for an interrupt handler, another level or the other hart."
 sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
+
+[[partitions.parts]]
+name = "BluetoothLpTimerClock"
+instance = "MODEM_LPCON"
+registers = ["LP_TIMER_CONF"]
+description = "Bluetooth low-power timer clock selection."
+
+[[partitions.parts]]
+name = "CoexLpClock"
+instance = "MODEM_LPCON"
+registers = ["COEX_LP_CLK_CONF"]
+description = "Coexistence timer clock selection."
+
+[[partitions.parts]]
+name = "ModemLpconChipClocks"
+instance = "MODEM_LPCON"
+registers = ["CLK_CONF"]
+description = "The gates of the modem's low-power side: the analog-I2C master, the coexistence, Wi-Fi's power and the low-power timer."
+
+[[partitions.parts]]
+name = "ModemLpconPower"
+instance = "MODEM_LPCON"
+registers = ["WIFI_LP_CLK_CONF", "MODEM_32K_CLK_CONF", "CLK_CONF_POWER_ST"]
+description = "Modem power-state mapping and Wi-Fi power clock selection."
+
+[[partitions.parts]]
+name = "LpAonRadioClock"
+instance = "LP_AON_CLKRST"
+registers = ["LP_AONCLKRST_ROOT_CLK_CONF"]
+description = "LP root clock word: bootstrap selects LP-fast before consumers start; runtime PHY observes the RTC slow-clock source and diagnostic image."
+
+[[partitions]]
+name = "UnreadCoexistencePeripherals"
+member = "unread_coexistence"
+description = "The arbiter's words that nobody reads or writes while one radio is in the build: its slices, its external side and the front end's priority. They come back with the second radio."
+
+[[partitions.parts]]
+name = "CoexPolicyTimers"
+instance = "COEX"
+division = "PolicyTimers"
+
+[[partitions.parts]]
+name = "CoexExternal"
+instance = "COEX"
+division = "External"
+
+[[partitions.parts]]
+name = "PhyFecoexRecovered"
+instance = "FE"
+division = "CoexPriority"
+
+[[partitions]]
+name = "RadioPhyPeripherals"
+member = "radio_phy"
+description = "Role-neutral RF and PHY register views serialized by the shared radio lifecycle."
+
+[[partitions.parts]]
+name = "PmuRadio"
+instance = "PMU"
+registers = ["IMM_HP_CK_POWER_0", "RF_PWC"]
+
+[[partitions.parts]]
+name = "PmuActiveCkPower"
+instance = "PMU"
+registers = ["HP_ACTIVE_HP_SYS_CNTL", "HP_ACTIVE_HP_CK_POWER", "HP_ACTIVE_BIAS", "HP_ACTIVE_SYSCLK"]
+description = "The active state, which holds awake and to which a wake returns. Its clock power: the PLLs' power fields, the bootstrap's, beside the radio front end's, the radio's; its system control, its bias and its system clock, the bootstrap's. The PMU's block gives each stage its own fields."
 
 [[partitions.parts]]
 name = "ModemSysconRadio"
@@ -679,39 +740,9 @@ instance = "FE"
 division = "Estimator"
 
 [[partitions.parts]]
-name = "BluetoothLpTimerClock"
-instance = "MODEM_LPCON"
-registers = ["LP_TIMER_CONF"]
-description = "Bluetooth low-power timer clock selection."
-
-[[partitions.parts]]
-name = "CoexLpClock"
-instance = "MODEM_LPCON"
-registers = ["COEX_LP_CLK_CONF"]
-description = "Coexistence timer clock selection."
-
-[[partitions.parts]]
-name = "ModemLpconChipClocks"
-instance = "MODEM_LPCON"
-registers = ["CLK_CONF"]
-description = "The gates of the modem's low-power side: the analog-I2C master, the coexistence, Wi-Fi's power and the low-power timer."
-
-[[partitions.parts]]
-name = "ModemLpconPower"
-instance = "MODEM_LPCON"
-registers = ["WIFI_LP_CLK_CONF", "MODEM_32K_CLK_CONF", "CLK_CONF_POWER_ST"]
-description = "Modem power-state mapping and Wi-Fi power clock selection."
-
-[[partitions.parts]]
 name = "ModemLpconPhyTick"
 instance = "MODEM_LPCON"
 registers = ["TICK_CONF"]
-
-[[partitions.parts]]
-name = "LpAonRadioClock"
-instance = "LP_AON_CLKRST"
-registers = ["LP_AONCLKRST_ROOT_CLK_CONF"]
-description = "LP root clock word: bootstrap selects LP-fast before consumers start; runtime PHY observes the RTC slow-clock source and diagnostic image."
 
 [[partitions.parts]]
 name = "LpAonClkrst"
@@ -740,24 +771,9 @@ member = "coexistence"
 description = "Shared coexistence arbitration register views owned by the radio arbitration service rather than any protocol role; per-protocol priority configuration belongs to that protocol's partition."
 
 [[partitions.parts]]
-name = "CoexPolicyTimers"
-instance = "COEX"
-division = "PolicyTimers"
-
-[[partitions.parts]]
 name = "PhyGrantProtectTimer"
 instance = "COEX"
 division = "GrantProtect"
-
-[[partitions.parts]]
-name = "CoexExternal"
-instance = "COEX"
-division = "External"
-
-[[partitions.parts]]
-name = "PhyFecoexRecovered"
-instance = "FE"
-division = "CoexPriority"
 
 [[partitions]]
 name = "BluetoothControllerPeripherals"

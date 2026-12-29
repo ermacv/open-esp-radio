@@ -27,11 +27,15 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi_interrupt as handles,
 };
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
+use oer_soc_espressif_esp32s31_hal::radio::{
+    clocks::{RadioClocks, WifiBusHeld},
+    ieee80211::client::LendsRadio,
+    phy::PhyPartition,
+};
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::{
     Armed, ProgramRight, Root, WatchdogParts, Watchdogs,
@@ -65,13 +69,11 @@ impl<R: Entry> HandlerPend<R> for Nobody {
     fn pend(&self, _: &Here<'_, R>) {}
 }
 
-type OfDomain = ProgramRight;
-type OfLink = Next<OfDomain>;
+type OfLink = ProgramRight;
 type OfSeen = Next<OfLink>;
 type OfFatal = Next<OfSeen>;
 /// The first right of the port's own places.
 pub(crate) type OfPort = Next<OfFatal>;
-static DOMAIN: Place<OfDomain, MaybeUninit<RadioDomain>> = Place::new(MaybeUninit::uninit());
 static LINK: Place<OfLink, MaybeUninit<Link<Nobody>>> = Place::new(MaybeUninit::uninit());
 static SEEN: Place<OfSeen, Latch<MacInterruptSeenSet>> = Place::new(Latch::new());
 static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
@@ -147,8 +149,7 @@ fn entered(handoff: Handoff<Port>) -> ! {
     };
     let ((hardware, right, ..), adopted) = runtime.into_parts();
     let Interrupts { wifi: token } = InterruptTable.tokens(right).0;
-    let (domain, rights) = hardware.rights.next();
-    let (link, rights) = rights.next();
+    let (link, rights) = hardware.rights.next();
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (raise, seen) = mac_hand_over(SEEN.take(seen), FATAL.take(fatal), Nobody, Nobody);
@@ -159,16 +160,36 @@ fn entered(handoff: Handoff<Port>) -> ! {
     let _line = adopted.router().bind(token, part);
     let (link, session) = LINK.take(link).write(Link::new(|| Nobody)).split();
     let (_tree, shares) = hardware.clocks.running();
-    let (mut domain, partitions) = hardware.radio.split(DOMAIN.take(domain), shares.radio);
+    let partitions = hardware.radio.split(shares.radio);
+    let mut below = Below {
+        clocks: partitions.clocks,
+        phy: partitions.phy,
+    };
     let (wifi, walker) = WifiOff::from_partition(partitions.wifi);
     let cycles = hardware.cycles;
     let memory = Memory::take(rights, walker, seen, link, cycles);
-    let mut up = pin!(wifi.on(&mut *domain, async |on, mac| {
+    let mut up = pin!(wifi.on(&mut below, async |on, mac| {
         let mac = on.first_reset(mac, PhyChannelWidth::Mhz20);
         runs(memory, session, mac, cycles).await
     }));
     let _never: (_, ()) = at_once(up.as_mut());
     cases::over()
+}
+
+/// What Wi-Fi's level stands on in a program without a PHY.
+struct Below {
+    clocks: RadioClocks,
+    phy: PhyPartition,
+}
+
+impl LendsRadio for Below {
+    type Placement = oer_portable_machine_mmio::ChipPlaces;
+    fn clocks(&mut self) -> &mut RadioClocks {
+        &mut self.clocks
+    }
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld) {
+        self.phy.write_back_in_the_mac(width, wifi);
+    }
 }
 
 /// The port over `mac`, started, and the case over it. It does not come back.

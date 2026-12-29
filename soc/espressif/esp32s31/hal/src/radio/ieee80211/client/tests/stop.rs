@@ -3,19 +3,17 @@
 
 use crate::radio::over_journal::running;
 use oer_ip_espressif_wifi_mac_block::{
-    MAC_STOP_HOLD,
-    receive::WalkerEdge,
-    registers::{resets, rx_control::WalkerEnable},
+    MAC_STOP_HOLD, receive::WalkerEdge, registers::rx_control::WalkerEnable,
 };
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
-use oer_portable_machine_mmio::{Fence, ResetLine};
+use oer_portable_machine_mmio::Fence;
 use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use crate::radio::domain::WifiBusHeld;
+use crate::radio::clocks::WifiBusHeld;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::over_journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
@@ -120,10 +118,10 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     access.mac.close_interrupts();
                     access.mac.request_stop_without_power_save();
                     held(log, 20);
-                    radio.reset_wifi_mac_block(width, &WifiBusHeld::by_a_module(), |line| {
-                        ResetLine::<resets::Mac>::assert(line);
-                        ResetLine::<resets::Mac>::release(line);
-                    });
+                    super::pulse(&radio.clocks.mac_reset());
+                    radio
+                        .phy
+                        .write_back_in_the_mac(width, &WifiBusHeld::by_a_module());
                     access.mac.erase_key_table();
                 });
             },

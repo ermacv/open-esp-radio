@@ -63,7 +63,8 @@ use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 use oer_soc_espressif_esp32s31_testing_radio::{MacParts, wifi_off, with_mac_parts};
 
 use super::{
-    After, OnBusy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel, session,
+    After, OnBusy, OnPhy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel,
+    session,
 };
 
 /// The analog registers as written, but the SDM's sample, which reads stable.
@@ -594,18 +595,23 @@ struct Wifi {
     off: Option<WifiOff<Placed>>,
 }
 
-type On<'r, 'p, 'a> = WifiOn<'r, Up<'p, 'a>>;
+type On<'r, 'g, 'p, 'a> = WifiOn<'r, OnPhy<'g, 'p, 'a, Time, Placed>>;
 
 impl Wifi {
     /// Wi-Fi on for `body`.
     fn on(
         &mut self,
         phy: &mut Up<'_, '_>,
-        body: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>, UnresetMac<Placed>) -> MacAtRest<Placed>,
+        body: impl FnOnce(
+            &'static Rig,
+            &mut On<'_, '_, '_, '_>,
+            UnresetMac<Placed>,
+        ) -> MacAtRest<Placed>,
     ) {
         let wifi = self.off.take().expect("off between two runs");
         let rig = self.rig;
-        let (off, ()) = rig.alone(wifi.on(phy, async |on, mac| (body(rig, on, mac), ())));
+        let (off, ()) =
+            rig.alone(wifi.on(&mut OnPhy(phy), async |on, mac| (body(rig, on, mac), ())));
         self.off = Some(off);
     }
 
@@ -614,8 +620,8 @@ impl Wifi {
     fn run(
         &mut self,
         phy: &mut Up<'_, '_>,
-        before: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>),
-        during: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>),
+        before: impl FnOnce(&'static Rig, &mut On<'_, '_, '_, '_>),
+        during: impl FnOnce(&'static Rig, &mut On<'_, '_, '_, '_>),
     ) {
         self.on(phy, |rig, on, mac| {
             before(rig, on);
@@ -643,9 +649,9 @@ impl<T, E> From<Result<T, E>> for Op {
     }
 }
 
-fn tune(rig: &Rig, on: &mut On<'_, '_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
+fn tune(rig: &Rig, on: &mut On<'_, '_, '_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
     let channel = Ghz2_4Channel::new(channel, ChannelWidth::Mhz20).expect("a channel");
-    let (phy, wifi) = on.over_and_bus();
+    let (OnPhy(phy), wifi) = on.over_and_bus();
     let Rf::Open(open) = phy.rf() else {
         panic!("RF is open");
     };
@@ -656,8 +662,8 @@ fn tune(rig: &Rig, on: &mut On<'_, '_, '_>, sensor: &Sensor<'_>, channel: u8) ->
         .into()
 }
 
-fn track(rig: &Rig, on: &mut On<'_, '_, '_>, sensor: &Sensor<'_>) -> Op {
-    let (phy, wifi) = on.over_and_bus();
+fn track(rig: &Rig, on: &mut On<'_, '_, '_, '_>, sensor: &Sensor<'_>) -> Op {
+    let (OnPhy(phy), wifi) = on.over_and_bus();
     let Rf::Open(mut open) = phy.rf() else {
         panic!("RF is open");
     };
@@ -689,7 +695,7 @@ fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
     rig.alone(closed.wake()).into()
 }
 
-fn nothing(_: &'static Rig, _: &mut On<'_, '_, '_>) {}
+fn nothing(_: &'static Rig, _: &mut On<'_, '_, '_, '_>) {}
 
 /// The first run after a registration: its pass is due at once.
 fn first_run(wifi: &mut Wifi, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) {
@@ -732,7 +738,7 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, on| assert_eq!(wake(rig, on.over()), Op::Done),
+                        |rig, on| assert_eq!(wake(rig, on.over().0), Op::Done),
                         |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
@@ -766,7 +772,7 @@ fn the_sensor_is_off_while_rf_is_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, on| assert_eq!(wake(rig, on.over()), Op::Done),
+                        |rig, on| assert_eq!(wake(rig, on.over().0), Op::Done),
                         |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
@@ -795,7 +801,8 @@ fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
             let mut phy = register(place, settled, NoopPhyObserver)
                 .await
                 .expect("the devices are ready");
-            let served = rig.wifi().on(&mut phy, async |on, mac| {
+            let mut over = OnPhy(&mut phy);
+            let served = rig.wifi().on(&mut over, async |on, mac| {
                 let Ok(mut run) =
                     Run::begin(on, mac, asked, &mut served_with(rig, &mut powered)).await
                 else {
@@ -1032,7 +1039,7 @@ fn a_failed_wake_is_named_and_takes_the_phy_down() {
                 || (),
                 |wifi, phy, _| {
                     wifi.on(phy, |rig, on, mac| {
-                        assert_eq!(wake(rig, on.over()), Op::Failed);
+                        assert_eq!(wake(rig, on.over().0), Op::Failed);
                         mac.into()
                     });
                 },

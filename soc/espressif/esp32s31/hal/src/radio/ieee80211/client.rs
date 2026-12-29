@@ -3,11 +3,11 @@
 //!
 //! The concurrent split hands Wi-Fi its MAC partition, the enables of the MAC's two interrupt
 //! banks among it (the root hands the first bank's events to its handler); the modem clocks and
-//! every shared register stay with the radio's domain.
+//! every register that others share stay with their owners.
 //!
 //! [`WifiOff::on`] is the one way to have Wi-Fi on: its module's clocks
 //! through the modem clock accounting, with which the modem's register bus is
-//! open, then its power-up (its power gate, its low-power clock), for the
+//! open, then its power-up (the clock gate of its power's block, its low-power clock), for the
 //! length of a body. The body is given the MAC's part and
 //! gives it back at rest ([`MacAtRest`]), or it does not compile. Every way out
 //! of it takes the level down: the power, then the clocks. Neither waits, and
@@ -54,30 +54,29 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
-use crate::radio::domain::{ShowsWifiBus, WifiBusHeld};
+use crate::radio::clocks::{RadioClocks, WifiBusHeld};
 use crate::radio::ieee80211::registers::{
-    MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac,
+    MacPowerInterrupts, MacResetLine, RadioAccess, WifiRxDmaRegisters, WithMac,
 };
-use crate::radio::phy::PhyChannelWidth;
+use crate::radio::partitions::WifiPartition;
+use crate::radio::phy::{PhyChannelWidth, ShowsWifiBus};
 use crate::radio::places::RadioPlaces;
-use crate::{radio::domain::RadioDomain, radio::partitions::WifiPartition};
-use oer_portable_machine_mmio::ChipPlaces;
+use oer_portable_machine_mmio::{ChipPlaces, Places};
+use oer_soc_espressif_esp32s31_pac::instances;
 
-/// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
-/// is on. The registered PHY's guard is one; a host test's is the domain
-/// itself.
+/// What Wi-Fi's level stands on: the radio's clocks, which others hold beside it, and whoever has words in the MAC's
+/// block. The session implements it over the PHY's guard: it alone knows both sides.
 pub trait LendsRadio {
-    /// The placement of the domain's registers.
+    /// Where the registers live.
     type Placement: RadioPlaces;
-    /// Lend the radio's domain.
-    fn radio(&mut self) -> &mut RadioDomain<Self::Placement>;
-}
 
-impl<P: RadioPlaces> LendsRadio for RadioDomain<P> {
-    type Placement = P;
-    fn radio(&mut self) -> &mut RadioDomain<P> {
-        self
-    }
+    /// The radio's clocks.
+    fn clocks(&mut self) -> &mut RadioClocks<Self::Placement>;
+
+    /// Write back the words of others in the MAC's block, which its reset has just cleared, for a
+    /// channel of `width`. Wi-Fi's register bus is open, as `wifi` shows. Only the reset asks for it, in one
+    /// operation with its pulse ([`WifiOn::first_reset`], [`WifiOn::reset_halted`]).
+    fn write_back(&mut self, width: PhyChannelWidth, wifi: &WifiBusHeld);
 }
 
 /// Wi-Fi off: its MAC's registers, neither powered nor clocked.
@@ -110,11 +109,11 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// Up: its module's clocks go on through the modem clock accounting, which
     /// switches on only what no other module holds and opens the modem's
-    /// register bus at the first hold of anything; then its power gate opens
+    /// register bus at the first hold of anything; then the clock gate of its power's block opens
     /// and its low-power clock is selected. The baseband was reset at its
     /// clock's first hold. Last, behind the proof of all that, the WDEVPWR interrupt bank is closed.
     /// Down, at the body's end or at this future's: the low-power clock at its
-    /// reset values, the power gate, the clocks last.
+    /// reset values, the clock gate of its power's block, the module's clocks last.
     ///
     /// The body is given the MAC, its block not reset since the clocks came
     /// on, and gives it back at rest. This future is pinned where it is made.
@@ -178,14 +177,14 @@ impl<'r, R: LendsRadio> Level<'r, R> {
     /// The guard is made before the level's first write, and `mac` is reached behind its last.
     fn up(over: &'r mut R, mac: MacAtRest<R::Placement>) -> (Self, UnresetMac<R::Placement>) {
         let level = Self { over };
-        let mac = mac.clocked(&level.over.radio().hold_wifi().power_up());
+        let mac = mac.clocked(&level.over.clocks().hold_wifi().power_up());
         (level, mac)
     }
 }
 
 impl<R: LendsRadio> Drop for Level<'_, R> {
     fn drop(&mut self) {
-        let mut clocked = self.over.radio().wifi_held();
+        let mut clocked = self.over.clocks().wifi_held();
         clocked.power_down();
         clocked.release();
     }
@@ -205,7 +204,7 @@ impl<'r, R: LendsRadio> WifiOn<'r, R> {
     ///
     /// ```compile_fail,E0277
     /// use oer_portable_machine_mmio::ChipPlaces;
-    /// use oer_soc_espressif_esp32s31_hal::radio::{domain::WithPhy, ieee80211::client::{LendsRadio, WifiOn}};
+    /// use oer_soc_espressif_esp32s31_hal::radio::{clocks::WithPhy, ieee80211::client::{LendsRadio, WifiOn}};
     /// fn on<R: LendsRadio<Placement = ChipPlaces>>(over: &mut R, phy: &WithPhy) {
     ///     let _ = WifiOn::opened(over, phy);
     /// }
@@ -228,7 +227,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     /// own words. It is lent no longer than this borrow, so no longer than Wi-Fi is on.
     ///
     /// ```compile_fail,E0515
-    /// use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
+    /// use oer_soc_espressif_esp32s31_hal::radio::clocks::WifiBusHeld;
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOn};
     /// fn kept<R: LendsRadio>(mut on: WifiOn<'_, R>) -> &'static WifiBusHeld {
     ///     on.over_and_bus().1
@@ -238,23 +237,34 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         (self.over, &self.bus)
     }
 
+    /// Reset the MAC's block and have the others' words in it written back, for a channel of
+    /// `width`. The pulse is the MAC's own, by the line that the clocks lend.
+    fn pulse<T>(
+        &mut self,
+        width: PhyChannelWidth,
+        pulse: impl for<'l> FnOnce(
+            &MacResetLine<'l, <R::Placement as Places>::At<instances::ModemSyscon>>,
+        ) -> T,
+    ) -> T {
+        let mac = pulse(&self.over.clocks().mac_reset());
+        // Nothing of it before the pulse, which would clear it.
+        self.over.write_back(width, &self.bus);
+        mac
+    }
+
     /// The first reset of the MAC's block since its clocks came on, and the
     /// write-back of what the block's other owners keep in it, for a channel of
     /// `width`. A few writes and one read, with no wait and no failure.
     ///
     /// The pulse is `modem_clock_module_mac_reset(PERIPH_WIFI_MODULE)`'s,
     /// through `modem_syscon_ll_reset_wifimac`; the write-back is
-    /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`](crate::radio::modem::SharedRadioRegisters::write_back_wifi_mac_foreign_words).
+    /// [`LendsRadio::write_back`].
     pub fn first_reset(
         &mut self,
         mac: UnresetMac<R::Placement>,
         width: PhyChannelWidth,
     ) -> ResetMac<R::Placement> {
-        mac.bring(|mac| {
-            self.over
-                .radio()
-                .reset_wifi_mac_block(width, &self.bus, |line| mac.first_reset(line))
-        })
+        mac.bring(|mac| self.pulse(width, |line| mac.first_reset(line)))
     }
 
     /// The reset that ends every stop, after the walker's edge and the MAC's
@@ -279,11 +289,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         halted: HaltedMac<R::Placement>,
         width: PhyChannelWidth,
     ) -> ResetMac<R::Placement> {
-        let mut mac = halted.bring(|mac| {
-            self.over
-                .radio()
-                .reset_wifi_mac_block(width, &self.bus, |line| mac.reset(line))
-        });
+        let mut mac = halted.bring(|mac| self.pulse(width, |line| mac.reset(line)));
         mac.erase_keys();
         mac
     }
