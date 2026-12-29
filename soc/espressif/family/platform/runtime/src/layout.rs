@@ -11,10 +11,11 @@ include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 #[expect(unsafe_code, reason = "the linker script symbols")]
 // The block is sound: the runtime linker script and generated vectors define these address
 // markers. Zero-size byte arrays and repr(C) VectorEntry markers read no code,
-// stack memory or memory at an absolute symbol's value. The one sized item,
-// `__runtime_payload_crc32`, is the stage-two header's 4-byte-aligned CRC word
-// in the loaded image (`.runtime.header`), readable for the whole runtime;
-// every bit pattern is a valid `u32`.
+// stack memory or memory at an absolute symbol's value. The two sized items are
+// 4-byte-aligned words that the scripts place, readable for the whole runtime and
+// valid by every bit pattern: `__runtime_payload_crc32`, the stage-two header's CRC word
+// in the loaded image (`.runtime.header`), and `__runtime_code_spans`, whose length the
+// render of the script and of this declaration share, in `.critical.data`.
 unsafe extern "C" {
     section_markers!();
     stack_markers!();
@@ -34,12 +35,14 @@ pub fn payload_crc32() -> u32 {
 }
 
 /// The ends of each span that holds the image's code: its text, the strict code and the hot one.
+///
+/// The link writes them as words of the SRAM. An array of the symbols' addresses is a constant, and the
+/// compiler may put a constant's words into the code that reads it, wherever the array lies: the fatal
+/// path would then name memory that it may not touch.
 #[cfg(chip_vectors)]
-pub(crate) const CODE: [[&[u8; 0]; 2]; 3] = [
-    [&__runtime_text_start, &__runtime_text_end],
-    [&__runtime_isr_text_start, &__runtime_isr_text_end],
-    [&__runtime_hot_text_start, &__runtime_hot_text_end],
-];
+pub(crate) fn code_spans() -> [[u32; 2]; CODE_SPANS] {
+    __runtime_code_spans
+}
 
 /// The linked image's sections and stacks, as address ranges.
 #[derive(Clone, Debug, Eq, PartialEq)]
