@@ -20,8 +20,9 @@
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
+use oer_portable_machine_mmio::{Block, Placement, hook::Hooked};
 use oer_portable_machine_model::{
-    Access, Answers, BlockFacts, BlockWords, Direction, Entry, EntryIndex, Read, Region,
+    Access, Answers, BlockFacts, BlockWords, Direction, Entry, EntryIndex, Probe, Read, Region,
     RunInstant, Width, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
@@ -380,14 +381,8 @@ pub struct Command {
 /// data field too); `None` for every other access. The order of a
 /// record's accesses is [`bus_view`]'s.
 pub fn command_of(access: &Access) -> Option<Command> {
-    let host = control_word(access)?;
-    let (direction, address, byte) = command(access.value, host)?;
-    Some(Command {
-        host,
-        direction,
-        address,
-        byte,
-    })
+    let (host, control) = control_of(access)?;
+    Some(control.command(host))
 }
 
 /// One entry of the bus's view beside the record's accesses: a command of
@@ -432,7 +427,7 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
             }
             Entry::Access(access) => access,
         };
-        let Some(host) = control_word(&access) else {
+        let Some((host, control)) = control_of(&access) else {
             view.push((at, Entry::Access(access)));
             continue;
         };
@@ -440,30 +435,19 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
             Host::Host0 => &mut reading[0],
             Host::Host1 => &mut reading[1],
         };
-        let Some((direction, address, byte)) = command(access.value, host) else {
-            continue;
-        };
         match access.direction {
             Direction::Write => {
-                *slot = match direction {
+                *slot = match control.direction {
                     ReadWrite::Read => Some(view.len()),
                     ReadWrite::Write => None,
                 };
-                view.push((
-                    at,
-                    Entry::Mark(OnTheBus::Command(Command {
-                        host,
-                        direction,
-                        address,
-                        byte,
-                    })),
-                ));
+                view.push((at, Entry::Mark(OnTheBus::Command(control.command(host)))));
             }
-            Direction::Read if !busy(access.value, host) => {
+            Direction::Read if !control.is_busy => {
                 if let Some((_, Entry::Mark(OnTheBus::Command(command)))) =
                     slot.and_then(|index| view.get_mut(index))
                 {
-                    command.byte = byte;
+                    command.byte = control.byte;
                 }
             }
             Direction::Read => {}
@@ -472,12 +456,63 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
     view
 }
 
-/// The host whose control word `access` reaches, a whole word.
-fn control_word(access: &Access) -> Option<Host> {
-    match access.width {
-        Width::Word => host_of(access.region, access.offset),
-        Width::Byte => None,
+/// What a host's control word says.
+#[derive(Clone, Copy)]
+struct Control {
+    direction: ReadWrite,
+    address: Address,
+    byte: u8,
+    is_busy: bool,
+}
+
+impl Control {
+    /// Of `host`'s word, read once by the PAC's accessors.
+    fn of<P: Placement>(master: &I2cAnaMst<P>, host: Host) -> Self {
+        match host {
+            Host::Host0 => {
+                let word = master.read_i2c0_ctrl();
+                Self {
+                    direction: word.read_write(),
+                    address: Address::new(word.slave_addr(), word.slave_reg_addr()),
+                    byte: word.data(),
+                    is_busy: word.i2c0_busy(),
+                }
+            }
+            Host::Host1 => {
+                let word = master.read_i2c1_ctrl();
+                Self {
+                    direction: word.read_write(),
+                    address: Address::new(word.slave_addr(), word.slave_reg_addr()),
+                    byte: word.data(),
+                    is_busy: word.i2c1_busy(),
+                }
+            }
+        }
     }
+
+    const fn command(self, host: Host) -> Command {
+        Command {
+            host,
+            direction: self.direction,
+            address: self.address,
+            byte: self.byte,
+        }
+    }
+}
+
+/// The host whose control word `access` reaches, a whole word, and what the word says.
+fn control_of(access: &Access) -> Option<(Host, Control)> {
+    if access.width != Width::Word {
+        return None;
+    }
+    [Host::Host0, Host::Host1].into_iter().find_map(|host| {
+        let control = access.by(|at| {
+            let master: I2cAnaMst<Hooked<'_, Probe, instances::I2cAnaMst>> =
+                I2cAnaMst::new(Block::hooked(at));
+            Control::of(&master, host)
+        })?;
+        Some((host, control))
+    })
 }
 
 /// The host whose control word is at `offset` of `region`.
@@ -520,34 +555,8 @@ fn is_reset(written: u32, host: Host) -> bool {
 fn command(written: u32, host: Host) -> Option<(ReadWrite, Address, u8)> {
     let mut words = copy(written, host);
     let master = I2cAnaMst::host(&mut words).ok()?;
-    Some(match host {
-        Host::Host0 => {
-            let word = master.read_i2c0_ctrl();
-            (
-                word.read_write(),
-                Address::new(word.slave_addr(), word.slave_reg_addr()),
-                word.data(),
-            )
-        }
-        Host::Host1 => {
-            let word = master.read_i2c1_ctrl();
-            (
-                word.read_write(),
-                Address::new(word.slave_addr(), word.slave_reg_addr()),
-                word.data(),
-            )
-        }
-    })
-}
-
-/// Whether a host's control word as read holds its busy bit, by the PAC's
-/// getter over a copy of the master.
-fn busy(read: u32, host: Host) -> bool {
-    let mut words = copy(read, host);
-    I2cAnaMst::host(&mut words).is_ok_and(|master| match host {
-        Host::Host0 => master.read_i2c0_ctrl().i2c0_busy(),
-        Host::Host1 => master.read_i2c1_ctrl().i2c1_busy(),
-    })
+    let control = Control::of(&master, host);
+    Some((control.direction, control.address, control.byte))
 }
 
 /// `word` with a host's busy bit set in its control word. The bit is
