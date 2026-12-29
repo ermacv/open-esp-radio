@@ -8,7 +8,8 @@ use core::marker::PhantomData;
 
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
-use super::registers::{RadioPhyRegisters, RadioPlacement};
+use super::registers::RadioPhyRegisters;
+use crate::radio::places::RadioPlaces;
 
 /// The power and clock words of the radio's PMU and HP_SYS_CLKRST parts,
 /// which answer whatever the modem's state.
@@ -86,7 +87,7 @@ pub enum BasebandClosed {
     GatedInReset { clk_conf1: u32 },
 }
 
-impl<P: RadioPlacement> RadioPhyRegisters<P> {
+impl<P: RadioPlaces> RadioPhyRegisters<P> {
     /// The Wi-Fi baseband open behind the open modem register bus `_bus`:
     /// its proof, or what keeps it closed. Reads `CLK_CONF1` and
     /// `MODEM_RST_CONF`; writes nothing.

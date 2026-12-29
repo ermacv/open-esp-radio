@@ -5,8 +5,8 @@
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
 
 use crate::radio::domain::{PhyHardware, WithCalibration};
-use crate::radio::phy::registers::journal::JournalPlacement;
 use crate::radio::phy::registers::journal::with_hardware;
+use crate::radio::places::journal::JournalPlaces;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 pub(crate) type Devices = PhyDevices<AsWritten>;
 
 /// The placement of a PHY over a journal whose reads `A` answers.
-pub(crate) type Placement<'a, A = Devices> = JournalPlacement<'a, A, Unmarked>;
+pub(crate) type Placement<'a, A = Devices> = JournalPlaces<'a, A, Unmarked>;
 
 /// A PHY over a journal whose reads `A` answers.
 pub(crate) type Hardware<'h, 'a, A = Devices> = PhyHardware<'h, Placement<'a, A>, WithCalibration>;

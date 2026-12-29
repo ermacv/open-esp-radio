@@ -26,8 +26,8 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, RunDu
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
@@ -49,7 +49,7 @@ use crate::{
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
-    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    JournalPlaces<'b, A, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

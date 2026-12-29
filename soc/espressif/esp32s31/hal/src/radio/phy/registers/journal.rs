@@ -2,58 +2,19 @@
 //! memory of the instance that its placement names, as the parts stand over
 //! the device's words.
 
-use oer_ip_espressif_wifi_bb_block::clocked::clocks;
-use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
+use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Answers, JournalLog, Region};
 use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::{PhyPlacement, RadioPhyParts, RadioPhyRegisters, RadioPlacement};
+use super::{RadioPhyParts, RadioPhyRegisters};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
 use crate::radio::{
-    domain::{PhyHardware, WithCalibration, WithCoexistence},
+    domain::{PhyHardware, WithCalibration},
     phy::route::PhyRouteState,
+    places::journal::{InJournal, JournalPlaces},
 };
 use crate::system::owner::SensedHardware;
-
-/// The placement of the blocks of the instance `I` over a journal whose test
-/// marks it with `M`.
-type Journal<'a, A, M, I> = Hooked<'a, JournalLog<A, M>, I>;
-
-impl<A: Answers, M: Copy> ClockedBy<clocks::Bus, WithCalibration>
-    for Journal<'_, A, M, instances::WifiBb>
-{
-}
-impl<A: Answers, M: Copy>
-    ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>
-    for Journal<'_, A, M, instances::Coex>
-{
-}
-
-/// The placement of every block over one journal.
-pub struct JournalPlacement<'a, A: Answers, M>(core::marker::PhantomData<&'a JournalLog<A, M>>);
-
-impl<'a, A: Answers, M: Copy> PhyPlacement for JournalPlacement<'a, A, M> {
-    type Fe = Journal<'a, A, M, instances::Fe>;
-    type WifiBb = Journal<'a, A, M, instances::WifiBb>;
-    type WifiMac = Journal<'a, A, M, instances::WifiMac>;
-}
-
-impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
-    type HpClock = Journal<'a, A, M, instances::HpSysClkrst>;
-    type Pmu = Journal<'a, A, M, instances::Pmu>;
-    type ModemSyscon = Journal<'a, A, M, instances::ModemSyscon>;
-    type ModemLpcon = Journal<'a, A, M, instances::ModemLpcon>;
-    type LpAon = Journal<'a, A, M, instances::LpAonClkrst>;
-    type LpPeri = Journal<'a, A, M, instances::LpPericlkrst>;
-    type Tsens = Journal<'a, A, M, instances::LpTsens>;
-    type I2c = Journal<'a, A, M, instances::I2cAnaMst>;
-    type I2cRam = Journal<'a, A, M, instances::I2cAnaMstMem>;
-    type BtBb = Journal<'a, A, M, instances::BtBb>;
-    type ModemDatadump = Journal<'a, A, M, instances::ModemDatadump>;
-    type Coex = Journal<'a, A, M, instances::Coex>;
-    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Self::Coex>;
-}
 
 /// Make in `log` the memory of each block that the radio's parts stand over, the PHY's and the MAC's, every word
 /// `fill`: for a run that reaches them by address, as executed code does. Parts that are placed make their own.
@@ -89,7 +50,7 @@ pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
 /// route state, as the radio domain lends them to the PHY's right.
 pub fn with_hardware<A: Answers, M: Copy, R>(
     log: &JournalLog<A, M>,
-    run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>, WithCalibration>) -> R,
+    run: impl FnOnce(&mut PhyHardware<'_, JournalPlaces<'_, A, M>, WithCalibration>) -> R,
 ) -> R {
     with_sensed_hardware(log, |sensed| run(sensed.hardware_mut()))
 }
@@ -99,7 +60,7 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
 /// power is its owner's, not the procedure's under test.
 pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlaces<'l, A, M>, WithCalibration>) -> R,
 ) -> R {
     with_hardware_and_sensor(log, |hardware, sensor, _supply| {
         let mut range = oer_ip_espressif_tsens_block::RangeSince::Stands;
@@ -115,9 +76,9 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
 pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     run: impl for<'h> FnOnce(
-        PhyHardware<'h, JournalPlacement<'l, A, M>, WithCalibration>,
-        &'h mut Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
-        &'h mut SensorSupply<JournalPlacement<'l, A, M>>,
+        PhyHardware<'h, JournalPlaces<'l, A, M>, WithCalibration>,
+        &'h mut Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+        &'h mut SensorSupply<JournalPlaces<'l, A, M>>,
     ) -> R,
 ) -> R {
     let Parts {
@@ -146,10 +107,10 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
 pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     run: impl FnOnce(
-        crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>,
+        crate::radio::domain::PhyModule<'_, JournalPlaces<'l, A, M>>,
         (
-            Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
-            SensorSupply<JournalPlacement<'l, A, M>>,
+            Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+            SensorSupply<JournalPlaces<'l, A, M>>,
         ),
     ) -> R,
 ) -> R {
@@ -173,7 +134,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
 /// test of its operations on another part of the same journal runs on.
 pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    run: impl FnOnce(crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>) -> R,
+    run: impl FnOnce(crate::radio::domain::RadioDomain<JournalPlaces<'l, A, M>>) -> R,
 ) -> R {
     let Parts { registers, .. } = parts(log);
     run(domain(log, registers))
@@ -182,8 +143,8 @@ pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(
 /// The radio's domain of `registers`.
 fn domain<'l, A: Answers, M: Copy>(
     log: &'l JournalLog<A, M>,
-    registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
-) -> crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>> {
+    registers: RadioPhyRegisters<JournalPlaces<'l, A, M>>,
+) -> crate::radio::domain::RadioDomain<JournalPlaces<'l, A, M>> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
         phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect::new(
             Block::hooked(log),
@@ -206,7 +167,7 @@ fn domain<'l, A: Answers, M: Copy>(
 /// The radio's share of a clock tree over `log`'s memory. No access.
 fn reference<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> crate::radio::domain::Reference {
     let (_trunk, shares) = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(
-        pac::hp_sys_clkrst::HpSysClkrstBootClock::<Journal<'_, A, M, instances::HpSysClkrst>>::new(
+        pac::hp_sys_clkrst::HpSysClkrstBootClock::<InJournal<'_, A, M, instances::HpSysClkrst>>::new(
             Block::hooked(log),
         ),
     )
@@ -241,17 +202,17 @@ mod modules {
 
 /// The analog bus over a journal.
 type Bus<'l, A, M> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
-    Journal<'l, A, M, instances::I2cAnaMst>,
-    Journal<'l, A, M, instances::I2cAnaMstMem>,
+    InJournal<'l, A, M, instances::I2cAnaMst>,
+    InJournal<'l, A, M, instances::I2cAnaMstMem>,
 >;
 
 /// The parts over a journal's memories: the PHY's registers, the analog
 /// bus, the temperature sensor and what it stands on.
 struct Parts<'l, A: Answers, M: Copy> {
-    registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
+    registers: RadioPhyRegisters<JournalPlaces<'l, A, M>>,
     bus: Bus<'l, A, M>,
-    sensor: Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
-    sensor_supply: SensorSupply<JournalPlacement<'l, A, M>>,
+    sensor: Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+    sensor_supply: SensorSupply<JournalPlaces<'l, A, M>>,
 }
 
 /// The parts over `log`.

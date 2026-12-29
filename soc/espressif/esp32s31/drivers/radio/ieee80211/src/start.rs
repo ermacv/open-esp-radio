@@ -9,8 +9,9 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{HaltedMac, PreparedMac, ReadyMac, ResetMac, StartingMac},
     init::{MacColdStartConfig, MacDelayEntropy, Started},
-    registers::{MacPlacement, WifiRxDmaRegisters},
+    registers::WifiRxDmaRegisters,
 };
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 /// The wait between two looks at the ready edge.
 const BETWEEN_LOOKS: Duration = Duration::from_micros(10);
@@ -25,7 +26,7 @@ pub enum NotReady {
 }
 
 /// A MAC that was asked to start, with the times of its looks at the ready edge.
-pub struct Preparing<M: MacPlacement> {
+pub struct Preparing<M: RadioPlaces> {
     mac: StartingMac<M>,
     /// The next look.
     look: Instant,
@@ -35,7 +36,7 @@ pub struct Preparing<M: MacPlacement> {
 
 /// What a look came to.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
-pub enum Looked<M: MacPlacement> {
+pub enum Looked<M: RadioPlaces> {
     /// It is ready to be configured.
     Ready(ReadyMac<M>),
     /// It is looked at again at [`Preparing::next`].
@@ -44,7 +45,7 @@ pub enum Looked<M: MacPlacement> {
     Never(HaltedMac<M>),
 }
 
-impl<M: MacPlacement> Preparing<M> {
+impl<M: RadioPlaces> Preparing<M> {
     /// Ask `mac` to start at `now`, its ready edge due within `within`. The first look is at once.
     ///
     /// # Errors
@@ -102,7 +103,7 @@ impl<M: MacPlacement> Preparing<M> {
 /// # Errors
 ///
 /// Why it is not prepared, with the MAC given up: its way home is its block's reset.
-pub async fn prepare<M: MacPlacement, S: MacDelayEntropy, T: Timer>(
+pub async fn prepare<M: RadioPlaces, S: MacDelayEntropy, T: Timer>(
     mac: ResetMac<M>,
     walker: &mut WifiRxDmaRegisters<M>,
     platform: &mut S,

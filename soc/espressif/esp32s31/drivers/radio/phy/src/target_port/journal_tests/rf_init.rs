@@ -19,8 +19,8 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Configuration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -50,7 +50,7 @@ use crate::{
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
-    JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>,
+    JournalPlaces<'b, A, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

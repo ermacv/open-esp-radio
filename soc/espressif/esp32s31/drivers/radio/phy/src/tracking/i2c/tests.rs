@@ -3,8 +3,8 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -100,7 +100,7 @@ fn journalled(
         &RunCounter<'_, Devices>,
         &mut SensedHardware<
             '_,
-            JournalPlacement<'_, Devices, oer_portable_machine_model::Unmarked>,
+            JournalPlaces<'_, Devices, oer_portable_machine_model::Unmarked>,
             oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
         >,
     ),

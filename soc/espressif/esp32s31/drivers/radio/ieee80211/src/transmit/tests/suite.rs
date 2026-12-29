@@ -119,12 +119,12 @@ pub(crate) trait Seat {
 }
 
 /// The book and the device alone.
-struct TheDevice<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
+struct TheDevice<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> {
     port: SuitePort<'a, 'm, M, B>,
     reset: &'a ResetMac<M>,
 }
 
-impl<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> Seat for TheDevice<'a, 'm, M, B> {
+impl<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> Seat for TheDevice<'a, 'm, M, B> {
     type Port = SuitePort<'a, 'm, M, B>;
     type Caps = ModelCaps;
     fn port(&mut self) -> &mut Self::Port {

@@ -3,7 +3,8 @@
 //! it asks beside the MAC.
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
-use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::{RadioAccess, WifiBus, WifiRxDmaRegisters};
+use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
@@ -64,14 +65,14 @@ const COLD_PRIORITIES: ColdPriorities = ColdPriorities {
 
 /// What the MAC answered to one look at its ready edge.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
-pub enum Started<M: MacPlacement> {
+pub enum Started<M: RadioPlaces> {
     /// It is ready to be configured.
     Ready(ReadyMac<M>),
     /// Not yet: it is looked at again, or given up.
     Pending(StartingMac<M>),
 }
 
-impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
+impl<M: RadioPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
     /// The first part of the one cold preparation of this reset: the MAC is asked to start
     /// ([`AtReset::start`]). `walker` is the receive walker's registers, lent for its enable.
     ///
@@ -82,7 +83,7 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
     }
 }
 
-impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
+impl<M: RadioPlaces> RadioAccess<M, Starting<M::WifiMac>> {
     /// The second part: the ready edge, looked at once ([`Starting::look`]). How often and how long
     /// is its caller's.
     pub fn look(self) -> Started<M> {
@@ -96,19 +97,19 @@ impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
 
 /// What the MAC's configuration asks of what lies beside it, of this chip: the platform's answer,
 /// and Wi-Fi's words of the baseband and of the MAC's timers.
-struct Around<'c, M: MacPlacement, S> {
+struct Around<'c, M: RadioPlaces, S> {
     beside: &'c mut RadioAccess<M, ()>,
     platform: &'c mut S,
     slow_clock: SlowClockPeriod,
 }
 
-impl<M: MacPlacement, S: MacDelayEntropy> Beside<M::Mac> for Around<'_, M, S> {
+impl<M: RadioPlaces, S: MacDelayEntropy> Beside<M::WifiMac> for Around<'_, M, S> {
     const PRIORITIES: ColdPriorities = COLD_PRIORITIES;
 
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(self.platform.mac_delay_random())
     }
-    fn low_rate_off(&mut self, bus: BusClocked<'_, M::Mac>) {
+    fn low_rate_off(&mut self, bus: BusClocked<'_, M::WifiMac>) {
         self.beside
             .baseband_rx
             .clocked(&WifiBus::of(bus))
@@ -121,7 +122,7 @@ impl<M: MacPlacement, S: MacDelayEntropy> Beside<M::Mac> for Around<'_, M, S> {
     }
 }
 
-impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
+impl<M: RadioPlaces> RadioAccess<M, Ready<M::WifiMac>> {
     /// The last part: the role-neutral configuration of the MAC, one stretch without a wait
     /// ([`Ready::configure`], whose order it is). `platform` gives the random number of the delay,
     /// `walker` is the receive walker's registers, `units` how many of one PPDU's units one interrupt

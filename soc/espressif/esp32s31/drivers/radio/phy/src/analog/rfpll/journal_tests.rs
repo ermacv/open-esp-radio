@@ -739,7 +739,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
 
 type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
     'h,
-    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+    oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
         'a,
         Devices<S>,
         oer_portable_machine_model::Unmarked,
@@ -781,7 +781,7 @@ fn vendor_direct<S: AnalogSpace>(
 pub(crate) type JournalOver<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
         'h,
-        oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+        oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<
             'a,
             A,
             oer_portable_machine_model::Unmarked,

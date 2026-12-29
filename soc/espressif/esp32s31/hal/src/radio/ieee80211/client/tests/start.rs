@@ -35,7 +35,8 @@ use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
 
-use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus};
+use crate::radio::ieee80211::registers::{RadioAccess, WifiBus};
+use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 
@@ -158,14 +159,14 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
 }
 
 /// What the configuration asks beside the MAC, each answer written out.
-struct Written<'c, M: MacPlacement>(&'c mut RadioAccess<M, ()>);
+struct Written<'c, M: RadioPlaces>(&'c mut RadioAccess<M, ()>);
 
 /// A priority, written out.
 const fn pti<const NUMBER: u32>() -> Pti {
     Pti::from_bits(U32::constant::<NUMBER>())
 }
 
-impl<M: MacPlacement> Beside<M::Mac> for Written<'_, M> {
+impl<M: RadioPlaces> Beside<M::WifiMac> for Written<'_, M> {
     /// Events 1, 3, 10 and 15 have 5, 7, 3 and 1.
     ///
     /// SOURCE: `BLOB_LIBCOEX_PTI_TABLE`.
@@ -188,7 +189,7 @@ impl<M: MacPlacement> Beside<M::Mac> for Written<'_, M> {
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(3)
     }
-    fn low_rate_off(&mut self, bus: BusClocked<'_, M::Mac>) {
+    fn low_rate_off(&mut self, bus: BusClocked<'_, M::WifiMac>) {
         self.0
             .baseband_rx
             .clocked(&WifiBus::of(bus))

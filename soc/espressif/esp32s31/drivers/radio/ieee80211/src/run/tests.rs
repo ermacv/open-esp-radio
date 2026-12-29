@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;
 
@@ -25,7 +25,7 @@ use crate::NoHandler;
 
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
-type Placement<'l> = JournalPlacement<'l, Model, Unmarked>;
+type Placement<'l> = JournalPlaces<'l, Model, Unmarked>;
 type TestRun<'l> = MacRun<Placement<'l>, Silent>;
 
 const READY: BusyFor = BusyFor::Time(RunDuration::from_micros(3));

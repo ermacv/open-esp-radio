@@ -1,11 +1,12 @@
 //! phy register and hardware operations.
 
+use crate::radio::places::{Places, RadioPlaces};
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::{clocked::Clocked, registers as wifi_bb};
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, Radio, RadioSupply};
-use registers::RadioPlacement;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::system::owner::{CalibrationAccess, SharedPhyAccess, SharedPhyContext};
 
@@ -42,18 +43,20 @@ pub use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 
 /// The placement of the front end of the PHY that `R` lends.
 type FrontEnd<R> =
-    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::PhyPlacement>::Fe;
+    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as Places>::At<instances::Fe>;
 
 /// The placement of the Wi-Fi baseband of the PHY that `R` lends.
 type Baseband<R> =
-    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::PhyPlacement>::WifiBb;
+    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiBb;
 
 /// The placement of the words of the Wi-Fi MAC's aperture that the PHY that `R` lends has.
 type MacWords<R> =
-    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::PhyPlacement>::WifiMac;
+    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as RadioPlaces>::WifiMac;
 
 /// The placement of the modem's system words of the PHY that `R` lends.
-type Modem<R> = <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::RadioPlacement>::ModemSyscon;
+type Modem<R> = <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as Places>::At<
+    instances::ModemSyscon,
+>;
 
 /// The parallel bus to the RF circuits, lent.
 pub fn pbus<R: SharedPhyAccess + ?Sized>(registers: &mut R) -> &mut fe::Pbus<FrontEnd<R>> {
@@ -118,10 +121,9 @@ pub fn front_end_data<R: SharedPhyAccess + ?Sized>(
 /// The bus to the analog registers with the memory of its commands, lent.
 pub fn analog_bus<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
-    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::RadioPlacement>::I2c,
-    <<R as crate::system::owner::sealed::SharedPhyAccess>::Placement as registers::RadioPlacement>::I2cRam,
->{
+) -> &mut crate::radio::places::RadioAnalogBus<
+    <R as crate::system::owner::sealed::SharedPhyAccess>::Placement,
+> {
     crate::system::owner::analog_bus_mut(registers)
 }
 
@@ -189,14 +191,14 @@ pub fn mac_i2c_tx_rate<R: SharedPhyAccess + ?Sized>(
 /// bus.
 pub fn radio_supply<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut RadioSupply<<R::Placement as RadioPlacement>::Pmu> {
+) -> &mut RadioSupply<<R::Placement as Places>::At<instances::Pmu>> {
     &mut crate::phy_blocks_mut(registers).radio_supply
 }
 
 /// The active state's clock power, lent: the front end's and its baseband's are the PHY's.
 pub fn active_power<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
-) -> &mut ActivePower<Radio, <R::Placement as RadioPlacement>::Pmu> {
+) -> &mut ActivePower<Radio, <R::Placement as Places>::At<instances::Pmu>> {
     &mut crate::phy_blocks_mut(registers).active_power
 }
 

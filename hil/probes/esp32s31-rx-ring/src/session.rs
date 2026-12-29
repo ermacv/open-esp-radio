@@ -42,7 +42,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
+use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
 /// What the owner asks of the session.
@@ -592,7 +592,7 @@ struct Ends<'l, N: QueueNotify + 'static> {
 async fn run<'t, N: QueueNotify>(
     on: &mut WifiOn<'_, Phy<'_, '_, 't>>,
     mac: UnresetMac,
-    asked: Asked<'_, N, Chip>,
+    asked: Asked<'_, N, ChipPlaces>,
     ends: Ends<'_, N>,
     kept: &mut Kept<'_>,
     sensor: &mut Powered<'_, SensorSupply>,

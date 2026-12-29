@@ -46,7 +46,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSuppl
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -75,12 +75,12 @@ pub(in crate::target_port) enum RfState {
 /// The PHY's one place in its owner's frame. [`PhyPlace::place`] makes it
 /// where it lives, the PHY's take; a registration borrows it for the guard's
 /// life.
-pub struct PhyPlace<'a, T, P = ChipPlacement>
+pub struct PhyPlace<'a, T, P = ChipPlaces>
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     pub(in crate::target_port) module: PhyModule<'a, P>,
     pub(in crate::target_port) state: PhyState,
@@ -113,7 +113,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// Make the PHY's place in `slot` over its `module`, and write the
     /// production state. It
@@ -141,7 +141,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// The radio's domain, reached through the place while no guard holds
     /// it.
@@ -160,19 +160,19 @@ where
 /// The registered PHY: the borrow of its place, one word. Letting it go
 /// takes the PHY down, whatever RF's state.
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct Phy<'p, 'a, T, P = ChipPlacement>(pub(in crate::target_port) &'p mut PhyPlace<'a, T, P>)
+pub struct Phy<'p, 'a, T, P = ChipPlaces>(pub(in crate::target_port) &'p mut PhyPlace<'a, T, P>)
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement;
+    P: RadioPlaces;
 
 impl<T, P> Drop for Phy<'_, '_, T, P>
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     fn drop(&mut self) {
         let PhyPlace {
@@ -185,12 +185,12 @@ where
 }
 
 /// The view of the state RF is in ([`Phy::rf`]).
-pub enum Rf<'g, 'a, T, P = ChipPlacement>
+pub enum Rf<'g, 'a, T, P = ChipPlaces>
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     Open(RfOpen<'g, 'a, T, P>),
     Closed(RfClosed<'g, 'a, T, P>),
@@ -206,7 +206,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     type Placement = P;
     fn radio(&mut self) -> &mut RadioDomain<P> {
@@ -219,7 +219,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// The view of the state RF is in.
     pub fn rf(&mut self) -> Rf<'_, 'a, T, P> {
@@ -245,12 +245,12 @@ where
 
 /// RF open, with the PHY module's clocks held: the operations of that
 /// state. Two words: the place's borrow and the channel tuned last.
-pub struct RfOpen<'g, 'a, T, P = ChipPlacement>
+pub struct RfOpen<'g, 'a, T, P = ChipPlaces>
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     place: &'g mut PhyPlace<'a, T, P>,
     channel: ChannelRequest,
@@ -258,12 +258,12 @@ where
 
 /// RF closed while the registration stays, with the PHY module's clocks
 /// released: a wake alone. Two words: the place's borrow and the channel.
-pub struct RfClosed<'g, 'a, T, P = ChipPlacement>
+pub struct RfClosed<'g, 'a, T, P = ChipPlaces>
 where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     place: &'g mut PhyPlace<'a, T, P>,
     channel: ChannelRequest,
@@ -276,7 +276,7 @@ macro_rules! registered_view {
             T: oer_portable_time_contracts_clock::Clock
                 + oer_portable_time_contracts_settle::SettleCounter
                 + crate::wait::WaitTally,
-            P: RadioPlacement,
+            P: RadioPlaces,
         {
             /// The registered state.
             pub fn state(&self) -> &PhyState {
@@ -333,7 +333,7 @@ where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
     O: PhyObserver,
 {
     // The guard first: from here every way out takes the PHY down, the
@@ -379,7 +379,7 @@ where
     T: oer_portable_time_contracts_clock::Clock
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// The PHY's registers while RF is open: a probe's reading of what the
     /// hardware holds.
@@ -512,7 +512,7 @@ where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// Close RF: the last `esp_phy_disable`. The temperature preflight (over
     /// the settled `sensor`, which this operation takes) and `phy_close_rf` run
@@ -571,7 +571,7 @@ where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
-    P: RadioPlacement,
+    P: RadioPlaces,
 {
     /// Wake RF from the retained registration: a later first
     /// `esp_phy_enable`. `PHY` and `PHY_CALIBRATION` are held again;
@@ -643,9 +643,7 @@ where
 /// that misses its bound is in the answer, and the rest goes on. Generic
 /// over the module's placement, so that a host test runs it over a
 /// journal.
-pub(crate) fn take_down_hardware<
-    P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
->(
+pub(crate) fn take_down_hardware<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
     timer: &(
          impl oer_portable_time_contracts_clock::Clock
          + oer_portable_time_contracts_settle::SettleCounter
