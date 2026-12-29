@@ -1,16 +1,18 @@
 //! The pair of `phy_open_i2c_xpd_new`: the library's opening of the analog
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
-use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Access, Direction, JournalLog, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    open_i2c_power, open_i2c_xpd,
+    known_values, open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
+use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -18,6 +20,10 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::{
+    analog_bus::{Command, ReadWrite},
+    regions,
+};
 
 use super::{Devices, Pair, Start, Step};
 
@@ -26,7 +32,8 @@ use super::{Devices, Pair, Start, Step};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OpenI2c {
     /// `phy_open_i2c_xpd_new(true)`, the registration's: ours
-    /// `open_i2c_xpd`, the pre-delay registers, the 100 µs, then the power.
+    /// `open_i2c_xpd`, the pre-delay registers, the 100 µs, then the power; and behind it
+    /// `known_values`.
     WithDelay,
     /// `phy_open_i2c_xpd_new(false)`, the wake's: ours `open_i2c_power`.
     PowerOnly,
@@ -39,7 +46,7 @@ const CASES: [OpenI2c; 2] = [OpenI2c::WithDelay, OpenI2c::PowerOnly];
 pub const PAIR: Pair<OpenI2c> = Pair {
     name: "open-i2c-xpd",
     vendor: "phy_open_i2c_xpd_new",
-    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{open_i2c_xpd, open_i2c_power}",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{open_i2c_xpd, known_values, open_i2c_power}",
     start: Start::InLibrary,
     first: None,
     arguments,
@@ -58,8 +65,12 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         "the tie's set writes its trigger without a read",
         "the peripheral (SAR) analog I2C's power and reset are the sensor's",
         "the SDM poll counts its samples, not the MAC's time",
+        "a registration's fields that a failed one can leave on or out are written behind it",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Start {
+        pair: |vendor| expected(PAIR_FOUND, vendor),
+        in_run: |vendor| expected(RUN_FOUND, vendor),
+    },
 };
 
 /// The vendor's argument: `true` for the registration's call.
@@ -100,18 +111,20 @@ fn run_ours<'c>(
     with_sensed_hardware(log, |hardware| {
         let ended = match case {
             OpenI2c::WithDelay => crate::ours::to_end(
-                open_i2c_xpd::<_>(counter, hardware, &mut record, WaitSite::ColdOpenI2c),
+                async {
+                    open_i2c_xpd::<_>(counter, hardware, &mut record, WaitSite::ColdOpenI2c)
+                        .await?;
+                    known_values(counter, hardware, &mut record)
+                },
                 crate::registration::POLLS,
             ),
-            OpenI2c::PowerOnly => Some(open_i2c_power::<_>(
-                counter,
-                hardware,
-                &mut record,
-                WaitSite::WakeOpenI2c,
-            )),
+            OpenI2c::PowerOnly => Some(
+                open_i2c_power::<_>(counter, hardware, &mut record, WaitSite::WakeOpenI2c)
+                    .map(|_| ()),
+            ),
         };
         match ended {
-            Some(Ok(_)) => Ok(()),
+            Some(Ok(())) => Ok(()),
             Some(Err(fault)) => Err(format!("{fault:?}")),
             None => Err("did not end".to_owned()),
         }
@@ -161,7 +174,13 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    9 999 µs); ours bounds the poll by its count of samples (`SDM_POLL`,
 ///    at least that time in holds): the MAC's clock is not the PHY's to read.
 ///    The owner's word, 2026-12-14. Every read of the counter is dropped.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+/// 5. **A registration writes the values that it begins from**
+///    ([`known_values`]): eight fields that a failed one can leave on, or not written at all.
+///    The vendor's waits have no end, so none of its registrations fails in the middle and
+///    leaves one. SOURCE: HW_S31_TX_IQ_LOOPBACK_LEFT_ON_20261229 of the loopback; the others
+///    are a reading of our code, of which each wait was made to run out on the journal. The owner's word, 2026-12-29. The
+///    call with the delay is the registration's; behind it come [`written_behind`]'s steps.
+fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
     let tie = words::BB_I2C_TIE.offset;
     let sar = words::SAR_POWER_WORD.offset;
     let first_hold = vendor
@@ -178,5 +197,140 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             None => of_pmu(step, sar).is_none() && !reads_mac_time(step),
         })
         .map(|(_, step)| *step)
+        .chain(match vendor.get(first_hold) {
+            Some(Step::Time(Time::Hold(held))) if *held == REGISTRATIONS_DELAY => {
+                written_behind(found, vendor)
+            }
+            _ => Vec::new(),
+        })
         .collect()
+}
+
+/// The vendor's delay of its call with `true`, the registration's.
+const REGISTRATIONS_DELAY: RunDuration = RunDuration::from_micros(100);
+
+/// What stands in the places that are read before they are written, as no step of the call shows it.
+#[derive(Clone, Copy)]
+struct Found {
+    /// The front end's status, clock and force word.
+    force: u32,
+    /// Every byte of the analog registers that is read.
+    analog: u8,
+}
+
+/// The pair's own: the words zero, the analog registers at the models' fill.
+const PAIR_FOUND: Found = Found {
+    force: 0,
+    analog: oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+};
+
+/// A whole run's: the force that the registration holds since its first writes (`phy_force_txrx_off_new(1)`),
+/// the analog registers not written yet.
+const RUN_FOUND: Found = Found {
+    force: 0xa00,
+    analog: 0,
+};
+
+/// The steps of ours that write the registration's known values, from what is `found` and the bus as
+/// the call's last transaction leaves it.
+fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
+    use analog_i2c::{bbtop, saradc, txrf, ulp_bod};
+    use fe::tx_dc_measurement_control_status as tx_dc;
+    use fe::{estimator_control as estimator, status_clock_force as force};
+
+    let mut steps = Vec::new();
+    let mut modify = |offset: usize, word: u32, clear: u32| {
+        let left = word & !clear;
+        for (direction, value) in [(Direction::Read, word), (Direction::Write, left)] {
+            steps.extend(Offset::of_usize(offset).map(|offset| {
+                Step::Access(Access {
+                    region: regions::fe::REGION,
+                    offset,
+                    width: Width::Word,
+                    direction,
+                    value,
+                })
+            }));
+        }
+        left
+    };
+    let word = modify(tx_dc::OFFSET, 0, tx_dc::MEASUREMENT_ENABLE_MASK);
+    modify(tx_dc::OFFSET, word, tx_dc::MEASUREMENT_START_MASK);
+    let word = modify(estimator::OFFSET, 0, estimator::MEASUREMENT_ENABLE_MASK);
+    modify(estimator::OFFSET, word, estimator::START_ENABLE_MASK);
+    modify(force::OFFSET, found.force, force::TX_CLOCK_ENABLE_PAIR_MASK);
+    // The vendor's `phy_iq_est_disable` holds 1 us between its two writes.
+    steps.insert(6, Step::Time(Time::Hold(RunDuration::from_micros(1))));
+
+    let field = |field: Field, value: u8| {
+        let written = field.place(value)?.apply(found.analog);
+        Some([
+            (field.address(), ReadWrite::Read, found.analog),
+            (field.address(), ReadWrite::Write, written),
+        ])
+    };
+    let byte = |address: Address, value: u8| Some([(address, ReadWrite::Write, value)]);
+    let commands = byte(bbtop::rf_close_control::ADDRESS, 0x07)
+        .into_iter()
+        .flatten()
+        .chain(
+            [
+                bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE,
+                ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE,
+                txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
+            ]
+            .into_iter()
+            .filter_map(|enable| field(enable, 0))
+            .flatten(),
+        )
+        .chain(
+            byte(saradc::adc_sar2_initial_code_low_addr::ADDRESS, 0x78)
+                .into_iter()
+                .flatten(),
+        );
+    for (address, direction, byte) in commands {
+        steps.extend(transaction(vendor, address, direction, byte));
+    }
+    steps
+}
+
+/// One transaction of the bus as the call's last one is made: the selection of the hosts, read and
+/// written as it stands, a read's slave of its own, the command.
+fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8) -> Vec<Step> {
+    let Some(route) = analog_i2c::route(analog_i2c::Profile::LibphyNormal, address.block()) else {
+        return Vec::new();
+    };
+    // Its four steps: the selection's read and write, the slave's, the command.
+    let Some(
+        [
+            _,
+            Step::Access(selected),
+            Step::Access(slave),
+            Step::Command(_),
+        ],
+    ) = vendor.last_chunk::<4>()
+    else {
+        return Vec::new();
+    };
+    let mut steps = vec![
+        Step::Access(Access {
+            direction: Direction::Read,
+            ..*selected
+        }),
+        Step::Access(*selected),
+    ];
+    if direction == ReadWrite::Read {
+        let [low, middle, high] = route.read_mask_octets();
+        steps.push(Step::Access(Access {
+            value: u32::from_le_bytes([low, middle, high, 0xff]),
+            ..*slave
+        }));
+    }
+    steps.push(Step::Command(Command {
+        host: route.host,
+        direction,
+        address,
+        byte,
+    }));
+    steps
 }

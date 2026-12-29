@@ -12,6 +12,7 @@ mod bbpll;
 pub(crate) mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;
+pub mod known_values;
 pub(crate) mod pass;
 mod registration;
 mod rf_init;
