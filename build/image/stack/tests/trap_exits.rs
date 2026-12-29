@@ -85,7 +85,9 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let symbols = held("stack-symbols.rs", stacks::symbols(chip).as_bytes());
     let sections = held(
         "section-symbols.rs",
-        sections::runtime_symbols(&oer_build_chip_facts::sections::family().unwrap()).as_bytes(),
+        sections::runtime_symbols(&oer_build_chip_facts::sections::family().unwrap())
+            .replace("#[cfg(chip_vectors)]", "")
+            .as_bytes(),
     );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-machine-riscv`'s
