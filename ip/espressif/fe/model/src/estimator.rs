@@ -46,7 +46,7 @@ pub enum Activity {
 
 /// What the I, Q and power accumulators read (made up for a test: a
 /// receiver's offset and power).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Accumulators {
     /// The same at every estimate.
     Constant([i32; 3]),
@@ -71,6 +71,15 @@ pub enum Accumulators {
         scale: i32,
         power: i32,
     },
+    /// By the codes PBUS last forced at the two DCOs, whatever the level (none forced: 0).
+    OfDcos(fn(DcoCodes) -> [i32; 3]),
+}
+
+/// The codes of DCO A and DCO B, those of the first paths and those of the second.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DcoCodes {
+    pub first: [u16; 2],
+    pub second: [u16; 2],
 }
 
 /// What the four signal-power words read (made up for a test). A
@@ -124,7 +133,7 @@ impl Signal {
 }
 
 /// How a run scripts the estimator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct EstimatorScript {
     /// When the ready status reads ready.
     pub ready: Readiness,
@@ -394,6 +403,16 @@ impl Estimator {
                 } else {
                     level_0
                 }
+            }
+            Accumulators::OfDcos(offset) => {
+                let codes = |path: PbusPath| {
+                    [Selector::DcoA, Selector::DcoB]
+                        .map(|selector| pbus.forced(selector, path).unwrap_or(0))
+                };
+                offset(DcoCodes {
+                    first: codes(PbusPath::First),
+                    second: codes(PbusPath::Second),
+                })
             }
             Accumulators::ByCodes {
                 first,

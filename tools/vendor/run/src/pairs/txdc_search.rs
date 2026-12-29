@@ -164,7 +164,7 @@ fn last_samples(search: &[Step]) -> Vec<Step> {
 /// parabola's is the same within the detector's noise) and
 /// HW_S31_TX_DC_UNDER_TRAFFIC_20261212, by which the search departs. Over a parabola whose least
 /// lies further than a spacing from the start the vendor's scan ends three and two codes off it,
-/// and ours at it (`registration --detector far`): there the two part, within that noise.
+/// and ours at it (`registration --world far`): there the two part, within that noise.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let last_sample = vendor.iter().rposition(samples).unwrap_or(0);
     let found = vendor

@@ -695,9 +695,9 @@ pub fn compare(
     entry: Address<Space>,
     family: Family,
     hold: Option<Address<Space>>,
-    detector: registration::Detector,
+    world: registration::World,
 ) -> Compared {
-    let ours_log = registration::journal(detector);
+    let ours_log = registration::journal(world);
     let mut part = Part::default();
     // Where ours begins what it makes before its compared part.
     let mut ahead = 0;
@@ -750,7 +750,7 @@ pub fn compare(
             First::Ended(ended) => ended,
         }
     };
-    let vendor_log = registration::journal(detector);
+    let vendor_log = registration::journal(world);
     let parents = registration::extents(image, family.parent().as_slice());
     let standing = crate::pairs::standing(image);
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();

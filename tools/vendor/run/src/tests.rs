@@ -1,20 +1,36 @@
 use super::*;
 use clap::CommandFactory as _;
 
+/// The table has every subcommand's comparison in each daily world, the channel at each width, and each row a name of
+/// its own.
 #[test]
-fn every_comparison_is_each_subcommand_with_its_defaults() {
-    let every = Comparison::every().expect("each subcommand parses alone");
-    let names: Vec<&str> = every.iter().map(Comparison::name).collect();
-    let subcommands: Vec<String> = Cli::command()
-        .get_subcommands()
-        .map(|subcommand| subcommand.get_name().to_owned())
-        .filter(|name| !matches!(name.as_str(), "all" | "pins" | "pair" | "help"))
-        .collect();
-    assert_eq!(names, subcommands);
-    assert!(every.iter().any(|comparison| matches!(
-        comparison,
-        Comparison::Registration {
-            detector: registration::Detector::Near
+fn the_table_has_every_comparison_in_every_daily_world() {
+    let cases = Case::daily().expect("each subcommand parses alone");
+    let mut names: Vec<String> = cases.iter().map(Case::name).collect();
+    for subcommand in Cli::command().get_subcommands() {
+        let name = subcommand.get_name();
+        if matches!(name, "all" | "pins" | "pair" | "help" | "pbus-clear") {
+            continue;
         }
-    )));
+        for world in ["still", "moving"] {
+            assert!(names.contains(&format!("{name}-{world}")), "{name} {world}");
+        }
+    }
+    for name in ["pbus-clear", "channel-above-moving", "channel-below-still"] {
+        assert!(names.iter().any(|one| one == name), "{name}");
+    }
+    let all = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), all);
+}
+
+/// A world is a comparison's alone, and of one whose devices measure.
+#[test]
+fn a_command_without_measurements_takes_no_world() {
+    for command in ["all", "pins", "pbus-clear", "pair"] {
+        let cli = Cli::try_parse_from(["vendor-run", "--world", "still", command])
+            .expect("the words are known");
+        assert_eq!(run(&cli), Err(NO_WORLD.to_owned()), "{command}");
+    }
 }

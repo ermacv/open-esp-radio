@@ -365,8 +365,8 @@ of each plane where they part, and the time plane over the whole run.
 
 ## Every comparison, once a day
 
-`cargo vendor-run all` runs every comparison, each with its arguments'
-defaults (the comparisons are the command line's subcommands, so a new one
+`cargo vendor-run all` runs every comparison in each daily world ([The worlds](#the-worlds)), the channel at
+each of its three widths (the comparisons are the command line's subcommands, so a new one
 joins), and every pair, and prints two Markdown tables: each comparison's
 exit code, its access blocks, its write blocks, its state parts (the state's
 differences: the words and the analog registers either side changed whose
@@ -374,7 +374,7 @@ values at the end differ, counted together) and its time's partings (a pbus-clea
 and its stated differences, counted, so that the list of pairs and what it
 lets through is seen. A pair's row in `table.tsv` is named
 `pair:<name>`; its report is `pair-<name>.txt`. `--out DIR` writes each comparison's report
-(`<comparison>.txt`) and the table's rows (`table.tsv`, a line each:
+(`<comparison>-<world>.txt`) and the table's rows (`table.tsv`, a line each:
 comparison, exit code and the four counts, `-` where a comparison could
 not run) into `DIR`. `--since FILE` reads the rows of an earlier run and
 marks each comparison whose exit code or counts changed, a new one and
@@ -390,24 +390,36 @@ writes the marked table into the run's summary and keeps the reports and
 the rows as its own artifact. It is a report, never a gate: the job fails
 only where the tool could not run.
 
+## The worlds
+
+What the devices measure is the comparison's `--world`, the same for both sides.
+
+| World | The measurements |
+| --- | --- |
+| `still` | each reads zero: every search ends at its range's edge or at once |
+| `moving`, the default | the power detector reads a parabola over the forced DCO codes, its least at 261 and 253, within a spacing of the search's start; the estimator's offset is what the codes do not cancel, the first paths' 248 and 263 with the second paths at 256, of either sign, and the halves of its signal have two signs; the TX DC's comparators turn at the codes 262 and 251 |
+| `far` | as `moving`, the detector's least at 276 and 239, beyond a spacing: the two sides part there by the decision that the pair `txdc-search` states, so it is no row of the daily table |
+
+A measurement answers by the codes that were forced, and not by how often it was read: a pair may leave out
+a read of the vendor's, and a value that moves with the reads would part the sides behind it. The curve's floor
+and bend are a board's (`HW_S31_TX_DC_DENSE_SCAN_20261212`), every other number is made up for the comparison.
+
 ## Comparisons
 
 | Comparison | Vendor | Ours | Models |
 | --- | --- | --- | --- |
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
-| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero; the power detector reading a parabola over the forced DCO codes, its least as `--detector` says (`near`, the default: 261 and 253, within a spacing of the search's start 256; `far`: 276 and 239, beyond it; `quiet`: every sample zero) |
+| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero; the measurements as `--world` says |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
-| `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth; `--width` for 40 MHz, the second channel above or below, which the daily table does not run | as `registration` |
+| `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth; `--width` for 40 MHz, the second channel above or below | as `registration` |
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
-| `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration`, `--detector` too |
+| `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration` |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
 | `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration`, each decided by the vendor's thresholds at the state's temperature | as `registration` |
 | `track-rfpll-forced` | `phy_track_temp_debug(1, 0)`, then `phy_rfpll_cap_track_new` with `phy_param_track_tot`'s argument, after the registration: the RFPLL's threshold zero, the correction due | `rfpll`, told to run | as `registration` |
-| `track-calibration-forced` | `phy_track_temp_debug(2, 0)`, then `phy_cal_param_track` with `phy_param_track_tot`'s arguments, after the registration: the calibration's threshold zero, both its branches due | `calibration`, both branches told to run | as `registration`, `--detector` too |
-
-The power detector reads a parabola only where the TX DC search through it is compared (`registration`, `pass-forced`, `track-calibration-forced`); every other comparison takes it quiet, every sample zero.
+| `track-calibration-forced` | `phy_track_temp_debug(2, 0)`, then `phy_cal_param_track` with `phy_param_track_tot`'s arguments, after the registration: the calibration's threshold zero, both its branches due | `calibration`, both branches told to run | as `registration` |
 
 `track-rfpll` and `track-calibration` make no access on either side: each
 child returns at its entry when the temperature has moved less than its

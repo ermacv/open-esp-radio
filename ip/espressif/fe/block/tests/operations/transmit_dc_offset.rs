@@ -1,6 +1,10 @@
 //! The measurement of the transmitter's DC offset on the journal of register accesses, over its model.
 
-use oer_ip_espressif_fe_block::transmit_dc_offset::OffsetReads;
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
+    transmit_dc_offset::OffsetReads,
+};
 use oer_ip_espressif_fe_model::{
     power_detector::SarScript,
     transmit_dc_offset::{Comparator, Measurement, TxDcScript},
@@ -69,6 +73,42 @@ fn a_cycling_comparator_is_high_within_its_window() {
     // The comparators' two reads a sample: the I comparator's is the first
     // of each pair, after 0, 2, 4, 6, 8 and 10 reads.
     assert_eq!(seen, [false, true, false, true, false, true]);
+}
+
+/// A comparator of the codes answers by the first paths' last ones, once a measurement began: low before.
+#[test]
+fn a_comparator_turns_at_the_code_that_cancels_its_offset() {
+    let mut log = JournalLog::new(devices(
+        SarScript::QUIET,
+        TxDcScript {
+            i: Comparator::OfDcos(|[a, _]| a > 5),
+            q: Comparator::OfDcos(|[_, b]| b < 5),
+            ..TxDcScript::QUIET
+        },
+    ));
+    let seen = on_journal(&mut log, 0, |hardware| {
+        let forced = |hardware: &mut super::on_journal::FrontEnd<'_, _>, selector, path, code| {
+            hardware
+                .pbus
+                .publish_command(ForceTest::new(PbusPoint::new(selector, path), code));
+            // The transaction bit rises with the next command.
+            hardware.pbus.clear_transaction();
+            let read = hardware.baseband.sample_tx_dc_comparators();
+            [read.i, read.q].map(|reads| reads == OffsetReads::High)
+        };
+        let before = forced(hardware, Selector::DcoA, PbusPath::First, 6);
+        hardware.baseband.trigger_tx_dc_measurement();
+        [
+            before,
+            forced(hardware, Selector::DcoB, PbusPath::First, 5),
+            forced(hardware, Selector::DcoA, PbusPath::Second, 1),
+            forced(hardware, Selector::DcoA, PbusPath::First, 5),
+        ]
+    });
+    assert_eq!(
+        seen,
+        [[false, false], [true, false], [true, false], [false, false]]
+    );
 }
 
 #[test]
