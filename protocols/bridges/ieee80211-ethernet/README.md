@@ -18,12 +18,19 @@ reference, and the network's service takes that for its port.
 
 One pair of ends is one interface, a station's or an access point's.
 
+## Where the network runs
+
+`Lanes` and both ends carry it as their last type, `BelowTheLevel` or `OnItsOwnHart` of the engine, and the composition
+names it: the engine holds a chain that is not whole for the first alone (**On one hart a chain waits for its buffers**, in
+its page). A `Port` of the first is not `Send`, so a composition that hands it to the other hart does not build.
+
 ## Two interfaces of one radio
 
 An engine of both roles takes one network. `Both` is that: it has the `Radio` of the station's network and that of the
 access point's, and gives each peer's calls to the one whose peer it is, by the engine's own names (`Whose::of`). A
 composition keeps no list of peers beside the engine's, and one that says another number of clients does not build.
 
+- Both run on one hart, by their type: one task serves them.
 - The buffers that the engine may lend at once are the lesser network's room, for all of them may go to one interface.
 - Either network wakes the radio's task (`RadioEnd`), and a received unit asks the room of its own network alone: what one
   does not read holds nothing of the other's.

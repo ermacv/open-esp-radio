@@ -105,7 +105,7 @@ impl<S, A, B: FrameRoom, const PEERS: usize, const MSDU: usize, const CLIENTS: u
     Sends<B, PEERS, MSDU> for Both<'_, S, A, CLIENTS>
 where
     S: Sends<B, PEERS, MSDU>,
-    A: Sends<B, PEERS, MSDU>,
+    A: Sends<B, PEERS, MSDU, Stands = S::Stands>,
 {
     /// The lesser of the two: the engine may have every buffer out for the peers of one.
     const BUFFERS: usize = if S::BUFFERS < A::BUFFERS {
@@ -113,6 +113,8 @@ where
     } else {
         A::BUFFERS
     };
+    /// One task of the network's serves both.
+    type Stands = S::Stands;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         whose!(self, peer, |end| end.linked(peer, station, sleeps));
@@ -152,7 +154,7 @@ impl<
 > RadioEnd<B, L, PEERS, MSDU> for Both<'_, S, A, CLIENTS>
 where
     S: RadioEnd<B, L, PEERS, MSDU>,
-    A: RadioEnd<B, L, PEERS, MSDU>,
+    A: RadioEnd<B, L, PEERS, MSDU> + Sends<B, PEERS, MSDU, Stands = S::Stands>,
 {
     fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         either(

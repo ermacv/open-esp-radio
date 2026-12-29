@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     NewLink, Part, PeerPlace, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::network::Sends;
+use oer_protocols_ieee80211_core_datapath::network::{OnItsOwnHart, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, LinkRates, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -107,6 +107,7 @@ type Between<const BUFFERS: usize, const LANE: usize> = Lanes<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Radio<'p, const BUFFERS: usize, const LANE: usize> = bridge::Radio<
     'p,
@@ -121,6 +122,7 @@ type Radio<'p, const BUFFERS: usize, const LANE: usize> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Port<'p, const BUFFERS: usize, const LANE: usize> = bridge::Port<
     'p,
@@ -135,6 +137,7 @@ type Port<'p, const BUFFERS: usize, const LANE: usize> = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Both<'b, 'p> =
     bridge::Both<'b, Radio<'p, LENT, STATION_LANE>, Radio<'p, MORE, ACCESS_POINT_LANE>, CLIENTS>;

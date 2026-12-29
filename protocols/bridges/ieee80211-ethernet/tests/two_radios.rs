@@ -22,7 +22,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy};
 use oer_protocols_ieee80211_core_datapath::engine::{CopyPermit, LendPermit, Peer, Room};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, Grant, OnItsOwnHart, Receives, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
@@ -71,6 +73,7 @@ type Radio<'p, C, const PEERS: usize, const LANE: usize> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Port<'p, C, const PEERS: usize, const LANE: usize> = bridge::Port<
     'p,
@@ -85,6 +88,7 @@ type Port<'p, C, const PEERS: usize, const LANE: usize> = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     'n,
@@ -255,6 +259,7 @@ where
     C: CopyPlace,
 {
     const BUFFERS: usize = LENT;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.radio.linked(peer, station, sleeps);

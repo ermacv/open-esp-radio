@@ -27,7 +27,9 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, Grant, More, OnItsOwnHart, Receives, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::plane::{
     BssData, ClientLink, HtLimits, LinkRates, PeerLink,
 };
@@ -182,6 +184,7 @@ impl Receives<ModelLent, PEERS> for Network {
 
 impl Sends<ModelRoom, PEERS, MSDU> for Network {
     const BUFFERS: usize = usize::MAX;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
         let client = usize::from(station.octets()[5]);

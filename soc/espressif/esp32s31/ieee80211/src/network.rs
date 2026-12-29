@@ -48,6 +48,7 @@ impl<T: Table> Receives<Unit, PEERS> for Net<T> {
 
 impl<T: Table> Sends<Lendable, PEERS, MSDU> for Net<T> {
     const BUFFERS: usize = LENT;
+    type Stands = <T as Table>::Network;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.0.linked(peer, station, sleeps);
