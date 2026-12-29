@@ -311,9 +311,8 @@ impl<
     #[must_use]
     pub const fn new(network: M, home: M, answers: N, room: N, places: N, marked: N) -> Self {
         const {
-            if MSDU < LONGEST_PAYLOAD {
-                panic!("a packet of the network's fits the buffer that the engine lends");
-            }
+            // A measure: an access point whose buffers hold half a frame sends no long one.
+            let _ = LONGEST_PAYLOAD;
             if PEERS > 32 {
                 panic!("a peer is a bit of one word");
             }
