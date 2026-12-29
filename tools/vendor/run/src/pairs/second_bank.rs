@@ -16,7 +16,6 @@ use oer_protocols_ieee80211_wire::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::rates::Minted;
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -103,7 +102,6 @@ fn run_added<'c>(
     entry: Entry,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let agreement = SupportedBlockAck::<Minted>::new(
         IndividualAddress::new(Eui48::new(PEER)).ok_or("the peer is a station")?,
@@ -112,10 +110,9 @@ fn run_added<'c>(
         WindowWithin::<64>::WHOLE,
     );
     let at = at(entry)?;
-    with_mac(log, memories, |registers| {
+    with_mac(log, |registers| {
         writes::add_agreement(registers, VifRole::AccessPoint, at, &agreement);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     Ok(Made::accesses(log))
 }
 
@@ -123,13 +120,11 @@ fn run_ended<'c>(
     entry: Entry,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let at = at(entry)?;
-    with_mac(log, memories, |registers| {
+    with_mac(log, |registers| {
         writes::end_agreement(registers, VifRole::AccessPoint, at, Tid::constant::<5>());
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     Ok(Made::accesses(log))
 }
 

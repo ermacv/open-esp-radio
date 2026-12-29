@@ -91,7 +91,6 @@ mod search_window;
 mod silence;
 mod sleep;
 mod sleeper;
-mod stray;
 mod written;
 
 /// The pressure episode's bound the tests' engines take: the deleted

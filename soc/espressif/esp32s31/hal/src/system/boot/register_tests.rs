@@ -22,18 +22,16 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
     for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(AsWritten);
-        let trng = log.block(regions::trng::REGION, fill);
-        let rng_clock = log.block(regions::lp_periclkrst::REGION, fill);
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
         {
             let mut generator = crate::peripherals::entropy::Generator::new(
-                oer_soc_espressif_esp32s31_pac::trng::trng_divide(
-                    Block::hooked(&log, trng).expect("the memory holds it"),
-                )
+                oer_soc_espressif_esp32s31_pac::trng::trng_divide(Block::hooked_at(
+                    &log,
+                    instances::Trng,
+                ))
                 .0,
-                LpPericlkrstRngInit::new(
-                    Block::hooked(&log, rng_clock).expect("the memory holds it"),
-                ),
+                LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
             );
             entropy::start(
                 &mut generator,

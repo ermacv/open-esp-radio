@@ -15,7 +15,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     wifi_off, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -66,10 +65,9 @@ fn run_ours<'c>(
     width: PhyChannelWidth,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    let wifi = wifi_off(log, memories).map_err(|error| format!("{error:?}"))?;
-    with_mac_parts(log, memories, |mut parts| {
+    let wifi = wifi_off(log);
+    with_mac_parts(log, |mut parts| {
         let on = pin!(wifi.on(&mut parts.radio, async |on, mac| {
             let begins = log.entries().len();
             let mac = on.first_reset(mac, width);
@@ -94,7 +92,6 @@ fn run_ours<'c>(
             left: Vec::new(),
         })
     })
-    .map_err(|error| format!("{error:?}"))?
 }
 
 /// How ours differs from the vendor's steps on [`WORDS`]: **the channel's nibble is written first**,

@@ -3,6 +3,7 @@
 //! as written. Each test reads the order of the stores from the journal.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
@@ -192,17 +193,16 @@ type Log = JournalLog<Counter, Unmarked>;
 /// The measurement on a journal answered by `counter`, the target's word
 /// filled with `target`.
 fn run(counter: Counter, target: u32) -> (Log, Result<SlowClockRate, MeasureFailure>) {
-    let mut log = JournalLog::new(counter);
-    let timg0 = log.block(regions::timg0::REGION, 0);
-    let clkrst = log.block(regions::hp_sys_clkrst::REGION, target);
+    let log = JournalLog::new(counter);
+    assert!(log.block(regions::hp_sys_clkrst::REGION, target).is_some());
     let outcome = {
         let log = &log;
-        let (Ok(timg0), Ok(clkrst)) = (Block::hooked(log, timg0), Block::hooked(log, clkrst))
-        else {
-            panic!("the memories hold their blocks");
-        };
-        let mut counter = FrequencyCounter::new(Calibration::new(timg0));
-        let mut clock = CalibrationClock::new(HpSysClkrstTimg0Calibration::new(clkrst));
+        let mut counter =
+            FrequencyCounter::new(Calibration::new(Block::hooked_at(log, instances::Timg0)));
+        let mut clock = CalibrationClock::new(HpSysClkrstTimg0Calibration::new(Block::hooked_at(
+            log,
+            instances::HpSysClkrst,
+        )));
         let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_secs(1), Duration::from_secs(9))
             .expect("the budget lies below the watchdog");

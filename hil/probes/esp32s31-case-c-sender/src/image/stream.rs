@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
     OpenGate, PhyRate, PortBase, PortRate, PortRates, Publish, Published, QueueNow, RetryPlan,
     RetryStage, RuleIs, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender,
-    TxOutcome, TxPort, TxTypes, Waiting,
+    TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -236,7 +236,7 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         &mut self,
         queue: TxList<1>,
         publication: &mut impl Publish<'c, Record, Caps>,
-    ) -> Published<Record> {
+    ) -> Published {
         self.port.publish(queue, publication)
     }
 
@@ -264,7 +264,7 @@ impl<'id, K: SettleCounter + Clock> TxPort<TxList<1>, Record, Caps, BYTES, BUFFE
         self.port.withdraw(queue)
     }
 
-    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Record, Waiting<'_>)) {
+    fn rewrite(&mut self, queue: TxList<1>, write: impl FnMut(&mut Record, &mut [u8])) {
         self.port.rewrite(queue, write)
     }
 }

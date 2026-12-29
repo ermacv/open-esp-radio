@@ -11,7 +11,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -96,10 +95,9 @@ fn run_ours<'c>(
     case: OpenI2c,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
     let mut record = PhyRecord::CLEAN;
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         let ended = match case {
             OpenI2c::WithDelay => crate::ours::to_end(
                 open_i2c_xpd::<_>(counter, hardware, &mut record, WaitSite::ColdOpenI2c),
@@ -118,15 +116,16 @@ fn run_ours<'c>(
             None => Err("did not end".to_owned()),
         }
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|()| super::Made::accesses(log))
 }
 
 /// Whether `step` is an access to `offset` of the PMU.
 fn of_pmu(step: &Step, offset: Offset) -> Option<Direction> {
     match step {
-        Step::Access(access) if access.region.name() == "pmu" && access.offset == offset => {
+        Step::Access(access)
+            if access.region == oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION
+                && access.offset == offset =>
+        {
             Some(access.direction)
         }
         _ => None,
@@ -135,7 +134,7 @@ fn of_pmu(step: &Step, offset: Offset) -> Option<Direction> {
 
 /// Whether `step` reads the MAC's local time (`modem_pwr`).
 fn reads_mac_time(step: &Step) -> bool {
-    matches!(step, Step::Access(access) if access.region.name() == "modem_pwr")
+    matches!(step, Step::Access(access) if access.region == oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr::REGION)
 }
 
 /// How ours differs from the vendor's `phy_open_i2c_xpd_new`, computed from

@@ -5,18 +5,19 @@ use oer_ip_espressif_coex_block::{
     registers::{GrantProtect, SIZE},
 };
 use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 
-const REGION: Region = match Region::new("coex", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's words are a region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
 /// The block's clock, which a journal's memory does not ask for.
 struct Clock;
 
-impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<AsWritten>> {}
+impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<AsWritten>, Unit> {}
 
 /// The request's writes stand while its guard lives, the withdrawal's two follow at its end, and
 /// every bit that no field of them names is kept. Timer five lies at `+0x50`.
@@ -25,8 +26,8 @@ impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<AsWritten>> {}
 #[test]
 fn the_request_stands_as_long_as_its_guard() {
     for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(REGION, fill);
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
         let log = &log;
         let writes = || -> Vec<(u32, u32)> {
             let accesses = log.accesses();
@@ -37,7 +38,7 @@ fn the_request_stands_as_long_as_its_guard() {
                 .map(|access| (access.offset.get(), access.value))
                 .collect()
         };
-        let mut timer = GrantProtect::new(Block::hooked(log, memory).expect("the block's words"));
+        let mut timer = GrantProtect::new(Block::hooked_at(log, Unit));
         let mut clocked = timer.clocked(&Clock);
         assert_eq!(writes(), []);
         let requested = clocked.request(Priority::constant::<9>());

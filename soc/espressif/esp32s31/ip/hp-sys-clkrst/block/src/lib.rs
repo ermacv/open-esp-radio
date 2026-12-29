@@ -309,7 +309,7 @@ impl<P: Placement> BootClocks<P> {
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
     pub fn open_reference_160m(&mut self) {
         self.part.modify_ref_160m_ctrl0(|w| {
-            w.set_reg_ref_160m_clk_en();
+            w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
         });
     }
 

@@ -34,7 +34,7 @@ pub trait Resets<R>: Instance {
 ///     fn assert(&self) {}
 ///     fn release(&self) {}
 /// }
-/// impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// impl Resets<Whole> for Engine { type Line<'a> = EngineLine; }
 /// fn takes<L, P: ResetBy<Whole, L>>() {}
 /// takes::<EngineLine, At<Engine>>();
@@ -51,7 +51,7 @@ pub trait Resets<R>: Instance {
 /// #     fn assert(&self) {}
 /// #     fn release(&self) {}
 /// # }
-/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// # impl Resets<Whole> for Engine { type Line<'a> = EngineLine; }
 /// # fn takes<L, P: ResetBy<Whole, L>>() {}
 /// struct Mine;
@@ -73,7 +73,7 @@ pub trait Resets<R>: Instance {
 /// #     fn assert(&self) {}
 /// #     fn release(&self) {}
 /// # }
-/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// # impl Resets<Whole> for Engine { type Line<'a> = EngineLine; }
 /// struct Mine;
 /// impl ResetBy<Whole, Mine> for At<Engine> {}
@@ -91,5 +91,5 @@ mod held {
     impl<'a, R, I: Resets<R>> Held<R, I::Line<'a>> for At<I> {}
     impl<R, L> Held<R, L> for Host<'_> {}
     #[cfg(any(test, feature = "test-support"))]
-    impl<R, L, H: crate::hook::Hook> Held<R, L> for crate::hook::Hooked<'_, H> {}
+    impl<R, L, H: crate::hook::Hook, I: crate::Instance> Held<R, L> for crate::hook::Hooked<'_, H, I> {}
 }

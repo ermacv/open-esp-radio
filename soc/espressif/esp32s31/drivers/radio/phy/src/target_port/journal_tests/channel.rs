@@ -9,7 +9,6 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
@@ -93,13 +92,11 @@ fn over_on<A: Answers, T>(
         &mut PhyState,
     ) -> T,
 ) -> (T, PhyState) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let mut state = PhyState::new(config);
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(log, hardware, &mut state))
-    })
-    .expect("each memory holds its block's window");
+    });
     (answer, state)
 }
 

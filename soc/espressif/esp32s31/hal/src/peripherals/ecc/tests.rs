@@ -1,10 +1,11 @@
 //! The accelerator's supply over the journal: what it writes, in its order, and what it says of its
 //! clock.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CryptoClockWords, Reference240,
 };
@@ -19,25 +20,29 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use super::*;
 
 type Log = JournalLog<AsWritten>;
-type Supplied<'h, 'a> = EccSupply<'h, Hooked<'a, Log>, Hooked<'a, Log>, Hooked<'a, Log>>;
+type Supplied<'h, 'a> = EccSupply<
+    'h,
+    Hooked<'a, Log, instances::HpSysClkrst>,
+    Hooked<'a, Log, instances::HpSysClkrst>,
+    Hooked<'a, Log, instances::HpSys>,
+>;
 
 /// Which word a store went to, and the word.
-type Store = (&'static str, u32);
+type Store = (Region, u32);
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
 fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
-    let mut log = JournalLog::new(AsWritten);
-    let clocks = log.block(regions::hp_sys_clkrst::REGION, fill);
-    let system = log.block(regions::hp_sys::REGION, fill);
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
     let log = &log;
-    let word = CryptoClock::new(Block::hooked(log, clocks).expect("the clocks"));
-    let reference = Reference240Word::new(Block::hooked(log, clocks).expect("the reference"));
-    let mut memories = EccMemories::new(EccMemoryPower::new(
-        Block::hooked(log, system).expect("the power"),
-    ));
-    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(
-        Block::hooked(log, clocks).expect("the tree"),
-    ))
+    let word = CryptoClock::new(Block::hooked_at(log, instances::HpSysClkrst));
+    let reference = Reference240Word::new(Block::hooked_at(log, instances::HpSysClkrst));
+    let mut memories =
+        EccMemories::new(EccMemoryPower::new(Block::hooked_at(log, instances::HpSys)));
+    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+        log,
+        instances::HpSysClkrst,
+    )))
     .share_out();
     let mut group =
         CryptoClockWords::new(word, Reference240::new(reference)).sharing(shares.crypto);
@@ -48,12 +53,12 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_
         .into_iter()
         .skip(before)
         .filter(|access| access.direction == Direction::Write)
-        .map(|access| (access.region.name(), access.value))
+        .map(|access| (access.region, access.value))
         .collect()
 }
 
-const CLOCKS: &str = regions::hp_sys_clkrst::REGION.name();
-const POWER: &str = regions::hp_sys::REGION.name();
+const CLOCKS: Region = regions::hp_sys_clkrst::REGION;
+const POWER: Region = regions::hp_sys::REGION;
 const GATE: u32 = crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK;
 const RESET: u32 = crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK;
 const LOW_POWER: u32 = ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK;

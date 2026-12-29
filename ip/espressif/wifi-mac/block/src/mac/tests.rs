@@ -2,8 +2,7 @@
 //! against the generated accessors with literal values.
 
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Direction, JournalLog, Read, Region, Unmarked, compare_runs};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{Direction, JournalLog, Read, Unmarked, compare_runs};
 
 use super::Mac;
 use crate::registers;
@@ -13,16 +12,19 @@ type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answer, Unmarked>;
 
 /// The MAC over a test's journal.
-pub(super) type Registers<'l> = Mac<Hooked<'l, Log>>;
+pub(super) type Registers<'l> = Mac<Hooked<'l, Log, Unit>>;
 
-pub(super) fn region() -> Region {
-    Region::new("WIFI_MAC", Address::new(0x1000), registers::SIZE).expect("the block's region")
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = registers::SIZE;
 }
 
 /// `run` over a journal whose every word is `fill`.
 fn over(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>)) {
-    let memory = log.block(region(), fill);
-    run(&mut Mac::hooked(log, memory).expect("the memory holds the block"));
+    log.fill(fill);
+    run(&mut Mac::hooked(log));
 }
 
 /// A word answers what was written.

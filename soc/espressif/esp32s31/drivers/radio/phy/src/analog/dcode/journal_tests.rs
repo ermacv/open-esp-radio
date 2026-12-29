@@ -10,7 +10,6 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -76,15 +75,13 @@ impl Run {
 }
 
 fn run(devices: Devices) -> Run {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             dcode::<_>(&log, hardware, &mut record, WaitSite::BasebandDcode)
         })
-        .expect("each memory holds its block's window")
     };
     Run {
         result,
@@ -182,11 +179,9 @@ fn the_dcode_s_order_is_the_vendor_s() {
         log: &mut JournalLog<Devices>,
         body: impl FnOnce(&RunCounter<'_, Devices>, &mut JournalHardware<'_, '_>),
     ) {
-        let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let counter = RunCounter::new(log);
-        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-            .expect("each memory holds its block's window");
+        with_sensed_hardware(log, |hardware| body(&counter, hardware));
     }
     let difference = compare_runs_by(
         || devices(FrequencyReadiness::After(0), AT_ONCE),
@@ -296,15 +291,13 @@ struct Reset {
 }
 
 fn reset(script: HostScript) -> Reset {
-    let mut log = JournalLog::new(devices(FrequencyReadiness::After(0), script));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices(FrequencyReadiness::After(0), script));
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             reset_ckgen(&log, hardware, &mut record, WaitSite::WakeClockGenerator)
         })
-        .expect("each memory holds its block's window")
     };
     Reset {
         result,

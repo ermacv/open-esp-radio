@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock, 
 use oer_soc_espressif_esp32s31_pac::{efuse, hp_sys_clkrst, instances, ownership::EccPeripherals};
 
 use super::crypto_clocks::CryptoClocksPlacement;
-use crate::system::boot::XTAL;
+use oer_soc_espressif_esp32s31_pac::clock_sources::{PLL_F240M, XTAL};
 
 /// Where the accelerator lies.
 pub type EccPlacement = At<instances::Ecc>;
@@ -49,11 +49,6 @@ impl<'h, E, C: Placement, M: Placement> EccSupply<'h, E, C, M> {
     }
 }
 
-/// The 240 MHz reference's rate.
-///
-/// SOURCE: the model's clock source `PLL_F240M` (`registers/chip.toml`).
-const REFERENCE_240: Hertz = Hertz::constant::<240_000_000>();
-
 impl<'h, E, C: Placement, M: Placement> Supply for EccSupply<'h, E, C, M>
 where
     E: Placement + ResetBy<resets::Block, EccLine<'h, C>>,
@@ -65,7 +60,7 @@ where
     fn rate(&self) -> Hertz {
         match self.clock.source() {
             CryptoSource::Crystal => XTAL,
-            CryptoSource::Reference240 => REFERENCE_240,
+            CryptoSource::Reference240 => PLL_F240M,
         }
     }
 

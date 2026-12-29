@@ -405,3 +405,26 @@ fn a_renewal_on_an_open_link_leaves_its_frames_as_they_are() {
         assert!(around.port.counts().sealed_well());
     });
 }
+
+/// A frame that no buffer is free for draws no number: the frame that goes after it
+/// waited has the next one.
+#[test]
+fn a_frame_that_waits_for_a_buffer_draws_no_packet_number() {
+    on_protected(|engine, mut around| {
+        let held: Vec<_> = (0..MODEL_TX_BUFFERS)
+            .map(|_| {
+                let queue = QueueId::of_tid(WmmUserPriority::UP1);
+                let lent = around.port.lend(queue.list(), FrontLength::ZERO);
+                lent.expect("a buffer is free")
+            })
+            .collect();
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 0, "no buffer is free");
+        for room in held {
+            around.port.unused(room);
+        }
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(last_sent(&around), [(0, 1, false, Some(1))]);
+    });
+}

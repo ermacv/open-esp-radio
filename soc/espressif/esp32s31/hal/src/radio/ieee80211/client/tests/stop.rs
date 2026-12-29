@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+use crate::radio::phy::registers::journal::JournalPlacement;
 
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
@@ -32,8 +32,7 @@ fn over(
     log: &mut Log,
     run: impl for<'l> FnOnce(&mut OpenMac<JournalPlacement<'l, Model, Unmarked>>),
 ) {
-    let memories = RadioMemories::new(log, 0);
-    with_mac(&*log, memories, run).expect("each memory holds its block's window");
+    with_mac(&*log, run);
 }
 
 /// The MAC's release is its stop request's end, then the link that Wi-Fi runs with.
@@ -70,9 +69,8 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
         let parted = compare_runs(
             make,
             |log| {
-                let memories = RadioMemories::new(log, 0);
                 let log = &*log;
-                with_mac_parts(log, memories, |parts: MacParts<'_, Model, Unmarked>| {
+                with_mac_parts(log, |parts: MacParts<'_, Model, Unmarked>| {
                     let MacParts {
                         mut radio,
                         access,
@@ -91,13 +89,11 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         "the request is held"
                     );
                     let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, width);
-                })
-                .expect("each memory holds its block's window");
+                });
             },
             |log| {
-                let memories = RadioMemories::new(log, 0);
                 let log = &*log;
-                with_mac_parts(log, memories, |parts: MacParts<'_, Model, Unmarked>| {
+                with_mac_parts(log, |parts: MacParts<'_, Model, Unmarked>| {
                     let MacParts {
                         mut radio,
                         mut access,
@@ -120,8 +116,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         ResetLine::<resets::Mac>::release(line);
                     });
                     access.mac.erase_key_table();
-                })
-                .expect("each memory holds its block's window");
+                });
             },
         );
         assert_eq!(parted, None, "{busy:?}");

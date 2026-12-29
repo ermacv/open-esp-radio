@@ -303,7 +303,6 @@ fn run_ours<'c>(
     case: Case,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
     let entry = minting(|on| {
         let rate = case.rate.wire().ok_or("no such rate")?;
@@ -315,7 +314,7 @@ fn run_ours<'c>(
             rate: rate.in_bss(BssColor::ZERO),
             minimum: rate.minimum_subframe(case.spacing.wire()),
         };
-        link(case.psdu, &ppdu, counter, log, memories)
+        link(case.psdu, &ppdu, counter, log)
     })?;
     // The model's names of the two octets and the vendor's offsets agree.
     let mut fields = entry;
@@ -339,7 +338,6 @@ fn link<'c>(
     ppdu: &AggregatePpdu<'_, Minted>,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<[u8; TX_ENTRY_BYTES], String> {
     let mut rooms = ROOMS.lock().unwrap_or_else(PoisonError::into_inner);
     let (arena, rooms) = &mut *rooms;
@@ -365,35 +363,38 @@ fn link<'c>(
         .and_then(|octets| octets.checked_sub(4))
         .and_then(|octets| Length::<ROOM>::new(octets).ok())
         .ok_or("the case's PSDU is no frame of the buffer")?;
-    with_open(log, memories.wifi_mac(), |mac| {
-        let mut mac = mac.transmit();
-        let mut device = TxDevice {
-            mac: TxMac::<JournalPlacement<'_, Devices, Mark>>::Runs(&mut mac, &powers),
-            parts: TxParts {
-                installation: &mut installation,
-                air: &mut air,
-                counter,
-                indication: &mut Unraised,
-            },
-            sends: PhantomData::<fn() -> Minted>,
-        };
-        let [head, next] = [Index::<FRAMES>::constant::<0>(), Index::constant::<1>()];
-        let laid = device.lay::<Station>(head, first, Seal::Open, mpdu);
-        let _behind = device.lay::<Station>(next, second, Seal::Open, mpdu);
-        let queue = Index::<TX_QUEUES>::constant::<0>();
-        let free = device.free(queue).ok_or("the queue is not free")?;
-        let frame = Laid {
-            at: head,
-            laid,
-            memory: first,
-        };
-        let _linking = free.link_aggregate(frame, Some(next), ppdu);
-        first
-            .entry()
-            .try_into()
-            .map_err(|_| "an entry has its octets".to_owned())
-    })
-    .map_err(|error| format!("{error:?}"))?
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            let mut mac = mac.transmit();
+            let mut device = TxDevice {
+                mac: TxMac::<JournalPlacement<'_, Devices, Mark>>::Runs(&mut mac, &powers),
+                parts: TxParts {
+                    installation: &mut installation,
+                    air: &mut air,
+                    counter,
+                    indication: &mut Unraised,
+                },
+                sends: PhantomData::<fn() -> Minted>,
+            };
+            let [head, next] = [Index::<FRAMES>::constant::<0>(), Index::constant::<1>()];
+            let laid = device.lay::<Station>(head, first, Seal::Open, mpdu);
+            let _behind = device.lay::<Station>(next, second, Seal::Open, mpdu);
+            let queue = Index::<TX_QUEUES>::constant::<0>();
+            let free = device.free(queue).ok_or("the queue is not free")?;
+            let frame = Laid {
+                at: head,
+                laid,
+                memory: first,
+            };
+            let _linking = free.link_aggregate(frame, Some(next), ppdu);
+            first
+                .entry()
+                .try_into()
+                .map_err(|_| "an entry has its octets".to_owned())
+        },
+    )
 }
 
 /// The octets of `psdu` with its own delimiter, padded to four.

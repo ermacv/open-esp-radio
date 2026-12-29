@@ -5,7 +5,7 @@ use core::cell::Cell;
 
 use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 
-use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
+use crate::radio::phy::registers::journal::with_hardware;
 use crate::radio::phy::{front_end_baseband, receive_dc_offset};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -22,17 +22,15 @@ fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
             0
         }
     };
-    let mut log = JournalLog::new(answers);
-    let memories = RadioMemories::new(&mut log, 0);
-    let observed = with_hardware(&log, memories, |hardware| {
+    let log = JournalLog::new(answers);
+    let observed = with_hardware(&log, |hardware| {
         let tone = front_end_baseband(hardware).read_tone_path_0_control();
         (
             receive_dc_offset(hardware).observe_control().get(),
             front_end_baseband(hardware).observe_txdc_power_detector(),
             u32::from(tone.bits_28_31_opaque()) + u32::from(tone.selector_high()),
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     let wrote = log
         .accesses()
         .iter()
@@ -100,12 +98,11 @@ impl Answers for OnesUntilWritten {
 fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
     use oer_ip_espressif_fe_block::registers as fe;
     for take_down in [false, true] {
-        let mut log = JournalLog::new(OnesUntilWritten {
+        let log = JournalLog::new(OnesUntilWritten {
             offset: fe::control::OFFSET,
             written: Cell::new(false),
         });
-        let memories = RadioMemories::new(&mut log, 0);
-        let read = with_hardware(&log, memories, |hardware| {
+        let read = with_hardware(&log, |hardware| {
             let before = receive_dc_offset(hardware).observe_control().get();
             if take_down {
                 receive_dc_offset(hardware).leave_control();
@@ -113,8 +110,7 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
                 receive_dc_offset(hardware).clear_control();
             }
             (before, receive_dc_offset(hardware).observe_control().get())
-        })
-        .expect("each memory holds its block's window");
+        });
         assert_eq!(read, (3, 0), "take-down: {take_down}");
     }
 }
@@ -126,10 +122,9 @@ fn the_view_leaves_out_the_tone_word_s_reads_alone() {
     use oer_ip_espressif_fe_block::tones::{Attenuation, Selector};
     use oer_portable_machine_model::{AsWritten, Entry};
     use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
-    let mut log = JournalLog::<AsWritten, u8>::marked(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::<AsWritten, u8>::marked(AsWritten);
     let log = &log;
-    with_hardware(log, memories, |hardware| {
+    with_hardware(log, |hardware| {
         let word = front_end_baseband(hardware).read_tone_control();
         log.mark(1);
         front_end_baseband(hardware).configure_power_control_tone(
@@ -138,8 +133,7 @@ fn the_view_leaves_out_the_tone_word_s_reads_alone() {
         );
         front_end_baseband(hardware).write_back_tone_control(word);
         let _other = front_end_baseband(hardware).observe_txdc_power_detector();
-    })
-    .expect("each memory holds its block's window");
+    });
     let entries = log.entries();
     let view = without_tone_word_reads(&entries);
     let left: std::vec::Vec<usize> = (0..entries.len())

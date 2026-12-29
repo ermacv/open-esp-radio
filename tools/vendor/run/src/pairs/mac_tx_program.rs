@@ -53,7 +53,6 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, Unwritten, structure};
@@ -598,17 +597,19 @@ fn run_ours<'c>(
     case: Case,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let program = program(case)?;
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.transmit().program_ppdu(
-            case.our_queue(),
-            DmaRef::<WifiTxDmaDescriptor>::model(HEAD),
-            program,
-        );
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.transmit().program_ppdu(
+                case.our_queue(),
+                DmaRef::<WifiTxDmaDescriptor>::model(HEAD),
+                program,
+            );
+        },
+    );
     Ok(Made::accesses(log))
 }
 

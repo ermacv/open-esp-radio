@@ -17,7 +17,7 @@ mod soc;
 pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
 pub use clock::{
     CPU_RATES, FASTEST_CPU, MEMORY_PLL_DHREF, MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
-    MEMORY_PLL_IR_CAL_ENX_CAP_SET, MEMORY_PLL_IR_CAL_EXT_CAP, SLOWEST_CPU, XTAL,
+    MEMORY_PLL_IR_CAL_ENX_CAP_SET, MEMORY_PLL_IR_CAL_EXT_CAP, SLOWEST_CPU,
 };
 pub use clock_tree::{BootClockTree, Clocks, RunningClocks, SharedClockTree};
 pub use oer_soc_espressif_family_boot::{

@@ -262,12 +262,11 @@ mod tests {
     /// hold untouched.
     #[test]
     fn the_calibration_guard_releases_the_calibration_module() {
-        use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+        use crate::radio::phy::registers::journal::with_phy_module;
         use oer_portable_machine_model::{AsWritten, JournalLog};
 
-        let mut log = JournalLog::new(AsWritten);
-        let memories = RadioMemories::new(&mut log, 0);
-        let (inside, after, phy) = with_phy_module(&log, memories, |mut module, _sensor| {
+        let log = JournalLog::new(AsWritten);
+        let (inside, after, phy) = with_phy_module(&log, |mut module, _sensor| {
             let mut clocked = module.clocked();
             let calibrating = clocked.calibrating();
             let inside = calibrating
@@ -281,8 +280,7 @@ mod tests {
                 module.radio().module_held(ModemClockModule::PhyCalibration),
                 module.radio().module_held(ModemClockModule::Phy),
             )
-        })
-        .expect("each memory holds its block's window");
+        });
         assert!(inside);
         assert!(!after, "the guard's end releases the calibration module");
         assert!(
@@ -295,19 +293,15 @@ mod tests {
     /// them, as it leaves them where it found them on.
     #[test]
     fn a_take_down_with_the_clocks_off_switches_them_on_for_its_body() {
-        use crate::radio::phy::registers::journal::{
-            RadioMemories, modem_bus_clock, with_phy_module,
-        };
+        use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
         use oer_portable_machine_model::{AsWritten, JournalLog};
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
-        let mut log = JournalLog::new(AsWritten);
-        let memories = RadioMemories::new(&mut log, 0);
-        let body = with_phy_module(&log, memories, |mut module, _sensor| {
+        let log = JournalLog::new(AsWritten);
+        let body = with_phy_module(&log, |mut module, _sensor| {
             assert!(!module.radio().module_held(ModemClockModule::Phy));
             module.take_down(|_hardware| modem_bus_clock(&log))
-        })
-        .expect("each memory holds its block's window");
+        });
         assert_eq!(body, Some(RegModemClkEn::Enabled));
         assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
     }
@@ -317,12 +311,11 @@ mod tests {
     /// held once. Each opening after the first is as the first.
     #[test]
     fn a_second_calibration_makes_the_first_one_s_accesses() {
-        use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+        use crate::radio::phy::registers::journal::with_phy_module;
         use oer_portable_machine_model::{AsWritten, JournalLog};
 
-        let mut log = JournalLog::new(AsWritten);
-        let memories = RadioMemories::new(&mut log, 0);
-        with_phy_module(&log, memories, |mut module, _sensor| {
+        let log = JournalLog::new(AsWritten);
+        with_phy_module(&log, |mut module, _sensor| {
             let mut clocked = module.clocked();
             let mut from = log.accesses().len();
             let mut one = || {
@@ -336,8 +329,7 @@ mod tests {
             let first = one();
             assert!(!first.is_empty());
             assert_eq!(one(), first);
-        })
-        .expect("each memory holds its block's window");
+        });
     }
 
     /// The take-down's frame over a domain on a journal whose clock words
@@ -346,21 +338,17 @@ mod tests {
     /// which the module's last release closes last, reads disabled again.
     #[test]
     fn the_take_down_frame_releases_the_module_s_clock() {
-        use crate::radio::phy::registers::journal::{
-            RadioMemories, modem_bus_clock, with_phy_module,
-        };
+        use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
         use oer_portable_machine_model::{AsWritten, JournalLog};
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
-        let mut log = JournalLog::new(AsWritten);
-        let memories = RadioMemories::new(&mut log, 0);
-        let (held, body) = with_phy_module(&log, memories, |mut module, _sensor| {
+        let log = JournalLog::new(AsWritten);
+        let (held, body) = with_phy_module(&log, |mut module, _sensor| {
             let _clocked = module.clocked();
             let held = modem_bus_clock(&log);
             let body = module.take_down(|_hardware| modem_bus_clock(&log));
             (held, body)
-        })
-        .expect("each memory holds its block's window");
+        });
         assert_eq!(held, Some(RegModemClkEn::Enabled));
         assert_eq!(body, Some(RegModemClkEn::Enabled), "the body runs clocked");
         assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));

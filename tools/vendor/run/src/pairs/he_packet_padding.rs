@@ -10,7 +10,6 @@ use oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::{
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_block::{MacHePacketPadding, MacHePacketPaddings};
 use oer_portable_machine_model::{Access, Direction, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::{Devices, Made, Pair, Start, Step};
 
@@ -63,18 +62,20 @@ fn run_ours<'c>(
     Asked([bpsk, qpsk, qam16, qam64, qam256]): Asked,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.set_he_packet_padding(MacHePacketPaddings {
-            bpsk,
-            qpsk,
-            qam16,
-            qam64,
-            qam256,
-        });
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.set_he_packet_padding(MacHePacketPaddings {
+                bpsk,
+                qpsk,
+                qam16,
+                qam64,
+                qam256,
+            });
+        },
+    );
     Ok(Made::accesses(log))
 }
 

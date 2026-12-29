@@ -14,7 +14,6 @@ use crate::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
-use crate::radio::phy::registers::journal::RadioMemories;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
 // The proof of a reset or of a preparation is the MAC itself: one more value of
@@ -53,44 +52,39 @@ enum Came {
 /// The preparation over a fresh journal, every word `fill`: how far the MAC came, and each write to
 /// its block, by its offset, with its value.
 fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
-    let mut log = Log::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, fill);
-    let answer = with_mac_parts(
-        &log,
-        memories,
-        |parts: MacParts<'_, AsWritten, Unmarked>| {
-            let MacParts {
-                access, mut walker, ..
-            } = parts;
-            let config = MacColdStartConfig {
-                addresses: oer_ip_espressif_wifi_mac_block::Addresses {
-                    station: MacAddress::new([2, 0, 0, 0, 0, 1]),
-                    access_point: MacAddress::new([2, 0, 0, 0, 0, 2]),
-                },
-                slow_clock: SlowClockPeriod::of(oer_portable_values_counter::Hertz::constant::<
-                    150_380,
-                >())
-                .expect("a period"),
-            };
-            let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
-            match starting.look() {
-                Started::Ready(ready) => {
-                    let _prepared = ready.configure(
-                        &mut walker,
-                        &mut Sources,
-                        config,
-                        RxUnitsPerInterrupt::Eight,
-                    );
-                    Came::Prepared
-                }
-                Started::Pending(starting) => {
-                    let _halted = starting.give_up();
-                    Came::Halted
-                }
+    let log = Log::new(AsWritten);
+    log.fill(fill);
+    let answer = with_mac_parts(&log, |parts: MacParts<'_, AsWritten, Unmarked>| {
+        let MacParts {
+            access, mut walker, ..
+        } = parts;
+        let config = MacColdStartConfig {
+            addresses: oer_ip_espressif_wifi_mac_block::Addresses {
+                station: MacAddress::new([2, 0, 0, 0, 0, 1]),
+                access_point: MacAddress::new([2, 0, 0, 0, 0, 2]),
+            },
+            slow_clock: SlowClockPeriod::of(
+                oer_portable_values_counter::Hertz::constant::<150_380>(),
+            )
+            .expect("a period"),
+        };
+        let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
+        match starting.look() {
+            Started::Ready(ready) => {
+                let _prepared = ready.configure(
+                    &mut walker,
+                    &mut Sources,
+                    config,
+                    RxUnitsPerInterrupt::Eight,
+                );
+                Came::Prepared
             }
-        },
-    )
-    .expect("each memory holds its block's window");
+            Started::Pending(starting) => {
+                let _halted = starting.give_up();
+                Came::Halted
+            }
+        }
+    });
     let writes = log
         .accesses()
         .into_iter()

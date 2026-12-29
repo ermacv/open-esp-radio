@@ -16,7 +16,6 @@ use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
-use oer_portable_machine_mmio::HostTooSmall;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
@@ -25,10 +24,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_hal::{
     radio::{
         domain::WithCalibration,
-        phy::registers::journal::{JournalPlacement, RadioMemories, with_hardware_and_sensor},
+        phy::registers::journal::{JournalPlacement, with_hardware_and_sensor},
     },
     system::owner::{CalibrationAccess, SensedHardware},
 };
@@ -57,10 +57,10 @@ pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
 /// `rtc_clk_xtal_freq_get`'s answer: the crystal's frequency in MHz, as
 /// `soc_xtal_freq_t` names it.
 ///
-/// SOURCE: the HAL's `XTAL` (ESP-IDF 4d80c1b2
+/// SOURCE: the register model's `XTAL` (ESP-IDF 4d80c1b2
 /// `soc/esp32s31/include/soc/clk_tree_defs.h:126`, `SOC_XTAL_FREQ_40M =
 /// 40`, the enum's value in MHz).
-const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::system::boot::XTAL.get() / 1_000_000;
+const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::clock_sources::XTAL.get() / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
 const ANSWERED: [(ImageAddress<Space>, run::Answered); 1] =
@@ -267,8 +267,8 @@ pub type OursEnded = Option<Result<String, String>>;
 /// What the two sides left: of a second entry, what it made after the
 /// registration.
 pub struct Compared {
-    /// Our side's end; none where the journal could not hold the blocks.
-    pub ours: Result<OursEnded, HostTooSmall>,
+    /// Our side's end.
+    pub ours: OursEnded,
     pub ours_view: Vec<Viewed>,
     /// Our models' state at the entry's start and at its end.
     pub ours_state: (State, State),
@@ -325,11 +325,11 @@ pub const POLLS: u32 = 1_000;
 
 /// The journal of one side: the models, the PHY's blocks and the eFuse
 /// block.
-pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories) {
-    let mut log = JournalLog::marked(devices(detector));
-    let memories = RadioMemories::new(&mut log, 0);
-    let _efuse = log.block(EFUSE, 0);
-    (log, memories)
+pub fn journal(detector: Detector) -> JournalLog<Devices, Mark> {
+    let log = JournalLog::marked(devices(detector));
+    stand(&log, 0);
+    log.block(EFUSE, 0);
+    log
 }
 
 /// Our registration, `register_state`, over `hardware`, `state` made
@@ -376,11 +376,10 @@ pub fn settle_the_sensor<A: oer_portable_machine_model::Answers>(counter: &Count
 /// compares itself.
 pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     settle: impl FnOnce(),
     run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
-) -> Result<R, HostTooSmall> {
-    with_hardware_and_sensor(log, memories, |hardware, sensor, supply| {
+) -> R {
+    with_hardware_and_sensor(log, |hardware, sensor, supply| {
         let mut sensor = TemperatureSensor::take(sensor, supply);
         let power_on = log.entries().len();
         let mut powered = sensor.power_on_for_registration(settle, log);
@@ -398,11 +397,10 @@ pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
 /// `settle` are [`with_powered_sensor`]'s.
 pub fn with_sensor_on_again<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     settle: impl FnOnce(),
     run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
-) -> Result<R, HostTooSmall> {
-    with_hardware_and_sensor(log, memories, |hardware, sensor, supply| {
+) -> R {
+    with_hardware_and_sensor(log, |hardware, sensor, supply| {
         // Its take writes the switch-off.
         let mut sensor = TemperatureSensor::take(sensor, supply);
         let power_on = log.entries().len();
@@ -456,7 +454,7 @@ pub fn compare(
     hold: Option<ImageAddress<Space>>,
     detector: Detector,
 ) -> Compared {
-    let (ours_log, memories) = journal(detector);
+    let ours_log = journal(detector);
     // The sensor's owner powers it before the registration, as the image's
     // composition does before `register`: its power-on lies before the
     // compared part of our record, its switch-off after it.
@@ -469,7 +467,6 @@ pub fn compare(
         let mut phy = PhyState::new(PhyConfig::production());
         with_powered_sensor(
             &ours_log,
-            memories,
             || settle_the_sensor(&counter),
             |began, hardware| {
                 power_on = began;
@@ -486,7 +483,7 @@ pub fn compare(
             },
         )
     };
-    let (vendor_log, _memories) = journal(detector);
+    let vendor_log = journal(detector);
     let vendor_start = state(&vendor_log);
     let parents = extents(image, &PARENTS);
     let standing = crate::pairs::standing(image);

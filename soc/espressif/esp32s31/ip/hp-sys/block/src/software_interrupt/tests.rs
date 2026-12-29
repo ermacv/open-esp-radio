@@ -75,14 +75,11 @@ fn a_line_raises_behind_its_fence_and_lowers_before_it() {
     use oer_portable_machine_mmio::{Block, Fence};
     use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
 
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(
-        oer_soc_espressif_esp32s31_testing_models::regions::hp_sys::REGION,
-        0,
-    );
-    let (line, _) = FromCpu0::new(hp_system::FromCpu0::new(
-        Block::hooked(&log, memory).expect("the memory holds the block"),
-    ));
+    let log = JournalLog::new(AsWritten);
+    let (line, _) = FromCpu0::new(hp_system::FromCpu0::new(Block::hooked_at(
+        &log,
+        instances::HpSys,
+    )));
     line.raise_behind_memory();
     line.lower_before_memory();
     let steps: Vec<_> = log

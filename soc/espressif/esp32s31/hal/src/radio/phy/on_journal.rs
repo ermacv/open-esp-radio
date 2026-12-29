@@ -6,7 +6,6 @@ use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Unmarked, compa
 
 use crate::radio::domain::{PhyHardware, WithCalibration};
 use crate::radio::phy::registers::journal::JournalPlacement;
-use crate::radio::phy::registers::journal::RadioMemories;
 use crate::radio::phy::registers::journal::with_hardware;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -40,8 +39,8 @@ pub(crate) fn on_journal<A: Answers, R>(
     fill: u32,
     run: impl FnOnce(&mut Hardware<'_, '_, A>) -> R,
 ) -> R {
-    let memories = RadioMemories::new(log, fill);
-    with_hardware(&*log, memories, run).expect("each memory holds its block's window")
+    log.fill(fill);
+    with_hardware(&*log, run)
 }
 
 /// `operation` and `expected`, each on a journal of its own over the

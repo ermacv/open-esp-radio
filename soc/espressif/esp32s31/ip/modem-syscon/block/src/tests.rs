@@ -10,6 +10,7 @@
 use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, compare_runs};
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, IcgState, IcgStateMap, Reset},
     modem_syscon::{
@@ -18,14 +19,11 @@ use oer_soc_espressif_esp32s31_pac::{
         wifi_bb_cfg::{Bit28Opaque, BssCbw40Digital, WifiEnable},
     },
 };
-use oer_soc_espressif_esp32s31_testing_models::regions::modem_syscon::REGION;
 use std::vec::Vec;
 
 use crate::{AgcUpdate, BasebandConfig, Gates, ModemGates, ModemResets};
 
-type Placed<'l> = Hooked<'l, JournalLog<AsWritten>>;
-
-const HOLDS: &str = "the memory holds the block";
+type Placed<'l> = Hooked<'l, JournalLog<AsWritten>, instances::ModemSyscon>;
 
 /// The block's parts, as an expectation writes them.
 struct Parts<'l> {
@@ -35,12 +33,12 @@ struct Parts<'l> {
 }
 
 fn parts(log: &mut JournalLog<AsWritten>, fill: u32) -> Parts<'_> {
-    let memory = log.block(REGION, fill);
+    log.fill(fill);
     let log = &*log;
     Parts {
-        clocks: ModemSysconClocks::new(Block::hooked(log, memory).expect(HOLDS)),
-        resets: ModemSysconResets::new(Block::hooked(log, memory).expect(HOLDS)),
-        radio: ModemSysconRadio::new(Block::hooked(log, memory).expect(HOLDS)),
+        clocks: ModemSysconClocks::new(Block::hooked_at(log, instances::ModemSyscon)),
+        resets: ModemSysconResets::new(Block::hooked_at(log, instances::ModemSyscon)),
+        radio: ModemSysconRadio::new(Block::hooked_at(log, instances::ModemSyscon)),
     }
 }
 
@@ -372,9 +370,9 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
 fn the_baseband_s_settings_are_written_field_by_field() {
     for fill in [0, u32::MAX] {
         let run = |operation: &dyn Fn(&mut BasebandConfig<Placed<'_>>)| {
-            let mut log = JournalLog::new(AsWritten);
-            let memory = log.block(REGION, fill);
-            let block = Block::hooked(&log, memory).expect("the memory holds the block");
+            let log = JournalLog::new(AsWritten);
+            log.fill(fill);
+            let block = Block::hooked_at(&log, instances::ModemSyscon);
             operation(&mut BasebandConfig::new(ModemSysconRadio::new(block)));
             let accesses = log.accesses();
             accesses

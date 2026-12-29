@@ -5,7 +5,6 @@
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
@@ -18,19 +17,17 @@ use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 /// disabled again, and the take-down's record says its close was made.
 #[test]
 fn the_take_down_leaves_the_module_s_clock_released() {
-    let mut log = JournalLog::new(PhyDevices::new(
+    let log = JournalLog::new(PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AsWritten,
     ));
-    let memories = RadioMemories::new(&mut log, 0);
-    let (held, record) = with_phy_module(&log, memories, |mut module, _sensor| {
+    let (held, record) = with_phy_module(&log, |mut module, _sensor| {
         let _clocked = module.clocked();
         let held = modem_bus_clock(&log);
         let record = crate::target_port::owner::take_down_hardware::<_>(&log, &mut module);
         (held, record)
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(held, Some(RegModemClkEn::Enabled));
     assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
     assert_eq!(

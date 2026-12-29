@@ -611,13 +611,24 @@ a field linked as a reset or mux.
 **A row that is wrong or missing fails.** What a field is, its own type says by its
 dictionary: `CLOCK_GATE` or `RESET`. A clock's row does not name a reset, nor a reset's
 row a gate; and a linked `plain` gate or reset names its values. Every
-one-bit field of the two dictionaries is linked to an instance, lies in a group, or stands in
-`[[unbound-controls]]` with its `field`, a nonblank `reason` and `sources`, in one of the
-three alone. What this does not see is two rows of one kind exchanged: that takes a
+one-bit field of the two dictionaries is linked to an instance, lies in a group, is a clock source's
+`gate`, or stands in `[[unbound-controls]]` with its `field`, a nonblank `reason` and `sources`, in
+one of the four alone. What this does not see is two rows of one kind exchanged: that takes a
 second source, as `cargo vendor-check check interrupts` is for the interrupts' numbers.
 `[[clock-sources]]` has a unique `name`, `sources`, optional positive
-`frequency-hz`, and optional `parent` naming another clock source. Parent
-cycles and unknown parents are errors; unknown frequencies stay absent.
+`frequency-hz` of thirty-two bits, and optional `parent` naming another clock source. Parent
+cycles and unknown parents are errors; unknown frequencies stay absent. A frequency is the chip's:
+a PLL that a program sets to a rate names its parent alone.
+
+A source that one bit opens names it by `gate`, a clock gate as an instance's is: a gate is an
+instance's, a group's or a source's, one alone. A source that divides its parent names by `divider`
+the `plain` field that holds the divisor less one. Where the parent's frequency, the source's and
+the divider's reset value are known they must agree, so a wrong parent, frequency or field is an
+error. What a source needs beside one bit (a PLL's power, its ties) is an operation of the block
+that holds it and no fact here.
+
+Each known frequency is rendered as a constant of the module `clock_sources`, a `Hertz` of the
+source's name.
 Names of shared controls, gate groups and clock sources are `UPPER_SNAKE`.
 All new source lists obey the same evidence-catalog checks as type sources.
 Controls, mux inputs, shared-control users, gate-group fields and clock

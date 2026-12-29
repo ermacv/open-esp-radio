@@ -126,12 +126,10 @@ fn run_ours<'c>(
         Devices,
         oer_analysis_journal_run::planes::Mark,
     >,
-    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<super::Made, String> {
     let mut state = PhyState::new(PhyConfig::production());
     oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
         log,
-        memories,
         |hardware| match (
             Range::of_dac(case.dac),
             observe_temperature_with_hal(counter, hardware, &mut state),
@@ -140,8 +138,6 @@ fn run_ours<'c>(
             (_, ended) => Err(format!("{ended:?}")),
         },
     )
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|()| super::Made::accesses(log))
 }
 

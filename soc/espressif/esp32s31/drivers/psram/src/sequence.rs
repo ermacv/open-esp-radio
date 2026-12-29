@@ -142,7 +142,8 @@ const FEEDBACK_AT_SET_UP: U32<5> = U32::constant::<9>();
 /// SOURCE: ESP-IDF b30ad8ba
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:547-549`.
 const FEEDBACK: U32<5> = const {
-    const CRYSTAL: u32 = 40_000_000;
+    const CRYSTAL: u32 =
+        oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::clock_sources::XTAL.get();
     const REFERENCE: u32 = 2;
     const TIMES: u32 = match MEMORY_PLL.get().checked_mul(REFERENCE) {
         Some(scaled) => match (scaled.checked_rem(CRYSTAL), scaled.checked_div(CRYSTAL)) {

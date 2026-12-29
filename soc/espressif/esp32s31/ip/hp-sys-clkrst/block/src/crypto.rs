@@ -189,7 +189,7 @@ impl<P: Placement> CryptoClocks<P> {
             CryptoSource::Crystal => crypto_ctrl0::RegCryptoClkSrcSel::Xtal,
             CryptoSource::Reference240 => {
                 reference.word.modify_ref_240m_ctrl0(|w| {
-                    w.set_reg_ref_240m_clk_en();
+                    w.set_reg_ref_240m_clk_en(ClockGate::Enabled);
                 });
                 crypto_ctrl0::RegCryptoClkSrcSel::PllF240m
             }

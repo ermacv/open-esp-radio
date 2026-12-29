@@ -13,8 +13,7 @@ use oer_portable_crypto_modes::{
     rfc3394::{KeyUnwrapError, unwrap},
 };
 use oer_portable_machine_mmio::{Block as Registers, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Region, Write};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
 use std::vec::Vec;
 
 /// The `STATE` codes the model answers, by their generated names.
@@ -245,7 +244,7 @@ impl ResetLine<resets::Block> for Reset<'_> {
 }
 
 impl<'a> Supply for Wired<'a> {
-    type Place = Hooked<'a, Log>;
+    type Place = Hooked<'a, Log, Unit>;
     type Reset = Reset<'a>;
 
     fn reset_line(&self) -> &Reset<'a> {
@@ -266,17 +265,20 @@ impl<'a> Supply for Wired<'a> {
     }
 }
 
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
 /// `body` over an engine on `chip`.
 fn over<T>(
     chip: Chip,
     body: impl for<'h, 'a> FnOnce(&Chip, &mut AesBlocks<'h, Wired<'a>, Ticking>) -> T,
 ) -> T {
-    let mut log = JournalLog::new(chip);
-    let region = Region::new("AES", Address::new(0x1000), SIZE).expect("the block's region");
-    let memory = log.block(region, 0);
-    let mut accelerator = Accelerator::new(Words::new(
-        Registers::hooked(&log, memory).expect("the block's memory"),
-    ));
+    let log = JournalLog::new(chip);
+    let mut accelerator = Accelerator::new(Words::new(Registers::hooked(&log)));
     let mut engine = AesBlocks::new(&mut accelerator, Wired(Reset(&log)), Ticking::default());
     body(log.answers(), &mut engine)
 }

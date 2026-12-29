@@ -10,7 +10,6 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_portable_machine_mmio::HostTooSmall;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
@@ -20,7 +19,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     pbus_clear,
     record::{PhyRecord, WaitSite},
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -78,7 +77,7 @@ pub struct Compared {
     pub case: Case,
     /// Our procedure's result and its record; none where the journal could
     /// not hold the blocks.
-    pub ours: Result<(Result<(), PhyFault>, PhyRecord), HostTooSmall>,
+    pub ours: (Result<(), PhyFault>, PhyRecord),
     pub ours_view: Vec<Viewed>,
     /// Our models' state at the start and at the end.
     pub ours_state: (State, State),
@@ -96,21 +95,21 @@ pub fn compare(
     hold: Option<Address<Space>>,
     case: Case,
 ) -> Compared {
-    let mut ours_log = JournalLog::marked(devices(case));
-    let memories = RadioMemories::new(&mut ours_log, 0);
+    let ours_log = JournalLog::marked(devices(case));
+    stand(&ours_log, 0);
     let ours_start = state_as_written(&ours_log);
     let ours = {
         let log = &ours_log;
         let counter = Counting::new(log);
         let mut record = PhyRecord::CLEAN;
-        with_sensed_hardware(log, memories, |hardware| {
+        let cleared = with_sensed_hardware(log, |hardware| {
             pbus_clear::<_>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
-        })
-        .map(|cleared| (cleared, record))
+        });
+        (cleared, record)
     };
-    let mut vendor_log = JournalLog::marked(devices(case));
+    let vendor_log = JournalLog::marked(devices(case));
     // The same memories as ours, which the vendor's bus reaches by address.
-    let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
+    stand(&vendor_log, 0);
     let vendor_start = state_as_written(&vendor_log);
     let vendor = run::run(
         image,

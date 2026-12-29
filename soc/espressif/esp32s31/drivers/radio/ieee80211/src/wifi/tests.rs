@@ -475,7 +475,7 @@ where
             .take(STAGING + 1)
             .for_each(|handle| spares.put(handle));
         let rooms = fresh.map(|handle| TxRoom::of(arena.whole(handle)));
-        let book = Box::leak(Box::new(BookPlace::new(Default::default(), TxLaid::NONE)));
+        let book = Box::leak(Box::new(BookPlace::EMPTY));
         let (book, installation) = device::transmit_side(arena, rooms, book);
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let long: &'static mut [u8; LONG] = Box::leak(Box::new([0; LONG]));
@@ -753,7 +753,6 @@ impl Settlement<Record> for Leave {
     fn frame(&mut self, _: &mut Record) -> Delivery {
         Delivery::Leaves
     }
-    fn lost(&mut self, _: &mut Record) {}
     fn retry(&mut self, _: &Record, _: &mut [u8]) {}
 }
 

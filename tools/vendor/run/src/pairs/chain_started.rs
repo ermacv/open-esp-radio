@@ -26,7 +26,6 @@ use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::Zer
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, bits::U16};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::dis_hw_set_freq::MAC_LOCAL_TIME;
@@ -184,7 +183,6 @@ fn run_ours<'c>(
     case: Case,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let program = program::program_within(case, LEFT)?;
     let arena = ARENA.lock().unwrap_or_else(PoisonError::into_inner);
@@ -194,11 +192,14 @@ fn run_ours<'c>(
     let mut installation = MaybeUninit::uninit();
     let installation =
         TxInstallation::<Tx, PLACE, FRAMES, ROOM>::claim(&mut installation, *arena, table);
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.transmit()
-            .start_chain_tx(QUEUE, &installation, Index::FIRST, program);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.transmit()
+                .start_chain_tx(QUEUE, &installation, Index::FIRST, program);
+        },
+    );
     Ok(Made::accesses(log))
 }
 
