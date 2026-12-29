@@ -32,7 +32,7 @@ const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
 /// The station's own elements.
 pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
     ht: oer_protocols_ieee80211_wire::ht::HtLocalCapabilities::new(
-        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
     ),
     he: HE_CAPABILITY,

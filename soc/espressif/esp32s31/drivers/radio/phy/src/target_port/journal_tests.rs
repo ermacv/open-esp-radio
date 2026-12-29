@@ -109,6 +109,11 @@ impl AnalogSpace for SdmStable {
     }
 }
 
+/// The analog registers as a registration finds them, the SDM's sample stable.
+const fn settled() -> SdmStable {
+    SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on())
+}
+
 /// The models of a run whose every wait is over at its first read.
 type Devices = PhyDevices<FromFacts, SdmStable>;
 
@@ -125,10 +130,7 @@ fn frequency_ready(ready: FrequencyReadiness) -> Devices {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            AnalogMaster::new(
-                HostScript::Idle(HostIdle::AtFirstRead),
-                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
-            ),
+            AnalogMaster::new(HostScript::Idle(HostIdle::AtFirstRead), settled()),
             FromFacts,
         ),
         ready,
@@ -542,7 +544,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
                 HostScript::Idle(HostIdle::AfterEachCommand(
                     oer_portable_time_values::Duration::from_micros(2),
                 )),
-                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
+                settled(),
             ),
             FromFacts,
         ),
@@ -802,10 +804,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
-            AnalogMaster::new(
-                HostScript::StuckFrom(0),
-                SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
-            ),
+            AnalogMaster::new(HostScript::StuckFrom(0), settled()),
             FromFacts,
         ),
         FrequencyReadiness::After(0),
@@ -932,10 +931,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             PhyDevices::with_analog(
                 PbusScript::Idle(HostIdle::AtFirstRead),
                 WifiBaseband::Enabled,
-                AnalogMaster::new(
-                    HostScript::StuckFrom(from),
-                    SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
-                ),
+                AnalogMaster::new(HostScript::StuckFrom(from), settled()),
                 FromFacts,
             ),
             FrequencyReadiness::After(0),
@@ -1157,6 +1153,7 @@ mod analog_bus {
 }
 
 mod baseband;
+mod behind_a_failure;
 mod channel;
 mod iq;
 mod owner;

@@ -32,7 +32,7 @@ fn operates() -> oer_protocols_ieee80211_wire::channel_switch::SupportedOperatin
 
 /// The longest A-MPDU, and nothing asked between two of its MPDUs.
 const LOCAL_HT: HtLocalCapabilities = HtLocalCapabilities::new(
-    HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+    HtCapabilityInfo::from_bytes([0x6c, 0x10]),
     HtAmpduParameters::from_bytes([0x03]),
 );
 

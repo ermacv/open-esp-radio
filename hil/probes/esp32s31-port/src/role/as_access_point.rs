@@ -99,7 +99,7 @@ fn link<'r, 'e, 'p, 'id>(
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
     LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(
-        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         HtAmpduParameters::from_bytes([0x03]),
     ),
     WmmParameterSet::new(

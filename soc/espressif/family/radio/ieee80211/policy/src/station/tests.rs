@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::{
     ht::{ht_capability_ie, ht_capability_ie_for_peer, ht_peer_capabilities},
 };
 
-/// A port without DSSS and CCK, and without HE.
+/// A port without DSSS and CCK, without HE, and with the short guard interval at 20 MHz alone.
 struct OfdmAlone;
 
 impl Ieee80211Capabilities for OfdmAlone {
@@ -17,6 +17,7 @@ impl Ieee80211Capabilities for OfdmAlone {
         caps.formats.he = Set::EMPTY;
         caps.rates.he_max_mcs = None;
         caps.rates.dsss_cck = Support::Unsupported;
+        caps.rates.ht_short_guard = Width::Mhz20.set();
         caps
     };
 }
@@ -39,8 +40,8 @@ fn a_station_says_the_spacing_that_its_access_point_asks_for() {
 }
 
 #[test]
-fn what_the_port_does_not_send_is_not_said() {
+fn what_the_port_has_not_is_not_said() {
     const CAPABILITIES: AssociationCapabilities = association::<OfdmAlone, 56, 4_928>();
     let wide = Channel::ghz2_4(6, ChannelWidth::Mhz40Above).unwrap();
-    assert_eq!(ht_capability_ie(CAPABILITIES.ht, wide)[2..4], [0x6e, 0x00]);
+    assert_eq!(ht_capability_ie(CAPABILITIES.ht, wide)[2..4], [0x2e, 0x00]);
 }

@@ -116,7 +116,7 @@ fn management_seeds() -> Vec<Vec<u8>> {
     ht.extend_from_slice(&[1, 4, 0x82, 0x84, 0x0c, 0x6c]);
     ht.extend_from_slice(&crate::ht::ht_capability_ie(
         crate::ht::HtLocalCapabilities::new(
-            crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+            crate::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
             crate::ht::HtAmpduParameters::from_bytes([0x03]),
         ),
         channel,

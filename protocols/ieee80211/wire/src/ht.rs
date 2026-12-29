@@ -58,8 +58,8 @@ impl HtDuplicateMcs32 {
 
 /// Caller-selected local HT advertisement, independent of peer observations.
 ///
-/// The encoder replaces channel-width and short-GI bits in the capability
-/// base with values derived from the validated BSS channel. The caller supplies its
+/// The encoder writes the channel-width bit of the capability base by the validated BSS channel, and
+/// leaves the short guard interval of 40 MHz out of a 20 MHz one. The caller supplies its
 /// reviewed A-MPDU receive limits; the MCSs are those of one stream, 0 to 7, in both directions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtLocalCapabilities {
@@ -117,9 +117,9 @@ pub const fn ht_capability_element(
     width: HtWidth,
     peer: Option<HtPeerCapabilities>,
 ) -> [u8; HT_CAPABILITY_IE_LEN] {
-    // The width owns its own bit and the short-GI ones even when the
-    // caller supplies them in the capability base. The two bits of 40 MHz beside others are of the
-    // 2.4 GHz band alone (IEEE Std 802.11-2024, 11.15.8, 11.15.11).
+    // The width owns its own bit even when the caller supplies it in the capability base. The two
+    // bits of 40 MHz beside others are of the 2.4 GHz band alone (IEEE Std 802.11-2024, 11.15.8,
+    // 11.15.11).
     let ghz2_4 = matches!(band, Band::Ghz2_4);
     let base = local_ht.capability_info;
     let width40 = matches!(width, HtWidth::Mhz40);
@@ -127,8 +127,7 @@ pub const fn ht_capability_element(
         .with_dsss_cck_40(base.dsss_cck_40() && ghz2_4)
         .with_forty_mhz_intolerant(base.forty_mhz_intolerant() && ghz2_4)
         .with_width40(width40)
-        .with_short_gi20(true)
-        .with_short_gi40(width40)
+        .with_short_gi40(base.short_gi40() && width40)
         .to_bytes();
     let mut element = [0_u8; HT_CAPABILITY_IE_LEN];
     element[0] = ElementId::HT_CAPABILITIES.value();

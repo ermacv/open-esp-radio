@@ -1,5 +1,5 @@
 const TEST_HT_CAPABILITIES: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::new(
-    crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+    crate::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
     crate::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 
@@ -75,6 +75,8 @@ fn ht40_records_keep_width_geometry_and_peer_facts_coherent() {
 fn named_codes_build_a_disabled_sm_power_save_and_the_longest_aggregate() {
     let info = HtCapabilityInfo::from_bytes([0; 2])
         .with_sm_power_save(HtCapabilityInfo::SM_POWER_SAVE_DISABLED)
+        .with_short_gi20(true)
+        .with_short_gi40(true)
         .to_bytes();
     let [ampdu] = HtAmpduParameters::from_bytes([0])
         .with_exponent(HtAmpduParameters::EXPONENT_65535_OCTETS)
@@ -144,7 +146,7 @@ fn peer_specific_capability_uses_vendor_ampdu_negotiation() {
 
     // A local spacing larger than the peer's is kept: 8 us over 4 us.
     let spaced = crate::ht::HtLocalCapabilities::new(
-        crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        crate::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         crate::ht::HtAmpduParameters::from_bytes([0x1b]),
     );
     assert_eq!(
@@ -153,24 +155,31 @@ fn peer_specific_capability_uses_vendor_ampdu_negotiation() {
     );
 }
 
+/// The width is the channel's, whatever the profile says; the short guard interval is the profile's, that of 40 MHz
+/// on a channel of 40 alone.
 #[test]
-fn local_profile_cannot_override_channel_geometry() {
+fn a_local_profile_says_its_guard_intervals_and_no_width() {
     for width in [
         ChannelWidth::Mhz20,
         ChannelWidth::Mhz40Above,
         ChannelWidth::Mhz40Below,
     ] {
         let channel = crate::channel::Channel::ghz2_4(6, width).unwrap();
-        let expected = ht_capability_ie(TEST_HT_CAPABILITIES, channel);
-        for supplied_geometry in 0u16..8 {
-            let geometry_bits = (supplied_geometry & 1) << 1
-                | (supplied_geometry & 2) << 4
-                | (supplied_geometry & 4) << 4;
-            let profile = HtLocalCapabilities::new(
-                HtCapabilityInfo::from_bytes((0x100c | geometry_bits).to_le_bytes()),
-                HtAmpduParameters::from_bytes([0x03]),
-            );
-            assert_eq!(ht_capability_ie(profile, channel), expected);
+        let wide = width != ChannelWidth::Mhz20;
+        for says_wide in [false, true] {
+            for (short20, short40) in [(false, false), (true, false), (false, true), (true, true)] {
+                let info = HtCapabilityInfo::from_bytes([0x0c, 0x10])
+                    .with_width40(says_wide)
+                    .with_short_gi20(short20)
+                    .with_short_gi40(short40);
+                let profile = HtLocalCapabilities::new(info, HtAmpduParameters::from_bytes([0x03]));
+                let element = ht_capability_ie(profile, channel);
+                let said = HtCapabilityInfo::from_bytes([element[2], element[3]]);
+                assert_eq!(
+                    (said.width40(), said.short_gi20(), said.short_gi40()),
+                    (wide, short20, short40 && wide)
+                );
+            }
         }
     }
 }

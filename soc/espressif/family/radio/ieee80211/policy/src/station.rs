@@ -1,7 +1,7 @@
 //! What a station of ours says of itself: made of what its image's port does and of what its receive
 //! side holds, so that it says nothing that either has not. One that would does not build.
 
-use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, Width};
 use oer_protocols_ieee80211_wire::{
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities, MinimumMpduStartSpacing},
     station::AssociationCapabilities,
@@ -19,12 +19,12 @@ const AROUND_AMSDU: usize = 26 + 4 + 8 + 8;
 /// MIC and the FCS.
 const FULL_FRAME: usize = 26 + 8 + 8 + 1_500 + 8 + 4;
 
-/// What a station over a port of `K` says in its HT Capabilities element, whose width and guard
-/// intervals follow each request. Its receive side has `BUFFERS` of a frame each, and receives a frame
+/// What a station over a port of `K` says in its HT Capabilities element, whose width follows each request. Its receive side has `BUFFERS` of a frame each, and receives a frame
 /// of `LONGEST` octets at the most, over several of them where it has to be: from its MAC header on, with
 /// its MIC and without its FCS.
 ///
 /// - Spatial multiplexing power save is disabled: one stream has nothing to save.
+/// - The guard interval may be short at the widths at which the port receives it so.
 /// - DSSS and CCK go in a 40 MHz network where the port sends them.
 /// - An A-MPDU is 65 535 octets at the most.
 /// - **Nothing is asked between two MPDUs of one**, and the request says the larger of that and of what
@@ -76,6 +76,8 @@ pub const fn ht_capabilities<
     HtLocalCapabilities::new(
         HtCapabilityInfo::from_bytes([0; 2])
             .with_sm_power_save(HtCapabilityInfo::SM_POWER_SAVE_DISABLED)
+            .with_short_gi20(K::CAPS.rates.ht_short_guard.includes(Width::Mhz20.set()))
+            .with_short_gi40(K::CAPS.rates.ht_short_guard.includes(Width::Mhz40.set()))
             .with_dsss_cck_40(K::CAPS.rates.dsss_cck.is_supported()),
         AMPDU,
     )
