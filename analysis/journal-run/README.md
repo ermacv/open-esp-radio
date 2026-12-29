@@ -26,7 +26,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 | Plane | Holds | Compared |
 | --- | --- | --- |
 | Accesses | every write; every read that is not a sample of a wait | exactly: order and values, to the first access where they part |
-| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it (`planes::time_by_place`): a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one (`planes::Place::same`). Which place of one side is which of the other past the first parting is the caller's, which knows how the records align (`oer-tools-vendor-run` puts them by its blocks); `report::access_plane` prints the access plane alone |
+| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, what it holds between its samples, how it ended) | at each place, the number of accesses before it (`planes::time_by_place`): a hold and a timer's wait by their length, a wait by its word, its pace and how it ended and by its bound where both sides state one (`planes::Place::same`). Which place of one side is which of the other past the first parting is the caller's, which knows how the records align (`oer-tools-vendor-run` puts them by its blocks); `report::access_plane` prints the access plane alone |
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.
@@ -34,8 +34,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   was asked: a hold and a timer's wait are themselves, and a bounded poll with
   the mark of its end (`Mark::Polled`, its counter's) is a wait. One whose end
   nothing told is shown as that. A poll bounded by its samples, each a read of one word with one hold behind
-  it, is a wait too, without a bound: what it holds between its samples is not compared, as the pace of
-  the machine's loop is not.
+  it, is a wait too, without a bound: the hold is its pace, which is compared.
 - A run on the machine: a read followed by the count of its samples and the last of them is a
   wait without a bound, with the read before it where the loop's first turn left a register
   otherwise than it found it; a read found ready at once shows no wait; a taken

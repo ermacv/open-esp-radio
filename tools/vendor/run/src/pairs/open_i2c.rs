@@ -414,13 +414,19 @@ fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8
     steps.extend(vendor.windows(2).find_map(|pair| match pair {
         [
             Step::Command(_),
-            Step::Time(Time::Wait { word, bound, ended }),
+            Step::Time(Time::Wait {
+                word,
+                bound,
+                pace,
+                ended,
+            }),
         ] => Some(Step::Time(Time::Wait {
             word: Word {
                 offset: control_word(route.host),
                 ..*word
             },
             bound: *bound,
+            pace: *pace,
             ended: *ended,
         })),
         _ => None,

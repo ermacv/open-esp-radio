@@ -90,6 +90,7 @@ fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
             Planed::Time(Time::Wait {
                 word: WORD,
                 bound: Some(us(20)),
+                pace: None,
                 ended: Ended::Ready
             }),
             accessed(write(4, 0)),
@@ -119,6 +120,7 @@ fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
             Planed::Time(Time::Wait {
                 word: WORD,
                 bound: Some(us(20)),
+                pace: None,
                 ended: Ended::RanOut
             }),
             accessed(read(12, 7)),
@@ -166,6 +168,7 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
             Planed::Time(Time::Wait {
                 word: WORD,
                 bound: None,
+                pace: None,
                 ended: Ended::Ready
             }),
             // A read after the loop, not a repeat: an access.
@@ -184,6 +187,7 @@ fn a_wait_begins_with_the_read_that_its_count_says() {
     let wait = Planed::Time(Time::Wait {
         word: WORD,
         bound: None,
+        pace: None,
         ended: Ended::Ready,
     });
     let of_both = view(&record(Begins::AtTheOneBefore));
@@ -197,8 +201,8 @@ fn a_wait_begins_with_the_read_that_its_count_says() {
     assert_eq!(of_the_last[2].samples, 3);
 }
 
-/// A poll bounded by its samples is a wait as the machine's is, whatever it holds between them; one whose
-/// record is another keeps each of its entries.
+/// A poll bounded by its samples is a wait as the machine's is, and what it holds between them its pace; one
+/// whose record is another keeps each of its entries.
 #[test]
 fn reads_of_one_word_with_one_hold_between_are_a_wait() {
     let hold = |micros| Entry::Asked(Asked::Hold(us(micros)));
@@ -207,6 +211,7 @@ fn reads_of_one_word_with_one_hold_between_are_a_wait() {
         Planed::Time(Time::Wait {
             word: WORD,
             bound: None,
+            pace: Some(us(1)),
             ended,
         })
     };
@@ -228,6 +233,15 @@ fn reads_of_one_word_with_one_hold_between_are_a_wait() {
         ]
     );
     assert_eq!(ready[1].samples, 3);
+    // The pace is compared, a wait's that has none too.
+    let at_once = Planed::Time(Time::Wait {
+        word: WORD,
+        bound: None,
+        pace: None,
+        ended: Ended::Ready,
+    });
+    assert!(same_ask(&ready[1].entry, &wait(Ended::Ready)));
+    assert!(!same_ask(&ready[1].entry, &at_once));
     // One that ran out, a hold behind its last sample too.
     let ran_out = [read(8, 1), hold(1), read(8, 1), hold(1), ended(2, false)];
     assert_eq!(
@@ -441,6 +455,7 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     let wait = Planed::Time(Time::Wait {
         word: WORD,
         bound: Some(us(20)),
+        pace: None,
         ended: Ended::Ready,
     });
     let entries = |viewed: &[Viewed]| viewed.iter().map(|viewed| viewed.entry).collect::<Vec<_>>();
@@ -521,6 +536,7 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
             offset: Offset::new(12),
         },
         bound: None,
+        pace: None,
         ended: Ended::Ready,
     });
     assert!(!same_ask(&wait(None, Ended::Ready), &other));
@@ -572,6 +588,7 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
             Planed::Time(Time::Wait {
                 word: WORD,
                 bound: Some(us(20)),
+                pace: None,
                 ended: Ended::Ready,
             }),
         ]

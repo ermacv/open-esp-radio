@@ -234,6 +234,10 @@ another.
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
 | `xpd-rf` | the library's `phy_xpd_rf_new`, which its close makes | `power_off_rf` | the word of the immediate clock ties is not read before its store |
 | `iq-est-enable` | the ROM's `phy_iq_est_enable` | `start_estimate` | a microsecond is held behind each sample that is not ready |
+| `synthesizer-ready` | the ROM's `phy_wait_freq_set_busy` | `await_frequency` | the wait has an end, and a microsecond is held between its samples |
+| `synthesizer-switch` | the ROM's `phy_set_chan_freq_sw_start` | `switch_synthesizer` | the same, in its own wait |
+| `tone-sar` | the ROM's `phy_pwdet_tone_start` | `start_conversion` | the same, of the power detector's converter |
+| `pwdet-code-cal` | the ROM's `phy_pwdet_code_cal` | `pwdet` | its conversions' wait has an end in time and holds nothing between its samples |
 | `frequency-table` | the library's `phy_set_chan_freq_hw_init(2, 4)`, which its registration makes | `channel_frequency_init` | the parameters of the frequency's memory are not read back from their registers, 95 reads: ours has them as constants |
 | `pbus-memory` | the ROM's `phy_set_pbus_mem` | `pbus_memory` | the six words of the groups' bounds are not read back to be kept for a wake: ours has them as a constant |
 | `tx-iq` | the ROM's `phy_rfcal_txiq` in its two forms | `tx_iq_calibration` | the tone's word is not read ahead of the measurement; the end takes back the arm, the mode and the polarity, where the vendor stores the word that it read |
@@ -405,8 +409,8 @@ In `still` every device is ready at its first read. In the others each is busy f
 analog bus behind each command, the supply's settling and the charge pump's lock behind the last command that
 wrote, the synthesizer behind a switch, the detector, the estimator and the TX DC's comparators behind a start. How
 long is counted in reads of the status, for the two sides' clocks move otherwise; the numbers are
-made up (`World::takes`). A wait's samples are not compared, but that it is a wait, of which word, and how
-it ended.
+made up (`World::takes`). A wait's samples are not compared, but that it is a wait, of which word, what it holds
+between its samples and how it ended.
 
 A measurement answers by the codes that were forced, and not by how often it was read: a pair may leave out
 a read of the vendor's, and a value that moves with the reads would part the sides behind it. The curve's floor

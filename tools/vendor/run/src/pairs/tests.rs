@@ -55,6 +55,7 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
         Step::Time(Time::Wait {
             word,
             bound,
+            pace: None,
             ended: planes::Ended::Ready,
         })
     };

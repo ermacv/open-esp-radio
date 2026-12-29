@@ -4,8 +4,8 @@
 //! - **Accesses:** every write, and every read that is not a sample of a
 //!   wait. Compared exactly: order and values.
 //! - **Time:** what the code asks of time. A hold (n µs, unconditional) is
-//!   compared by its length; a wait for a device by its word and how it
-//!   ended, and by its bound where both sides state one. A wait's samples
+//!   compared by its length; a wait for a device by its word, by what it holds
+//!   between its samples and how it ended, and by its bound where both sides state one. A wait's samples
 //!   are counted and printed, never compared; a word found ready at its
 //!   first read shows no wait on either side. A hold and a timer's wait of
 //!   one length ask the same. The plane is compared where the accesses
@@ -20,8 +20,7 @@
 //!   end its tally then tells ([`Mark::Polled`]) is a wait with a bound, and
 //!   the reads between them of the word its first read reads are its samples;
 //!   so is a poll bounded by its samples, whose every read but the last has one
-//!   hold behind it: its bound is in no record, and its pace is not compared,
-//!   as that of the vendor's loop is not;
+//!   hold behind it: the hold is the wait's pace, and its bound is in no record;
 //!   a hold ([`Asked::Hold`]) and a timer's wait ([`Asked::Wait`]) are
 //!   themselves;
 //! - a run on the machine: the reads the machine names repeats of a load
@@ -93,10 +92,11 @@ pub enum Time {
     /// A timer's wait of these microseconds.
     Timer(RunDuration),
     /// A wait for a device: the word, its bound in microseconds (none: no
-    /// bound) and how it ended.
+    /// bound), what it holds between two samples (none: it reads again at once) and how it ended.
     Wait {
         word: Word,
         bound: Option<RunDuration>,
+        pace: Option<RunDuration>,
         ended: Ended,
     },
     /// Readings of a clock in a row, by the time they lasted: what they were to wait for is not
@@ -240,6 +240,7 @@ fn paced_poll(entries: &[Entry<Mark>], at: usize) -> Option<Paced> {
                         entry: Planed::Time(Time::Wait {
                             word: word?,
                             bound: None,
+                            pace,
                             ended: if ready { Ended::Ready } else { Ended::RanOut },
                         }),
                         samples: reads,
@@ -292,6 +293,7 @@ fn access_and_repeats(
         entry: Planed::Time(Time::Wait {
             word,
             bound: None,
+            pace: None,
             ended: Ended::Ready,
         }),
         samples,
@@ -341,6 +343,7 @@ fn poll(
                         entry: Planed::Time(Time::Wait {
                             word: first,
                             bound: Some(micros),
+                            pace: None,
                             ended: if ready { Ended::Ready } else { Ended::RanOut },
                         }),
                         samples: reads,
@@ -425,22 +428,29 @@ pub struct Place {
 }
 
 /// Whether two entries of the time plane ask the same of time. A wait is
-/// compared by its word and how it ended, and by its bound only where both
+/// compared by its word, its pace and how it ended, and by its bound only where both
 /// sides have one: a wait without a bound (the machine's) states none to
 /// compare. A hold and a timer's wait are compared by their length. Every
 /// other entry is compared whole.
 pub fn same_ask(one: &Planed, other: &Planed) -> bool {
     match (one, other) {
         (
-            Planed::Time(Time::Wait { word, bound, ended }),
+            Planed::Time(Time::Wait {
+                word,
+                bound,
+                pace,
+                ended,
+            }),
             Planed::Time(Time::Wait {
                 word: other_word,
                 bound: other_bound,
+                pace: other_pace,
                 ended: other_ended,
             }),
         ) => {
             word == other_word
                 && ended == other_ended
+                && pace == other_pace
                 && (bound.is_none() || other_bound.is_none() || bound == other_bound)
         }
         // A hold and a timer's wait of one length ask the same: n µs,
