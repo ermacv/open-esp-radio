@@ -141,7 +141,7 @@ impl Host {
             Sent::Event(event) => {
                 format!("{number} event {} {:?}", event.request.0, event.payload)
             }
-            other @ Sent::Stage(_) => format!("{number} {other:?}"),
+            other @ (Sent::Stage(_) | Sent::CrashStack(_)) => format!("{number} {other:?}"),
         })
     }
 
