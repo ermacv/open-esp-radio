@@ -201,3 +201,32 @@ pub(crate) fn up(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     verdict(&failed)
 }
+
+/// Twenty windows without a pulse and twenty right behind one, by turns: which of them stall.
+pub(crate) fn stalls(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    let mut told = Vec::new();
+    for round in 0..20 {
+        for pulses in [false, true] {
+            if pulses {
+                ask(cx, TrialAsk::Pulse(TrialLines::Modem))?;
+            }
+            let window = traffic(cx)?;
+            told.push(serde_json::json!({
+                "round": round,
+                "pulse": pulses,
+                "stalled": window.as_ref().err().map(|reason| reason.chars().take(60).collect::<String>()),
+            }));
+            if window.is_err() {
+                let name = format!("stall-{round}-{pulses}");
+                crate::counters(cx, RECEIVER, &format!("trial/{name}/counters"))?;
+                registered(cx, &name)?;
+                down(cx, &name)?;
+                next(cx, sender, &name, &mut failed)?;
+            }
+        }
+    }
+    keep(cx, RECEIVER, "trial/stalls", &told);
+    verdict(&failed)
+}
