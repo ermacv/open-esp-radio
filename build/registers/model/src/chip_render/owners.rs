@@ -769,7 +769,7 @@ pub(super) fn render_root(
             } else {
                 format!("{named}::new(oer_portable_machine_mmio::Block::hooked(hook))")
             };
-            let _ = if owner.shut.is_some() {
+            let _ = if !owner.shut.is_empty() {
                 writeln!(
                     hooked,
                     "{field}: oer_portable_machine_mmio::Shut::new({made}),"
