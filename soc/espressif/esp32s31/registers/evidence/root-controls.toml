@@ -831,3 +831,7 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L1118"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf:components/soc/esp32s31/register/soc/hp_sys_clkrst_struct.h:1118, pinned in soc/espressif/esp32s31/vendor/artifacts.toml. UART0 core reset field; its propagation relative to APB reset is unspecified."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_TSENS_LL_BUS_CLOCK"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_ana_conv/esp32s31/include/hal/temperature_sensor_ll.h:77-83, sha256 e99fd5c2f2194160ec446b3498118c395a10e1c753c1035491cf44e8ff7f2ef2: temperature_sensor_ll_bus_clk_enable is LP_PERI_CLKRST.tsens_ctrl.lp_tsens_clk_en alone, by its name the clock of the sensor's bus."

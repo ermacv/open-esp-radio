@@ -614,6 +614,11 @@ list; leading, trailing and consecutive hyphens are rejected. Several roles
 of one instance still count as one user. Input keys are canonical unsigned
 decimal numbers within the field's width; every value names a declared
 `[[clock-sources]]` entry.
+A clock's row may say `registers = { from = 0x1000, sources = [..] }`: the instance's registers, from the
+byte offset `from` on or all of them, stand behind this gate, so that a store with the gate shut is lost or a
+load is not answered. Its sources show that, a board's record or the vendor's own name of the gate as
+the bus clock; a role's name does not. One gate alone of an instance says it, and an instance without it
+says nothing of its registers behind a shut gate. The PAC has nothing of it.
 The input map is nonempty and identical for all users of one selector;
 unlisted encodings remain unknown.
 
