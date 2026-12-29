@@ -1508,6 +1508,13 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    Tried(service::Tried),
+}
+
+impl From<service::Tried> for Answer {
+    fn from(answer: service::Tried) -> Self {
+        Self::Tried(answer)
+    }
 }
 
 impl From<service::Agreed> for Answer {
@@ -1691,6 +1698,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::Tried(answer) => frame.write(answer),
         }
     }
 }
@@ -1781,6 +1789,7 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
         | ReceiverCommand::PowerWords(_)
         | ReceiverCommand::RestoreFields(_)
         | ReceiverCommand::LastPass(_)
+        | ReceiverCommand::Trial(_)
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
@@ -2082,6 +2091,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Trial(_) => service::Tried::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2831,7 +2841,7 @@ async fn window_asked<'x>(
 /// Reset with the radio up, as `kind` asks: the fatal path's software reset
 /// (`LP_SYS.SYS_CTRL.SYS_SW_RST`), or the armed watchdog left unfed: this
 /// level's task keeps the CPU, so the feeding task below it never runs.
-fn warm_reset(kind: service::WarmResetKind) -> ! {
+pub(crate) fn warm_reset(kind: service::WarmResetKind) -> ! {
     match kind {
         service::WarmResetKind::Software => {
             oer_soc_espressif_family_platform_runtime::fatal::reset::<

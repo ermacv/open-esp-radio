@@ -210,6 +210,12 @@ pub(crate) fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
         within(WINDOW_MS),
     )?;
     let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
+    keep(
+        cx,
+        RECEIVER,
+        "traffic",
+        &serde_json::json!({ "window": windowed, "frames": frames }),
+    );
     Ok(match (&windowed, &frames) {
         (Windowed::Counted { counts, .. }, Bursted::Sent { acknowledged, .. }) => {
             went_on(counts, *acknowledged)
