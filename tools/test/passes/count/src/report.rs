@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::copies::{Copies, Moved, largest, total};
 use crate::count::{Case, Of, STEPS};
 
 /// What a packet of an aggregate may cost in cycles, both harts together and everything on them
@@ -68,6 +69,72 @@ const fn heads(compared: bool) -> (&'static str, &'static str) {
         (" before | now | |", "---:|---:|---:|")
     } else {
         (" instructions |", "---:|")
+    }
+}
+
+/// `count` over `frames`, in hundredths.
+fn hundredths(count: u64, frames: u64) -> String {
+    let of = each(count.saturating_mul(100), frames);
+    format!("{}.{:02}", of / 100, of % 100)
+}
+
+/// What each case copies a frame, the program's state apart from the frames' octets.
+fn copied(now: &[Case], before: Option<&[Case]>) -> String {
+    let (head, line) = match before {
+        Some(_) => (" state, before | now | |", "---:|---:|---:|"),
+        None => (" state, octets |", "---:|"),
+    };
+    let mut text = format!(
+        "\nWhat is copied a frame by calls of `memcpy` and `memmove`. State is a value of the program's that moves; the \
+         frames' are octets copied as a slice, the headers written into them too. A copy that the compiler makes in place \
+         is not among them. Who asked for each stands in the case.\n\n\
+         | case |{head} copies | the frames', octets | copies |\n|---|{line}---:|---:|---:|\n"
+    );
+    for case in now {
+        let of = |copies: &Copies, frames, moved| {
+            let (octets, times) = total(copies, moved);
+            (each(octets, frames), hundredths(times, frames))
+        };
+        let (state, times) = of(&case.copies, case.frames, Moved::State);
+        let (frame, of_frame) = of(&case.copies, case.frames, Moved::Frame);
+        let was = before.map(|before| {
+            before
+                .iter()
+                .find(|was| was.name == case.name)
+                .map_or(0, |was| of(&was.copies, was.frames, Moved::State).0)
+        });
+        text.push_str(&format!(
+            "| {} | {} {times} | {frame} | {of_frame} |\n",
+            case.name,
+            beside(state, was)
+        ));
+    }
+    text
+}
+
+/// Who copied in a case, `most` of each kind, those that move the most first.
+fn copiers(text: &mut String, case: &Case, most: usize) {
+    for (moved, title) in [
+        (Moved::State, "State that is copied"),
+        (Moved::Frame, "Octets of frames that are copied"),
+    ] {
+        let rows = largest(&case.copies, moved);
+        if rows.is_empty() {
+            continue;
+        }
+        text.push_str(&format!(
+            "\n{title}, by who asked for it, a frame.\n\n| who | octets of one | copies | octets | instructions |\n|---|---:|---:|---:|---:|\n"
+        ));
+        for (copy, copied) in rows.into_iter().take(most) {
+            text.push_str(&format!(
+                "| {} | {} | {} | {} | {} |\n",
+                copy.by,
+                copy.octets,
+                hundredths(copied.times, case.frames),
+                each(copied.times.saturating_mul(copy.octets.into()), case.frames),
+                each(copied.instructions, case.frames),
+            ));
+        }
     }
 }
 
@@ -151,10 +218,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
              a bus, and is given no price here.\n\n| case | the engine | the driver | rounds | loads | stores |\n|---|---:|---:|---:|---:|---:|\n",
         );
         for case in now.iter().filter(|case| case.driver != 0) {
-            let a_frame = |count: u64| {
-                let hundredths = each(count.saturating_mul(100), case.frames);
-                format!("{}.{:02}", hundredths / 100, hundredths % 100)
-            };
+            let a_frame = |count: u64| hundredths(count, case.frames);
             let [loads, stores] = case.accesses.map(a_frame);
             text.push_str(&format!(
                 "| {} | {} | {} | {} | {loads} | {stores} |\n",
@@ -168,6 +232,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
             ));
         }
     }
+    text.push_str(&copied(now, before));
     text.push_str(&conditions(now));
     for case in now {
         let was = of(&case.name);
@@ -199,6 +264,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
             text.push_str(&format!("\n{title}\n\n"));
             functions(&mut text, (now, case.goes, case.frames), was, most);
         }
+        copiers(&mut text, case, most);
         text.push_str("\n</details>\n");
     }
     text
@@ -207,6 +273,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::copies::{Copied, Copy};
 
     fn of(instructions: u64, lines: u64) -> Of {
         Of {
@@ -228,6 +295,41 @@ mod tests {
                 .collect(),
             ..Case::default()
         }
+    }
+
+    /// State and the frames' octets stand apart, by the frame, and the largest of each stand first.
+    #[test]
+    fn a_case_tells_what_it_copies_and_who_asked() {
+        let copy = |moved, by: &str, octets, times| {
+            let by = by.to_owned();
+            let copied = Copied {
+                times,
+                instructions: times.saturating_mul(10),
+            };
+            (Copy { moved, by, octets }, copied)
+        };
+        let now = Case {
+            copies: Copies::from([
+                copy(Moved::State, "`a`", 8, 2),
+                copy(Moved::State, "`b`", 64, 4),
+                copy(Moved::Frame, "`c`", 34, 4),
+            ]),
+            ..case(&[("one", 4)])
+        };
+        let before = Case {
+            copies: Copies::from([copy(Moved::State, "`b`", 64, 8)]),
+            ..case(&[("one", 4)])
+        };
+        let alone = text(std::slice::from_ref(&now), None, 9);
+        assert!(
+            alone.contains("| sent | 68 | 1.50 | 34 | 1.00 |"),
+            "{alone}"
+        );
+        let rows = "| `b` | 64 | 1.00 | 64 | 10 |\n| `a` | 8 | 0.50 | 4 | 5 |\n";
+        assert!(alone.contains(rows), "{alone}");
+        let of_both = text(&[now], Some(&[before]), 9);
+        let row = "| sent | 128 | 68 | -60 (-46 %) | 1.50 | 34 | 1.00 |";
+        assert!(of_both.contains(row), "{of_both}");
     }
 
     /// A case over the chip's port has its driver's part, its rounds and its accesses by the frame; one over the

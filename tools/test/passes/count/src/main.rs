@@ -13,6 +13,7 @@ use oer_os_process::Parent;
 
 mod build;
 mod chip;
+mod copies;
 mod count;
 mod image;
 mod names;
