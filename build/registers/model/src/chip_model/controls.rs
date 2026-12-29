@@ -163,6 +163,7 @@ pub(super) fn expand(
     let mut field_kinds: BTreeMap<&str, ControlKind> = BTreeMap::new();
     let mut mux_inputs = BTreeMap::new();
     for instance in &root.instances {
+        check_registers_behind(context, instance)?;
         let mut roles = BTreeSet::new();
         let controls = instance
             .clocks
@@ -635,6 +636,50 @@ fn check_shared(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// One clock at most of `instance` keeps its registers, from a word inside its window on, and no reset does.
+fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> Result<(), Error> {
+    let fail = |role: &str, reason: &str| {
+        refused(
+            context,
+            format!("{}.{role}", instance.name),
+            ErrorKind::Control(reason.to_owned()),
+        )
+    };
+    if let Some(reset) = instance
+        .resets
+        .iter()
+        .find(|reset| reset.registers.is_some())
+    {
+        return Err(fail(
+            &reset.role,
+            "`registers` is of a clock: what a reset does is its line's",
+        ));
+    }
+    let mut keeper: Option<&str> = None;
+    for clock in &instance.clocks {
+        let Some(behind) = &clock.registers else {
+            continue;
+        };
+        if keeper.replace(&clock.role).is_some() {
+            return Err(fail(
+                &clock.role,
+                "one gate alone keeps the registers of an instance",
+            ));
+        }
+        if !behind.from.is_multiple_of(4) || u64::from(behind.from) >= instance.extent.size {
+            return Err(fail(
+                &clock.role,
+                "`registers` begin at a word inside the instance",
+            ));
+        }
+        context.sources(
+            &format!("{}.{}.registers", instance.name, clock.role),
+            &behind.sources,
+        )?;
     }
     Ok(())
 }

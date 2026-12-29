@@ -90,3 +90,8 @@ description = "SOURCE: s31-a rev v0.0, radio-pair, case trial-loopback, over the
 id = "HW_S31_KNOWN_VALUES_BEFORE_A_CALIBRATION_20261229"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev v0.0, radio-pair, case trial-compared, over the branch measure/762-3-known-values, 2026-12-29, run 1798547857003975940, one boot: rounds of registrations that write the eight known values ahead of their first calibration and of ones that do not, in turn, thirty of each kind. Where nothing failed before, the last word of the transmit gain's memory (FE+0x850) is 0x76ff80 in 26 and 0x777f80 in 4 without the writes, 25 and 5 with them. Behind a failed registration that left the TX IQ's loopback on it is 0x787f82, 0x7aff82 or 0x7b7f82 in 12 of 12 without the writes, and one of the usual two in 17 of 17 with them. The RC calibration's result is 34 for 35 in 13 of 90 without them and in 11 of 90 with them, in either behind a failure and without one."
+
+[[sources]]
+id = "HW_WIFIMAC_GATES_AND_THE_LINE_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 at 320 MHz, radio-pair-1798222331909173514.json at 3a2bb3a8e (8076518a0b238e5f180b1e4ec2628b95c3bda971bfb0d4918c6678867957e9ee). A cause standing in the first bank, enabled: with CLK_WIFIMAC_EN zero source 120 stays up, reads and stores of the MAC's words work; with CLK_WIFI_APB_EN zero, or both, the source stays up, ENABLE reads as it stood and a store into it is lost. With RST_WIFIMAC held the source falls, ENABLE reads zero and stores are lost. With Wi-Fi's gates closed by their owner at rest, ENABLE reads zero, a store is lost, and nothing hangs. ENABLE is zero behind the reset."

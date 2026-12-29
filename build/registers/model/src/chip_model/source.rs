@@ -78,6 +78,20 @@ pub struct Control {
     pub role: String,
     pub field: String,
     pub sources: Vec<String>,
+    /// Of a clock: the instance's registers stand behind this gate, by these sources.
+    #[serde(default)]
+    pub registers: Option<RegistersBehind>,
+}
+
+/// The registers of an instance that a shut gate keeps from the CPU: a store into them is lost, or a load
+/// has no answer. An instance without one says nothing of what a shut gate does.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RegistersBehind {
+    /// The byte offset from which on they lie behind it, where that is not the whole instance.
+    #[serde(default)]
+    pub from: u32,
+    pub sources: Vec<String>,
 }
 
 /// A selector and its sourced input encodings. Unlisted encodings are unknown.

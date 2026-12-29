@@ -1302,3 +1302,56 @@ fn a_linked_plain_field_without_named_values_is_refused() -> TestResult {
     assert!(error.to_string().contains("names no value"), "{error}");
     Ok(())
 }
+
+/// The gate that keeps an instance's registers is a clock's, one alone, cited, from a word of the instance on.
+#[test]
+fn a_gate_that_keeps_the_registers_is_said_once_and_where_they_begin() -> TestResult {
+    let gate = "field = \"CR.CONTROL_1.GATE\", sources = [\"SRC_HEADER\"]";
+    let behind = |registers: &str| format!("{gate}, registers = {registers}");
+    let said = fixture()?;
+    said.edit(
+        "root.toml",
+        gate,
+        &behind("{ from = 0x40, sources = [\"SRC_USE\"] }"),
+    )?;
+    let model = said.load()?;
+    let gates: Vec<_> = model
+        .instances()
+        .iter()
+        .flat_map(|instance| instance.clocks.iter().map(move |clock| (instance, clock)))
+        .filter_map(|(instance, clock)| Some((instance.name.as_str(), clock.registers.as_ref()?)))
+        .map(|(name, behind)| (name, behind.from))
+        .collect();
+    assert_eq!(gates, [("TIMG0", 0x40)]);
+
+    let reset = "field = \"CR.CONTROL_1.RESET\", sources = [\"SRC_HEADER\"]";
+    let registers = "registers = { sources = [\"SRC_USE\"] }";
+    for (from, to, says) in [
+        (
+            gate,
+            behind("{ from = 0x1000, sources = [\"SRC_USE\"] }"),
+            "inside the instance",
+        ),
+        (
+            gate,
+            behind("{ from = 2, sources = [\"SRC_USE\"] }"),
+            "at a word",
+        ),
+        (gate, behind("{ sources = [\"SRC_NOBODY\"] }"), "SRC_NOBODY"),
+        (reset, format!("{reset}, {registers}"), "is of a clock"),
+        (
+            gate,
+            format!(
+                "{gate}, {registers} }}, {{ role = \"other\", field = \"CR.CONTROL_0.GATE\", \
+                 sources = [\"SRC_HEADER\"], {registers}"
+            ),
+            "one gate alone",
+        ),
+    ] {
+        let fixture = fixture()?;
+        fixture.edit("root.toml", from, &to)?;
+        let error = fixture.rejection()?;
+        assert!(error.to_string().contains(says), "{says}: {error}");
+    }
+    Ok(())
+}
