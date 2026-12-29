@@ -29,7 +29,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "paces",
+        run: paces,
+    },
     Case {
         name: "bring-up",
         run: bring_up,
@@ -414,6 +418,98 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
         relay_at(cx, rate, name, Beside::Nothing)?;
     }
     // Each side has as many buffers as it had, whichever they are.
+    all_stop(cx)
+}
+
+/// tasks/757-15: what two stations lose at one pace and at two, in turns; and whether each hears the
+/// other's frames.
+fn paces(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    let watch = |cx: &mut Cx<'_>, of: &str| -> Result<u32, Failure> {
+        let watched = cx.device(of)?.call(WatchChannel { micros: 20_000 }, STEP)?;
+        let ChannelWatched::Watched(windows) = watched else {
+            return Err(Failure::Fail(format!("{of}: {watched:?}")));
+        };
+        let sum = |of: fn(&Window) -> u32| windows.iter().map(of).fold(0_u32, u32::saturating_add);
+        let (busy, lasted) = (sum(|window| window.busy), sum(|window| window.lasted));
+        Ok(busy.saturating_mul(1_000).checked_div(lasted).unwrap_or(0))
+    };
+    for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
+        for role in boards() {
+            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("paces: {role}: {set:?}"))?;
+            take(cx, role)?;
+        }
+        for (sender, hearer) in [("b", "c"), ("c", "b"), ("b", AP), ("c", AP)] {
+            let calm = watch(cx, hearer)?;
+            let send = Send {
+                to: 0,
+                first: 0,
+                frames: FRAMES,
+                pace: RELAY_PACE,
+                category: Category::BestEffort,
+            };
+            let posted = cx.device(sender)?.post(send)?;
+            let under = watch(cx, hearer)?;
+            let sent = cx.device(sender)?.wait(posted, STEP)?;
+            let settled = settled(sender, sent)?;
+            keep(
+                cx,
+                hearer,
+                &format!("paces/{name}/hears-{sender}"),
+                &(calm, under, settled.lost),
+            );
+        }
+        take(cx, AP)?;
+        for relays in [true, false] {
+            for (at, other) in [2_000_u16, 2_300, 2_000, 2_300, 2_000, 2_300]
+                .into_iter()
+                .enumerate()
+            {
+                if relays {
+                    let over = Queues::One;
+                    let begun = cx.device(AP)?.call(Relay { over }, STEP)?;
+                    check(begun == Relays::Relays, format!("paces: {begun:?}"))?;
+                }
+                let mut lost = [[0_u16; 5]; 2];
+                for round in 0..RELAYS {
+                    let mut posted = Vec::new();
+                    for ((station, from), micros) in
+                        STATIONS.into_iter().zip(RELAYED_FROM).zip([2_000, other])
+                    {
+                        let send = Send {
+                            to: 0,
+                            first: from.saturating_add(round.saturating_mul(FRAMES)),
+                            frames: FRAMES,
+                            pace: Pace::Every { micros },
+                            category: Category::BestEffort,
+                        };
+                        posted.push(cx.device(station)?.post(send)?);
+                    }
+                    for ((station, posted), lost) in STATIONS.into_iter().zip(posted).zip(&mut lost)
+                    {
+                        let sent = cx.device(station)?.wait(posted, STEP)?;
+                        if let Some(lost) = lost.get_mut(usize::from(round)) {
+                            *lost = settled(station, sent)?.lost;
+                        }
+                    }
+                }
+                if relays {
+                    let _ended = cx.device(AP)?.call(EndRelay {}, STEP)?;
+                }
+                take(cx, AP)?;
+                for role in STATIONS {
+                    take(cx, role)?;
+                }
+                keep(
+                    cx,
+                    AP,
+                    &format!("paces/{name}/relay-{relays}/{at}-{other}/lost"),
+                    &lost,
+                );
+            }
+        }
+    }
     all_stop(cx)
 }
 
