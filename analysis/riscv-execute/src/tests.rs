@@ -2601,3 +2601,51 @@ fn a_misaligned_access_is_made_only_by_a_hart_that_does_so_and_only_in_its_memor
         misaligned(device + 1)
     );
 }
+
+/// A word of memory on the bus, where a misaligned value may be.
+struct Behind([u8; 8]);
+impl Behind {
+    const AT: u32 = 0x6000_0000;
+
+    fn value(&self, address: Address<Image>) -> Option<u32> {
+        let from = usize::try_from(address.get().checked_sub(Self::AT)?).ok()?;
+        Some(u32::from_le_bytes(*self.0.get(from..)?.first_chunk()?))
+    }
+}
+impl Bus for Behind {
+    fn load(&mut self, at: Address<Image>, _: Width, _: Address<Image>, _: Repeat) -> Loaded {
+        self.value(at).map_or(Loaded::NotMine, Loaded::Value)
+    }
+    fn store(&mut self, _: Address<Image>, _: Width, _: u32, _: Address<Image>) -> Stored {
+        Stored::NotMine
+    }
+    fn call(&mut self, _: Address<Image>, _: &mut Registers) -> Called {
+        Called::NotTaken
+    }
+    fn is_memory(&self, at: Address<Image>) -> bool {
+        self.value(at).is_some()
+    }
+}
+
+/// Memory that lies on the bus is reached as the machine's own is, by a hart that makes misaligned accesses.
+#[test]
+fn a_misaligned_access_of_memory_on_the_bus_is_made() {
+    let word = Instruction::I(Base::Lw {
+        offset: imm(1),
+        dest: A0,
+        base: A1,
+    });
+    let run = |runs| {
+        run_under(
+            runs,
+            encode(&[word, RET]),
+            vec![0; 4],
+            &[(A1, Behind::AT)],
+            &mut Behind([1, 2, 3, 4, 5, 6, 7, 8]),
+        )
+    };
+    let registers = returned(run(RUNS.with_misaligned()));
+    assert_eq!(registers.get(A0), Some(0x0504_0302));
+    let (_, stop, _) = stopped(run(RUNS));
+    assert!(matches!(stop, Stop::Misaligned { .. }));
+}

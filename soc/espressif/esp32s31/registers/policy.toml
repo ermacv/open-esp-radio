@@ -1237,8 +1237,13 @@ reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
 instance = "MODEM_LPCON"
-registers = ["TEST_CONF", "MODEM_SRC_CLK_CONF", "CLK_CONF_FORCE_ON", "RST_CONF", "MEM_CONF", "MEM_RF1_AUX_CTRL", "MEM_RF2_AUX_CTRL", "APB_MEM_SEL", "DCMEM_VALID_0", "DCMEM_VALID_1", "DCMEM_VALID_2", "DCMEM_VALID_3", "MEM_CONF2", "DATE"]
+registers = ["TEST_CONF", "MODEM_SRC_CLK_CONF", "CLK_CONF_FORCE_ON", "MEM_CONF", "MEM_RF1_AUX_CTRL", "MEM_RF2_AUX_CTRL", "APB_MEM_SEL", "DCMEM_VALID_0", "DCMEM_VALID_1", "DCMEM_VALID_2", "DCMEM_VALID_3", "MEM_CONF2", "DATE"]
 reason = "No owner yet: no driver reaches these words."
+
+[[unclaimed]]
+instance = "MODEM_LPCON"
+registers = ["RST_CONF"]
+reason = "Each line is its own block's (chip.toml, the instances' resets), and no owner of ours pulses one: nothing is known that a use of these blocks leaves and the next use does not write or find reset. RST_I2C_MST is taken by the analog master's owner once a registration finds the master busy behind the radio's whole stop, before its own first command: the PHY's record says so (record::MasterFound, at RegistrationMasterReset). No board has shown it (HW_S31_MASTER_IDLE_BEHIND_A_STOP_20261229: idle behind 30 stops)."
 
 [[unclaimed]]
 instance = "I2C_ANA_MST"

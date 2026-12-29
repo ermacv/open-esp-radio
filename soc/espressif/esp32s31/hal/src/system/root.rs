@@ -697,9 +697,9 @@ pub struct Bootstrap {
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,
-    /// Timer group 0's main watchdog's IP device.
     /// The clock word of timer group zero, whose first word the boot reaches behind its opening.
     pub timer_group0: TimerGroup0Clock,
+    /// Timer group 0's main watchdog's IP device.
     pub main_watchdog0: MainWatchdog0,
     /// The RTC watchdog's IP device, as the loader left it.
     pub rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog,

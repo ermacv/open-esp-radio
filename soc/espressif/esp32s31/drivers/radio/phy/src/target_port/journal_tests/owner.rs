@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkE
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{hold_wifi, with_phy_module};
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use std::vec::Vec;
 
 use super::{Devices, registration::models_of, run};

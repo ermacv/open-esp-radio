@@ -12,6 +12,26 @@ pub(crate) enum Writer {
     Language,
 }
 
+/// Whose work an instruction over the chip's port is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Group {
+    /// The data engine's, and its protocol's.
+    Engine,
+    /// The driver's, with the block, the ring's order, the book, the HAL and the interrupt's entry.
+    Driver,
+}
+
+/// The group of the function of `path`; none of what is used by both, whose caller has it.
+pub(crate) fn group(path: &str) -> Option<Group> {
+    if path.starts_with("oer_soc_") || path.starts_with("oer_ip_") {
+        Some(Group::Driver)
+    } else if path.starts_with("oer_protocols_") {
+        Some(Group::Engine)
+    } else {
+        None
+    }
+}
+
 /// `text` without its generic arguments.
 fn bare(text: &str) -> String {
     let mut out = String::new();
@@ -71,9 +91,10 @@ pub(crate) fn path(name: &str) -> String {
 
 /// Who wrote the function of `path`.
 pub(crate) fn writer(path: &str) -> Writer {
-    const AROUND: [&str; 3] = [
+    const AROUND: [&str; 4] = [
         "oer_protocols_ieee80211_testing_model",
         "oer_tools_test_passes_program",
+        "oer_tools_test_passes_chip",
         "emballoc",
     ];
     let package = path.split("::").next().unwrap_or("");
@@ -100,6 +121,28 @@ pub(crate) fn short(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_both_use_is_of_whoever_called_it() {
+        for (path, of) in [
+            (
+                "oer_soc_espressif_family_radio_ieee80211_transmit_book::Book::take",
+                Some(Group::Driver),
+            ),
+            (
+                "oer_ip_espressif_wifi_mac_block::receive::RxRing::service",
+                Some(Group::Driver),
+            ),
+            (
+                "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
+                Some(Group::Engine),
+            ),
+            ("oer_portable_memory_hand_over::queue::take", None),
+            ("core::ptr::read_volatile", None),
+        ] {
+            assert_eq!(group(path), of, "{path}");
+        }
+    }
 
     #[test]
     fn a_name_is_its_types_path_and_function() {

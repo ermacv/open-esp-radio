@@ -29,15 +29,15 @@ use oer_portable_machine_model::{
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::OnTheBus;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use crate::ours::Counting;
@@ -46,6 +46,7 @@ pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod chain_started;
 pub mod chain_taken_back;
+pub mod coexistence;
 pub mod crystal_duty;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
@@ -1139,6 +1140,14 @@ pub enum Paired {
     /// `hal_mac_tx_config_edca`, by the one set a queue has with the vendor, against each
     /// interface's own.
     InterfaceEdca,
+    /// `hal_set_tx_pti`, a queue's priorities before the coexistence's arbiter.
+    TxPriorities,
+    /// `hal_set_rx_beacon_pti`, a received beacon's.
+    BeaconPriorities,
+    /// `hal_set_rx_beacon_time`, its window and time.
+    BeaconTime,
+    /// `hal_clear_rx_beacon_pti`, their end.
+    BeaconPrioritiesCleared,
     /// `systimer_hal_set_alarm_target`, a comparator's load, against ours.
     SystimerTarget,
     /// `rcUpdateRate`, the evaluation of the rate of frames sent alone, against ours.
@@ -1158,7 +1167,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 60] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1207,6 +1216,10 @@ impl Paired {
         Self::ForeignWords,
         Self::StationRuleEnd,
         Self::InterfaceEdca,
+        Self::TxPriorities,
+        Self::BeaconPriorities,
+        Self::BeaconTime,
+        Self::BeaconPrioritiesCleared,
         Self::SystimerTarget,
         Self::RateEvaluated,
         Self::RateGood,
@@ -1268,6 +1281,10 @@ impl Paired {
             Self::ForeignWords => foreign_words::PAIR.name,
             Self::StationRuleEnd => station_rule_end::PAIR.name,
             Self::InterfaceEdca => interface_edca::PAIR.name,
+            Self::TxPriorities => coexistence::QUEUE.name,
+            Self::BeaconPriorities => coexistence::BEACON.name,
+            Self::BeaconTime => coexistence::TIME.name,
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
             Self::RateEvaluated => rate_evaluated::PAIR.name,
             Self::RateGood => rate_good::PAIR.name,
@@ -1330,6 +1347,10 @@ impl Paired {
             Self::ForeignWords => foreign_words::PAIR.vendor,
             Self::StationRuleEnd => station_rule_end::PAIR.vendor,
             Self::InterfaceEdca => interface_edca::PAIR.vendor,
+            Self::TxPriorities => coexistence::QUEUE.vendor,
+            Self::BeaconPriorities => coexistence::BEACON.vendor,
+            Self::BeaconTime => coexistence::TIME.vendor,
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
             Self::RateEvaluated => rate_evaluated::PAIR.vendor,
             Self::RateGood => rate_good::PAIR.vendor,
@@ -1394,6 +1415,10 @@ impl Paired {
             Self::ForeignWords => foreign_words::PAIR.standing(),
             Self::StationRuleEnd => station_rule_end::PAIR.standing(),
             Self::InterfaceEdca => interface_edca::PAIR.standing(),
+            Self::TxPriorities => coexistence::QUEUE.standing(),
+            Self::BeaconPriorities => coexistence::BEACON.standing(),
+            Self::BeaconTime => coexistence::TIME.standing(),
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
             Self::RateEvaluated => rate_evaluated::PAIR.standing(),
             Self::RateGood => rate_good::PAIR.standing(),
@@ -1456,6 +1481,10 @@ impl Paired {
             Self::ForeignWords => foreign_words::PAIR.differences.len(),
             Self::StationRuleEnd => station_rule_end::PAIR.differences.len(),
             Self::InterfaceEdca => interface_edca::PAIR.differences.len(),
+            Self::TxPriorities => coexistence::QUEUE.differences.len(),
+            Self::BeaconPriorities => coexistence::BEACON.differences.len(),
+            Self::BeaconTime => coexistence::TIME.differences.len(),
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
             Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
             Self::RateGood => rate_good::PAIR.differences.len(),
@@ -1518,6 +1547,10 @@ impl Paired {
             Self::ForeignWords => foreign_words::PAIR.start,
             Self::StationRuleEnd => station_rule_end::PAIR.start,
             Self::InterfaceEdca => interface_edca::PAIR.start,
+            Self::TxPriorities => coexistence::QUEUE.start,
+            Self::BeaconPriorities => coexistence::BEACON.start,
+            Self::BeaconTime => coexistence::TIME.start,
+            Self::BeaconPrioritiesCleared => coexistence::CLEARED.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
             Self::RateEvaluated => rate_evaluated::PAIR.start,
             Self::RateGood => rate_good::PAIR.start,
@@ -1704,6 +1737,22 @@ impl Paired {
             }),
             Self::StationRuleEnd => {
                 report(&station_rule_end::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::TxPriorities => report(&coexistence::QUEUE, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::BeaconPriorities => {
+                report(&coexistence::BEACON, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::BeaconTime => report(&coexistence::TIME, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::BeaconPrioritiesCleared => {
+                report(&coexistence::CLEARED, image, functions, hold, |case| {
                     format!("{case:?}")
                 })
             }

@@ -11,6 +11,8 @@
 //! functions on `pin:esp32s31/rom`.
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_ip_espressif_tsens_model::SensorOutput;
+use oer_ip_espressif_tsens_model::TemperatureSensor;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -18,15 +20,13 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
-use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
 
 use super::{Devices, Pair, Start, Step};
 

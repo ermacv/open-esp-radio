@@ -16,8 +16,8 @@ use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, 
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
-use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 use crate::regions;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 
 use oer_ip_espressif_fe_model::{
     estimator::{Estimator, EstimatorScript},
@@ -30,10 +30,8 @@ use oer_ip_espressif_fe_model::{
     transmit_dc_offset::{TxDcMeasurement, TxDcScript},
 };
 
-use super::{
-    modem::{ModemEnables, WifiBaseband},
-    temperature::{SensorOutput, TemperatureSensor},
-};
+use oer_ip_espressif_tsens_model::{SensorOutput, TemperatureSensor};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{ModemEnables, WifiBaseband};
 
 /// The analog registers that a channel switch sets, in the order of a record's bytes.
 ///
@@ -211,7 +209,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
         match route(read.region) {
             Some(Route::Analog) => self.analog.read(block, read),
             Some(Route::Baseband) => {
-                crate::phy::baseband::read(block, read);
+                oer_ip_espressif_wifi_bb_model::read(block, read);
                 self.rest.read(block, read);
             }
             Some(Route::FrontEnd) => self.fe.read(block, read),
@@ -226,7 +224,8 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
     }
 
     fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
-        crate::phy::temperature::lost_with_the_clock_shut(region, offset)
+        (region == regions::lp_tsens::REGION
+            && oer_ip_espressif_tsens_model::lost_with_the_clock_shut(offset))
             || self.rest.lost_with_the_clock_shut(region, offset)
     }
 

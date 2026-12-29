@@ -120,6 +120,12 @@ pub trait Bus {
         value: u32,
         pc: Address<Image>,
     ) -> Stored;
+    /// Whether memory lies at `address` and no device's register, so that a hart that makes misaligned accesses
+    /// makes them there: a memory that a device reaches too.
+    fn is_memory(&self, address: Address<Image>) -> bool {
+        let _ = address;
+        false
+    }
     /// A jump or a call to `target`, its link already written: the bus
     /// takes it or leaves it to the code.
     fn call(&mut self, target: Address<Image>, registers: &mut Registers) -> Called;

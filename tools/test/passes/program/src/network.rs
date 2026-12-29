@@ -1,7 +1,7 @@
 //! The network's cases: its service as the station's image has it (`hil/images/station/src/place.rs`), one socket of 64
-//! datagrams beside the two connections of TCP and the server's seat that nobody uses, over a port that lends as many
-//! buffers as it is asked for. A program gives so many whole datagrams at once, and the go is over as the service
-//! waits. The executor, the bridge to a radio and the address by DHCP are not in it.
+//! datagrams beside the two connections of TCP and the server's seat that nobody uses, over a port that lends
+//! so many buffers a turn of the service. A program gives so many whole datagrams at once, and the go is over as the
+//! service waits. The executor, the bridge to a radio and the address by DHCP are not in it.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -19,8 +19,8 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
-    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, NoPlace, PortWakes, Priority,
-    Slot, Taken, Way,
+    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, NoPlace, PortWakes,
+    Priorities, Priority, Reaches, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
     Age, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage,
@@ -101,12 +101,22 @@ type Net<'t, B> = Service<
 >;
 type Udp<'t, B> = Socket<'t, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
 
+/// What the bridge to a radio says of a buffer of a station's: it reaches everyone, and is for one priority. A port
+/// that says [`Asked::ANY`] spares the network a walk which the radio's does not.
+const ASKED: Asked = Asked {
+    reaches: Reaches::Everyone,
+    priorities: Priorities::NONE.with(Priority::BEST_EFFORT),
+};
+
 /// The port: a wire whose peer answers what asks for its address.
 struct Wire {
     /// Something waits, by the network's word, since a buffer was lent last.
     raised: bool,
     buffer: Vec<u8>,
     incoming: VecDeque<Vec<u8>>,
+    /// The buffers that it lends a turn, and those of this turn that are left.
+    a_turn: usize,
+    left: usize,
 }
 
 /// No buffer of the wire's is kept.
@@ -126,14 +136,15 @@ impl FramePort for Wire {
     }
     fn raise(&mut self, _: Eui48, _: Priority) -> Way {
         self.raised = true;
-        Way::Raised(Asked::ANY)
+        Way::Raised(ASKED)
     }
     fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
-        if !self.raised {
+        if !self.raised || self.left == 0 {
             return Lent::None;
         }
+        self.left -= 1;
         self.raised = false;
-        match write(Asked::ANY, &mut Slot::new(&mut self.buffer)) {
+        match write(ASKED, &mut Slot::new(&mut self.buffer)) {
             Answer::Unused => {}
             Answer::Written { more, .. } => {
                 self.raised = more != More::NONE;
@@ -171,7 +182,9 @@ fn answer() -> Vec<u8> {
 
 impl PortWakes for Wire {
     fn register(&mut self, _: &mut Context<'_>) -> Poll<()> {
-        if self.incoming.is_empty() {
+        let more = self.raised && self.left == 0;
+        self.left = self.a_turn;
+        if self.incoming.is_empty() && !more {
             Poll::Pending
         } else {
             Poll::Ready(())
@@ -236,12 +249,12 @@ impl alloc::task::Wake for Flag {
     }
 }
 
-/// `at_once` whole datagrams of a program's at a time.
-pub(crate) fn run(at_once: usize) {
-    with_local_network(|right| network(right, at_once));
+/// `at_once` whole datagrams of a program's at a time, over a port that lends `a_turn` buffers a turn.
+pub(crate) fn run(at_once: usize, a_turn: usize) {
+    with_local_network(|right| network(right, at_once, a_turn));
 }
 
-fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize) {
+fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: usize) {
     let table = ConnectionStorage::place(Box::leak(Box::<Storage<'t, B>>::new_uninit()));
     let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60))
         .ok()
@@ -293,6 +306,8 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize) {
         raised: false,
         buffer: vec![0; 1600],
         incoming: VecDeque::new(),
+        a_turn,
+        left: a_turn,
     };
     let flag = Arc::new(Flag(AtomicBool::new(true)));
     let waker = Waker::from(flag.clone());

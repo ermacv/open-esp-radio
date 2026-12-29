@@ -1,5 +1,7 @@
 //! The modem's Wi-Fi enable as a device model for the journal of register accesses: told of the
 //! writes of its word, it answers its reads.
+#![no_std]
+#![forbid(unsafe_code)]
 
 use core::cell::Cell;
 
@@ -20,7 +22,7 @@ const MODEM_SYSCON_WORDS: usize = instances::modem_syscon::SIZE / 4;
 /// Whether `word` written at `offset` of `region` holds the Wi-Fi baseband's reset line set
 /// (`MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIBB`).
 pub fn resets_the_baseband(region: Region, offset: Offset, word: u32) -> bool {
-    region == crate::regions::modem_syscon::REGION
+    region == Region::of::<instances::ModemSyscon>()
         && offset.get() / 4 == offset!(modem_rst_conf::OFFSET).get() / 4
         && word & modem_rst_conf::RST_WIFIBB_MASK != 0
 }

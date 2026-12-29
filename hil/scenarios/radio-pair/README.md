@@ -189,7 +189,8 @@ microseconds of one poll), the microseconds each board's port waited at the brin
 (`lent-micros`) and for the channel (`channel-micros`), the DAC the first temperature read after the
 registration found (`temperature-dac`) and the PHY's record after the
 bring-up (`phy-record`: how many of its hardware's waits ran out, and the
-last one's site and transaction). A bring-up or a turn whose PHY record is
+last one's site and transaction; and whether a start found the analog master
+busy before its own first command). A bring-up or a turn whose PHY record is
 not clean fails its case, naming the last site. The
 receiver's steps are kept with their times since the rounds were posted
 (`receiver/steps`); a failed series keeps `sender/rounds-failure` (the

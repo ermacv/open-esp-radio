@@ -22,8 +22,8 @@ use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::journal_runs::{self as runs, journalled, poll, same, settle, vendor_force};
 use crate::{
@@ -888,8 +888,8 @@ mod crystal_duty {
     };
     use PbusPath::{First, Second};
     use Selector::{Bb, Rfrx, RftxA, RftxB};
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
 
     /// The analog bytes of a run: the initial duty's field reads `initial`,
     /// the RFPLL's bytes read as [`Synthesizer::SHORT`] gives them, every

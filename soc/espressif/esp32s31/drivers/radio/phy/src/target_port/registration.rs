@@ -130,7 +130,8 @@ impl<R: CalibrationAccess> Level for CalibrationClock<'_, R> {
 
 /// The prelude inside the force's level: the frequency module's reset, the
 /// hardware frequency control off and its 2 µs, each I2C master reset when
-/// busy (`phy_i2c_master_reset`).
+/// busy (`phy_i2c_master_reset`), which the record keeps: no command of this
+/// registration has run yet.
 ///
 /// # Errors
 ///
@@ -151,6 +152,7 @@ where
     crate::wait::settle::<_>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
         if oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host) {
+            record.master_found_busy(WaitSite::RegistrationMasterReset, host);
             oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
                 .pulse_master_reset(host);
             let Ok(sampled) = MASTER_RESET.run_held(

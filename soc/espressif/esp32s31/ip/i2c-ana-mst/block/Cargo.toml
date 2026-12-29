@@ -16,6 +16,7 @@ oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/c
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../model" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }

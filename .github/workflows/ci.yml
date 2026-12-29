@@ -548,11 +548,11 @@ jobs:
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Whether the change is under a pass
-        # The program's packages of this repository, by its dependencies for
+        # The programs' packages of this repository, by their dependencies for
         # the chip's processor, the counter's own and the toolchain.
         id: under
         run: |
-          under=$(cargo tree --locked -p oer-tools-test-passes-program \
+          under=$(cargo tree --locked -p oer-tools-test-passes-program -p oer-tools-test-passes-chip \
               --target riscv32imafc-unknown-none-elf --edges normal \
               --prefix none --format '{p}' \
             | sed -n "s|.*(\(proc-macro) (\)\?$PWD/\([^)]*\)).*|\2/|p" | sort -u)

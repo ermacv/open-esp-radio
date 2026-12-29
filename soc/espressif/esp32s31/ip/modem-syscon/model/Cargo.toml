@@ -1,0 +1,18 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-modem-syscon-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of the ESP32-S31 modem's system configuration over a journal of register accesses: the Wi-Fi baseband's enable and its reset line"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[lints]
+workspace = true

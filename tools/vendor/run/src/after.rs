@@ -789,6 +789,7 @@ pub fn compare(
     let vendor_paired = crate::pairs::extents(vendor_entries, &standing, family.function());
     let vendor_end = crate::standing::reordered(
         registration::state(&vendor_log),
+        &vendor_start,
         &crate::pairs::numbered_steps(vendor_entries),
         &vendor_paired,
     );

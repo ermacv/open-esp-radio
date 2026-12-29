@@ -160,6 +160,7 @@ struct Between {
 pub(crate) struct SessionPlace {
     book: MaybeUninit<WaitBook>,
     stored: MaybeUninit<Stored>,
+    observer: MaybeUninit<Passing>,
     /// The snapshot after the bring-up: a constant, too long to be made in a frame.
     up: pair::Readings,
 }
@@ -169,6 +170,7 @@ impl SessionPlace {
         Self {
             book: MaybeUninit::uninit(),
             stored: MaybeUninit::uninit(),
+            observer: MaybeUninit::uninit(),
             up: pair::Readings::new(),
         }
     }
@@ -201,7 +203,7 @@ struct Kept<'b> {
     stored: &'b mut Stored,
     /// The snapshot after the bring-up.
     up: &'b mut pair::Readings,
-    observer: Passing,
+    observer: &'b mut Passing,
     reset: u32,
 }
 
@@ -379,7 +381,12 @@ enum Down<'e> {
 /// No `async fn`: one keeps what it is given twice, as it came and as it is used.
 pub(crate) fn life<'a, N: QueueNotify>(
     parts: SessionParts,
-    SessionPlace { book, stored, up }: &'a mut SessionPlace,
+    SessionPlace {
+        book,
+        stored,
+        observer,
+        up,
+    }: &'a mut SessionPlace,
     link: &'a mut SessionLink<N>,
     inbox: &'a mut Inbox,
     reset: u32,
@@ -413,12 +420,12 @@ pub(crate) fn life<'a, N: QueueNotify>(
             turned: None,
         }),
         up,
-        observer: Passing {
+        observer: observer.write(Passing {
             clock,
             range: FirstRange::default(),
             read: Cell::new(None),
             conversions: Cell::default(),
-        },
+        }),
         reset,
     };
     async move {
@@ -664,7 +671,7 @@ async fn run<'t, N: QueueNotify>(
             sensor: &mut *sensor,
             timer,
             policy: &kept.stored.policy,
-            observer: &kept.observer,
+            observer: &*kept.observer,
         };
         apart!(Run::begin(on, mac, asked, &mut with))
     };
@@ -700,7 +707,7 @@ async fn run<'t, N: QueueNotify>(
                 sensor: &mut *sensor,
                 timer,
                 policy: &policy,
-                observer: &kept.observer,
+                observer: &*kept.observer,
             };
             either(run.turn(on, link, &mut with), inbox.arrived()).await
         };

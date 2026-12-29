@@ -9,18 +9,14 @@ use crate::radio::places::journal::JournalPlaces;
 use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
+use oer_ip_espressif_tsens_model::{SensorOutput, TemperatureSensor};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, Probe, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogAsWritten, AnalogMaster, HostScript};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
-use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{AnalogAsWritten, AnalogMaster, HostScript},
-    phy::{
-        devices::PhyDevices,
-        temperature::{SensorOutput, TemperatureSensor},
-    },
-};
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
 type Devices = PhyDevices<FromFacts, AnalogAsWritten>;
 type Log = JournalLog<Devices>;

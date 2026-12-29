@@ -30,13 +30,13 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::{domain::WithCalibration, phy::registers::journal::with_hardware_and_sensor},
     system::owner::{CalibrationAccess, SensedHardware},
 };
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogSpace;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use crate::ours::{Counting, to_end};
 
@@ -519,6 +519,7 @@ pub fn compare(
     let vendor_paired = crate::pairs::extents(&vendor_entries, &standing, "register_chipv7_phy");
     let vendor_end = crate::standing::reordered(
         state(&vendor_log),
+        &vendor_start,
         &crate::pairs::numbered_steps(&vendor_entries),
         &vendor_paired,
     );

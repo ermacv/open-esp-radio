@@ -1,0 +1,17 @@
+[package]
+name = "oer-ip-espressif-wifi-bb-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's Wi-Fi baseband over a journal of register accesses: the trace of its watchdog"
+
+[dependencies]
+oer-ip-espressif-wifi-bb-block = { path = "../block" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[lints]
+workspace = true

@@ -17,11 +17,8 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     hold_wifi, release_wifi, with_phy_module,
     words::{MAC_CHANNEL, PRIMARY_PLACE},
 };
-use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{AnalogSpace, ReadWrite, command_of},
-    facts::FromFacts,
-    regions,
-};
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogSpace, ReadWrite, command_of};
+use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, regions};
 
 use super::behind_a_failure::{
     Chip, Late, Place, Registration, Turned, Walk, begins_from_one_state, behind, front_end,

@@ -6,9 +6,15 @@ use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_portable_values_address_space::{Address, Image as Space};
 
 use crate::Result;
+use crate::build::Of;
+use crate::chip::Dma;
 
 pub(crate) type At = Address<Space>;
 
+/// Where the link places the memory of the MAC (`build.rs`).
+/// The symbol of the entry of hart 0's line 19, which the program's table gives to the MAC.
+const MAC_INTERRUPT: &str = "__oer_interrupt_h0_l19";
+const DMA_AT: u32 = 0x2f00_1000;
 /// Where the stack of a case lies: behind every address of the program's.
 const STACK: u32 = 0x8000_0000;
 /// It holds the case's own places too.
@@ -35,13 +41,34 @@ enum Use {
     Writes,
 }
 
+/// How the program over the chip's port is run.
+#[derive(Clone, Copy)]
+pub(crate) struct Enters {
+    /// Its entry.
+    pub(crate) at: At,
+    /// The function whose answer is the case to run.
+    pub(crate) chosen: u32,
+    /// The function that a case ends in.
+    pub(crate) over: u32,
+    /// The function that is called with a frame that lands.
+    pub(crate) lands: u32,
+    /// The function that is called as the air takes what is published and ends it.
+    pub(crate) airs: u32,
+    /// The function that is called as the MAC interrupts.
+    pub(crate) interrupts: u32,
+    /// The entry of the MAC's interrupt, as the program's table has it.
+    pub(crate) interrupt: At,
+}
+
 pub(crate) struct Image {
     pub(crate) functions: Vec<Function>,
     pub(crate) cases: Vec<Case>,
     /// The function whose argument says where the count begins and ends.
     pub(crate) mark: u32,
+    /// Of the program over the chip's port.
+    pub(crate) enters: Option<Enters>,
     /// Where the program goes when a case fails, and stays.
-    pub(crate) fails: u32,
+    pub(crate) fails: Option<u32>,
     pub(crate) symbolizer: Symbolizer,
     segments: Vec<(At, Use, Vec<u8>)>,
 }
@@ -51,7 +78,7 @@ fn address(of: u64) -> Result<u32> {
 }
 
 impl Image {
-    pub(crate) fn read(bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn read(bytes: &[u8], of: Of) -> Result<Self> {
         let elf = Executable::read(bytes)?;
         let mut functions = Vec::new();
         for symbol in elf.symbols() {
@@ -73,7 +100,20 @@ impl Image {
                 .ok_or_else(|| format!("the program has no function {name}"))
         };
         let mark = begins("::cases::mark")?;
-        let fails = begins("::rust_begin_unwind")?;
+        // A program that cannot panic has none.
+        let fails = begins("::rust_begin_unwind").ok();
+        let enters = match of {
+            Of::Model => None,
+            Of::Chip => Some(Enters {
+                at: At::new(begins("runtime_main")?),
+                chosen: begins("::cases::chosen")?,
+                over: begins("::cases::over")?,
+                lands: begins("::cases::lands")?,
+                airs: begins("::cases::airs")?,
+                interrupts: begins("::cases::interrupts")?,
+                interrupt: At::new(begins(MAC_INTERRUPT)?),
+            }),
+        };
 
         let mut segments = Vec::new();
         for header in elf.program_headers() {
@@ -132,6 +172,7 @@ impl Image {
             functions,
             cases,
             mark,
+            enters,
             fails,
             symbolizer: Symbolizer::new(bytes)?,
             segments,
@@ -153,6 +194,7 @@ impl Image {
         let mut segments: Vec<Segment> = self
             .segments
             .iter()
+            .filter(|(at, ..)| self.enters.is_none() || at.get() != DMA_AT)
             .map(|(at, used, octets)| {
                 let octets = octets.clone();
                 Segment::new(
@@ -168,6 +210,15 @@ impl Image {
         let stack = Contents::Data(vec![0; STACK_BYTES as usize]);
         segments.push(Segment::new(At::new(STACK), stack));
         segments
+    }
+
+    /// The memory that the chip's MAC reaches.
+    pub(crate) fn dma(&self) -> Dma {
+        let own = self.segments.iter().find(|(at, ..)| at.get() == DMA_AT);
+        Dma::new(
+            DMA_AT,
+            own.map_or(Vec::new(), |(.., octets)| octets.clone()),
+        )
     }
 
     /// The stack's top.

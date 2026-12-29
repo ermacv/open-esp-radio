@@ -26,6 +26,9 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControl
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
     AnalogBus, Fault, FieldValue, Request, routed_field,
 };
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogMaster, Command as AnalogCommand, HostScript, OnTheBus, bus_view,
+};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{
@@ -49,11 +52,7 @@ use oer_soc_espressif_esp32s31_pac::{
     spi1_mem_s::Memspi3Psram,
 };
 use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{
-        AnalogAsWritten, AnalogMaster, Command as AnalogCommand, HostScript, OnTheBus, bus_view,
-    },
-    psram::{Psram as Model, Transaction},
-    regions,
+    psram::Psram as Model, psram::Transaction, regions,
 };
 use oer_soc_espressif_family_boot::{
     BootFailure, MmuFailure,

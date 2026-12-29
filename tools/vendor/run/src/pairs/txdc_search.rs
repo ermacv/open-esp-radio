@@ -15,8 +15,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     tx_dc_pwdet_search,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{Devices, Pair, Start, Step, Structures};
 use crate::registration::Detector;

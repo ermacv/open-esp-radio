@@ -29,12 +29,12 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::vec::Vec;
 
 use super::state::leaves;
@@ -388,6 +388,39 @@ fn a_busy_master_is_pulsed_and_waited_for() {
             .pulse_master_reset(Host::Host0)
     });
     assert!(count(&busy, &pulse) > count(&idle, &pulse));
+}
+
+/// A host that an earlier use left busy is in the record though its pulse frees it, and no wait of the record
+/// ran out; an idle master leaves nothing there.
+#[test]
+fn a_master_found_busy_is_kept_though_its_pulse_frees_it() {
+    use crate::record::{BusyMaster, MasterFound, PhyRecord, WaitSite, Waits};
+    let prelude = |idle| {
+        let log = JournalLog::new(models(idle));
+        let mut record = PhyRecord::CLEAN;
+        let answer = with_sensed_hardware(&log, |hardware: &mut Hardware<'_, '_, Devices>| {
+            crate::target_port::registration::before_calibration::<_, _>(
+                &log,
+                hardware,
+                &mut record,
+            )
+        });
+        (answer, record)
+    };
+    let busy = HostIdle::After(oer_portable_time_values::Duration::from_micros(50));
+    let (answer, record) = prelude(busy);
+    assert_eq!((answer, record.waits()), (Ok(()), Waits::Clean));
+    let MasterFound::Busy { last, .. } = record.master() else {
+        panic!("a host was busy")
+    };
+    assert_eq!(
+        last,
+        BusyMaster {
+            site: WaitSite::RegistrationMasterReset,
+            host: Host::Host0,
+        }
+    );
+    assert_eq!(prelude(HostIdle::AtFirstRead), (Ok(()), PhyRecord::CLEAN));
 }
 
 /// The second master busy after its reset while the first is idle: the

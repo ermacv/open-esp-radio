@@ -14,7 +14,61 @@ use crate::Result;
 
 /// The chip whose processor the program is compiled for.
 const CHIP: &str = "esp32s31";
-const PACKAGE: &str = "oer-tools-test-passes-program";
+
+/// A program of the passes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Of {
+    /// Over the model of a port, which knows no chip.
+    Model,
+    /// Over the chip's own port.
+    Chip,
+}
+
+impl Of {
+    /// Both, in the order of the report.
+    pub(crate) const ALL: [Self; 2] = [Self::Model, Self::Chip];
+
+    const fn package(self) -> &'static str {
+        match self {
+            Self::Model => "oer-tools-test-passes-program",
+            Self::Chip => "oer-tools-test-passes-chip",
+        }
+    }
+
+    const fn folder(self) -> &'static str {
+        match self {
+            Self::Model => "tools/test/passes/program",
+            Self::Chip => "tools/test/passes/chip",
+        }
+    }
+}
+
+/// What the link of [`Of::Chip`] adds to the linker's own layout: the memory that the MAC reaches lies where it
+/// lies on the chip, and what an image's layout names has a place. No case enters an interrupt's stack, and
+/// no address is looked up in a table of code. No descriptor lies where the bits that the MAC keeps
+/// of an address are nought, which it reads as none. Each has a segment of its own,
+/// for between them and the program lie the registers.
+const LAYOUT: &str = "SECTIONS {
+  .dma.bss 0x2f001000 (NOLOAD) : AT(0x2f001000) { *(.dma.bss .dma.bss.*) }
+  .passes.stacks 0x2f100000 (NOLOAD) : AT(0x2f100000) {
+    __runtime_stack_hart0_guard_start = .;
+    . += 4096;
+    __runtime_stack_hart0_bottom = .;
+    . += 4096;
+    __runtime_isr_stack_hart0_bottom = .;
+    . += 1024;
+    __runtime_isr_stack_hart0_guard_end = .;
+    . += 3072;
+    __runtime_isr_stack_hart0_top = .;
+    __runtime_isr_stack_hart1_bottom = .;
+    . += 4096;
+    __runtime_isr_stack_hart1_top = .;
+    __runtime_code_spans = .;
+    __texts_name = . + 64;
+    . += 128;
+  }
+} INSERT AFTER .bss;
+";
 
 /// The program of a checkout, and what the harts that it is compiled for do with a misaligned
 /// access.
@@ -23,9 +77,9 @@ pub(crate) struct Program {
     pub(crate) misaligned: MisalignedAccess,
 }
 
-/// The program of the checkout at `root`, built now; none where it has no such package.
-pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Program>> {
-    if !root.join("tools/test/passes/program/Cargo.toml").is_file() {
+/// The program `of` the checkout at `root`, built now; none where it has no such package.
+pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Program>> {
+    if !root.join(of.folder()).join("Cargo.toml").is_file() {
         return Ok(None);
     }
     let files = &oer_os_files::Host;
@@ -43,19 +97,39 @@ pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Program>> {
         .nth(2)
         .ok_or("the toolchain's LLD lies in no directory")?
         .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
+    let cache: PathBuf = root.join("target/passes");
+    let level = Level::Size.profile();
+    let elf = cache.join(&target).join(level).join(of.package());
+    let mut own = Vec::new();
+    if of == Of::Chip {
+        let script = cache.join("chip.ld");
+        std::fs::create_dir_all(&cache)?;
+        // Cargo reads no script of the link: behind another one the program is made anew, for it is not there.
+        if std::fs::read_to_string(&script).ok().as_deref() != Some(LAYOUT) {
+            if elf.exists() {
+                std::fs::remove_file(&elf)?;
+            }
+            std::fs::write(&script, LAYOUT)?;
+        }
+        own.extend([
+            "-C".to_owned(),
+            format!("link-arg=-T{}", script.display()),
+            // The runtime's own entry: nothing before it is there.
+            "-C".to_owned(),
+            "link-arg=--entry=runtime_main".to_owned(),
+        ]);
+    }
     let flags = compiler::rustflags(
-        Vec::new(),
+        own,
         policy.max_move_bytes,
         &linker,
         &Instrumentation::default(),
         TargetFeatures::of(&profile.facts.isa, profile.facts.misaligned_access, &target)?,
     )?;
-    let cache: PathBuf = root.join("target/passes");
-    let level = Level::Size.profile();
     let mut command = cargo::command(parent);
     command
         .current_dir(root)
-        .args(["build", "--quiet", "--locked", "-p", PACKAGE])
+        .args(["build", "--quiet", "--locked", "-p", of.package()])
         .args(["--profile", level, "--target", &target])
         .env("CARGO_TARGET_DIR", &cache)
         .env("CARGO_INCREMENTAL", "0")
@@ -64,7 +138,6 @@ pub(crate) fn program(parent: Parent, root: &Path) -> Result<Option<Program>> {
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     oer_os_process::run(parent, &mut command)?;
-    let elf = cache.join(&target).join(level).join(PACKAGE);
     let elf = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;
     Ok(Some(Program {
         elf,

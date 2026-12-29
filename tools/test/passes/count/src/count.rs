@@ -17,10 +17,12 @@ use oer_analysis_riscv_execute::{
 };
 
 use oer_build_chip_facts::MisalignedAccess;
+use oer_portable_values_address_space::Offset;
 
 use crate::Result;
+use crate::chip::Chip;
 use crate::image::{self, At, Image};
-use crate::names::{Writer, path, short, writer};
+use crate::names::{Group, Writer, group, path, short, writer};
 
 const RUNS: Runs = Runs::base()
     .with(M)
@@ -37,7 +39,7 @@ const RUNS: Runs = Runs::base()
 /// Where a case returns to: no segment holds it.
 const SENTINEL: u32 = 0xffff_fff0;
 /// Far above what any case runs: the program stays in a loop.
-const MOST: u64 = 500_000_000;
+const MOST: u64 = 100_000_000;
 /// The octets of a line of the code's cache.
 ///
 /// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
@@ -86,6 +88,11 @@ pub(crate) struct Case {
     pub(crate) engine: Of,
     /// The instructions of the model's port and of the case's network.
     pub(crate) around: u64,
+    /// Over the chip's port: how many of [`Self::engine`] are the driver's, and the loads and stores of registers.
+    pub(crate) driver: u64,
+    pub(crate) accesses: [u64; 2],
+    /// The rounds of the level.
+    pub(crate) rounds: u64,
     pub(crate) steps: [u64; STEPS.len()],
     /// The engine's functions as the image has them, with what is inlined in each.
     pub(crate) placed: BTreeMap<String, Of>,
@@ -101,6 +108,7 @@ struct Place {
     octets: u32,
     /// The innermost function around it that is no library's, if one is inlined there.
     written: Option<(Rc<str>, Writer)>,
+    group: Option<Group>,
     steps: InSteps,
 }
 
@@ -110,14 +118,26 @@ struct Caller {
     back: u32,
     steps: InSteps,
     written: Option<(Rc<str>, Writer)>,
+    group: Option<Group>,
 }
 
 /// What the evaluator's bus saw at the last instruction.
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// A transfer: its target, and the return address then.
     called: Cell<Option<(u32, u32)>>,
     marked: Cell<Option<u32>>,
+}
+
+impl Seen {
+    /// A transfer to `target`.
+    pub(crate) fn calls(&self, target: At, registers: &Registers, mark: u32) {
+        let back = registers.get(Reg::RA).unwrap_or(0);
+        self.called.set(Some((target.get(), back)));
+        if target.get() == mark {
+            self.marked.set(registers.get(Reg::A0));
+        }
+    }
 }
 
 struct Port<'a> {
@@ -135,12 +155,51 @@ impl Bus for Port<'_> {
     }
 
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {
-        let back = registers.get(Reg::RA).unwrap_or(0);
-        self.seen.called.set(Some((target.get(), back)));
-        if target.get() == self.mark {
-            self.seen.marked.set(registers.get(Reg::A0));
-        }
+        self.seen.calls(target, registers, self.mark);
         Called::NotTaken
+    }
+}
+
+/// What a program finds behind its bus.
+enum Behind<'a> {
+    Model(Port<'a>),
+    Chip(Box<Chip<'a>>),
+}
+
+impl Bus for Behind<'_> {
+    fn load(&mut self, at: At, width: Width, pc: At, repeat: Repeat) -> Loaded {
+        match self {
+            Self::Model(port) => port.load(at, width, pc, repeat),
+            Self::Chip(chip) => chip.load(at, width, pc, repeat),
+        }
+    }
+
+    fn store(&mut self, at: At, width: Width, value: u32, pc: At) -> Stored {
+        match self {
+            Self::Model(port) => port.store(at, width, value, pc),
+            Self::Chip(chip) => chip.store(at, width, value, pc),
+        }
+    }
+
+    fn is_memory(&self, at: At) -> bool {
+        match self {
+            Self::Model(port) => port.is_memory(at),
+            Self::Chip(chip) => chip.is_memory(at),
+        }
+    }
+
+    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
+        match self {
+            Self::Model(port) => port.call(target, registers),
+            Self::Chip(chip) => chip.call(target, registers),
+        }
+    }
+
+    fn read_csr(&mut self, csr: u16, pc: At) -> Option<u32> {
+        match self {
+            Self::Model(_) => None,
+            Self::Chip(chip) => chip.read_csr(csr, pc),
+        }
     }
 }
 
@@ -185,6 +244,16 @@ struct Counting<'a> {
 }
 
 impl Counting<'_> {
+    /// Where the program stands: the calls that wait, the last first, so many of them.
+    fn stands(&self, most: usize) -> String {
+        let places = self
+            .callers
+            .iter()
+            .rev()
+            .filter_map(|caller| written_at(self.image, caller.back));
+        places.take(most).collect::<Vec<String>>().join(", from ")
+    }
+
     fn place(&mut self, pc: u32) -> Place {
         if let Some(place) = self.places.get(&pc) {
             return place.clone();
@@ -210,12 +279,16 @@ impl Counting<'_> {
             placed: short(&path(name)).into(),
             octets: function.map_or(0, |function| function.octets),
             written: None,
+            group: None,
             steps: 0,
         };
         for path in &around {
             let by = writer(path);
             if by == Writer::Language {
                 continue;
+            }
+            if place.group.is_none() {
+                place.group = group(path);
             }
             let name = short(path);
             if by == Writer::Engine {
@@ -240,6 +313,7 @@ impl Counting<'_> {
             let caller = Caller {
                 back,
                 steps: from.steps | above.map_or(0, |caller| caller.steps),
+                group: from.group.or_else(|| above.and_then(|caller| caller.group)),
                 written: from
                     .written
                     .or_else(|| above.and_then(|caller| caller.written.clone())),
@@ -273,6 +347,9 @@ impl Watch for Counting<'_> {
         let place = self.place(pc);
         let above = self.callers.last();
         let steps = place.steps | above.map_or(0, |caller| caller.steps);
+        let group = place
+            .group
+            .or_else(|| above.and_then(|caller| caller.group));
         let written = place
             .written
             .or_else(|| above.and_then(|caller| caller.written.clone()));
@@ -286,6 +363,9 @@ impl Watch for Counting<'_> {
         self.written.ran(&written, line);
         let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
         one(&mut self.case.engine);
+        if group == Some(Group::Driver) {
+            self.case.driver = self.case.driver.saturating_add(1);
+        }
         let placed = self
             .case
             .placed
@@ -320,15 +400,16 @@ fn written_at(image: &Image, back: u32) -> Option<String> {
 /// `case` of `image`, run and counted on a hart whose misaligned accesses are `misaligned`.
 pub(crate) fn count(
     image: &Image,
-    case: &image::Case,
+    (at, case): (u32, &image::Case),
     misaligned: MisalignedAccess,
 ) -> Result<Case> {
     let runs = match misaligned {
         MisalignedAccess::Fast => RUNS.with_misaligned(),
         MisalignedAccess::Avoided => RUNS,
     };
+    let entry = image.enters.map_or(case.entry, |enters| enters.at);
     let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
-    let mut machine = Machine::new(memory, case.entry, At::new(SENTINEL), runs)
+    let mut machine = Machine::new(memory, entry, At::new(SENTINEL), runs)
         .map_err(|error| format!("{error:?}"))?;
     for register in Reg::every() {
         if register != Reg::RA {
@@ -337,9 +418,12 @@ pub(crate) fn count(
     }
     machine.registers_mut().set(Reg::SP, image.stack());
     let seen = Seen::default();
-    let mut port = Port {
-        mark: image.mark,
-        seen: &seen,
+    let mut port = match image.enters {
+        None => Behind::Model(Port {
+            mark: image.mark,
+            seen: &seen,
+        }),
+        Some(enters) => Behind::Chip(Box::new(Chip::new(image, (enters.chosen, at), &seen))),
     };
     let mut counting = Counting {
         image,
@@ -366,20 +450,59 @@ pub(crate) fn count(
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
             }
         }
-        if machine.pc().get() == image.fails {
-            let places = counting
-                .callers
-                .iter()
-                .rev()
-                .filter_map(|caller| written_at(image, caller.back));
-            let places: Vec<String> = places.take(6).collect();
-            return Err(format!("{} fails: {}", case.name, places.join(", from ")).into());
+        if image
+            .enters
+            .is_some_and(|enters| enters.over == machine.pc().get())
+        {
+            return Ok(counting.case);
+        }
+        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
+            && machine.pc().get() == enters.lands
+        {
+            let registers = machine.registers_mut();
+            let argument = |register| registers.get(register).unwrap_or(0);
+            let (at, octets) = (argument(Reg::A0), argument(Reg::A1));
+            let frame = machine
+                .memory()
+                .read(At::new(at), Offset::new(octets))
+                .ok_or("a frame that lands lies in the program's memory")?;
+            chip.lands(&frame)?;
+        }
+        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port) {
+            let at = machine.pc().get();
+            if at == enters.airs {
+                chip.airs()?;
+            }
+            // The handler returns to who said that the MAC interrupts.
+            if at == enters.interrupts && chip.interrupts() {
+                machine.go_on_at(enters.interrupt);
+            }
+        }
+        if Some(machine.pc().get()) == image.fails {
+            return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
         }
         match seen.marked.take() {
-            Some(1) => counting.counts = true,
+            Some(1) => {
+                counting.counts = true;
+                if let Behind::Chip(chip) = &port {
+                    for count in &chip.accesses {
+                        count.set(0);
+                    }
+                }
+            }
+            Some(3) => {
+                if counting.counts {
+                    counting.case.rounds = counting.case.rounds.saturating_add(1);
+                }
+            }
             Some(_) => {
                 counting.counts = false;
                 let of = &mut counting.case;
+                if let Behind::Chip(chip) = &port {
+                    for (sum, count) in of.accesses.iter_mut().zip(&chip.accesses) {
+                        *sum = sum.saturating_add(count.get());
+                    }
+                }
                 of.goes = of.goes.saturating_add(1);
                 of.frames = of.frames.saturating_add(case.together.into());
                 let lines = core::mem::take(&mut counting.lines).len() as u64;
@@ -390,5 +513,11 @@ pub(crate) fn count(
             None => {}
         }
     }
-    Err(format!("{} does not end", case.name).into())
+    Err(format!(
+        "{} does not end: {:?}, {}",
+        case.name,
+        machine.pc(),
+        counting.stands(12)
+    )
+    .into())
 }

@@ -29,17 +29,13 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop, rfpll, sdm, txr
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     with_phy_module, words::POWER_DETECTOR_MODE,
 };
-use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
-    },
-    facts,
-    phy::{
-        devices::pbus_of,
-        modem::{is_a_reset_of_the_baseband, resets_the_baseband},
-    },
-    regions,
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
+    AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
 };
+use oer_soc_espressif_esp32s31_ip_modem_syscon_model::{
+    is_a_reset_of_the_baseband, resets_the_baseband,
+};
+use oer_soc_espressif_esp32s31_testing_models::{facts, phy::devices::pbus_of, regions};
 
 use super::{Devices, ready_at_once, run};
 use crate::record::WaitSite;

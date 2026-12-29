@@ -273,6 +273,10 @@ another.
 | `interface-end` | libpp's `hal_crypto_clr_key_entry`, then `ic_set_rx_policy` of the access point: the last key and the rule in the order of `wifi_softap_stop`, which is read and not run | `LinkWrites::end_receive`, then `LinkWrites::remove_key` | the receive rule ends first, and the keys behind it; the BSSID's words are zeros behind its closed match; a key's end is `key-end`'s |
 | `scan-rule` | libpp's `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: a station's rule in a scan in the order of `wifi_set_rx_policy`, case three, which is read and not run; a station without a network, and one of a network | `LinkWrites::change_receive` | the BSSID of a station's network is published before its scan |
 | `station-rule-end` | libpp's `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`, of the station: its rule's end in the order of `wifi_set_rx_policy`, case two, which is read and not run | `LinkWrites::end_receive` | the BSSID's words are zeros behind its closed match |
+| `tx-priorities` | libpp's `hal_set_tx_pti`, on the first queue and the last | `Open::set_tx_pti` | none |
+| `beacon-priorities` | libpp's `hal_set_rx_beacon_pti` | `WifiPowerWords::set_rx_beacon_pti` | none |
+| `beacon-time` | libpp's `hal_set_rx_beacon_time` | `WifiPowerWords::set_rx_beacon_time` | none |
+| `beacon-priorities-cleared` | libpp's `hal_clear_rx_beacon_pti` | `WifiPowerWords::clear_rx_beacon_pti` | none |
 | `interface-edca` | libpp's `hal_mac_tx_config_edca`, the queue's one set as a station's join leaves it, for a station's frame and for an access point's | `TxQueues::configure_edca` | an access point's frame contends by its own set, not by the station's |
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | the unit's `Target0`, its `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 | `rate-evaluated` | `rcUpdateRate` over a controller laid as memory, an HE link's, in twenty-one states | the rate policy's `RateControlState::evaluate` | it is evaluated as an exchange ends, not as the next frame is picked; an SNR below zero gives nothing of the share back; each peer counts its own evaluations |
@@ -305,9 +309,9 @@ with it step by step, as the pair compares its own runs, time included:
   (`pairs::Before`): the vendor's function whose run it is, in which it is the last call of the
   pair's function, and the decision. At that call ours is to make nothing; the pair's
   expectation over the call's steps is held against all that ours made between what the comparison runs
-  first and the compared part, step by step. The vendor's state at its end is taken as it would be with the call
-  made there: a word or an analog register that the call wrote and another step wrote as well holds what
-  that step wrote last.
+  first and the compared part, step by step. The vendor's state at its end is taken as it would be with the pair's
+  expectation made there: a word or an analog register that the call wrote holds what another step wrote last; where none
+  did, what the expectation writes last; and where that writes nothing, what stood at the start.
 - A call may lie inside another's (`phy_txdc_cal_pwdet_new` in `phy_txdc_cal_pwdet_init`,
   `phy_pbus_rx_dco_cal_1step_new` in `phy_set_rx_gain_table`). Its pair's expectation is
   taken first, and the other's pair expects over that.

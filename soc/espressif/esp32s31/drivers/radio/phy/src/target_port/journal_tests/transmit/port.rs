@@ -246,7 +246,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
 /// record keeps both, the control's site and the byte the last stopped at.
 #[test]
 fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let mut models = devices(Conversion::After(0), IDLE);
@@ -288,7 +288,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     use super::super::super::bluetooth::BluetoothTxPowerLevel;
     use crate::scope::Level as _;
     use oer_portable_machine_model::host_idle::HostIdle;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let take_down = |control: HostScript, pbus: PbusScript| {
