@@ -4,6 +4,7 @@
 
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Sends;
@@ -254,7 +255,7 @@ impl<N: QueueNotify> Questions<N> {
             mac,
             walker,
             &mut cold.sources,
-            cold.mac,
+            (cold.mac, RxUnitsPerInterrupt::Eight),
             (timer, READY_WITHIN),
         )
         .await

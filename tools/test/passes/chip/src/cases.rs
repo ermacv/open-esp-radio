@@ -66,7 +66,7 @@ const HT: HtRate = {
         None => panic!("HT has 20 MHz"),
     }
 };
-const WINDOW: usize = STAGING - 1;
+pub(crate) const WINDOW: usize = STAGING - 1;
 /// The frames before the count begins, and those that are counted.
 const WARM: u16 = 40;
 const COUNTED: u16 = 32;

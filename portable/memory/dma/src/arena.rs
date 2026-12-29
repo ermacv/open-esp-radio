@@ -55,9 +55,9 @@ use crate::{
 };
 
 /// The most buffers an arena has. With a buffer's at most 65 535 bytes, the
-/// place stays below 2^23 bytes ([`geometry_refusal`]) and a buffer's index
+/// place stays below 2^24 bytes ([`geometry_refusal`]) and a buffer's index
 /// fits `u16`.
-pub const MAX_BUFFERS: usize = 128;
+pub const MAX_BUFFERS: usize = 192;
 
 /// The brand of one arena: a type with one place, declared with it by
 /// [`arena!`](crate::arena!). A handle of one brand fits no other arena.
@@ -86,7 +86,7 @@ pub trait Brand: Sized + 'static {
 /// What is wrong with `B`'s geometry and its place of `BYTES` bytes, if
 /// anything: checked when [`arena!`](crate::arena!) declares the brand and
 /// again where an arena is built. At most `MAX_BUFFERS` buffers of at most
-/// 65 535 bytes make a place below 2^23 bytes, which fits the DMA address
+/// 65 535 bytes make a place below 2^24 bytes, which fits the DMA address
 /// width.
 #[doc(hidden)]
 pub const fn geometry_refusal<B: Brand, const BYTES: usize>() -> Option<&'static str> {
