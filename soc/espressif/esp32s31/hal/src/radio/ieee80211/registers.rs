@@ -24,9 +24,6 @@ use crate::radio::domain::WifiPowered;
 use crate::radio::places::RadioPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod journal;
-
 /// There is a MAC with its clocks on, and so the module of Wi-Fi's is held and its power gate is open: a MAC becomes
 /// clocked by [`WifiPowered`] alone. It opens what stands beside the MAC: Wi-Fi's words of `MODEM_PWR`
 /// (`CLK_WIFIPWR_EN`) and the baseband's receive block, which shares the clock of the MAC's register bus
@@ -47,9 +44,9 @@ impl WithMac {
 }
 
 impl<M: RadioPlaces> RadioAccess<M, Off<M::WifiMac>> {
-    /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
+    /// Assemble the Wi-Fi register set from its partitions, the root's or a test's. This performs no
     /// MMIO.
-    pub(crate) fn new(
+    pub fn new(
         WifiMacPeripherals {
             wifi_mac_words,
             wifi_mac_interrupt_events,
@@ -72,30 +69,6 @@ impl<M: RadioPlaces> RadioAccess<M, Off<M::WifiMac>> {
             baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
             power_interrupts: power_interrupt_bank(interrupts),
             local_time: MacLocalTime::new(local_time.mac_local_time),
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
-    RadioAccess<oer_portable_machine_model::JournalPlaces<'a, A, J>>
-{
-    /// Every part over its instance's memory of `log`.
-    fn hooked(log: &'a oer_portable_machine_model::JournalLog<A, J>) -> Self {
-        use oer_ip_espressif_modem_pwr_block::registers::{
-            InterruptEnable, InterruptEvents, LocalTime, WifiWords,
-        };
-        use oer_portable_machine_mmio::Block;
-        Self {
-            mac: Open::of_modelled(Mac::hooked(log)),
-            power: WifiPowerWords::new(Shut::new(WifiWords::new(Block::hooked(log)))),
-            baseband: NoiseFloor::new(Block::hooked(log)),
-            baseband_rx: Shut::new(LowRateReceiver::new(Block::hooked(log))),
-            power_interrupts: ShutPowerInterrupts::new(
-                Shut::new(InterruptEnable::new(Block::hooked(log))),
-                InterruptEvents::new(Block::hooked(log)),
-            ),
-            local_time: MacLocalTime::new(Shut::new(LocalTime::new(Block::hooked(log)))),
         }
     }
 }
@@ -145,6 +118,13 @@ impl<M: RadioPlaces, S> RadioAccess<M, S> {
     pub(crate) fn bring<T>(self, into: impl FnOnce(S) -> T) -> RadioAccess<M, T> {
         let (mac, beside) = self.part();
         beside.with(into(mac))
+    }
+
+    /// The MAC taken as in another state, for a run over a test's memories that begins in the middle: nothing is
+    /// written for it. A product has the transitions alone, each with what it writes beside the MAC.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn modelled<T>(self, into: impl FnOnce(S) -> T) -> RadioAccess<M, T> {
+        self.bring(into)
     }
 
     /// The MAC, and Wi-Fi's words of the other blocks beside it.

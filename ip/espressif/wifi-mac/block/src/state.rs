@@ -252,12 +252,6 @@ impl<P: Placement> Off<P> {
         ))
     }
 
-    /// `mac` taken as at rest, for a run over a journal: nothing is written for it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn of_modelled(mac: Mac<P>) -> Self {
-        Self::at_rest(mac)
-    }
-
     /// `mac` at rest.
     fn at_rest(mac: Mac<P>) -> Self {
         let Mac {

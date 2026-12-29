@@ -54,7 +54,7 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
-use crate::radio::domain::WifiBusHeld;
+use crate::radio::domain::{ShowsWifiBus, WifiBusHeld};
 use crate::radio::ieee80211::registers::{
     MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac,
 };
@@ -197,6 +197,25 @@ pub struct WifiOn<'r, R: LendsRadio> {
     over: &'r mut R,
     /// Its module is held for the length of its body.
     bus: WifiBusHeld,
+}
+
+impl<'r, R: LendsRadio> WifiOn<'r, R> {
+    /// Wi-Fi over `over`, for whoever shows its register bus open. On the chip that is Wi-Fi's own level alone, whose
+    /// proof is lent with what it is on over; over a test's memories any value shows it.
+    ///
+    /// ```compile_fail,E0277
+    /// use oer_portable_machine_mmio::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::radio::{domain::WithPhy, ieee80211::client::{LendsRadio, WifiOn}};
+    /// fn on<R: LendsRadio<Placement = ChipPlaces>>(over: &mut R, phy: &WithPhy) {
+    ///     let _ = WifiOn::opened(over, phy);
+    /// }
+    /// ```
+    pub const fn opened(over: &'r mut R, _bus: &'r impl ShowsWifiBus<R::Placement>) -> Self {
+        Self {
+            over,
+            bus: WifiBusHeld::by_a_module(),
+        }
+    }
 }
 
 impl<R: LendsRadio> WifiOn<'_, R> {
@@ -576,40 +595,10 @@ impl<M: RadioPlaces> From<ResetMac<M>> for MacAtRest<M> {
 pub type HaltedMac<M = ChipPlaces> = RadioAccess<M, Halted<<M as RadioPlaces>::WifiMac>>;
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'r, R: LendsRadio> WifiOn<'r, R> {
-    /// Wi-Fi taken as on over `over`, for a run over a journal: nothing is
-    /// written for it.
-    pub const fn for_journal(over: &'r mut R) -> Self {
-        Self {
-            over,
-            bus: WifiBusHeld::by_a_module(),
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
 impl<M: RadioPlaces> RadioAccess<M, Open<M::WifiMac>> {
-    /// `access` taken as an open MAC, for a run over a journal: nothing is
-    /// written for it.
-    pub fn for_journal(access: Self) -> Self {
-        access.timers_may_run()
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<M: RadioPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
-    /// `access` taken as a MAC at its reset, for a host model of the stop,
-    /// which reset no block.
-    pub fn for_journal(access: RadioAccess<M>) -> Self {
-        access.bring(|mac| AtReset::of_modelled(mac.into_modelled()))
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<M: RadioPlaces> WifiOff<M> {
-    /// Wi-Fi off over a journal's MAC registers.
-    pub(crate) const fn of_registers(mac: MacAtRest<M>) -> Self {
-        Self { mac }
+    /// The MAC taken as that of a run, whose timers may run too: as [`Self::modelled`].
+    pub fn modelled_run(self) -> Self {
+        self.timers_may_run()
     }
 }
 

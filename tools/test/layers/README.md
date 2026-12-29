@@ -114,11 +114,11 @@ only for tests: the register journal's record, memories and comparison
 (`portable/machine/model`). `test_support_is_reached_only_by_tests` reads every
 member's manifest:
 
-- only the HAL, the models of units and blocks (`ip/<vendor>/<unit>/model`,
+- only the models of units and blocks (`ip/<vendor>/<unit>/model`,
   `soc/<vendor>/<soc>/ip/<block>/model`, `soc/<vendor>/<soc>/testing/models`), the chip's
-  radio for a test (`soc/<vendor>/<soc>/testing/radio`) and the host tools have a normal edge to a `TestSupport` package. The HAL's edge is optional, and only the HAL's own
-  `test-support` feature names it, as `dep:`; no other feature names it, so
-  no implicit feature enables it. A host tool reaches no image and takes
+  radio for a test (`soc/<vendor>/<soc>/testing/radio`) and the host tools have a normal edge to a
+  `TestSupport` package. A product package has it for its own tests alone, as a dev-dependency; an
+  optional edge is refused too. A host tool reaches no image and takes
   the edge plainly (`analysis/journal-run`, whose bus records a
   run onto the journal, and `tools/vendor/run`, which runs our procedure
   and the vendor's over the HAL's models);

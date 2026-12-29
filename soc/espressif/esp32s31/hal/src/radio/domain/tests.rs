@@ -7,7 +7,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 type Kept = JournalPlaces<'static, FromFacts, Unmarked>;
 
 pub(super) fn radio_domain() -> RadioDomain<Kept> {
-    crate::radio::partitions::domain_over(kept_log())
+    crate::radio::over_journal::domain(kept_log())
 }
 
 /// An analog bus over a journal that nobody reads.

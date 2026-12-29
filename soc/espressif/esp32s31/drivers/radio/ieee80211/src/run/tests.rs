@@ -11,12 +11,11 @@ use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Place, RunDuration, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
-};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::running;
+use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 use std::vec::Vec;
 
 use super::*;
@@ -69,7 +68,7 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 /// A run up over the parts, which sends nothing, its walker taken as started.
 fn up(access: OpenMac<Placement<'_>>) -> TestRun<'_> {
     MacRun::start(
-        OpenMac::for_journal(access).without_transmit(),
+        running(access).without_transmit(),
         &WalkerEnabled::of_modelled_ring(),
     )
 }
@@ -89,7 +88,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
             ..
         } = parts;
         let mut steps = Vec::new();
-        let mut mac = OpenMac::for_journal(access);
+        let mut mac = running(access);
         let mut edge = None;
         steps.extend(writes_of(log, || {
             edge = Some(WalkerEdge::of_modelled_ring(&mut walker));
@@ -111,7 +110,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
             let _reset =
-                WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
+                WifiOn::opened(&mut radio, &()).reset_halted(halted, PhyChannelWidth::Mhz20);
         }));
         (steps, log.words())
     });
@@ -127,7 +126,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         let from = log.accesses().len();
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let halted = run.halt(&NoHandler, edge, log);
-        let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
+        let _reset = WifiOn::opened(&mut radio, &()).reset_halted(halted, PhyChannelWidth::Mhz20);
         (writes(log, from), log.words())
     });
     assert_eq!(places(&whole.0), places(&one_by_one.0));
@@ -224,7 +223,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let halted = run.halt(&NoHandler, edge, log);
-        let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
+        let _reset = WifiOn::opened(&mut radio, &()).reset_halted(halted, PhyChannelWidth::Mhz20);
     });
 }
 
@@ -234,7 +233,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
 fn a_start_opens_the_banks_before_the_receive() {
     let mut steps = Vec::new();
     over(READY, u32::MAX, |log, parts| {
-        let mut open = OpenMac::for_journal(parts.access).without_transmit();
+        let mut open = running(parts.access).without_transmit();
         steps.extend(writes_of(log, || open.mac_mut().open_interrupts()));
         steps.extend(writes_of(log, || {
             open.start_receive(&WalkerEnabled::of_modelled_ring());
@@ -243,7 +242,7 @@ fn a_start_opens_the_banks_before_the_receive() {
     over(READY, u32::MAX, |log, parts| {
         let MacParts { access, .. } = parts;
         let made = writes_of(log, || {
-            let open = OpenMac::for_journal(access).without_transmit();
+            let open = running(access).without_transmit();
             let run = MacRun::start(open, &WalkerEnabled::of_modelled_ring());
             drop(run);
         });
@@ -256,7 +255,7 @@ fn a_start_opens_the_banks_before_the_receive() {
 #[test]
 fn a_run_let_go_stops_the_timers() {
     let stops = over(READY, u32::MAX, |log, parts| {
-        let mut mac = OpenMac::for_journal(parts.access);
+        let mut mac = running(parts.access);
         let stops = writes_of(log, || mac.power_words().stop_station_tbtt())
             .into_iter()
             .chain(writes_of(log, || mac.power_words().stop_station_tsf()))

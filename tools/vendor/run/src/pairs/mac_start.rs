@@ -23,13 +23,13 @@ use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::at_reset;
+use oer_soc_espressif_esp32s31_testing_radio::with_mac_parts;
 
 use super::left_out::{Gone, Place, left_out};
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
@@ -286,7 +286,7 @@ fn run_ours<'c>(
             },
             slow_clock: SLOW_CLOCK,
         };
-        let starting = ResetMac::for_journal(parts.access).begin_cold_start(&mut parts.walker);
+        let starting = at_reset(parts.access).begin_cold_start(&mut parts.walker);
         let Started::Ready(ready) = starting.look() else {
             return Err("a MAC that is ready is not found so".to_owned());
         };
