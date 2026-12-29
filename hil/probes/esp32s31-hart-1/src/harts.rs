@@ -101,6 +101,8 @@ pub enum Job {
     Door(Part),
     /// It traps at the instant.
     Trap(Instant),
+    /// It traps in a handler that was entered from another.
+    TrapNested,
     /// It keeps its hart for good.
     Hang,
 }
@@ -449,6 +451,7 @@ pub async fn work(
                 }));
             }
             Ask::This(Job::Trap(at)) => trap(&timer, at),
+            Ask::This(Job::TrapNested) => doors::trap_nested(on),
             Ask::This(Job::Hang) => keep(&timer),
             Ask::End => {
                 reply.give(Did::Ended);
@@ -462,6 +465,13 @@ pub async fn work(
 pub fn trap(clock: &impl Clock, at: Instant) -> ! {
     while clock.now() < at {}
     oer_portable_machine_riscv::illegal_instruction()
+}
+
+/// Give the hart to nobody until `at`, and panic then.
+#[expect(clippy::panic, reason = "a panic is what is asked, to see it told")]
+pub fn panic_at(clock: &impl Clock, at: Instant) -> ! {
+    while clock.now() < at {}
+    panic!("asked to panic beside a trap")
 }
 
 /// Read the time, and give the hart to nobody.
@@ -912,6 +922,11 @@ impl Askings {
     /// Have hart 1 trap `at` that instant, and ask it nothing any more.
     pub fn trap(self, at: Instant) {
         let _in_work = self.job.ask(Ask::This(Job::Trap(at)));
+    }
+
+    /// Have hart 1 trap in nested interrupts, and ask it nothing any more.
+    pub fn trap_nested(self) {
+        let _in_work = self.job.ask(Ask::This(Job::TrapNested));
     }
 
     /// Have hart 1 keep itself, and ask it nothing by this end any more.

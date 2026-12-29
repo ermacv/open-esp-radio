@@ -152,6 +152,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["unexpected-hardware"], stays = "start" }
 # hil/probes/esp32s31-hart-1/src/harts.rs
 "hil/probes/esp32s31-hart-1/src/harts.rs:crate::harts::trap:terminal-entry:trap:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+"hil/probes/esp32s31-hart-1/src/harts.rs:crate::harts::panic_at:terminal-entry:panic_at:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+"hil/probes/esp32s31-hart-1/src/harts.rs:crate::harts::panic_at:panic-macro:panic:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+# hil/probes/esp32s31-hart-1/src/doors.rs
+"hil/probes/esp32s31-hart-1/src/doors.rs:crate::doors::trap_nested:terminal-entry:trap_nested:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 # hil/probes/esp32s31-hart-1/src/ends.rs
 "hil/probes/esp32s31-hart-1/src/ends.rs:crate::ends::impl Platform for Twice::fatal:terminal-entry:fatal:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-hart-1/src/ends.rs:crate::ends::impl Platform for Twice::software_reset:terminal-reference:software_reset:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }

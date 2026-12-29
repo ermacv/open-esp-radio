@@ -8,7 +8,7 @@
 
 use core::{
     marker::PhantomData,
-    sync::atomic::{AtomicU32, Ordering::Relaxed, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed, Ordering::SeqCst},
 };
 
 use oer_hil_services_hart_1::{
@@ -142,6 +142,52 @@ placed_static! {
     }, in critical_data "hart_exchange";
 }
 
+placed_static! {
+    /// Whether the handlers of the hart that crashes nest: the lower rings the upper, which traps.
+    static NESTS: AtomicBool = AtomicBool::new(false), in critical_data "hart_exchange";
+}
+
+/// Trap on hart `H` in the handler of its `msip`, entered from the handler of the line below. An
+/// upper handler that does not come leaves the hart here, and the watchdog ends the program.
+pub fn trap_nested<const H: u8>(on: &OnHart<H>) -> ! {
+    NESTS.store(true, SeqCst);
+    let mut lines = Lines::claim(on);
+    lines.open(on);
+    lines.pends.pend_line(BELOW, on);
+    loop {
+        wait_for_interrupt();
+    }
+}
+
+/// Let a hart that said that it is ready come to its wait.
+pub fn settle() {
+    until(LOST, || false);
+}
+
+/// Whether the handlers nest: a call that comes back, so that its caller keeps its own way back
+/// on the stack, as a function does that faults in the middle of its work.
+#[inline(never)]
+fn nests() -> bool {
+    NESTS.load(SeqCst)
+}
+
+/// The upper handler's end.
+#[inline(never)]
+fn trap_in_the_upper() {
+    if nests() {
+        oer_portable_machine_riscv::illegal_instruction()
+    }
+}
+
+/// The lower handler's: the upper comes at the store or a few instructions behind it.
+#[inline(never)]
+fn ring_from_the_lower(words: &Words) -> bool {
+    words
+        .own_bell
+        .write_shared::<{ msip::OFFSET }>(msip::MSIP_MASK);
+    until(STEP, || false)
+}
+
 /// What hart `H` is rung by.
 #[inline(always)]
 const fn side<const H: u8>() -> &'static Side {
@@ -244,7 +290,7 @@ pub struct Bell<const H: u8, D>(Words_, PhantomData<fn() -> D>);
 /// The part of its row of the line that it pends itself, above the doors.
 pub struct Beside<const H: u8>(());
 /// The part of its row of the line below the doors, whose handler stays until its round is over.
-pub struct Below<const H: u8>(());
+pub struct Below<const H: u8>(Words_);
 
 impl<const H: u8, D> Bell<H, D> {
     pub fn new() -> Self {
@@ -259,8 +305,8 @@ impl<const H: u8> Beside<H> {
 }
 
 impl<const H: u8> Below<H> {
-    pub const fn new() -> Self {
-        Self(())
+    pub fn new() -> Self {
+        Self(Words_(Words::claim()))
     }
 }
 
@@ -293,6 +339,9 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
         let at = self.0.0.now();
         D::lower::<H>(&self.0);
         fence_o_rw();
+        if NESTS.load(SeqCst) {
+            trap_in_the_upper();
+        }
         let side = side::<H>();
         let number = side.number.load(SeqCst);
         // ORDERING: Relaxed: the other hart reads it once it has read `taken`, whose store below is
@@ -319,6 +368,9 @@ impl<const H: u8> Beside<H> {
 impl<const H: u8> Below<H> {
     #[inline(always)]
     pub fn enter(&mut self) -> Leaves {
+        if NESTS.load(SeqCst) && ring_from_the_lower(&self.0.0) {
+            return Leaves::Over;
+        }
         let side = side::<H>();
         let round = side.ready.load(SeqCst).wrapping_add(1);
         side.ready.store(round, SeqCst);

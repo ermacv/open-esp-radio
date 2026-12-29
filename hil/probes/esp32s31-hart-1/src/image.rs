@@ -10,11 +10,12 @@ use core::{
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
-    self as service, Clock, Clocked, Copied, Copy, Cross, Crossed, Entered, Hang, Hanging, Held,
-    Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, Miss, Missed, NOT_HELD, RUNG_LATER,
-    RUNG_NEVER, RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs, SILENT, STUCK,
-    State, Stray, Strayed, TrapBoth, Trapping, Upkeep, Wait, Waited, Walk, Walked, Which, Whole,
-    Window, Windowed, Wrote,
+    self as service, Clock, Clocked, Copied, Copy, Crash, Crashing, Cross, Crossed, Entered, Hang,
+    Hanging, Held, Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, MOST_AHEAD_MICROS,
+    Miss, Missed, NOT_HELD, Peer, REST_STALLED, REST_STALLED_WHEN_RUNG, REST_UNTOLD, REST_WENT_ON,
+    RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs,
+    SILENT, STUCK, State, Stop, Stray, Strayed, Then, TrapBoth, Trapping, Upkeep, Wait, Waited,
+    Walk, Walked, Which, Whole, Window, Windowed, Wrote,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -38,7 +39,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::{
     usb_serial_jtag::ConsoleInterrupt,
 };
 use oer_soc_espressif_esp32s31_hal::system::{
-    cores::Cores,
+    cores::{Cores, CoresError},
     platform::{Hart, Port, SecondaryHart},
 };
 use oer_soc_espressif_family_interrupt_table::{Leaves, TaskPart};
@@ -198,6 +199,7 @@ enum Order {
     Stray(Which),
     Trap,
     Lock,
+    Crash(Crash),
     Hang,
 }
 
@@ -793,10 +795,49 @@ impl Bench<'_> {
                     asking.trap(at);
                     self.wait_on().await
                 }
+                Order::Crash(crash) => self.crash(crash, asking).await,
                 Order::Hang => break asking.hang(),
             }
         };
         self.watch(hung).await
+    }
+
+    /// End the program by `crash`. The answer goes out before it.
+    async fn crash(&self, crash: Crash, asking: Askings) -> ! {
+        let now = self.timer.now();
+        let after = |micros| now.saturating_add(Duration::from_micros(micros));
+        let (before, at) = (after(99_000), after(100_000));
+        match crash {
+            Crash::PanicBesideATrap { ahead_micros } => {
+                asking.trap(at);
+                self.timer.wait_until(before).await;
+                let ahead = u64::from(ahead_micros.min(MOST_AHEAD_MICROS));
+                harts::panic_at(&self.timer, after(100_000_u64.saturating_sub(ahead)))
+            }
+            Crash::TrapBeside { peer, stop } => {
+                if peer == Peer::Computes {
+                    let _computes = asking.hang();
+                }
+                if stop == Stop::Refused {
+                    crate::ends::refuse_the_stop();
+                }
+                self.timer.wait_until(before).await;
+                harts::trap(&self.timer, at)
+            }
+            Crash::TrapInNestedInterrupts { hart, then } => {
+                if then == Then::TrapsAgain {
+                    crate::ends::trap_again();
+                }
+                self.timer.wait_until(at).await;
+                match hart {
+                    Which::Hart0 => doors::trap_nested(&self.on),
+                    Which::Hart1 => {
+                        asking.trap_nested();
+                        self.wait_on().await
+                    }
+                }
+            }
+        }
     }
 
     /// Hold hart 1 while it computes, ring it, and say how that went.
@@ -804,7 +845,10 @@ impl Bench<'_> {
         let asked = Ring {
             target: Which::Hart1,
             door,
-            state: State::Computes,
+            state: match way {
+                Held::StalledAtRest => State::Rests,
+                Held::Stalled | Held::Parked => State::Computes,
+            },
             rounds: 1,
         };
         doors::begin(&asked);
@@ -827,6 +871,24 @@ impl Bench<'_> {
                 } else {
                     passed(Rang::Never)
                 }
+            }
+            Held::StalledAtRest => {
+                // It says that it stands ready before it waits.
+                doors::settle();
+                let told = match self.cores.stall(HART_1) {
+                    Ok(()) => return passed(Rang::Stalled),
+                    Err(CoresError::Unconfirmed) => {
+                        held.ring(door);
+                        let taken = held.taken();
+                        (taken, self.cores.stall(HART_1))
+                    }
+                    Err(CoresError::Stopped) => return passed(Rang::NotHeld),
+                };
+                passed(match told {
+                    (true, _) => Rang::WentOn,
+                    (false, Ok(())) => Rang::StalledWhenRung,
+                    (false, Err(_)) => Rang::Untold,
+                })
             }
             Held::Parked => {
                 if self.cores.park(HART_1).is_err() {
@@ -926,6 +988,10 @@ enum Rang {
     Passed,
     Later,
     Never,
+    Stalled,
+    StalledWhenRung,
+    WentOn,
+    Untold,
 }
 
 const fn passed(how: Rang) -> Name<32> {
@@ -933,11 +999,19 @@ const fn passed(how: Rang) -> Name<32> {
     const PASSED: &str = RUNG_PASSED;
     const LATER: &str = RUNG_LATER;
     const NEVER: &str = RUNG_NEVER;
+    const AT_REST: &str = REST_STALLED;
+    const WHEN_RUNG: &str = REST_STALLED_WHEN_RUNG;
+    const WENT_ON: &str = REST_WENT_ON;
+    const UNTOLD: &str = REST_UNTOLD;
     match how {
         Rang::NotHeld => name!(NOT; 32),
         Rang::Passed => name!(PASSED; 32),
         Rang::Later => name!(LATER; 32),
         Rang::Never => name!(NEVER; 32),
+        Rang::Stalled => name!(AT_REST; 32),
+        Rang::StalledWhenRung => name!(WHEN_RUNG; 32),
+        Rang::WentOn => name!(WENT_ON; 32),
+        Rang::Untold => name!(UNTOLD; 32),
     }
 }
 
@@ -1175,6 +1249,11 @@ impl service::Commander for Ordering {
     async fn lock(&mut self, _: Lock) -> Locking {
         self.order.ready().await.send(Order::Lock);
         Locking
+    }
+
+    async fn crash(&mut self, asked: Crash) -> Crashing {
+        self.order.ready().await.send(Order::Crash(asked));
+        Crashing
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {
