@@ -13,7 +13,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
+use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::active_power;
@@ -25,6 +25,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -89,7 +90,7 @@ impl AnalogSpace for Analog {
     }
 }
 
-type Devices = PhyDevices<AsWritten, Analog>;
+type Devices = PhyDevices<FromFacts, Analog>;
 
 /// Every wait over at its first read, the estimator ready with a signal
 /// steady but for a dip at one candidate of the low pass (made up for a
@@ -105,7 +106,7 @@ fn models(sar2: Sar2) -> Devices {
                 sar2,
             },
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.estimator = Estimator::new(EstimatorScript {

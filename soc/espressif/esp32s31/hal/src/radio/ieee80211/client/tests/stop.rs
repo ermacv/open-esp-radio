@@ -8,8 +8,9 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Fence, ResetLine};
-use oer_portable_machine_model::{AsWritten, JournalLog, RunDuration, Unmarked, compare_runs};
+use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
@@ -17,7 +18,7 @@ use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_p
 use crate::radio::phy::PhyChannelWidth;
 use crate::radio::places::journal::JournalPlaces;
 
-type Model = MacActivityModel<AsWritten>;
+type Model = MacActivityModel<FromFacts>;
 type Log = JournalLog<Model, Unmarked>;
 
 /// A hold of `micros` on the run's time, as an expectation writes one.
@@ -39,7 +40,7 @@ fn a_release_ends_the_request_then_selects_the_link() {
         MacActivityModel::new(
             regions::wifi_mac::REGION,
             BusyFor::Time(RunDuration::ZERO),
-            AsWritten,
+            FromFacts,
         )
     };
     let parted = compare_runs(
@@ -61,7 +62,7 @@ fn a_release_ends_the_request_then_selects_the_link() {
 #[test]
 fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
     for busy in [BusyFor::Time(RunDuration::ZERO), BusyFor::Ever] {
-        let make = || MacActivityModel::new(regions::wifi_mac::REGION, busy, AsWritten);
+        let make = || MacActivityModel::new(regions::wifi_mac::REGION, busy, FromFacts);
         let width = PhyChannelWidth::Mhz20;
         let parted = compare_runs(
             make,

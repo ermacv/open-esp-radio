@@ -22,12 +22,13 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_ip_espressif_wifi_mac_model::edge::MacReadyEdge;
 use oer_portable_machine_mmio::{Fence, Placement, Reaches};
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
 use oer_portable_memory_dma::placed::SharedPlaced;
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::client::ResetMac;
@@ -49,7 +50,7 @@ const LONGEST: usize = (RING - 2) * SIZE;
 const TABLE_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>() + 0x1_0000;
 
 /// Every word as written, and the MAC ready at its first question.
-type Answer = MacReadyEdge<AsWritten>;
+type Answer = MacReadyEdge<FromFacts>;
 type Log = JournalLog<Answer, Unmarked>;
 
 struct Sources;
@@ -270,7 +271,7 @@ brand!(over_ones);
 
 #[test]
 fn the_start_makes_each_operation_once_in_its_order() {
-    let answers = || MacReadyEdge::new(regions::wifi_mac::REGION, AsWritten);
+    let answers = || MacReadyEdge::new(regions::wifi_mac::REGION, FromFacts);
     let from_zeros = compare_runs(
         answers,
         |log| over(log, 0, product::<over_zeros::Rx>),

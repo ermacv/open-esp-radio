@@ -38,9 +38,10 @@ use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::{Pbus, PbusScript};
-use oer_portable_machine_model::{Answers, AsWritten, host_idle::HostIdle};
+use oer_portable_machine_model::{Answers, host_idle::HostIdle};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
@@ -58,7 +59,7 @@ fn synthesizer(address: Address, earlier: u32) -> Option<u8> {
 
 /// The models: the estimator as `estimator` says, PBUS and the analog
 /// hosts idle at once, the synthesizer ready at once.
-fn models(estimator: EstimatorScript) -> PhyDevices<AsWritten, Space> {
+fn models(estimator: EstimatorScript) -> PhyDevices<FromFacts, Space> {
     let mut devices = crate::analog::rfpll::journal_tests::models(
         AT_ONCE,
         CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),

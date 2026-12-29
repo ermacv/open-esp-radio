@@ -1,7 +1,7 @@
 //! A module's hold and its release on the journal, each against the units' operations in the
 //! vendor's order, written out.
 
-use oer_portable_machine_model::AsWritten;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_radio_modem_clock::execution::{acquire, release};
 
 use super::*;
@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-type Parts<'a> = RadioPhyParts<Placement<'a, AsWritten>>;
+type Parts<'a> = RadioPhyParts<Placement<'a, FromFacts>>;
 
 /// The modem's power state published: the first hold's edge before any gate.
 fn published(parts: &mut Parts<'_>) {
@@ -41,7 +41,7 @@ fn held_and_released(
 ) {
     for fill in [0, u32::MAX] {
         same_accesses(
-            || AsWritten,
+            || FromFacts,
             fill,
             |hardware| {
                 let mut clocks = ModemClocks::new();

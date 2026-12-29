@@ -12,14 +12,13 @@ use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_mmio::ResetLine;
-use oer_portable_machine_model::{
-    Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs, offset,
-};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, compare_runs, offset};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-type Log = JournalLog<AsWritten, Unmarked>;
-type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlaces<'l, AsWritten, Unmarked>>;
-type Off<'l> = WifiOff<JournalPlaces<'l, AsWritten, Unmarked>>;
+type Log = JournalLog<FromFacts, Unmarked>;
+type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlaces<'l, FromFacts, Unmarked>>;
+type Off<'l> = WifiOff<JournalPlaces<'l, FromFacts, Unmarked>>;
 
 const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 
@@ -85,7 +84,7 @@ fn wifi_off_returns_its_partition() {
 #[test]
 fn the_level_is_clocks_then_power_and_back() {
     let parted = compare_runs(
-        || AsWritten,
+        || FromFacts,
         |log| {
             over(log, |_, mut domain, wifi| {
                 let (_wifi, ()) = at_once(wifi.on(&mut domain, async |on, mac| {
@@ -112,7 +111,7 @@ fn the_level_is_clocks_then_power_and_back() {
 /// selection among it: every word of the two holds at the end what it held.
 #[test]
 fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
-    let mut log = Log::new(AsWritten);
+    let mut log = Log::new(FromFacts);
     over(&mut log, |log, mut domain, _| {
         let clocked = domain.hold_wifi();
         let from = log.accesses().len();
@@ -140,7 +139,7 @@ fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
 #[test]
 fn a_life_let_go_takes_the_level_down() {
     let parted = compare_runs(
-        || AsWritten,
+        || FromFacts,
         |log| {
             over(log, |log, mut domain, wifi| {
                 let up = {
@@ -173,7 +172,7 @@ fn each_coming_up_closes_the_power_bank() {
         log.word(regions::modem_pwr::REGION, offset)
             .expect("the block's word")
     };
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     // Every cause open, as a chip's word may be found.
     log.fill(u32::MAX);
     let log = &log;
@@ -194,7 +193,7 @@ fn each_coming_up_closes_the_power_bank() {
 /// after either.
 #[test]
 fn a_second_life_is_as_the_first() {
-    let mut log = Log::new(AsWritten);
+    let mut log = Log::new(FromFacts);
     over(&mut log, |log, mut domain, mut wifi| {
         let mut ends = [0; 2];
         for end in &mut ends {
@@ -221,7 +220,7 @@ fn a_second_life_is_as_the_first() {
 
 /// The write that opens the modem's register bus: the first of a first hold.
 fn bus_opens() -> Access {
-    let mut log = Log::new(AsWritten);
+    let mut log = Log::new(FromFacts);
     over(&mut log, |log, mut domain, _| {
         domain.hold_wifi();
         *writes(log).first().expect("a first hold writes")
@@ -242,7 +241,7 @@ fn is_open(opens: Access, made: &[Access]) -> bool {
 /// own registers finds the bus open: a write into a closed bus is lost.
 #[test]
 fn a_start_with_rf_closed_writes_into_an_open_bus() {
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     let log = &log;
     let mut wifi = wifi_off(log);
     with_phy_module(log, |mut module, _sensor| {
@@ -292,11 +291,11 @@ fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
 /// entry invalid.
 #[test]
 fn a_stop_s_reset_ends_with_the_keys_erased() {
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     // Every bit a field names: an entry's control word keeps the two others.
     log.fill(0xcfff_ffff);
     let log = &log;
-    with_mac_parts(log, |parts: MacParts<'_, AsWritten, Unmarked>| {
+    with_mac_parts(log, |parts: MacParts<'_, FromFacts, Unmarked>| {
         let MacParts {
             mut radio,
             access,
@@ -320,7 +319,7 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
 /// The first reset has no key to erase.
 #[test]
 fn a_first_reset_writes_no_word_of_a_key() {
-    let mut log = Log::new(AsWritten);
+    let mut log = Log::new(FromFacts);
     over(&mut log, |log, mut domain, wifi| {
         let _off = at_once(wifi.on(&mut domain, async |on, mac| {
             (on.first_reset(mac, WIDTH).into(), ())

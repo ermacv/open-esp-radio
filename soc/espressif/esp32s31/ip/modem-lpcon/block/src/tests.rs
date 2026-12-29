@@ -5,18 +5,19 @@
 //! `hal/esp32s31/modem_clock_hal.c` and `esp_hw_support/modem/`, but where a test names another.
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, compare_runs};
+use oer_portable_machine_model::{Direction, JournalLog, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, IcgState, IcgStateMap},
     modem_lpcon::{ModemLpconChipClocks, ModemLpconPhyTick, ModemLpconPower},
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use std::vec::Vec;
 
 use crate::{LowPowerGates, LowPowerSources, PhyTick, WifiSource};
 
-type Placed<'l> = Hooked<'l, JournalLog<AsWritten>, instances::ModemLpcon>;
+type Placed<'l> = Hooked<'l, JournalLog<FromFacts>, instances::ModemLpcon>;
 
 /// The block's parts, as an expectation writes them.
 struct Parts<'l> {
@@ -25,7 +26,7 @@ struct Parts<'l> {
     tick: ModemLpconPhyTick<Placed<'l>>,
 }
 
-fn parts(log: &mut JournalLog<AsWritten>, fill: u32) -> Parts<'_> {
+fn parts(log: &mut JournalLog<FromFacts>, fill: u32) -> Parts<'_> {
     log.fill(fill);
     let log = &*log;
     Parts {
@@ -39,7 +40,7 @@ fn parts(log: &mut JournalLog<AsWritten>, fill: u32) -> Parts<'_> {
 fn same(operation: impl Fn(Parts<'_>), expected: impl Fn(Parts<'_>)) {
     for fill in [0, u32::MAX] {
         let difference = compare_runs(
-            || AsWritten,
+            || FromFacts,
             |log| operation(parts(log, fill)),
             |log| expected(parts(log, fill)),
         );
@@ -49,7 +50,7 @@ fn same(operation: impl Fn(Parts<'_>), expected: impl Fn(Parts<'_>)) {
 
 /// The words that `operation` stores over zeros, in their order.
 fn stores(operation: impl FnOnce(Parts<'_>)) -> Vec<u32> {
-    let mut log = JournalLog::new(AsWritten);
+    let mut log = JournalLog::new(FromFacts);
     operation(parts(&mut log, 0));
     log.accesses()
         .into_iter()
@@ -180,7 +181,7 @@ fn the_clocks_run_in_the_states_that_the_vendor_names() {
 #[test]
 fn the_maps_are_emptied_whatever_stood_there() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
-        let mut log = JournalLog::new(AsWritten);
+        let mut log = JournalLog::new(FromFacts);
         let mut sources = LowPowerSources::new(parts(&mut log, fill).power);
         sources.publish_maps();
         sources.empty_maps();

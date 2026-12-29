@@ -221,6 +221,13 @@ impl Pads {
 }
 
 impl Answers for Timed {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == regions::iomux_mspi_pin::REGION {
             let before = self.pads.replace(Pads::of(block.image()));
@@ -239,7 +246,7 @@ impl Answers for Timed {
         if self.model.transactions().len() != started {
             self.changed.set(false);
         }
-        self.analog.written(block, write);
+        self.analog.written(write);
         self.synced
             .borrow_mut()
             .extend(self.caches.written(block, write));
@@ -1218,6 +1225,13 @@ struct EveryStepRefusedOnce {
 }
 
 impl Answers for EveryStepRefusedOnce {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
@@ -1278,6 +1292,13 @@ struct BusyBeforeAndAfter {
 }
 
 impl Answers for BusyBeforeAndAfter {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {

@@ -862,7 +862,7 @@ fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitP
 fn root_models<S: AnalogSpace>(
     space: S,
     samples: Samples,
-) -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<AsWritten, S> {
+) -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<FromFacts, S> {
     let mut devices = crate::analog::rfpll::journal_tests::models(AT_ONCE, space);
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(SarScript {

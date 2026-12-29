@@ -7,7 +7,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
@@ -15,6 +15,7 @@ use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -50,19 +51,19 @@ const DEPTHS: [ForceTxRxDepth; 3] = [
 /// The models of a channel with the bus's hosts as `hosts` says and the
 /// synthesizer as `ready` says: PBUS idle, the baseband enabled, the
 /// analog registers as written.
-fn models(hosts: HostScript, ready: FrequencyReadiness) -> PhyDevices<AsWritten> {
+fn models(hosts: HostScript, ready: FrequencyReadiness) -> PhyDevices<FromFacts> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(hosts, AnalogAsWritten::behind_the_sensor_s_power_on()),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
     devices
 }
 
 /// Every wait over at its first read.
-fn ready() -> PhyDevices<AsWritten> {
+fn ready() -> PhyDevices<FromFacts> {
     models(
         HostScript::Idle(HostIdle::AtFirstRead),
         FrequencyReadiness::After(0),
@@ -251,7 +252,7 @@ async fn vendor_order<A: Answers>(
 /// The program's journal and the vendor order's over `make`'s models at
 /// `depth`: none when they are the same; each answer checked by `answers`.
 fn compared(
-    make: impl Fn() -> PhyDevices<AsWritten>,
+    make: impl Fn() -> PhyDevices<FromFacts>,
     depth: ForceTxRxDepth,
     answers: impl Fn(&Answer),
 ) -> Option<oer_portable_machine_model::Difference<oer_portable_machine_model::Unmarked>> {
@@ -418,7 +419,7 @@ fn the_success_trace_is_the_vendor_s_at_each_depth() {
 
 /// The models with the bus's hosts idle for the first `commands` commands
 /// and busy from then on.
-fn bus_stuck_from(commands: usize) -> PhyDevices<AsWritten> {
+fn bus_stuck_from(commands: usize) -> PhyDevices<FromFacts> {
     models(
         HostScript::StuckFrom(commands),
         FrequencyReadiness::After(0),
@@ -428,7 +429,7 @@ fn bus_stuck_from(commands: usize) -> PhyDevices<AsWritten> {
 /// The fewest commands for which the program passes its temperature and
 /// stops at the TX capacitance's write (the temperature reads and writes
 /// the bus first).
-fn stuck_at_the_tx_capacitance() -> PhyDevices<AsWritten> {
+fn stuck_at_the_tx_capacitance() -> PhyDevices<FromFacts> {
     bus_stuck_from(tx_capacitance_write_command())
 }
 
@@ -452,7 +453,7 @@ const TX_CAP_FAULT: Answer = (
 
 /// The models whose bus completes the TX capacitance's write and is busy
 /// from its read on: the command after the write's.
-fn stuck_at_the_tx_capacitance_read() -> PhyDevices<AsWritten> {
+fn stuck_at_the_tx_capacitance_read() -> PhyDevices<FromFacts> {
     bus_stuck_from(tx_capacitance_write_command() + 1)
 }
 
@@ -472,7 +473,7 @@ const FREQUENCY_FAULT: Answer = (
 /// vendor's at every depth, and the program's answer that fault.
 #[test]
 fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
-    type Case = (&'static str, fn() -> PhyDevices<AsWritten>, Answer);
+    type Case = (&'static str, fn() -> PhyDevices<FromFacts>, Answer);
     let cases: [Case; 3] = [
         (
             "temperature",
@@ -606,7 +607,7 @@ fn the_program_writes_the_temperature_it_read() {
 /// the frequency's, the TX capacitance's.
 #[test]
 fn each_fault_is_recorded_at_the_channel_s_site() {
-    type Models = fn() -> PhyDevices<AsWritten>;
+    type Models = fn() -> PhyDevices<FromFacts>;
     let sites: [(Models, WaitSite); 4] = [
         (
             || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
@@ -688,7 +689,7 @@ fn the_command_memory_takes_the_byte_read_back() {
                     answer,
                 },
             ),
-            AsWritten,
+            FromFacts,
         );
         devices.fe.frequency =
             FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
@@ -733,7 +734,7 @@ fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u
 /// site and byte.
 #[test]
 fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
-    let writes = |make: fn() -> PhyDevices<AsWritten>| {
+    let writes = |make: fn() -> PhyDevices<FromFacts>| {
         let mut log = JournalLog::new(make());
         let (answer, state) = over(&mut log, async |timer, hardware, state| {
             channel::<_, _, _>(

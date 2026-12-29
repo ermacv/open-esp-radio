@@ -11,7 +11,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::transmit::{TxTable, longest_mpdu};
 use oer_ip_espressif_wifi_mac_model::transmit::{MacTransmitQueues, QueueIs};
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::{
     arena::{Arena, ArenaPlace},
     placed::Placed,
@@ -39,9 +39,10 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
-type Journal<'l> = JournalPlaces<'l, MacTransmitQueues<AsWritten>, Unmarked>;
+type Journal<'l> = JournalPlaces<'l, MacTransmitQueues<FromFacts>, Unmarked>;
 
 use oer_protocols_ieee80211_contracts_lower_mac::owner::{AccessPoint, Station};
 
@@ -285,8 +286,8 @@ fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
 
 /// What a test is lent: the model of the queues and the device's parts.
 struct Bench<'a, 'm, M: RadioPlaces, B: Brand<Window = DmaWindow>> {
-    log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
-    queues: &'a MacTransmitQueues<AsWritten>,
+    log: &'a JournalLog<MacTransmitQueues<FromFacts>>,
+    queues: &'a MacTransmitQueues<FromFacts>,
     mac: &'a mut TxQueues<'m, M::WifiMac, DmaWindow>,
     /// The MAC at its reset, over the same registers.
     reset: &'a ResetMac<M>,
@@ -505,7 +506,7 @@ fn bench<B: Brand<Window = DmaWindow>, R>(
 ) -> R {
     let log = JournalLog::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
-        AsWritten,
+        FromFacts,
     ));
     let log = &log;
     with_open(

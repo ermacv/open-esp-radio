@@ -4,10 +4,11 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, RunDuration, Unmarked, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RunDuration, Unmarked, offset};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::wait::{BootBudget, TICK};
 
 use super::*;
@@ -33,7 +34,7 @@ struct Run {
 
 /// Select with `spent` of the boot's budget already gone.
 fn run(spent: Duration) -> Run {
-    let log = JournalLog::<_, Unmarked>::new(AsWritten);
+    let log = JournalLog::<_, Unmarked>::new(FromFacts);
     let clock = log.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());

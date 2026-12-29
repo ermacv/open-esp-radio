@@ -2,7 +2,8 @@
 //! journal of register accesses, and two runs compared, each on a journal
 //! of its own over fresh models.
 
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{Answers, JournalLog, Unmarked, compare_runs};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use crate::radio::domain::{PhyHardware, WithCalibration};
 use crate::radio::phy::registers::journal::with_hardware;
@@ -14,7 +15,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 /// The models with every script at its default, over registers that read
 /// as written.
-pub(crate) type Devices = PhyDevices<AsWritten>;
+pub(crate) type Devices = PhyDevices<FromFacts>;
 
 /// The placement of a PHY over a journal whose reads `A` answers.
 pub(crate) type Placement<'a, A = Devices> = JournalPlaces<'a, A, Unmarked>;
@@ -28,7 +29,7 @@ pub(crate) const fn quiet() -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        FromFacts,
     )
 }
 

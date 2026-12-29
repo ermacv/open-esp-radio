@@ -10,7 +10,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     he_buffer_status_control, interface_control, rx_block_ack_entry_control,
 };
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, GroupAt, PairwiseAt, Station, SupportedFilter, SupportedTid,
@@ -21,8 +21,9 @@ use oer_protocols_ieee80211_wire::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-type Mac<'j> = OpenMac<JournalPlaces<'j, AsWritten, Unmarked>>;
+type Mac<'j> = OpenMac<JournalPlaces<'j, FromFacts, Unmarked>>;
 
 const OURS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 const BSS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 9]);
@@ -34,7 +35,7 @@ fn one(address: Eui48) -> IndividualAddress {
 
 /// `run` over a MAC whose words are zero, and each word it wrote by its offset.
 fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<(usize, u32)> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     with_mac(&log, |registers| {
         run(registers);
     });

@@ -15,7 +15,7 @@ use oer_ip_espressif_wifi_mac_model::Receiver;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
-use oer_portable_machine_model::{AsWritten, JournalLog, RunDuration, Unmarked};
+use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_values_counter::{Reading, Ticks};
@@ -29,12 +29,13 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 
 /// The memory that its receive walker reaches is of another arena in each test.
-pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>>;
+pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>, FromFacts>;
 pub(super) type Log = JournalLog<Model, Unmarked>;
 pub(super) type Mac = JournalPlaces<'static, Model, Unmarked>;
 
@@ -158,12 +159,12 @@ impl Session {
     }
 
     /// The MAC's receive walker.
-    pub(super) fn receiver(&self) -> &'static Receiver<Rc<dyn Reached>> {
+    pub(super) fn receiver(&self) -> &'static Receiver<Rc<dyn Reached>, FromFacts> {
         self.log().answers().receiver()
     }
 
     /// The MAC's first interrupt bank.
-    pub(super) fn interrupts(&self) -> &'static MacInterruptBank<AsWritten> {
+    pub(super) fn interrupts(&self) -> &'static MacInterruptBank<FromFacts> {
         self.log().answers().interrupts()
     }
 
@@ -317,6 +318,11 @@ impl Reached for Nowhere {
 /// A MAC's registers at its reset.
 fn registers(memory: Rc<dyn Reached>) -> &'static Log {
     let busy = BusyFor::Time(RunDuration::from_micros(3));
-    let log = Log::new(Model::at_reset(regions::wifi_mac::REGION, memory, busy));
+    let log = Log::new(Model::at_reset(
+        regions::wifi_mac::REGION,
+        memory,
+        busy,
+        FromFacts,
+    ));
     Box::leak(Box::new(log))
 }

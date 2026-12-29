@@ -17,7 +17,7 @@ use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, EntryIndex, JournalLog, Region, RunInstant};
+use oer_portable_machine_model::{Answers, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
@@ -34,6 +34,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -134,7 +135,7 @@ impl AnalogSpace for Settled {
 const EFUSE: Region = oer_soc_espressif_esp32s31_testing_models::regions::efuse::REGION;
 
 /// The models' type.
-pub type Devices = PhyDevices<AsWritten, Settled>;
+pub type Devices = PhyDevices<FromFacts, Settled>;
 
 /// What the power detector reads in a comparison: every sample zero, or
 /// a parabola over the DCO codes PBUS forced, its least a little or more
@@ -202,7 +203,7 @@ pub fn devices(detector: Detector) -> Devices {
             HostScript::Idle(HostIdle::AtFirstRead),
             Settled(AnalogAsWritten::behind_the_sensor_s_power_on()),
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(detector.script());

@@ -32,6 +32,13 @@ const UNLOCK: u32 = 0x50D8_3AA1;
 struct Protection;
 
 impl Answers for Protection {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {

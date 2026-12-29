@@ -314,6 +314,13 @@ const fn without_calibration_end(word: u32) -> u32 {
 }
 
 impl Answers for ClockTree {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != HP_SYS_CLKRST {
             return;

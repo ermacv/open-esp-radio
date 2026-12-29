@@ -4111,6 +4111,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
 ]
 
@@ -4466,6 +4467,7 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4614,6 +4616,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4696,6 +4699,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

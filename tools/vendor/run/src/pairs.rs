@@ -23,8 +23,8 @@ use oer_analysis_journal_run::{
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_ip_espressif_wifi_mac_model::{activity::MacActivityModel, interrupts::MacInterruptBank};
 use oer_portable_machine_model::{
-    Access, Answers as DeviceAnswers, AsWritten, BlockWords, Direction, Entry, EntryIndex,
-    JournalLog, Read, Region, RunDuration, Write,
+    Access, Answers as DeviceAnswers, BlockWords, Direction, Entry, EntryIndex, JournalLog, Read,
+    Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
@@ -33,6 +33,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -94,22 +95,22 @@ pub type Devices = PhyDevices<MacInterruptBank<Activity>>;
 /// How the MAC's activity answers a pair.
 pub enum Activity {
     /// No device: the word reads as written.
-    AsWritten,
+    FromFacts,
     /// Busy for a time after each request to stop.
-    Busy(MacActivityModel<AsWritten>),
+    Busy(MacActivityModel<FromFacts>),
 }
 
 impl DeviceAnswers for Activity {
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         match self {
-            Self::AsWritten => {}
+            Self::FromFacts => {}
             Self::Busy(mac) => mac.read(block, read),
         }
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         match self {
-            Self::AsWritten => {}
+            Self::FromFacts => {}
             Self::Busy(mac) => mac.written(block, write),
         }
     }
@@ -118,7 +119,7 @@ impl DeviceAnswers for Activity {
 /// The words of a pair's models that no device of theirs owns, the MAC's interrupt bank among them: as
 /// they were written.
 pub const fn written() -> MacInterruptBank<Activity> {
-    MacInterruptBank::as_written(regions::wifi_mac::REGION, Activity::AsWritten)
+    MacInterruptBank::as_written(regions::wifi_mac::REGION, Activity::FromFacts)
 }
 
 /// The models of a pair that asks nothing of a device: PBUS idle, every word as written.

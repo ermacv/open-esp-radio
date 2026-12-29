@@ -6,11 +6,12 @@
 //! vendor's procedure does, written out here.
 
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 
 use oer_ip_espressif_fe_model::estimator::Accumulators;
@@ -66,7 +67,7 @@ fn body(ends: crate::journal_runs::Ends) -> Result<(), PhyFault> {
 }
 
 /// The device models of the receive leaves' runs.
-type Devices = PhyDevices<AsWritten>;
+type Devices = PhyDevices<FromFacts>;
 
 /// The chip's blocks over the models.
 type Journalled<'h, 'a, A = Devices> = runs::Journalled<'h, 'a, A>;
@@ -93,7 +94,7 @@ fn devices_with(pbus: Pbus, estimator: EstimatorScript) -> Devices {
     let mut devices = PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        FromFacts,
     );
     devices.fe.pbus = pbus;
     devices.fe.estimator = Estimator::new(estimator);
@@ -930,7 +931,7 @@ mod crystal_duty {
     }
 
     /// The models of a crystal duty's run.
-    pub(super) type Crystal = PhyDevices<AsWritten, Bytes>;
+    pub(super) type Crystal = PhyDevices<FromFacts, Bytes>;
 
     /// The signal's power by measurement: constant (49 at shift 12); in
     /// pairs of 1 and 1 600 in turn, so that every sample and every repeat

@@ -9,14 +9,15 @@ use crate::{
 };
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, Entry, JournalLog};
+use oer_portable_machine_model::{Entry, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, ReadWrite, bus_view,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::{devices::PhyDevices, modem::WifiBaseband};
 
-type Devices = PhyDevices<AsWritten>;
+type Devices = PhyDevices<FromFacts>;
 
 /// The four registers, the low ones first.
 fn registers() -> [Address; 4] {
@@ -33,7 +34,7 @@ fn models(hosts: HostIdle) -> Devices {
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(HostScript::Idle(hosts), AnalogAsWritten::new(0)),
-        AsWritten,
+        FromFacts,
     )
 }
 

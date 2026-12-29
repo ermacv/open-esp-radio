@@ -4,7 +4,8 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 use oer_soc_espressif_esp32s31_pac::bus_monitor::{
@@ -48,7 +49,7 @@ fn a_lock_up_s_two_exceptions_are_read_apart_and_each_hart_s_from_its_own() {
 #[test]
 fn a_hart_is_recorded_beside_what_else_its_words_hold() {
     for hart in [Hart::H0, Hart::H1] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(0x2000_0004);
         BusMonitor::new(BusMonitorHarts::new(Block::hooked_at(
             &log,

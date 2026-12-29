@@ -5,12 +5,13 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 
 fn stores(log: &Log) -> Vec<u32> {
     log.accesses()
@@ -23,7 +24,7 @@ fn stores(log: &Log) -> Vec<u32> {
 #[test]
 fn group_zero_s_timer_runs_on_the_crystal_in_one_store_its_reset_kept() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(fill);
         TimerGroup0Clock::new(HpSysClkrstTimg0::new(Block::hooked_at(
             &log,
@@ -50,7 +51,7 @@ fn group_zero_s_timer_runs_on_the_crystal_in_one_store_its_reset_kept() {
 
 #[test]
 fn group_one_runs_from_a_reset_pulse_with_its_watchdog_and_its_first_timer_on_the_crystal() {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let _running = TimerGroup1Clock::new(HpSysClkrstTimg1::new(Block::hooked_at(
         &log,
         instances::HpSysClkrst,

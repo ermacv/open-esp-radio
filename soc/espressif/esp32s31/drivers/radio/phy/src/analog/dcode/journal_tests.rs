@@ -6,14 +6,15 @@
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -46,14 +47,14 @@ type Bytes = CountedSpace<fn(Address, u32) -> Option<u8>>;
 /// The models of a run: the frequency ready as `ready` says, the analog
 /// master's hosts as `script` says over [`byte`], PBUS idle, the baseband
 /// enabled, every other word as written.
-type Devices = PhyDevices<AsWritten, Bytes>;
+type Devices = PhyDevices<FromFacts, Bytes>;
 
 fn devices(ready: FrequencyReadiness, script: HostScript) -> Devices {
     let mut devices: Devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(script, CountedSpace::new(|address, _| byte(address))),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, ready);
     devices

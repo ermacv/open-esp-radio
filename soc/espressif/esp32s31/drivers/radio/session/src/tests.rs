@@ -25,7 +25,7 @@ use oer_ip_espressif_tsens_driver::{Powered, Settled, SwitchedOff, TemperatureSe
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, AsWritten, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
+    Answers, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
 };
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_hand_over::exchange::{Asking, Exchange, LetGo};
@@ -57,6 +57,7 @@ use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -88,7 +89,7 @@ enum Bus {
 /// The PHY's devices, ready at once, until the analog bus is stuck: then its
 /// hosts never go idle, and every operation that reaches it fails.
 struct Devices {
-    ready: PhyDevices<AsWritten, SdmStable>,
+    ready: PhyDevices<FromFacts, SdmStable>,
     busy: AnalogMaster<AnalogAsWritten>,
     bus: Cell<Bus>,
 }
@@ -102,7 +103,7 @@ impl Devices {
                 HostScript::Idle(HostIdle::AtFirstRead),
                 SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
-            AsWritten,
+            FromFacts,
         );
         ready.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
         ready.fe.sar = Sar::new(SarScript {
@@ -145,6 +146,13 @@ impl Devices {
 }
 
 impl Answers for Devices {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         self.ready.read(block, read);
         if let Bus::Stuck = self.bus.get() {

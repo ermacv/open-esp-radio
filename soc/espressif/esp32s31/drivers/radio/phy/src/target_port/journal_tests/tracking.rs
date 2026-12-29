@@ -23,13 +23,14 @@ use oer_ip_espressif_fe_model::power_detector::Samples;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -122,7 +123,7 @@ fn decided(state: &PhyState, measured: Measured, how: Decide) -> Decided {
 /// baseband enabled, the synthesizer ready at once, the estimator ready
 /// at once with no offset under a small power, the SAR ready at once with
 /// a sample that moves; `change` changes one of them.
-fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritten> {
+fn models(change: impl FnOnce(&mut PhyDevices<FromFacts>)) -> PhyDevices<FromFacts> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -130,7 +131,7 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
             HostScript::Idle(HostIdle::AtFirstRead),
             AnalogAsWritten::with_the_sensor_at(WARM_RANGE),
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.estimator = Estimator::new(EstimatorScript {
@@ -169,7 +170,7 @@ const WARM_RANGE: u8 = 0x25;
 /// so a pass from it changes the band.
 const WARM: i16 = 115;
 
-fn ready() -> PhyDevices<AsWritten> {
+fn ready() -> PhyDevices<FromFacts> {
     models(|_| {})
 }
 
@@ -514,7 +515,7 @@ type Difference =
 /// state `prepare` set: their journals compared, both answers and both
 /// grants' edges.
 fn compared(
-    make: impl Fn() -> PhyDevices<AsWritten>,
+    make: impl Fn() -> PhyDevices<FromFacts>,
     prepare: fn(&mut PhyState),
     threshold: u16,
     branches: Branches,
@@ -677,7 +678,7 @@ fn places<A: Answers>(
 /// compensation's restore, then the grant's release, and nothing after
 /// it; the transmit branch did not run after a failed common one.
 fn a_fault_ends_in_the_take_downs(
-    make: fn() -> PhyDevices<AsWritten>,
+    make: fn() -> PhyDevices<FromFacts>,
     prepare: fn(&mut PhyState),
     threshold: u16,
     branches: Branches,
@@ -761,7 +762,7 @@ fn a_failed_channel_restore_ends_in_the_common_branch_s_take_downs() {
 
 /// The models with the bus's hosts busy from the fewest commands for
 /// which the pass passes its RX gain and stops in the channel's restore.
-fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
+fn stuck_in_the_channel() -> PhyDevices<FromFacts> {
     let commands = (0..4_096)
         .find(|commands| {
             let mut log = JournalLog::new(stuck_from(*commands));
@@ -784,7 +785,7 @@ fn in_the_channel_s_bus(last: Option<(WaitSite, Cause)>) -> bool {
     )
 }
 
-fn stuck_from(commands: usize) -> PhyDevices<AsWritten> {
+fn stuck_from(commands: usize) -> PhyDevices<FromFacts> {
     models(|devices| {
         devices.analog = AnalogMaster::new(
             HostScript::StuckFrom(commands),
@@ -827,7 +828,7 @@ fn a_failed_tx_dc_ends_in_the_transmit_branch_s_take_downs() {
 #[test]
 fn each_fault_is_recorded_at_the_tracking_s_site() {
     type Case = (
-        fn() -> PhyDevices<AsWritten>,
+        fn() -> PhyDevices<FromFacts>,
         fn(&mut PhyState),
         u16,
         (WaitSite, Cause),
@@ -1002,14 +1003,14 @@ enum Child {
 /// ends the order there, named. Before each step, the analog bus's commands
 /// so far are kept in `commands`.
 fn vendor_pass(
-    timer: &oer_portable_machine_model::JournalLog<PhyDevices<AsWritten>>,
-    hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>,
-    grant: &mut Grant<'_, PhyDevices<AsWritten>>,
+    timer: &oer_portable_machine_model::JournalLog<PhyDevices<FromFacts>>,
+    hardware: &mut Hardware<'_, '_, PhyDevices<FromFacts>>,
+    grant: &mut Grant<'_, PhyDevices<FromFacts>>,
     state: &mut PhyState,
     how: Decide,
     commands: &mut std::vec::Vec<(Child, usize)>,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child> {
-    let mut before = |child, grant: &Grant<'_, PhyDevices<AsWritten>>| {
+    let mut before = |child, grant: &Grant<'_, PhyDevices<FromFacts>>| {
         commands.push((child, grant.log.answers().analog.commands()));
     };
     before(Child::Temperature, grant);
@@ -1076,7 +1077,7 @@ type VendorPass = Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcom
 /// answers, both states' results and grants' edges, and the bus's
 /// commands before each child of the vendor order.
 fn compared_pass(
-    make: impl Fn() -> PhyDevices<AsWritten>,
+    make: impl Fn() -> PhyDevices<FromFacts>,
     prepare: fn(&mut PhyState),
     how: Decide,
 ) -> (
@@ -1545,7 +1546,7 @@ type RfpllSpace = crate::analog::rfpll::journal_tests::CountedSpace<
 /// The models of an RFPLL correction: the analog hosts as `script` says
 /// over [`correcting`]'s bytes, PBUS idle, the baseband enabled, every
 /// other word (the frequency memory among them) as written.
-fn rfpll_models(script: HostScript) -> PhyDevices<AsWritten, RfpllSpace> {
+fn rfpll_models(script: HostScript) -> PhyDevices<FromFacts, RfpllSpace> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -1555,13 +1556,13 @@ fn rfpll_models(script: HostScript) -> PhyDevices<AsWritten, RfpllSpace> {
                 correcting as fn(crate::analog::i2c::Address, u32) -> Option<u8>,
             ),
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices
 }
 
-fn rfpll_ready() -> PhyDevices<AsWritten, RfpllSpace> {
+fn rfpll_ready() -> PhyDevices<FromFacts, RfpllSpace> {
     rfpll_models(HostScript::Idle(HostIdle::AtFirstRead))
 }
 
@@ -1792,7 +1793,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
                     unchanged as fn(crate::analog::i2c::Address, u32) -> Option<u8>,
                 ),
             ),
-            AsWritten,
+            FromFacts,
         );
         devices.fe.frequency =
             FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));

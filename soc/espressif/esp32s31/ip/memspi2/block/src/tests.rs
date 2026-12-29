@@ -3,19 +3,20 @@
 
 use oer_portable_bus_contracts_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 
 fn journal(fill: u32) -> Log {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(fill);
     log
 }

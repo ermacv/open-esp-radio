@@ -3,7 +3,7 @@
 
 use super::{AutomaticVoltage, Devices, LoopDistance, Waits, hold_baseband_pll, start};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, Unmarked};
+use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -18,11 +18,12 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::{PmuActiveCkPower, PmuBootClock, PmuCoreSupply},
     pvt::PvtLoop,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 use std::vec::Vec;
 
-type Log = JournalLog<AsWritten, Unmarked>;
+type Log = JournalLog<FromFacts, Unmarked>;
 
 const fn wait(name: &'static str, micros: u64) -> BootWait {
     match BootWait::new(name, Duration::from_micros(micros)) {
@@ -114,7 +115,7 @@ fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
 
 /// The same, `end` ending the loop.
 fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<(), WaitFailure>) {
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     let answered = {
         let log = &log;
         let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));

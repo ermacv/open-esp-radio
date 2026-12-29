@@ -316,11 +316,11 @@ impl<S: Seat, A> TxHarness<BYTES, FRAMES> for OverTheDevice<'_, S, A> {
 /// queue.
 fn over_the_device<B: Brand<Window = DmaWindow>>(
     stock: Stock<B, PLACE>,
-    run: impl for<'a, 'm> FnOnce(&mut OverTheDevice<'a, TheDevice<'a, 'm, Journal<'_>, B>, AsWritten>),
+    run: impl for<'a, 'm> FnOnce(&mut OverTheDevice<'a, TheDevice<'a, 'm, Journal<'_>, B>, FromFacts>),
 ) {
     let log = JournalLog::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
-        AsWritten,
+        FromFacts,
     ));
     let log = &log;
     with_open(

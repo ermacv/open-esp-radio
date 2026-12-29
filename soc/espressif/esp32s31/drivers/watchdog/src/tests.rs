@@ -7,7 +7,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Watchdog, wdtconfig0, wdtwprotect};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, offset};
+use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
@@ -15,11 +15,12 @@ use oer_soc_espressif_esp32s31_pac::{
         LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
     },
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 
 /// The key both kinds of watchdog take, as the vendor names it.
 ///
@@ -28,7 +29,7 @@ const UNLOCK: u32 = 0x50D8_3AA1;
 
 /// A journal whose every word is `fill`.
 fn journal(fill: u32) -> Log {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(fill);
     log
 }

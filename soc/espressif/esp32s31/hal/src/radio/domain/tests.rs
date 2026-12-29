@@ -1,5 +1,6 @@
 use super::*;
 use crate::system::root::RadioPartitions;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 pub(super) fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
@@ -17,9 +18,9 @@ pub(super) fn host_bus() -> oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Ana
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     use crate::radio::phy::registers::journal::with_domain;
-    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
+    use oer_portable_machine_model::{JournalLog, Unmarked};
 
-    let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+    let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
     let log = &log;
     with_domain(log, |mut radio| {
         let (phy, calibration) = (ModemClockModule::Phy, ModemClockModule::PhyCalibration);
@@ -47,10 +48,10 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     use crate::radio::phy::registers::journal::with_domain;
     use oer_ip_espressif_wifi_mac_block::registers::resets;
     use oer_portable_machine_mmio::ResetLine;
-    use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+    use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+    let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
     let log = &log;
     let pulsed = with_domain(log, |mut domain| {
         domain.reset_wifi_mac_block(
@@ -114,10 +115,10 @@ fn the_last_take_down_is_the_one_recorded_last() {
 #[test]
 fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
     use crate::radio::phy::registers::journal::{RegModemClkEn, modem_bus_clock, with_phy_module};
-    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    use oer_portable_machine_model::{Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let clocked = with_phy_module(&log, |mut module, _sensor| {
         module.read_front_end(|front_end| {
             let _ = front_end.receive_dc_offset.observe_control();
@@ -156,10 +157,10 @@ fn the_macs_reset_is_its_own_line() {
 fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers() {
     use crate::radio::phy::registers::journal::with_phy_module;
     use oer_ip_espressif_coex_block::grant_protect::Priority;
-    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    use oer_portable_machine_model::{Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let requests = || {
         let accesses = log.accesses();
         let of_the_block = accesses.iter().filter(|access| {
@@ -193,9 +194,9 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
 #[test]
 fn under_wifi_the_pass_s_guard_writes_no_clock() {
     use crate::radio::phy::registers::journal::with_phy_module;
-    use oer_portable_machine_model::{AsWritten, JournalLog};
+    use oer_portable_machine_model::JournalLog;
 
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let written = with_phy_module(&log, |mut module, _sensor| {
         module.clocked();
         let _held = module.radio().hold_wifi();
@@ -223,10 +224,10 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
 #[test]
 fn wifi_s_low_power_clock_follows_the_rtc_s() {
     use crate::radio::phy::registers::journal::with_domain;
-    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
+    use oer_portable_machine_model::{JournalLog, Unmarked};
 
     for (code, crystal) in [(0, false), (1, true), (2, false), (7, false)] {
-        let log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+        let log = JournalLog::<FromFacts, Unmarked>::new(FromFacts);
         log.fill(code << 23);
         let selected = with_domain(&log, |mut radio| {
             let _powered = radio.hold_wifi().power_up();

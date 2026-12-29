@@ -5,14 +5,15 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 use crate::{BootClocks, HpSysClkrstBootClock};
 use crypto_ctrl0::RegCryptoClkSrcSel;
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 
 /// The word a store left, by the fields these tests ask for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +40,7 @@ fn steps(
     fill: u32,
     body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log, instances::HpSysClkrst>>),
 ) -> Vec<Vec<Step>> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(fill);
     let words = CryptoClockWords::new(
         CryptoClock::new(Block::hooked_at(&log, instances::HpSysClkrst)),
@@ -71,7 +72,7 @@ fn steps(
 /// What changed between two values of the word at `offset`.
 fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
     let read = |value| {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(value);
         let word =
             CryptoClock::new(Block::hooked_at(&log, instances::HpSysClkrst)).read_crypto_ctrl0();

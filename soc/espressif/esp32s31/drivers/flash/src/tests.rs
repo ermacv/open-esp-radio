@@ -6,9 +6,10 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,
     wait::{BootBudget, BootDeadline, BootWait},
@@ -46,7 +47,7 @@ fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_machine_mmio::Host<'
 /// Read `destination` from `address` through the port over `words`.
 fn read_over(words: &mut [u32], address: u32, destination: &mut [u32]) -> Result<(), BootFailure> {
     // The run's time alone: the port's words are plain memory, on no journal.
-    let time = JournalLog::<_>::new(AsWritten);
+    let time = JournalLog::<_>::new(FromFacts);
     let ticking = time.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget());

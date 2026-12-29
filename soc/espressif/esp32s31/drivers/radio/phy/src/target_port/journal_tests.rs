@@ -12,7 +12,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
+use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
@@ -21,6 +21,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -109,7 +110,7 @@ impl AnalogSpace for SdmStable {
 }
 
 /// The models of a run whose every wait is over at its first read.
-type Devices = PhyDevices<AsWritten, SdmStable>;
+type Devices = PhyDevices<FromFacts, SdmStable>;
 
 /// Every wait over at its first read: the hosts and PBUS idle, the
 /// baseband enabled, the synthesizer ready and the SDM's sample stable at
@@ -128,7 +129,7 @@ fn frequency_ready(ready: FrequencyReadiness) -> Devices {
                 HostScript::Idle(HostIdle::AtFirstRead),
                 SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
-            AsWritten,
+            FromFacts,
         ),
         ready,
     )
@@ -320,7 +321,7 @@ fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::r
             HostScript::Idle(idle),
             AnalogAsWritten::behind_the_sensor_s_power_on(),
         ),
-        AsWritten,
+        FromFacts,
     ));
     let mut record = crate::record::PhyRecord::CLEAN;
     let reset = on(&mut log, |timer, hardware| {
@@ -392,7 +393,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 )),
                 AnalogAsWritten::behind_the_sensor_s_power_on(),
             ),
-            AsWritten,
+            FromFacts,
         )
     };
     let difference = compare_runs(
@@ -543,7 +544,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
                 )),
                 SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
-            AsWritten,
+            FromFacts,
         ),
         FrequencyReadiness::After(0),
     ));
@@ -805,7 +806,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
                 HostScript::StuckFrom(0),
                 SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
-            AsWritten,
+            FromFacts,
         ),
         FrequencyReadiness::After(0),
     );
@@ -935,7 +936,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
                     HostScript::StuckFrom(from),
                     SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
                 ),
-                AsWritten,
+                FromFacts,
             ),
             FrequencyReadiness::After(0),
         ));
@@ -979,7 +980,7 @@ mod analog_bus {
     use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_portable_bus_byte_registers::{ByteField, FieldValue};
     use oer_portable_machine_model::host_idle::HostIdle;
-    use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+    use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
@@ -997,6 +998,7 @@ mod analog_bus {
 
     use super::{Address, RunCounter, analog_i2c};
     use crate::wait::poll::observation_settle;
+    use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     /// The byte an analog read is answered with.
     const ANSWERED: u8 = 0b1010_0101;
@@ -1019,14 +1021,14 @@ mod analog_bus {
     /// The models of a run: the hosts idle as the script says over
     /// [`Answered`], PBUS idle, the baseband enabled, every other word as
     /// written.
-    type Devices = PhyDevices<AsWritten, Answered>;
+    type Devices = PhyDevices<FromFacts, Answered>;
 
     fn answers(idle: HostIdle) -> Devices {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
             AnalogMaster::new(HostScript::Idle(idle), Answered),
-            AsWritten,
+            FromFacts,
         )
     }
 

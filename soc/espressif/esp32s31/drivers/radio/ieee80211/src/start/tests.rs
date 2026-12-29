@@ -24,6 +24,13 @@ struct Edge {
 }
 
 impl Answers for Edge {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {

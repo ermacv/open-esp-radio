@@ -1,7 +1,8 @@
 use super::*;
 use crate::radio::{phy::registers::journal::with_hardware, places::journal::JournalPlaces};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// What the two words of the modem register bus say: their fields' bits, the APB clock's the lowest
 /// of `MODEM_CONF` and the reset's beside it.
@@ -28,11 +29,11 @@ impl Bus {
     fn over<T>(
         self,
         run: impl for<'l> FnOnce(
-            &JournalLog<AsWritten>,
-            &mut RadioPhyRegisters<JournalPlaces<'l, AsWritten, Unmarked>>,
+            &JournalLog<FromFacts>,
+            &mut RadioPhyRegisters<JournalPlaces<'l, FromFacts, Unmarked>>,
         ) -> T,
     ) -> T {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(self.fill());
         with_hardware(&log, |hardware| {
             let registers = &mut *hardware.registers;
@@ -186,7 +187,7 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     use oer_portable_machine_mmio::Block;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
     use oer_soc_espressif_esp32s31_pac::modem_syscon::{ModemSysconClocks, ModemSysconResets};
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let (answer, first) = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
         let parts = &mut registers.peripherals;
