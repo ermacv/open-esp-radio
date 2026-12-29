@@ -2156,6 +2156,18 @@ where
                     Goes::Nothing if given.has(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
                     Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                    #[cfg(target_arch = "riscv32")]
+                    Goes::All
+                        if matches!(
+                            queue.category(),
+                            WmmAccessCategory::BestEffort | WmmAccessCategory::Background
+                        ) && !given.has(queue)
+                            && port.queue(queue.list()).lent.get() != 0
+                            && port.queue(queue.list()).waiting().get()
+                                < P::Caps::CAPS.ampdu.max_subframes.get() =>
+                    {
+                        return Attempt::Waits;
+                    }
                     Goes::All => Form::Fits,
                     Goes::Next | Goes::Again(_) | Goes::First => {
                         let replies = parts.reply_waits(queue.peer());
