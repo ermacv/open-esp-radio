@@ -798,14 +798,14 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         if self.free_for(group) == 0 {
             // What was let go since the last look may be one for it.
             self.take_home();
-        }
-        if self.free_for(group) == 0 {
-            // Some are free for it, so its own limit is what it met.
-            return Err(if self.free_as(group) != 0 {
-                BlockRefused::GroupLimit
-            } else {
-                BlockRefused::NoneFree
-            });
+            if self.free_for(group) == 0 {
+                // Some are free for it, so its own limit is what it met.
+                return Err(if self.free_as(group) != 0 {
+                    BlockRefused::GroupLimit
+                } else {
+                    BlockRefused::NoneFree
+                });
+            }
         }
         let place = self.free.pop().ok_or(BlockRefused::NoneFree)?;
         place.holds(Span::of(group.index));

@@ -137,3 +137,24 @@ fn a_socket_opened_again_sends_with_its_own_port_and_marking() {
         assert_eq!(read(&frame).2, best_effort());
     });
 }
+
+/// The peer moves behind a grant, and the next datagram of the socket is prepared for its new station address: the
+/// grant is of the old one, and no frame of it goes to either.
+#[test]
+fn a_grant_for_the_old_station_does_not_go_by_what_was_prepared_for_the_new_one() {
+    world!(|stack| {
+        knows_peer(stack);
+        let socket = stack.open(5000, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"first");
+        let _first = stack.send(at(1), &socket, peer(), block).unwrap();
+        let old = stack.poll_demand(at(1)).unwrap().grant();
+        let moved = arp_frame(Operation::Request, (MOVED, PEER_IP), OUR_IP);
+        stack.input(at(1), &moved, &mut ());
+        let block = filled(stack.pool(), b"second");
+        let _second = stack.send(at(1), &socket, peer(), block).unwrap();
+        assert_eq!(
+            stack.transmit(at(1), old, unproduced, |_| true, &()),
+            Err(Unsent::Stale)
+        );
+    });
+}

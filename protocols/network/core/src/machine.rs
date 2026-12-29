@@ -202,34 +202,20 @@ impl<B> Grant<B> {
     }
 }
 
-/// A frame ready to write, as values.
+/// A frame ready to write, as values: any but a datagram's, which is written from its place
+/// ([`Core::write_datagram`]).
 #[derive(Debug)]
-pub(crate) enum Frame<'a, T, R, W> {
+pub(crate) enum Frame<'a, R, W> {
     Arp([u8; ARP_FRAME]),
-    /// A stored datagram's: its data is copied into the slot after the
-    /// headers and summed in the same pass, the UDP checksum last.
-    Datagram {
-        headers: UdpHeaders<'a>,
-        data: &'a [u8],
-    },
-    /// A declared work's: its producer fills the data in the slot, between
-    /// the headers written before and the checksum written after.
-    Produced {
-        headers: UdpHeaders<'a>,
-        length: DatagramSize,
-        work: WorkId,
-        /// Its producer's tag, from the work's one record.
-        tag: T,
-    },
     /// The DHCP client's message, written in the slot after its headers,
     /// the UDP checksum last.
     Dhcp {
-        headers: UdpHeaders<'a>,
+        headers: UdpHeaders,
         message: Outgoing,
     },
     /// The DHCP server's reply, written as the client's message is.
     Leasing {
-        headers: UdpHeaders<'a>,
+        headers: UdpHeaders,
         reply: R,
     },
     /// An echo reply: the request's identity and data under a new header.
@@ -244,6 +230,14 @@ pub(crate) enum Frame<'a, T, R, W> {
         headers: [u8; IP_HEADERS],
         segment: W,
     },
+}
+
+/// Where a datagram's data is.
+enum Data<'a, T> {
+    /// In the block of its command.
+    Stored(&'a [u8]),
+    /// Its producer's, who has the tag.
+    Produced(T),
 }
 
 /// One declared work, unique for its brand's life: no two open works share
@@ -285,12 +279,10 @@ pub enum FillFailed {
     Declined(Declined),
 }
 
-impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
+impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
     pub(crate) fn length(&self) -> usize {
         match self {
             Self::Arp(frame) => frame.len(),
-            Self::Datagram { data, .. } => HEADERS.saturating_add(data.len()),
-            Self::Produced { length, .. } => HEADERS.saturating_add(usize::from(length.octets())),
             Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length().get()),
             Self::Leasing { reply, .. } => HEADERS.saturating_add(reply.length().get()),
             Self::Echo {
@@ -305,21 +297,12 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
         }
     }
 
-    /// Write the frame into `slot`. A produced frame's headers go first, then
-    /// `produce` writes its data in place, through a [`Payload`] that sums
-    /// it as it is written, and the UDP checksum goes last; `produce` is
-    /// called for no other. A producer that leaves part of its data
-    /// unwritten declines ([`Declined::Unwritable`]): no octet an earlier use
-    /// of the slot left goes out.
-    pub(crate) fn write(
-        &self,
-        room: &mut Slot<'_>,
-        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
-    ) -> Result<(), FillFailed> {
+    /// Write the frame into `slot`.
+    pub(crate) fn write(&self, room: &mut Slot<'_>) -> Result<(), FillFailed> {
         let slot = room.octets();
         match self {
             // Control frames are rare beside data: their writes stay apart
-            // from data's own path.
+            // from a segment's own path.
             Self::Arp(frame) => write_arp(slot, frame),
             Self::Dhcp { headers, message } => {
                 write_message(slot, headers, message.length(), |writer| {
@@ -343,34 +326,6 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
                 *head = *headers;
                 segment.write(rest).map_err(|_| FillFailed::SlotTooShort)
             }
-            Self::Datagram { headers, data } => {
-                let (head, rest, sum) = headers.open(slot)?;
-                // One read of the stored data: its copy and its sum.
-                let sum = sum
-                    .copied(data, rest)
-                    .map_err(|_| FillFailed::SlotTooShort)?;
-                UdpHeaders::close(head, sum);
-                Ok(())
-            }
-            Self::Produced {
-                headers,
-                length,
-                work,
-                tag,
-            } => {
-                let (head, rest, sum) = headers.open(slot)?;
-                let data = rest
-                    .get_mut(..usize::from(length.octets()))
-                    .ok_or(FillFailed::SlotTooShort)?;
-                // One pass over the data: each octet is summed as it is written.
-                let mut payload = Payload::new(data, sum);
-                produce(*work, *tag, &mut payload).map_err(FillFailed::Declined)?;
-                let sum = payload
-                    .finish()
-                    .ok_or(FillFailed::Declined(Declined::Unwritable))?;
-                UdpHeaders::close(head, sum);
-                Ok(())
-            }
         }
     }
 }
@@ -390,7 +345,7 @@ fn write_arp(slot: &mut [u8], frame: &[u8; ARP_FRAME]) -> Result<(), FillFailed>
 #[inline(never)]
 fn write_message(
     slot: &mut [u8],
-    headers: &UdpHeaders<'_>,
+    headers: &UdpHeaders,
     length: crate::dhcp::MessageLength,
     write: impl FnOnce(&mut Writer<'_>) -> Result<(), oer_portable_values_wire::Error>,
 ) -> Result<(), FillFailed> {
@@ -399,7 +354,7 @@ fn write_message(
         .get_mut(..length.get())
         .ok_or(FillFailed::SlotTooShort)?;
     write(&mut Writer::new(data)).map_err(|_| FillFailed::SlotTooShort)?;
-    UdpHeaders::close(head, sum.with(data));
+    UdpFrameTemplate::close(head, sum.with(data));
     Ok(())
 }
 
@@ -426,69 +381,51 @@ fn write_echo(
     Ok(())
 }
 
-/// A UDP datagram's headers: its flow's template, borrowed from what its
-/// socket prepared or made for this frame alone, the length of its data, and its identification. The
-/// frame's write copies the template's octets into the port's slot once
-/// and writes the varying fields in place, the UDP checksum last.
+/// The headers of a UDP datagram of the network's own: a template made for this frame alone, the length of its
+/// data, and its identification.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct UdpHeaders<'a> {
-    template: Template<'a>,
+pub(crate) struct UdpHeaders {
+    template: UdpFrameTemplate,
     length: DatagramSize,
     identification: u16,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Template<'a> {
-    Prepared(&'a UdpFrameTemplate),
-    Own(UdpFrameTemplate),
-}
-
-impl<'a> UdpHeaders<'a> {
+impl UdpHeaders {
     /// The headers of these fields, for a datagram of `length` octets of data.
     fn new(ethernet: &EthernetHeader, ip: &Ipv4Fields, ports: Ports, length: DatagramSize) -> Self {
         Self {
-            template: Template::Own(UdpFrameTemplate::new(ethernet, ip, ports)),
+            template: UdpFrameTemplate::new(ethernet, ip, ports),
             length,
             identification: ip.identification,
         }
     }
 
-    /// The headers of `prepared`'s flow for a datagram of `length` octets
-    /// of data, numbered `identification`.
-    const fn prepared(prepared: &'a Prepared, length: DatagramSize, identification: u16) -> Self {
-        Self {
-            template: Template::Prepared(&prepared.template),
-            length,
-            identification,
-        }
+    /// See [`open_headers`].
+    fn open<'s>(&self, slot: &'s mut [u8]) -> Result<OpenHeaders<'s>, FillFailed> {
+        open_headers(slot, &self.template, self.length, self.identification)
     }
+}
 
-    /// Write the headers at the front of `slot`: the headers' region, whose
-    /// UDP checksum [`Self::close`] writes last, the data's region behind
-    /// it, and the sum the UDP checksum starts from.
-    fn open<'s>(
-        &self,
-        slot: &'s mut [u8],
-    ) -> Result<(&'s mut [u8; HEADERS], &'s mut [u8], Checksum), FillFailed> {
-        let (head, rest) = slot
-            .split_first_chunk_mut::<HEADERS>()
-            .ok_or(FillFailed::SlotTooShort)?;
-        let template = match &self.template {
-            Template::Prepared(template) => template,
-            Template::Own(template) => template,
-        };
-        let sum = template
-            .write(head, usize::from(self.length.octets()), self.identification)
-            // No packet is too short for a datagram's size.
-            .map_err(|_| FillFailed::SlotTooShort)?;
-        Ok((head, rest, sum))
-    }
+/// The headers' region of a frame, whose UDP checksum [`UdpFrameTemplate::close`] writes last, the data's region
+/// behind it, and the sum that the UDP checksum starts from.
+type OpenHeaders<'s> = (&'s mut [u8; HEADERS], &'s mut [u8], Checksum);
 
-    /// Write the UDP checksum `sum` finishes into the headers' region,
-    /// once the data it covers is in the slot.
-    fn close(head: &mut [u8; HEADERS], sum: Checksum) {
-        UdpFrameTemplate::close(head, sum);
-    }
+/// Write the headers of a datagram of `length` octets of data, numbered `identification`, at the front of `slot`:
+/// `template`'s octets once, and the fields that vary in place.
+fn open_headers<'s>(
+    slot: &'s mut [u8],
+    template: &UdpFrameTemplate,
+    length: DatagramSize,
+    identification: u16,
+) -> Result<OpenHeaders<'s>, FillFailed> {
+    let (head, rest) = slot
+        .split_first_chunk_mut::<HEADERS>()
+        .ok_or(FillFailed::SlotTooShort)?;
+    let sum = template
+        .write(head, usize::from(length.octets()), identification)
+        // No packet is too short for a datagram's size.
+        .map_err(|_| FillFailed::SlotTooShort)?;
+    Ok((head, rest, sum))
 }
 
 /// What a socket's datagram to one remote shares with the next to it: its
@@ -3350,9 +3287,19 @@ impl<
         slot: &mut Slot<'_>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
     ) -> Option<Result<Filled, FillFailed>> {
+        if let Work::Datagram {
+            socket,
+            place,
+            serial,
+            found,
+        } = &grant.work
+        {
+            let (at, to) = ((*socket, *place, *serial), (grant.peer, found.as_ref()));
+            return self.write_datagram(now, at, to, slot, produce);
+        }
         let frame = self.frame(now, grant)?;
         let length = frame.length();
-        let written = frame.write(slot, produce);
+        let written = frame.write(slot);
         Some(written.and_then(|()| slot.filled(length).ok_or(FillFailed::SlotTooShort)))
     }
 
@@ -3405,7 +3352,7 @@ impl<
         &self,
         now: Instant,
         grant: &Grant<B>,
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         match grant.work {
             Work::Reply { serial } => {
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
@@ -3428,12 +3375,8 @@ impl<
                     owed.address,
                 )
             }
-            Work::Datagram {
-                socket,
-                place,
-                serial,
-                found,
-            } => self.datagram_frame(now, socket, place, serial, (grant.peer, found)),
+            // It is written from its place.
+            Work::Datagram { .. } => None,
             Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.peer),
             Work::Leasing { serial } => self.leasing_frame(serial),
             Work::Echo { serial, found } => self.echo_frame(now, serial, grant.peer, &found),
@@ -3451,7 +3394,7 @@ impl<
         which: Which,
         peer: Eui48,
         found: Option<&Holds>,
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         let tcp = &self.tcp;
         let dscp = match which {
             Which::Answer(_) | Which::Half(_) => BEST_EFFORT,
@@ -3518,7 +3461,7 @@ impl<
         now: Instant,
         serial: Serial,
         peer: Eui48,
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         let client = self.address.client()?;
         if self.dhcp_peer(now, client)? != peer {
             return None;
@@ -3552,7 +3495,7 @@ impl<
     /// settled when it was owed, so its grant cannot name another station.
     #[cold]
     #[inline(never)]
-    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         let server = self.address.server()?;
         if let Some(address) = server.asks(serial) {
             return self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address);
@@ -3591,7 +3534,7 @@ impl<
         serial: Serial,
         peer: Eui48,
         found: &Holds,
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         let owed = self.echoes.get(serial)?;
         if self.next_hop(now, Some(owed.hop), Some(found), peer)? != peer {
             return None;
@@ -3620,7 +3563,7 @@ impl<
         destination: Eui48,
         target_hardware: Eui48,
         target_protocol: Ipv4Address,
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
         let mut frame = [0; ARP_FRAME];
         let (head, rest) = frame.split_at_mut_checked(ethernet::HEADER_LEN)?;
         EthernetHeader {
@@ -3661,32 +3604,42 @@ impl<
         }
     }
 
-    fn datagram_frame(
+    /// Write the frame of `serial`'s datagram from where it lies: the headers from what its socket prepared, and
+    /// its data behind them, each octet once. A stored datagram's data is copied and summed in one pass. A
+    /// declared work's is `produce`'s to write in place, through a [`Payload`] that sums it as it is written; it
+    /// is called for no other. A producer that leaves part of its data unwritten declines
+    /// ([`Declined::Unwritable`]): no octet an earlier use of the slot left goes out. The UDP checksum goes last.
+    fn write_datagram(
         &self,
         now: Instant,
-        socket: RowIndex,
-        place: PlaceAt,
-        serial: Serial,
-        (peer, found): (Eui48, Option<Holds>),
-    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+        (socket, place, serial): (RowIndex, PlaceAt, Serial),
+        (peer, found): (Eui48, Option<&Holds>),
+        room: &mut Slot<'_>,
+        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+    ) -> Option<Result<Filled, FillFailed>> {
         // No frame leaves from an address past its lease's end.
         let source = self.usable(now)?.address();
         let open = socket.within().entry(&self.sockets);
         // A socket being closed has no port: its running work sends nothing.
         open.opened.port()?;
         let (_, entry) = open.places.of(place, serial)?;
-        let (remote, hop, data, length) = match entry.run()? {
+        let (remote, hop, length, data) = match entry.run()? {
             Run::Sending(sending) => (
                 sending.remote,
                 sending.hop,
-                Some(sending.block.octets()),
                 DatagramSize::of(sending.block.length()),
+                Data::Stored(sending.block.octets()),
             ),
-            Run::Declared(declared) => (declared.remote, declared.hop, None, declared.length),
+            Run::Declared(declared) => (
+                declared.remote,
+                declared.hop,
+                declared.length,
+                Data::Produced(declared.tag),
+            ),
             Run::Finished(_) | Run::Ended { .. } => return None,
         };
-        let tag = entry.tag().copied();
-        let headers = match open.opened.prepared() {
+        let own;
+        let template = match open.opened.prepared() {
             // Prepared for this remote, and it holds: its headers.
             Some(prepared) if prepared.serves(remote, hop, self.version, &self.neighbors, now) => {
                 let next_hop = prepared
@@ -3695,44 +3648,58 @@ impl<
                 if next_hop != peer {
                     return None;
                 }
-                UdpHeaders::prepared(prepared, length, self.identification)
+                &prepared.template
             }
-            _ => self.datagram_headers(now, open, (remote, hop), source, length, (peer, found))?,
+            _ => {
+                own = self.datagram_template(now, open, (remote, hop), source, (peer, found))?;
+                &own
+            }
         };
-        Some(match data {
-            Some(data) => Frame::Datagram { headers, data },
-            // Every declared work keeps its tag from its declaration.
-            None => Frame::Produced {
-                headers,
-                length,
-                work: WorkId { serial, place },
-                tag: tag?,
+        let written = open_headers(room.octets(), template, length, self.identification).and_then(
+            |(head, rest, sum)| {
+                let sum = match data {
+                    Data::Stored(octets) => sum
+                        .copied(octets, rest)
+                        .map_err(|_| FillFailed::SlotTooShort)?,
+                    Data::Produced(tag) => {
+                        let data = rest
+                            .get_mut(..usize::from(length.octets()))
+                            .ok_or(FillFailed::SlotTooShort)?;
+                        let mut payload = Payload::new(data, sum);
+                        produce(WorkId { serial, place }, tag, &mut payload)
+                            .map_err(FillFailed::Declined)?;
+                        payload
+                            .finish()
+                            .ok_or(FillFailed::Declined(Declined::Unwritable))?
+                    }
+                };
+                UdpFrameTemplate::close(head, sum);
+                Ok(())
             },
-        })
+        );
+        let length = HEADERS.saturating_add(usize::from(length.octets()));
+        Some(written.and_then(|()| room.filled(length).ok_or(FillFailed::SlotTooShort)))
     }
 
-    /// The headers of a datagram of `open`'s, of `length` octets of data to
+    /// The headers' template of a datagram of `open`'s to
     /// `remote` through `hop`, from `source`, for a frame to `peer`: none
     /// when the neighbor's station address is not `peer` now.
     #[cold]
     #[inline(never)]
-    fn datagram_headers(
+    fn datagram_template(
         &self,
         now: Instant,
         open: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
         (remote, hop): (Remote, Option<Ipv4Address>),
         source: Ipv4Address,
-        length: DatagramSize,
-        (peer, found): (Eui48, Option<Holds>),
-    ) -> Option<UdpHeaders<'static>> {
+        (peer, found): (Eui48, Option<&Holds>),
+    ) -> Option<UdpFrameTemplate> {
         let source_port = open.opened.port()?;
-        let next_hop = self.next_hop(now, hop, found.as_ref(), peer)?;
+        let next_hop = self.next_hop(now, hop, found, peer)?;
         if next_hop != peer {
             return None;
         }
-        // The checksum is summed over the data in the slot: a block's as it
-        // is copied there, a producer's once it is written.
-        Some(UdpHeaders::new(
+        Some(UdpFrameTemplate::new(
             &EthernetHeader {
                 destination: next_hop,
                 source: self.station.hardware,
@@ -3751,7 +3718,6 @@ impl<
                 source: source_port,
                 destination: remote.port,
             },
-            length,
         ))
     }
 
@@ -3891,7 +3857,7 @@ impl<
     pub(crate) fn commit<const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        grant: Grant<B>,
+        grant: &Grant<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Option<(WorkId, T)> {
         match grant.work {

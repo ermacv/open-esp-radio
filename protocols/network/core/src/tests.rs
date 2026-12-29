@@ -701,6 +701,33 @@ fn a_buffer_for_what_no_longer_waits_goes_back_unused() {
     });
 }
 
+/// Without a buffer what is expected stays so; a buffer that came back without its frame leaves nothing expected, so
+/// that nobody asks for a work again that ended.
+#[test]
+fn what_did_not_go_is_expected_no_more_unless_no_buffer_came() {
+    world!(|stack| {
+        knows_peer(stack);
+        let socket = stack.open(5000, best_effort()).unwrap();
+        for _ in 0..2 {
+            let block = filled(stack.pool(), b"hello");
+            let _command = stack.send(at(1), &socket, peer(), block).unwrap();
+        }
+        let mut next = stack.raise(at(1), |_| true, &());
+        stack.port_mut().faults.inject(PortFault::Full);
+        let mut publish = |stack: &mut Stack<_>| {
+            let sent = stack.publish_next(at(1), &mut next, unproduced, |_| true, &());
+            (sent.map(|_| ()), next.is_some())
+        };
+        assert_eq!(publish(stack), (Err(Unsent::NoBuffer), true));
+        stack.port_mut().faults.clear(PortFault::Full);
+        stack.port_mut().room = Some(10);
+        assert_eq!(publish(stack), (Err(Unsent::SlotTooShort), false));
+        let _raised = stack.raise(at(1), |_| true, &());
+        stack.port_mut().room = None;
+        assert_eq!(publish(stack), (Ok(()), false));
+    });
+}
+
 #[test]
 fn an_accepted_frame_is_never_offered_again() {
     world!(|stack| {

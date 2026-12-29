@@ -85,7 +85,7 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
                     net.transmit(
                         &mut port,
                         at(now),
-                        demand.grant(),
+                        &mut Some(demand.grant()),
                         |_, (), _| unreachable!(),
                         |_| true,
                         &(),
