@@ -1159,6 +1159,55 @@ enum Granting {
 #[derive(Clone, Copy, Debug)]
 pub struct EngineFits(());
 
+/// For how many publications of one queue the composition has transmit buffers: its named choice,
+/// told where the engine is built ([`OneShare`], [`TwoShares`]).
+pub trait Shares: sealed::Shares {
+    /// So many.
+    const OF_A_QUEUE: usize;
+}
+
+/// Buffers for one publication: the next one is gathered out of what the chain on the air leaves, so
+/// the air waits between two whole ones, and no frame is lost by it. An image without room for
+/// [`TwoShares`] says so.
+#[derive(Clone, Copy, Debug)]
+pub struct OneShare;
+
+/// Buffers for two publications of the longest chain, for the engine's own frames, and one for the
+/// frame that the network writes: a whole publication is gathered while another is on the air.
+#[derive(Clone, Copy, Debug)]
+pub struct TwoShares;
+
+impl Shares for OneShare {
+    const OF_A_QUEUE: usize = 1;
+}
+impl Shares for TwoShares {
+    const OF_A_QUEUE: usize = 2;
+}
+
+mod sealed {
+    pub trait Shares {}
+    impl Shares for super::OneShare {}
+    impl Shares for super::TwoShares {}
+}
+
+/// What is wrong with a port of `frames` transmit buffers for the shares `Of` of chains of `longest`
+/// beside the engine's `own`, if anything.
+const fn shares_refusal<Of: Shares>(
+    longest: ChainLength,
+    own: usize,
+    frames: usize,
+) -> Option<&'static str> {
+    let chains = longest.get().saturating_mul(Of::OF_A_QUEUE);
+    if Of::OF_A_QUEUE > 1 && frames < chains.saturating_add(own).saturating_add(1) {
+        Some(
+            "two shares are twice the longest chain, the engine's own blocks and a frame being written: \
+             more transmit buffers, a shorter chain, or OneShare",
+        )
+    } else {
+        None
+    }
+}
+
 /// The engine type of a handle's methods, of parts `S`.
 macro_rules! engine {
     () => {
@@ -1887,10 +1936,14 @@ where
     /// as are ever lent at once: a higher category that asks finds a whole loan, or finds it taken
     /// by others' first publications, as it would without this. A port of no more buffers than
     /// these lends none so.
+    ///
+    /// **Beside a chain on the air a queue gathers its next one**, its second share, while a whole
+    /// publication and the engine's own stay free beside it, or while no higher category asks. One that
+    /// asks later may find every buffer taken, and waits for one chain at the most.
     fn grantable(
         &self,
         port: &P,
-        goers: &Goers<PEERS>,
+        (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
         // The one frame that the group has ahead waits behind nobody's.
@@ -1908,7 +1961,24 @@ where
                 rivals.insert(other);
             }
         }
+        if self.second_share_waits(port, asking, queue) {
+            return None;
+        }
         self.parts.may_lend(port, &rivals, queue)
+    }
+
+    /// Whether `queue` has a chain on the air, and what it would gather behind it is a higher
+    /// category's, one of `asking`.
+    fn second_share_waits(
+        &self,
+        port: &P,
+        asking: &QueueSet<PEERS>,
+        queue: QueueId<PEERS>,
+    ) -> bool {
+        let whole = P::Caps::CAPS.ampdu.max_subframes.get();
+        port.queue(queue.list()).out != ChainLength::ZERO
+            && port.buffers_free().get() <= whole.saturating_add(S::OWN_BLOCKS)
+            && asking.has_higher(queue.category())
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the
@@ -1944,7 +2014,8 @@ where
         of: (&Goers<PEERS>, QueueSet<PEERS>),
         budget: &mut u8,
     ) -> Granting {
-        let (goers, mut among) = of;
+        let (goers, asking) = of;
+        let mut among = asking.clone();
         let mut done = Granting::Nothing;
         let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
@@ -1956,7 +2027,7 @@ where
             let mut certain = true;
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
-            while let Some(front) = self.grantable(turn.port, goers, queue) {
+            while let Some(front) = self.grantable(turn.port, (goers, &asking), queue) {
                 if *budget == 0 {
                     // Of a run that began, the last answer says whether more waits.
                     return match done {
@@ -3384,13 +3455,14 @@ impl<
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
-    /// group slots, the receive agreements and the rule. It takes at most
+    /// group slots, the receive agreements and the rule. The first of the pair names for how many
+    /// publications of a queue the port has buffers ([`Shares`]). It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
-    pub fn place<const CONTEXTS: usize>(
+    pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, StationRole, 1, GROUPS, AGREEMENTS>,
@@ -3408,6 +3480,15 @@ impl<
             StationLane::new(),
         );
         let radio = (receive, queues);
+        const {
+            if let Some(refusal) = shares_refusal::<Of>(
+                P::Caps::CAPS.ampdu.max_subframes,
+                own_blocks::<StationRole>(),
+                FRAMES,
+            ) {
+                panic!("{}", refusal);
+            }
+        }
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,
@@ -3454,13 +3535,14 @@ impl<
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
-    /// group slots, the receive agreements and the rule. It takes at most
+    /// group slots, the receive agreements and the rule. The first of the pair names for how many
+    /// publications of a queue the port has buffers ([`Shares`]). It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
-    pub fn place<const CONTEXTS: usize>(
+    pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
@@ -3480,6 +3562,15 @@ impl<
             AccessPointLane::new(lane),
         );
         let radio = (receive, queues);
+        const {
+            if let Some(refusal) = shares_refusal::<Of>(
+                P::Caps::CAPS.ampdu.max_subframes,
+                own_blocks::<AccessPointRole>(),
+                FRAMES,
+            ) {
+                panic!("{}", refusal);
+            }
+        }
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,
@@ -3598,9 +3689,9 @@ impl<
 
     /// The engine of both, as [`EngineOfStation::place`]: the station's policy and rights first,
     /// then the access point's.
-    pub fn place<const CONTEXTS: usize>(
+    pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, station, access_point): BothPolicies<P::Caps, Pace>,
         (station_rights, access_point_rights): (
@@ -3637,6 +3728,15 @@ impl<
             AccessPointLane::new(lane),
         );
         let radio = (receive, queues);
+        const {
+            if let Some(refusal) = shares_refusal::<Of>(
+                P::Caps::CAPS.ampdu.max_subframes,
+                own_blocks::<StationRole>().wrapping_add(own_blocks::<AccessPointRole>()),
+                FRAMES,
+            ) {
+                panic!("{}", refusal);
+            }
+        }
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,

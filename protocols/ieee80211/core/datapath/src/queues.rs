@@ -353,6 +353,14 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         self.of_tid(one).or(self.of_tid(other))
     }
 
+    /// Whether one of a higher category than `category` is there.
+    pub(crate) fn has_higher(&self, category: WmmAccessCategory) -> bool {
+        let mut higher = CATEGORIES
+            .into_iter()
+            .take_while(|other| *other != category);
+        higher.any(|other| !self.in_category(other).is_empty())
+    }
+
     /// Its queues of `category`, by peer and TID.
     pub(crate) fn each_of(
         &self,

@@ -1294,7 +1294,7 @@ fn station_with_radio<'e, 'id, const LENT: usize, const P: usize, const W: usize
     let mut around = Around::new(port, live, Net::new());
     let engine = held(StationEngineOn::place(
         slot,
-        budget,
+        (OneShare, budget),
         POLICY,
         (station_address(), interface(BssData::unknown())),
         rights,
@@ -1707,11 +1707,9 @@ fn a_named_tids_queue_owes_no_round() {
 }
 
 /// While a chain is on the air on best effort, the next chain's frames are
-/// laid beside it as far as the window admits, and what the window does
-/// not admit waits in its queue, the intake owing nothing; voice goes on
-/// its own hardware queue. The chain's end lays what its window now admits
-/// and publishes it with what was laid meanwhile, in the turn of the
-/// settlement.
+/// laid beside it, one publication, past the end of the window too, the intake owing nothing;
+/// voice goes on its own hardware queue. The chain's end publishes what was laid meanwhile, in the
+/// turn of the settlement.
 #[test]
 fn a_category_s_next_chain_is_laid_beside_the_air_and_goes_in_the_turn_of_its_settlement() {
     running::<StationModel, _>(|run| {
@@ -1724,16 +1722,16 @@ fn a_category_s_next_chain_is_laid_beside_the_air_and_goes_in_the_turn_of_its_se
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
-        // 1 and 2 (numbers 0 and 1) on the air; 3 (number 2) is laid beside
-        // them, 4 waits for the window to move.
+        // 1 and 2 (numbers 0 and 1) on the air; 3 and 4 are laid beside them, 4 (number 3) past
+        // the window of three.
         for id in 3..=4 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         around.net.offer(5, WmmUserPriority::UP6, DESTINATION);
         assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
-        assert_eq!(around.net.offered().len(), 1, "{}", shown(&around));
+        assert_eq!(around.net.offered().len(), 0, "{}", shown(&around));
         assert!(mpdu_of(&around, 3).is_some(), "3 was laid beside the air");
-        assert!(mpdu_of(&around, 4).is_none(), "4 waits for the window");
+        assert!(mpdu_of(&around, 4).is_some(), "and 4 past the window");
         assert_eq!(around.port.published().len(), 2, "voice went at once");
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
@@ -2344,7 +2342,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let mut slot = MaybeUninit::uninit();
         let engine = held(StationEngine::<'_, '_, 8>::place(
             &mut slot,
-            4,
+            (OneShare, 4),
             POLICY,
             (station_address(), interface(BssData::unknown())),
             rights,
@@ -2497,43 +2495,74 @@ fn a_voice_msdu_goes_at_once_beside_a_best_effort_backlog() {
     });
 }
 
-/// The deleted actor's
-/// `a_tid_held_by_its_window_does_not_hold_the_other_tid_of_its_category`:
-/// a TID held by its window lets the other TID of its category take the
-/// next arena, and goes once its window moves.
+/// A TID whose window is out whole has its next frame laid behind it; the other TID of its category
+/// waits for that one publication and no longer.
 #[test]
-fn a_tid_held_by_its_window_lets_the_other_tid_of_its_category_go() {
+fn a_tid_with_its_window_out_lets_the_other_tid_of_its_category_go_behind_one_publication() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 1, &mut around);
         });
-        for id in 1..=2 {
+        for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
-        around.net.offer(3, WmmUserPriority::UP3, DESTINATION);
+        around.net.offer(4, WmmUserPriority::UP3, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        // UP0's window of one holds 2 behind 1; UP3, best effort too, goes
-        // at 1's end.
-        assert_eq!(around.port.published().len(), 1);
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(&mut around.turn());
-        let second = &around.port.published()[1].frames[0];
-        assert_eq!(second[24] & 0x07, 3, "the other TID went while UP0 waited");
-        for _ in 0..2 {
+        // 1 is UP0's window of one; 2 lies behind it.
+        assert_eq!(laid(&around), [1, 2]);
+        for _ in 0..4 {
             around.port.set_air(BEST_EFFORT, Air::Ack);
             let _ = engine.transmitted(&mut around.turn());
         }
-        // UP0's window moved at 1's end: 2 went last. Each MSDU's memory
-        // came home as it was laid.
-        assert_eq!(around.net.home(), [1, 3, 2]);
-        let tids: Vec<u8> = around.port.published()[1..]
-            .iter()
-            .map(|went| went.frames[0][24] & 0x07)
-            .collect();
-        assert_eq!(tids, [3, 0], "the other TID went, then UP0's 2");
+        assert_eq!(around.net.home(), [1, 2, 4, 3]);
     });
+}
+
+/// Two shares are two of the longest chain, the engine's own and one that is being written: 66 of 32.
+#[test]
+fn a_port_with_a_buffer_too_few_has_no_two_shares() {
+    let chain = ChainLength::constant::<32>();
+    assert_eq!(shares_refusal::<TwoShares>(chain, 1, 66), None);
+    assert!(shares_refusal::<TwoShares>(chain, 1, 65).is_some());
+    assert_eq!(shares_refusal::<OneShare>(chain, 1, 33), None);
+}
+
+/// Beside a chain on the air the next one is gathered while no higher category asks. One that asks,
+/// its own publication laid already, keeps a whole one of the buffers free.
+#[test]
+fn a_higher_category_that_asks_keeps_a_whole_publication_free() {
+    /// Of the capabilities' longest chain no two fit: the second share is there for the asking alone.
+    fn beside(voice: core::ops::Range<u32>) -> usize {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+            let (engine, mut around) = station(run, &mut slot, 64, 2, HOUR);
+            linked(&mut *engine, |peer| {
+                agree(peer, WmmUserPriority::UP0, 8, &mut around);
+            });
+            for id in 100..108 {
+                around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+            }
+            let _ = engine.offered(&mut around.turn());
+            for id in voice {
+                around.net.offer(id, WmmUserPriority::UP6, DESTINATION);
+            }
+            for id in 108..116 {
+                around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
+            }
+            let _ = engine.offered(&mut around.turn());
+            let data = laid(&around).into_iter().filter(|id| *id >= 100);
+            data.count()
+        })
+    }
+    assert_eq!(
+        beside(0..0),
+        16,
+        "nobody higher asks: the next chain is whole"
+    );
+    // One of voice is on the air and one is laid, and the third asks.
+    assert_eq!(beside(1..4), 8, "voice asks");
 }
 
 /// The deleted actor's `a_link_that_goes_returns_every_queued_msdu_once`:
@@ -2757,7 +2786,7 @@ where
     let mut around = Around::new(port, live, Net::new());
     let engine = held(ApEngine::place(
         slot,
-        budget,
+        (OneShare, budget),
         POLICY,
         (
             access_point_address(),
@@ -3073,7 +3102,11 @@ fn what_waits_for_its_retry_goes_with_its_agreement() {
         let _ = close_gate!(station_flowing(&mut *engine), around);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(&mut around.turn());
-        assert_eq!(laid(&around).len(), 2, "both wait for their retry");
+        assert_eq!(
+            laid(&around).len(),
+            3,
+            "both wait for their retry, 3 behind them"
+        );
         around.seen.0.clear();
         linked(&mut *engine, |peer| {
             let _ = peer.tx_agreement_ended(WmmUserPriority::UP0, &mut around.turn());

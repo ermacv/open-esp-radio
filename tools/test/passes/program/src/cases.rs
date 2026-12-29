@@ -377,7 +377,10 @@ fn on(mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>, way: Way, linked: u8
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: oer_portable_memory_placement::Occupied<'_, Engine<'_, '_>> = Engine::place(
         &mut room,
-        TOGETHER as u8,
+        (
+            oer_protocols_ieee80211_core_datapath::engine::OneShare,
+            TOGETHER as u8,
+        ),
         ReceivePolicy {
             late: Duration::from_millis(10),
             first: Duration::from_millis(60),
