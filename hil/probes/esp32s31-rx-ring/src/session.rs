@@ -439,6 +439,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                                 record: phy::phy_record_of(place.trial_record()),
                                 first: place.trial_record().trial_first.map(phy::wait_of),
                                 loopback: place.trial_record().trial_loopback,
+                                sdm: place.trial_record().trial_sdm,
                             }
                             .into(),
                         ));

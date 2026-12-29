@@ -241,6 +241,7 @@ struct Failed {
     record: PhyRecord,
     first: Option<ExhaustedWait>,
     loopback: Option<u8>,
+    sdm: Option<u8>,
 }
 
 impl Failed {
@@ -263,6 +264,7 @@ fn fail(cx: &mut Cx<'_>, how: TrialFailure, at: u32) -> Result<Failed, Failure> 
             record,
             first,
             loopback,
+            sdm,
         } => Ok(Failed {
             at,
             ended_well,
@@ -271,6 +273,7 @@ fn fail(cx: &mut Cx<'_>, how: TrialFailure, at: u32) -> Result<Failed, Failure> 
             record,
             first,
             loopback,
+            sdm,
         }),
         other => Err(Failure::Fail(format!("fail {how:?} at {at}: {other:?}"))),
     }
@@ -391,13 +394,8 @@ pub(crate) fn fails(cx: &mut Cx<'_>) -> Result<(), Failure> {
     verdict(&failed)
 }
 
-/// Each poll around the writes of the TX IQ's loopback, as it is and with the command in flight
-/// ended, a good registration behind each.
-pub(crate) fn loopback(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let mut failed = Vec::new();
-    let sender = begun(cx, &mut failed)?;
-    down(cx, "first")?;
-    let found = found(cx)?;
+/// The polls around the writes of the TX IQ's loopback.
+fn loopback_polls(found: &[(TrialFailure, Failed)]) -> std::collections::BTreeSet<u32> {
     let begins = |site: &str, last: bool| {
         let mut at = found
             .iter()
@@ -420,14 +418,37 @@ pub(crate) fn loopback(cx: &mut Cx<'_>) -> Result<(), Failure> {
             polls.extend(end.saturating_sub(8)..end + 2);
         }
     }
-    for how in [TrialFailure::Time, TrialFailure::TimeHeld] {
-        for at in &polls {
-            let name = format!("{how:?}-{at}");
-            let one = fail(cx, how, *at)?;
-            keep(cx, RECEIVER, &format!("trial/{name}/failed"), &one);
-            next(cx, sender, &name, &mut failed)?;
-            down(cx, &name)?;
-        }
+    polls
+}
+
+/// A registration that begins from known values: failures around the loopback's writes, in the first frequency's
+/// setting and at each stage, a good registration behind each, and one that nothing failed before between
+/// every two.
+pub(crate) fn known(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    down(cx, "first")?;
+    let found = found(cx)?;
+    let mut polls: Vec<(&str, u32)> = loopback_polls(&found)
+        .into_iter()
+        .map(|at| ("loop", at))
+        .collect();
+    if let Some(first) = found
+        .iter()
+        .find(|(_, one)| one.stage().starts_with("CrystalDutyFrequency"))
+    {
+        polls.extend((first.1.at..first.1.at + 30).map(|at| ("sdm", at)));
+    }
+    polls.extend(found.iter().map(|(_, one)| ("stage", one.at)));
+    for (round, (kind, at)) in polls.into_iter().enumerate() {
+        let name = format!("{kind}-{at}");
+        let one = fail(cx, TrialFailure::Time, at)?;
+        keep(cx, RECEIVER, &format!("trial/{name}/failed"), &one);
+        next(cx, sender, &name, &mut failed)?;
+        down(cx, &name)?;
+        let name = format!("plain-{round}");
+        next(cx, sender, &name, &mut failed)?;
+        down(cx, &name)?;
     }
     verdict(&failed)
 }

@@ -378,6 +378,20 @@ where
             )
             .ok();
     }
+    if result.is_err()
+        && let Some(byte) = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(
+            crate::analog::i2c::Address::new(0x63, 0),
+        )
+    {
+        state.record_mut().trial_sdm = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_byte(
+            oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(
+                &mut clocked.hardware(),
+            ),
+            byte,
+            crate::wait::poll::observation_settle(*timer),
+        )
+        .ok();
+    }
     let channel = result?;
     // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
     // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:

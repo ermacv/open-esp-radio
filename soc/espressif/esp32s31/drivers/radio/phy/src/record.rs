@@ -317,6 +317,8 @@ pub struct PhyRecord {
     pub trial_first: Option<ExhaustedWait>,
     /// MEASURE: BBTOP 0 behind a registration that failed, its levels down.
     pub trial_loopback: Option<u8>,
+    /// MEASURE: the SDM's byte 0 there, bit 3 its update.
+    pub trial_sdm: Option<u8>,
     vertices: Vertices,
     rx_dc: RxDcSearches,
 }
@@ -327,6 +329,7 @@ impl PhyRecord {
         waits: Waits::Clean,
         trial_first: None,
         trial_loopback: None,
+        trial_sdm: None,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
     };

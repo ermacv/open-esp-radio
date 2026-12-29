@@ -250,6 +250,8 @@ pub enum Tried {
         first: Option<ExhaustedWait>,
         /// BBTOP 0 behind a failure, bit 6 the TX IQ's loopback.
         loopback: Option<u8>,
+        /// The SDM's byte 0 there, bit 3 its update.
+        sdm: Option<u8>,
     },
     Refused(Refusal),
 }
