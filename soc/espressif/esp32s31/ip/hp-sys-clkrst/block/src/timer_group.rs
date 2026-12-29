@@ -1,7 +1,8 @@
 //! The timer groups' clock and reset words of `HP_SYS_CLKRST`: one device a
 //! group, over the PAC's `HpSysClkrstTimg0` and `HpSysClkrstTimg1` parts.
 //!
-//! A group is shut while nobody uses it. Its two uses are:
+//! A group is shut while nobody uses it, its watchdog stopped before
+//! (HW_S31_TIMER_GROUPS_SHUT_BEHIND_THEIR_WATCHDOGS_STOP_20261229). Its two uses are:
 //!
 //! - **a stretch**, the stop of its main watchdog or a count of its frequency counter: an open
 //!   group is a guard ([`TimerGroup0Open`], [`TimerGroup1Open`]), whose end shuts every clock of the group;
