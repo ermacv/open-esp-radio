@@ -310,8 +310,7 @@ jobs:
             cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware "$two_harts")
           done
       - name: Image build
-        # Every example, and every probe whose stacks are sized from their
-        # proven bounds (its manifest declares no size), built as an image
+        # Every example and every probe, built as an image
         # with the linked image's checks: its link proves the bounds or fails,
         # an example's but for the task stack it declares. Each at
         # both levels: the product's size and speed (level 3), each of which
@@ -322,8 +321,7 @@ jobs:
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
             | select((.manifest_path | contains("/examples/"))
-              or ((.manifest_path | contains("/hil/probes/"))
-                and .metadata."open-radio"."stack" == null))
+              or (.manifest_path | contains("/hil/probes/")))
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             [ -n "$image" ] || continue
@@ -382,25 +380,6 @@ jobs:
         # Named, the shell fails a pipe by its first command: a count that was not made.
         shell: bash
         run: cargo passes | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Probe images
-        # Compile every probe, including board self-checks, without vendor pins.
-        # Discover packages from the workspace so new probes join this check;
-        # one whose stacks are sized from their bounds is the image
-        # build's; here the ones that declare their stacks' sizes. As the
-        # image builds, it builds every one.
-        if: ${{ !cancelled() }}
-        run: |
-          status=0
-          meta=$(cargo metadata --format-version 1 --no-deps --locked)
-          packages=$(jq -r '.packages[]
-            | select(.manifest_path | contains("/hil/probes/"))
-            | select(.metadata."open-radio"."stack" != null)
-            | .name' <<<"$meta")
-          while read -r package; do
-            [ -n "$package" ] || continue
-            cargo fw probe "$package" || status=$?
-          done <<<"$packages"
-          exit "$status"
       - name: Image reports
         # The text and JSON reports beside each image's ELFs (stack bounds,
         # unresolved sites, reachability, panics, sizes), also when a later

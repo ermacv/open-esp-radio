@@ -18,22 +18,30 @@ use oer_build_image_checks::panics::{Budget, Contract, Layers};
 
 use crate::Result;
 
-const KEY: &str = "panic-budget";
+pub(crate) const KEY: &str = "panic-budget";
 
-/// The panic contract of `package`, in the workspace at `root`.
+/// The budget of `declared`, `package`'s table.
 ///
 /// # Errors
 ///
-/// `cargo metadata` fails, the workspace has no `package`, or its budget is
-/// missing or malformed.
-pub fn declared(parent: oer_os_process::Parent, root: &Path, package: &str) -> Result<Contract> {
-    contract_of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
+/// It is malformed.
+pub(crate) fn read(package: &str, declared: &Value) -> Result<Budget> {
+    Budget::parse(Some(declared)).map_err(|error| format!("{package}: {error}").into())
 }
 
-fn contract_of_metadata(metadata: &Value, package: &str) -> Result<Contract> {
-    let declared = crate::manifest::declared(metadata, package, KEY)?
-        .ok_or_else(|| format!("{package} declares no panic budget"))?;
-    let budget = Budget::parse(Some(declared)).map_err(|error| format!("{package}: {error}"))?;
+/// The panic contract of `package`, which declares `budget`, in the workspace `metadata`.
+///
+/// # Errors
+///
+/// The package declares no budget, or a package of the workspace has no place in it.
+pub(crate) fn contract(
+    metadata: &Value,
+    package: &str,
+    budget: Option<&Budget>,
+) -> Result<Contract> {
+    let budget = budget
+        .ok_or_else(|| format!("{package} declares no panic budget"))?
+        .clone();
     let workspace = metadata
         .get("workspace_root")
         .and_then(Value::as_str)
@@ -84,10 +92,14 @@ mod tests {
         })
     }
 
+    fn contract_of(metadata: Value, package: &str) -> Result<Contract> {
+        crate::manifest::Manifest::of(metadata, package)?.panics()
+    }
+
     #[test]
     fn the_budget_and_the_layers_of_the_workspace_are_read() {
-        let contract = contract_of_metadata(
-            &metadata(serde_json::json!({ "runtime": { "hal": 2 }, "bootstrap": { "core": 1 } })),
+        let contract = contract_of(
+            metadata(serde_json::json!({ "runtime": { "hal": 2 }, "bootstrap": { "core": 1 } })),
             "image",
         )
         .unwrap();
@@ -118,7 +130,7 @@ mod tests {
             let declared = manifest["package"]["metadata"]["open-radio"]
                 .get("panic-budget")
                 .map(|budget| serde_json::to_value(budget).expect("TOML converts to JSON"));
-            contract_of_metadata(&metadata(declared.unwrap_or(Value::Null)), "image")
+            contract_of(metadata(declared.unwrap_or(Value::Null)), "image")
                 .map_err(|error| format!("{name}: {error}"))?;
         }
         Ok(())
@@ -131,9 +143,7 @@ mod tests {
             if missing {
                 metadata["packages"][2]["metadata"] = Value::Null;
             }
-            let error = contract_of_metadata(&metadata, "image")
-                .unwrap_err()
-                .to_string();
+            let error = contract_of(metadata, "image").unwrap_err().to_string();
             assert_eq!(error, "image declares no panic budget");
         }
     }
@@ -148,7 +158,7 @@ mod tests {
             serde_json::json!({ "runtime": { "core": -1 } }),
             serde_json::json!(3),
         ] {
-            let error = contract_of_metadata(&metadata(declared), "image")
+            let error = contract_of(metadata(declared), "image")
                 .unwrap_err()
                 .to_string();
             assert!(error.starts_with("image: "), "{error}");

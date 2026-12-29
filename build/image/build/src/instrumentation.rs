@@ -73,6 +73,84 @@ impl Class {
     }
 }
 
+/// The key of the package's own classes, and that of a feature's in its table.
+pub(crate) const KEY: &str = "instrumentation";
+/// The key of the tables by feature.
+pub(crate) const FEATURES: &str = "features";
+
+/// What a package declares of its classes.
+#[derive(Debug)]
+pub(crate) struct Declared {
+    /// Those of every build.
+    own: BTreeSet<Class>,
+    /// Those that a feature brings, by its name.
+    by_feature: Vec<(String, BTreeSet<Class>)>,
+}
+
+impl Declared {
+    /// What `package` says in the list `own` and in the tables `features`.
+    ///
+    /// # Errors
+    ///
+    /// A list is malformed, names an unknown class or one twice, or a feature's table has a key that nobody knows.
+    pub(crate) fn read(
+        package: &str,
+        own: Option<&Value>,
+        features: Option<&Value>,
+    ) -> Result<Self> {
+        let own = own
+            .map(|own| Instrumentation::classes_of(package, KEY, own))
+            .transpose()?
+            .unwrap_or_default();
+        let mut by_feature = Vec::new();
+        if let Some(tables) = features {
+            let tables = tables.as_object().ok_or_else(|| {
+                format!(
+                    "{package}: `{FEATURES}` is a table of the package's features, not {tables}"
+                )
+            })?;
+            for (feature, table) in tables {
+                let name = format!("{FEATURES}.{feature}");
+                let mut table = crate::manifest::Table::of(package, &name, Some(table))?;
+                let declared = table.take(KEY);
+                table.ended()?;
+                let classes = declared
+                    .map(|declared| {
+                        Instrumentation::classes_of(package, &format!("{name}.{KEY}"), declared)
+                    })
+                    .transpose()?;
+                by_feature.push((feature.clone(), classes.unwrap_or_default()));
+            }
+        }
+        Ok(Self { own, by_feature })
+    }
+
+    /// The classes of a build of `package`, which has `features`, with those of them that are `enabled`.
+    ///
+    /// # Errors
+    ///
+    /// A table names no feature of the package.
+    pub(crate) fn of_build(
+        &self,
+        package: &str,
+        features: &BTreeSet<String>,
+        enabled: &BTreeSet<String>,
+    ) -> Result<Instrumentation> {
+        let mut classes = self.own.clone();
+        for (feature, brought) in &self.by_feature {
+            if !features.contains(feature) {
+                return Err(
+                    format!("{package}: `{FEATURES}.{feature}` names no feature of it").into(),
+                );
+            }
+            if enabled.contains(feature) {
+                classes.extend(brought);
+            }
+        }
+        Ok(Instrumentation(classes))
+    }
+}
+
 /// The classes one image is built with; empty for an image that declares
 /// none.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -85,34 +163,14 @@ impl FromIterator<Class> for Instrumentation {
 }
 
 impl Instrumentation {
-    /// The classes a build of `application` has, from the workspace at
-    /// `root`: its package's own and those of the features it enables.
-    ///
-    /// # Errors
-    ///
-    /// `cargo metadata` fails, the workspace has no such package, or its
-    /// declaration is malformed (an unknown class, one named twice in a
-    /// list, a feature table for a feature the package does not have).
-    pub fn declared(
-        parent: oer_os_process::Parent,
-        root: &Path,
-        application: &crate::Application,
-    ) -> Result<Self> {
-        Self::of_build(
-            parent,
-            root,
-            &application.package,
-            &application.features,
-            application.default_features,
-        )
-    }
-
     /// The classes a build of `package` with `features` (and its defaults
     /// when `default_features`) has, from the workspace at `root`.
     ///
     /// # Errors
     ///
-    /// As [`Self::declared`].
+    /// `cargo metadata` fails, the workspace has no such package, or its
+    /// manifest is refused: an unknown key or class, one named twice in a
+    /// list, a feature table for a feature the package does not have.
     pub fn of_build(
         parent: oer_os_process::Parent,
         root: &Path,
@@ -120,55 +178,8 @@ impl Instrumentation {
         features: &[String],
         default_features: bool,
     ) -> Result<Self> {
-        Self::of_metadata(
-            &crate::manifest::workspace_metadata(parent, root)?,
-            package,
-            features,
-            default_features,
-        )
-    }
-
-    /// The classes of a build of `package` with `features` (and its
-    /// defaults when `default_features`) in `metadata`, the output of
-    /// `cargo metadata --format-version 1`.
-    pub(crate) fn of_metadata(
-        metadata: &Value,
-        package: &str,
-        features: &[String],
-        default_features: bool,
-    ) -> Result<Self> {
-        let mut classes = BTreeSet::new();
-        if let Some(declared) = crate::manifest::declared(metadata, package, "instrumentation")? {
-            classes.extend(Self::classes_of(package, "instrumentation", declared)?);
-        }
-        let Some(tables) = crate::manifest::declared(metadata, package, "features")? else {
-            return Ok(Self(classes));
-        };
-        let tables = tables.as_object().ok_or_else(|| {
-            format!("{package}: `features` is a table of the package's features, not {tables}")
-        })?;
-        let package_features = crate::manifest::package_features(metadata, package)?;
-        let enabled =
-            crate::manifest::enabled_features(metadata, package, features, default_features)?;
-        for (feature, table) in tables {
-            if !package_features.contains(feature) {
-                return Err(
-                    format!("{package}: `features.{feature}` names no feature of it").into(),
-                );
-            }
-            let Some(declared) = table.get("instrumentation") else {
-                continue;
-            };
-            let named = Self::classes_of(
-                package,
-                &format!("features.{feature}.instrumentation"),
-                declared,
-            )?;
-            if enabled.contains(feature) {
-                classes.extend(named);
-            }
-        }
-        Ok(Self(classes))
+        crate::manifest::Manifest::read(parent, root, package)?
+            .instrumentation(features, default_features)
     }
 
     /// The classes one list `key` of `package` names.
@@ -214,17 +225,27 @@ impl Instrumentation {
 mod tests {
     use super::*;
 
+    fn of_metadata(
+        metadata: Value,
+        package: &str,
+        features: &[String],
+        default_features: bool,
+    ) -> Result<Instrumentation> {
+        crate::manifest::Manifest::of(metadata, package)?
+            .instrumentation(features, default_features)
+    }
+
     fn metadata(instrumentation: Value) -> Value {
         serde_json::json!({ "packages": [
-            { "name": "other", "metadata": null },
-            { "name": "image", "metadata": { "open-radio": { "instrumentation": instrumentation } } },
+            { "name": "other", "features": {}, "metadata": null },
+            { "name": "image", "features": {}, "metadata": { "open-radio": { "instrumentation": instrumentation } } },
         ] })
     }
 
     #[test]
     fn an_image_builds_with_the_classes_it_declares() {
-        let declared = Instrumentation::of_metadata(
-            &metadata(serde_json::json!(["debug-control", "trace"])),
+        let declared = of_metadata(
+            metadata(serde_json::json!(["debug-control", "trace"])),
             "image",
             &[],
             true,
@@ -239,8 +260,8 @@ mod tests {
             ["--cfg oer_trace", "--cfg oer_debug_control"]
         );
         assert_eq!(declared.cache_name(), "cargo-trace-debug-control");
-        let control = Instrumentation::of_metadata(
-            &metadata(serde_json::json!(["debug-control"])),
+        let control = of_metadata(
+            metadata(serde_json::json!(["debug-control"])),
             "image",
             &[],
             true,
@@ -254,8 +275,8 @@ mod tests {
 
     #[test]
     fn fault_injection_adds_its_own_cfg_and_no_debug_control() {
-        let declared = Instrumentation::of_metadata(
-            &metadata(serde_json::json!(["trace", "fault-injection"])),
+        let declared = of_metadata(
+            metadata(serde_json::json!(["trace", "fault-injection"])),
             "image",
             &[],
             true,
@@ -283,13 +304,8 @@ mod tests {
                 "cargo-profile",
             ),
         ] {
-            let declared = Instrumentation::of_metadata(
-                &metadata(serde_json::json!([name])),
-                "image",
-                &[],
-                true,
-            )
-            .unwrap();
+            let declared =
+                of_metadata(metadata(serde_json::json!([name])), "image", &[], true).unwrap();
             assert_eq!(declared.classes().collect::<Vec<_>>(), [class]);
             assert_eq!(declared.rustflags().collect::<Vec<_>>(), [cfg]);
             assert_eq!(declared.cache_name(), cache);
@@ -298,8 +314,7 @@ mod tests {
 
     #[test]
     fn an_image_that_declares_nothing_builds_without_instrumentation() {
-        let none =
-            Instrumentation::of_metadata(&metadata(Value::Null), "other", &[], true).unwrap();
+        let none = of_metadata(metadata(Value::Null), "other", &[], true).unwrap();
         assert_eq!(none, Instrumentation::default());
         assert_eq!(none.rustflags().count(), 0);
         // Its cache is the one every plain image shares.
@@ -314,12 +329,12 @@ mod tests {
             (serde_json::json!(["trace", "trace"]), "twice"),
             (serde_json::json!("trace"), "a list of class names"),
         ] {
-            let error = Instrumentation::of_metadata(&metadata(declared), "image", &[], true)
+            let error = of_metadata(metadata(declared), "image", &[], true)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(expected), "{error}");
         }
-        let error = Instrumentation::of_metadata(&metadata(Value::Null), "missing", &[], true)
+        let error = of_metadata(metadata(Value::Null), "missing", &[], true)
             .unwrap_err()
             .to_string();
         assert!(error.contains("no package missing"), "{error}");
@@ -336,13 +351,14 @@ mod tests {
             let package = &manifest["package"];
             serde_json::json!({
                 "name": package["name"].as_str().unwrap(),
+                "features": {},
                 "metadata": package.get("metadata"),
             })
         })
         .collect();
         let metadata = serde_json::json!({"packages": packages});
         let classes = |package| {
-            Instrumentation::of_metadata(&metadata, package, &[], true)
+            of_metadata(metadata.clone(), package, &[], true)
                 .unwrap()
                 .classes()
                 .collect::<Vec<_>>()
@@ -371,7 +387,7 @@ mod tests {
     fn a_build_has_the_classes_of_the_features_it_enables() {
         let classes = |features: &[&str], default: bool| {
             let features: Vec<String> = features.iter().map(|f| (*f).to_owned()).collect();
-            Instrumentation::of_metadata(&featured(), "image", &features, default)
+            of_metadata(featured(), "image", &features, default)
                 .unwrap()
                 .classes()
                 .collect::<Vec<_>>()
@@ -396,14 +412,14 @@ mod tests {
         let mut unknown_class = featured();
         unknown_class["packages"][0]["metadata"]["open-radio"]["features"]["trace"]["instrumentation"] =
             serde_json::json!(["sampler"]);
-        let error = Instrumentation::of_metadata(&unknown_class, "image", &[], false)
+        let error = of_metadata(unknown_class, "image", &[], false)
             .unwrap_err()
             .to_string();
         assert!(error.contains("no instrumentation class"), "{error}");
         let mut unknown_feature = featured();
         unknown_feature["packages"][0]["metadata"]["open-radio"]["features"]["probe"] =
             serde_json::json!({ "instrumentation": ["trace"] });
-        let error = Instrumentation::of_metadata(&unknown_feature, "image", &[], true)
+        let error = of_metadata(unknown_feature, "image", &[], true)
             .unwrap_err()
             .to_string();
         assert!(error.contains("names no feature"), "{error}");

@@ -217,6 +217,11 @@ to the runtime's build in `OER_RADIO`, over whatever the environment has, and th
 puts the radio together renders them as constants. An image that names none gets a word by which that recipe
 refuses. What does not go through the pipeline has its numbers in `.cargo/config.toml`.
 
+The pipeline reads `[package.metadata.open-radio]` once a build, all of it in one type
+(`manifest::Declared`), and hands each part on. A key that nobody knows fails the build, at every depth, with the
+names of those that there are; so does `cargo fw cfgs`, and the layer tests hold every package of the tree to it, those that no pipeline
+builds among them.
+
 An application package may declare instrumentation classes in its manifest,
 `[package.metadata.open-radio] instrumentation = ["trace"]`: `trace` (what
 happened and execution cost: values and events collected by the image),
@@ -226,7 +231,7 @@ idle account: two clock reads and three stores a wake, nothing a poll or a
 frame) and `profile` (who called the code that a sampler of the program
 counter interrupted: one store at the entry of every row's interrupt, and four octets of
 SRAM a hart). The
-pipeline reads the declaration with `cargo metadata` and compiles the
+pipeline compiles the
 runtime and the bootstrap with the classes' cfgs (`oer_trace`,
 `oer_debug_control`, `oer_fault_injection`, `oer_cpu_load`, `oer_profile`) in a compile cache of their own
 (`target/fw/cargo-<class>-…`); an image that declares none compiles none, in
