@@ -118,8 +118,9 @@ fn the_last_take_down_is_the_one_recorded_last() {
 /// words alone.
 #[test]
 fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
-    use crate::radio::phy::registers::journal::{RegModemClkEn, modem_bus_clock, with_phy_module};
+    use crate::radio::phy::registers::journal::with_phy_module;
     use oer_portable_machine_model::{Direction, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::radio::{RegModemClkEn, modem_bus_clock};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
     let log = JournalLog::new(FromFacts);
