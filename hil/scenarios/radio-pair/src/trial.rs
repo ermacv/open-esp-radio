@@ -273,7 +273,7 @@ fn fail(cx: &mut Cx<'_>, how: TrialFailure, at: u32) -> Result<Failed, Failure> 
     }
 }
 
-/// One poll of each stage that `how` reaches: between two numbers whose registrations fail at
+/// The first poll of each stretch of one stage that `how` reaches: between two numbers whose registrations fail at
 /// different stages the middle is asked, until they are neighbours.
 fn stages_of(cx: &mut Cx<'_>, how: TrialFailure, polls: u32) -> Result<Vec<Failed>, Failure> {
     let last = polls.saturating_sub(1);
@@ -310,7 +310,10 @@ fn stages_of(cx: &mut Cx<'_>, how: TrialFailure, polls: u32) -> Result<Vec<Faile
     );
     let mut stages: Vec<Failed> = Vec::new();
     for failed in asked.into_values() {
-        if !stages.iter().any(|one| one.stage() == failed.stage()) {
+        if stages
+            .last()
+            .is_none_or(|one: &Failed| one.stage() != failed.stage())
+        {
             stages.push(failed);
         }
     }
@@ -322,7 +325,8 @@ fn found(cx: &mut Cx<'_>) -> Result<Vec<(TrialFailure, Failed)>, Failure> {
     let whole = fail(cx, TrialFailure::Time, u32::MAX)?;
     keep(cx, RECEIVER, "trial/whole", &whole);
     let mut found = Vec::new();
-    for how in [TrialFailure::Time, TrialFailure::Gate] {
+    // Not the gate: with the master's clock closed the hart hangs at its first word.
+    for how in [TrialFailure::Time] {
         for failed in stages_of(cx, how, whole.polls)? {
             if failed.ended_well {
                 continue;
