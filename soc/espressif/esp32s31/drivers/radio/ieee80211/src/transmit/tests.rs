@@ -5,7 +5,7 @@
 extern crate std;
 
 use core::mem::MaybeUninit;
-use oer_ip_espressif_wifi_mac_block::with_open;
+use oer_ip_espressif_wifi_mac_block::{MacBackoff, with_open};
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -22,8 +22,8 @@ use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, Channel, ChannelWidth, EdcaParameterSet, GroupAt, Ieee80211Capabilities,
-    OnChannel, PairwiseAt, Protection, SingleAt, SupportedEdca,
+    BackoffDraw, Channel, ChannelWidth, CountsFrom, EdcaParameterSet, GroupAt,
+    Ieee80211Capabilities, OnChannel, PairwiseAt, Protection, SingleAt, SupportedEdca,
 };
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::he::BssColor;
@@ -1196,6 +1196,48 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
     });
 }
 
+/// A draw that counts from its start is written with the slots that the MAC has counted by then: 170 us behind the
+/// read of the end, 278 behind that end, and 27 slots of 9 us without the AIFS of 37.
+#[test]
+fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
+    let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::WMM_DEFAULT)
+        .expect("the standard's defaults fit");
+    let best_effort = WmmAccessCategory::BestEffort;
+    let failed = set.widened(best_effort, set.least(best_effort));
+    let drawn = |window, draw, counts| Contention {
+        counts,
+        ..set.contention(best_effort, window, BackoffDraw(draw))
+    };
+    bench!(|bench| {
+        let mut written = |contention: Contention<ModelCaps>| {
+            bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
+            bench.queues.take_on_air(MODEL_QUEUE);
+            bench.queues.end(MODEL_QUEUE);
+            assert!(matches!(bench.end(), Ending::Settled(1, _)));
+            bench.counter.pass(Duration::from_micros(170));
+            let written = bench.written(|bench| {
+                let laid = bench.lay::<Station>(FIRST, None, Length::constant::<24>());
+                minting(|on| {
+                    let ppdu = acked(on, RATE);
+                    bench.linked(QUEUE, |rooms, free| {
+                        let linked = free.link_single(given(rooms, (FIRST, laid)), &ppdu);
+                        let (_, lifetime) = self::contention();
+                        linked.start(1, protection(1), None, contention, lifetime);
+                    });
+                });
+            });
+            bench.queues.take_on_air(MODEL_QUEUE);
+            bench.queues.end(MODEL_QUEUE);
+            assert!(matches!(bench.end(), Ending::Settled(1, _)));
+            written
+        };
+        let repeat = written(drawn(failed, 5, CountsFrom::Start));
+        let wide = set.widened(best_effort, failed);
+        assert_eq!(repeat, written(drawn(wide, 27 + 5, CountsFrom::Idle)));
+        assert_ne!(repeat, written(drawn(failed, 5, CountsFrom::Idle)));
+    });
+}
+
 /// An HE single goes in the S-MPDU container, which its entry names before
 /// the queue is started; the same buffer's next frame at a non-HT rate in
 /// the plain one.
@@ -1273,7 +1315,7 @@ fn assert_programmed<M: RadioPlaces, B: Brand<Window = DmaWindow>>(
     };
     let program = minting(|on| {
         let ppdu = burst(on, burst_rate(), SPACING);
-        let settings = settings(contention, lifetime, interface, key);
+        let settings = settings(contention, lifetime, interface, key, None);
         program::burst(&ppdu)
             .of(ampdu)
             .program(protection(chain), settings, bench.powers)
