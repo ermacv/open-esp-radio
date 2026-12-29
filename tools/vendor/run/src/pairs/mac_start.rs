@@ -103,7 +103,6 @@ pub const PAIR: Pair<Cold> = Pair {
         "the two interface addresses follow, and both contexts are closed",
         "the wait for the ready edge has a bound",
         "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
-        "the address check of two contexts goes off a store earlier",
     ],
     expected: super::Expected::Call(|vendor| expected(FILL, vendor)),
 };
@@ -332,7 +331,6 @@ mod word {
     /// An interface's receive policy and its BSSID's high word, the station's.
     pub const POLICY: Offset = Offset::new(0x0d8);
     pub const BSSID_HIGH: Offset = Offset::new(0x004);
-    pub const THIRD_BSSID_HIGH: Offset = Offset::new(0x014);
 }
 
 /// The walker's enable in its control word; the core's four gates; the stop
@@ -487,9 +485,6 @@ pub(super) const GONE: [Gone; 36] = {
 /// 10. **One interrupt tells of eight units of a PPDU** ([`word::RECEIVE_CONTROL`], bits 15:8), where
 ///     the vendor stores one. SOURCE: the owner's word, 2026-12-28;
 ///     `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
-/// 11. **The address check of the station's context and of the third goes off a store earlier.** Of each the vendor
-///     clears `INTERFACE_IS_SOFT_AP`, then a policy's bit, then the check; ours clears the check with the first. The
-///     word ends the same, the core held. Not a decision: found by [`OTHER_BITS`], for from [`FILL`] the bit is zero.
 fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -502,22 +497,14 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut powers = Vec::new();
     let mut steps: Vec<Step> = changed(words::RX_CONTROL, fill, fill & !WALKER_ENABLE).into();
     let mut handshake = 0_u8;
-    let mut checked = std::collections::BTreeSet::new();
     for step in left_out(vendor, &GONE) {
         let Some(made) = access(&step) else {
             steps.push(step);
             continue;
         };
-        // What ours took off before the vendor does: the walker's enable (1), and two contexts' address check (11).
+        // What ours took off before the vendor does: the walker's enable (1).
         let off = match mac(&made) {
             Some(words::RX_CONTROL) => WALKER_ENABLE,
-            Some(word::BSSID_HIGH | word::THIRD_BSSID_HIGH)
-                if made.direction == Direction::Write =>
-            {
-                checked.insert(made.offset);
-                ADDRESS_CHECK
-            }
-            Some(offset) if checked.contains(&offset) => ADDRESS_CHECK,
             _ => 0,
         };
         let made = RawAccess {
