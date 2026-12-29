@@ -38,6 +38,11 @@ id = "HW31_S31_TSENS_INJECTION_20261027"
 description = "SOURCE: s31-c rev0, hw31-20261027-pb1e-03-inject-250..264, sourcee4d719ab (current285..299):15 cold omission/injection arms for bit 23, bit 9, pair, one/zero/repeats50/500us. Verified DAC11/15 and ongoing OUT response remain; READY0/CLK_CONF1. No distinct per-write or zero-controlled effect identified. Single traces do not establish equivalence, command/latch/gate identity, pulse width or ignored-write semantics. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-analog-pmu.toml (source HW31_S31_TSENS_INJECTION_20261027)."
 
 [[sources]]
+id = "HW_S31_TSENS_TAKE_20261229"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev v0.0, branch measure/743-the-sensor-s-take at 6a6684e71 and e64c205e3, 2026-12-29, two runs, a power cycle and then 6 and 8 resets over USB; logs SHA-256 1e681711f1f2e7722e362a9fa77b9db9f457e16bf79d1cdcd0918b1e22efc957 and e06ae5873cc9931660001147511c3964e7e7b9f41247b9e181f02d529910b1e2. Each start left the sensor to the next in one of three states: on (CTRL.POWER_UP and its clock set), its clock shut with POWER_UP set, or off. Found so by the next start's bootstrap in 14 of 14: the reset keeps the words of LP_TSENS and of LP_PERICLKRST.TSENS_CTRL. Behind the take, which opens the clock, clears POWER_UP and shuts the clock and the analog side, the three words read alike whatever was found: the clock's gate and the reset 0, PMU.ANA_PERI_PWR_CTRL 0, POWER_UP 0. Behind the power-on that follows OUT read 127 or 128 at once and 88 in 8 of 8 some 18 ms later (90 in 6 of 6 in the first run). ANA_PERI_PWR_CTRL reads 0xc0000000 at the entry of each start, though the last one left it 0. Not shown: the first start behind the power cycle, whose lines were lost; a sensor left on by the PHY's session."
+
+[[sources]]
 id = "ROM_REV0_PHY_TSENS"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_set_tsens_power_ at 0x2f825dc8 size 0x1c, phy_tsens_code_read at 0x2f825ee0 size 0x0c and phy_tsens_temp_read_local at 0x2f825f1e size 0x5e"
 

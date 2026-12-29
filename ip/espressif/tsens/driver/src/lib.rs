@@ -75,6 +75,8 @@ impl<'d, S: Supply> TemperatureSensor<'d, S> {
     /// Its clock is opened for that, and the switch-off shuts it: the sensor's own power is a word of
     /// its block, and a store there is lost behind a shut clock. So one state follows whatever was
     /// left, the sensor's power off among it.
+    ///
+    /// SOURCE(esp32s31): HW_S31_TSENS_TAKE_20261229.
     pub fn take(sensor: &'d mut Sensor<S::Place>, supply: &'d mut S) -> Self {
         supply.open_clock();
         drop(Core {
