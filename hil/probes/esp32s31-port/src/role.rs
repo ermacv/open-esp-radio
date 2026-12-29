@@ -106,7 +106,7 @@ pub(crate) fn peers_of(of: Interface) -> core::ops::Range<u8> {
 /// The buffers that are out at once.
 pub(crate) const LENT: usize = 4;
 /// The receive window of an agreement: it leaves staging places free.
-pub(crate) const WINDOW: usize = 16;
+pub(crate) const WINDOW: usize = 32;
 /// The longest payload behind an Ethernet header.
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.
@@ -279,7 +279,7 @@ fn addba(
             None => panic!("an Action is a management frame"),
         };
     const ASKED: BlockAckWindow = {
-        let window = BlockAckWindow::constant::<16>();
+        let window = BlockAckWindow::constant::<32>();
         if window.get() as usize != WINDOW {
             panic!("the window asked for is the one that a board of ours grants");
         }

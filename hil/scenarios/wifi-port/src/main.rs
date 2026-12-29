@@ -477,35 +477,42 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
         check(set == RateSet::Set, format!("chains: {role}: {set:?}"))?;
     }
     channel_is_clear(cx, "chains")?;
-    for (from, to) in [(station, AP), (AP, station)] {
-        for octets in [1_500_u32, 0] {
-            // A bin is 16 us.
-            let _ = counted(cx, from, (None, 5_120, octets))?;
-            let (mut acknowledged, mut aggregates, mut lost, mut whole) = (0_u32, 0_u32, 0_u32, 0);
-            for round in 0..20_u16 {
-                let send = Send {
-                    to: 0,
-                    first: round.saturating_mul(FRAMES),
-                    frames: FRAMES,
-                    pace: Pace::AtOnce,
-                    category: Category::BestEffort,
-                };
-                let sent = cx.device(from)?.call(send, STEP)?;
-                let settled = settled(from, sent)?;
-                acknowledged = acknowledged.saturating_add(settled.acknowledged.into());
-                aggregates = aggregates.saturating_add(settled.aggregates.into());
-                lost = lost.saturating_add(settled.lost.into());
-                whole = whole.max(settled.longest);
-                take(cx, to)?;
+    for (rate, name) in [(Rate::HtMcs7Wide, "ht40"), (Rate::HtMcs7, "ht20")] {
+        for role in [station, AP] {
+            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("chains: {role}: {set:?}"))?;
+        }
+        for (from, to) in [(station, AP), (AP, station)] {
+            for octets in [1_500_u32, 0] {
+                // A bin is 16 us.
+                let _ = counted(cx, from, (None, 5_120, octets))?;
+                let (mut acknowledged, mut aggregates, mut lost, mut whole) =
+                    (0_u32, 0_u32, 0_u32, 0);
+                for round in 0..5_u16 {
+                    let send = Send {
+                        to: 0,
+                        first: round.saturating_mul(2_000),
+                        frames: 2_000,
+                        pace: Pace::AtOnce,
+                        category: Category::BestEffort,
+                    };
+                    let sent = cx.device(from)?.call(send, STEP)?;
+                    let settled = settled(from, sent)?;
+                    acknowledged = acknowledged.saturating_add(settled.acknowledged.into());
+                    aggregates = aggregates.saturating_add(settled.aggregates.into());
+                    lost = lost.saturating_add(settled.lost.into());
+                    whole = whole.max(settled.longest);
+                    take(cx, to)?;
+                }
+                let seen = counted(cx, from, (None, 5_120, 0))?;
+                keep(
+                    cx,
+                    from,
+                    &format!("chains/{name}/{octets}/sent"),
+                    &(acknowledged, aggregates, lost, whole),
+                );
+                keep(cx, from, &format!("chains/{name}/{octets}/counted"), &seen);
             }
-            let seen = counted(cx, from, (None, 5_120, 0))?;
-            keep(
-                cx,
-                from,
-                &format!("chains/{octets}/sent"),
-                &(acknowledged, aggregates, lost, whole),
-            );
-            keep(cx, from, &format!("chains/{octets}/counted"), &seen);
         }
     }
     all_stop(cx)

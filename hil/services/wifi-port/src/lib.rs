@@ -28,7 +28,7 @@ pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
 pub const BEACON_MICROS: u32 = BEACON_UNITS as u32 * 1_024;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
-pub const MOST_FRAMES: u16 = 200;
+pub const MOST_FRAMES: u16 = 2_000;
 /// The clients that an access point has places for.
 pub const CLIENTS: usize = 4;
 /// The most peers a board has: a radio that is both has its own access point besides, which is its
@@ -502,6 +502,8 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// The same at 40 MHz.
+    HtMcs7Wide,
     /// HT at MCS 0, else the same.
     HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
