@@ -23,7 +23,6 @@ use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{EndIs, Read, read};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Answers, Datum, Devices, Made, Pair, Start, Step, Structures, structure};
@@ -169,7 +168,6 @@ fn run_ours<'c>(
     case: Detail,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _: RadioMemories,
 ) -> Result<Made, String> {
     let status = match case.of {
         Error::Tx => U32::constant::<4>(),

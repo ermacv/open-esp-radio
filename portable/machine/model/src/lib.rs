@@ -2,18 +2,20 @@
 //! over host memory, the device models that answer its reads, and the
 //! comparison of two runs.
 //!
-//! A test makes a [`JournalLog`] with its [`Answers`] (its device models),
-//! adds one memory for each [`Region`] of the hardware it stands for
-//! ([`JournalLog::block`]), and places register blocks over them through
-//! `portable/machine/mmio`'s hooked placement (`Block::hooked`). Several blocks or
-//! parts may stand over one memory, as several parts of one device block
-//! stand over its words. Each access is then an [`Access`]: the memory's
+//! A test makes a [`JournalLog`] with its [`Answers`] (its device models)
+//! and places register blocks over it through
+//! `portable/machine/mmio`'s hooked placement (`Block::hooked`), whose type
+//! names the instance. The journal has one memory an instance, made as the
+//! first block stands over it, every word its fill ([`JournalLog::fill`]). So
+//! several blocks or parts of one instance stand over one memory, as they
+//! stand over the device's words, and none stands over another's. Code that is
+//! executed and reaches the blocks by address finds only the memories that are
+//! there: its test makes them before ([`JournalLog::block`]). Each access is then an [`Access`]: the memory's
 //! region, the byte offset, its width, its direction and its value.
 //!
-//! A region is a value made once, from the instance it stands for: its base
-//! address and its bytes, and a name for a difference's message alone. It
-//! names no kind of contents; a model knows a block by its region, never by
-//! its name.
+//! A region is a value of the instance it stands for ([`Region::of`]): its base
+//! address and its bytes, by which two are the same, and a name for a
+//! difference's message alone.
 //!
 //! - A write stores its value in the memory, then tells the answers of it
 //!   ([`Answers::written`]) with the run's time, so a model keeps its
@@ -67,10 +69,10 @@ extern crate alloc;
 
 pub mod host_idle;
 
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::Cell, fmt::Debug};
 
-use oer_portable_machine_mmio::{Fence, hook::Hook};
+use oer_portable_machine_mmio::{Fence, Instance, hook::Hook};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Instant};
@@ -217,9 +219,9 @@ impl EntryIndex {
 /// The byte offset mmio's hooked placement hands the journal, as an
 /// [`Offset`]: its low 32 bits.
 ///
-/// PROOF: mmio hands a hook only offsets below [`Hook::bytes`] of the
-/// memory, which are its region's bytes rounded up to whole words, and
-/// [`Region::new`] refuses a region that does not end inside the 32-bit
+/// PROOF: mmio hands a hook only offsets below [`Instance::BYTES`] of the
+/// memory's instance, rounded up to whole words, and
+/// [`Region::of`] refuses a region that does not end inside the 32-bit
 /// space, so its bytes are below 2^32 and their whole words at most 2^32:
 /// every offset handed is below 2^32 and keeps all its bits. Above, it
 /// would keep its low 32 bits.
@@ -248,28 +250,92 @@ pub enum Direction {
 
 /// A region of the address space a journal's memory stands for: its base
 /// address and its bytes, and a name for a difference's message alone.
-/// Two regions are the same when all three are; a test makes each once,
-/// from the instance it stands for, and compares regions, never names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Two regions are the same when their base and their bytes are.
+#[derive(Clone, Copy)]
 pub struct Region {
-    name: &'static str,
+    name: Name,
     base: Address<Image>,
     bytes: usize,
 }
 
+/// Where a region's name is from.
+#[derive(Clone, Copy)]
+enum Name {
+    Said(&'static str),
+    /// The path of the instance's type, whose last word it is.
+    OfType(fn() -> &'static str),
+}
+
+impl PartialEq for Region {
+    fn eq(&self, other: &Self) -> bool {
+        self.base == other.base && self.bytes == other.bytes
+    }
+}
+
+impl Eq for Region {}
+
+impl Debug for Region {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("Region")
+            .field("name", &self.name())
+            .field("base", &self.base)
+            .field("bytes", &self.bytes)
+            .finish()
+    }
+}
+
 impl Region {
+    /// The region of the instance `I`. An instance that does not end inside the 32-bit space does not build.
+    pub const fn of<I: Instance>() -> Self {
+        const {
+            let base = match Address::of_usize(I::BASE) {
+                Some(base) => base,
+                None => panic!("an instance's base fits 32 bits"),
+            };
+            match Self::new("", base, I::BYTES) {
+                Some(region) => Self {
+                    name: Name::OfType(core::any::type_name::<I>),
+                    ..region
+                },
+                None => panic!("an instance ends inside the 32-bit space"),
+            }
+        }
+    }
+
     /// The region of `bytes` bytes from `base`, named `name`: none where it
     /// does not end inside the 32-bit space.
     pub const fn new(name: &'static str, base: Address<Image>, bytes: usize) -> Option<Self> {
         match Offset::of_usize(bytes) {
-            Some(extent) if base.checked_add(extent).is_some() => Some(Self { name, base, bytes }),
+            Some(extent) if base.checked_add(extent).is_some() => Some(Self {
+                name: Name::Said(name),
+                base,
+                bytes,
+            }),
             _ => None,
         }
     }
 
     /// Its name, for a message.
-    pub const fn name(self) -> &'static str {
-        self.name
+    pub fn name(self) -> &'static str {
+        match self.name {
+            Name::Said(name) => name,
+            Name::OfType(path) => path().rsplit("::").next().unwrap_or_default(),
+        }
+    }
+
+    /// Whether an address lies in both.
+    fn overlaps(self, other: Self) -> bool {
+        let last = |region: Self| {
+            let bytes = Offset::of_usize(region.bytes)?;
+            region
+                .base
+                .checked_add(Offset::new(bytes.get().checked_sub(1)?))
+        };
+        match (last(self), last(other)) {
+            (Some(ours), Some(theirs)) => self.base <= theirs && other.base <= ours,
+            _ => false,
+        }
     }
 
     /// Its base address.
@@ -284,9 +350,10 @@ impl Region {
 }
 
 /// The region of a memory a journal does not hold: a [`JournalBlock`] of
-/// another journal.
+/// another journal, or an instance whose addresses another region of this one has already
+/// ([`first_difference`] takes an access of it for a difference).
 const UNHELD: Region = Region {
-    name: "unheld",
+    name: Name::Said("unheld"),
     base: Address::new(0),
     bytes: 0,
 };
@@ -450,7 +517,9 @@ impl Answers for AsWritten {
 /// The journal: the memories, the answers and the record of accesses, the
 /// test's marks of type `M` among them, and the labels of its steps.
 pub struct JournalLog<A: Answers, M = Unmarked> {
-    memories: Vec<Memory>,
+    memories: Cell<Vec<Rc<Memory>>>,
+    /// What every word of a memory holds that is made from now on.
+    fill: Cell<u32>,
     answers: A,
     /// The run's time.
     time: RunTime,
@@ -476,7 +545,8 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// whose test marks it with values of `M`.
     pub fn marked(answers: A) -> Self {
         Self {
-            memories: Vec::new(),
+            memories: Cell::new(Vec::new()),
+            fill: Cell::new(0),
             answers,
             time: RunTime::default(),
             readings: Cell::new(None),
@@ -486,17 +556,36 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
-    /// Add a memory for `region`, every word `fill`.
-    pub fn block(&mut self, region: Region, fill: u32) -> JournalBlock {
-        let words = (0..region.bytes.saturating_add(3) / 4)
-            .map(|_| Word {
-                value: Cell::new(fill),
-            })
-            .collect();
-        self.memories.push(Memory { region, words });
-        JournalBlock {
-            index: self.memories.len().wrapping_sub(1),
+    /// Fill the memories that are made from now on with `fill`, every word; with zero until it is said.
+    pub fn fill(&self, fill: u32) {
+        self.fill.set(fill);
+    }
+
+    /// Make the memory of `region`, every word `fill`: before a block of its instance stands over it, where it is
+    /// filled otherwise than the rest, and for code that reaches it by address. None where a memory has one of its
+    /// addresses already.
+    pub fn block(&self, region: Region, fill: u32) -> Option<JournalBlock> {
+        let mut memories = self.memories.take();
+        let index = memories.len();
+        let is_free = !memories.iter().any(|held| held.region.overlaps(region));
+        if is_free {
+            let words = (0..region.bytes.saturating_add(3) / 4)
+                .map(|_| Word {
+                    value: Cell::new(fill),
+                })
+                .collect();
+            memories.push(Rc::new(Memory { region, words }));
         }
+        self.memories.set(memories);
+        is_free.then_some(JournalBlock { index })
+    }
+
+    /// The memories, as they are now.
+    fn standing(&self) -> Vec<Rc<Memory>> {
+        let memories = self.memories.take();
+        let standing = memories.clone();
+        self.memories.set(memories);
+        standing
     }
 
     /// The answers the journal reads by: the test's device models, whose
@@ -637,9 +726,10 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         label
     }
 
-    /// Every memory with its words as they stand: the state the run left.
+    /// Every memory with its words as they stand, by address: the state the run left.
     pub fn memories(&self) -> Vec<(Region, Vec<u32>)> {
-        self.memories
+        let mut memories: Vec<_> = self
+            .standing()
             .iter()
             .map(|memory| {
                 (
@@ -647,16 +737,16 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                     memory.words.iter().map(|word| word.value.get()).collect(),
                 )
             })
-            .collect()
+            .collect();
+        memories.sort_by_key(|(region, _): &(Region, _)| region.base);
+        memories
     }
 
     /// The word at byte `offset` of the memory of `region`, as written so
     /// far.
     pub fn word(&self, region: Region, offset: Offset) -> Option<u32> {
-        let memory = self
-            .memories
-            .iter()
-            .find(|memory| memory.region == region)?;
+        let held = self.standing();
+        let memory = held.iter().find(|memory| memory.region == region)?;
         word_at(memory, offset).map(|word| word.value.get())
     }
 
@@ -664,7 +754,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// it, for a reader that reaches the memories by address (a machine's
     /// bus); none where no memory of the journal stands.
     pub fn block_at(&self, address: Address<Image>) -> Option<(JournalBlock, Offset)> {
-        self.memories
+        self.standing()
             .iter()
             .enumerate()
             .find_map(|(index, memory)| {
@@ -703,12 +793,15 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         self.count_accesses().saturating_add(count)
     }
 
-    fn memory(&self, block: JournalBlock) -> Option<&Memory> {
-        self.memories.get(block.index)
+    fn memory_of(&self, block: JournalBlock) -> Option<Rc<Memory>> {
+        let memories = self.memories.take();
+        let memory = memories.get(block.index).cloned();
+        self.memories.set(memories);
+        memory
     }
 
     fn region(&self, block: JournalBlock) -> Region {
-        self.memory(block).map_or(UNHELD, |memory| memory.region)
+        self.memory_of(block).map_or(UNHELD, |memory| memory.region)
     }
 
     /// The models' answer to a read of `width` at `offset` of `memory`,
@@ -719,7 +812,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             offset,
             width,
             now: self.time.now(),
-            written: value_at(self.memory(memory), offset, width),
+            written: value_at(self.memory_of(memory).as_deref(), offset, width),
         };
         match width {
             Width::Word => self.answers.answer(&read),
@@ -753,9 +846,8 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             Width::Word => value,
             Width::Byte => value & 0xff,
         };
-        let word = self
-            .memory(memory)
-            .and_then(|memory| word_at(memory, offset));
+        let held = self.memory_of(memory);
+        let word = held.as_deref().and_then(|memory| word_at(memory, offset));
         let region = self.region(memory);
         let mut told = Write {
             region,
@@ -835,9 +927,16 @@ impl<A: Answers, M: Copy> Timer for JournalLog<A, M> {
 impl<A: Answers, M: Copy> Hook for JournalLog<A, M> {
     type Memory = JournalBlock;
 
-    fn bytes(&self, memory: JournalBlock) -> usize {
-        self.memory(memory)
-            .map_or(0, |memory| memory.words.len().saturating_mul(4))
+    fn memory<I: Instance>(&self) -> JournalBlock {
+        let region = Region::of::<I>();
+        let held = self
+            .standing()
+            .iter()
+            .position(|held| held.region == region);
+        held.map(|index| JournalBlock { index })
+            .or_else(|| self.block(region, self.fill.get()))
+            // Another region has its addresses: no memory is it.
+            .unwrap_or(JournalBlock { index: usize::MAX })
     }
 
     fn load(&self, memory: JournalBlock, offset: usize) -> u32 {
@@ -898,8 +997,13 @@ pub struct Difference<M> {
     pub label: Option<&'static str>,
 }
 
+fn is_unheld<M>(entry: &Entry<M>) -> bool {
+    matches!(entry, Entry::Access(access) if access.region == UNHELD)
+}
+
 /// The first entry at which `first` and `second` differ; none when they
-/// are the same entries in the same order.
+/// are the same entries in the same order. An access of a memory that its journal does not hold is a difference
+/// whatever stands beside it: its test placed two instances over one address.
 pub fn first_difference<M: Copy + Eq>(
     first: &[Entry<M>],
     second: &[Entry<M>],
@@ -907,7 +1011,7 @@ pub fn first_difference<M: Copy + Eq>(
     let index = first
         .iter()
         .zip(second)
-        .position(|(a, b)| a != b)
+        .position(|(a, b)| a != b || is_unheld(a))
         .unwrap_or(first.len().min(second.len()));
     let difference = Difference {
         index: EntryIndex(index),

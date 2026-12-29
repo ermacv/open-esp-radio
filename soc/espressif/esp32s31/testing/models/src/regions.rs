@@ -1,81 +1,66 @@
-//! The regions the tests place over a journal of register accesses: one
-//! module a block, named as its PAC instance, whose `REGION` is made from
-//! that one name: the instance's name, base address and bytes. A model or
-//! a test knows a block by its region, never by its name, which is for a
-//! difference's message alone.
+//! The regions of the chip's instances, as the journal of register accesses has them: one
+//! module a block, named as its PAC instance, whose `REGION` is that instance's. A model or
+//! a test knows a block by its region.
 
 use oer_portable_machine_model::Region;
-use oer_portable_values_address_space::{Address, Image};
 use oer_soc_espressif_esp32s31_pac::instances;
 
-/// A position of the image's address space: an instance's base.
-type Base = Address<Image>;
-
-/// For each PAC instance named, a module of its name whose `REGION` is
-/// that instance's, made from the one name so that it cannot cite two.
+/// For each PAC instance named, a module of its name whose `REGION` is that instance's.
 macro_rules! regions {
-    ($($instance:ident),* $(,)?) => {
+    ($($module:ident: $instance:ident),* $(,)?) => {
         $(
-            #[doc = concat!("The `", stringify!($instance), "` instance.")]
-            pub mod $instance {
-                use super::{Base, Region, instances};
+            #[doc = concat!("The `", stringify!($module), "` instance.")]
+            pub mod $module {
+                use super::Region;
+                /// The instance, for a part that a test places over a journal: a name, which gives no access.
+                pub use super::instances::$instance as Instance;
 
-                /// The instance's region: its name, base address and bytes.
-                pub const REGION: Region = match Base::of_usize(instances::$instance::BASE) {
-                    Some(base) => match Region::new(
-                        stringify!($instance),
-                        base,
-                        instances::$instance::SIZE,
-                    ) {
-                        Some(region) => region,
-                        None => panic!("an instance ends inside the 32-bit space"),
-                    },
-                    None => panic!("an instance's base fits 32 bits"),
-                };
+                /// The instance's region.
+                pub const REGION: Region = Region::of::<Instance>();
             }
         )*
     };
 }
 
 regions! {
-    bt_bb,
-    bus_monitor,
-    cache,
-    cnnt_sys,
-    coex,
-    ecc,
-    efuse,
-    fe,
-    hp_apm,
-    hp_alive_sys,
-    hp_mem_apm,
-    hp_sys,
-    hp_sys_clkrst,
-    i2c_ana_mst,
-    i2c_ana_mst_mem,
-    iomux_mspi_pin,
-    lp_ana_peri,
-    lp_aon_clkrst,
-    lp_apm,
-    lp_periclkrst,
-    lp_sys,
-    lp_tsens,
-    lp_wdt,
-    memspi2,
-    memspi3,
-    modem_datadump,
-    modem_lpcon,
-    modem_pwr,
-    modem_syscon,
-    pmu,
-    pvt,
-    spi0,
-    spi1,
-    systimer,
-    timg0,
-    timg1,
-    trng,
-    usb_device,
-    wifi_bb,
-    wifi_mac,
+    bt_bb: BtBb,
+    bus_monitor: BusMonitor,
+    cache: Cache,
+    cnnt_sys: CnntSys,
+    coex: Coex,
+    ecc: Ecc,
+    efuse: Efuse,
+    fe: Fe,
+    hp_apm: HpApm,
+    hp_alive_sys: HpAliveSys,
+    hp_mem_apm: HpMemApm,
+    hp_sys: HpSys,
+    hp_sys_clkrst: HpSysClkrst,
+    i2c_ana_mst: I2cAnaMst,
+    i2c_ana_mst_mem: I2cAnaMstMem,
+    iomux_mspi_pin: IomuxMspiPin,
+    lp_ana_peri: LpAnaPeri,
+    lp_aon_clkrst: LpAonClkrst,
+    lp_apm: LpApm,
+    lp_periclkrst: LpPericlkrst,
+    lp_sys: LpSys,
+    lp_tsens: LpTsens,
+    lp_wdt: LpWdt,
+    memspi2: Memspi2,
+    memspi3: Memspi3,
+    modem_datadump: ModemDatadump,
+    modem_lpcon: ModemLpcon,
+    modem_pwr: ModemPwr,
+    modem_syscon: ModemSyscon,
+    pmu: Pmu,
+    pvt: Pvt,
+    spi0: Spi0,
+    spi1: Spi1,
+    systimer: Systimer,
+    timg0: Timg0,
+    timg1: Timg1,
+    trng: Trng,
+    usb_device: UsbDevice,
+    wifi_bb: WifiBb,
+    wifi_mac: WifiMac,
 }

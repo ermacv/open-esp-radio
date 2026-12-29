@@ -3,28 +3,27 @@
 
 use oer_portable_bus_contracts_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, JournalBlock, JournalLog};
+use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
 type Log = JournalLog<AsWritten>;
 
-fn journal(fill: u32) -> (Log, JournalBlock) {
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(regions::memspi2::REGION, fill);
-    (log, memory)
+fn journal(fill: u32) -> Log {
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
+    log
 }
 
 fn words(
     log: &Log,
-    memory: JournalBlock,
-) -> Memspi2Psram<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
-    Memspi2Psram::new(Block::hooked(log, memory).expect("the words"))
+) -> Memspi2Psram<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::Memspi2>> {
+    Memspi2Psram::new(Block::hooked_at(log, instances::Memspi2))
 }
 
 #[test]
@@ -50,17 +49,17 @@ fn a_divider_refuses_zero_and_what_eight_bits_cannot_count() {
 #[test]
 fn the_clock_divides_by_two_or_runs_undivided() {
     for fill in [0, u32::MAX] {
-        let (log, memory) = journal(fill);
-        let mut controller = PsramController::new(words(&log, memory));
+        let log = journal(fill);
+        let mut controller = PsramController::new(words(&log));
         controller.set_clock(ClockDivider::new(2).expect("two"));
-        let clock = words(&log, memory).read_sram_clk();
+        let clock = words(&log).read_sram_clk();
         assert_eq!(clock.sclk_equ_sysclk(), MspiClockDivision::Divided);
         assert_eq!(
             (clock.sclkcnt_n(), clock.sclkcnt_h(), clock.sclkcnt_l()),
             (1, 0, 1)
         );
         controller.set_clock(ClockDivider::Undivided);
-        let clock = words(&log, memory).read_sram_clk();
+        let clock = words(&log).read_sram_clk();
         assert_eq!(clock.sclk_equ_sysclk(), MspiClockDivision::Undivided);
         assert_eq!(
             (clock.sclkcnt_n(), clock.sclkcnt_h(), clock.sclkcnt_l()),
@@ -71,22 +70,19 @@ fn the_clock_divides_by_two_or_runs_undivided() {
 
 #[test]
 fn the_dll_is_enabled_in_both_timing_words() {
-    let (log, memory) = journal(0);
-    PsramController::new(words(&log, memory)).enable_dll();
-    let view = words(&log, memory);
+    let log = journal(0);
+    PsramController::new(words(&log)).enable_dll();
+    let view = words(&log);
     assert!(view.read_timing_cali().dll_timing_cali());
     assert!(view.read_smem_timing_cali().dll_timing_cali());
 }
 
 #[test]
 fn the_chip_select_holds_the_times_its_device_states() {
-    let (log, memory) = journal(0);
-    PsramController::new(words(&log, memory)).set_chip_select_timing(ChipSelectTiming::constant::<
-        4,
-        4,
-        3,
-    >());
-    let ac = words(&log, memory).read_smem_ac();
+    let log = journal(0);
+    PsramController::new(words(&log))
+        .set_chip_select_timing(ChipSelectTiming::constant::<4, 4, 3>());
+    let ac = words(&log).read_smem_ac();
     assert!(ac.cs_setup() && ac.cs_hold() && ac.split_trans_en());
     assert_eq!(
         (
@@ -117,13 +113,13 @@ const ACCESS: MappedAccess<OctalDdr> = MappedAccess {
 #[test]
 fn a_memory_without_a_mapped_write_clears_the_write_and_keeps_its_command_word() {
     for fill in [0, u32::MAX] {
-        let (log, memory) = journal(fill);
-        let found = words(&log, memory).read_sram_dwr_cmd();
-        PsramController::new(words(&log, memory)).configure_cache_access(&MappedAccess {
+        let log = journal(fill);
+        let found = words(&log).read_sram_dwr_cmd();
+        PsramController::new(words(&log)).configure_cache_access(&MappedAccess {
             write: MappedWrite::None,
             ..ACCESS
         });
-        let view = words(&log, memory);
+        let view = words(&log);
         let sctrl = view.read_cache_sctrl();
         assert!(!sctrl.cache_sram_usr_wcmd() && !sctrl.usr_wr_sram_dummy());
         assert_eq!(sctrl.sram_wdummy_cyclelen().get(), 0);
@@ -138,8 +134,8 @@ fn a_memory_without_a_mapped_write_clears_the_write_and_keeps_its_command_word()
 
 #[test]
 fn a_direction_without_dummy_cycles_and_a_shorter_address_are_written_as_given() {
-    let (log, memory) = journal(u32::MAX);
-    PsramController::new(words(&log, memory)).configure_cache_access(&MappedAccess {
+    let log = journal(u32::MAX);
+    PsramController::new(words(&log)).configure_cache_access(&MappedAccess {
         address_last_bit: Index::constant::<23>(),
         read: MappedCommand {
             opcode: Opcode::constant::<8, 0x0b>(),
@@ -147,7 +143,7 @@ fn a_direction_without_dummy_cycles_and_a_shorter_address_are_written_as_given()
         },
         ..ACCESS
     });
-    let view = words(&log, memory);
+    let view = words(&log);
     let sctrl = view.read_cache_sctrl();
     assert!(!sctrl.usr_rd_sram_dummy() && sctrl.usr_wr_sram_dummy());
     assert!(!sctrl.cache_usr_saddr_4byte(), "a 24-bit address");
@@ -171,9 +167,9 @@ fn a_direction_without_dummy_cycles_and_a_shorter_address_are_written_as_given()
 #[test]
 fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
     for fill in [0, u32::MAX] {
-        let (log, memory) = journal(fill);
-        PsramController::new(words(&log, memory)).configure_cache_access(&ACCESS);
-        let view = words(&log, memory);
+        let log = journal(fill);
+        PsramController::new(words(&log)).configure_cache_access(&ACCESS);
+        let view = words(&log);
         let sctrl = view.read_cache_sctrl();
         assert!(sctrl.cache_usr_saddr_4byte() && sctrl.sram_oct());
         assert!(sctrl.usr_rd_sram_dummy() && sctrl.usr_wr_sram_dummy());
@@ -209,25 +205,24 @@ fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
 
 fn mmu_words(
     log: &Log,
-    memory: JournalBlock,
-) -> Memspi2PsramMmu<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
-    Memspi2PsramMmu::new(Block::hooked(log, memory).expect("the words"))
+) -> Memspi2PsramMmu<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::Memspi2>> {
+    Memspi2PsramMmu::new(Block::hooked_at(log, instances::Memspi2))
 }
 
 #[test]
 fn a_psram_entry_needs_both_its_valid_and_its_access_flag() {
-    let (log, memory) = journal(0);
-    mmu_words(&log, memory).modify_mmu_item_content(|w| {
+    let log = journal(0);
+    mmu_words(&log).modify_mmu_item_content(|w| {
         w.set_valid().set_paddr(U32::constant::<5>());
     });
-    let mut mmu = PsramMmu::new(mmu_words(&log, memory));
+    let mut mmu = PsramMmu::new(mmu_words(&log));
     let index = EntryIndex::constant::<0>();
     assert_eq!(
         mmu.read_entry(index),
         Entry::Foreign,
         "valid without PSRAM access"
     );
-    mmu_words(&log, memory).modify_mmu_item_content(|w| {
+    mmu_words(&log).modify_mmu_item_content(|w| {
         w.clear_valid().set_access_psram();
     });
     assert_eq!(
@@ -240,11 +235,11 @@ fn a_psram_entry_needs_both_its_valid_and_its_access_flag() {
 #[test]
 fn a_page_is_written_valid_plaintext_psram_at_its_index() {
     for fill in [0, u32::MAX] {
-        let (log, memory) = journal(fill);
-        let mut mmu = PsramMmu::new(mmu_words(&log, memory));
+        let log = journal(fill);
+        let mut mmu = PsramMmu::new(mmu_words(&log));
         let index = EntryIndex::constant::<3>();
         mmu.write_entry(index, U32::constant::<5>());
-        let view = mmu_words(&log, memory);
+        let view = mmu_words(&log);
         assert_eq!(view.read_mmu_item_index().mmu_item_index(), 3);
         let content = view.read_mmu_item_content();
         assert!(content.valid() && content.access_psram() && !content.sensitive());

@@ -695,7 +695,7 @@ pub fn compare(
     hold: Option<Address<Space>>,
     detector: registration::Detector,
 ) -> Compared {
-    let (ours_log, memories) = registration::journal(detector);
+    let ours_log = registration::journal(detector);
     let mut part = Part::default();
     // Where ours begins what it makes before its compared part.
     let mut ahead = 0;
@@ -706,7 +706,6 @@ pub fn compare(
         // it off after the compared part, as the image's composition does.
         let first = registration::with_powered_sensor(
             &ours_log,
-            memories,
             || registration::settle_the_sensor(&counter),
             |_power_on, hardware| {
                 let tuned = match to_end(registration::ours(&counter, hardware, &mut state), POLLS)
@@ -736,9 +735,8 @@ pub fn compare(
         match first {
             // Behind the close the sensor's owner switched it off, and it is on again before the
             // wake.
-            Ok(First::Closed(tuned)) => registration::with_sensor_on_again(
+            First::Closed(tuned) => registration::with_sensor_on_again(
                 &ours_log,
-                memories,
                 || registration::settle_the_sensor(&counter),
                 |power_on, hardware| {
                     ahead = power_on;
@@ -747,11 +745,10 @@ pub fn compare(
                     })
                 },
             ),
-            Ok(First::Ended(ended)) => Ok(ended),
-            Err(error) => Err(error),
+            First::Ended(ended) => ended,
         }
     };
-    let (vendor_log, _memories) = registration::journal(detector);
+    let vendor_log = registration::journal(detector);
     let parents = registration::extents(image, family.parent().as_slice());
     let standing = crate::pairs::standing(image);
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();

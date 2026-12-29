@@ -16,7 +16,6 @@ use oer_ip_espressif_wifi_mac_block::{MacAifsn, MacBackoff, MacTxQueueIndex};
 use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::bits::{U8, U16};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step, Structures, structure};
@@ -91,19 +90,21 @@ fn run_ours<'c>(
     Of(interface): Of,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let (aifsn, backoff) = ours(interface);
-    with_open(log, memories.wifi_mac(), |mac| {
-        mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
-            .configure_edca(
-                QUEUE,
-                MacAifsn::slots(aifsn),
-                MacBackoff::slots(backoff),
-                interface,
-            );
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
+                .configure_edca(
+                    QUEUE,
+                    MacAifsn::slots(aifsn),
+                    MacBackoff::slots(backoff),
+                    interface,
+                );
+        },
+    );
     Ok(Made::accesses(log))
 }
 

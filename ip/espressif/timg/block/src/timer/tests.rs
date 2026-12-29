@@ -4,8 +4,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, offset};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, offset};
 
 use super::Divider;
 use crate::registers::{
@@ -15,11 +14,12 @@ use crate::registers::{
     t1config,
 };
 
-/// Where the test's group lies: a base of no chip.
-const GROUP: Region = match Region::new("group", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the group lies in the address space"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
 /// A divider of neither end.
 const DIVIDER: Divider = match Divider::new(40) {
@@ -60,9 +60,9 @@ fn a_state_gives_every_field_a_value_whatever_the_word_held() {
 /// what each stored of the reserved bits and of the divider count's reset.
 macro_rules! accesses {
     ($timer:ident, $config:ident, $act:expr) => {{
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(GROUP, u32::MAX);
-        let mut timer = $timer::new(Block::hooked(&log, memory).expect("the words"));
+        let log = JournalLog::new(AsWritten);
+        log.fill(u32::MAX);
+        let mut timer = $timer::new(Block::hooked_at(&log, Unit));
         let act: fn(&mut $timer<_>) = $act;
         act(&mut timer);
         log.accesses()

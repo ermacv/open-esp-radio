@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
@@ -69,7 +69,6 @@ fn run_ours<'c>(
     case: Scans,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let individual = |octets| IndividualAddress::new(Eui48::new(octets)).ok_or("a station");
     let (own, bssid) = (individual([2, 0, 0, 0, 0, 1])?, individual(BSSID)?);
@@ -86,26 +85,24 @@ fn run_ours<'c>(
     };
     let mut writes = LinkWrites::new();
     // The interface up to its scan, over words of its own: what the port keeps of it.
-    let mut before = JournalLog::<_, Unmarked>::new(AsWritten);
-    let words_before = RadioMemories::new(&mut before, 0);
+    let before = JournalLog::<_, Unmarked>::new(AsWritten);
+    stand(&before, 0);
     let home = member(ReceiveRule::BSS_MEMBER)?;
-    with_mac(&before, words_before, |mac| {
+    with_mac(&before, |mac| {
         writes.set_receive::<Minted, _>(
             mac,
             VifRole::Station,
             own,
             (home, InterfaceProtection::Open),
         );
-    })
-    .map_err(|error| format!("{error:?}"))?;
-    with_mac(log, memories, |mac| {
+    });
+    with_mac(log, |mac| {
         writes.change_receive::<Minted, _>(
             mac,
             VifRole::Station,
             (rule, InterfaceProtection::Open),
         );
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     Ok(Made::accesses(log))
 }
 

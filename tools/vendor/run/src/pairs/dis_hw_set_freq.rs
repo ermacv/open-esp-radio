@@ -9,7 +9,6 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::disable_hardware_frequency;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -60,13 +59,11 @@ fn run_ours<'c>(
     _case: Off,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         disable_hardware_frequency(counter, hardware);
-    })
-    .map_err(|error| format!("{error:?}"))
-    .map(|()| super::Made::accesses(log))
+    });
+    Ok(super::Made::accesses(log))
 }
 
 /// The MAC's local-time counter in its block (`modem_pwr`).
@@ -89,7 +86,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .iter()
         .filter(|step| {
             !matches!(step, Step::Access(access)
-                if access.region.name() == "modem_pwr"
+                if access.region == oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr::REGION
                     && access.offset == MAC_LOCAL_TIME
                     && access.direction == Direction::Read)
         })

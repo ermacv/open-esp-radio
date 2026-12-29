@@ -1,7 +1,8 @@
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalBlock, JournalLog, Read, Region, Write};
+use oer_portable_machine_model::{Answers, JournalLog, Read, Region, Write};
 
 use super::*;
 
@@ -31,20 +32,17 @@ impl Answers for Alone {
     }
 }
 
-fn journal(completion: Completion) -> (JournalLog<Alone>, JournalBlock) {
-    let mut log = JournalLog::new(Alone {
+fn journal(completion: Completion) -> JournalLog<Alone> {
+    JournalLog::new(Alone {
         caches: Caches::new(REGION, completion),
         started: Cell::new(None),
-    });
-    let block = log.block(REGION, 0);
-    (log, block)
+    })
 }
 
 #[test]
 fn a_command_clears_itself_and_reports_its_end_after_its_busy_reads() {
-    let (log, block) = journal(Completion::AfterBusyReads(2));
-    let mut words =
-        CacheBoot::new(Block::hooked(&log, block).expect("the journal holds the block"));
+    let log = journal(Completion::AfterBusyReads(2));
+    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     words.modify_sync_addr(|w| {
         w.set_sync_addr(0x4000_0040);
     });
@@ -70,9 +68,8 @@ fn a_command_clears_itself_and_reports_its_end_after_its_busy_reads() {
 
 #[test]
 fn a_command_that_never_ends_refuses_the_next() {
-    let (log, block) = journal(Completion::Never);
-    let mut words =
-        CacheBoot::new(Block::hooked(&log, block).expect("the journal holds the block"));
+    let log = journal(Completion::Never);
+    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     words
         .start_sync_ctrl_invalidate_ena()
         .expect("no command runs");
@@ -82,9 +79,8 @@ fn a_command_that_never_ends_refuses_the_next() {
 
 #[test]
 fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
-    let (log, block) = journal(Completion::Never);
-    let mut words =
-        CacheBoot::new(Block::hooked(&log, block).expect("the journal holds the block"));
+    let log = journal(Completion::Never);
+    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     let fetch = || log.answers().caches.fetch(Core::Zero);
     // A freeze with the bus open suspends nothing.
     words.modify_l1_cache_freeze_ctrl(|w| {
@@ -117,9 +113,8 @@ fn fetch_is_suspended_once_a_freeze_came_and_went_with_the_bus_shut() {
 
 #[test]
 fn a_silenced_flag_alone_does_not_come() {
-    let (log, block) = journal(Completion::Never);
-    let mut words =
-        CacheBoot::new(Block::hooked(&log, block).expect("the journal holds the block"));
+    let log = journal(Completion::Never);
+    let mut words = CacheBoot::new(Block::hooked_at(&log, instances::Cache));
     let caches = &log.answers().caches;
     assert!(words.read_lock_ctrl().lock_done());
     caches.silence(Flag::LockIdle);

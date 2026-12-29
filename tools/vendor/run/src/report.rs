@@ -46,15 +46,13 @@ fn ends<'n>(
     compared: &Compared,
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> bool {
-    let ours = match &compared.ours {
-        Ok((cleared, record)) => format!("{cleared:?}, record {record:?}"),
-        Err(error) => format!("not run: {error:?}"),
-    };
+    let (cleared, record) = &compared.ours;
+    let ours = format!("{cleared:?}, record {record:?}");
     let (vendor, ran) = vendor_end(&compared.vendor, names);
     out.push_str(&format!(
         "  ends     ours   {ours}\n           vendor {vendor}\n"
     ));
-    ran && compared.ours.is_ok()
+    ran
 }
 
 /// How the vendor's `run` ended, its functions named by `names`, and
@@ -668,13 +666,12 @@ pub fn registration<'n>(
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> Judged {
     let (ours, ours_ran) = match &compared.ours {
-        Ok(Some(Ok(returned))) => (format!("returned {returned}"), true),
-        Ok(Some(Err(failed))) => (format!("failed: {failed:?}"), false),
-        Ok(None) => (
+        Some(Ok(returned)) => (format!("returned {returned}"), true),
+        Some(Err(failed)) => (format!("failed: {failed:?}"), false),
+        None => (
             format!("did not end within {} polls", registration::POLLS),
             false,
         ),
-        Err(error) => (format!("not run: {error:?}"), false),
     };
     let (vendor, vendor_ran) = vendor_end(&compared.vendor, names);
     out.push_str(&format!(

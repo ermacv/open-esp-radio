@@ -11,9 +11,7 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    RadioMemories, with_sensed_hardware,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 
 use crate::record::PhyRecord;
 use crate::wait::{Polled, Seen, WaitTally, Waited};
@@ -165,14 +163,11 @@ pub(crate) fn journalled_over<A: Answers, T>(
     fill: u32,
     run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
-    let memories = RadioMemories::new(log, fill);
+    log.fill(fill);
     let log = &*log;
     let counter = RunCounter::new(log);
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(log, memories, |hardware| {
-        run(&counter, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    let result = with_sensed_hardware(log, |hardware| run(&counter, hardware, &mut record));
     (result, record)
 }
 

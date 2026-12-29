@@ -9,17 +9,21 @@ use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{
     Answers, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
 };
-use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 
 use super::MainWatchdog;
 use crate::registers::{SIZE, Watchdog, wdtconfig0, wdtconfig1, wdtconfig2, wdtwprotect};
 
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
 /// Where the test's group lies: a base of no chip.
-const GROUP: Region = match Region::new("group", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the group lies in the address space"),
-};
+const GROUP: Region = Region::of::<Unit>();
 
 const KEY: Offset = offset!(wdtwprotect::OFFSET);
 const CONFIG0: Offset = offset!(wdtconfig0::OFFSET);
@@ -152,14 +156,11 @@ const STOP: [Step; 4] = [
 /// Stop the watchdog over the group's words filled with `fill` under the
 /// protection's model: the stores, and the configuration word after them.
 fn stop(fill: u32) -> (Vec<Step>, wdtconfig0::R) {
-    let mut log = JournalLog::new(Protection::new(GROUP, fill));
-    let memory = log.block(GROUP, fill);
-    MainWatchdog::new(Watchdog::new(
-        Block::hooked(&log, memory).expect("the words"),
-    ))
-    .stop();
+    let log = JournalLog::new(Protection::new(GROUP, fill));
+    log.fill(fill);
+    MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, Unit))).stop();
     let done = steps(&log);
-    let part = Watchdog::new(Block::hooked(&log, memory).expect("the words"));
+    let part = Watchdog::new(Block::hooked_at(&log, Unit));
     (done, part.read_wdtconfig0())
 }
 
@@ -176,9 +177,9 @@ fn a_stop_clears_the_enable_and_the_protection_inside_the_key() {
 #[test]
 fn a_store_without_the_key_is_lost() {
     // The model's own check: a locked group keeps its configuration.
-    let mut log = JournalLog::new(Protection::new(GROUP, u32::MAX));
-    let memory = log.block(GROUP, u32::MAX);
-    let mut part = Watchdog::new(Block::hooked(&log, memory).expect("the words"));
+    let log = JournalLog::new(Protection::new(GROUP, u32::MAX));
+    log.fill(u32::MAX);
+    let mut part = Watchdog::new(Block::hooked_at(&log, Unit));
     part.modify_wdtconfig0(|w| {
         w.clear_wdt_en();
     });

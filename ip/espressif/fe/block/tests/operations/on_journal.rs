@@ -14,16 +14,17 @@ use oer_ip_espressif_fe_model::{
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, AsWritten, JournalLog, Read, Region, Write, compare_runs, host_idle::HostIdle,
-};
-use oer_portable_values_address_space::Address;
-
-pub const REGION: Region = match Region::new("fe", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's words are a region"),
+    Answers, AsWritten, JournalLog, Read, Write, compare_runs, host_idle::HostIdle,
 };
 
-pub type Placed<'l, A> = Hooked<'l, JournalLog<A>>;
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
+pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
 
 /// The divisions of the block, each over the words of one memory.
 pub struct FrontEnd<'l, A: Answers> {
@@ -87,19 +88,18 @@ pub fn on_journal<A: Answers, R>(
     fill: u32,
     run: impl FnOnce(&mut FrontEnd<'_, A>) -> R,
 ) -> R {
-    const HOLDS: &str = "the memory holds the block";
-    let memory = log.block(REGION, fill);
+    log.fill(fill);
     let log = &*log;
     run(&mut FrontEnd {
-        pbus: Pbus::new(Block::hooked(log, memory).expect(HOLDS)),
-        memory: PbusMemory::new(Block::hooked(log, memory).expect(HOLDS)),
-        estimator: Estimator::new(Block::hooked(log, memory).expect(HOLDS)),
-        receive_dc_offset: ReceiveDcOffset::new(Block::hooked(log, memory).expect(HOLDS)),
-        clocks: Clocks::new(Block::hooked(log, memory).expect(HOLDS)),
-        baseband: Baseband::new(Block::hooked(log, memory).expect(HOLDS)),
-        frequency: Frequency::new(Block::hooked(log, memory).expect(HOLDS)),
-        agc: Agc::new(Block::hooked(log, memory).expect(HOLDS)),
-        data: FrontEndData::new(Block::hooked(log, memory).expect(HOLDS)),
+        pbus: Pbus::new(Block::hooked_at(log, Unit)),
+        memory: PbusMemory::new(Block::hooked_at(log, Unit)),
+        estimator: Estimator::new(Block::hooked_at(log, Unit)),
+        receive_dc_offset: ReceiveDcOffset::new(Block::hooked_at(log, Unit)),
+        clocks: Clocks::new(Block::hooked_at(log, Unit)),
+        baseband: Baseband::new(Block::hooked_at(log, Unit)),
+        frequency: Frequency::new(Block::hooked_at(log, Unit)),
+        agc: Agc::new(Block::hooked_at(log, Unit)),
+        data: FrontEndData::new(Block::hooked_at(log, Unit)),
     })
 }
 

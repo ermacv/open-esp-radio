@@ -4,46 +4,37 @@
 //! what it was lent.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bus_contracts_command_port::Opcode;
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{
-    Answers, AsWritten, Direction, JournalBlock, JournalLog, Read, Write, offset,
-};
+use oer_portable_machine_model::{Answers, AsWritten, Direction, JournalLog, Read, Write, offset};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
-use oer_soc_espressif_esp32s31_testing_models::{
-    psram::{Psram as Model, Transaction as Started},
-    regions,
-};
+use oer_soc_espressif_esp32s31_testing_models::psram::{Psram as Model, Transaction as Started};
 
 use super::*;
 
-fn journal<A: Answers>(answers: A) -> (JournalLog<A>, JournalBlock) {
-    let mut log = JournalLog::new(answers);
-    let memory = log.block(regions::memspi3::REGION, 0);
-    (log, memory)
+fn journal<A: Answers>(answers: A) -> JournalLog<A> {
+    JournalLog::new(answers)
 }
 
 fn port<A: Answers>(
     log: &JournalLog<A>,
-    memory: JournalBlock,
-) -> PsramCommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>>> {
-    PsramCommandPort::new(Memspi3Psram::new(
-        Block::hooked(log, memory).expect("the words"),
-    ))
+) -> PsramCommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, instances::Memspi3>>
+{
+    PsramCommandPort::new(Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3)))
 }
 
 fn view<A: Answers>(
     log: &JournalLog<A>,
-    memory: JournalBlock,
-) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>>> {
-    Memspi3Psram::new(Block::hooked(log, memory).expect("the words"))
+) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>, instances::Memspi3>> {
+    Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3))
 }
 
 /// Run one transaction to its end over `port`: the views in order, each
@@ -111,17 +102,17 @@ fn a_divider_refuses_zero_and_what_eight_bits_cannot_count() {
 
 #[test]
 fn the_clock_divides_by_two_or_runs_undivided() {
-    let (log, memory) = journal(AsWritten);
-    let mut port = port(&log, memory);
+    let log = journal(AsWritten);
+    let mut port = port(&log);
     port.set_clock(ClockDivider::new(2).expect("two"));
-    let clock = view(&log, memory).read_clock();
+    let clock = view(&log).read_clock();
     assert_eq!(clock.clk_equ_sysclk(), MspiClockDivision::Divided);
     assert_eq!(
         (clock.clkcnt_n(), clock.clkcnt_h(), clock.clkcnt_l()),
         (1, 0, 1)
     );
     port.set_clock(ClockDivider::Undivided);
-    let clock = view(&log, memory).read_clock();
+    let clock = view(&log).read_clock();
     assert_eq!(clock.clk_equ_sysclk(), MspiClockDivision::Undivided);
     assert_eq!(
         (clock.clkcnt_n(), clock.clkcnt_h(), clock.clkcnt_l()),
@@ -131,8 +122,8 @@ fn the_clock_divides_by_two_or_runs_undivided() {
 
 #[test]
 fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select() {
-    let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(3)));
-    let input = transact(&mut port(&log, memory), &read(2), 4);
+    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(3)));
+    let input = transact(&mut port(&log), &read(2), 4);
     assert_eq!(input, Some(u32::from(u16::from_le_bytes([0x05, 0]))));
     assert_eq!(
         log.answers().transactions(),
@@ -143,7 +134,7 @@ fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select
             dummy: Dummy::constant::<16>(),
         }]
     );
-    let words = view(&log, memory);
+    let words = view(&log);
     let ctrl = words.read_ctrl();
     assert!(ctrl.fdout_oct() && ctrl.fdin_oct() && ctrl.faddr_oct() && ctrl.fcmd_oct());
     assert!(ctrl.fastrd_mode() && !ctrl.fread_quad() && !ctrl.fcmd_quad());
@@ -172,9 +163,9 @@ fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select
 
 #[test]
 fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
-    let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(1)));
+    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(1)));
     let word = u32::from(u16::from_le_bytes([0x1a, 0x8d]));
-    let ended = transact(&mut port(&log, memory), &write(0, word), 2);
+    let ended = transact(&mut port(&log), &write(0, word), 2);
     assert!(ended.is_some());
     let registers = log.answers().registers();
     assert_eq!((registers[0], registers[1]), (0x1a, 0x8d));
@@ -188,7 +179,7 @@ fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
             dummy: Dummy::None,
         }]
     );
-    let words = view(&log, memory);
+    let words = view(&log);
     let user = words.read_user();
     assert!(user.usr_command() && user.usr_addr() && user.usr_mosi());
     assert!(!user.usr_miso() && !user.usr_dummy());
@@ -199,16 +190,16 @@ fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
 
 #[test]
 fn a_transaction_that_never_ends_gives_its_running_view_back_at_every_ask() {
-    let (log, memory) = journal(Model::new(REGISTERS, Completion::Never));
-    let mut port = port(&log, memory);
+    let log = journal(Model::new(REGISTERS, Completion::Never));
+    let mut port = port(&log);
     assert_eq!(transact(&mut port, &read(0), 50), None);
     assert!(port.idle().is_err(), "the port is not idle while it runs");
 }
 
 #[test]
 fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
-    let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(2)));
-    let mut port = port(&log, memory);
+    let log = journal(Model::new(REGISTERS, Completion::AfterBusyReads(2)));
+    let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle at first");
     idle.configure(&read(0), ChipSelectLine::One);
     let running = idle.start().ok().expect("started");
@@ -221,8 +212,8 @@ fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
 /// The command word as a start of the user command writes it, taken from a
 /// start over plain memory.
 fn started_word() -> u32 {
-    let (log, memory) = journal(AsWritten);
-    let mut port = port(&log, memory);
+    let log = journal(AsWritten);
+    let mut port = port(&log);
     let idle = port.idle().ok().expect("idle");
     let _running = idle.start().ok().expect("started");
     log.accesses()
@@ -254,11 +245,11 @@ impl Answers for BusyAtSecondRead {
 
 #[test]
 fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
-    let (log, memory) = journal(BusyAtSecondRead {
+    let log = journal(BusyAtSecondRead {
         busy: started_word(),
         reads: Cell::new(0),
     });
-    let mut port = port(&log, memory);
+    let mut port = port(&log);
     let idle = port.idle().ok().expect("idle at the first read");
     let before = log.accesses().len();
     let back = idle.start();
@@ -274,8 +265,8 @@ fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
 
 #[test]
 fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
-    let (log, memory) = journal(AsWritten);
-    let mut port = port(&log, memory);
+    let log = journal(AsWritten);
+    let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle");
     idle.configure(&read(0), ChipSelectLine::One);
     idle.configure(
@@ -288,7 +279,7 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
         },
         ChipSelectLine::Zero,
     );
-    let words = view(&log, memory);
+    let words = view(&log);
     let user = words.read_user();
     assert!(user.usr_command());
     assert!(!user.usr_addr() && !user.usr_dummy() && !user.usr_mosi() && !user.usr_miso());
@@ -316,8 +307,8 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
 
 #[test]
 fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
-    let (log, memory) = journal(AsWritten);
-    let mut port = port(&log, memory);
+    let log = journal(AsWritten);
+    let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle");
     idle.configure(&read(0), ChipSelectLine::One);
     idle.configure(
@@ -330,7 +321,7 @@ fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
         },
         ChipSelectLine::One,
     );
-    let words = view(&log, memory);
+    let words = view(&log);
     assert_eq!(words.read_user1().usr_addr_bitlen().get(), 23);
     assert_eq!(words.read_addr().usr_addr_value(), 0x12_3456);
     assert!(!words.read_cache_fctrl().cache_usr_addr_4byte());
@@ -338,8 +329,8 @@ fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
 
 #[test]
 fn a_block_goes_out_whole_and_its_length_leaves_with_it() {
-    let (log, memory) = journal(AsWritten);
-    let mut port = port(&log, memory);
+    let log = journal(AsWritten);
+    let mut port = port(&log);
     let block = core::array::from_fn(|index| 0xa500 + index as u32);
     let sent = Transaction {
         data: Data::OutBlock(block),
@@ -349,7 +340,7 @@ fn a_block_goes_out_whole_and_its_length_leaves_with_it() {
         .ok()
         .expect("idle")
         .configure(&sent, ChipSelectLine::One);
-    let words = view(&log, memory);
+    let words = view(&log);
     assert!(words.read_user().usr_mosi() && !words.read_user().usr_miso());
     assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 511);
     assert_eq!(

@@ -9,47 +9,47 @@ use oer_ip_espressif_usb_serial_jtag_block::{
 };
 use oer_ip_espressif_usb_serial_jtag_model::UsbSerialJtag;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{JournalBlock, JournalLog, Region};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{JournalLog, Region};
 
-pub(crate) const REGION: Region = match Region::new("USB_SERIAL_JTAG", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
+pub(crate) const REGION: Region = Region::of::<Unit>();
 
 type Log = JournalLog<UsbSerialJtag>;
 /// Where a test's block lies.
-pub(crate) type Place = Hooked<'static, Log>;
+pub(crate) type Place = Hooked<'static, Log, Unit>;
 
 /// One test's block.
 #[derive(Clone, Copy)]
 pub(crate) struct Bench {
     log: &'static Log,
-    block: JournalBlock,
 }
 
 impl Bench {
     pub(crate) fn new() -> Self {
-        let mut log = Box::new(Log::new(UsbSerialJtag::new(REGION)));
-        let block = log.block(REGION, 0);
+        let log = Box::new(Log::new(UsbSerialJtag::new(REGION)));
         Self {
             log: Box::leak(log),
-            block,
         }
     }
 
     pub(crate) fn fifo(self) -> Fifo<Place> {
-        let words = Block::hooked(self.log, self.block).expect("the journal holds the block");
+        let words = Block::hooked_at(self.log, Unit);
         Fifo::new(Endpoint::new(words))
     }
 
     pub(crate) fn pads(self) -> Pads<Place> {
-        let words = Block::hooked(self.log, self.block).expect("the journal holds the block");
+        let words = Block::hooked_at(self.log, Unit);
         Pads::new(words)
     }
 
     pub(crate) fn handler(self) -> Handler<Place> {
-        let words = Block::hooked(self.log, self.block).expect("the journal holds the block");
+        let words = Block::hooked_at(self.log, Unit);
         Handler::new(Events::new(words))
     }
 }

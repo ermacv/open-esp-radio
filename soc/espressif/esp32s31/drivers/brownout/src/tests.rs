@@ -10,6 +10,7 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
@@ -62,24 +63,20 @@ fn run_profile(
     idle: HostIdle,
     spent: Duration,
 ) -> (Log, Result<(), Fault<WaitFailure>>) {
-    let mut log = JournalLog::new(AnalogMaster::new(
+    let log = JournalLog::new(AnalogMaster::new(
         HostScript::Idle(idle),
         AnalogAsWritten::new(ANSWERED),
     ));
-    let detector = log.block(regions::lp_ana_peri::REGION, 0);
-    let master = log.block(regions::i2c_ana_mst::REGION, 0);
-    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
     let outcome = {
         let log = &log;
-        let (Ok(detector), Ok(master), Ok(memory)) = (
-            Block::hooked(log, detector),
-            Block::hooked(log, master),
-            Block::hooked(log, memory),
-        ) else {
-            panic!("the memories hold their blocks");
-        };
-        let mut detector = BrownoutDetector::new(LpAnaBrownout::new(detector));
-        let mut bus = AnalogBus::new(I2cAnaMst::new(master), PhyI2cCommandRam::new(memory));
+        let mut detector = BrownoutDetector::new(LpAnaBrownout::new(Block::hooked_at(
+            log,
+            instances::LpAnaPeri,
+        )));
+        let mut bus = AnalogBus::new(
+            I2cAnaMst::new(Block::hooked_at(log, instances::I2cAnaMst)),
+            PhyI2cCommandRam::new(Block::hooked_at(log, instances::I2cAnaMstMem)),
+        );
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
@@ -293,13 +290,12 @@ fn driven(
     before: impl FnOnce(&mut LpAnaBrownout<At<'_>>),
     drive: impl FnOnce(BrownoutDetector<At<'_>>),
 ) -> (Log, Vec<Access>) {
-    let mut log = JournalLog::new(AnalogMaster::new(
+    let log = JournalLog::new(AnalogMaster::new(
         HostScript::Idle(HostIdle::AtFirstRead),
         AnalogAsWritten::new(ANSWERED),
     ));
-    let memory = log.block(regions::lp_ana_peri::REGION, 0);
     let begun = {
-        let part = || LpAnaBrownout::new(Block::hooked(&log, memory).expect("the detector's"));
+        let part = || LpAnaBrownout::new(Block::hooked(&log));
         let mut detector = BrownoutDetector::new(part());
         detector.configure_mode0(SETTINGS);
         detector.enable_event();
@@ -312,7 +308,7 @@ fn driven(
     (log, driven)
 }
 
-type At<'l> = oer_portable_machine_mmio::hook::Hooked<'l, Log>;
+type At<'l> = oer_portable_machine_mmio::hook::Hooked<'l, Log, instances::LpAnaPeri>;
 
 /// A detector as the bootstrap left it is taken by reads alone.
 #[test]
@@ -414,11 +410,7 @@ fn the_switch_off_is_the_vendor_s_but_for_the_threshold() {
     );
     let (vendor, _) = driven(|_| {}, |_| {});
     let begun = vendor.accesses().len();
-    let memory = vendor
-        .block_at(regions::lp_ana_peri::REGION.base())
-        .expect("the detector's")
-        .0;
-    let mut part = LpAnaBrownout::new(Block::hooked(&vendor, memory).expect("the detector's"));
+    let mut part = LpAnaBrownout::new(Block::hooked(&vendor));
     // brownout_ll_ana_reset_enable(false)
     part.modify_fib_enable(|w| {
         w.clear_bod_mode1_fib();

@@ -1,12 +1,11 @@
-//! The PHY owner over a journal of register accesses: one memory a block
-//! of the chip, named by its instance and as large as its window, with
-//! every part of the block over it, as the parts stand over the device's
-//! words.
+//! The PHY owner over a journal of register accesses: every part over the
+//! memory of the instance that its placement names, as the parts stand over
+//! the device's words.
 
 use oer_ip_espressif_wifi_bb_block::clocked::clocks;
-use oer_portable_machine_mmio::{Block, ClockedBy, HostTooSmall, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
-use oer_soc_espressif_esp32s31_pac as pac;
+use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
+use oer_portable_machine_model::{Answers, JournalLog, Region};
+use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{PhyPlacement, RadioPhyParts, RadioPhyRegisters, RadioPlacement};
@@ -17,14 +16,17 @@ use crate::radio::{
 };
 use crate::system::owner::SensedHardware;
 
-/// A register block's placement over one memory of a journal whose test
+/// The placement of the blocks of the instance `I` over a journal whose test
 /// marks it with `M`.
-type Journal<'a, A, M> = Hooked<'a, JournalLog<A, M>>;
+type Journal<'a, A, M, I> = Hooked<'a, JournalLog<A, M>, I>;
 
-impl<A: Answers, M: Copy> ClockedBy<clocks::Bus, WithCalibration> for Journal<'_, A, M> {}
+impl<A: Answers, M: Copy> ClockedBy<clocks::Bus, WithCalibration>
+    for Journal<'_, A, M, instances::WifiBb>
+{
+}
 impl<A: Answers, M: Copy>
     ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>
-    for Journal<'_, A, M>
+    for Journal<'_, A, M, instances::Coex>
 {
 }
 
@@ -32,97 +34,74 @@ impl<A: Answers, M: Copy>
 pub struct JournalPlacement<'a, A: Answers, M>(core::marker::PhantomData<&'a JournalLog<A, M>>);
 
 impl<'a, A: Answers, M: Copy> PhyPlacement for JournalPlacement<'a, A, M> {
-    type Fe = Journal<'a, A, M>;
-    type WifiBb = Journal<'a, A, M>;
-    type WifiMac = Journal<'a, A, M>;
+    type Fe = Journal<'a, A, M, instances::Fe>;
+    type WifiBb = Journal<'a, A, M, instances::WifiBb>;
+    type WifiMac = Journal<'a, A, M, instances::WifiMac>;
 }
 
 impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
-    type HpClock = Journal<'a, A, M>;
-    type Pmu = Journal<'a, A, M>;
-    type ModemSyscon = Journal<'a, A, M>;
-    type ModemLpcon = Journal<'a, A, M>;
-    type LpAon = Journal<'a, A, M>;
-    type LpPeri = Journal<'a, A, M>;
-    type Tsens = Journal<'a, A, M>;
-    type I2c = Journal<'a, A, M>;
-    type I2cRam = Journal<'a, A, M>;
-    type BtBb = Journal<'a, A, M>;
-    type ModemDatadump = Journal<'a, A, M>;
-    type Coex = Journal<'a, A, M>;
-    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Journal<'a, A, M>>;
+    type HpClock = Journal<'a, A, M, instances::HpSysClkrst>;
+    type Pmu = Journal<'a, A, M, instances::Pmu>;
+    type ModemSyscon = Journal<'a, A, M, instances::ModemSyscon>;
+    type ModemLpcon = Journal<'a, A, M, instances::ModemLpcon>;
+    type LpAon = Journal<'a, A, M, instances::LpAonClkrst>;
+    type LpPeri = Journal<'a, A, M, instances::LpPericlkrst>;
+    type Tsens = Journal<'a, A, M, instances::LpTsens>;
+    type I2c = Journal<'a, A, M, instances::I2cAnaMst>;
+    type I2cRam = Journal<'a, A, M, instances::I2cAnaMstMem>;
+    type BtBb = Journal<'a, A, M, instances::BtBb>;
+    type ModemDatadump = Journal<'a, A, M, instances::ModemDatadump>;
+    type Coex = Journal<'a, A, M, instances::Coex>;
+    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Self::Coex>;
 }
 
-/// The memories of the blocks the radio's parts stand over, the PHY's and the MAC's, one a
-/// block.
-#[derive(Clone, Copy, Debug)]
-pub struct RadioMemories {
-    pub(crate) bt_bb: JournalBlock,
-    pub(crate) coex: JournalBlock,
-    pub(crate) fe: JournalBlock,
-    pub(crate) hp_sys_clkrst: JournalBlock,
-    pub(crate) i2c_ana_mst: JournalBlock,
-    pub(crate) i2c_ana_mst_mem: JournalBlock,
-    pub(crate) lp_aon_clkrst: JournalBlock,
-    pub(crate) lp_periclkrst: JournalBlock,
-    pub(crate) lp_tsens: JournalBlock,
-    pub(crate) modem_datadump: JournalBlock,
-    pub(crate) modem_lpcon: JournalBlock,
-    pub(crate) modem_pwr: JournalBlock,
-    pub(crate) modem_syscon: JournalBlock,
-    pub(crate) pmu: JournalBlock,
-    pub(crate) wifi_bb: JournalBlock,
-    pub(crate) wifi_mac: JournalBlock,
-}
-
-impl RadioMemories {
-    /// The memory of the Wi-Fi MAC's block: what the MAC's unit stands over by itself.
-    pub const fn wifi_mac(self) -> JournalBlock {
-        self.wifi_mac
+/// Make in `log` the memory of each block that the radio's parts stand over, the PHY's and the MAC's, every word
+/// `fill`: for a run that reaches them by address, as executed code does. Parts that are placed make their own.
+pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
+    log.fill(fill);
+    macro_rules! regions {
+        ($($instance:ident),* $(,)?) => { [$(Region::of::<instances::$instance>()),*] };
     }
-
-    /// Add to `log` a memory for each block, every word `fill`.
-    pub fn new<A: Answers, M: Copy>(log: &mut JournalLog<A, M>, fill: u32) -> Self {
-        Self {
-            bt_bb: log.block(regions::bt_bb::REGION, fill),
-            coex: log.block(regions::coex::REGION, fill),
-            fe: log.block(regions::fe::REGION, fill),
-            hp_sys_clkrst: log.block(regions::hp_sys_clkrst::REGION, fill),
-            i2c_ana_mst: log.block(regions::i2c_ana_mst::REGION, fill),
-            i2c_ana_mst_mem: log.block(regions::i2c_ana_mst_mem::REGION, fill),
-            lp_aon_clkrst: log.block(regions::lp_aon_clkrst::REGION, fill),
-            lp_periclkrst: log.block(regions::lp_periclkrst::REGION, fill),
-            lp_tsens: log.block(regions::lp_tsens::REGION, fill),
-            modem_datadump: log.block(regions::modem_datadump::REGION, fill),
-            modem_lpcon: log.block(regions::modem_lpcon::REGION, fill),
-            modem_pwr: log.block(regions::modem_pwr::REGION, fill),
-            modem_syscon: log.block(regions::modem_syscon::REGION, fill),
-            pmu: log.block(regions::pmu::REGION, fill),
-            wifi_bb: log.block(regions::wifi_bb::REGION, fill),
-            wifi_mac: log.block(regions::wifi_mac::REGION, fill),
-        }
+    for region in regions![
+        BtBb,
+        Coex,
+        Fe,
+        HpSysClkrst,
+        I2cAnaMst,
+        I2cAnaMstMem,
+        LpAonClkrst,
+        LpPericlkrst,
+        LpTsens,
+        ModemDatadump,
+        ModemLpcon,
+        ModemPwr,
+        ModemSyscon,
+        Pmu,
+        WifiBb,
+        WifiMac,
+    ] {
+        // One that a part made already stands.
+        log.block(region, fill);
     }
 }
 
-/// Lend `run` the PHY's registers over `memories` of `log`, with a fresh
+/// Lend `run` the PHY's registers over `log`, with a fresh
 /// route state, as the radio domain lends them to the PHY's right.
 pub fn with_hardware<A: Answers, M: Copy, R>(
     log: &JournalLog<A, M>,
-    memories: RadioMemories,
     run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>, WithCalibration>) -> R,
-) -> Result<R, HostTooSmall> {
-    with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
+) -> R {
+    with_sensed_hardware(log, |sensed| run(sensed.hardware_mut()))
 }
 
 /// [`with_hardware`], with the temperature sensor's reader beside the
-/// registers, over the same memories, the sensor taken as powered: its
+/// registers, the sensor taken as powered: its
 /// power is its owner's, not the procedure's under test.
 pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
-) -> Result<R, HostTooSmall> {
-    with_hardware_and_sensor(log, memories, |hardware, sensor, _supply| {
+) -> R {
+    with_hardware_and_sensor(log, |hardware, sensor, _supply| {
         let mut range = oer_ip_espressif_tsens_block::RangeSince::Stands;
         run(&mut SensedHardware::new(
             hardware,
@@ -132,24 +111,23 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
 }
 
 /// The PHY's registers, the temperature sensor and what it stands on, over
-/// `memories` of `log`, lent to `run`: what a run over a sensor that its driver powers has.
+/// `log`, lent to `run`: what a run over a sensor that its driver powers has.
 pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     run: impl for<'h> FnOnce(
         PhyHardware<'h, JournalPlacement<'l, A, M>, WithCalibration>,
-        &'h mut Sensor<Journal<'l, A, M>>,
+        &'h mut Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
         &'h mut SensorSupply<JournalPlacement<'l, A, M>>,
     ) -> R,
-) -> Result<R, HostTooSmall> {
+) -> R {
     let Parts {
         mut registers,
         mut bus,
         mut sensor,
         mut sensor_supply,
-    } = parts(log, memories)?;
+    } = parts(log);
     let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
-    Ok(run(
+    run(
         PhyHardware {
             registers: &mut registers,
             restore: &mut restore,
@@ -158,89 +136,82 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
         },
         &mut sensor,
         &mut sensor_supply,
-    ))
+    )
 }
 
-/// The PHY's module, the temperature sensor and what it stands on, over `memories` of
+/// The PHY's module, the temperature sensor and what it stands on, over
 /// `log`, given to `run`: a radio domain placed over the journal, with the
 /// PHY's right and the analog bus, its modem clocks free. What a test of the
 /// module's frames, and of the PHY's owner's operations over them, runs on.
 pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     run: impl FnOnce(
         crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>,
         (
-            Sensor<Journal<'l, A, M>>,
+            Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
             SensorSupply<JournalPlacement<'l, A, M>>,
         ),
     ) -> R,
-) -> Result<R, HostTooSmall> {
+) -> R {
     let Parts {
         registers,
         mut bus,
         sensor,
         sensor_supply,
-    } = parts(log, memories)?;
-    let mut radio = domain(log, memories, registers)?;
+    } = parts(log);
+    let mut radio = domain(log, registers);
     let mut right = crate::radio::domain::PhyStateRight::issued();
     let answer = run(
         radio.phy_module(&mut right, &mut bus),
         (sensor, sensor_supply),
     );
     right.returned();
-    Ok(answer)
+    answer
 }
 
-/// The radio's domain over `memories` of `log`, its modem clocks free: what a
+/// The radio's domain over `log`, its modem clocks free: what a
 /// test of its operations on another part of the same journal runs on.
 pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     run: impl FnOnce(crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>) -> R,
-) -> Result<R, HostTooSmall> {
-    let Parts { registers, .. } = parts(log, memories)?;
-    Ok(run(domain(log, memories, registers)?))
+) -> R {
+    let Parts { registers, .. } = parts(log);
+    run(domain(log, registers))
 }
 
 /// The radio's domain of `registers`.
 fn domain<'l, A: Answers, M: Copy>(
     log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
     registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
-) -> Result<crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>, HostTooSmall> {
+) -> crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
         phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect::new(
-            Block::hooked(log, memories.coex)?,
+            Block::hooked(log),
         ),
     };
     let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {
-        shared_radio_init_control: modules::wifi_mac::RadioInit::new(Block::hooked(
-            log,
-            memories.wifi_mac,
-        )?),
+        shared_radio_init_control: modules::wifi_mac::RadioInit::new(Block::hooked(log)),
     };
-    Ok(crate::radio::domain::RadioDomain::new(
+    crate::radio::domain::RadioDomain::new(
         crate::radio::modem::SharedRadioRegisters {
             radio_phy: registers,
             coexistence,
             shared_radio,
         },
         PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
-        reference(log, memories)?,
-    ))
+        reference(log),
+    )
 }
 
 /// The radio's share of a clock tree over `log`'s memory. No access.
-fn reference<A: Answers, M: Copy>(
-    log: &JournalLog<A, M>,
-    memories: RadioMemories,
-) -> Result<crate::radio::domain::Reference, HostTooSmall> {
+fn reference<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> crate::radio::domain::Reference {
     let (_trunk, shares) = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(
-        pac::hp_sys_clkrst::HpSysClkrstBootClock::new(Block::hooked(log, memories.hp_sys_clkrst)?),
+        pac::hp_sys_clkrst::HpSysClkrstBootClock::<Journal<'_, A, M, instances::HpSysClkrst>>::new(
+            Block::hooked(log),
+        ),
     )
     .share_out();
-    Ok(shares.radio)
+    shares.radio
 }
 
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
@@ -268,76 +239,76 @@ mod modules {
     pub(super) use oer_soc_espressif_esp32s31_pac::*;
 }
 
+/// The analog bus over a journal.
+type Bus<'l, A, M> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
+    Journal<'l, A, M, instances::I2cAnaMst>,
+    Journal<'l, A, M, instances::I2cAnaMstMem>,
+>;
+
 /// The parts over a journal's memories: the PHY's registers, the analog
 /// bus, the temperature sensor and what it stands on.
 struct Parts<'l, A: Answers, M: Copy> {
     registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
-    bus: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
-        Journal<'l, A, M>,
-        Journal<'l, A, M>,
-    >,
-    sensor: Sensor<Journal<'l, A, M>>,
+    bus: Bus<'l, A, M>,
+    sensor: Sensor<<JournalPlacement<'l, A, M> as RadioPlacement>::Tsens>,
     sensor_supply: SensorSupply<JournalPlacement<'l, A, M>>,
 }
 
-/// The parts over `memories` of `log`.
-fn parts<A: Answers, M: Copy>(
-    log: &JournalLog<A, M>,
-    memories: RadioMemories,
-) -> Result<Parts<'_, A, M>, HostTooSmall> {
+/// The parts over `log`.
+fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
     macro_rules! parts {
-        ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
+        ($($name:ident: $module:ident::$part:ident),* $(,)?) => {
             $(
-                let $name = modules::$module::$part::new(Block::hooked(log, memories.$memory)?);
+                let $name = modules::$module::$part::new(Block::hooked(log));
             )*
         };
     }
     parts! {
-        phy_agc_oracle_fe: fe::Agc @ fe,
-        phy_agc_oracle_wifi_bb: wifi_bb::Agc @ wifi_bb,
-        phy_agc_oracle_wifi_bb_brx: wifi_bb::ReceiverAgc @ wifi_bb,
-        phy_baseband_config_oracle_fe: fe::Baseband @ fe,
-        phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration @ wifi_bb,
-        phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate @ wifi_mac,
-        phy_clock_oracle_fe: fe::Clocks @ fe,
-        phy_clock_oracle_wifi_bb: wifi_bb::Clock @ wifi_bb,
-        phy_frequency_channel_oracle_fe: fe::Frequency @ fe,
-        phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel @ wifi_bb,
-        phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset @ wifi_mac,
-        hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio @ hp_sys_clkrst,
-        modem_lpcon_chip_clocks: modem_lpcon::ModemLpconChipClocks @ modem_lpcon,
-        pmu_radio: pmu::PmuRadio @ pmu,
-        pmu_active_ck_power: pmu::PmuActiveCkPower @ pmu,
-        modem_syscon_radio: modem_syscon::ModemSysconRadio @ modem_syscon,
-        modem_syscon_clocks: modem_syscon::ModemSysconClocks @ modem_syscon,
-        modem_syscon_resets: modem_syscon::ModemSysconResets @ modem_syscon,
-        phy_agc_recovered_gaps: wifi_bb::ReceiveSense @ wifi_bb,
-        phy_bb_recovered_gaps: wifi_bb::ChannelCounters @ wifi_bb,
-        phy_brx_recovered_gaps: wifi_bb::ReceiverFrequency @ wifi_bb,
-        phy_btagc_recovered: bt_bb::PhyBtagcRecovered @ bt_bb,
-        phy_fectrl_recovered: fe::AntennaSwitch @ fe,
-        phy_adc_dump_recovered_fe: fe::AdcDump @ fe,
-        phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb @ bt_bb,
-        phy_adc_dump_recovered_wifi_bb: wifi_bb::SampleDump @ wifi_bb,
-        phy_adc_dump_recovered_modem_datadump: modem_datadump::PhyAdcDumpRecoveredModemDatadump @ modem_datadump,
-        phy_fedata_recovered: fe::FrontEndData @ fe,
-        phy_fedata_wifi_recovered: fe::WifiFrontEndData @ fe,
-        phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam @ i2c_ana_mst_mem,
-        phy_iq_estimator_oracle: fe::Estimator @ fe,
-        bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock @ modem_lpcon,
-        coex_lp_clock: modem_lpcon::CoexLpClock @ modem_lpcon,
-        modem_lpcon_power: modem_lpcon::ModemLpconPower @ modem_lpcon,
-        modem_lpcon_phy_tick: modem_lpcon::ModemLpconPhyTick @ modem_lpcon,
-        lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock @ lp_aon_clkrst,
-        lp_aon_clkrst: lp_aonclkrst::LpAonClkrst @ lp_aon_clkrst,
-        i2c_ana_mst: i2c_ana_mst::I2cAnaMst @ i2c_ana_mst,
-        phy_memory: fe::PbusMemory @ fe,
-        phy_nrx_recovered_gaps: wifi_bb::ReceiveChain @ wifi_bb,
-        phy_pbus: fe::Pbus @ fe,
-        phy_rx_dco_oracle: fe::ReceiveDcOffset @ fe,
-        lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
-        tsens_control: tsens::Control @ lp_tsens,
-        pmu_sar_i2c: pmu::PmuSarI2c @ pmu,
+        phy_agc_oracle_fe: fe::Agc,
+        phy_agc_oracle_wifi_bb: wifi_bb::Agc,
+        phy_agc_oracle_wifi_bb_brx: wifi_bb::ReceiverAgc,
+        phy_baseband_config_oracle_fe: fe::Baseband,
+        phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration,
+        phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate,
+        phy_clock_oracle_fe: fe::Clocks,
+        phy_clock_oracle_wifi_bb: wifi_bb::Clock,
+        phy_frequency_channel_oracle_fe: fe::Frequency,
+        phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel,
+        phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset,
+        hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
+        modem_lpcon_chip_clocks: modem_lpcon::ModemLpconChipClocks,
+        pmu_radio: pmu::PmuRadio,
+        pmu_active_ck_power: pmu::PmuActiveCkPower,
+        modem_syscon_radio: modem_syscon::ModemSysconRadio,
+        modem_syscon_clocks: modem_syscon::ModemSysconClocks,
+        modem_syscon_resets: modem_syscon::ModemSysconResets,
+        phy_agc_recovered_gaps: wifi_bb::ReceiveSense,
+        phy_bb_recovered_gaps: wifi_bb::ChannelCounters,
+        phy_brx_recovered_gaps: wifi_bb::ReceiverFrequency,
+        phy_btagc_recovered: bt_bb::PhyBtagcRecovered,
+        phy_fectrl_recovered: fe::AntennaSwitch,
+        phy_adc_dump_recovered_fe: fe::AdcDump,
+        phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb,
+        phy_adc_dump_recovered_wifi_bb: wifi_bb::SampleDump,
+        phy_adc_dump_recovered_modem_datadump: modem_datadump::PhyAdcDumpRecoveredModemDatadump,
+        phy_fedata_recovered: fe::FrontEndData,
+        phy_fedata_wifi_recovered: fe::WifiFrontEndData,
+        phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam,
+        phy_iq_estimator_oracle: fe::Estimator,
+        bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock,
+        coex_lp_clock: modem_lpcon::CoexLpClock,
+        modem_lpcon_power: modem_lpcon::ModemLpconPower,
+        modem_lpcon_phy_tick: modem_lpcon::ModemLpconPhyTick,
+        lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock,
+        lp_aon_clkrst: lp_aonclkrst::LpAonClkrst,
+        i2c_ana_mst: i2c_ana_mst::I2cAnaMst,
+        phy_memory: fe::PbusMemory,
+        phy_nrx_recovered_gaps: wifi_bb::ReceiveChain,
+        phy_pbus: fe::Pbus,
+        phy_rx_dco_oracle: fe::ReceiveDcOffset,
+        lp_periclkrst: lp_peri_clkrst::LpPericlkrst,
+        tsens_control: tsens::Control,
+        pmu_sar_i2c: pmu::PmuSarI2c,
     }
     let registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
@@ -407,7 +378,7 @@ fn parts<A: Answers, M: Copy>(
         i2c_ana_mst,
         phy_i2c_command_ram,
     );
-    Ok(Parts {
+    Parts {
         registers,
         bus,
         sensor: Sensor::new(tsens_control),
@@ -415,7 +386,7 @@ fn parts<A: Answers, M: Copy>(
             oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock::new(lp_periclkrst),
             oer_soc_espressif_esp32s31_ip_pmu_block::SarSide::new(pmu_sar_i2c),
         ),
-    })
+    }
 }
 
 /// The words a comparison with the vendor's steps names, each by its

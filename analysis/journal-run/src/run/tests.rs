@@ -46,7 +46,7 @@ const ANSWERED: (u32, u32) = (0x4000_2000, 40);
 const ANSWERS: &[(Address<Space>, Answered)] = &[(at(ANSWERED.0), Answered::By(ANSWERED.1))];
 
 fn log() -> JournalLog<AsWritten, Mark> {
-    let mut log = JournalLog::marked(AsWritten);
+    let log = JournalLog::marked(AsWritten);
     log.block(STATUS, 0x55);
     log
 }
@@ -373,7 +373,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     ])
     .unwrap();
     let image = Image::of(memory, at(STACK_TOP));
-    let mut log = JournalLog::marked(AsWritten);
+    let log = JournalLog::marked(AsWritten);
     log.block(SAVED_AT, 0);
     let run = run(&image, at(CODE), &[(Reg::A0, 0x6100_0000)], NOTHING, &log);
     assert!(
@@ -425,7 +425,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     ])
     .unwrap();
     let image = Image::of(memory, at(0x3000_0100));
-    let mut log = JournalLog::marked(AsWritten);
+    let log = JournalLog::marked(AsWritten);
     log.block(OUT, 0);
     let a2 = (Reg::constant::<12>(), 0x6100_0000);
     let given = core::cell::Cell::new(None);
@@ -550,7 +550,7 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     let a2 = (Reg::constant::<12>(), 0x6100_0000);
     let first: Call<'_> = (at(CODE), &[(Reg::A0, DATA), (Reg::A1, 0x1234)]);
 
-    let mut log = JournalLog::marked(AsWritten);
+    let log = JournalLog::marked(AsWritten);
     log.block(OUT, 0);
     let between: &[Call<'_>] = &[(at(BETWEEN), &[(Reg::A0, DATA), (Reg::A1, 0x5678)])];
     let (ran, second) = run_after(
@@ -577,7 +577,7 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     assert_eq!(second.begins, 0);
 
     // An entry between that stops is the second; the second does not run.
-    let mut stopped = JournalLog::marked(AsWritten);
+    let stopped = JournalLog::marked(AsWritten);
     stopped.block(OUT, 0);
     let failing: &[Call<'_>] = &[(at(BETWEEN), &[(Reg::A0, 0x7000_0000), (Reg::A1, 1)])];
     let (ran, second) = run_after(

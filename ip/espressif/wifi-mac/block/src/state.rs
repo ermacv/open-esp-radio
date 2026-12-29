@@ -520,19 +520,20 @@ impl<P: Placement> Prepared<P> {
     }
 }
 
-/// Lend `run` the unit's open MAC over `memory` of a test's hook: for a procedure that is the unit's
+/// Lend `run` the unit's open MAC, as `_instance`, over a test's hook: for a procedure that is the unit's
 /// alone.
-///
-/// # Errors
-///
-/// A memory shorter than the block.
 #[cfg(any(test, feature = "test-support"))]
-pub fn with_open<'a, H: oer_portable_machine_mmio::hook::Hook, R>(
+pub fn with_open<
+    'a,
+    I: oer_portable_machine_mmio::Instance,
+    H: oer_portable_machine_mmio::hook::Hook,
+    R,
+>(
     hook: &'a H,
-    memory: H::Memory,
-    run: impl FnOnce(&mut Open<oer_portable_machine_mmio::hook::Hooked<'a, H>>) -> R,
-) -> Result<R, oer_portable_machine_mmio::HostTooSmall> {
-    Ok(run(&mut Open::of_modelled(Mac::hooked(hook, memory)?)))
+    _instance: I,
+    run: impl FnOnce(&mut Open<oer_portable_machine_mmio::hook::Hooked<'a, H, I>>) -> R,
+) -> R {
+    run(&mut Open::of_modelled(Mac::hooked(hook)))
 }
 
 impl<P: Placement> Open<P> {

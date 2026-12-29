@@ -4,8 +4,8 @@
 use std::{cell::RefCell, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
-use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 
 use super::{
@@ -101,22 +101,28 @@ fn written(log: &Log) -> Vec<(Offset, u32)> {
 /// stores it makes, in their order. The split makes none.
 fn stores(
     fill: u32,
-    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log>>, Done<Hooked<'a, Log>>),
+    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>),
 ) -> Vec<(Offset, u32)> {
     steps(fill, |ecc, done, _outside| body(ecc, done))
+}
+
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
 }
 
 /// The same with a line and a reset, each step of which stands at
 /// [`OUTSIDE`] between the stores.
 fn steps(
     fill: u32,
-    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log>>, Done<Hooked<'a, Log>>, Outside<'a>),
+    body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>, Outside<'a>),
 ) -> Vec<(Offset, u32)> {
-    let region = Region::new("ECC", Address::new(0x1000), SIZE).expect("the block's region");
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(region, fill);
-    let status = Status::new(Block::hooked(&log, memory).expect("the status"));
-    let engine = Engine::new(Block::hooked(&log, memory).expect("the engine"));
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
+    let status = Status::new(Block::hooked_at(&log, Unit));
+    let engine = Engine::new(Block::hooked_at(&log, Unit));
     let (ecc, done) = split(engine, status);
     let marks = Marks::default();
     body(

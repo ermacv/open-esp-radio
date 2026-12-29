@@ -52,7 +52,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::{Address, sdm::update_enable};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories, with_phy_module,
+    JournalPlacement, with_phy_module,
 };
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
@@ -270,17 +270,14 @@ enum First {
 /// One run's journal and time.
 struct Rig {
     log: &'static Log,
-    memories: RadioMemories,
     time: Time,
 }
 
 impl Rig {
     fn new() -> &'static Self {
         let log = Box::leak(Box::new(Log::new(Devices::new())));
-        let memories = RadioMemories::new(log, 0);
         Box::leak(Box::new(Self {
             log,
-            memories,
             time: Time {
                 log,
                 next: Cell::new(None),
@@ -342,17 +339,16 @@ impl Rig {
     /// same registers. These tests hand the port's answers in themselves, and
     /// have no port that opens the core it was lent.
     fn halted(&self) -> HaltedMac<Placed> {
-        let (access, mut walker) = with_mac_parts(self.log, self.memories, |parts| {
+        let (access, mut walker) = with_mac_parts(self.log, |parts| {
             let MacParts { access, walker, .. } = parts;
             (access, walker)
-        })
-        .expect("each memory holds its block's window");
+        });
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         OpenMac::for_journal(access).halt(edge, self.log)
     }
 
     fn wifi(&self) -> WifiOff<Placed> {
-        wifi_off(self.log, self.memories).expect("each memory holds its block's window")
+        wifi_off(self.log)
     }
 
     /// `body` over the PHY's place and the sensor.
@@ -363,18 +359,13 @@ impl Rig {
             TemperatureSensor<'_, SensorSupply<Placed>>,
         ) -> R,
     ) -> R {
-        with_phy_module(
-            self.log,
-            self.memories,
-            |module, (mut sensor, mut supply)| {
-                let mut slot = core::mem::MaybeUninit::uninit();
-                body(
-                    PhyPlace::over(&mut slot, module, &self.time),
-                    TemperatureSensor::take(&mut sensor, &mut supply),
-                )
-            },
-        )
-        .expect("each memory holds its block's window")
+        with_phy_module(self.log, |module, (mut sensor, mut supply)| {
+            let mut slot = core::mem::MaybeUninit::uninit();
+            body(
+                PhyPlace::over(&mut slot, module, &self.time),
+                TemperatureSensor::take(&mut sensor, &mut supply),
+            )
+        })
     }
 }
 
@@ -832,7 +823,7 @@ fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
 #[test]
 fn a_session_let_go_in_a_registration_tells_the_port_and_is_run_anew() {
     let rig = Rig::new();
-    with_phy_module(rig.log, rig.memories, |module, (mut sensor, mut supply)| {
+    with_phy_module(rig.log, |module, (mut sensor, mut supply)| {
         let mut slot = core::mem::MaybeUninit::uninit();
         let place = PhyPlace::over(&mut slot, module, &rig.time);
         let link: &'static mut Link<AtomicWaker, Placed> =
@@ -897,8 +888,7 @@ fn a_session_let_go_in_a_registration_tells_the_port_and_is_run_anew() {
                 port.release.call(Release).await;
             }),
         );
-    })
-    .expect("each memory holds its block's window");
+    });
 }
 
 /// What a run of the test is served with.

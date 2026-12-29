@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_hal::{
         domain::{PhyHardware, WithCalibration},
         phy::{
             pbus,
-            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
+            registers::journal::{JournalPlacement, with_hardware},
         },
     },
     types::PhyWifiEnable,
@@ -70,10 +70,8 @@ fn on_journal<R>(
     log: &mut JournalLog<Devices>,
     run: impl FnOnce(&mut Hardware<'_, '_>, &JournalLog<Devices>) -> R,
 ) -> R {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    with_hardware(log, memories, |hardware| run(hardware, log))
-        .expect("each memory holds its block's window")
+    with_hardware(log, |hardware| run(hardware, log))
 }
 
 /// `operation` and `expected`, each on a journal of its own over fresh

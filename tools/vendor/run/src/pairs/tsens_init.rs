@@ -16,7 +16,6 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_hardware_and_sensor;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -116,9 +115,8 @@ fn run_ours<'c>(
     _case: Cold,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    with_hardware_and_sensor(log, memories, |_hardware, sensor, supply| {
+    with_hardware_and_sensor(log, |_hardware, sensor, supply| {
         // A program takes the sensor for off once, long before.
         let mut sensor = TemperatureSensor::take(sensor, supply);
         let begins = log.entries().len();
@@ -129,9 +127,8 @@ fn run_ours<'c>(
             );
         };
         let _powered = sensor.power_on_for_registration(settle, log);
-        super::Made::accesses_from(log, begins)
+        Ok(super::Made::accesses_from(log, begins))
     })
-    .map_err(|error| format!("{error:?}"))
 }
 
 /// Ours: the power-on behind a switch-off, as [`run_ours`] makes that of a registration.
@@ -139,16 +136,13 @@ fn run_our_power_on<'c>(
     _case: Cold,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    crate::registration::with_sensor_on_again(
+    Ok(crate::registration::with_sensor_on_again(
         log,
-        memories,
         || crate::registration::settle_the_sensor(counter),
         // The switch-off, at the end of the powered guard's scope, follows it.
         |power_on, _hardware| super::Made::accesses_from(log, power_on),
-    )
-    .map_err(|error| format!("{error:?}"))
+    ))
 }
 
 /// The word of `region` at `offset` the steps say it holds: its last read

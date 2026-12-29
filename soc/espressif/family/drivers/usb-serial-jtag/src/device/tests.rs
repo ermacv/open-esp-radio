@@ -1,15 +1,14 @@
+use crate::bench::Unit;
 use core::{
     pin::pin,
     task::{Context, Poll, Waker},
 };
-use std::vec::Vec;
-
-use crate::bench::REGION;
 use oer_ip_espressif_usb_serial_jtag_block::registers::Pads;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
+use std::vec::Vec;
 
 use super::*;
 
@@ -57,13 +56,13 @@ const AS_RESET: u32 = 0x4200;
 fn with(
     pads: u32,
     stands: Found,
-    run: impl FnOnce(&Log, &mut Device<Hooked<'_, Log>, Chip<'_>>),
+    run: impl FnOnce(&Log, &mut Device<Hooked<'_, Log, Unit>, Chip<'_>>),
 ) -> Vec<Did> {
-    let mut log = Log::marked(AsWritten);
-    let block = log.block(REGION, pads);
+    let log = Log::marked(AsWritten);
+    log.fill(pads);
     {
         let log = &log;
-        let words = Block::hooked(log, block).expect("the journal holds the block");
+        let words = Block::hooked_at(log, Unit);
         run(
             log,
             &mut Device::new(Wiring::new(Pads::new(words)), Chip { log, stands }),
@@ -160,9 +159,9 @@ fn a_block_that_differs_is_off_the_bus_for_the_leave_before_its_reset() {
 /// nothing.
 #[test]
 fn the_pads_are_read_only_where_the_chip_s_part_stands() {
-    let mut log = Log::marked(AsWritten);
-    let block = log.block(REGION, AS_RESET);
-    let words = Block::hooked(&log, block).expect("the journal holds the block");
+    let log = Log::marked(AsWritten);
+    log.fill(AS_RESET);
+    let words = Block::hooked_at(&log, Unit);
     let chip = Chip {
         log: &log,
         stands: Found::Differs,

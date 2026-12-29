@@ -30,16 +30,22 @@ enum Call {
     Fence(crate::Fence),
 }
 
+/// An instance of the tests, by its number: the hook's memory of it is that number.
+struct Unit<const N: usize>;
+impl<const N: usize> Instance for Unit<N> {
+    const BASE: usize = N * 0x1000;
+    const BYTES: usize = 12;
+}
+
 struct Last {
-    bytes: usize,
     call: Cell<Call>,
 }
 
 impl Hook for Last {
     type Memory = u8;
 
-    fn bytes(&self, _: u8) -> usize {
-        self.bytes
+    fn memory<I: Instance>(&self) -> u8 {
+        u8::try_from(I::BASE / 0x1000).unwrap()
     }
 
     fn load(&self, memory: u8, offset: usize) -> u32 {
@@ -76,13 +82,12 @@ fn a_fence_reaches_the_hook_from_every_holder_of_a_block() {
         const WORDS: &'static [usize] = &[0];
     }
     let hook = Last {
-        bytes: 12,
         call: Cell::new(Call::None),
     };
-    let block = Block::<_, Words>::hooked(&hook, 0).unwrap();
+    let block = Block::<Hooked<'_, _, Unit<0>>, Words>::hooked(&hook);
     block.order(Fence::All);
     assert_eq!(hook.call.get(), Call::Fence(Fence::All));
-    let copies = Block::<_, Events>::hooked(&hook, 1).unwrap().into_copies();
+    let copies = Block::<Hooked<'_, _, Unit<1>>, Events>::hooked(&hook).into_copies();
     copies.order(Fence::MemoryThenDevice);
     assert_eq!(hook.call.get(), Call::Fence(Fence::MemoryThenDevice));
     struct Observer;
@@ -98,10 +103,9 @@ fn a_fence_reaches_the_hook_from_every_holder_of_a_block() {
 #[test]
 fn each_access_reaches_the_hook_with_its_memory_offset_and_value() {
     let hook = Last {
-        bytes: 12,
         call: Cell::new(Call::None),
     };
-    let mut block = Block::<_, Words>::hooked(&hook, 3).unwrap();
+    let mut block = Block::<Hooked<'_, _, Unit<3>>, Words>::hooked(&hook);
     block.write::<4>(0x1234_5678);
     assert_eq!(hook.call.get(), Call::Store(3, 4, 0x1234_5678));
     assert_eq!(block.read::<0>(), 0x103);
@@ -115,20 +119,4 @@ fn each_access_reaches_the_hook_with_its_memory_offset_and_value() {
     assert_eq!(hook.call.get(), Call::Load(3, 4));
     assert_eq!(reader.read_byte::<9>(), 0x23);
     assert_eq!(hook.call.get(), Call::LoadByte(3, 9));
-}
-
-#[test]
-fn a_memory_smaller_than_the_block_is_refused() {
-    let hook = Last {
-        bytes: 7,
-        call: Cell::new(Call::None),
-    };
-    assert_eq!(
-        Block::<_, Words>::hooked(&hook, 0).err(),
-        Some(HostTooSmall {
-            required: 12,
-            available: 7,
-        })
-    );
-    assert_eq!(hook.call.get(), Call::None);
 }

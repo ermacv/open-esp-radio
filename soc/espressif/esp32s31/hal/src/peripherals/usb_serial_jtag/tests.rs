@@ -113,27 +113,33 @@ fn on_journal(
     words: [u32; 3],
     run: impl FnOnce(
         &Log,
-        &mut device::Device<Hooked<'_, Log>, UsbClocks<Hooked<'_, Log>, Hooked<'_, Log>>>,
+        &mut device::Device<
+            Hooked<'_, Log, instances::UsbDevice>,
+            UsbClocks<Hooked<'_, Log, instances::HpSysClkrst>, Hooked<'_, Log, instances::CnntSys>>,
+        >,
     ),
 ) -> (Vec<Did>, bool) {
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18: `DP_PULLUP` bit 9,
     // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0` at 0x144, bit 0) and
     // `cnnt_sys_reg.h` (`HP_USB_DEVICE_CTRL` at 0x34, the 48 MHz clock bit 30, the reset bit 31).
     let [conf0, bus_clock, phy_clock] = words;
-    let mut log = Log::new(AsWritten);
-    let block = log.block(regions::usb_device::REGION, conf0);
-    let bus = log.block(regions::hp_sys_clkrst::REGION, bus_clock);
-    let phy = log.block(regions::cnnt_sys::REGION, phy_clock);
+    let log = Log::new(AsWritten);
+    assert!(log.block(regions::usb_device::REGION, conf0).is_some());
+    assert!(
+        log.block(regions::hp_sys_clkrst::REGION, bus_clock)
+            .is_some()
+    );
+    assert!(log.block(regions::cnnt_sys::REGION, phy_clock).is_some());
     {
         let log = &log;
-        let hooked = "the journal holds the block";
         let mut console = device::Device::new(
-            Wiring::new(registers::Pads::new(
-                Block::hooked(log, block).expect(hooked),
-            )),
+            Wiring::new(registers::Pads::new(Block::hooked_at(
+                log,
+                instances::UsbDevice,
+            ))),
             UsbClocks {
-                bus: UsbSerialJtagBusClock::new(Block::hooked(log, bus).expect(hooked)),
-                phy: UsbSerialJtagPhyClockReset::new(Block::hooked(log, phy).expect(hooked)),
+                bus: UsbSerialJtagBusClock::new(Block::hooked_at(log, instances::HpSysClkrst)),
+                phy: UsbSerialJtagPhyClockReset::new(Block::hooked_at(log, instances::CnntSys)),
             },
         );
         run(log, &mut console);
@@ -150,22 +156,22 @@ fn on_journal(
             }
             other => panic!("{other:?}"),
         };
-        let bits: &[Switch] = match access.region.name() {
-            "usb_device" => {
+        let bits: &[Switch] = match access.region {
+            region if region == regions::usb_device::REGION => {
                 // The block answers behind an open clock and a released reset alone.
                 read_closed |= stood[1] & 1 == 0 || stood[2] >> 30 != 1;
                 assert_eq!(access.offset.get(), 0x18, "{access:?}");
                 &[(0, 1 << 9 | 1 << 14, Did::OnTheBus)]
             }
-            "hp_sys_clkrst" => {
+            region if region == regions::hp_sys_clkrst::REGION => {
                 assert_eq!(access.offset.get(), 0x144, "{access:?}");
                 &[(1, 1, Did::BusClock)]
             }
-            "cnnt_sys" => {
+            region if region == regions::cnnt_sys::REGION => {
                 assert_eq!(access.offset.get(), 0x34, "{access:?}");
                 &[(2, 1 << 30, Did::PhyClock), (2, 1 << 31, Did::Reset)]
             }
-            other => panic!("{other}"),
+            other => panic!("{other:?}"),
         };
         if access.direction == Direction::Write {
             for (word, mask, name) in bits {
@@ -175,7 +181,7 @@ fn on_journal(
             }
             stood[bits[0].0] = access.value;
             // The pulse gives the pads back; the journal's memory is no block.
-            if access.region.name() == "cnnt_sys" && access.value >> 31 == 1 {
+            if access.region == regions::cnnt_sys::REGION && access.value >> 31 == 1 {
                 stood[0] = 0x4200;
             }
         }

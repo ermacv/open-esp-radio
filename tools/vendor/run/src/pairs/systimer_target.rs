@@ -11,7 +11,6 @@ use oer_ip_espressif_systimer_block::{Target0, registers};
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions::systimer::REGION;
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -86,12 +85,11 @@ fn run_ours<'c>(
     At(at): At,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _: RadioMemories,
 ) -> Result<Made, String> {
-    let (memory, _) = log
-        .block_at(REGION.base())
-        .ok_or("the journal has no system timer")?;
-    let words = Block::hooked(log, memory).map_err(|error| format!("{error:?}"))?;
+    let words = Block::hooked_at(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::systimer::Instance,
+    );
     Target0::new(registers::Target0::new(words)).load(Count::new(at));
     Ok(Made::accesses(log))
 }

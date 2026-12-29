@@ -316,13 +316,10 @@ impl Answers for Flash {
 
 #[test]
 fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
-    let mut log = JournalLog::new(Flash::new(
+    let log = JournalLog::new(Flash::new(
         Index::<INPUT_WORDS>::array().map(|index| 0x0101_0101 * index.to_u32()),
     ));
-    let memory = log.block(regions::spi1::REGION, 0);
-    let mut port = FlashCommandPort::new(Spi1Flash::new(
-        Block::hooked(&log, memory).expect("the words"),
-    ));
+    let mut port = FlashCommandPort::new(Spi1Flash::new(Block::hooked_at(&log, instances::Spi1)));
     let Ok(mut idle) = port.idle() else {
         panic!("no command runs");
     };
@@ -351,17 +348,14 @@ fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
 
 #[test]
 fn a_start_refused_gives_the_idle_view_back() {
-    let mut log = JournalLog::new(Flash::new([0; INPUT_WORDS]));
-    let memory = log.block(regions::spi1::REGION, 0);
-    let mut port = FlashCommandPort::new(Spi1Flash::new(
-        Block::hooked(&log, memory).expect("the words"),
-    ));
+    let log = JournalLog::new(Flash::new([0; INPUT_WORDS]));
+    let mut port = FlashCommandPort::new(Spi1Flash::new(Block::hooked_at(&log, instances::Spi1)));
     let Ok(idle) = port.idle() else {
         panic!("no command runs");
     };
     // The user command starts while the idle view is out: the hardware
     // refuses a second start.
-    let mut view = Spi1Flash::new(Block::hooked(&log, memory).expect("the words"));
+    let mut view = Spi1Flash::new(Block::hooked_at(&log, instances::Spi1));
     view.start_cmd_usr().expect("the first start");
     let Err(idle) = idle.start() else {
         panic!("a command runs");

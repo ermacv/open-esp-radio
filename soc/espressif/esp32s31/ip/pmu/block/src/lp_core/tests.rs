@@ -1,6 +1,7 @@
 //! The third core's hold over a model of the core: a sleep it is asked for does to it
 //! what the words beside the request say as it is asked.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::{cell::RefCell, vec, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
@@ -52,14 +53,11 @@ impl Answers for Pmu {
 fn the_core_is_held_whatever_was_found() {
     for found in [0, u32::MAX, 0x1ff0_0000, 0x5a5a_a5a5] {
         for core in [Core::Runs, Core::Sleeps, Core::Held] {
-            let mut log = JournalLog::new(Pmu {
+            let log = JournalLog::new(Pmu {
                 words: RefCell::new(vec![found; PMU.bytes() / 4]),
                 core: RefCell::new(core),
             });
-            let block = log.block(PMU, 0);
-            let mut device = LpCore::new(PmuLpCore::new(
-                Block::hooked(&log, block).expect("the journal holds the block"),
-            ));
+            let mut device = LpCore::new(PmuLpCore::new(Block::hooked_at(&log, instances::Pmu)));
             device.hold();
             drop(device);
             assert_eq!(

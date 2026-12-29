@@ -10,7 +10,7 @@ use oer_portable_time_values::Duration;
 use super::{
     Addresses, AtReset, Beside, BusClocked, Look, Open, Prepared, Ready, Starting, Unreset,
 };
-use crate::receive::tests::region;
+use crate::receive::tests::{Unit, region};
 use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
 use crate::registers::{
     RxDma, dictionaries::Interface, resets, rx_control::WalkerEnable,
@@ -33,7 +33,7 @@ enum Line {
 }
 
 type Log = JournalLog<fn(&Read) -> u32, Line>;
-type Placed<'l> = Hooked<'l, Log>;
+type Placed<'l> = Hooked<'l, Log, Unit>;
 
 /// The line of the MAC's reset, whose steps are marks of the journal.
 struct Reset<'l>(&'l Log);
@@ -53,14 +53,10 @@ fn over(
     fill: u32,
     run: impl for<'l> FnOnce(&'l Log, Mac<Placed<'l>>, RxDma<Placed<'l>>),
 ) {
-    let memory = log.block(region(), fill);
+    log.fill(fill);
     let log = &*log;
-    let walker = RxDma::new(Block::hooked(log, memory).expect("the memory holds the block"));
-    run(
-        log,
-        Mac::hooked(log, memory).expect("the memory holds the block"),
-        walker,
-    );
+    let walker = RxDma::new(Block::hooked_at(log, Unit));
+    run(log, Mac::hooked(log), walker);
 }
 
 /// The two runs are the same accesses, fences, asks of the time and steps of the line.
@@ -264,16 +260,12 @@ fn a_mac_given_up_is_reset_alone() {
 /// The MAC over a fresh journal whose activity stays busy as `busy` says.
 fn quieted(
     busy: BusyFor,
-    run: impl for<'l> FnOnce(&'l Active, &mut Open<Hooked<'l, Active>>),
+    run: impl for<'l> FnOnce(&'l Active, &mut Open<Hooked<'l, Active, Unit>>),
 ) -> Active {
-    let mut log = JournalLog::marked(MacActivityModel::new(region(), busy, AsWritten));
-    let memory = log.block(region(), 0);
+    let log = JournalLog::marked(MacActivityModel::new(region(), busy, AsWritten));
     {
         let log = &log;
-        run(
-            log,
-            &mut Open::of_modelled(Mac::hooked(log, memory).expect("the memory holds the block")),
-        );
+        run(log, &mut Open::of_modelled(Mac::hooked(log)));
     }
     log
 }

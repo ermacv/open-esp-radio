@@ -6,7 +6,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
 use super::{RxBeaconPriority, RxBeaconSpan};
-use crate::tests::{Owners, REGION, owners};
+use crate::tests::{Owners, owners};
 
 type Log = JournalLog<AsWritten, Unmarked>;
 
@@ -14,8 +14,8 @@ type Log = JournalLog<AsWritten, Unmarked>;
 fn same(operation: impl Fn(&mut Owners<'_>), expected: impl Fn(&mut Owners<'_>)) {
     for fill in [0, u32::MAX] {
         let over = |log: &mut Log, run: &dyn Fn(&mut Owners<'_>)| {
-            let memory = log.block(REGION, fill);
-            run(&mut owners(log, memory));
+            log.fill(fill);
+            run(&mut owners(log));
         };
         let parted = compare_runs(
             || AsWritten,

@@ -7,7 +7,6 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{power_off_rf, record::PhyRecord};
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -59,14 +58,12 @@ fn run_ours<'c>(
     _case: Off,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
     let mut record = PhyRecord::CLEAN;
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         power_off_rf::<_>(counter, hardware, &mut record)
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended.map_err(|fault| format!("{fault:?}")))
+    .map_err(|fault| format!("{fault:?}"))
     .map(|()| super::Made::accesses(log))
 }
 
@@ -84,7 +81,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .iter()
         .filter(|step| {
             !matches!(step, Step::Access(access)
-                if access.region.name() == "pmu"
+                if access.region == oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION
                     && access.offset == words::BB_I2C_TIE.offset
                     && access.direction == Direction::Read)
         })

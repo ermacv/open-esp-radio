@@ -23,7 +23,6 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
-use oer_portable_values_address_space::Address;
 
 use super::*;
 
@@ -57,14 +56,16 @@ impl Chip {
     }
 }
 
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = oer_ip_espressif_ecc_block::registers::SIZE;
+}
+
 /// The accelerator's region in the journal.
 fn region() -> Region {
-    Region::new(
-        "ECC",
-        Address::new(0x1000),
-        oer_ip_espressif_ecc_block::registers::SIZE,
-    )
-    .expect("the block's region")
+    Region::of::<Unit>()
 }
 
 /// The line that holds the accelerator in its reset.
@@ -94,7 +95,7 @@ struct Wired<'a> {
 }
 
 impl<'a> Supply for Wired<'a> {
-    type Place = Hooked<'a, Log>;
+    type Place = Hooked<'a, Log, Unit>;
     type Reset = Reset<'a>;
     const SLOWEST: Hertz = CRYSTAL;
 
@@ -186,7 +187,7 @@ impl Right for Switch<'_> {
 /// interrupt's handler.
 struct Executor<'a> {
     log: &'a Log,
-    done: RefCell<Done<Hooked<'a, Log>>>,
+    done: RefCell<Done<Hooked<'a, Log, Unit>>>,
     handler: Cell<Handler>,
     line: Cell<Line>,
     told: Cell<bool>,
@@ -276,17 +277,17 @@ fn with(
     pace: Pace,
     body: impl for<'a> FnOnce(&Executor<'a>, &mut dyn FnMut(&mut dyn FnMut(&mut Curve<'_, '_, 'a>))),
 ) {
-    let mut log = JournalLog::new(Chip {
+    let log = JournalLog::new(Chip {
         ecc: Model::new(region(), pace),
         fed: Cell::new(Fed::Off),
         resets: Cell::new(0),
         dark: Cell::new(false),
         loose: Cell::new(false),
     });
-    let ecc = log.block(region(), u32::MAX);
+    log.fill(u32::MAX);
     let log = &log;
-    let status = StatusWords::new(Block::hooked(log, ecc).expect("the status"));
-    let engine = Engine::new(Block::hooked(log, ecc).expect("the engine"));
+    let status = StatusWords::new(Block::hooked_at(log, Unit));
+    let engine = Engine::new(Block::hooked_at(log, Unit));
     let (accelerator, done) = split(engine, status);
     let executor = Executor {
         log,

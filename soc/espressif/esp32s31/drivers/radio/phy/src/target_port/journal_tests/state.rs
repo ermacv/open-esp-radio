@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Region};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use super::SdmStable;
 
@@ -53,9 +53,16 @@ pub(super) fn every<A: Answers + WrittenBytes>(log: &JournalLog<A>) -> Every {
 /// register, with both values. The words of [`LAST_COMMAND`] are left out.
 pub(super) fn parted(before: &Every, after: &Every) -> Vec<std::string::String> {
     let mut parted = Vec::new();
+    let regions = |of: &Every| {
+        of.words
+            .iter()
+            .map(|(region, _)| *region)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(regions(before), regions(after), "the same memories");
     for ((region, one), (_, two)) in before.words.iter().zip(&after.words) {
         for (index, (one, two)) in one.iter().zip(two).enumerate() {
-            if one != two && !LAST_COMMAND.contains(&(region.name(), index * 4)) {
+            if one != two && !LAST_COMMAND.contains(&(*region, index * 4)) {
                 parted.push(std::format!(
                     "{}+{:#05x} {one:#010x} -> {two:#010x}",
                     region.name(),
@@ -81,13 +88,13 @@ pub(super) fn parted(before: &Every, after: &Every) -> Vec<std::string::String> 
 
 /// The words that hold the last command given and no state of the radio, by their block and their
 /// offset: whoever gave it last changes them, and nothing reads them but the end of that command.
-const LAST_COMMAND: [(&str, usize); 5] = [
+const LAST_COMMAND: [(Region, usize); 5] = [
     // The analog bus's two hosts, and the read's route that goes before a command of either.
-    ("i2c_ana_mst", 0x000),
-    ("i2c_ana_mst", 0x004),
-    ("i2c_ana_mst", 0x01c),
+    (regions::i2c_ana_mst::REGION, 0x000),
+    (regions::i2c_ana_mst::REGION, 0x004),
+    (regions::i2c_ana_mst::REGION, 0x01c),
     // PBUS's force test.
-    ("fe", 0x884),
+    (regions::fe::REGION, 0x884),
     // The TX DC measurement's start and its comparators.
-    ("fe", 0x418),
+    (regions::fe::REGION, 0x418),
 ];

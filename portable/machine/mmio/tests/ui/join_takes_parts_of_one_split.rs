@@ -4,11 +4,13 @@ use oer_portable_machine_mmio::{At, Block, Instance, Registers, Words};
 pub struct First;
 impl Instance for First {
     const BASE: usize = 0x1000;
+    const BYTES: usize = 0x1000;
 }
 
 pub struct Second;
 impl Instance for Second {
     const BASE: usize = 0x1008;
+    const BYTES: usize = 0x1000;
 }
 
 pub struct Pair;

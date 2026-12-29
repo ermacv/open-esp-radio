@@ -52,21 +52,13 @@ pub enum Reload {
 pub struct ReceiveWalker<P: Placement>(pub(super) RxDma<P>, pub(super) Limits);
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a, H: oer_portable_machine_mmio::hook::Hook>
-    ReceiveWalker<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+impl<'a, H: oer_portable_machine_mmio::hook::Hook, I: oer_portable_machine_mmio::Instance>
+    ReceiveWalker<oer_portable_machine_mmio::hook::Hooked<'a, H, I>>
 {
-    /// The walker's registers over `memory` of a test's hook, the MAC to be held to `limits`.
-    ///
-    /// # Errors
-    ///
-    /// A memory shorter than the block.
-    pub fn hooked(
-        hook: &'a H,
-        memory: H::Memory,
-        limits: Limits,
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        let registers = oer_portable_machine_mmio::Block::hooked(hook, memory)?;
-        Ok(Self::new(RxDma::new(registers), limits))
+    /// The walker's registers over a test's hook, the MAC to be held to `limits`.
+    pub fn hooked(hook: &'a H, limits: Limits) -> Self {
+        let registers = oer_portable_machine_mmio::Block::hooked(hook);
+        Self::new(RxDma::new(registers), limits)
     }
 }
 
