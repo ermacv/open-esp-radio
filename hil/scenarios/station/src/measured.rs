@@ -94,6 +94,12 @@ impl Joined {
         std::thread::sleep(QUIET);
         let quiet = Network::link(cx, "quiet-ends", own)?;
         cx.measure("channel-before", channel(&before, &quiet));
+        // A measure: a hundred lone echoes.
+        let mut lone = Vec::new();
+        for at in 0..10 {
+            lone.extend(crate::traffic::pings(cx, &format!("lone-{at}"), address)?);
+        }
+        cx.measure("lone-echoes", serde_json::json!(lone));
         check(
             quiet.width_mhz == Some(wide.mhz()),
             format!("the router's channel has {:?} MHz", quiet.width_mhz),
