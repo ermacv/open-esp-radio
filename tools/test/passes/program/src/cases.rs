@@ -674,8 +674,9 @@ cases! {
     sent_together_with_15_clients: run(Way::SentTogether, 15), TOGETHER;
     nothing_with_1_client: run(Way::Nothing, 1), 1_u16;
     nothing_with_15_clients: run(Way::Nothing, 15), 1_u16;
-    network_sends_1: network::run(1), 1_u16;
-    network_sends_4_at_once: network::run(4), 4_u16;
-    network_sends_8_at_once: network::run(8), 8_u16;
-    network_sends_32_at_once: network::run(32), 32_u16;
+    network_sends_1: network::run(1, 1), 1_u16;
+    network_sends_4_at_once: network::run(4, 4), 4_u16;
+    network_sends_8_at_once: network::run(8, 8), 8_u16;
+    network_sends_32_at_once: network::run(32, 32), 32_u16;
+    network_sends_60_by_4_a_turn: network::run(60, 4), 60_u16;
 }
