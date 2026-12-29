@@ -1042,18 +1042,13 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "ip/espressif/aes/driver/src/lib.rs::AesBlocks.last_stop",
+        "ip/espressif/aes/driver/src/lib.rs::Parts.last_stop",
         RECORD,
     ),
     (
-        "ip/espressif/aes/driver/src/lib.rs::Keyed.last_stop",
+        "ip/espressif/sha/driver/src/lib.rs::Parts.last_stop",
         RECORD,
     ),
-    (
-        "ip/espressif/sha/driver/src/lib.rs::ShaBlocks.last_stop",
-        RECORD,
-    ),
-    ("ip/espressif/sha/driver/src/lib.rs::Run.last_stop", RECORD),
     (
         "ip/espressif/ecc/driver/src/lib.rs::EccCurve.last_stop",
         RECORD,
