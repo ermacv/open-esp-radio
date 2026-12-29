@@ -20,14 +20,14 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, BlockAckSnr, CHAIN_FRAMES, Single, TxTypes,
+    AckSnr, Behind, BlockAckSnr, CHAIN_FRAMES, Frames, Single, SingleResponse, Start, TxTypes,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
     SingleEnd, SingleOutcome, SupportedEdca, TxContender, TxEstimate, TxOutcome, TxPort, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally};
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
@@ -1019,7 +1019,8 @@ pub(crate) struct OwnReads<S, C> {
 /// `None` while no chain ended. What the engine wrote itself is settled as `own` says. `current` gives a record's
 /// link while that still holds; `budget` the transmissions a single's retry plan makes, as
 /// the policy gives it now (the plan is asked at each publication, and its
-/// end at the settlement, so both read the plan as it is then).
+/// end at the settlement, so both read the plan as it is then). `next` says whether the chain that is
+/// ready behind it goes first ([`TxPort::settle`]).
 pub(crate) fn settle_one<
     'id,
     'e,
@@ -1039,6 +1040,7 @@ pub(crate) fn settle_one<
     current: C,
     budget: T,
     own: OwnReads<OS, OC>,
+    next: impl FnOnce(Behind<'_, TxList<PEERS>, Frame, SentOf<P>>) -> Option<Start<P::Caps>>,
     events: &'e mut E,
 ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, PEERS>>
 where
@@ -1058,30 +1060,69 @@ where
         settling: own_settling,
         manner,
     } = own;
-    // No chain is ever made ready.
-    let end = port.settle(
-        |_| None,
-        |list, sent: SentOf<P>| match list {
-            TxList::Data(queue) => End::Data(ChainEnd::new(
-                queue,
-                sent,
-                settling(queue),
-                current,
-                budget,
-                events,
-            )),
-            TxList::Own(role, list) => End::Own(OwnEnd::new(
-                (role, list.contender()),
-                sent,
-                own_settling(role),
-                move |record: &Frame| manner(role, record),
-            )),
-        },
-    )?;
+    let end = port.settle(next, |list, sent: SentOf<P>| match list {
+        TxList::Data(queue) => End::Data(ChainEnd::new(
+            queue,
+            sent,
+            settling(queue),
+            current,
+            budget,
+            events,
+        )),
+        TxList::Own(role, list) => End::Own(OwnEnd::new(
+            (role, list.contender()),
+            sent,
+            own_settling(role),
+            move |record: &Frame| manner(role, record),
+        )),
+    })?;
     Some(match end {
         End::Data(end) => Settled::Data(end.ended()),
         End::Own(end) => Settled::Own(end.ended()),
     })
+}
+
+/// Whether each frame of the chain `ended` was acknowledged, as its settlement would read `sent`: of a
+/// frame alone its ACK; of an aggregate a BlockAck that names each and says nothing of a number that
+/// never went. `holds` is what its link says of its first frame.
+///
+/// The numbers of the chain are a run: one with a gap, as a retry leaves, is settled first.
+pub(crate) fn whole<K, B, D, Q>(
+    ended: &Frames<'_, Q, Frame>,
+    sent: &Sent<K, B, D>,
+    holds: Holds,
+) -> bool {
+    if !matches!(ended.head.what, What::Msdu(_))
+        || holds.under == Under::Ended
+        || holds.miss != Miss::Counts
+    {
+        return false;
+    }
+    match sent {
+        Sent::Single { outcome, .. } => matches!(
+            outcome,
+            TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_)))
+        ),
+        Sent::Aggregate {
+            outcome: TxOutcome::Ended(AggregateEnd::Delivered { report, .. }),
+            ..
+        } => {
+            let Believes::UpTo(newest) = holds.believes else {
+                return false;
+            };
+            let first = ended.head.sequence;
+            let run = usize::from(first.forward_distance(ended.last.sequence)).saturating_add(1);
+            let told = Told::of(*report, newest);
+            run == ended.count.get()
+                && matches!(told, Told::OfThem(_))
+                && EarlyBits::of(*report, newest).is_none()
+                && (0..run).all(|at| {
+                    let at = u16::try_from(at).unwrap_or(u16::MAX);
+                    told.of_frame(first.wrapping_add(at)) == block_ack::Fate::Delivered
+                })
+        }
+        Sent::Aggregate { .. } => false,
+    }
 }
 
 /// Withdraw every frame of `queue` that waits, each lost as left behind: at

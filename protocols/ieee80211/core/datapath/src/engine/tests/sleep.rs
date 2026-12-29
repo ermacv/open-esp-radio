@@ -276,20 +276,22 @@ fn a_poll_ends_with_its_msdu_given_up() {
 #[test]
 fn a_poll_whose_msdu_is_given_up_unsent_brings_no_other() {
     on_clients(|engine, mut around| {
-        offer(engine, &mut around, (CLIENT_B, UP0), 11..14);
+        offer(engine, &mut around, (CLIENT_B, UP0), 11..15);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (CLIENT_A, UP0), 1..3);
         polls(engine, &mut around);
         ends(engine, &mut around, BEST_EFFORT, Air::Ack);
-        assert_eq!(went(&around), [11, 1]);
+        assert_eq!(went(&around), [11, 12], "it was ready before the poll");
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(went(&around), [11, 12, 1]);
         // Kept, it waits behind a chain of the other client.
         ends(engine, &mut around, BEST_EFFORT, Air::NoAck);
-        assert_eq!(went(&around), [11, 1, 12]);
+        assert_eq!(went(&around), [11, 12, 1, 13]);
         super::lists::transmissions(engine, 1);
         for _ in 0..3 {
             ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         }
-        assert_eq!(went(&around), [11, 1, 12, 13]);
+        assert_eq!(went(&around), [11, 12, 1, 13, 14]);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
     });
 }
@@ -619,12 +621,15 @@ fn an_own_frame_and_a_groups_go_behind_the_protection_that_the_network_asks() {
         rate: LegacyRate::Cck5M5(DsssPreamble::Long),
     };
     super::group::on_group(|engine, mut around| {
-        engine.parts.0.plane.protects(BssProtection {
-            erp: ErpProtection::new(
-                oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
-            ),
-            ..BssProtection::UNPROTECTED
-        });
+        engine.parts.0.plane.protects(
+            BssProtection {
+                erp: ErpProtection::new(
+                    oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0x03]),
+                ),
+                ..BssProtection::UNPROTECTED
+            },
+            &mut around.port,
+        );
         super::group::offer(engine, &mut around, (super::group::MANY, UP6), 1..2);
         ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         around.port.set_air(VOICE, Air::Hold);

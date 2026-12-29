@@ -231,6 +231,7 @@ impl EventSink<DataEvent> for Told {
             DataEvent::BlockAckStartsAhead { frames, .. } => self.ahead = Some(frames),
             DataEvent::MsduRefused(_)
             | DataEvent::BlockAckOverstated { .. }
+            | DataEvent::NextChain(_)
             | DataEvent::AloneSettled { .. } => {}
         }
     }
@@ -342,7 +343,7 @@ impl<'id> World<'id> {
             edca,
             ..*self.plane.bss()
         };
-        self.plane.follow(bss);
+        self.plane.follow(bss, &mut self.port);
     }
 
     fn now(&self) -> Instant {
@@ -352,7 +353,8 @@ impl<'id> World<'id> {
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = self.next(tid);
         let window = TxWindow::new(head, BlockAckWindow::new(size).unwrap());
-        self.linked().agreement(tid, window);
+        let linked = self.plane.linked_mut(ACCESS_POINT_PEER).unwrap();
+        linked.agreement(tid, window, &mut self.port);
     }
 
     fn linked(&mut self) -> &mut Linked<()> {
@@ -2405,7 +2407,7 @@ fn a_ppdu_is_as_wide_as_the_network_says() {
                     widest,
                     ..*world.plane.bss()
                 };
-                world.plane.follow(bss);
+                world.plane.follow(bss, &mut world.port);
                 world.taken(tag as u8 * 2, BE);
                 if agreed {
                     world.taken(tag as u8 * 2 + 1, BE);

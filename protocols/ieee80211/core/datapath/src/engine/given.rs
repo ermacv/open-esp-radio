@@ -240,7 +240,7 @@ where
             // The window begins where the request said.
             (Agreed::Window(size, idle), Hold::Named(named, first)) if named == tid => {
                 let window = TxWindow::new(first, size);
-                linked.agreement(tid, window);
+                linked.agreement(tid, window, port);
                 linked.idles(tid, idle, now);
                 if empty(port, queue) {
                     linked.begins(tid);

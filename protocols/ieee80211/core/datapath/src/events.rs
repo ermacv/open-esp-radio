@@ -28,6 +28,25 @@ pub enum DataEvent {
         tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
         what: Overstated,
     },
+    /// What became of the chain made ready behind the one on the air. One of which nothing is told
+    /// behind its [`NextChain::Ready`] was taken back by a change of what it was made of: a key, a
+    /// rule, an agreement, the BSS's word, or a frame of it withdrawn.
+    NextChain(NextChain),
+}
+
+/// What became of a chain made ready behind another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NextChain {
+    /// It is ready.
+    Ready,
+    /// It went, before the settlement of the one ahead.
+    Went,
+    /// A frame of the one ahead was not acknowledged, or its answer said more than was sent.
+    Missed,
+    /// The one ahead had no answer, or did not go.
+    Unanswered,
+    /// Something goes before it, it may not go now, or a frame of it outlived its time.
+    Held,
 }
 
 /// How a chain of one data frame ended.
