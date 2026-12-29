@@ -1,0 +1,247 @@
+//! MEASURE (tasks/762, 762/3, not for a merge): the modem's reset lines pulsed with nothing
+//! registered, its clocks open as a registration has them, and the words around them read.
+
+#![expect(
+    unsafe_code,
+    reason = "a measure: the modem's words by their addresses, no registration alive while one is written"
+)]
+
+use oer_hil_services_radio_pair::{
+    self as service, Refusal, TRIAL_PAGE, TRIAL_SHARED, TRIAL_WORDS, TrialAsk, TrialLines,
+    TrialTable, Tried,
+};
+
+use crate::phy::{Phy, SessionTimer};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle;
+
+const MODEM_CTRL0: usize = 0x2058_7040;
+const MODEM_CONF: usize = 0x2058_71e0;
+const SYSCON_CLK_CONF: usize = 0x2010_9c04;
+const SYSCON_RST_CONF: usize = 0x2010_9c10;
+const SYSCON_CLK_CONF1: usize = 0x2010_9c14;
+const LPCON_CLK_CONF: usize = 0x2010_f018;
+const LPCON_RST_CONF: usize = 0x2010_f024;
+/// `MODEM_CONF.MODEM_RST_EN`; the two source gates, `MODEM_PLL_CLK_EN` and `MODEM_XTAL_CLK_EN`.
+const MODEM_RST_EN: u32 = 1 << 1;
+const SOURCE_GATES: u32 = 0b11 << 4;
+/// `MODEM_RST_CONF`'s five lines of the front end, bits 14:10; `RST_CONF.RST_I2C_MST`.
+const FRONT_END: u32 = 0b1_1111 << 10;
+const I2C_MASTER: u32 = 1 << 2;
+/// `MODEM_SYSCON` and `MODEM_LPCON`, the first words of the table: readable with their gates closed.
+const ALWAYS: usize = 13 + 23;
+
+fn read(address: usize) -> u32 {
+    // SAFETY: a measure: one volatile read of a word of the modem, its clocks open.
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+
+fn write(address: usize, value: u32) {
+    // SAFETY: a measure: one volatile store of a clock or a reset word, no registration alive and no
+    // other task on the word.
+    unsafe { core::ptr::write_volatile(address as *mut u32, value) }
+}
+
+/// The modem's clock words.
+#[derive(Clone, Copy)]
+struct Clocks {
+    bus: u32,
+    conf: u32,
+    syscon: u32,
+    syscon1: u32,
+    lpcon: u32,
+}
+
+impl Clocks {
+    fn read() -> Self {
+        Self {
+            bus: read(MODEM_CTRL0),
+            conf: read(MODEM_CONF),
+            syscon: read(SYSCON_CLK_CONF),
+            syscon1: read(SYSCON_CLK_CONF1),
+            lpcon: read(LPCON_CLK_CONF),
+        }
+    }
+
+    /// The source moved as the vendor moves it: both gates off, then the select and its one gate.
+    fn source(conf: u32) {
+        let now = read(MODEM_CONF);
+        if now & !MODEM_RST_EN != conf & !MODEM_RST_EN {
+            write(MODEM_CONF, now & !SOURCE_GATES);
+            write(MODEM_CONF, conf & !MODEM_RST_EN);
+        }
+    }
+
+    fn gates(self) {
+        write(SYSCON_CLK_CONF, self.syscon);
+        write(SYSCON_CLK_CONF1, self.syscon1);
+        write(LPCON_CLK_CONF, self.lpcon);
+    }
+}
+
+type Table = [u32; TRIAL_WORDS.len()];
+
+pub(crate) struct TrialBook {
+    /// The clocks as the last registration had them, from a page read with RF open.
+    up: Option<Clocks>,
+    before: Table,
+    /// `MODEM_SYSCON` and `MODEM_LPCON` right behind a pulse, their gates not written again.
+    behind: [u32; ALWAYS],
+    after: Table,
+}
+
+impl TrialBook {
+    pub(crate) const NEW: Self = Self {
+        up: None,
+        before: [0; TRIAL_WORDS.len()],
+        behind: [0; ALWAYS],
+        after: [0; TRIAL_WORDS.len()],
+    };
+
+    /// With RF open.
+    pub(crate) fn up(&mut self, ask: TrialAsk, phy: &mut Phy<'_, '_, '_>) -> Tried {
+        match ask {
+            TrialAsk::Page { table, page } => match table {
+                TrialTable::Now => {
+                    self.up = Some(Clocks::read());
+                    paged(page, TRIAL_WORDS.len(), |at| {
+                        TRIAL_WORDS
+                            .get(at)
+                            .map_or(0, |address| read(*address as usize))
+                    })
+                }
+                TrialTable::Analog => {
+                    let Rf::Open(mut open) = phy.rf() else {
+                        return Tried::Refused(Refusal::NotUp);
+                    };
+                    paged(page, service::TRIAL_ANALOG.len(), |at| {
+                        service::TRIAL_ANALOG
+                            .get(at)
+                            .and_then(|(block, index)| open.trial_read_analog(*block, *index))
+                            .map_or(u32::MAX, u32::from)
+                    })
+                }
+                _ => self.kept(table, page),
+            },
+            _ => Tried::Refused(Refusal::AlreadyUp),
+        }
+    }
+
+    /// With nothing registered.
+    pub(crate) fn at_rest(&mut self, ask: TrialAsk, timer: &SessionTimer<'_>) -> Tried {
+        let lines = match ask {
+            TrialAsk::Page {
+                table: TrialTable::Now | TrialTable::Analog,
+                ..
+            } => return Tried::Refused(Refusal::NotUp),
+            TrialAsk::Page { table, page } => return self.kept(table, page),
+            TrialAsk::ResetConf => None,
+            TrialAsk::Pulse(lines) => Some(lines),
+        };
+        let Some(up) = self.up else {
+            return Tried::Refused(Refusal::NotUp);
+        };
+        // The bus first: with it closed the modem's own words are not read.
+        let bus = read(MODEM_CTRL0);
+        write(MODEM_CTRL0, up.bus);
+        let rest = Clocks::read();
+        Clocks::source(up.conf);
+        up.gates();
+        let settle = || self::settle(timer);
+        settle();
+        let answer = match lines {
+            None => {
+                let mut told = [[0; 3]; 4];
+                for (line, told) in told.iter_mut().enumerate() {
+                    let idle = read(LPCON_RST_CONF);
+                    write(LPCON_RST_CONF, idle | 1 << line);
+                    let held = read(LPCON_RST_CONF);
+                    settle();
+                    write(LPCON_RST_CONF, idle & !(1 << line));
+                    *told = [idle, held, read(LPCON_RST_CONF)];
+                }
+                Tried::ResetConf(told)
+            }
+            Some(lines) => {
+                table(&mut self.before);
+                let (first, second) = match lines {
+                    TrialLines::Modem => {
+                        let conf = read(MODEM_CONF);
+                        write(MODEM_CONF, conf | MODEM_RST_EN);
+                        let held = read(MODEM_CONF);
+                        settle();
+                        write(MODEM_CONF, conf & !MODEM_RST_EN);
+                        (held, read(MODEM_CONF))
+                    }
+                    TrialLines::FrontEndAndMaster => {
+                        let modem = read(SYSCON_RST_CONF);
+                        write(SYSCON_RST_CONF, modem | FRONT_END);
+                        let first = read(SYSCON_RST_CONF);
+                        settle();
+                        write(SYSCON_RST_CONF, modem & !FRONT_END);
+                        let low = read(LPCON_RST_CONF);
+                        write(LPCON_RST_CONF, low | I2C_MASTER);
+                        let second = read(LPCON_RST_CONF);
+                        settle();
+                        write(LPCON_RST_CONF, low & !I2C_MASTER);
+                        (first, second)
+                    }
+                };
+                settle();
+                for (word, address) in self.behind.iter_mut().zip(&TRIAL_SHARED) {
+                    *word = read(*address as usize);
+                }
+                // The gates again: a pulse may have closed them, and a read behind a closed one hangs.
+                up.gates();
+                settle();
+                table(&mut self.after);
+                Tried::Pulsed { first, second }
+            }
+        };
+        rest.gates();
+        Clocks::source(rest.conf);
+        write(MODEM_CTRL0, bus);
+        answer
+    }
+
+    fn kept(&self, table: TrialTable, page: u16) -> Tried {
+        let words: &[u32] = match table {
+            TrialTable::Before => &self.before,
+            TrialTable::Behind => &self.behind,
+            TrialTable::After => &self.after,
+            TrialTable::Now | TrialTable::Analog => return Tried::Refused(Refusal::NotUp),
+        };
+        paged(page, words.len(), |at| words.get(at).copied().unwrap_or(0))
+    }
+}
+
+fn table(into: &mut Table) {
+    for (word, address) in into.iter_mut().zip(&TRIAL_WORDS) {
+        *word = read(*address as usize);
+    }
+}
+
+/// A line held, and what it resets left to come back: 5 us.
+const SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<5>();
+
+fn settle(timer: &SessionTimer<'_>) {
+    short_settle(timer, SETTLE);
+}
+
+fn paged(page: u16, length: usize, mut value: impl FnMut(usize) -> u32) -> Tried {
+    let pages = length.saturating_add(TRIAL_PAGE - 1) / TRIAL_PAGE;
+    let first = usize::from(page).saturating_mul(TRIAL_PAGE);
+    if usize::from(page) >= pages {
+        return Tried::Refused(Refusal::NoSuchPage);
+    }
+    let mut values = heapless::Vec::new();
+    for at in first..length.min(first.saturating_add(TRIAL_PAGE)) {
+        let _ = values.push(value(at));
+    }
+    Tried::Page {
+        page,
+        pages: pages as u16,
+        values,
+    }
+}
