@@ -34,6 +34,11 @@ fn kept(cx: &mut Cx<'_>, table: TrialTable, name: &str) -> Result<(), Failure> {
         }
     }
     let named: Vec<(String, String)> = match table {
+        TrialTable::Duty => words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| (at.to_string(), word.to_string()))
+            .collect(),
         TrialTable::Analog => TRIAL_ANALOG
             .iter()
             .map(|(block, index)| format!("{block}:{index}"))
@@ -485,4 +490,31 @@ pub(crate) fn compared(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     verdict(&failed)
+}
+
+/// One registration whose search of the crystal's duty begins at `start`, and what it measured.
+fn duty_of(cx: &mut Cx<'_>, start: u8, name: &str) -> Result<(), Failure> {
+    let one = fail(cx, TrialFailure::Start(start), u32::MAX)?;
+    keep(cx, RECEIVER, &format!("duty/{name}/registration"), &one);
+    kept(cx, TrialTable::Duty, &format!("duty/{name}/powers"))
+}
+
+/// The first registration of this boot.
+pub(crate) fn duty_first(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    duty_of(cx, 64, "first")
+}
+
+/// Registrations in a row, in turn: the search from what stands there, as the vendor's, and from two stated
+/// values.
+pub(crate) fn duty_warm(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for round in 0..12 {
+        duty_of(cx, 64, &format!("found-{round}"))?;
+        duty_of(cx, 63, &format!("from63-{round}"))?;
+        duty_of(cx, 24, &format!("from24-{round}"))?;
+    }
+    // The walk alone: nothing stated between them.
+    for round in 0..12 {
+        duty_of(cx, 64, &format!("walk-{round}"))?;
+    }
+    Ok(())
 }

@@ -145,6 +145,8 @@ pub const TRIAL_ANALOG: [(u8, u8); 63] = const {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TrialTable {
+    /// The last crystal duty calibration (`TRIAL_DUTY` of the PHY).
+    Duty,
     /// The words as they are, RF open.
     Now,
     /// The analog bytes, RF open; `u32::MAX` where a transaction did not end.
@@ -209,6 +211,9 @@ pub enum TrialAsk {
 /// MEASURE (762/3): what makes a poll of a registration run out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TrialFailure {
+    /// None: this registration and those behind it begin the search of the duty here; at 64, at
+    /// what stands there.
+    Start(u8),
     /// None: this registration and those behind it write no known value.
     Skip,
     /// None: this one and those behind it write them again.

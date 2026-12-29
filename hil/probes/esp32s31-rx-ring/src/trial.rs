@@ -77,6 +77,8 @@ impl Breaker {
         match how {
             TrialFailure::Skip => skips.store(true, core::sync::atomic::Ordering::SeqCst),
             TrialFailure::Write => skips.store(false, core::sync::atomic::Ordering::SeqCst),
+            TrialFailure::Start(duty) => oer_soc_espressif_esp32s31_drivers_radio_phy::TRIAL_START
+                .store(duty.into(), core::sync::atomic::Ordering::SeqCst),
             TrialFailure::Time | TrialFailure::TimeHeld | TrialFailure::Gate => {}
         }
         self.begun.set(0);
@@ -296,11 +298,20 @@ impl TrialBook {
     }
 
     fn kept(&self, table: TrialTable, page: u16) -> Tried {
+        if matches!(table, TrialTable::Duty) {
+            let duty = &oer_soc_espressif_esp32s31_drivers_radio_phy::TRIAL_DUTY;
+            return paged(page, duty.len(), |at| {
+                duty.get(at)
+                    .map_or(0, |word| word.load(core::sync::atomic::Ordering::SeqCst))
+            });
+        }
         let words: &[u32] = match table {
             TrialTable::Before => &self.before,
             TrialTable::Behind => &self.behind,
             TrialTable::After => &self.after,
-            TrialTable::Now | TrialTable::Analog => return Tried::Refused(Refusal::NotUp),
+            TrialTable::Now | TrialTable::Analog | TrialTable::Duty => {
+                return Tried::Refused(Refusal::NotUp);
+            }
         };
         paged(page, words.len(), |at| words.get(at).copied().unwrap_or(0))
     }

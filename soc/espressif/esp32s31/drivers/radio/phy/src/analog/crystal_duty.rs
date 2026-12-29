@@ -8,6 +8,19 @@
 
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 
+/// MEASURE (762/3, not for a merge): the last calibration: the duty that stood there, the one its search began
+/// at, the two it chose; then each pass's power of all 64 candidates, low word first.
+pub static TRIAL_DUTY: [core::sync::atomic::AtomicU32; 4 + 2 * 128] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 4 + 2 * 128];
+/// MEASURE: the duty that a search begins at in place of the one that stands there; 64 for none.
+pub static TRIAL_START: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(64);
+
+fn trial_store(at: usize, word: u32) {
+    if let Some(place) = TRIAL_DUTY.get(at) {
+        place.store(word, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 use crate::{analog::rfpll::RfpllFrequencyRequest, fault::PhyFault, rx::signal_power::SignalPower};
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
@@ -208,6 +221,12 @@ pub(crate) fn crystal_duty<
         record,
         site,
     )?);
+    trial_store(0, initial_duty.0.into());
+    let initial_duty = match TRIAL_START.load(core::sync::atomic::Ordering::SeqCst) {
+        64.. => initial_duty,
+        start => CrystalDuty(start as u8),
+    };
+    trial_store(1, initial_duty.0.into());
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
     let low_frequency = pass::<K>(
         counter,
@@ -278,6 +297,16 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
             },
         )?;
         let search = search::<K>(counter, registers, initial_duty, record, site)?;
+        let pass = usize::from(frequency != PASS_FREQUENCIES[0]);
+        trial_store(2 + pass, search.best_candidate.0.into());
+        for candidate in 0..64_u8 {
+            let power =
+                candidate_power::<K>(counter, registers, CrystalDuty(candidate), record, site)?
+                    .get();
+            let at = 4 + pass * 128 + usize::from(candidate) * 2;
+            trial_store(at, power as u32);
+            trial_store(at + 1, (power >> 32) as u32);
+        }
         crate::analog::i2c::write_byte(
             counter,
             registers,
