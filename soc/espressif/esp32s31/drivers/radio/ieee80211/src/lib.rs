@@ -98,7 +98,7 @@ pub const RX_AMSDU_IN_AMPDU: bool = false;
 /// longer at all.
 ///
 /// SOURCE(esp32s31): `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
-pub const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
+pub const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Sixteen;
 
 #[cfg(test)]
 mod tests;
