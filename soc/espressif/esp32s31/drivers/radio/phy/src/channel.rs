@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-pub(crate) const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
+pub(crate) const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_stage_capacitors::ADDRESS;
 
 // ESP32-S31 Wi-Fi gain profile consumed by `phy_wifi_get_tx_tab_new` in
 // esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a SHA-256

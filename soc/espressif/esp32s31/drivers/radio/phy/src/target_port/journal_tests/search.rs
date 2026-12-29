@@ -96,7 +96,7 @@ fn every_command_of_the_analog_bus_ends_it_at_its_site() {
                 Site::TxIqTemperature,
                 Site::TxIqField,
                 Site::BluetoothTxCapField,
-                Site::BluetoothTxPowerControl,
+                Site::BluetoothTxFilter,
                 Site::BasebandTemperatureSecond,
                 Site::RxIqInit,
                 Site::RxIqLoopback,

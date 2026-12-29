@@ -6,11 +6,11 @@
 
 use oer_ip_espressif_fe_block::pbus::PathValue;
 use oer_ip_espressif_fe_block::{
-    pbus::{ForceTest, PbusPoint},
+    pbus::{ForceTest, PbusPoint, SidesForce},
     registers::{
+        dictionaries::SideForce,
         mode::WorkModeEnable,
         pbus_command::{DebugModeEnable, Path as PbusPath, Selector},
-        status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase,
     },
 };
 use oer_portable_time_contracts_settle::{SettleCounter, Wait};
@@ -262,9 +262,9 @@ pub(crate) fn work_mode<K: SettleCounter + ?Sized>(
 /// Which sequence of `phy_force_txrx_off` a call runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForceTxRx {
-    /// The force: the enable's two phases.
+    /// The force: the transmit side held off, then both.
     Hold,
-    /// The release: the disable's two phases.
+    /// The release: the transmit side released, then both.
     Release,
 }
 
@@ -279,18 +279,30 @@ pub(crate) fn force_txrx<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     force: ForceTxRx,
 ) {
-    let phases = match force {
+    let states = match force {
         ForceTxRx::Hold => [
-            PhyForceTxRxPhase::EnableInitialPhase,
-            PhyForceTxRxPhase::EnableFinalPhase,
+            SidesForce {
+                transmit: SideForce::Off,
+                receive: SideForce::Released,
+            },
+            SidesForce {
+                transmit: SideForce::Off,
+                receive: SideForce::Off,
+            },
         ],
         ForceTxRx::Release => [
-            PhyForceTxRxPhase::DisableInitialPhase,
-            PhyForceTxRxPhase::DisableFinalPhase,
+            SidesForce {
+                transmit: SideForce::Released,
+                receive: SideForce::Off,
+            },
+            SidesForce {
+                transmit: SideForce::Released,
+                receive: SideForce::Released,
+            },
         ],
     };
-    for phase in phases {
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_force_txrx_mode(phase);
+    for state in states {
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).force_sides(state);
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     }
 }

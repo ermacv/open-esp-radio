@@ -945,16 +945,16 @@ sources = ["HW_S31_BASEBAND_WATCHDOG_TRACE_20261223", "S31_MMIO_USE_20107C40", "
 accuracy = "approximate"
 completeness = "partial"
 
-[review.entity."NOISE_FLOOR_ENABLE_0"]
+[review.entity."NOISE_FLOOR_AUTO"]
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
 
-[review.entity."NOISE_FLOOR_ENABLE_0.BIT_0_OPAQUE"]
+[review.entity."NOISE_FLOOR_AUTO.BIT_0_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20107C44"]
 
-[review.entity."NOISE_FLOOR_ENABLE_1"]
+[review.entity."NOISE_FLOOR_STROBE"]
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
 
-[review.entity."NOISE_FLOOR_ENABLE_1.BIT_0_OPAQUE"]
+[review.entity."NOISE_FLOOR_STROBE.STROBE"]
 sources = ["S31_MMIO_DECLARED_20107C50", "HW_S31_REGISTRATION_WORDS_READ_BACK_20261226"]
 
 [review.entity."CCA_COUNTER_CONTROL"]
@@ -3085,7 +3085,7 @@ class = "read-only"
 description = "Project-assigned name. Written by the hardware at a timeout: a snapshot shaped as BASEBAND_WATCHDOG_STATUS is at that time, its bits' meaning unknown. The clear request leaves it; the watchdog's own reset clears it. SOURCE: HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
 
 [[registers]]
-name = "NOISE_FLOOR_ENABLE_0"
+name = "NOISE_FLOOR_AUTO"
 offset = 0xc44
 description = "Complete phy_noise_floor_auto_set sets bit zero."
 
@@ -3095,15 +3095,15 @@ bits = "0"
 class = "plain"
 
 [[registers]]
-name = "NOISE_FLOOR_ENABLE_1"
+name = "NOISE_FLOOR_STROBE"
 offset = 0xc50
-description = "Complete phy_noise_floor_auto_set sets bit zero."
+description = "Complete phy_noise_floor_auto_set sets bit zero as its last store, behind the one of NOISE_FLOOR_AUTO."
 
 [[registers.fields]]
-name = "BIT_0_OPAQUE"
+name = "STROBE"
 bits = "0"
 class = "plain"
-description = "Written 1, it reads 0 at the registration's end."
+description = "Written 1, it reads 0 at the registration's end, so the hardware takes the one and does not keep it. What it does with it is not known."
 
 [[registers]]
 name = "CCA_COUNTER_CONTROL"

@@ -3,6 +3,7 @@
 
 use oer_portable_machine_mmio::Placement;
 
+use crate::registers::dictionaries::IqCoefficientSource;
 use crate::registers::{
     Baseband, FrontEndData,
     adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
@@ -73,13 +74,13 @@ impl<P: Placement> Baseband<P> {
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
         self.modify_iq_correction_control(|w| {
-            w.set_rx_iq_correction_mode_low()
-                .set_rx_iq_correction_mode_high();
+            w.set_rx_iq_correction_enable()
+                .set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_INIT, ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
         self.modify_iq_correction_aux(|w| {
-            w.set_tx_iq_correction_mode_low()
-                .set_tx_iq_correction_mode_high();
+            w.set_tx_iq_correction_enable()
+                .set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
         self.modify_front_end_clear_control(|w| {
