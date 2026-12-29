@@ -82,6 +82,8 @@ impl Clocks {
 type Table = [u32; TRIAL_WORDS.len()];
 
 pub(crate) struct TrialBook {
+    /// When the last pulse was, until the host asks again.
+    pub(crate) pulsed: Option<oer_portable_time_values::Instant>,
     /// The clocks as the last registration had them, from a page read with RF open.
     up: Option<Clocks>,
     before: Table,
@@ -92,6 +94,7 @@ pub(crate) struct TrialBook {
 
 impl TrialBook {
     pub(crate) const NEW: Self = Self {
+        pulsed: None,
         up: None,
         before: [0; TRIAL_WORDS.len()],
         behind: [0; ALWAYS],

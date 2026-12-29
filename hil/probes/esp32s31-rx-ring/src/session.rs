@@ -393,11 +393,16 @@ pub(crate) fn life<'a, N: QueueNotify>(
         let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
         loop {
             // Nothing is registered.
-            let mut pulsed: Option<Instant> = None;
+            kept.stored.trial.pulsed = None;
             loop {
                 // Behind a pulse the host asks again soon, or its console is gone.
                 let silent = async {
-                    match pulsed.and_then(|at| at.checked_add(Duration::from_millis(10_000))) {
+                    match kept
+                        .stored
+                        .trial
+                        .pulsed
+                        .and_then(|at| at.checked_add(Duration::from_millis(10_000)))
+                    {
                         Some(at) => timer.wait_until(at).await,
                         None => core::future::pending().await,
                     }
@@ -410,12 +415,12 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     }
                 }
                 let (ask, reply) = lent::next(inbox).await;
-                pulsed = None;
+                kept.stored.trial.pulsed = None;
                 match ask {
                     Ask::Host(ReceiverCommand::Trial(trial)) => {
                         let tried = kept.stored.trial.at_rest(trial.ask, &timer);
                         if let service::Tried::Pulsed { .. } = tried {
-                            pulsed = Some(timer.now());
+                            kept.stored.trial.pulsed = Some(timer.now());
                         }
                         reply.answer(Told::Answer(tried.into()));
                     }
