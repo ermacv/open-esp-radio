@@ -4062,7 +4062,6 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
- "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
@@ -4691,6 +4690,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

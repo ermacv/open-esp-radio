@@ -3,7 +3,7 @@
 
 use super::{AutomaticVoltage, Devices, LoopDistance, Waits, hold_baseband_pll, start};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
+use oer_portable_machine_model::{Direction, Entry, EntryIndex, JournalLog, Probe, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -11,6 +11,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonit
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock,
@@ -19,7 +20,6 @@ use oer_soc_espressif_esp32s31_pac::{
     pvt::PvtLoop,
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 use std::vec::Vec;
 
@@ -54,50 +54,70 @@ enum Drive {
     Loop,
 }
 
-/// A switch: its region, its word's offset, its bit, and what its change is.
-type Switch = (Region, u32, u32, fn(bool) -> Did);
-
-/// The changes of the switches that the writes make, in order.
-fn told(log: &Log) -> Vec<Did> {
-    told_by(log, usize::MAX)
+/// The monitors' clocks, for a question.
+fn clock(at: &Probe) -> HpSysClkrstPvt<Hooked<'_, Probe, instances::HpSysClkrst>> {
+    HpSysClkrstPvt::new(Block::hooked_at(at, instances::HpSysClkrst))
 }
 
-/// The same of the first `count` accesses.
-fn told_by(log: &Log, count: usize) -> Vec<Did> {
-    let mut words = std::collections::BTreeMap::new();
-    let mut told = Vec::new();
-    // The switches by region, offset and bit.
-    let switches: [Switch; 7] = [
-        (regions::pmu::REGION, 0x34, 14, |on| {
-            Did::Select(if on { Drive::Register } else { Drive::Loop })
+/// The monitor's words, for a question.
+fn monitor(at: &Probe) -> PvtLoop<Hooked<'_, Probe, instances::Pvt>> {
+    PvtLoop::new(Block::hooked_at(at, instances::Pvt))
+}
+
+/// The changes of the switches that the writes make, in order, each with its place in the record.
+fn placed(log: &Log) -> Vec<(EntryIndex, Did)> {
+    let open = |gate| gate == ClockGate::Enabled;
+    let mut placed = Vec::new();
+    let mut tell = |changes: Vec<(EntryIndex, bool)>, did: fn(bool) -> Did| {
+        placed.extend(changes.into_iter().map(|(at, on)| (at, did(on))));
+    };
+    tell(log.changes_of(select), |on| {
+        Did::Select(if on { Drive::Register } else { Drive::Loop })
+    });
+    tell(
+        log.changes_of(|at| open(clock(at).read_pvt0_ctrl0().reg_pvt0_sys_clk_en())),
+        |on| Did::Gate("bus", on),
+    );
+    tell(
+        log.changes_of(|at| open(clock(at).read_pvt0_ctrl0().reg_pvt0_clk_en())),
+        |on| Did::Gate("function", on),
+    );
+    tell(
+        log.changes_of(|at| {
+            open(
+                clock(at)
+                    .read_pvt0_peri_ctrl0()
+                    .reg_pvt0_peri_group3_clk_en(),
+            )
         }),
-        (regions::hp_sys_clkrst::REGION, 0x50, 0, |on| {
-            Did::Gate("bus", on)
-        }),
-        (regions::hp_sys_clkrst::REGION, 0x50, 11, |on| {
-            Did::Gate("function", on)
-        }),
-        (regions::hp_sys_clkrst::REGION, 0x54, 6, |on| {
-            Did::Gate("group", on)
-        }),
-        (regions::pvt::REGION, 0x30, 8, |on| {
-            Did::Gate("monitors", on)
-        }),
-        (regions::pvt::REGION, 0x64, 31, Did::Loop),
-        (regions::pvt::REGION, 0x28, 9, Did::Pump),
-    ];
-    for access in log.accesses().into_iter().take(count) {
-        for (region, offset, bit, did) in switches {
-            if access.region == region && access.offset.get() == offset {
-                let on = access.value >> bit & 1 == 1;
-                let before = words.insert((region.name(), offset, bit), on);
-                if access.direction == Direction::Write && before != Some(on) {
-                    told.push(did(on));
-                }
-            }
-        }
-    }
-    told
+        |on| Did::Gate("group", on),
+    );
+    tell(
+        log.changes_of(|at| monitor(at).read_clk_cfg().monitor_clk_pvt_en()),
+        |on| Did::Gate("monitors", on),
+    );
+    tell(
+        log.changes_of(|at| monitor(at).read_dbias_timer().timer_en()),
+        Did::Loop,
+    );
+    tell(
+        log.changes_of(|at| monitor(at).read_pmup_drv_cfg().pump_en()),
+        Did::Pump,
+    );
+    placed.sort_by_key(|(at, _)| *at);
+    placed
+}
+
+/// Whether the register drives the regulators.
+fn select(at: &Probe) -> bool {
+    PmuCoreSupply::new(Block::hooked_at(at, instances::Pmu))
+        .read_hp_active_hp_regulator0()
+        .dig_regulator0_dbias_sel()
+}
+
+/// The changes alone.
+fn told(log: &Log) -> Vec<Did> {
+    placed(log).into_iter().map(|(_, did)| did).collect()
 }
 
 type Running<'a, 'log> = AutomaticVoltage<
@@ -198,10 +218,15 @@ fn the_loop_starts_in_the_vendor_s_order_and_stops_with_the_register_first() {
 fn each_settle_is_held_behind_its_step() {
     let (log, answered) = run(10_000);
     assert!(answered.is_ok());
-    let held: Vec<_> = log
-        .spun_at()
-        .into_iter()
-        .map(|(at, length)| (told_by(&log, at).last().copied(), length.as_micros()))
+    let placed = placed(&log);
+    let last_before = |at: EntryIndex| placed.iter().rev().find(|(did, _)| *did < at);
+    let held: Vec<_> = (0..)
+        .map(EntryIndex::new)
+        .zip(log.entries())
+        .filter_map(|(at, entry)| match entry {
+            Entry::Spun(length) => Some((last_before(at).map(|(_, did)| *did), length.as_micros())),
+            _ => None,
+        })
         .collect();
     let monitors = Some(Did::Gate("monitors", true));
     let expected = [
@@ -251,27 +276,34 @@ fn a_reading_writes_nothing() {
 #[test]
 fn the_register_s_code_is_given_to_the_loop_before_the_loop_drives() {
     let (log, _) = run(10_000);
-    let writes: Vec<u32> = log
-        .accesses()
-        .iter()
-        .filter(|access| {
-            access.region == regions::pmu::REGION
-                && access.offset.get() == 0x34
-                && access.direction == Direction::Write
-        })
-        .map(|access| access.value)
-        .collect();
-    // The select's bit and the pulse's, of the supply, the pulse, the hand-over and the stop.
-    let seen: Vec<(bool, bool)> = writes
-        .iter()
-        .map(|word| (word >> 14 & 1 == 1, word >> 3 & 1 == 1))
-        .collect();
-    assert_eq!(
-        seen,
-        [(true, false), (true, true), (false, false), (true, false)]
-    );
-    // The register's code, 26, stands through all of it.
-    assert!(writes.iter().all(|word| word >> 27 == 26));
+    let word = |log: &Log| {
+        let entries = log.entries();
+        let stores = log.writes_of(select);
+        let stores = stores.into_iter().map(|(at, _)| entries[at.get()]);
+        stores.collect::<Vec<_>>()
+    };
+    let expected = Log::new(FromFacts);
+    let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(
+        &expected,
+        instances::Pmu,
+    )));
+    let mut part = PmuCoreSupply::new(Block::hooked_at(&expected, instances::Pmu));
+    supply.supply_harts();
+    // The pulse while the register drives, the hand-over, and the stop.
+    part.trigger_hp_active_hp_regulator0_dig_dbias_init();
+    part.modify_hp_active_hp_regulator0(|w| {
+        w.clear_dig_regulator0_dbias_sel();
+    });
+    supply.supply_harts();
+    assert_eq!(word(&log), word(&expected));
+    // The register's code stands through all of it.
+    let codes = log.writes_of(|at| {
+        PmuCoreSupply::new(Block::hooked_at(at, instances::Pmu))
+            .read_hp_active_hp_regulator0()
+            .hp_active_hp_regulator_dbias()
+            .get()
+    });
+    assert!(codes.len() == 4 && codes.iter().all(|(_, code)| *code == 26));
 }
 
 /// A deadline that ends the start at any of its settles leaves the block stopped and the
@@ -310,70 +342,48 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
     }
 }
 
+/// The record begins with the hold, and the hold is these writes in this order: the PLL's ties on the lane of
+/// the baseband's, its 480 MHz gate, its power in the active state, and last the gate of its reference. So the
+/// reference opens behind the PLL, and who runs from it starts behind both.
 #[test]
-fn the_baseband_pll_is_held_by_its_ties_its_gate_and_the_active_state() {
+fn the_baseband_pll_is_held_before_its_reference_opens_and_before_who_runs_from_it() {
     let (log, _) = run(10_000);
-    let written = |region, offset| {
-        log.accesses()
-            .iter()
-            .filter(|access| {
-                access.region == region
-                    && access.offset.get() == offset
-                    && access.direction == Direction::Write
-            })
-            .map(|access| access.value)
-            .collect::<Vec<_>>()
-    };
-    // Lane 1 of the power's, the analog bus's and the gate's high ties.
-    assert_eq!(
-        written(regions::pmu::REGION, 0xf4),
-        [1 << 28, 1 << 24, 1 << 20]
+    let expected = Log::new(FromFacts);
+    let mut ties = PmuBootClock::new(Block::hooked_at(&expected, instances::Pmu));
+    let baseband = U32::constant::<0b0010>();
+    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(baseband);
+    ties.trigger_imm_hp_ck_power_1_tie_high_xpd_pll_i2c(baseband);
+    ties.trigger_imm_hp_ck_power_1_tie_high_global_pll_icg(baseband);
+    HpAliveSysPllClock::new(Block::hooked_at(&expected, instances::HpAliveSys)).modify_hp_clk_ctrl(
+        |w| {
+            w.set_hp_spll_480m_clk_en();
+        },
     );
-    let at_reset = |region, offset| {
-        let facts = oer_soc_espressif_esp32s31_testing_models::facts::of(region).expect("a block");
-        facts.at_reset(oer_portable_values_address_space::Offset::new(offset))
+    PmuActiveCkPower::new(Block::hooked_at(&expected, instances::Pmu))
+        .modify_hp_active_hp_ck_power(|w| {
+            w.set_hp_active_xpd_bbpll().set_hp_active_xpd_bbpll_i2c();
+        });
+    HpSysClkrstBootClock::new(Block::hooked_at(&expected, instances::HpSysClkrst))
+        .modify_ref_160m_ctrl0(|w| {
+            w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
+        });
+    let writes = |log: &Log| {
+        let accesses = log.accesses().into_iter();
+        let writes = accesses.filter(|access| access.direction == Direction::Write);
+        writes.collect::<Vec<_>>()
     };
-    assert_eq!(
-        written(regions::hp_alive_sys::REGION, 0),
-        [at_reset(regions::hp_alive_sys::REGION, 0) | 1 << 30]
-    );
-    assert_eq!(
-        written(regions::pmu::REGION, 0x1c),
-        [at_reset(regions::pmu::REGION, 0x1c) | 1 << 28 | 1 << 24]
-    );
-}
-
-/// The PLL is held before its reference opens, and the reference is open before a share is out: its
-/// gate is the hold's last write, and the loop starts behind it.
-#[test]
-fn the_reference_opens_behind_the_pll_and_before_who_runs_from_it() {
-    let (log, _) = run(10_000);
-    let writes: Vec<(Region, u32, u32)> = log
-        .accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| (access.region, access.offset.get(), access.value))
-        .collect();
-    let reference: Vec<usize> = writes
-        .iter()
-        .enumerate()
-        .filter(|(_, (region, offset, _))| {
-            *region == regions::hp_sys_clkrst::REGION && *offset == 0x180
-        })
-        .map(|(at, _)| at)
-        .collect();
-    let [at] = reference[..] else {
-        panic!("the reference is written once: {reference:?}");
+    let hold = writes(&expected);
+    assert_eq!(writes(&log)[..hold.len()], hold);
+    let opened = log.writes_of(|at| {
+        HpSysClkrstBootClock::new(Block::hooked_at(at, instances::HpSysClkrst))
+            .read_ref_160m_ctrl0()
+            .reg_ref_160m_clk_en()
+    });
+    let [(opened, ClockGate::Enabled)] = opened[..] else {
+        panic!("the reference is opened once: {opened:?}");
     };
-    // The gate beside the divider that the reset leaves.
-    assert_eq!(writes[at].2, 0x102);
-    // The hold's five writes before it are the PMU's and the 480 MHz gate's.
-    assert!(writes[..at].iter().all(|(region, ..)| {
-        [regions::pmu::REGION, regions::hp_alive_sys::REGION].contains(region)
-    }));
     assert!(
-        writes[at + 1..].iter().any(|(region, offset, _)| *region
-            == regions::hp_sys_clkrst::REGION
-            && *offset == 0x50)
+        opened < placed(&log)[0].0,
+        "the loop starts behind the hold"
     );
 }
