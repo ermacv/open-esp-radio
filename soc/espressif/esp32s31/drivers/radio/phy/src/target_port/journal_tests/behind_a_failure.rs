@@ -286,7 +286,9 @@ fn steps(accesses: &[Access]) -> Vec<Step> {
                     byte.into(),
                 ));
             }
-        } else if !BUS.contains(&access.region) {
+            continue;
+        }
+        if !BUS.contains(&access.region) {
             let at = word_at(access.region, access.offset);
             made.push((is_write, at, access.value));
             if is_write && resets_the_baseband(access.region, access.offset, access.value) {
@@ -306,7 +308,9 @@ fn steps(accesses: &[Access]) -> Vec<Step> {
             .is_some_and(|(writes, next, _)| *writes && *next == place);
         if is_write {
             steps.push(Step::Holds(place, value));
-        } else if !is_modified && !is_a_wait(place) {
+            continue;
+        }
+        if !is_modified && !is_a_wait(place) {
             steps.push(Step::Result(place));
         }
     }
