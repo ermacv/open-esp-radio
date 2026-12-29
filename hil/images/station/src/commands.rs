@@ -1,8 +1,8 @@
 //! The host's commands, carried out by the application's ends of the station.
 
 use oer::station::{
-    self, Asker, ConnectEnd, Counted, Hears, Named as Taken, Network, NetworkName, Passphrase,
-    Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
+    self, Asker, ConnectEnd, Counted, Hears, JoinedUnits, Named as Taken, Network, NetworkName,
+    Passphrase, Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
@@ -146,8 +146,9 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
     }
 
     async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
-        match self.counted.ask(()).await.map(|counted| counted.refused) {
-            Some(Some(refused)) => Refused::Counted(counts(&refused)),
+        let counted = self.counted.ask(()).await;
+        match counted.map(|counted| counted.refused.zip(counted.joined)) {
+            Some(Some((refused, joined))) => Refused::Counted(counts(&refused, joined)),
             Some(None) => Refused::NoData,
             None => Refused::Unserved,
         }
@@ -191,7 +192,7 @@ const fn chains(sent: &station::Chains) -> ChainCounts {
     }
 }
 
-const fn counts(refused: &RxRefusals) -> Counts {
+const fn counts(refused: &RxRefusals, joined: JoinedUnits) -> Counts {
     Counts {
         no_place_to_wait: refused.no_place_to_wait,
         no_room_at_once: refused.no_room_at_once,
@@ -211,5 +212,7 @@ const fn counts(refused: &RxRefusals) -> Counts {
         amsdu_addresses: refused.amsdu_addresses,
         no_agreement: refused.no_agreement,
         reorder: refused.reorder,
+        joined: joined.came,
+        joined_dropped: joined.dropped,
     }
 }

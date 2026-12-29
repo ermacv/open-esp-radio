@@ -19,7 +19,7 @@ pub use oer_protocols_ieee80211_core_controller::{
     station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
 };
 /// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_core_datapath::engine::RxRefusals;
+pub use oer_protocols_ieee80211_core_datapath::engine::{JoinedUnits, RxRefusals};
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{StaPhyRequest, StaPhyRequestError},

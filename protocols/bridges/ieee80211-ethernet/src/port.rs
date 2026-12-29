@@ -492,13 +492,15 @@ impl<
     type CopyPlace = C;
 
     fn take_places(&mut self, mut next: impl FnMut() -> Option<C>) {
+        // A radio that lacks no place takes them at its next round. One that lacks one is told once, by the
+        // end of these: on a level above this task it would else come between two of them, for a frame each.
+        let mut places = self.places.to_asker();
         while self.giving == Giving::Goes && self.out < COPIES {
-            let Some(cell) = self.places.try_reserve() else {
+            let Some(cell) = places.try_reserve() else {
                 return;
             };
             let Some(place) = next() else { return };
-            // A radio that lacks no place takes it at its next round.
-            cell.send_to_asker(place);
+            cell.send(place);
             self.out = self.out.saturating_add(1);
         }
     }

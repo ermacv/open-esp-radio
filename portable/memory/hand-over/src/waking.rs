@@ -4,7 +4,8 @@
 //! producer that knows where its burst ends notifies the consumer once for
 //! it ([`WakingSpscSender::try_send_held`], [`WakingSpscSender::flush`]). A consumer
 //! that wants a value only now and then says so ([`WakingSpscReceiver::poll_asked`]),
-//! and a producer that sends by [`WakingSpscSendPermit::send_to_asker`] tells it then alone.
+//! and a producer that sends in a burst for it ([`WakingSpscSender::to_asker`]) tells it then alone,
+//! once, as the burst is let go.
 
 use crate::queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
@@ -184,8 +185,8 @@ pub struct WakingSpscSender<
     held: Cell<bool>,
 }
 
-impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
-    WakingSpscSender<'_, T, DEPTH, C, P, W>
+impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
+    WakingSpscSender<'a, T, DEPTH, C, P, W>
 {
     /// Cells free now, observed without reserving one; a concurrent receive
     /// may free another before the next send.
@@ -224,8 +225,18 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         Some(WakingSpscSendPermit {
             permit,
             consumer: self.consumer,
-            consumer_waits: self.consumer_waits,
         })
+    }
+
+    /// A burst for a consumer that wants a value only now and then: it is told once, by the burst's end,
+    /// if it asked ([`BurstToAsker`]).
+    pub fn to_asker(&mut self) -> BurstToAsker<'_, 'a, T, DEPTH, C, W> {
+        BurstToAsker {
+            sender: &mut self.sender,
+            consumer: self.consumer,
+            consumer_waits: self.consumer_waits,
+            sent: false,
+        }
     }
 
     /// Poll for a free cell without reserving one: ready while a cell is
@@ -280,7 +291,6 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
             consumer: self.consumer,
             producer: self.producer,
             producer_waits: self.producer_waits,
-            consumer_waits: self.consumer_waits,
         }
         .await
     }
@@ -308,7 +318,6 @@ pub struct WakingSpscSendPermit<
 > {
     permit: AffineSpscSendPermit<'sender, T, DEPTH, W>,
     consumer: &'sender C,
-    consumer_waits: &'sender W,
 }
 
 impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
@@ -317,15 +326,53 @@ impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T,
         self.permit.send(value);
         self.consumer.notify();
     }
+}
 
-    /// Publish once, and wake the consumer only if it asked for a value and found none
-    /// ([`WakingSpscReceiver::poll_asked`]): one that did not ask finds the value when it looks.
-    /// Across harts a wake is an interrupt.
-    pub fn send_to_asker(self, value: T) {
-        self.permit.send(value);
-        if self.consumer_waits.was_raised() {
+/// A burst of values for a consumer that asks ([`WakingSpscSender::to_asker`]). **Its destructor tells the
+/// consumer**, if a value was sent in it and the consumer asked for one and found none
+/// ([`WakingSpscReceiver::poll_asked`]); so no way out of the burst leaves one asleep that asked, and
+/// one that did not ask finds the values when it looks. Across harts, and to a level above the
+/// sender's, a wake is an interrupt.
+#[must_use = "it tells the consumer as it is let go"]
+pub struct BurstToAsker<'sender, 'queue, T, const DEPTH: usize, C: QueueNotify, W: Word> {
+    sender: &'sender mut AffineSpscSender<'queue, T, DEPTH, W>,
+    consumer: &'sender C,
+    consumer_waits: &'sender W,
+    /// A value was sent in it.
+    sent: bool,
+}
+
+impl<T, const DEPTH: usize, C: QueueNotify, W: Word> BurstToAsker<'_, '_, T, DEPTH, C, W> {
+    /// Reserve one vacant cell now; `None` while the queue is full.
+    pub fn try_reserve(&mut self) -> Option<BurstPermit<'_, T, DEPTH, W>> {
+        Some(BurstPermit {
+            permit: self.sender.try_reserve().ok()?,
+            sent: &mut self.sent,
+        })
+    }
+}
+
+impl<T, const DEPTH: usize, C: QueueNotify, W: Word> Drop for BurstToAsker<'_, '_, T, DEPTH, C, W> {
+    fn drop(&mut self) {
+        // An ask that no value answers stands for the next burst.
+        if self.sent && self.consumer_waits.was_raised() {
             self.consumer.notify();
         }
+    }
+}
+
+/// A cell of a burst for a consumer that asks ([`BurstToAsker::try_reserve`]).
+#[must_use = "send a value or drop the permit to release the burst's borrow"]
+pub struct BurstPermit<'burst, T, const DEPTH: usize, W: Word> {
+    permit: AffineSpscSendPermit<'burst, T, DEPTH, W>,
+    sent: &'burst mut bool,
+}
+
+impl<T, const DEPTH: usize, W: Word> BurstPermit<'_, T, DEPTH, W> {
+    /// Publish once. The consumer is told by the burst's end.
+    pub fn send(self, value: T) {
+        self.permit.send(value);
+        *self.sent = true;
     }
 }
 
@@ -335,7 +382,6 @@ struct SendReady<'sender, 'queue, T, const DEPTH: usize, C, P, W: Word> {
     consumer: &'sender C,
     producer: &'sender P,
     producer_waits: &'sender W,
-    consumer_waits: &'sender W,
 }
 
 impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Future
@@ -358,7 +404,6 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Fu
             Ok(permit) => Poll::Ready(WakingSpscSendPermit {
                 permit,
                 consumer: this.consumer,
-                consumer_waits: this.consumer_waits,
             }),
             Err(sender) => {
                 this.sender = Some(sender);
@@ -460,7 +505,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     }
 
     /// [`Self::poll_ready`] of a consumer that a producer tells only where it asked
-    /// ([`WakingSpscSendPermit::send_to_asker`]). One that finds a value asks nothing; one that finds none
+    /// ([`WakingSpscSender::to_asker`]). One that finds a value asks nothing; one that finds none
     /// is woken by the next that is sent so, once.
     pub fn poll_asked(&self, cx: &mut Context<'_>) -> Poll<()> {
         if self.receiver.is_empty() {
