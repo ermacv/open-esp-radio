@@ -12,8 +12,8 @@ use oer_hil_services_wifi_port::{
     HearGroup, Hears, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken,
     Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
     Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
-    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
-    Stopped, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
+    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, Slots, SlotsSeen, StartBss, Started,
+    Stay, Stop, Stopped, Take, Taken, TakenBack, Traffic, WatchChannel, Way as Ends, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -29,7 +29,19 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 21] = [
+    Case {
+        name: "grid",
+        run: grid,
+    },
+    Case {
+        name: "chains",
+        run: chains,
+    },
+    Case {
+        name: "slots",
+        run: slots,
+    },
     Case {
         name: "bring-up",
         run: bring_up,
@@ -416,6 +428,266 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
         relay_at(cx, rate, name, Beside::Nothing)?;
     }
     // Each side has as many buffers as it had, whichever they are.
+    all_stop(cx)
+}
+
+/// Set what `role` writes and counts from now on: what it counted since the last.
+fn counted(
+    cx: &mut Cx<'_>,
+    role: &str,
+    (field, width, octets): (Option<u16>, u32, u32),
+) -> Result<SlotsSeen, Failure> {
+    let asked = Slots {
+        field,
+        width,
+        octets,
+        attempts: 0,
+    };
+    let seen = cx.device(role)?.call(asked, STEP)?;
+    check(
+        matches!(seen, SlotsSeen::Seen { .. }),
+        format!("{role}: {seen:?}"),
+    )?;
+    Ok(seen)
+}
+
+/// tasks/757-8: how long the chains are, and how long it is from an end to the next start.
+fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, station)?.station;
+    let _idle = start(cx, "c")?;
+    start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    for (role, peer) in [(AP, peer), (station, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Sealed(Key::First),
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    for role in [station, AP] {
+        let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+        keep(cx, role, "chains/agreed", &agreed);
+        let set = cx
+            .device(role)?
+            .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+        check(set == RateSet::Set, format!("chains: {role}: {set:?}"))?;
+    }
+    channel_is_clear(cx, "chains")?;
+    for (rate, name) in [
+        (Rate::HtMcs7WideShort, "ht40s"),
+        (Rate::HtMcs7Wide, "ht40"),
+        (Rate::HtMcs7, "ht20"),
+    ] {
+        for role in [station, AP] {
+            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("chains: {role}: {set:?}"))?;
+        }
+        for (from, to) in [(station, AP), (AP, station)] {
+            for octets in [1_500_u32, 0] {
+                // A bin is 16 us.
+                let _ = counted(cx, from, (None, 5_120, octets))?;
+                let _ = counted(cx, to, (None, 5_120, 0))?;
+                let (mut acknowledged, mut aggregates, mut lost, mut whole) =
+                    (0_u32, 0_u32, 0_u32, 0);
+                for round in 0..5_u16 {
+                    let send = Send {
+                        to: 0,
+                        first: round.saturating_mul(2_000),
+                        frames: 2_000,
+                        pace: Pace::AtOnce,
+                        category: Category::BestEffort,
+                    };
+                    let sent = cx.device(from)?.call(send, STEP)?;
+                    let settled = settled(from, sent)?;
+                    acknowledged = acknowledged.saturating_add(settled.acknowledged.into());
+                    aggregates = aggregates.saturating_add(settled.aggregates.into());
+                    lost = lost.saturating_add(settled.lost.into());
+                    whole = whole.max(settled.longest);
+                    take(cx, to)?;
+                }
+                let seen = counted(cx, from, (None, 5_120, 0))?;
+                let at_to = counted(cx, to, (None, 5_120, 0))?;
+                keep(cx, to, &format!("chains/{name}/{octets}/received"), &at_to);
+                keep(
+                    cx,
+                    from,
+                    &format!("chains/{name}/{octets}/sent"),
+                    &(acknowledged, aggregates, lost, whole),
+                );
+                keep(cx, from, &format!("chains/{name}/{octets}/counted"), &seen);
+            }
+        }
+    }
+    all_stop(cx)
+}
+
+/// tasks/757-15: two stations of one step and of two, each step counted from the last one's time or
+/// from the turn that wrote it; and how often a second attempt meets again.
+fn grid(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    for role in boards() {
+        let rate = Rate::HtMcs7;
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("grid: {role}: {set:?}"))?;
+    }
+    channel_is_clear(cx, "grid")?;
+    const LOOSE: u8 = 0x80;
+    let rows = [
+        ("grid-equal", 2_000_u16, 1_u8),
+        ("loose-equal", 2_000, LOOSE | 1),
+        ("grid-apart", 2_300, 1),
+        ("loose-equal-twice", 2_000, LOOSE | 2),
+    ];
+    for turn in 0..3 {
+        for (name, other, attempts) in rows {
+            let asked = Slots {
+                field: None,
+                width: 1_440,
+                octets: 0,
+                attempts,
+            };
+            for station in STATIONS {
+                let _ = cx.device(station)?.call(asked, STEP)?;
+            }
+            let over = Queues::One;
+            let begun = cx.device(AP)?.call(Relay { over }, STEP)?;
+            check(begun == Relays::Relays, format!("grid: {begun:?}"))?;
+            let mut lost = [[0_u16; 10]; 2];
+            for round in 0..10 {
+                let mut posted = Vec::new();
+                for ((station, from), micros) in
+                    STATIONS.into_iter().zip(RELAYED_FROM).zip([2_000, other])
+                {
+                    posted.push(cx.device(station)?.post(Send {
+                        to: 0,
+                        first: from,
+                        frames: FRAMES,
+                        pace: Pace::Every { micros },
+                        category: Category::BestEffort,
+                    })?);
+                }
+                for ((station, posted), lost) in STATIONS.into_iter().zip(posted).zip(&mut lost) {
+                    let sent = cx.device(station)?.wait(posted, STEP)?;
+                    let settled = settled(station, sent)?;
+                    if let Some(lost) = lost.get_mut(round) {
+                        *lost = settled.lost;
+                    }
+                }
+            }
+            let _ended = cx.device(AP)?.call(EndRelay {}, STEP)?;
+            keep(cx, AP, &format!("grid/{turn}/{name}/lost"), &lost);
+            for station in STATIONS {
+                let seen = cx.device(station)?.call(asked, STEP)?;
+                let SlotsSeen::Seen { tries, .. } = seen else {
+                    return Err(Failure::Fail(format!("grid: {station}: {seen:?}")));
+                };
+                keep(cx, station, &format!("grid/{turn}/{name}/tries"), &tries);
+            }
+            for role in boards() {
+                take(cx, role)?;
+            }
+        }
+    }
+    all_stop(cx)
+}
+
+/// tasks/757-15: what the hardware does with the backoff's field.
+fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    let [one, other] = STATIONS;
+    for rate_role in boards() {
+        let rate = Rate::Ofdm24M;
+        let set = cx.device(rate_role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("slots: {rate_role}: {set:?}"))?;
+    }
+    channel_is_clear(cx, "slots")?;
+    let send = |first: u16| Send {
+        to: 0,
+        first,
+        frames: FRAMES,
+        pace: RELAY_PACES[0],
+        category: Category::BestEffort,
+    };
+    // One alone, each value twice. A bin is half a slot, or 160 us.
+    for turn in 0..2 {
+        for (field, width) in [
+            (Some(0), 1_440),
+            (Some(15), 1_440),
+            (None, 1_440),
+            (Some(1_023), 51_200),
+        ] {
+            let _ = counted(cx, one, (field, width, 0))?;
+            let mut lost = 0_u16;
+            for _ in 0..5 {
+                let sent = cx.device(one)?.call(send(0), STEP)?;
+                lost = lost.saturating_add(settled(one, sent)?.lost);
+                take(cx, AP)?;
+            }
+            let seen = counted(cx, one, (None, 1_440, 0))?;
+            let name = field.map_or("own".to_owned(), |field: u16| field.to_string());
+            keep(
+                cx,
+                one,
+                &format!("slots/alone/{turn}/{name}/counted"),
+                &seen,
+            );
+            keep(cx, one, &format!("slots/alone/{turn}/{name}/lost"), &lost);
+        }
+    }
+    // Two at one pace, their frames relayed.
+    for role in boards() {
+        let rate = Rate::HtMcs7;
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("slots: {role}: {set:?}"))?;
+    }
+    let values = [
+        (None, None),
+        (Some(0), Some(0)),
+        (Some(15), Some(15)),
+        (Some(0), Some(15)),
+        (Some(15), Some(0)),
+    ];
+    for turn in 0..3 {
+        for (a, b) in values {
+            let _ = counted(cx, one, (a, 1_440, 0))?;
+            let _ = counted(cx, other, (b, 1_440, 0))?;
+            let over = Queues::One;
+            let begun = cx.device(AP)?.call(Relay { over }, STEP)?;
+            check(begun == Relays::Relays, format!("slots: {begun:?}"))?;
+            let mut lost = [[0_u16; 5]; 2];
+            for round in 0..5 {
+                let mut posted = Vec::new();
+                for (station, from) in STATIONS.into_iter().zip(RELAYED_FROM) {
+                    posted.push(cx.device(station)?.post(send(from))?);
+                }
+                for ((station, posted), lost) in STATIONS.into_iter().zip(posted).zip(&mut lost) {
+                    let sent = cx.device(station)?.wait(posted, STEP)?;
+                    let settled = settled(station, sent)?;
+                    if let Some(lost) = lost.get_mut(round) {
+                        *lost = settled.lost;
+                    }
+                }
+            }
+            let _ended = cx.device(AP)?.call(EndRelay {}, STEP)?;
+            for station in STATIONS {
+                let seen = counted(cx, station, (None, 1_440, 0))?;
+                keep(
+                    cx,
+                    station,
+                    &format!("slots/two/{turn}/{a:?}-{b:?}/counted"),
+                    &seen,
+                );
+            }
+            for role in boards() {
+                take(cx, role)?;
+            }
+            keep(cx, AP, &format!("slots/two/{turn}/{a:?}-{b:?}/lost"), &lost);
+        }
+    }
     all_stop(cx)
 }
 

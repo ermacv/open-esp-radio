@@ -17,7 +17,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport, Width,
+    MpduOctets, PhyFormat, RateSupport,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -63,12 +63,12 @@ use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
 /// MPDU a buffer.
-pub(crate) const RING: usize = 32;
-pub(crate) const STAGING: usize = 21;
+pub(crate) const RING: usize = 20;
+pub(crate) const STAGING: usize = 37;
 /// The receive side's buffers.
-const RECEIVED: usize = 56;
+const RECEIVED: usize = 60;
 /// The transmit side's.
-pub(crate) const BUFFERS: usize = 8;
+pub(crate) const BUFFERS: usize = 68;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
 const _: () = {
@@ -106,7 +106,7 @@ const _: () = {
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+    pub(crate) PortBuffers: window DmaWindow, count 128, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -164,7 +164,7 @@ pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
-            ht: Width::Mhz20.set(),
+            ht: CAPS.formats.ht,
             ..CAPS.formats
         },
         rates: RateSupport {
@@ -172,7 +172,7 @@ impl Ieee80211Capabilities for Caps {
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<BUFFERS>(),
+            max_subframes: ChainLength::constant::<32>(),
             formats: PhyFormat::Ht.set(),
             ..CAPS.ampdu
         },
@@ -235,7 +235,7 @@ static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::u
 /// The board's interfaces, each with a network behind it.
 pub(crate) const SIDES: usize = if cfg!(feature = "both") { 2 } else { 1 };
 /// The received units that a network has at once, and the places that it gives to copy into.
-pub(crate) const UNITS: usize = 4;
+pub(crate) const UNITS: usize = 16;
 pub(crate) const COPIES: usize = 2;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of a place to copy into: the longest payload of an Ethernet frame.

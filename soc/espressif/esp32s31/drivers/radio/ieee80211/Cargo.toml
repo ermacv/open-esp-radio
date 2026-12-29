@@ -9,6 +9,9 @@ publish.workspace = true
 description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contract: its receive side over the HAL's ring (the keeper as a level's task, the queues it serves, the port's start and stop and the indication) and its transmit device over the MAC's queues"
 readme = "README.md"
 
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
+
 [dependencies]
 oer-ip-espressif-modem-pwr-block = { path = "../../../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-mac/block" }

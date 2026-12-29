@@ -894,6 +894,8 @@ where
         next: Option<Index<N>>,
         plan: &AggregatePpdu<'c, Caps>,
     ) -> Self::Linking<'c> {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::comes(3);
         let Self { mac, powers, view } = self;
         let mut linking = TxLinking {
             mac,
@@ -1035,6 +1037,27 @@ const fn extra_delimiters(empty: EmptyDelimiters) -> TxExtraDelimiters {
     TxExtraDelimiters::new(count)
 }
 
+/// A measure: the word that is written as the backoff.
+fn field(
+    own: oer_portable_values_bounded::bits::U16<{ MacBackoff::WIDTH }>,
+) -> oer_portable_values_bounded::bits::U16<{ MacBackoff::WIDTH }> {
+    #[cfg(target_arch = "riscv32")]
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        oer_portable_machine_riscv::measure::draws(own.get().into());
+        let field = oer_portable_machine_riscv::measure::WORDS
+            .field
+            .load(Relaxed);
+        if let Some(field) = u16::try_from(field)
+            .ok()
+            .and_then(|field| oer_portable_values_bounded::bits::U16::new(field).ok())
+        {
+            return field;
+        }
+    }
+    own
+}
+
 /// The settings of a queue's start: the device's.
 fn settings<K: Ieee80211Capabilities>(
     contention: Contention<K>,
@@ -1062,7 +1085,7 @@ fn settings<K: Ieee80211Capabilities>(
         packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
         aifsn: MacAifsn::slots(contention.aifsn),
-        backoff: MacBackoff::slots(contention.backoff.field::<{ MacBackoff::WIDTH }>()),
+        backoff: MacBackoff::slots(field(contention.backoff.field::<{ MacBackoff::WIDTH }>())),
         interface,
         key: MacTxKey::entry(key),
     }
@@ -1094,6 +1117,8 @@ where
             role,
             linked,
         } = self;
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::comes(4);
         let queue = view.mac_queue();
         let parts = &mut *view.parts;
         let key = key.map_or(MacKeyEntryIndex::FIRST, |key| entries::entry(role, key));
@@ -1108,7 +1133,11 @@ where
                 Ppdu::Aggregate(plan.went(protection)),
             ),
         };
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::comes(5);
         mac.start_chain_tx(queue, parts.installation, head, program);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::starts();
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
             if !bound::fits(octets(longest)) {

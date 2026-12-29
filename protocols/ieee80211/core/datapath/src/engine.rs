@@ -1479,7 +1479,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        if let Some(category) = self.settled(turn) {
+        let settled = self.settled(turn);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::settled();
+        if let Some(category) = settled {
             self.next_goes(turn, category);
         }
         let places = self.advance_places(turn);
@@ -2102,6 +2105,8 @@ where
         turn: &mut Turn<'_, P, X>,
         goers: &mut Goers<PEERS>,
     ) -> (Publishing, Again) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::measure::comes(2);
         self.parts.end_window(turn.port, &self.queues);
         self.goers_behind(goers, turn.port);
         let mut going = goers.now.clone();
