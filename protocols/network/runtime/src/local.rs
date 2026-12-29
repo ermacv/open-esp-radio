@@ -549,7 +549,7 @@ impl<
     ) -> Result<WorkId, SendRefusal> {
         let work = self.owner.declare(now, socket, remote, length, tag)?;
         // One that ended for want of a way is told as every end is.
-        let _told = self.owner.tell(self.port, now, socket, work);
+        self.owner.tell(self.port, now, socket, work);
         Ok(work)
     }
 

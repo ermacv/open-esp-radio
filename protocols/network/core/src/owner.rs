@@ -20,6 +20,7 @@ use crate::machine::{
     Outcome, Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState,
     Undelivered, WorkId,
 };
+use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
@@ -647,10 +648,9 @@ impl<
         self.core.next_declared_end(ends, count)
     }
 
-    /// How often a neighbor was written, found or moved: while two readings are one, every datagram that waited for
-    /// its neighbor waits still. `None`, past the last that it counts: each reading may be another.
-    pub fn neighbors_written(&self) -> Option<u32> {
-        self.core.neighbors_written()
+    /// The writes of the neighbors until now.
+    pub const fn neighbor_writes(&self) -> NeighborWrites {
+        self.core.neighbor_writes()
     }
 
     /// See [`Core::neighbors_changed`].

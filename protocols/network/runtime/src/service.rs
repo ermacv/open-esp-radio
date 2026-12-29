@@ -16,8 +16,8 @@ use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameS
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused,
-    NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool,
-    Serves, SocketId, Streams, Tells, Told, Unsent,
+    NeighborWrites, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload,
+    PlaceOfBlocks, Pool, Serves, SocketId, Streams, Tells, Told, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -85,14 +85,14 @@ pub const FRAMES_BETWEEN_LOOKS: usize = TURN_FRAMES;
 struct Heard {
     tells: Tells,
     /// The neighbors' writes that it stands for.
-    neighbors: Option<u32>,
+    writes: NeighborWrites,
 }
 
 impl Heard {
-    /// What the port is to be told of now, the neighbors written so often: from here on it has heard of it.
-    fn tells(&mut self, written: Option<u32>) -> Tells {
-        let as_before = written.is_some() && written == self.neighbors;
-        self.neighbors = written;
+    /// What the port is to be told of now, behind these `writes`: from here on it has heard of it.
+    fn tells(&mut self, writes: NeighborWrites) -> Tells {
+        let as_before = writes.none_since(self.writes);
+        self.writes = writes;
         match core::mem::replace(&mut self.tells, Tells::Firsts) {
             Tells::Firsts if as_before => Tells::Firsts,
             Tells::Firsts | Tells::All => Tells::All,
@@ -1213,7 +1213,7 @@ impl<
         }
         let mut heard = Heard {
             tells,
-            neighbors: self.owner.neighbors_written(),
+            writes: self.owner.neighbor_writes(),
         };
         if kind == Turn::Full {
             self.owner.tick(port, now, events);
@@ -1680,7 +1680,7 @@ impl<
         if self.owner.link_news(port) == LinkNews::Changed {
             heard.tells = Tells::All;
         }
-        let tells = heard.tells(self.owner.neighbors_written());
+        let tells = heard.tells(self.owner.neighbor_writes());
         let goes = sits_in(self.local.filtered());
         self.owner.raise(port, now, (tells, goes), tally.steps())
     }

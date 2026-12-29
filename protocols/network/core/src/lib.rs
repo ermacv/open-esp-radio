@@ -135,6 +135,7 @@ pub use machine::{
     LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
     SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
+pub use neighbor::NeighborWrites;
 pub use owner::{Intake, LentDatagram, NetworkOwner, Tells, Told, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{

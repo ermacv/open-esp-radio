@@ -208,7 +208,9 @@ impl FrameSource for Port {
 
 /// A producer whose data is its number, and which declines what it is told to.
 #[derive(Clone, Default)]
-struct Makes(Rc<RefCell<(VecDeque<(u8, Remote)>, Vec<u8>)>>);
+struct Makes(Rc<RefCell<Made>>);
+/// What waits to be offered, and what is declined.
+type Made = (VecDeque<(u8, Remote)>, Vec<u8>);
 
 impl Produce for Makes {
     type Tag = u8;

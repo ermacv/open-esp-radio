@@ -34,7 +34,7 @@ use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{Lender, LoansRefused, NotLent};
-use crate::neighbor::{Holds, Learned, Look, Neighbors};
+use crate::neighbor::{Holds, Learned, Look, NeighborWrites, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
     Declared, Place, PlaceAt, PlaceNumber, Places, Protection, Run, Sending, Vacant, Waits,
@@ -3276,9 +3276,9 @@ impl<
         self.datagram_demand(now, index, of, number, place)
     }
 
-    /// See [`NetworkOwner::neighbors_written`](crate::NetworkOwner::neighbors_written).
-    pub(crate) fn neighbors_written(&self) -> Option<u32> {
-        self.neighbors.written()
+    /// The writes of its neighbors until now.
+    pub(crate) const fn neighbor_writes(&self) -> NeighborWrites {
+        self.neighbors.writes()
     }
 
     /// How many places the connections have.
