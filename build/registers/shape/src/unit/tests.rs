@@ -537,3 +537,41 @@ fn one_block_divides_into_one_set_of_divisions() {
     )]);
     assert!(error.reason.contains("two sets"), "{error}");
 }
+
+/// A unit's table for its tests' journal: a row a word, an array's elements each with its own reset.
+#[test]
+fn a_unit_s_words_say_who_writes_them_and_where_each_begins() {
+    let table = |edits: &[(&str, &str)]| {
+        let fs = files(&[]);
+        let text = edits.iter().fold(TYPE.to_owned(), |text, (from, to)| {
+            assert!(text.contains(from), "{from}");
+            text.replacen(from, to, 1)
+        });
+        fs.put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            text.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+        let unit = Unit::load(&fs, Path::new(DIRECTORY)).expect("the unit loads");
+        crate::words::of_block(unit.block()).expect("the table renders")
+    };
+    let plain = table(&[]);
+    assert!(plain.contains("pub static FACTS: ::oer_portable_machine_model::BlockFacts"));
+    for row in [
+        "name: \"STATUS\", hardware: 0x1, triggers: 0x0, reset: 0x0, known: 0x0",
+        "name: \"CLEAR\", hardware: 0x0, triggers: 0x7, reset: 0x0, known: 0x0",
+    ] {
+        assert!(plain.contains(row), "{row}: {plain}");
+    }
+    let array = table(&[(
+        "name = \"DATE\"\noffset = 0x10\n",
+        "name = \"DATE%s\"\noffset = 0x10\ndim = { count = 2, stride = 4 }\n\
+         element-resets = [{ value = 5 }, { value = 6, mask = 0xf }]\n",
+    )]);
+    for row in [
+        "name: \"DATE0\", hardware: 0x0, triggers: 0x0, reset: 0x5, known: 0xffffffff",
+        "name: \"DATE1\", hardware: 0x0, triggers: 0x0, reset: 0x6, known: 0xf",
+    ] {
+        assert!(array.contains(row), "{row}: {array}");
+    }
+}

@@ -9,16 +9,21 @@ use oer_ip_espressif_fe_block::pbus_memory::{
     PhyGainMemoryEntry, TableMemoryIndex, TransmitGain, pbus_memory_parameter_002_data,
     pbus_memory_parameter_014_data,
 };
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::{JournalLog, OneBlock};
 use oer_portable_values_bounded::Index;
 
-type Hardware<'l> = on_journal::FrontEnd<'l, AsWritten>;
+type Hardware<'l> = on_journal::FrontEnd<'l, OneBlock>;
 
 fn same_accesses(
     operation: impl FnOnce(&mut Hardware<'_>),
     expected: impl FnOnce(&mut Hardware<'_>),
 ) {
-    on_journal::same(|| AsWritten, 0, operation, expected);
+    on_journal::same(
+        || OneBlock(&crate::on_journal::FACTS),
+        0,
+        operation,
+        expected,
+    );
 }
 
 fn boundary(group: u8, first: u8, last: u8) -> PbusMemoryGroupBoundary {
@@ -135,7 +140,12 @@ fn an_entry_writes_its_boundary_then_its_data_then_its_command() {
 /// bits and of every bit set.
 fn same_over_fills(operation: impl Fn(&mut Hardware<'_>), expected: impl Fn(&mut Hardware<'_>)) {
     for fill in [0, u32::MAX] {
-        on_journal::same(|| AsWritten, fill, &operation, &expected);
+        on_journal::same(
+            || OneBlock(&crate::on_journal::FACTS),
+            fill,
+            &operation,
+            &expected,
+        );
     }
 }
 
@@ -360,7 +370,7 @@ fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
             let _source = hardware.clocks.read_table_memory_index_source();
         },
     );
-    let mut log = JournalLog::new(AsWritten);
+    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
     on_journal::on_journal(&mut log, 0, |hardware| {
         hardware.clocks.modify_table_memory_index_source(|w| {
             w.set_base_index(0xa0);

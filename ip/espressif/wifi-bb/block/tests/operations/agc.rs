@@ -5,7 +5,7 @@ use oer_ip_espressif_wifi_bb_block::{
     agc::GainIndex,
     registers::{self as wifi_bb, agc_shared_control::ForcedGainEnable},
 };
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::{JournalLog, OneBlock};
 use oer_portable_values_bounded::bits::U32;
 
 use super::on_journal::{Clock, on_journal, same};
@@ -50,8 +50,8 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
 /// read, and two fields are read and written between them (SOURCE(esp32s31): ROM_REV0_PHY_AGC).
 #[test]
 fn the_baseband_update_stores_its_twelve_words_whole() {
-    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
-    let mut log = JournalLog::new(AsWritten);
+    use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
+    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
     on_journal(&mut log, 0, |bb| {
         bb.receiver_agc.clocked(&Clock).update(&mut bb.agc);
     });
@@ -410,7 +410,7 @@ fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
 /// leaves it in the field.
 #[test]
 fn the_limits_of_the_first_index_are_the_last_of_seven_bits() {
-    let mut log = JournalLog::new(AsWritten);
+    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
     on_journal(&mut log, 0, |bb| {
         bb.agc.initialize_limits(GainIndex::constant::<0>());
         assert_eq!(

@@ -27,7 +27,7 @@ use oer_ip_espressif_usb_serial_jtag_block::{
     PACKET,
     registers::{bus_reset_st, ep1, ep1_conf, int_clr, int_ena, int_raw, int_st},
 };
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_portable_values_address_space::Offset;
 
 #[cfg(test)]
@@ -238,6 +238,10 @@ impl UsbSerialJtag {
 }
 
 impl Answers for UsbSerialJtag {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == self.region).then_some(&oer_ip_espressif_usb_serial_jtag_block::facts::FACTS)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         Self::read(self, block, read);
     }

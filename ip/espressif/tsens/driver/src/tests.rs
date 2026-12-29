@@ -51,6 +51,13 @@ impl Chip {
 }
 
 impl Answers for Chip {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&oer_ip_espressif_tsens_block::facts::FACTS)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         match usize::try_from(write.offset.get()).unwrap() {
             clk_conf::OFFSET => {

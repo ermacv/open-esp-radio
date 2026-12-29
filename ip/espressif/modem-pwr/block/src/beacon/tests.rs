@@ -1,14 +1,14 @@
 //! The coexistence runtime leaves, against the generated accessors with literal
 //! values, over words of zeros and of ones.
 
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{JournalLog, OneBlock, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
 use super::{RxBeaconPriority, RxBeaconSpan};
 use crate::tests::{Owners, owners};
 
-type Log = JournalLog<AsWritten, Unmarked>;
+type Log = JournalLog<OneBlock, Unmarked>;
 
 /// `operation` makes the accesses `expected` makes, in its order.
 fn same(operation: impl Fn(&mut Owners<'_>), expected: impl Fn(&mut Owners<'_>)) {
@@ -18,7 +18,7 @@ fn same(operation: impl Fn(&mut Owners<'_>), expected: impl Fn(&mut Owners<'_>))
             run(&mut owners(log));
         };
         let parted = compare_runs(
-            || AsWritten,
+            || OneBlock(&crate::facts::FACTS),
             |log| over(log, &operation),
             |log| over(log, &expected),
         );

@@ -34,7 +34,7 @@ use oer_ip_espressif_ecc_block::{
     registers::{conf, free, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
 };
 use oer_portable_machine_model::{
-    Answers, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
+    Answers, BlockFacts, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 
@@ -376,6 +376,10 @@ impl Ecc {
 
 /// The accelerator alone in a journal.
 impl Answers for Ecc {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == self.region).then_some(&oer_ip_espressif_ecc_block::facts::FACTS)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         Self::read(self, block, read);
     }

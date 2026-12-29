@@ -5,7 +5,7 @@ use oer_ip_espressif_coex_block::{
     registers::{GrantProtect, SIZE},
 };
 use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
 
 /// The tests' instance of the block.
 pub(crate) struct Unit;
@@ -14,10 +14,16 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
+/// What the unit's facts say of each word.
+mod facts {
+    include!(concat!(env!("OUT_DIR"), "/words.rs"));
+}
+use facts::FACTS;
+
 /// The block's clock, which a journal's memory does not ask for.
 struct Clock;
 
-impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<AsWritten>, Unit> {}
+impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<OneBlock>, Unit> {}
 
 /// The request's writes stand while its guard lives, the withdrawal's two follow at its end, and
 /// every bit that no field of them names is kept. Timer five lies at `+0x50`.
@@ -26,7 +32,7 @@ impl ClockedBy<clocks::Function, Clock> for Hooked<'_, JournalLog<AsWritten>, Un
 #[test]
 fn the_request_stands_as_long_as_its_guard() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(OneBlock(&FACTS));
         log.fill(fill);
         let log = &log;
         let writes = || -> Vec<(u32, u32)> {

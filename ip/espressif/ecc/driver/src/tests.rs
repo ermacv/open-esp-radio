@@ -123,6 +123,13 @@ const REFERENCE: Hertz = Hertz::constant::<240_000_000>();
 const CRYSTAL: Hertz = Hertz::constant::<40_000_000>();
 
 impl Answers for Chip {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&oer_ip_espressif_ecc_block::facts::FACTS)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         self.reached();
         {

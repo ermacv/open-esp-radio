@@ -13,11 +13,19 @@ readme = "README.md"
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model", optional = true }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space", optional = true }
+
+[features]
+# What the unit's facts say of each word, for the journal of a test above the unit.
+test-support = ["dep:oer-portable-machine-model", "dep:oer-portable-values-address-space"]
 
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]

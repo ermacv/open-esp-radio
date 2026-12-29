@@ -6,7 +6,7 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
 
 use super::{
     Accelerator, BlockWords, State, StateWords,
@@ -14,7 +14,7 @@ use super::{
 };
 
 /// An operation of the accelerator over a journal.
-type Operation = fn(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>, Unit>>);
+type Operation = fn(&mut Accelerator<Hooked<'_, JournalLog<OneBlock>, Unit>>);
 
 /// The tests' instance of the block.
 pub(crate) struct Unit;
@@ -26,9 +26,9 @@ impl oer_portable_machine_mmio::Instance for Unit {
 /// The words that `operation` stores over `fill`, each with its byte offset.
 fn stores(
     fill: u32,
-    operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<AsWritten>, Unit>>),
+    operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<OneBlock>, Unit>>),
 ) -> Vec<(usize, u32)> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
     log.fill(fill);
     operation(&mut Accelerator::new(Engine::new(Block::hooked_at(
         &log, Unit,
@@ -120,7 +120,7 @@ fn a_block_and_a_state_are_stored_from_their_first_word() {
         placed(registers::h::OFFSET, &STATE)
     );
     // The vendor's stores: no word is read for its own.
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
     let mut unit = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
     unit.write_block(&BLOCK);
     unit.write_state(&STATE);

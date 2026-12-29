@@ -41,6 +41,13 @@ const UNLOCK: u32 = 0x50D8_3AA1;
 struct Protection(Region);
 
 impl Answers for Protection {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&crate::facts::FACTS)
+    }
+
     fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {

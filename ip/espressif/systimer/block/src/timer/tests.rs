@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
-use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write, offset};
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
 use crate::registers::{
@@ -26,6 +26,13 @@ struct Chip {
 }
 
 impl Answers for Chip {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&crate::facts::FACTS)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if usize::try_from(read.offset.get()).is_ok_and(|offset| offset == unit0_op::OFFSET) {
@@ -97,7 +104,11 @@ fn a_start_loads_far_targets_then_lets_the_comparators_work_and_raise() {
     };
     let (work, enables) = (at(conf::OFFSET), at(int_ena::OFFSET));
     assert_eq!((work.len(), enables.len()), (1, 1), "each once: {stores:?}");
-    assert_eq!((work[0].1, enables[0].1), (WORK, ENABLES));
+    let at_reset = |offset| crate::facts::FACTS.at_reset(offset);
+    assert_eq!(
+        (work[0].1, enables[0].1),
+        (at_reset(offset!(conf::OFFSET)) | WORK, ENABLES)
+    );
     assert_eq!(enables[0].0, stores.len() - 1, "the enables are the last");
     for comparator in 0..3 {
         let load = at(comp_load::OFFSET + 4 * comparator);

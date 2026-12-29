@@ -1,0 +1,179 @@
+//! What the facts say of each word that a test's journal holds (`oer-portable-machine-model`): the table
+//! of a unit, and the words that a chip's table is made of. For tests alone: no register's module has any
+//! of it.
+
+use std::{collections::BTreeMap, fmt::Write as _};
+
+use oer_portable_values_bounded::{Index, Length};
+
+use crate::{
+    Error,
+    mmio::{BlockType, Element, FieldClass, Register, Reset, parse_bits},
+};
+
+/// One word of a block. Bits of no field and those of any other class are held as they are written.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Word {
+    /// The registers that lie in it.
+    names: Vec<String>,
+    /// The bits that no write reaches: only the hardware writes them, or every read of them gives one
+    /// value.
+    hardware: u32,
+    /// The bits that start something and hold nothing.
+    triggers: u32,
+    /// The value at the reset, or what every read gives, in the bits of `known`.
+    reset: u32,
+    known: u32,
+}
+
+/// One field of a register, as the table takes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Bits {
+    pub low: Index<32>,
+    pub width: Length<32>,
+    pub class: FieldClass,
+    /// What every read of it gives, where a record showed it.
+    pub reads: Option<u32>,
+}
+
+/// The words of one block, by their offset.
+#[derive(Clone, Debug, Default)]
+pub struct Words(BTreeMap<u64, Word>);
+
+/// The bits of `width` from `low` on.
+fn bits(low: Index<32>, width: Length<32>) -> u32 {
+    let ones = u32::MAX
+        .checked_shr(32_u32.saturating_sub(width.to_u32()))
+        .unwrap_or(0);
+    ones.wrapping_shl(low.to_u32())
+}
+
+impl Words {
+    /// The register `name` of `width` bits lies at byte `offset` of the block.
+    pub fn take(
+        &mut self,
+        name: &str,
+        offset: u64,
+        width: Length<32>,
+        reset: Option<Reset>,
+        fields: impl IntoIterator<Item = Bits>,
+    ) {
+        let lane = offset % 4;
+        let shift = u32::try_from(lane).unwrap_or(0).saturating_mul(8);
+        let place = |bits: u32| bits.wrapping_shl(shift);
+        let word = self.0.entry(offset.saturating_sub(lane)).or_default();
+        word.names.push(name.to_owned());
+        if let Some(reset) = reset {
+            let whole = bits(Index::constant::<0>(), width);
+            let known = reset.mask.unwrap_or(whole) & whole;
+            word.known |= place(known);
+            word.reset |= place(reset.value & known);
+        }
+        for Bits {
+            low,
+            width,
+            class,
+            reads,
+        } in fields
+        {
+            let field = place(bits(low, width));
+            match class {
+                FieldClass::ReadOnly | FieldClass::ReadObserved | FieldClass::DebugOnly => {
+                    word.hardware |= field;
+                }
+                FieldClass::WriteTrigger => word.triggers |= field,
+                FieldClass::Plain
+                | FieldClass::WriteOnly
+                | FieldClass::WriteOneToClear
+                | FieldClass::SetOnly
+                | FieldClass::SelfClearing
+                | FieldClass::HardwareWritten
+                | FieldClass::ReadClears
+                | FieldClass::Unknown => {}
+            }
+            if let Some(value) = reads {
+                word.hardware |= field;
+                word.known |= field;
+                word.reset = word.reset & !field | place(value.wrapping_shl(low.to_u32())) & field;
+            }
+        }
+    }
+
+    /// The value of the block `name`: a `BlockFacts` of the journal's.
+    pub fn render(&self, name: &str) -> String {
+        let mut out =
+            format!("::oer_portable_machine_model::BlockFacts {{ name: {name:?}, words: &[\n");
+        for (offset, word) in &self.0 {
+            let Word {
+                names,
+                hardware,
+                triggers,
+                reset,
+                known,
+            } = word;
+            let names = names.join("/");
+            let _infallible = writeln!(
+                out,
+                "        ::oer_portable_machine_model::WordFacts {{ offset: \
+                 ::oer_portable_values_address_space::Offset::new({offset:#x}), name: {names:?}, \
+                 hardware: {hardware:#x}, triggers: {triggers:#x}, reset: {reset:#x}, known: {known:#x} }},"
+            );
+        }
+        out.push_str("    ] }");
+        out
+    }
+}
+
+/// The reset of `element`, of its own where its register's elements differ.
+fn reset_of(register: &Register, element: &Element) -> Option<Reset> {
+    if register.element_resets.is_empty() {
+        return register.reset;
+    }
+    let dim = register.dim?;
+    let own = (0..dim.count).position(|index| {
+        let index = dim.first.wrapping_add(index).to_string();
+        register.name.replace("%s", &index) == element.name
+    })?;
+    register.element_resets.get(own).copied()
+}
+
+/// The table of a unit's `block`: `FACTS`, its words by their offset.
+///
+/// # Errors
+///
+/// A field's bits do not parse, which its loading refuses before.
+pub fn of_block(block: &BlockType) -> Result<String, Error> {
+    let mut words = Words::default();
+    for element in &block.elements {
+        let Some(register) = block.templates.get(&element.key) else {
+            continue;
+        };
+        let mut fields = Vec::with_capacity(register.fields.len());
+        for field in &register.fields {
+            let (low, width) = parse_bits(&field.bits).map_err(|kind| {
+                Error::new(
+                    &format!("{}.{}.{}", block.name(), element.name, field.name),
+                    kind,
+                )
+            })?;
+            fields.push(Bits {
+                low,
+                width,
+                class: field.class,
+                reads: field.reads.as_ref().map(|reads| reads.value),
+            });
+        }
+        words.take(
+            &element.name,
+            u64::from(element.offset.get()),
+            element.width,
+            reset_of(register, element),
+            fields,
+        );
+    }
+    Ok(format!(
+        "/// What the unit's facts say of each word of its block.\n\
+         pub static FACTS: ::oer_portable_machine_model::BlockFacts = {};\n",
+        words.render(block.name())
+    ))
+}

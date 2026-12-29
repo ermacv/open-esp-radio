@@ -21,6 +21,7 @@ oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
+oer-ip-espressif-ecc-block = { path = "../block", features = ["test-support"] }
 oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-ip-espressif-ecc-model = { path = "../model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }

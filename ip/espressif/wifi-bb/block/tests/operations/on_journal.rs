@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_bb_block::{
     },
 };
 use oer_portable_machine_mmio::{Block, ClockedBy, hook::Hooked};
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
+use oer_portable_machine_model::{Answers, JournalLog, OneBlock, compare_runs};
 
 /// The tests' instance of the block.
 pub(crate) struct Unit;
@@ -18,6 +18,12 @@ impl oer_portable_machine_mmio::Instance for Unit {
 }
 
 pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
+
+/// What the unit's facts say of each word.
+mod facts {
+    include!(concat!(env!("OUT_DIR"), "/words.rs"));
+}
+pub use facts::FACTS;
 
 /// The receive block's clock, which a journal's memory does not ask for.
 pub struct Clock;
@@ -57,12 +63,12 @@ pub fn on_journal<A: Answers, R>(
 /// `operation` and `expected`, each on a journal of its own, make the same accesses in the same order,
 /// over memory of no bits and of every bit set.
 pub fn same(
-    operation: impl Fn(&mut Baseband<'_, AsWritten>),
-    expected: impl Fn(&mut Baseband<'_, AsWritten>),
+    operation: impl Fn(&mut Baseband<'_, OneBlock>),
+    expected: impl Fn(&mut Baseband<'_, OneBlock>),
 ) {
     for fill in [0, u32::MAX] {
         let difference = compare_runs(
-            || AsWritten,
+            || OneBlock(&crate::on_journal::FACTS),
             |log| on_journal(log, fill, &operation),
             |log| on_journal(log, fill, &expected),
         );

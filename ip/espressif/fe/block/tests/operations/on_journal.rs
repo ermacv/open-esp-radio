@@ -26,6 +26,12 @@ impl oer_portable_machine_mmio::Instance for Unit {
 
 pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
 
+/// What the unit's facts say of each word.
+mod facts {
+    include!(concat!(env!("OUT_DIR"), "/words.rs"));
+}
+pub use facts::FACTS;
+
 /// The divisions of the block, each over the words of one memory.
 pub struct FrontEnd<'l, A: Answers> {
     pub pbus: Pbus<Placed<'l, A>>,
@@ -63,6 +69,13 @@ impl Devices {
 }
 
 impl Answers for Devices {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&crate::on_journal::FACTS)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         self.pbus.read(block, read);
         self.estimator.read(block, read, &self.pbus);

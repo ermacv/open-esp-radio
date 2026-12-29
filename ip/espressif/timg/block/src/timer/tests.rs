@@ -4,7 +4,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, offset};
+use oer_portable_machine_model::{Direction, JournalLog, OneBlock, offset};
 
 use super::Divider;
 use crate::registers::{
@@ -60,7 +60,7 @@ fn a_state_gives_every_field_a_value_whatever_the_word_held() {
 /// what each stored of the reserved bits and of the divider count's reset.
 macro_rules! accesses {
     ($timer:ident, $config:ident, $act:expr) => {{
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(OneBlock(&crate::facts::FACTS));
         log.fill(u32::MAX);
         let mut timer = $timer::new(Block::hooked_at(&log, Unit));
         let act: fn(&mut $timer<_>) = $act;

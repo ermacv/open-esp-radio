@@ -4,7 +4,7 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_bb_block::channel::{PhyChannelWidth, ReceiverMhz};
-use oer_portable_machine_model::{AsWritten, JournalLog, Read};
+use oer_portable_machine_model::{JournalLog, OneBlock, Read};
 use oer_portable_values_bounded::bits::U32;
 
 use super::on_journal::{on_journal, same};
@@ -116,7 +116,7 @@ fn the_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second() {
 /// A frequency of zero, which no channel has, is the RV32 division's -1 in the field's 24 bits.
 #[test]
 fn a_frequency_of_zero_fills_the_field() {
-    let mut log = JournalLog::new(AsWritten);
+    let mut log = JournalLog::new(OneBlock(&crate::on_journal::FACTS));
     on_journal(&mut log, 0, |bb| {
         bb.channel.configure_receiver_frequency(ReceiverMhz::new(0));
     });

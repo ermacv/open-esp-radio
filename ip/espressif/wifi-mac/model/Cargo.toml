@@ -13,7 +13,7 @@ description = "The host models of Espressif's Wi-Fi MAC: its receive walker, whi
 test-support = ["oer-portable-memory-dma/test-support"]
 
 [dependencies]
-oer-ip-espressif-wifi-mac-block = { path = "../block" }
+oer-ip-espressif-wifi-mac-block = { path = "../block", features = ["test-support"] }
 oer-ip-espressif-wifi-mac-receive-order = { path = "../receive-order" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }

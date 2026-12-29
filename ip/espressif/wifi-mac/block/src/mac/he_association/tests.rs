@@ -342,6 +342,13 @@ const STARTED: [(Offset, u32); 15] = [
 struct Left(RefCell<BTreeMap<Offset, u32>>);
 
 impl Answers for Left {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&crate::facts::FACTS)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         self.0.borrow_mut().insert(write.offset, write.word);
     }

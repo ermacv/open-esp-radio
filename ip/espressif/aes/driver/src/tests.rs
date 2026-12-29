@@ -164,6 +164,13 @@ fn element(at: usize, offset: usize, count: usize) -> Option<usize> {
 }
 
 impl Answers for Chip {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&oer_ip_espressif_aes_block::facts::FACTS)
+    }
+
     fn written(&self, _: &mut DeviceWords<'_>, write: &Write) {
         assert_eq!(self.gate.get(), Gate::On, "a store with no clock");
         let at = usize::try_from(write.offset.get()).unwrap();

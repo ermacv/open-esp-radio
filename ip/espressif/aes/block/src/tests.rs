@@ -8,14 +8,14 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, compare_runs};
+use oer_portable_machine_model::{Direction, JournalLog, OneBlock, compare_runs};
 
 use super::{
     Accelerator, DmaEnable, Engine, Free, Index, IntEna, Mode, PseudoEn, UseHardwareKey,
     registers::{self, SIZE},
 };
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<OneBlock>;
 type Words<'l> = Engine<Hooked<'l, Log, Unit>>;
 /// An operation of the accelerator over a journal.
 type Operation = fn(&mut Accelerator<Hooked<'_, Log, Unit>>);
@@ -38,7 +38,7 @@ fn same(
 ) {
     for fill in [0, u32::MAX] {
         let difference = compare_runs(
-            || AsWritten,
+            || OneBlock(&crate::facts::FACTS),
             |log| {
                 log.fill(fill);
                 operation(&mut Accelerator::new(words(log)));
@@ -54,7 +54,8 @@ fn same(
 
 /// The words that `operation` stores over zeros, each with its byte offset.
 fn stores(operation: impl FnOnce(&mut Accelerator<Hooked<'_, Log, Unit>>)) -> Vec<(usize, u32)> {
-    let log = Log::new(AsWritten);
+    let log = Log::new(OneBlock(&crate::facts::FACTS));
+    log.fill(0);
     operation(&mut Accelerator::new(words(&log)));
     log.accesses()
         .into_iter()

@@ -92,6 +92,12 @@ use oer_portable_values_bounded::bits::U32;
 
 use registers::Calibration;
 
+/// What the unit's facts say of each word, for a test's journal.
+#[cfg(test)]
+pub mod facts {
+    include!(concat!(env!("OUT_DIR"), "/words.rs"));
+}
+
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(
     clippy::fn_params_excessive_bools,

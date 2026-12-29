@@ -15,6 +15,7 @@ oer-portable-time-contracts-clock = { path = "../../../../portable/time/contract
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [dev-dependencies]
+oer-ip-espressif-tsens-block = { path = "../block", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }

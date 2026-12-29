@@ -12,16 +12,21 @@ use oer_ip_espressif_fe_block::{
         },
     },
 };
-use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs};
+use oer_portable_machine_model::{JournalLog, OneBlock, compare_runs};
 
-type Hardware<'l> = on_journal::FrontEnd<'l, AsWritten>;
+type Hardware<'l> = on_journal::FrontEnd<'l, OneBlock>;
 
 /// `operation` and `expected` make the same accesses in the same order.
 fn same_accesses(
     operation: impl FnOnce(&mut Hardware<'_>),
     expected: impl FnOnce(&mut Hardware<'_>),
 ) {
-    on_journal::same(|| AsWritten, 0, operation, expected);
+    on_journal::same(
+        || OneBlock(&crate::on_journal::FACTS),
+        0,
+        operation,
+        expected,
+    );
 }
 
 #[test]
