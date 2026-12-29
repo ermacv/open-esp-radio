@@ -77,6 +77,10 @@ const CASES: &[Case] = &[
         name: "a-stack-s-guard-speaks",
         run: a_stack_s_guard_speaks,
     },
+    Case {
+        name: "the-window",
+        run: the_window,
+    },
 ];
 
 /// The cuts of the board's power, one after the other. Whether the host's search for the board
@@ -580,6 +584,7 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         Way::RefusedStarts(_)
         | Way::Trapped
         | Way::OverStack
+        | Way::Watched { .. }
         | Way::TrappedInAnInterrupt
         | Way::Fault
         | Way::Restart
@@ -622,6 +627,39 @@ fn unlike_a_guard(told: &BootEvidence) -> Option<String> {
             told.raw_reset_reason, told.end
         )
     })
+}
+
+fn the_window(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_last_boot::Order;
+    let mut wrong = Vec::new();
+    for (octets, low, high) in [(256, 0, 0xfc), (1024, 0x100, 0x1fc), (4096, 0x700, 0x7fc)] {
+        for (order, expected) in [(Order::Up, low), (Order::Down, high)] {
+            cx.call(End(Way::Watched { octets, order }), ANSWER)?;
+            cx.leaves_its_boot(GONE)?;
+            cx.follow_restart()?;
+            let told = cx.call(GetBootStatus, ANSWER)?;
+            let at = match &told.end {
+                evidence::End::Exception(fault) if fault.trap.mcause & CAUSE == BREAKPOINT => {
+                    Some(fault.trap.mtval & 0xfff)
+                }
+                _ => None,
+            };
+            cx.measure(
+                format!("window/{octets}/{order:?}"),
+                serde_json::json!({ "at": at.map(|at| format!("{at:#x}")), "end": format!("{:x?}", told.end) }),
+            );
+            if at != Some(expected) {
+                wrong.push(format!(
+                    "{octets} {order:?}: expected {expected:#x}, read {at:x?}"
+                ));
+            }
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(wrong.join("; ")))
+    }
 }
 
 /// A task goes down its stack by calls: the store that comes to the guard below it ends the

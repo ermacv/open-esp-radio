@@ -43,6 +43,9 @@ pub enum Way {
     TrappedInAnInterrupt,
     /// By its task's stack, which it goes down by calls until it stores into the guard below it.
     OverStack,
+    /// By the first store that a trigger sees, armed for so many octets of a memory of its own, whose words are
+    /// stored one after the other.
+    Watched { octets: u16, order: Order },
     /// It keeps its hart, so that nothing feeds the watchdog.
     Starved,
     /// By a fault of its own, [`FAULT`].
@@ -54,6 +57,12 @@ pub enum Way {
     /// After a load from where nothing lies, in this window: by the fault
     /// [`LOAD_ANSWERED`] if the load gives a word, else as the load ends it.
     Unmapped(Window),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Order {
+    Up,
+    Down,
 }
 
 /// How a program fails at its first line, before it took its chip over.

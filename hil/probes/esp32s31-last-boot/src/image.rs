@@ -391,6 +391,22 @@ impl service::Commander for Asking {
 /// How long an answer has to leave before the program ends.
 const LEAVES: Duration = Duration::from_millis(200);
 
+#[repr(align(4096))]
+struct Words([core::sync::atomic::AtomicU32; 1024]);
+static WORDS: Words = Words([const { core::sync::atomic::AtomicU32::new(0) }; 1024]);
+
+fn watched(octets: u16, order: service::Order) {
+    let base = (&raw const WORDS).addr();
+    oer_portable_machine_riscv::arm_store_trigger(1, base | (usize::from(octets) - 1) >> 1);
+    let store = |word: &core::sync::atomic::AtomicU32| {
+        word.store(1, core::sync::atomic::Ordering::SeqCst);
+    };
+    match order {
+        service::Order::Up => WORDS.0.iter().for_each(store),
+        service::Order::Down => WORDS.0.iter().rev().for_each(store),
+    }
+}
+
 /// More calls than the stack has octets.
 const DEEPEST: u32 = 1 << 20;
 
@@ -445,6 +461,10 @@ async fn end(
         Way::TrappedInAnInterrupt => loop {
             trap.raise();
         },
+        Way::Watched { octets, order } => {
+            watched(octets, order);
+            restart_chip(cores)
+        }
         Way::OverStack => {
             core::hint::black_box(go_down(0));
             // The stack held all its calls: the host is told so by the wrong end.
