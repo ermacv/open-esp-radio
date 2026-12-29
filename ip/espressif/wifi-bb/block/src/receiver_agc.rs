@@ -4,47 +4,44 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
 
-use crate::{
-    clocked::Clocked,
-    registers::{self, Agc, ReceiverAgc},
-};
+use crate::registers::{self, Agc, ReceiverAgc};
 
-impl<P: Placement> Clocked<'_, ReceiverAgc<P>> {
+impl<P: Placement> ReceiverAgc<P> {
     /// Apply all fourteen internal MMIO edges of `phy_bb_agc_reg_update`: twelve words stored whole
     /// and two fields.
     ///
     /// SOURCE(esp32s31): ROM_REV0_PHY_AGC; of the window's word BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027 too.
-    pub fn update(&mut self, agc: &mut Agc<P>) {
-        self.division.write_word_1070_opaque(|w| {
+    pub fn update<Q: Placement>(&mut self, agc: &mut Agc<Q>) {
+        self.write_word_1070_opaque(|w| {
             w.set_bits_0_31_opaque(0x0000_08c7);
         });
         agc.write_word_08a4_opaque(|w| {
             w.set_bits_0_31_opaque(0x0001_721f);
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        self.division.modify_rx_11b_mode_control(|w| {
+        self.modify_rx_11b_mode_control(|w| {
             w.clear_bit_26_opaque();
         });
-        self.division.write_word_1010_opaque(|w| {
+        self.write_word_1010_opaque(|w| {
             w.set_bits_0_31_opaque(0x0008_52a1);
         });
-        self.division.write_word_1018_opaque(|w| {
+        self.write_word_1018_opaque(|w| {
             w.set_bits_0_31_opaque(0x0060_0030);
         });
-        self.division.write_word_101c_opaque(|w| {
+        self.write_word_101c_opaque(|w| {
             w.set_bits_0_31_opaque(0x0100_00a0);
         });
-        self.division.write_word_1020_opaque(|w| {
+        self.write_word_1020_opaque(|w| {
             w.set_bits_0_31_opaque(0x0000_0180);
         });
-        self.division.write_word_1028_opaque(|w| {
+        self.write_word_1028_opaque(|w| {
             w.set_bits_0_31_opaque(0xc040_3020);
         });
-        self.division.write_word_102c_opaque(|w| {
+        self.write_word_102c_opaque(|w| {
             w.set_bits_0_31_opaque(0x0100_0080);
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        self.division.modify_agc_update_8078_control(|w| {
+        self.modify_agc_update_8078_control(|w| {
             w.set_bits_20_22_opaque(U32::constant::<0x7>());
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC: the whole word `0xfe3fe1fe`, stored
@@ -75,7 +72,7 @@ impl<P: Placement> Clocked<'_, ReceiverAgc<P>> {
     }
 
     /// Apply the enabling branch of complete rev0 ROM `phy_rx_11b_opt`.
-    pub fn enable_11b_optimization(&mut self, agc: &mut Agc<P>) {
+    pub fn enable_11b_optimization<Q: Placement>(&mut self, agc: &mut Agc<Q>) {
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
         agc.modify_rx_11b_path_control_0(|w| {
             w.set_bits_16_21_opaque(U32::constant::<0x3f>());
@@ -93,7 +90,7 @@ impl<P: Placement> Clocked<'_, ReceiverAgc<P>> {
             w.set_bits_0_3_opaque(U32::constant::<0x3>());
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        self.division.modify_rx_11b_mode_control(|w| {
+        self.modify_rx_11b_mode_control(|w| {
             w.set_bits_12_15_opaque(U32::constant::<0x9>());
         });
         // SOURCE(esp32s31): ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.

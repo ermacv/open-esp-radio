@@ -5,6 +5,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::Context;
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Home, Loan};
@@ -30,6 +31,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     server::TaskServer,
     staged::Staging,
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
+    units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
@@ -114,6 +116,8 @@ impl PortTypes for Types {
     type Notify = Nobody;
     type Platform = Sources;
     type Targets = Ceiling;
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
+        units_per_interrupt::<RING, { crate::cases::WINDOW }>();
 }
 
 /// Of the port's, aggregates of its own buffers.

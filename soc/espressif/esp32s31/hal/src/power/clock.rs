@@ -17,8 +17,8 @@ impl ModemClockTable for Table {
     }
 }
 
-/// The radio's modem clocks: the modules held.
-pub(crate) type ModemClocks = oer_soc_espressif_family_radio_modem_clock::ModemClocks<Table>;
+/// The radio's modem clocks: the modules held, with the proof `B` that the modem's register bus is open.
+pub(crate) type ModemClocks<B> = oer_soc_espressif_family_radio_modem_clock::ModemClocks<Table, B>;
 
 #[cfg(test)]
 mod tests;

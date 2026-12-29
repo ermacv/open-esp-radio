@@ -10,6 +10,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, PortRates, Protection, SingleAt, SinglePpdu,
@@ -109,6 +110,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Notify = Asks;
     type Platform = Sources;
     type Targets = Ceiling;
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
 }
 
 /// A platform that answers the same of everything.

@@ -230,7 +230,7 @@ only for code proved neutral.
 | a protocol's name in a chip's root (`ieee80211`) | The same of that protocol on the chip: its memory, its driver under the protocol's runtime and its tasks, so that an image without it builds none of it |
 | `bootstrap` | A chip's first image |
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
-| `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
+| `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency |
 
 `soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`, `radio`
 and `system`, each used by those behind it alone; `peripherals` there holds a block's atoms, not

@@ -330,7 +330,7 @@ base = 0x2010d000
 extent = { size = 0x8d4, partial = true, sources = ["S31_MMIO_USE_2010D8D0"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "wifi", field = "MODEM_LPCON.CLK_CONF.CLK_WIFIPWR_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170"] },
+  { role = "wifi", field = "MODEM_LPCON.CLK_CONF.CLK_WIFIPWR_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L170"], registers = { from = 0x800, sources = ["HW_S31_WIFI_POWER_GATE_BEHIND_A_CLOSED_BUS_20261225"] } },
   { role = "timer", field = "MODEM_LPCON.CLK_CONF.CLK_LP_TIMER_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L188"] },
 ]
 resets = [
@@ -367,7 +367,7 @@ base = 0x2010f400
 extent = { size = 0xdc, partial = true, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
 sources = ["BLOB_LIBCOEX_HW_TIMER", "BLOB_LIBCOEX_PHY_GRANT_PROTECT", "BLOB_LIBCOEX_EXTERNAL", "S31_MMIO_COEX_EXTERNAL"]
 clocks = [
-  { role = "function", field = "MODEM_LPCON.CLK_CONF.CLK_COEX_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L176"] },
+  { role = "function", field = "MODEM_LPCON.CLK_CONF.CLK_COEX_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L176"], registers = { sources = ["HW_S31_COEX_LOSES_A_STORE_BEHIND_ITS_GATE_20261229"] } },
 ]
 resets = [
   { role = "block", field = "MODEM_LPCON.RST_CONF.RST_COEX", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L267"] },

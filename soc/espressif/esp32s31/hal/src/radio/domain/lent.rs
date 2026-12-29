@@ -2,8 +2,10 @@
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
 use super::{RadioDomain, SharedRadioState};
+use oer_portable_machine_mmio::On;
+
 use crate::places::ChipPlaces;
-use crate::radio::modem::ownership::CoexistenceBlocks as _;
+use crate::radio::modem::ownership::{CoexistenceBlocks as _, GrantTimer};
 use crate::radio::places::RadioPlaces;
 
 /// The PHY's registers, lent from the domain.
@@ -52,20 +54,78 @@ pub struct PhyHardware<
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
     pub(crate) bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
+    pub(crate) phy: WithPhy,
     pub(crate) clocks: C,
+}
+
+/// The PHY module's clocks are held: its module's loan keeps one for its length. Behind them lie the front end and the
+/// clocks' low-power side.
+///
+/// ```compile_fail,E0423
+/// use oer_soc_espressif_esp32s31_hal::radio::domain::WithPhy;
+/// let _made = WithPhy(());
+/// ```
+pub struct WithPhy(());
+
+impl WithPhy {
+    /// The proof of a loan over a journal, whose clocks are taken as held.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const fn held() -> Self {
+        Self(())
+    }
+}
+
+/// A module that lists the clock of Wi-Fi's register bus is held: Wi-Fi's own, whose level lends this
+/// ([`WifiOn::over_and_bus`](crate::radio::ieee80211::client::WifiOn::over_and_bus)), or the PHY's calibration, whose
+/// loan has it. Behind that clock lie the two words of the PHY's in the MAC's block, which are Wi-Fi's own: the channel's
+/// place and the rate of the analog bus. A store without it is lost.
+///
+/// ```compile_fail,E0423
+/// use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
+/// let _made = WifiBusHeld(());
+/// ```
+pub struct WifiBusHeld(());
+
+impl WifiBusHeld {
+    /// Of a module that its guard holds.
+    pub(in crate::radio) const fn by_a_module() -> Self {
+        Self(())
+    }
 }
 
 /// A loan that says nothing of the calibration module's clocks.
 pub struct WithoutCalibration(());
 
-/// The calibration module's clocks are held: the loan of its guard keeps one for its length.
-pub struct WithCalibration(());
+/// The calibration module's clocks are held: the loan of its guard keeps one for its length. The clock of Wi-Fi's
+/// register bus is one of them.
+pub struct WithCalibration(pub(crate) WifiBusHeld);
+
+impl WithCalibration {
+    const fn by_its_guard() -> Self {
+        Self(WifiBusHeld::by_a_module())
+    }
+}
 
 impl WithCalibration {
     /// The proof of a loan over a journal, whose clocks are taken as held.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) const fn held() -> Self {
-        Self(())
+        Self::by_its_guard()
+    }
+}
+
+impl<P: RadioPlaces, C> PhyHardware<'_, P, C> {
+    /// The same loan with Wi-Fi's register bus open, as `wifi` shows: what a tuning for Wi-Fi is lent.
+    pub fn beside_wifi<'b>(
+        &'b mut self,
+        wifi: &'b WifiBusHeld,
+    ) -> PhyHardware<'b, P, &'b WifiBusHeld> {
+        PhyHardware {
+            registers: self.registers,
+            bus: self.bus,
+            phy: WithPhy(()),
+            clocks: wifi,
+        }
     }
 }
 
@@ -75,6 +135,7 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
         PhyHardware {
             registers: self.registers,
             bus: self.bus,
+            phy: WithPhy(()),
             clocks: WithoutCalibration(()),
         }
     }
@@ -84,12 +145,14 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
         let Self {
             registers,
             bus,
+            phy,
             clocks: _,
         } = self;
         PhyHardware {
             registers,
             bus,
-            clocks: WithCalibration(()),
+            phy,
+            clocks: WithCalibration::by_its_guard(),
         }
     }
 }
@@ -97,9 +160,18 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
 /// The coexistence module's clocks are held: its guard's loan keeps one for its length.
 pub struct WithCoexistence(());
 
+/// The timer of the PHY's request to the arbiter, for as long as its loan is borrowed.
+pub type LentGrant<'c, P> =
+    oer_ip_espressif_coex_block::registers::GrantProtect<On<'c, <P as RadioPlaces>::Coex>>;
+
+/// The request that stands over a lent timer.
+pub type LentRequest<'r, 'c, P> =
+    oer_ip_espressif_coex_block::grant_protect::Requested<'r, On<'c, <P as RadioPlaces>::Coex>>;
+
 /// The PHY's registers with its request to the coexistence's arbiter, lent
 /// from the domain by the guard that holds the arbiter's clock
-/// ([`Protecting`](super::Protecting)). A timer of the block takes no write behind a closed clock,
+/// ([`Protecting`](super::Protecting)). A timer of the block takes no write behind a closed clock
+/// (HW_S31_COEX_LOSES_A_STORE_BEHIND_ITS_GATE_20261229),
 /// and the PHY's module does not hold it, so no other loan has the request:
 ///
 /// ```compile_fail,E0599
@@ -110,7 +182,7 @@ pub struct WithCoexistence(());
 /// ```
 pub struct PhyLoan<'a, P: RadioPlaces = ChipPlaces> {
     hardware: PhyHardware<'a, P>,
-    grant_timer: &'a mut oer_ip_espressif_coex_block::registers::GrantProtect<P::Coex>,
+    grant_timer: &'a mut GrantTimer<P::Coex>,
     clock: WithCoexistence,
 }
 
@@ -121,13 +193,8 @@ impl<'a, P: RadioPlaces> PhyLoan<'a, P> {
     }
 
     /// The registers beside the timer of the request.
-    pub fn hardware_and_grant(
-        &mut self,
-    ) -> (
-        &mut PhyHardware<'a, P>,
-        oer_ip_espressif_coex_block::grant_protect::Clocked<'_, P::Coex>,
-    ) {
-        (&mut self.hardware, self.grant_timer.clocked(&self.clock))
+    pub fn hardware_and_grant(&mut self) -> (&mut PhyHardware<'a, P>, LentGrant<'_, P>) {
+        (&mut self.hardware, self.grant_timer.opened(&self.clock))
     }
 }
 
@@ -141,6 +208,7 @@ impl<P: RadioPlaces> RadioDomain<P> {
         PhyHardware {
             registers: state.registers.radio_phy_mut(),
             bus,
+            phy: WithPhy(()),
             clocks: WithoutCalibration(()),
         }
     }
@@ -156,6 +224,7 @@ impl<P: RadioPlaces> RadioDomain<P> {
             hardware: PhyHardware {
                 registers: &mut registers.radio_phy,
                 bus,
+                phy: WithPhy(()),
                 clocks: WithoutCalibration(()),
             },
             grant_timer: registers.coexistence.grant_timer(),

@@ -2,9 +2,7 @@
 //! agreements and its clock lie in, by the blocks' own geometry.
 
 use core::ops::RangeInclusive;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    TSF_LOAD_REQUEST, mac_words as words,
-};
+use oer_soc_espressif_esp32s31_testing_models::radio::{TSF_LOAD_REQUEST, mac_words as words};
 use std::collections::BTreeMap;
 
 use oer_ip_espressif_wifi_mac_block::interface_index;

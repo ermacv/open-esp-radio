@@ -749,7 +749,7 @@ static PSRAM: [AtomicU32; PSRAM_WORDS] = [const { AtomicU32::new(0) }; PSRAM_WOR
 
 /// The address of `buffer`, whose octets the cases reach by their numbers.
 fn start(buffer: &'static [AtomicU32]) -> u32 {
-    u32::from_ne_bytes(buffer.as_ptr().expose_provenance().to_ne_bytes())
+    u32::from_le_bytes(buffer.as_ptr().expose_provenance().to_le_bytes())
 }
 
 pub fn buffers() -> Buffers {

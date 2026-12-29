@@ -414,3 +414,24 @@ fn an_unmasked_bank_let_go_on_an_early_return_is_masked() {
     assert!(early(&mut enable).is_err());
     assert_eq!(enable.0, [Wrote::Masked, Wrote::Published, Wrote::Masked]);
 }
+
+/// An interrupt comes for no more units than a quarter of the ring and than an aggregate has, and never for more
+/// than eight: a small ring does not run out before its server hears of it.
+#[test]
+fn an_interrupt_comes_before_the_ring_or_the_aggregate_is_over() {
+    use RxUnitsPerInterrupt::{Eight, Four, One, Two};
+    // The images of today: a ring of 32 and windows of 16 and 32.
+    assert_eq!(units_per_interrupt::<32, 16>(), Eight);
+    assert_eq!(units_per_interrupt::<32, 32>(), Eight);
+    // Longer ones change nothing.
+    assert_eq!(units_per_interrupt::<128, 64>(), Eight);
+    // The ring is the shorter one.
+    assert_eq!(units_per_interrupt::<31, 32>(), Four);
+    assert_eq!(units_per_interrupt::<16, 8>(), Four);
+    assert_eq!(units_per_interrupt::<8, 4>(), Two);
+    assert_eq!(units_per_interrupt::<4, 4>(), One);
+    // The aggregate is.
+    assert_eq!(units_per_interrupt::<32, 7>(), Four);
+    assert_eq!(units_per_interrupt::<32, 3>(), Two);
+    assert_eq!(units_per_interrupt::<32, 1>(), One);
+}

@@ -5,6 +5,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod words;
+
 use oer_ip_espressif_tsens_block::registers::{clk_conf, ctrl};
 use oer_portable_machine_model::{BlockWords, Read, offset};
 use oer_portable_values_address_space::Offset;

@@ -15,7 +15,7 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, TxPowerIndex,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Mac, Pti, TxPowerIndex,
     TxPowerPair, TxPowerTable,
     receive::{RxRingParts, RxTable},
     registers::{RxDma, rx_control::WalkerEnable, rx_descriptor_base},
@@ -36,7 +36,7 @@ use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
 
-use crate::radio::ieee80211::registers::{RadioAccess, WifiBus};
+use crate::radio::ieee80211::registers::{RadioAccess, WithMac};
 use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
@@ -190,14 +190,17 @@ impl<M: RadioPlaces> Beside<M::WifiMac> for Written<'_, M> {
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(3)
     }
-    fn low_rate_off(&mut self, bus: BusClocked<'_, M::WifiMac>) {
+    fn low_rate_off(&mut self, mac: &Mac<M::WifiMac>) {
         self.0
             .baseband_rx
-            .clocked(&WifiBus::of(bus))
+            .opened(WithMac::of(mac))
             .set_low_rate(LowRate::Disabled);
     }
-    fn follow_slow_clock(&mut self) {
-        self.0.power.start_timer_update_by_slow_clock(slow_clock());
+    fn follow_slow_clock(&mut self, mac: &Mac<M::WifiMac>) {
+        self.0
+            .power
+            .opened(WithMac::of(mac))
+            .start_timer_update_by_slow_clock(slow_clock());
     }
 }
 
@@ -235,11 +238,14 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker_enable(&mut walker, WalkerEnable::Enabled);
     walker.order(Fence::All);
     registers.mac.release_stop_without_power_save();
-    registers.power.select_wifi_no_power_save_regdma_link();
+    registers
+        .power
+        .opened(&())
+        .select_wifi_no_power_save_regdma_link();
     // The product's MAC is let go with its run here: its timers are stopped.
-    registers.power.stop_station_tbtt();
-    registers.power.stop_station_tsf();
-    registers.power.stop_softap_tsf();
+    registers.power.opened(&()).stop_station_tbtt();
+    registers.power.opened(&()).stop_station_tsf();
+    registers.power.opened(&()).stop_softap_tsf();
 }
 
 /// The tests' own placement: a static of the test's image, never published.

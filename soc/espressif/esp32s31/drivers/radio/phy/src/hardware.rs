@@ -16,7 +16,9 @@ use oer_ip_espressif_fe_block::{
     transmit_dc_offset::TxDcComparators,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyAccess};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{
+    CalibrationAccess, SharedPhyAccess, WifiBusAccess,
+};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digital};
 
 /// Complete rev0 ROM `phy_bb_agc_reg_update` at `0x2f82_860e`, size `0xa6`: the baseband's fourteen
@@ -66,7 +68,7 @@ pub(crate) fn configure_phy_tx_pa_on(registers: &mut impl SharedPhyAccess) {
 
 /// Complete rev0 ROM `phy_i2c_txrate_init` at `0x2f82_86d0`, size `0x38`: the MAC's two rate
 /// fields, then the front end's gain compensation, complete pinned `phy_txgain_comp_pacfg_new(1)`.
-pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
+pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl WifiBusAccess) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
     oer_soc_espressif_esp32s31_hal::radio::phy::mac_i2c_tx_rate(registers).configure();
     front_end_baseband(registers).restore_tx_gain_compensation();
@@ -76,7 +78,7 @@ pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn configure_phy_bss_bandwidth(
-    registers: &mut impl SharedPhyAccess,
+    registers: &mut impl WifiBusAccess,
     width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 ) {
     use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
@@ -119,7 +121,7 @@ pub(crate) fn end_phy_bandwidth(registers: &mut impl SharedPhyAccess) {
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn configure_phy_channel_bandwidth(
-    registers: &mut impl SharedPhyAccess,
+    registers: &mut impl WifiBusAccess,
     width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 ) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband_channel, mac_channel_offset};

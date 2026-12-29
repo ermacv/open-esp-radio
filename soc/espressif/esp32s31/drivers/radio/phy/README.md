@@ -209,7 +209,9 @@ The operations (`target_port::owner`):
 - `select_channel` takes `RfOpen` and gives the next
   on the new channel; a failure leaves RF out, so no view is left on a
   channel the hardware does not hold (the chip-ui case
-  `no_view_after_a_channel_selection`). It touches nothing of the MAC: who
+  `no_view_after_a_channel_selection`). It writes the PHY's own word in the MAC's block, which is Wi-Fi's: it takes the
+  proof that Wi-Fi's register bus is open (`WifiBusHeld`), which Wi-Fi's level lends, and so does `track`, whose common
+  branch restores the channel. It touches nothing else of the MAC: who
   runs a MAC quiets it first and lets it run again after
   (the port's `run::RunUp::quiet`);
 - `track` takes `RfOpen` and gives the next with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's

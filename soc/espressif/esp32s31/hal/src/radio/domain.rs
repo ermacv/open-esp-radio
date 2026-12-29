@@ -29,14 +29,18 @@
 use crate::power::clock::{ModemClockModule, ModemClocks};
 
 mod lent;
-pub use lent::{PhyHardware, PhyLoan, WithCalibration, WithCoexistence, WithoutCalibration};
+pub use crate::radio::modem::power_state::ModemBusHeld;
+pub use lent::{
+    LentGrant, LentRequest, PhyHardware, PhyLoan, WifiBusHeld, WithCalibration, WithCoexistence,
+    WithPhy, WithoutCalibration,
+};
 mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};
 
 /// Shared registers and the clock state that must stay with them.
 struct SharedRadioState<P: RadioPlaces = ChipPlaces> {
     registers: SharedRadioRegisters<P>,
-    clocks: ModemClocks,
+    clocks: ModemClocks<ModemBusHeld>,
     last_phy_take_down: Option<PhyTakeDown>,
     /// The radio runs from the 160 MHz reference for as long as the domain is: the source of the
     /// modem's PLL clock is behind its gate, which the bootstrap opened.
@@ -156,43 +160,39 @@ impl<P: RadioPlaces> RadioDomain<P> {
     /// Hold `module`, which nobody holds: a guard's making.
     fn acquire_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        oer_soc_espressif_family_radio_modem_clock::execution::acquire(
-            &mut state.clocks,
-            module,
-            &mut state.registers.radio_phy,
-        );
+        state.clocks.acquire(module, &mut state.registers.radio_phy);
     }
 
     /// Release `module`, which the guard that ends holds.
     fn release_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        oer_soc_espressif_family_radio_modem_clock::execution::release(
-            &mut state.clocks,
-            module,
-            &mut state.registers.radio_phy,
-        );
+        state.clocks.release(module, &mut state.registers.radio_phy);
     }
 
     /// Wi-Fi's modem clock module held (`modem_clock_module_enable(PERIPH_WIFI_MODULE)`), and with
     /// it the modem's register bus open: the first step of Wi-Fi's level, which alone asks for it.
     pub(crate) fn hold_wifi(&mut self) -> WifiClocked<'_, P> {
         self.acquire_module(ModemClockModule::Wifi);
-        WifiClocked { radio: self }
+        self.wifi_held()
     }
 
     /// The same view as the level ends, its module held since its first step. Writes nothing.
     pub(crate) const fn wifi_held(&mut self) -> WifiClocked<'_, P> {
-        WifiClocked { radio: self }
+        WifiClocked {
+            radio: self,
+            bus: ModemBusHeld::by_a_module(),
+        }
     }
 
     /// Reset the Wi-Fi MAC's block and write back what this domain keeps in
     /// it, for a channel of `width`. The pulse is the MAC's own, by the line that this domain
     /// lends. Wi-Fi's level alone asks for it
-    /// ([`WifiOn`](crate::radio::ieee80211::client::WifiOn)), so its clocks are
-    /// on.
+    /// ([`WifiOn`](crate::radio::ieee80211::client::WifiOn)), whose clocks are
+    /// on, as `wifi` shows.
     pub(crate) fn reset_wifi_mac_block<T>(
         &mut self,
         width: crate::radio::phy::PhyChannelWidth,
+        wifi: &WifiBusHeld,
         pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::At<instances::ModemSyscon>>) -> T,
     ) -> T {
         let registers = &mut self.state_mut().registers;
@@ -204,7 +204,7 @@ impl<P: RadioPlaces> RadioDomain<P> {
                 .wifi_mac(),
         );
         // Nothing of it before the pulse, which would clear it.
-        registers.write_back_wifi_mac_foreign_words(width);
+        registers.write_back_wifi_mac_foreign_words(width, wifi);
         mac
     }
 
@@ -222,6 +222,7 @@ impl<P: RadioPlaces> RadioDomain<P> {
 /// Letting it go leaves the clocks held; [`Self::release`] switches them off.
 pub(crate) struct WifiClocked<'r, P: RadioPlaces> {
     radio: &'r mut RadioDomain<P>,
+    bus: ModemBusHeld,
 }
 
 /// Wi-Fi's clocks held and its power gate open: the proof by which its MAC, and Wi-Fi's words of the
@@ -249,11 +250,14 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
         let registers = &mut self.radio.state_mut().registers;
         // SOURCE: esp-hal 1f646c5 `esp-hal/src/rtc_cntl/rtc/esp32s31.rs:670`
         // and `esp-hal/src/soc/esp32s31/regi2c.rs` (`enable_wifi_power_clock`).
-        registers
-            .radio_phy
-            .peripherals
-            .modem_lpcon_gates
-            .set_wifi_power(ClockGate::Enabled);
+        LowPowerGates::new(
+            registers
+                .radio_phy
+                .peripherals
+                .modem_lpcon_chip_clocks
+                .opened(&self.bus),
+        )
+        .set_wifi_power(ClockGate::Enabled);
         // SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK (`esp_perip_clk_init`): the crystal where
         // the RTC's slow clock runs from it, and the oscillator for every other source, one that
         // the vendor calls invalid among them.
@@ -262,7 +266,7 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
             SlowSource::Crystal32Khz => WifiSource::Crystal32Khz,
             SlowSource::SlowOscillator | SlowSource::Invalid => WifiSource::SlowOscillator,
         };
-        parts.modem_lpcon_power.select_wifi(source);
+        LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).select_wifi(source);
         WifiPowered { _radio: self.radio }
     }
 
@@ -270,8 +274,9 @@ impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
     /// values, and its power gate closes last.
     pub(crate) fn power_down(&mut self) {
         let parts = &mut self.radio.state_mut().registers.radio_phy.peripherals;
-        parts.modem_lpcon_power.deselect_wifi();
-        parts.modem_lpcon_gates.set_wifi_power(ClockGate::Disabled);
+        LowPowerSources::new(parts.modem_lpcon_power.opened(&self.bus)).deselect_wifi();
+        LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&self.bus))
+            .set_wifi_power(ClockGate::Disabled);
     }
 
     /// Release the module (`modem_clock_module_disable(PERIPH_WIFI_MODULE)`): with the last hold of
@@ -326,6 +331,6 @@ use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
 use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::SlowSource;
-use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::WifiSource;
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::instances;

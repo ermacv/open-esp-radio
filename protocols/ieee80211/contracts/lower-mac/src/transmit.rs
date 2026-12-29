@@ -16,6 +16,7 @@
 //! carries with the chain and tells at the chain's end, so that the engine keeps nothing of what
 //! is on the air.
 
+use core::ops::Deref;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -629,8 +630,9 @@ pub trait TxPort<
 
     /// The queues that hold something: a frame, laid or in the chain out, or a buffer lent for one.
     /// Of any other [`Self::queue`] answers zeros. It is what the port's lists say of themselves, so that
-    /// nobody asks every queue for the one that has work.
-    fn held(&self) -> Q::Set;
+    /// nobody asks every queue for the one that has work. It is lent and not given: a port that keeps
+    /// the set answers a reference to it.
+    fn held(&self) -> impl Deref<Target = Q::Set>;
 
     /// The frames `queue` holds and those of its chain out, at once and
     /// changing nothing.

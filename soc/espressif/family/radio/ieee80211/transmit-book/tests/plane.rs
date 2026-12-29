@@ -6,6 +6,7 @@
 
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
+use core::ops::Deref;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee80211_core_upper_mac::protection::{RtsThreshold, Widest};
 
@@ -520,7 +521,7 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         self.book.settle(next, ended)
     }
 
-    fn held(&self) -> TxHeld<1> {
+    fn held(&self) -> impl Deref<Target = TxHeld<1>> {
         TxPort::<TxList<1>, _, ModelCaps, BYTES, BUFFERS>::held(&self.book)
     }
 

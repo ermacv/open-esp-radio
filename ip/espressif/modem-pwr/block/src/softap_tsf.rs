@@ -1,9 +1,9 @@
 //! The recovered SoftAP TSF lifecycle edges.
 
-use crate::WifiPowerWords;
+use crate::registers::WifiWords;
 use oer_portable_machine_mmio::Placement;
 
-impl<P: Placement> WifiPowerWords<P> {
+impl<P: Placement> WifiWords<P> {
     /// Reset the SoftAP TSF value and start its hardware domain.
     ///
     /// SOURCE(esp32s31): the `arg0 == 0` path of complete
@@ -12,12 +12,12 @@ impl<P: Placement> WifiPowerWords<P> {
     /// SoftAP load request and finally sets both high control bits through a
     /// fresh read-modify-write. It was run against this: BLOB_LIBPP_SOFTAP_TSF_RUN_20261228.
     pub fn reset_and_start_softap_tsf(&mut self) {
-        let control = &mut self.words;
+        let control = &mut *self;
         control.modify_softap_control(|w| {
             w.clear_tsf_enable().clear_bit_30_opaque();
         });
 
-        let load = &mut self.words;
+        let load = &mut *self;
         load.write_value_low(|w| {
             w.set_value(0);
         });
@@ -28,7 +28,7 @@ impl<P: Placement> WifiPowerWords<P> {
             w.set_load_softap_tsf();
         });
 
-        self.words.modify_softap_control(|w| {
+        self.modify_softap_control(|w| {
             w.set_tsf_enable().set_bit_30_opaque();
         });
     }
@@ -40,7 +40,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// Bit 31 is the TSF enable. Bit 30 is deliberately left unnamed by the
     /// recovered model because no complete enable leaf proves its semantics.
     pub fn stop_softap_tsf(&mut self) {
-        self.words.modify_softap_control(|w| {
+        self.modify_softap_control(|w| {
             w.clear_tsf_enable().clear_bit_30_opaque();
         });
     }

@@ -2,6 +2,7 @@ use core::cell::Cell;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -91,7 +92,7 @@ fn preparing(
             ResetMac::for_journal(access),
             &mut walker,
             &mut sources,
-            config,
+            (config, RxUnitsPerInterrupt::Eight),
             (clock, deadline),
         ));
         match preparing.poll(&mut Context::from_waker(Waker::noop())) {

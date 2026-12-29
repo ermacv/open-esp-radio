@@ -41,7 +41,11 @@ fn config<P: RadioPlaces>(
         baseband.bss_cbw_40_digital(),
         baseband.bit_11_opaque(),
         baseband.bits_12_13_opaque(),
-        parts.modem_lpcon_phy_tick.read().modem_pwr_tick_target(),
+        parts
+            .modem_lpcon_phy_tick
+            .read(&crate::radio::domain::WithPhy::held())
+            .read_tick_conf()
+            .modem_pwr_tick_target(),
     )
 }
 

@@ -12,19 +12,21 @@ use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
+use oer_ip_espressif_tsens_model::words as tsens;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_hardware_and_sensor;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::AnalogMaster;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::regions::lp_tsens;
+use oer_soc_espressif_esp32s31_testing_models::words;
 
-use super::left_out::{Gone, left_out};
+use super::left_out::{Gone, Place, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// The pair's one case: every word as the models' reset leaves it.
@@ -207,7 +209,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     let place = |word: words::Word| (word.region, word.offset);
     let pmu = place(words::SAR_POWER_WORD);
     let clock = place(words::SENSOR_CLOCK_RESET);
-    let sensor = place(words::SENSOR_CONTROL);
+    let sensor = (lp_tsens::REGION, tsens::CONTROL);
     let mut sar = last_of(before, pmu.0, pmu.1);
     let mut clocking = last_of(before, clock.0, clock.1);
     let mut control = last_of(before, sensor.0, sensor.1);
@@ -219,7 +221,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     modify(&mut steps, &mut clocking, clock, words::SENSOR_CLOCK, 0);
     modify(&mut steps, &mut clocking, clock, words::SENSOR_RESET, 0);
     modify(&mut steps, &mut clocking, clock, 0, words::SENSOR_RESET);
-    modify(&mut steps, &mut control, sensor, words::SENSOR_POWER, 0);
+    modify(&mut steps, &mut control, sensor, tsens::POWER, 0);
     steps
 }
 
@@ -251,17 +253,17 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     expected
 }
 
-/// The change of the word `of` that sets `sets`.
-const fn sets(of: words::Word, sets: u32) -> Gone {
+/// The change of the word at `place` that sets `sets`.
+const fn sets(place: Place, sets: u32) -> Gone {
     Gone::Change {
-        place: (of.region, of.offset),
+        place,
         clears: 0,
         sets,
     }
 }
 
 /// The weak leaf's one change.
-pub(super) const LEAF: Gone = sets(words::SENSOR_CONTROL, words::SENSOR_POWER);
+pub(super) const LEAF: Gone = sets((lp_tsens::REGION, tsens::CONTROL), tsens::POWER);
 
 /// The vendor's steps that ours leaves out: the readout's opening, whose second change opens the sensor's clock, and the
 /// leaf ([`expected`], 3 and 1).
@@ -269,11 +271,16 @@ pub(super) const READOUT_AND_LEAF: [Gone; 5] = {
     use oer_ip_espressif_tsens_block::registers::clk_conf::{
         BIT_9_OPAQUE_MASK, BIT_23_OPAQUE_MASK, CLK_EN_MASK,
     };
+    const READOUT: Place = (lp_tsens::REGION, tsens::READOUT);
+    const CLOCK: Place = (
+        words::SENSOR_CLOCK_RESET.region,
+        words::SENSOR_CLOCK_RESET.offset,
+    );
     [
-        sets(words::SENSOR_READOUT, CLK_EN_MASK),
-        sets(words::SENSOR_CLOCK_RESET, words::SENSOR_CLOCK),
-        sets(words::SENSOR_READOUT, BIT_23_OPAQUE_MASK),
-        sets(words::SENSOR_READOUT, BIT_9_OPAQUE_MASK),
+        sets(READOUT, CLK_EN_MASK),
+        sets(CLOCK, words::SENSOR_CLOCK),
+        sets(READOUT, BIT_23_OPAQUE_MASK),
+        sets(READOUT, BIT_9_OPAQUE_MASK),
         LEAF,
     ]
 };
@@ -288,7 +295,7 @@ fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
     let mut found = vendor.to_vec();
     for step in &mut found {
         if let Step::Access(access) = step {
-            access.value &= !words::SENSOR_POWER;
+            access.value &= !tsens::POWER;
         }
     }
     let mut expected = left_out(vendor, &[LEAF]);

@@ -4,7 +4,8 @@
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_portable_machine_mmio::Shut;
+use oer_soc_espressif_esp32s31_pac::{instances, modem_lpcon};
 
 use crate::places::{ChipPlaces, Places};
 use crate::radio::places::RadioPlaces;
@@ -12,27 +13,32 @@ use crate::radio::places::RadioPlaces;
 #[cfg(any(test, feature = "test-support"))]
 pub mod journal;
 
-/// The physical PHY and modem parts retained by the shared radio owner.
+/// The physical PHY and modem parts retained by the shared radio owner. What stands behind a gate is shut: the front
+/// end's parts open by the PHY's module ([`WithPhy`](crate::radio::domain::WithPhy)), the PHY's words in the MAC's block by
+/// Wi-Fi's bus ([`WifiBusHeld`](crate::radio::domain::WifiBusHeld)), those of the low-power side by the modem's register
+/// bus ([`ModemBusHeld`](crate::radio::domain::ModemBusHeld)).
 pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
-    pub(crate) phy_agc_oracle_fe: fe::Agc<P::At<instances::Fe>>,
+    pub(crate) phy_agc_oracle_fe: Shut<fe::Agc<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_agc_oracle_wifi_bb: wifi_bb::Agc<P::WifiBb>,
-    pub(crate) phy_agc_oracle_wifi_bb_brx: wifi_bb::ReceiverAgc<P::WifiBb>,
-    pub(crate) phy_baseband_config_oracle_fe: fe::Baseband<P::At<instances::Fe>>,
+    pub(crate) phy_agc_oracle_wifi_bb_brx:
+        Shut<wifi_bb::ReceiverAgc<P::WifiBb>, wifi_bb::clocks::Bus>,
+    pub(crate) phy_baseband_config_oracle_fe: Shut<fe::Baseband<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration<P::WifiBb>,
-    pub(crate) phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
-    pub(crate) phy_clock_oracle_fe: fe::Clocks<P::At<instances::Fe>>,
+    pub(crate) phy_baseband_config_oracle_wifi_mac:
+        Shut<wifi_mac::I2cTxRate<P::WifiMac>, wifi_mac::clocks::Bus>,
+    pub(crate) phy_clock_oracle_fe: Shut<fe::Clocks<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_clock_oracle_wifi_bb: wifi_bb::Clock<P::WifiBb>,
-    pub(crate) phy_frequency_channel_oracle_fe: fe::Frequency<P::At<instances::Fe>>,
+    pub(crate) phy_frequency_channel_oracle_fe: Shut<fe::Frequency<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel<P::WifiBb>,
-    pub(crate) phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
+    pub(crate) phy_frequency_channel_oracle_wifi_mac:
+        Shut<wifi_mac::ChannelOffset<P::WifiMac>, wifi_mac::clocks::Bus>,
     /// The modem's clock from the chip's tree.
     pub(crate) modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks<
         P::At<instances::HpSysClkrst>,
     >,
     /// The gates of the modem's low-power side.
-    pub(crate) modem_lpcon_gates: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates<
-        P::At<instances::ModemLpcon>,
-    >,
+    pub(crate) modem_lpcon_chip_clocks:
+        Shut<modem_lpcon::ModemLpconChipClocks<P::LowPower>, modem_lpcon::clocks::Bus>,
     /// What the PMU gives the radio.
     pub(crate) radio_supply:
         oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply<P::At<instances::Pmu>>,
@@ -50,30 +56,23 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) modem_syscon_resets: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets<
         P::At<instances::ModemSyscon>,
     >,
-    pub(crate) phy_fedata_recovered:
-        oer_ip_espressif_fe_block::registers::FrontEndData<P::At<instances::Fe>>,
-    pub(crate) phy_iq_estimator_oracle:
-        oer_ip_espressif_fe_block::registers::Estimator<P::At<instances::Fe>>,
+    pub(crate) phy_fedata_recovered: Shut<fe::FrontEndData<P::FrontEnd>, fe::clocks::Bus>,
+    pub(crate) phy_iq_estimator_oracle: Shut<fe::Estimator<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) bluetooth_lp_timer_clock:
-        oer_soc_espressif_esp32s31_pac::modem_lpcon::BluetoothLpTimerClock<
-            P::At<instances::ModemLpcon>,
-        >,
-    pub(crate) coex_lp_clock:
-        oer_soc_espressif_esp32s31_pac::modem_lpcon::CoexLpClock<P::At<instances::ModemLpcon>>,
-    pub(crate) modem_lpcon_power: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources<
-        P::At<instances::ModemLpcon>,
-    >,
+        Shut<modem_lpcon::BluetoothLpTimerClock<P::LowPower>, modem_lpcon::clocks::Bus>,
+    pub(crate) coex_lp_clock: Shut<modem_lpcon::CoexLpClock<P::LowPower>, modem_lpcon::clocks::Bus>,
+    pub(crate) modem_lpcon_power:
+        Shut<modem_lpcon::ModemLpconPower<P::LowPower>, modem_lpcon::clocks::Bus>,
     pub(crate) modem_lpcon_phy_tick:
-        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick<P::At<instances::ModemLpcon>>,
+        Shut<modem_lpcon::ModemLpconPhyTick<P::LowPower>, modem_lpcon::clocks::Bus>,
     pub(crate) rtc_slow_clock: oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock<
         P::At<instances::LpAonClkrst>,
     >,
     pub(crate) lp_aon_clkrst:
         oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::At<instances::LpAonClkrst>>,
-    pub(crate) phy_memory: oer_ip_espressif_fe_block::registers::PbusMemory<P::At<instances::Fe>>,
-    pub(crate) phy_pbus: oer_ip_espressif_fe_block::registers::Pbus<P::At<instances::Fe>>,
-    pub(crate) phy_rx_dco_oracle:
-        oer_ip_espressif_fe_block::registers::ReceiveDcOffset<P::At<instances::Fe>>,
+    pub(crate) phy_memory: Shut<fe::PbusMemory<P::FrontEnd>, fe::clocks::Bus>,
+    pub(crate) phy_pbus: Shut<fe::Pbus<P::FrontEnd>, fe::clocks::Bus>,
+    pub(crate) phy_rx_dco_oracle: Shut<fe::ReceiveDcOffset<P::FrontEnd>, fe::clocks::Bus>,
 }
 
 /// Shared PHY/modem ownership, assembled by the reset root.
@@ -102,10 +101,7 @@ impl RadioPhyRegisters {
                 modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
                     parts.hp_sys_clkrst_radio,
                 ),
-                modem_lpcon_gates:
-                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
-                        parts.modem_lpcon_chip_clocks,
-                    ),
+                modem_lpcon_chip_clocks: parts.modem_lpcon_chip_clocks,
                 radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
                     parts.pmu_radio,
                 ),
@@ -128,13 +124,8 @@ impl RadioPhyRegisters {
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
                 bluetooth_lp_timer_clock: parts.bluetooth_lp_timer_clock,
                 coex_lp_clock: parts.coex_lp_clock,
-                modem_lpcon_power:
-                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources::new(
-                        parts.modem_lpcon_power,
-                    ),
-                modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
-                    parts.modem_lpcon_phy_tick,
-                ),
+                modem_lpcon_power: parts.modem_lpcon_power,
+                modem_lpcon_phy_tick: parts.modem_lpcon_phy_tick,
                 rtc_slow_clock:
                     oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock::new(
                         parts.lp_aon_radio_clock,

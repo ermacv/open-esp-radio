@@ -4,6 +4,7 @@
 //! and between the first two the time that its caller gives the ready edge ([`Preparing`]). The port
 //! looks as its polls come; [`prepare`] waits for each look by a timer.
 
+use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
@@ -88,14 +89,14 @@ pub async fn prepare<M: RadioPlaces, S: MacDelayEntropy, T: Timer>(
     mac: ResetMac<M>,
     walker: &mut WifiRxDmaRegisters<M>,
     platform: &mut S,
-    config: MacColdStartConfig,
+    (config, units): (MacColdStartConfig, RxUnitsPerInterrupt),
     (timer, deadline): (&T, Duration),
 ) -> Result<PreparedMac<M>, HaltedMac<M>> {
     let mut preparing = Preparing::begin(mac, walker, timer.now(), deadline);
     loop {
         preparing = match preparing.look(timer.now()) {
             Looked::Ready(ready) => {
-                return Ok(ready.configure(walker, platform, config, crate::UNITS_PER_INTERRUPT));
+                return Ok(ready.configure(walker, platform, config, units));
             }
             Looked::Later(preparing) => preparing,
             Looked::Never(mac) => return Err(mac),

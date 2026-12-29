@@ -12,7 +12,6 @@
 pub mod agc;
 pub mod channel;
 mod clock;
-pub mod clocked;
 pub mod configuration;
 mod low_rate;
 pub mod noise_floor;

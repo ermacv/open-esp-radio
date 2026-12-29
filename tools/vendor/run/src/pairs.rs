@@ -28,12 +28,12 @@ use oer_portable_machine_model::{
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::OnTheBus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;

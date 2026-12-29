@@ -371,9 +371,9 @@ fn the_accounts_are_as_if_each_were_written_at_every_levelling() {
     }
 }
 
-/// What two sets have of a category together is what their union has of it.
+/// What two sets have in common, and what of it is of a category, is each queue that both have, once.
 #[test]
-fn both_sets_of_a_category_are_their_union_s() {
+fn what_two_sets_have_in_common_is_what_each_has() {
     let every = || (0..4).flat_map(|peer| WmmUserPriority::ALL.map(|tid| of::<4>(peer, tid)));
     let (mut one, mut other) = (QueueSet::EMPTY, QueueSet::EMPTY);
     for (count, queue) in every().enumerate() {
@@ -384,10 +384,15 @@ fn both_sets_of_a_category_are_their_union_s() {
             other.insert(queue);
         }
     }
+    let common = every().filter(|queue| one.has(*queue) && other.has(*queue));
+    assert_eq!(one.each_both(&other).count(), common.clone().count());
+    let mut both = one.each_both(&other);
+    assert!(both.all(|queue| one.has(queue) && other.has(queue)));
     for category in WmmAccessCategory::ALL {
         let both: Vec<_> = one.each_of_both(&other, category).collect();
-        let union: Vec<_> = one.clone().both(&other).each_of(category).collect();
-        assert_eq!(both, union);
+        let common = common.clone().filter(|queue| queue.category() == category);
+        assert_eq!(both.len(), common.clone().count());
+        assert!(common.clone().all(|queue| both.contains(&queue)));
         assert!(!both.is_empty());
     }
 }

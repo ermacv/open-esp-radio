@@ -6,20 +6,20 @@ use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
 use oer_portable_machine_model::{Entry, JournalLog, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
-use super::{AddressLow, CursorWords, Limits, ReceiveWalker, held::Operations};
+use super::{AddressLow, CursorWords, Limits, Walking, held::Operations};
 use crate::receive::tests::Memory;
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
 
 type Answer = fn(&Read) -> u32;
 type Log = JournalLog<Answer>;
-type Registers<'l> = ReceiveWalker<Hooked<'l, Log, Unit>>;
+type Registers<'l> = Walking<Hooked<'l, Log, Unit>>;
 
 /// `run` over the walker's registers, every word `fill`.
 fn over<R>(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>) -> R) -> R {
     log.fill(fill);
     let block = Block::hooked_at(&*log, Unit);
-    run(&mut ReceiveWalker::new(
+    run(&mut Walking(
         RxDma::new(block),
         Limits::round(0x2f00_0100..0x2f00_0200),
     ))
@@ -117,8 +117,7 @@ fn the_cursor_reads_its_two_words_in_order() {
     let (alone, whole) = {
         let log = &log;
         let block = Block::hooked_at(log, Unit);
-        let mut walker =
-            ReceiveWalker::new(RxDma::new(block), Limits::round(0x2f00_0100..0x2f00_0200));
+        let mut walker = Walking(RxDma::new(block), Limits::round(0x2f00_0100..0x2f00_0200));
         let _ = walker.mac_rx_last_descriptor_low();
         let _ = walker.mac_rx_next_descriptor_low();
         let alone = log.entries();

@@ -17,11 +17,10 @@ use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    mac_words as words, with_mac,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
+use oer_soc_espressif_esp32s31_testing_models::radio::mac_words as words;
 
 type Mac<'j> = OpenMac<JournalPlaces<'j, Air, Unmarked>>;
 

@@ -14,6 +14,7 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
@@ -50,7 +51,9 @@ fn a_release_ends_the_request_then_selects_the_link() {
         |log| {
             over(log, |mac| {
                 mac.mac.release_stop_without_power_save();
-                mac.power.select_wifi_no_power_save_regdma_link();
+                mac.power
+                    .opened(&())
+                    .select_wifi_no_power_save_regdma_link();
             });
         },
     );
@@ -110,13 +113,13 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         w.set_walker_enable(WalkerEnable::Disabled);
                     });
                     walker.order(Fence::All);
-                    access.power.stop_station_tbtt();
-                    access.power.stop_station_tsf();
-                    access.power.stop_softap_tsf();
+                    access.power.opened(&()).stop_station_tbtt();
+                    access.power.opened(&()).stop_station_tsf();
+                    access.power.opened(&()).stop_softap_tsf();
                     access.mac.close_interrupts();
                     access.mac.request_stop_without_power_save();
                     held(log, 20);
-                    radio.reset_wifi_mac_block(width, |line| {
+                    radio.reset_wifi_mac_block(width, &WifiBusHeld::by_a_module(), |line| {
                         ResetLine::<resets::Mac>::assert(line);
                         ResetLine::<resets::Mac>::release(line);
                     });
