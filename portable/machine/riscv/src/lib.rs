@@ -352,8 +352,30 @@ pub mod passes {
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
     }
 
+    /// Answers written, told and taken, each counted for good.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static ANSWERS: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+    pub fn writes() {
+        ANSWERS[0].fetch_add(1, Relaxed);
+    }
+
+    pub fn tells() {
+        ANSWERS[1].store(
+            ANSWERS[0].load(Relaxed),
+            core::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// Whether an answer that was told is not taken.
+    pub fn lies_told() -> bool {
+        ANSWERS[1].load(core::sync::atomic::Ordering::SeqCst) != ANSWERS[2].load(Relaxed)
+    }
+
     /// The engine took an answer.
     pub fn takes() {
+        ANSWERS[2].fetch_add(1, Relaxed);
         NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);
     }
 

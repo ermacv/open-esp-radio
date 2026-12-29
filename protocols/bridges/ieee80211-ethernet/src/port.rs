@@ -306,12 +306,16 @@ impl<
     /// Give a buffer back in which nothing was written.
     fn unused(&self, grant: network::Grant<B, PEERS, MSDU>) {
         self.answer(grant.unused());
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tells();
         self.answers.flush();
     }
 
     /// Answer: there is a cell for each buffer that is out.
     fn answer(&self, answer: network::Answer<B, PEERS, MSDU>) {
         let _sent = self.answers.try_send_held(answer);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::writes();
     }
 
     /// Tell the radio that it gets no more places to copy into, once.
@@ -433,6 +437,8 @@ impl<
     }
 
     fn flush(&mut self) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tells();
         #[cfg(target_arch = "riscv32")]
         oer_portable_machine_riscv::passes::count(2);
         self.answers.flush();
