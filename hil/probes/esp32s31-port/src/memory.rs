@@ -68,7 +68,7 @@ pub(crate) const STAGING: usize = 21;
 /// The receive side's buffers.
 const RECEIVED: usize = 56;
 /// The transmit side's.
-pub(crate) const BUFFERS: usize = 8;
+pub(crate) const BUFFERS: usize = 34;
 /// The octets of all of them.
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
 const _: () = {
@@ -106,7 +106,7 @@ const _: () = {
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
+    pub(crate) PortBuffers: window DmaWindow, count 90, size 1_664, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -172,7 +172,7 @@ impl Ieee80211Capabilities for Caps {
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<BUFFERS>(),
+            max_subframes: ChainLength::constant::<16>(),
             formats: PhyFormat::Ht.set(),
             ..CAPS.ampdu
         },
