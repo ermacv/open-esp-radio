@@ -14,9 +14,8 @@ use crate::{PublishEnd, RequestKind, ServiceEvent, TurnEnd};
 /// The geometry of a sender that holds blocks ahead: every block it may ask
 /// ahead, and credits and lane room for all of them.
 const FLOW_BLOCKS: usize = FLOW_CREDITS + RESERVE_AHEAD;
-const FLOW_CREDITS: usize = TURN_COMMANDS + 8;
-const FLOW_DEPTH: usize = TURN_COMMANDS + 16;
-use crate::service::TURN_COMMANDS;
+const FLOW_CREDITS: usize = LONGEST + 8;
+const FLOW_DEPTH: usize = LONGEST + 16;
 
 type FlowSocket<'n, B> = Socket<'n, 'n, B, SIZE, FLOW_DEPTH, RECEIVED, FLOW_CREDITS>;
 type FlowService<'n, B> = Service<
@@ -261,10 +260,10 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
         assert_eq!(took(RequestKind::Close), 0);
 
         for turn in &turns {
-            assert!(turn.took.len() <= TURN_COMMANDS, "{turn:?}");
+            assert!(turn.took.len() <= LONGEST, "{turn:?}");
             assert!(turn.spent <= 1, "one socket: {turn:?}");
             if turn.spent == 1 {
-                assert_eq!(turn.took.len(), TURN_COMMANDS, "{turn:?}");
+                assert_eq!(turn.took.len(), LONGEST, "{turn:?}");
             }
             assert_eq!(turn.published.len(), 1, "{turn:?}");
         }
@@ -319,7 +318,7 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         {
             let mut run = pin!(service.run(clock, &mut seen));
             pass(&mut run);
-            for ahead in 1..=TURN_COMMANDS {
+            for ahead in 1..=LONGEST {
                 socket.reserve_ahead(ahead);
                 assert!(socket.try_reserve().unwrap().is_none());
             }
@@ -327,8 +326,8 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         }
         let one = ServiceEvent::Took(RequestKind::Reserve { blocks: 1 });
         assert_eq!(
-            seen.0[seen.0.len() - 3 - TURN_COMMANDS..][..TURN_COMMANDS],
-            [one; TURN_COMMANDS]
+            seen.0[seen.0.len() - 3 - LONGEST..][..LONGEST],
+            [one; LONGEST]
         );
         assert_eq!(
             seen.0[seen.0.len() - 3..],
@@ -350,7 +349,7 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         {
             let mut run = pin!(service.run(clock, &mut seen));
             pass(&mut run);
-            for ahead in 1..=TURN_COMMANDS + 1 {
+            for ahead in 1..=LONGEST + 1 {
                 socket.reserve_ahead(ahead);
                 assert!(socket.try_reserve().unwrap().is_none());
             }
@@ -361,7 +360,7 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         let turns = turns(&seen.0);
         // The two turns the requests took.
         let last = &turns[turns.len() - 2..];
-        assert_eq!((last[0].took(ONE), last[0].spent), (TURN_COMMANDS, 1));
+        assert_eq!((last[0].took(ONE), last[0].spent), (LONGEST, 1));
         assert_eq!((last[1].took(ONE), last[1].spent), (1, 0));
     });
 }
@@ -394,7 +393,7 @@ fn a_turn_says_which_resource_was_out_when_it_ended() {
                 block.fill(b"held").unwrap();
                 observers.push(socket.send(peer(), block).ok().unwrap());
             }
-            for _ in 0..FLOW_CREDITS.div_ceil(TURN_COMMANDS) {
+            for _ in 0..FLOW_CREDITS.div_ceil(LONGEST) {
                 pass(&mut run);
             }
         }
@@ -620,7 +619,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
 #[test]
 fn a_spent_publishing_budget_turns_again_unwoken() {
     with_local_network(|right| {
-        const QUEUED: usize = crate::service::TURN_PUBLISHES + 4;
+        const QUEUED: usize = LONGEST + 4;
         let (mut service, mut socket, wire, stop) = flow(right);
         let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let mut seen = Seen::default();
@@ -751,7 +750,7 @@ fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
 /// yields; each answer counts what lies there yet.
 #[test]
 fn a_turn_publishes_what_lies_and_tells_before_it_yields() {
-    for (dscp, frames) in [(0, crate::service::TURN_PUBLISHES), (46, 8)] {
+    for (dscp, frames) in [(0, LONGEST), (46, 8)] {
         with_local_network(|right| {
             let (mut service, mut socket, wire, _stop) = flow_at(right, dscp);
             let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
@@ -782,4 +781,81 @@ fn a_turn_publishes_what_lies_and_tells_before_it_yields() {
             assert_eq!(wire.0.borrow().mores[0], FLOW_CREDITS - 3);
         });
     }
+}
+
+/// Where the datagrams of a stream lie before a turn.
+#[derive(Clone, Copy, Debug)]
+enum Lie {
+    InTheLane,
+    InTheCore,
+}
+
+/// One pass of a service whose turn is as long as `longest`, with as many datagrams to send as the longest has and
+/// with the frames `waiting` at its port: what it wrote, and how many it took in. The datagrams lie in the socket's lane,
+/// or in the core, for the port had no buffer when they were sent.
+fn one_pass(longest: crate::LongestTurn, lie: Lie, waiting: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, usize) {
+    with_local_network(|right| {
+        let (mut service, mut socket, wire, _stop) = flow(right);
+        service.turns_for(longest);
+        let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let mut events = ();
+        let mut run = pin!(service.run(clock, &mut events));
+        // The peer's address first, so nothing below waits for ARP.
+        let mut blocks = blocks_ahead(&mut socket, &mut run, FLOW_CREDITS);
+        let mut send = || {
+            let mut block: Block<'_, _, SIZE> = blocks.pop().unwrap();
+            block.fill(b"one").unwrap();
+            drop(socket.send(peer(), block).ok().unwrap());
+        };
+        send();
+        for _ in 0..4 {
+            pass(&mut run);
+        }
+        assert_eq!(datagrams(&wire.0.borrow()).len(), 1);
+        for _ in 0..LONGEST {
+            send();
+        }
+        if let Lie::InTheCore = lie {
+            wire.0.borrow_mut().switches.on(WireSwitch::Full);
+            for _ in 0..LONGEST {
+                pass(&mut run);
+            }
+            wire.0.borrow_mut().switches.off(WireSwitch::Full);
+        }
+        let (sent, all) = (wire.0.borrow().sent.len(), waiting.len());
+        wire.0.borrow_mut().incoming.extend(waiting);
+        pass(&mut run);
+        let wire = wire.0.borrow();
+        (wire.sent[sent..].to_vec(), all - wire.incoming.len())
+    })
+}
+
+/// The image says how long a turn is, and a long one takes in as much for what it sends as short ones do.
+#[test]
+fn a_turn_is_as_long_as_the_image_says_and_takes_in_as_much_as_it_sends() {
+    for (longest, frames) in [
+        (crate::LongestTurn::SHORT, 8),
+        (crate::LongestTurn::CHAIN, 32),
+    ] {
+        for lie in [Lie::InTheLane, Lie::InTheCore] {
+            let waiting = std::vec![udp_frame(5000, &[7; 64]); 2 * LONGEST];
+            let (sent, took) = one_pass(longest, lie, waiting);
+            assert_eq!((sent.len(), took), (frames, frames), "{longest:?}, {lie:?}");
+        }
+    }
+}
+
+/// What a frame asks that came in the middle of a turn goes before the rest of the stream.
+#[test]
+fn an_answer_to_what_a_long_turn_took_in_goes_before_its_next_datagram() {
+    let mut waiting = std::vec![udp_frame(5000, &[7; 64]); 8];
+    waiting.push(peer_asks());
+    let (sent, took) = one_pass(crate::LongestTurn::CHAIN, Lie::InTheLane, waiting);
+    assert_eq!(took, 9);
+    let answers = sent
+        .iter()
+        .enumerate()
+        .filter(|(_, frame)| frame[12..14] == [0x08, 0x06])
+        .map(|(at, _)| at);
+    assert_eq!(answers.collect::<Vec<_>>(), [8]);
 }

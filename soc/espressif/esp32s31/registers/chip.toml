@@ -177,7 +177,7 @@ clocks = [
   { role = "sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
 ]
 resets = [
-  { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L297"] },
+  { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L297"], registers = { sources = ["HW_S31_FRONT_END_RESET_20261229"] } },
   { role = "detector", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_PWDET_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L102"] },
   { role = "dac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_DAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L103"] },
   { role = "adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L104"] },
@@ -390,7 +390,7 @@ clocks = [
   { role = "master", field = "MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L28"] },
 ]
 resets = [
-  { role = "master", field = "MODEM_LPCON.RST_CONF.RST_I2C_MST", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L48"] },
+  { role = "master", field = "MODEM_LPCON.RST_CONF.RST_I2C_MST", sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L48"], registers = { sources = ["HW_S31_MODEM_LPCON_RST_CONF_20261229", "HW_S31_FRONT_END_LINES_BEFORE_A_REGISTRATION_20261229"] } },
 ]
 muxes = [
   { role = "source", field = "MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M", inputs = { 1 = "I2C_MST_160M" }, sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L68"] },

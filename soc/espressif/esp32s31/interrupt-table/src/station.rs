@@ -101,7 +101,8 @@ type OfRing = Next<OfPlaces>;
 type OfStages = Next<OfRing>;
 type OfBetween = Next<OfStages>;
 type OfPort = Next<OfBetween>;
-type OfSeen = Next<OfPort>;
+type OfBridge = Next<OfPort>;
+type OfSeen = Next<OfBridge>;
 type OfFatal = Next<OfSeen>;
 type OfStart = Next<OfFatal>;
 type OfNetwork = Next<OfStart>;
@@ -119,6 +120,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
     static STAGES: radio::Stages = radio::Stages::new(), for OfStages, in "wifi_stages";
     static BETWEEN: radio::Between = radio::Between::new(), for OfBetween, in "wifi_between";
     static PARTS: oer_portable_memory_placement::Ground<PORT> = zeroed, for OfPort, in "wifi_port";
+    static BRIDGE: radio::Bridge<Table> = radio::Bridge::new(), for OfBridge, in "wifi_bridge";
     /// What the MAC's handler latches, and the word of a fatal cause.
     static SEEN: Latch<MacInterruptSeenSet> = Latch::new(), for OfSeen, in "wifi_seen";
     static FATAL: AffineSpscQueue<u32, 1> = AffineSpscQueue::new(), for OfFatal, in "wifi_fatal";
@@ -269,6 +271,7 @@ pub fn start(
     let (stages, rights) = rights.next();
     let (between, rights) = rights.next();
     let (port, rights) = rights.next();
+    let (bridge, rights) = rights.next();
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (level_start, rights) = rights.next();
@@ -302,6 +305,7 @@ pub fn start(
             stages: STAGES.take(stages),
             between: BETWEEN.take(between),
             port: PARTS.take(port),
+            bridge: BRIDGE.take(bridge),
         },
         dma,
         radio::Found {

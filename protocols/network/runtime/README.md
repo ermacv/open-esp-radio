@@ -97,8 +97,10 @@ was still owed, and what it was granted stays its own.
 ## Publishing
 
 A turn's publishing first raises the ready work at the port, then fills each buffer that the port
-lends, until it lends none or the turn's 32 frames are spent; a turn that wrote a frame of video or
-voice ends at eight. The port is told of what was written at the end of the turn, before the service
+lends, until it lends none or the turn's frames are spent. How many those are is the image's
+value, `LongestTurn`: 8 or 32. A turn that wrote a frame of video or
+voice ends at eight. Before the ninth frame, and each eighth behind that, it looks for received
+frames, eight at the most: a turn of 32 takes in as many as four of eight. The port is told of what was written at the end of the turn, before the service
 yields: so no other task's turn lies between a frame and the port's hearing of it. A turn takes as many
 commands of a socket as it may publish, for a frame goes in the turn that took its command, and each
 answer to the port counts what lies in the socket's lane yet, so that the port lends for all of it at
@@ -151,9 +153,9 @@ none. Groups belong to the pool and
 outlive services: the composition names them where it claims the pool (`NewPool::groups`), each
 with its limit, and every service over that pool binds the same `Group` values.
 
-A turn first reads the port's link into the core, then takes commands (32 a
+A turn first reads the port's link into the core, then takes commands (its bound, a
 lane), the returns and received frames (eight), then, once it has
-read them all, asks its producer for offers, chooses work and publishes it (32,
+read them all, asks its producer for offers, chooses work and publishes it (its bound,
 over the transmit plan below),
 evicts under memory pressure, then hands results and datagrams back. Each part is bounded, so no lane and no port
 starves the others, and sockets waiting for blocks take turns. Every exit of a

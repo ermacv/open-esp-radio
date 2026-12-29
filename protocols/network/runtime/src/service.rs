@@ -33,22 +33,37 @@ use crate::streams::{
 };
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
-/// Commands one turn takes from a lane: as many as it may publish, for a frame is written in the turn
-/// that took its command.
-pub(crate) const TURN_COMMANDS: usize = TURN_PUBLISHES;
-/// Frames one turn takes in; offers a producer is asked for in
+/// Frames a turn takes in at a look for them; offers a producer is asked for in
 /// one turn, and its declared works open at once.
 pub(crate) const TURN_FRAMES: usize = 8;
-/// Frames one turn publishes, while its port has buffers: the longest chain of the radio's, so that a
-/// stream gives it a whole one at a time.
+
+/// The longest turn of a service: the frames that it publishes, while its port has buffers, and the commands that it
+/// takes from a socket's lane, for a frame is written in the turn that took its command. It is the image's value.
 ///
 /// **The port is told at the end of the turn, before the service yields**, so that no other task's turn
 /// lies between a frame's writing and the port's hearing of it. The other tasks of the executor wait as
-/// long as the turn: 32 datagrams of 1 472 octets took an ESP32-S31 5.2 ms at the longest seen, its
-/// radio's level among them.
-pub(crate) const TURN_PUBLISHES: usize = 32;
+/// long as the turn.
+///
+/// Before the ninth frame that it publishes, and each eighth behind that, a turn looks for received ones, eight at the
+/// most, so that a long turn takes in as many frames as short ones that publish the same.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LongestTurn(u8);
+
+impl LongestTurn {
+    /// Eight frames: for a network that shares its hart with tasks that are to be asked soon.
+    pub const SHORT: Self = Self(TURN_PROMPT);
+    /// The longest chain of a radio, so that a stream gives it a whole one at a time. 32 datagrams of 1 472 octets
+    /// took an ESP32-S31 5.2 ms at the longest seen, its radio's level among them.
+    pub const CHAIN: Self = Self(32);
+
+    /// The frames, and the commands of a lane.
+    pub(crate) const fn frames(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// Frames one turn publishes, one of video or voice among them: it is not to wait behind a stream.
-const TURN_PROMPT: usize = 8;
+const TURN_PROMPT: u8 = 8;
 
 /// Whether a frame of `priority` is of video or voice.
 ///
@@ -156,6 +171,16 @@ pub struct MemoryPolicy {
     /// than the waiter's. `None` never evicts. This names pressure and no
     /// deadline: a datagram is only evicted while others wait.
     pub evict_after: Option<Duration>,
+}
+
+/// What a look for received frames found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Took {
+    Nothing,
+    /// Some, and no more waited.
+    All,
+    /// As many as a look takes: more may wait.
+    Full,
 }
 
 impl MemoryPolicy {
@@ -299,6 +324,7 @@ pub struct Opening<'a, 'm, B, const SIZE: usize, const BLOCKS: usize, S, X, L, D
     /// The table of connections: [`NoTcp`] for none.
     pub tcp: X,
     pub memory: MemoryPolicy,
+    pub turn: LongestTurn,
     pub stop: Receiver<'a, (), 1>,
     /// The local producer, a [`Producer`]: `()` for none.
     pub producer: L,
@@ -341,6 +367,7 @@ pub struct Service<
     /// blocks run out.
     next_block: Index<SOCKETS>,
     memory: MemoryPolicy,
+    longest: LongestTurn,
     copies: Copies<B, SIZE>,
     /// When the oldest possible victim may go, under pressure.
     pressure_at: Option<Instant>,
@@ -684,6 +711,7 @@ impl<
             stop,
             next_block: Index::FIRST,
             memory,
+            longest: LongestTurn::CHAIN,
             copies: Copies::None,
             pressure_at: None,
             local,
@@ -725,6 +753,7 @@ impl<
             stop,
             next_block,
             memory,
+            longest,
             copies,
             pressure_at,
             local,
@@ -738,6 +767,7 @@ impl<
             stop,
             next_block,
             memory,
+            longest,
             copies,
             pressure_at,
             local,
@@ -879,6 +909,7 @@ impl<
             interface,
             tcp,
             memory,
+            turn,
             stop,
             producer,
             diagnostics,
@@ -892,12 +923,19 @@ impl<
             stop,
             next_block: Index::FIRST,
             memory,
+            longest: turn,
             copies: Copies::None,
             pressure_at: None,
             local: producer,
             watch: None,
             diagnostics,
         })
+    }
+
+    /// A turn's bound of its own, for a service that no [`Opening`] made.
+    #[cfg(test)]
+    pub(crate) fn turns_for(&mut self, longest: LongestTurn) {
+        self.longest = longest;
     }
 
     /// Say the interface's address in `watch` from now on: at once, then at the
@@ -1163,28 +1201,12 @@ impl<
             self.owner.give_places(port, group, right);
         }
         tally.stage(Stage::Returns, &mut self.diagnostics);
-        let mut intake_full = true;
-        for _ in 0..TURN_FRAMES {
-            let intake = self.owner.take_frame(port, now, events, tally.steps());
-            match intake {
-                Intake::Empty => {
-                    intake_full = false;
-                    break;
-                }
-                Intake::Read => {}
-                Intake::Lent(datagram) => self.lend(datagram, events),
-            }
-            report(events, || ServiceEvent::FrameTaken);
-        }
-        seen(events, || intake_full.then_some(ServiceEvent::IntakeFull));
-        packets |= intake_full;
-        // What came for the seats goes to them, so that the window it opens is
-        // told by this turn's frames.
-        self.seats.tells(&mut self.owner);
+        let mut took = self.take_in(port, now, events, &mut tally);
         tally.stage(Stage::Receive, &mut self.diagnostics);
         self.local
             .offers(now, &mut self.owner, events, tally.steps());
-        let end = self.publish(port, now, events, &mut tally);
+        let end = self.publish((port, &mut took), now, events, &mut tally);
+        packets |= took == Took::Full;
         // More may be ready past the budget; a declining fill kept the
         // producer's flow out of the rest of this turn only.
         packets |= end == PublishEnd::Budget || self.local.filtered().is_some();
@@ -1384,7 +1406,7 @@ impl<
             return;
         }
         let mut spent = true;
-        for _ in 0..TURN_COMMANDS {
+        for _ in 0..self.longest.frames() {
             let Some(request) = bound.ending.0.requests.try_receive() else {
                 spent = false;
                 break;
@@ -1468,6 +1490,32 @@ impl<
         }
     }
 
+    /// Look for received frames, and read as many as a look takes. What came for the seats goes to them, so that the
+    /// window it opens is told by this turn's frames.
+    fn take_in(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+        events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
+        tally: &mut Tally<D>,
+    ) -> Took {
+        let mut took = Took::Nothing;
+        for left in (0..TURN_FRAMES).rev() {
+            match self.owner.take_frame(port, now, events, tally.steps()) {
+                Intake::Empty => break,
+                Intake::Read => {}
+                Intake::Lent(datagram) => self.lend(datagram, events),
+            }
+            report(events, || ServiceEvent::FrameTaken);
+            took = if left == 0 { Took::Full } else { Took::All };
+        }
+        seen(events, || {
+            (took == Took::Full).then_some(ServiceEvent::IntakeFull)
+        });
+        self.seats.tells(&mut self.owner);
+        took
+    }
+
     /// Raise the ready work at the port, then fill each buffer that it lends, with the first the
     /// core lists of those that the buffer is for, until it lends none or the turn's budget of
     /// frames is spent. Which link and which priority goes next is the port's to choose, and among
@@ -1476,18 +1524,22 @@ impl<
     /// buffer and
     /// its answer, so no cancellation can leave one unanswered. A buffer for what no longer waits
     /// goes back unused.
+    ///
+    /// Behind each [`TURN_FRAMES`] it looks for received frames, which `took` says of; where some came, all that may
+    /// go is raised anew, since what is owed for them goes first.
     #[inline(never)]
     fn publish(
         &mut self,
-        port: &mut P,
+        (port, took): (&mut P, &mut Took),
         now: Instant,
-        events: &mut impl EventSink<ServiceEvent>,
+        events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
         tally: &mut Tally<D>,
     ) -> PublishEnd {
         let mut moved = false;
         let mut frames = 0_usize;
         let mut next = self.raise(port, now, tally);
-        let mut most = TURN_PUBLISHES;
+        let mut most = self.longest.frames();
+        let mut looks_at = TURN_FRAMES;
         let end = loop {
             if frames >= most {
                 break if next.is_some() {
@@ -1496,10 +1548,18 @@ impl<
                     PublishEnd::Chose
                 };
             }
-            let waits = next.is_some();
+            let mut waits = next.is_some();
             // The port's other buffers are for what lies in a lane, which the next turn takes.
             if !waits && self.bound.iter().flatten().any(|bound| bound.lies() != 0) {
                 break PublishEnd::Chose;
+            }
+            if waits && frames >= looks_at {
+                looks_at = looks_at.saturating_add(TURN_FRAMES);
+                *took = self.take_in(port, now, events, tally);
+                if *took != Took::Nothing {
+                    next = self.raise(port, now, tally);
+                    waits = next.is_some();
+                }
             }
             let filtered = self.local.filtered();
             let local = &mut self.local;
@@ -1526,7 +1586,7 @@ impl<
                     moved = true;
                     frames = frames.saturating_add(1);
                     if is_prompt(P::priority(transmitted.dscp)) {
-                        most = TURN_PROMPT;
+                        most = most.min(usize::from(TURN_PROMPT));
                     }
                     report(events, || ServiceEvent::Accepted);
                     // The datagram's one outcome is its producer's now.

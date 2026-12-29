@@ -322,6 +322,29 @@ pub type NetPort<T> = bridge::Port<
     <T as Table>::Network,
 >;
 
+/// What the radio's level and the network write between them: the lanes, and what is said without one. The network
+/// may run on another hart, so it lies in memory that no cache serves, in a static of the image's.
+pub struct Bridge<T: Table> {
+    pub(crate) lanes: MaybeUninit<NetLanes<T>>,
+    pub(crate) marks: Marks<PEERS>,
+}
+
+impl<T: Table> Bridge<T> {
+    /// The place, empty.
+    pub const fn new() -> Self {
+        Self {
+            lanes: MaybeUninit::uninit(),
+            marks: Marks::new(),
+        }
+    }
+}
+
+impl<T: Table> Default for Bridge<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What the controller's side is over.
 pub struct Station;
 impl Composed for Station {
@@ -370,8 +393,6 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) key: MaybeUninit<NewKey>,
     pub(crate) group: MaybeUninit<GroupWord>,
     pub(crate) facts: MaybeUninit<LinkFacts<Caps>>,
-    pub(crate) net: MaybeUninit<NetLanes<T>>,
-    pub(crate) marks: Marks<PEERS>,
     pub(crate) counted: MaybeUninit<CountedDesk<T>>,
     pub(crate) net_radio: MaybeUninit<NetRadio<T>>,
     pub(crate) net_port: MaybeUninit<NetPort<T>>,
@@ -406,8 +427,6 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             key: MaybeUninit::uninit(),
             group: MaybeUninit::uninit(),
             facts: MaybeUninit::uninit(),
-            net: MaybeUninit::uninit(),
-            marks: Marks::new(),
             counted: MaybeUninit::uninit(),
             net_radio: MaybeUninit::uninit(),
             net_port: MaybeUninit::uninit(),

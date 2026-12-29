@@ -5,7 +5,7 @@
 [type]
 name = "FE"
 description = "The radio front end at DR_REG_FE_BASE: PHY front-end control, data and coexistence words, the PHY table memory command port and the PBus.\n\nWord 0x10: Sparse FECOEX words absent from the public platform PAC.\n\nWords 0x1c-0x874: Frequency-memory, hardware channel-switch, NRX and channel-bandwidth registers recovered from complete finite ROM/blob bodies. Names retain UNKNOWN where the instructions prove a field but not its electrical meaning. One physical word has one identity; the address and independent low/high writes to bit18 do not establish an electrical mode multiplex.\n\nWords 0x400-0x800: OPAQUE PHY clock-gate registers recovered from complete no-call ROM/blob leaves.\n\nWords 0x40c-0xc20: PHY/baseband configuration registers recovered from complete rev0 ROM bodies and complete pinned libphy leaves. Operation-derived fields keep UNKNOWN where neither public documentation nor an independent symbol establishes the electrical meaning.\n\nWords 0x430-0x440: Sparse FEDATA words absent from the public platform PAC.\n\nWord 0x434: RX-DCO calibration control word recovered from complete pinned S31 blob and rev0 ROM calibration bodies.\n\nWords 0x44c-0x8d0: DC/IQ estimator configuration, signed result and indication registers recovered from complete S31 rev0 ROM bodies and the complete pinned phy_check_rx_sat blob leaf. Unknown electrical roles remain explicit.\n\nWords 0x470-0x474: Sparse source-qualified word views in the existing owned MMIO aperture; individual meanings and side effects remain unknown.\n\nWords 0x834-0x840: Sparse FECTRL antenna words absent from the public platform PAC.\n\nWords 0x844-0x854: Shared PHY table-memory command, data and PBUS group-boundary aperture. The same command/data words have mode-dependent PBUS-memory, TX-CFR and gain-memory meanings; fields are named only where the complete bodies prove a common or mode-independent identity.\n\nWords 0x884-0x8a4: PBus command, mode, status/clock/force and packed result windows recovered from complete rev0 ROM bodies and their address/shift jump tables. The blob debug printer independently names selector/path groups: RFRX is selector 0 paths 1/2; BB is selector 1 paths 1/2; DCO is selectors 2/3 paths 1/2; RFTX is selector 4 paths 1/2 and selector 5 path 1.\n\nWord 0x8bc: OPAQUE PHY AGC, PBus-pulse, antenna, RX-compensation, DC-memory, post-initialization and 11b-control registers recovered from complete, finite rev0 ROM/blob bodies. One physical register has one identity even when independent bodies prove different fields. Names describe their proven operation role, not an unevidenced electrical identity.\n\nWord 0x8cc: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO.\n\nWords 0xc14-0xc1c: Sparse FEDATA_WIFI words absent from the public platform PAC."
-sources = ["ESP_IDF_25FE69F_S31_PHY_RETENTION", "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK", "BLOB_LIBBTBB_COEX_PTI_V2", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT", "BLOB_LIBPHY_REGISTER_CHIPV7_PHY", "ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_POWER_DETECTOR", "ROM_REV0_PHY_IQ_COEFFICIENTS", "BLOB_LIBPHY_PHY_BASEBAND_CONFIG", "BLOB_LIBPHY_PHY_XTAL_DUTY_CAL", "ROM_REV0_PHY_RX_DCO_CAL", "ROM_REV0_PHY_IQ_ESTIMATOR", "BLOB_LIBPHY_PHY_CHECK_RX_SAT", "S31_MMIO_MODEM_RADIO_CORE_LOW", "ROM_REV0_PHY_SET_PBUS_MEM", "ROM_REV0_PHY_WRITE_PBUS_MEM", "ROM_REV0_PHY_SAVE_PBUS_REG", "BLOB_LIBPHY_PHY_SET_TX_CFR_MEM", "ROM_REV0_PHY_WRITE_GAIN_MEM", "ROM_REV0_PHY_PBUS", "BLOB_LIBPHY_PHY_DEBUG_PBUS", "ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "BLOB_LIBPHY_PHY_DC_MEM_CLR", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW", "BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "BX10_S31_FE_EST_CONSUMERS_20261027", "BX10_S31_FE_EST_ADMISSION_20261027", "BX10_S31_FE_FREQ_ADDRESS_20261027", "BX10_S31_FE_FREQ_RESET_CONTEXT_20261027", "BX10_S31_FE_FREQ_MODE_CONSUMERS_20261027", "HW31_S31_FE_COMPOSITION_20261027"]
+sources = ["ESP_IDF_25FE69F_S31_PHY_RETENTION", "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK", "BLOB_LIBBTBB_COEX_PTI_V2", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT", "BLOB_LIBPHY_REGISTER_CHIPV7_PHY", "ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT", "BLOB_LIBPHY_PHY_CLOSE_FE_BB_CLK", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_POWER_DETECTOR", "ROM_REV0_PHY_IQ_COEFFICIENTS", "BLOB_LIBPHY_PHY_BASEBAND_CONFIG", "BLOB_LIBPHY_PHY_XTAL_DUTY_CAL", "ROM_REV0_PHY_RX_DCO_CAL", "ROM_REV0_PHY_IQ_ESTIMATOR", "BLOB_LIBPHY_PHY_CHECK_RX_SAT", "S31_MMIO_MODEM_RADIO_CORE_LOW", "ROM_REV0_PHY_SET_PBUS_MEM", "ROM_REV0_PHY_WRITE_PBUS_MEM", "ROM_REV0_PHY_SAVE_PBUS_REG", "BLOB_LIBPHY_PHY_SET_TX_CFR_MEM", "ROM_REV0_PHY_WRITE_GAIN_MEM", "ROM_REV0_PHY_PBUS", "BLOB_LIBPHY_PHY_DEBUG_PBUS", "ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "BLOB_LIBPHY_PHY_DC_MEM_CLR", "BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE", "BLOB_LIBPHY_PHY_SET_RX_COMP_NEW", "BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "BX10_S31_FE_EST_CONSUMERS_20261027", "BX10_S31_FE_EST_ADMISSION_20261027", "BX10_S31_FE_FREQ_ADDRESS_20261027", "BX10_S31_FE_FREQ_RESET_CONTEXT_20261027", "BX10_S31_FE_FREQ_MODE_CONSUMERS_20261027", "HW31_S31_FE_COMPOSITION_20261027", "ROM_REV0_FE_FREQ_CORRECT_20261229", "HW_S31_FRONT_END_RESET_20261229"]
 
 [review]
 sources = ["ROM_REV0_PHY_IQ_ESTIMATOR"]
@@ -1197,6 +1197,7 @@ completeness = "unknown"
 name = "BT_COEX_PTI_CONFIG"
 offset = 0x10
 description = "Complete coex_pti_v2 performs two ordered fresh-read RMW operations: it first replaces bits 31:16 with 0x0640, then replaces bits 15:0 with 0x0010. Individual bit meanings remain unknown."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BITS_0_15_OPAQUE"
@@ -1218,6 +1219,7 @@ write-values-only = true
 name = "FREQUENCY_CONTROL"
 offset = 0x1c
 description = "Shared frequency command/channel control word. Bits 18:8 carry the low eleven address bits in the reviewed memory read and write transactions. The independently called phy_freq_module_resetn writes bit18 low then high; the hardware reset target, effective edge, polarity and mode conditions remain unqualified."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "CHANNEL_INDEX"
@@ -1282,6 +1284,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "FREQUENCY_MEMORY_READ_CONTROL"
 offset = 0x20
 description = "Complete phy_read_rf_freq_mem pulses bit 16 after publishing the address and read mode; all other bits remain preserved and unnamed."
+reset = { value = 0x40000 }
 
 [[registers.fields]]
 name = "READ_PULSE"
@@ -1293,6 +1296,7 @@ description = "Set and then cleared by complete phy_read_rf_freq_mem for one syn
 name = "WORD_0024_OPAQUE"
 offset = 0x24
 description = "Complete phy_freq_reg_init writes the full constant 0x19800249; no constituent electrical fields are public. rom[]::phy_freq_reg_init+0x52 stores 0x19800249 at 0x20100024. Its positioned ones inside unassigned bits 31:3 are 0x19800248; all other bits of that range are zero in this image. The image does not identify constituent fields or reset values."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BITS_0_2_OPAQUE"
@@ -1304,6 +1308,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "FREQUENCY_PARAMETER_1_STATUS"
 offset = 0x28
 description = "Complete phy_freq_reg_init writes 0x25824e58; phy_bb_init replaces the low baseband-mode field, and the open channel state machine samples bit 8 for the evidenced ready edge. rom[]::phy_freq_reg_init+0x5c stores 0x25824e58: unassigned bits 7:2 receive 0x16 and bits 22:21 receive zero. The getter at phy_get_freq_mem_param+0x16 excludes both ranges from its consumed mask. Their meaning and reset values remain unknown."
+reset = { value = 0x0, mask = 0xfffffeff }
 
 [[registers.fields]]
 name = "BASEBAND_MODE"
@@ -1335,6 +1340,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "FREQUENCY_MEMORY_DATA"
 offset = 0x2c
 description = "Data/mode word published by complete phy_freq_i2c_mem_write."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "DATA"
@@ -1359,6 +1365,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "I2C_NUMBER_CONTROL"
 offset = 0x30
 description = "First two five-bit PHY-I2C number addresses packed by complete phy_freq_i2c_num_addr."
+reset = { value = 0x800000 }
 
 [[registers.fields]]
 name = "MEMORY_READ_MODE"
@@ -1384,6 +1391,8 @@ name = "I2C_NUMBER_WORD%s"
 offset = 0x34
 dim = { count = 3, stride = 0x4 }
 description = "Six consecutive five-bit PHY-I2C number addresses packed by complete phy_freq_num_get_data; unused slots are zero."
+reset = { value = 0x0, mask = 0xbfffffff }
+element-resets = [{ value = 0x0 }, { value = 0x40000000 }, { value = 0x0 }]
 
 [[registers.fields]]
 name = "BITS_0_4_OPAQUE"
@@ -1444,6 +1453,7 @@ carries = ["PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM"]
 name = "WORD_0400_OPAQUE"
 offset = 0x400
 description = "ROM writes 0x1e7 to open and the blob writes zero to close."
+reset = { value = 0x187 }
 
 [[registers.fields]]
 name = "BITS_0_2_OPAQUE"
@@ -1461,6 +1471,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "TABLE_MEMORY_INDEX_SOURCE"
 offset = 0x408
 description = "Shared word contains the table-memory base index and the complete phy_force_pwr_index controls."
+reset = { value = 0xc0000000 }
 
 [[registers.fields]]
 name = "FORCED_DIGITAL_GAIN_0"
@@ -1506,6 +1517,7 @@ value-range = { min = 0x0, max = 0xff, sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM",
 name = "FRONT_END_AND_TONE_STOP_CONTROL"
 offset = 0x40c
 description = "Shared word whose bit 2 is set by complete phy_fe_reg_init. Complete phy_start_tx_tone_step clears bits 1:0 and complete phy_stop_tx_tone sets them."
+reset = { value = 0x3 }
 
 [[registers.fields]]
 name = "BITS_0_1_OPAQUE"
@@ -1525,6 +1537,7 @@ name = "TX_GAIN_COMPENSATION"
 offset = 0x410
 store-without-read = { sources = ["BLOB_LIBPHY_PHY_BASEBAND_CONFIG"] }
 description = "Complete phy_txgain_comp_pacfg_new(1) publishes four ordered byte updates."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"
@@ -1554,6 +1567,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "TX_GAIN_COMPENSATION_AUX"
 offset = 0x414
 description = "Pinned libphy.a[phy_reg.o] phy_start_tx_tone_step_new writes the full zero image while disabling TX-gain compensation."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "VALUE"
@@ -1564,6 +1578,7 @@ class = "write-only"
 name = "TX_DC_MEASUREMENT_CONTROL_STATUS"
 offset = 0x418
 description = "Complete phy_txdc_cal triggers measurement with bits 1 and 0, polls ready bit 22, samples I and Q comparator bits 29 and 28 through independent reads, then clears bits 1 and 0."
+reset = { value = 0x44f3c, mask = 0xcfbfffff }
 
 [[registers.fields]]
 name = "MEASUREMENT_START"
@@ -1606,6 +1621,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "TONE_PATH_0_CONTROL"
 offset = 0x41c
 description = "First calibration-tone path word. Complete source bodies prove the packed selector, negated step or attenuation, enable/arm bit and TX-IQ mismatch images; the high nibble is preserved and remains electrically unknown."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "SELECTOR_HIGH"
@@ -1668,6 +1684,7 @@ write-range = { min = 0x0, max = 0xf }
 name = "TONE_PATH_1_CONTROL"
 offset = 0x420
 description = "Second calibration-tone path word. All currently evidenced calls publish a disabled zero low image while preserving the high nibble."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "SELECTOR_HIGH"
@@ -1717,6 +1734,7 @@ write-range = { min = 0x0, max = 0xf }
 name = "RX_GAIN_DC_CONTROL"
 offset = 0x424
 description = "Complete rev0 ROM phy_set_rx_gain_cal_dc at 0x2f829858, size\n            0x206, sets bits 6:5 before the bounded RX-gain DC calibration\n            graph and clears the same pair during the common cleanup tail.\n            Their narrower electrical meaning is not independently proved."
+reset = { value = 0x1 }
 
 [[registers.fields]]
 name = "BITS_5_6_OPAQUE"
@@ -1728,6 +1746,7 @@ values = [{ name = "DISABLED", value = 0, description = "Common phy_set_rx_gain_
 name = "TONE_SELECTOR_CONTROL"
 offset = 0x428
 description = "Low two selector bits for each calibration-tone path, updated through separate fresh-read edges."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "PATH_0_SELECTOR_LOW"
@@ -1757,6 +1776,7 @@ description = "phy_iq_est_enable_new stores its third argument here, whose meani
 name = "WORD_0430_OPAQUE"
 offset = 0x430
 description = "Complete phy_rx_filter_mode performs a read-modify-write of FILTER_MODE; the other fields remain unnamed."
+reset = { value = 0x3ffff }
 
 [[registers.fields]]
 name = "FILTER_MODE"
@@ -1781,6 +1801,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "CONTROL"
 offset = 0x434
 description = "Complete phy_xtal_duty_cal and RX-DCO calibration bodies save, clear and restore bits 23:22 around measurement."
+reset = { value = 0x124248 }
 
 [[registers.fields]]
 name = "BITS_22_23_OPAQUE"
@@ -1805,6 +1826,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "IQ_CORRECTION_CONTROL"
 offset = 0x438
 description = "Shared RX-IQ coefficient and correction-mode word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "RX_IQ_GAIN_COEFFICIENT"
@@ -1846,6 +1868,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_0440_OPAQUE"
 offset = 0x440
 description = "Complete phy_fe_txrx_reset clears then asserts bits 25 and 26 through two fresh-read RMWs. Bits 12:24 are preserved by both edges and have no field. SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS."
+reset = { value = 0x6000000 }
 
 [[registers.fields]]
 name = "TX_RX_RESET_BIT_25"
@@ -1863,6 +1886,7 @@ description = "Second upper reset bit cleared and then asserted by complete phy_
 name = "FRONT_END_CLEAR_CONTROL"
 offset = 0x444
 description = "Complete phy_fe_reg_init clears bits 8 and 11 in two separately ordered RMW edges."
+reset = { value = 0x100 }
 
 [[registers.fields]]
 name = "BIT_8_OPAQUE"
@@ -1878,6 +1902,7 @@ class = "plain"
 name = "ADC_RATE_AND_FRONT_END_CONTROL"
 offset = 0x448
 description = "Complete phy_adc_rate_set and phy_dac_rate_set publish rate bit zero into bits 1 and 0 through separate RMW edges. Front-end initialization and update set the same bits in their independently evidenced order."
+reset = { value = 0x16100000 }
 
 [[registers.fields]]
 name = "BIT_0_OPAQUE"
@@ -1903,6 +1928,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "ESTIMATOR_CONFIG"
 offset = 0x44c
 description = "Complete phy_iq_est_enable replaces bits 27:26 with encoding one before each measurement."
+reset = { value = 0x8000000 }
 
 [[registers.fields]]
 name = "BITS_26_27_OPAQUE"
@@ -1915,6 +1941,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "ESTIMATOR_CONTROL"
 offset = 0x450
 description = "Complete phy_iq_est_enable publishes the caller control word and starts both measurement phases; complete phy_iq_est_disable clears them in reverse order around a one-microsecond delay."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "START_ENABLE"
@@ -2046,6 +2073,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "ESTIMATOR_READY_STATUS"
 offset = 0x47c
 description = "Complete phy_iq_est_enable tests bit 16 before leaving its readiness loop."
+reset = { value = 0x0, mask = 0xfffe0000 }
 
 [[registers.fields]]
 name = "READY"
@@ -2063,6 +2091,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_0800_OPAQUE"
 offset = 0x800
 description = "ROM sets bits 1:0 and the blob clears them."
+reset = { value = 0x1 }
 
 [[registers.fields]]
 name = "BITS_0_1_OPAQUE"
@@ -2088,6 +2117,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "POWER_DETECTOR_CONTROL"
 offset = 0x808
 description = "Shared PWDET trigger, calibration and background-control word."
+reset = { value = 0x184008 }
 
 [[registers.fields]]
 name = "SAR_TRIGGER"
@@ -2136,6 +2166,7 @@ description = "phy_pwdet_reg_init selects image two in this PWDET configuration 
 name = "POWER_DETECTOR_SAR_CONTROL_STATUS"
 offset = 0x80c
 description = "PWDET SAR configuration and three-bit ready status."
+reset = { value = 0x0, mask = 0xfffe3fff }
 
 [[registers.fields]]
 name = "BIT_9_OPAQUE"
@@ -2166,6 +2197,7 @@ description = "What phy_get_tx_rate returns: the code of a rate of transmission.
 name = "WORD_0810_OPAQUE"
 offset = 0x810
 description = "Complete phy_pwdet_reg_init writes 0x0f0f0fff."
+reset = { value = 0x7072700 }
 
 [[registers.fields]]
 name = "BITS_0_31_OPAQUE"
@@ -2177,6 +2209,7 @@ name = "POWER_DETECTOR_TABLE_1"
 offset = 0x814
 store-without-read = { sources = ["ROM_REV0_PHY_POWER_DETECTOR", "BLOB_BX16_ROM_PWDET_IMAGE_20261027"] }
 description = "Complete initialization writes 0x00ff0f64; TX-DC calibration temporarily replaces the low byte. rom[]::phy_pwdet_reg_init+0x16 stores 0x00ff0f64: unassigned bits 31:24 receive zero, 23:16 receive 0xff and 15:8 receive 0x0f. The TXDC low-byte replacement preserves bits 31:8; no individual upper-lane role is established."
+reset = { value = 0x4f1757 }
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"
@@ -2194,6 +2227,7 @@ description = "phy_pwdet_reg_init stores 0x00ff0f here; what the lanes hold is u
 name = "POWER_DETECTOR_REFERENCE"
 offset = 0x818
 description = "PWDET reference word; initialization writes 0xaaaa and later paths publish 0, 0x5555 or 0xaaaa."
+reset = { value = 0x5a8 }
 
 [[registers.fields]]
 name = "REFERENCE_CODE"
@@ -2205,6 +2239,7 @@ write-range = { min = 0x0, max = 0xffff }
 name = "POWER_DETECTOR_SAR_RESULT"
 offset = 0x81c
 description = "First of four consecutive SAR result words copied by phy_read_sar_dout. phy_get_tone_sar_dout_ consumes only this word upper thirteen-bit lane; phy_get_fm_sar_dout invokes that callback with sample count 2."
+reset = { value = 0x0, mask = 0xc001c001 }
 
 [[registers.fields]]
 name = "SAR_SAMPLE_LOW"
@@ -2221,6 +2256,7 @@ description = "Upper lane consumed by the tone/SAR2 wrapper. The corrected-prefi
 name = "POWER_DETECTOR_SAR_RESULT_1"
 offset = 0x820
 description = "Second of four consecutive dual thirteen-bit SAR result words copied by phy_read_sar_dout; the tone/FM callback consumes only the first word upper lane."
+reset = { value = 0x0, mask = 0xc001c001 }
 
 [[registers.fields]]
 name = "SAR_SAMPLE_LOW"
@@ -2236,6 +2272,7 @@ class = "read-only"
 name = "POWER_DETECTOR_SAR_RESULT_2"
 offset = 0x824
 description = "Third of four consecutive dual thirteen-bit SAR result words copied by phy_read_sar_dout; the tone/FM callback consumes only the first word upper lane."
+reset = { value = 0x0, mask = 0xc001c001 }
 
 [[registers.fields]]
 name = "SAR_SAMPLE_LOW"
@@ -2251,6 +2288,7 @@ class = "read-only"
 name = "POWER_DETECTOR_SAR_RESULT_3"
 offset = 0x828
 description = "Fourth of four consecutive dual thirteen-bit SAR result words copied by phy_read_sar_dout; the tone/FM callback consumes only the first word upper lane."
+reset = { value = 0x0, mask = 0xc001c001 }
 
 [[registers.fields]]
 name = "SAR_SAMPLE_LOW"
@@ -2266,6 +2304,7 @@ class = "read-only"
 name = "ANTENNA_PATTERNS_0"
 offset = 0x834
 description = "A byte a case of the outer antenna switch: which lines it raises while Wi-Fi or Bluetooth sends or receives by an antenna. What tells the two cases of each apart is unknown. phy_dig_reg_backup saves and restores the word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"
@@ -2295,6 +2334,7 @@ description = "Wi-Fi's reception by antenna 0: phy_ant_wifirx_cfg stores its sec
 name = "ANTENNA_PATTERNS_1"
 offset = 0x838
 description = "A byte a case of the outer antenna switch: which lines it raises while Wi-Fi or Bluetooth sends or receives by an antenna. What tells the two cases of each apart is unknown. phy_dig_reg_backup saves and restores the word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "WIFI_RX_ANTENNA_0_CASE_1"
@@ -2324,6 +2364,7 @@ description = "Bluetooth's transmission: phy_ant_bttx_cfg stores its argument in
 name = "ANTENNA_PATTERNS_2"
 offset = 0x83c
 description = "A byte a case of the outer antenna switch: which lines it raises while Wi-Fi or Bluetooth sends or receives by an antenna. What tells the two cases of each apart is unknown. phy_dig_reg_backup saves and restores the word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BT_TX_CASE_1"
@@ -2353,6 +2394,7 @@ description = "Bluetooth's reception by antenna 1: phy_ant_btrx_cfg stores its t
 name = "ANTENNA_PATTERNS_3"
 offset = 0x840
 description = "A byte a case of the outer antenna switch: which lines it raises while Wi-Fi or Bluetooth sends or receives by an antenna. What tells the two cases of each apart is unknown. phy_dig_reg_backup saves and restores the word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BT_RX_ANTENNA_1_CASE_1"
@@ -2370,6 +2412,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "MEMORY_COMMAND"
 offset = 0x844
 description = "Shared memory command. Bits 20:11 carry the widest evidenced PBUS\n            memory command; gain-memory and TX-CFR use narrower subsets."
+reset = { value = 0x7ff }
 
 [[registers.fields]]
 name = "BITS_0_10_OPAQUE"
@@ -2413,6 +2456,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "DATA_0"
 offset = 0x848
 description = "First shared table-memory data word; PBUS-memory and TX-CFR use only this word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "VALUE"
@@ -2424,6 +2468,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "DATA_1"
 offset = 0x84c
 description = "Second gain-memory data word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "VALUE"
@@ -2435,6 +2480,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "DATA_2"
 offset = 0x850
 description = "Third gain-memory data word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "VALUE"
@@ -2448,6 +2494,8 @@ offset = 0x854
 dim = { count = 6, stride = 0x4 }
 store-without-read = { sources = ["ROM_REV0_PHY_SET_PBUS_REG"] }
 description = "Packed first/last entry indices for one even/odd PBUS-memory group\n            pair. Six words describe all twelve groups."
+reset = { value = 0x40000, mask = 0xc0c4c0c0 }
+element-resets = [{ value = 0x6050400 }, { value = 0x110f0e07 }, { value = 0x16151412 }, { value = 0x1d1c1b17 }, { value = 0x2826251e }, { value = 0x2d2c2b29 }]
 
 [[registers.fields]]
 name = "EVEN_GROUP_FIRST_ENTRY"
@@ -2477,6 +2525,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "TX_PA_CONTROL_0"
 offset = 0x86c
 description = "Shared front-end low byte and PA-on high byte."
+reset = { value = 0x26240c02 }
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"
@@ -2494,6 +2543,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "TX_PA_CONTROL_1"
 offset = 0x870
 description = "Complete phy_tx_paon_set publishes 0x0a0e in the high half and 0xc8 in byte one. Complete ble_tx_config_check independently names the low two bytes as Bluetooth RF/PA turn-on delays."
+reset = { value = 0x1044808 }
 
 [[registers.fields]]
 name = "RF_ON_BT_DELAY_CODE"
@@ -2518,6 +2568,7 @@ write-range = { min = 0x0, max = 0xffff }
 name = "FBW_BT_FILTER_CONTROL"
 offset = 0x874
 description = "Shared filter-bandwidth and Bluetooth-filter word independently updated by complete phy_wifi_fbw_sel and phy_bt_filter_reg."
+reset = { value = 0x2490404 }
 
 [[registers.fields]]
 name = "BIT_16_OPAQUE"
@@ -2561,6 +2612,7 @@ class = "plain"
 name = "PBUS_COMMAND"
 offset = 0x884
 description = "phy_pbus_force_test command word; phy_pbus_force_mode also uses bit\n            0 as the debug/work selector. The complete force-test body at\n            0x2f824228 composes selector, test value and path first, then masks\n            the combined image with 0x0001fffc. It does not independently\n            narrow the signed halfword values supplied by\n            phy_pbus_rx_dco_cal at 0x2f828f44, so their retained high bits can\n            contribute to the physical PATH field."
+reset = { value = 0x5ffa0000 }
 
 [[registers.fields]]
 name = "DEBUG_MODE_ENABLE"
@@ -2598,6 +2650,7 @@ values = [{ name = "FIRST", value = 1, description = "Path 1: the debug printer'
 name = "MODE"
 offset = 0x88c
 description = "PBus debug/work mode selector used by complete phy_pbus_force_mode."
+reset = { value = 0x3ff87fff }
 
 [[registers.fields]]
 name = "WORK_MODE_ENABLE"
@@ -2622,6 +2675,7 @@ description = "Beside bit 2 in phy_close_pa: cleared behind it and set behind it
 name = "STATUS_CLOCK_FORCE"
 offset = 0x890
 description = "One physical multifunction word independently used for TX/RX forcing, RX/TX clock pairs and PBus busy status."
+reset = { value = 0x800050 }
 
 [[registers.fields]]
 name = "BITS_8_11_OPAQUE"
@@ -2682,6 +2736,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "READ_RESULT_0"
 offset = 0x894
 description = "Shared PBus/FE word. Selector 1 reads result window 0 for non-path-1 operations, including RX-DCO, and window 1 for path 1. Complete phy_fe_reg_init independently sets bit 20 through a fresh-read RMW."
+reset = { value = 0x0, mask = 0xfffc0000 }
 
 [[registers.fields]]
 name = "RESULT_WINDOW_0_RX_DCO"
@@ -2821,6 +2876,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "AGC_PARAMETER_CONTROL"
 offset = 0x8bc
 description = "Complete phy_agc_reg_init performs two fresh-read parameter-derived field replacements."
+reset = { value = 0xc0600 }
 
 [[registers.fields]]
 name = "BITS_4_11_OPAQUE"
@@ -2852,6 +2908,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_08CC_OPAQUE"
 offset = 0x8cc
 description = "Complete set_dump_mode clears bits 22:19 in one fresh-read RMW before selecting the dump mode."
+reset = { value = 0xe6 }
 
 [[registers.fields]]
 name = "BITS_19_22_OPAQUE"
@@ -2863,6 +2920,7 @@ description = "Four bits cleared by complete set_dump_mode for every mode."
 name = "WORD_08D0_OPAQUE"
 offset = 0x8d0
 description = "The pair 21:20 is consumed together by the ROM and RFTEST IQ-estimator not-ready paths, by the pinned RX-saturation sampler and by its RFTEST recorder. No independent bit identity or hardware latch behavior is established."
+reset = { value = 0x0, mask = 0xffcfffff }
 
 [[registers.fields]]
 name = "BITS_20_21_OPAQUE"
@@ -2874,6 +2932,7 @@ description = "IQ-estimation counts nonzero pair observations only while READY i
 name = "DAC_SCALE_CONTROL"
 offset = 0xc04
 description = "Complete ROM tone start clears both byte-wide DAC-scale fields before measurement; complete phy_stop_tx_tone(1) restores both fields to 0xff through separate fresh-read writes."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "BITS_8_15_OPAQUE"
@@ -2905,6 +2964,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_0C08_OPAQUE"
 offset = 0xc08
 description = "Both complete source bodies set bit 25 and then bit 26 through separate fresh-read RMW edges."
+reset = { value = 0x8000000 }
 
 [[registers.fields]]
 name = "BIT_25_OPAQUE"
@@ -2944,6 +3004,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "IQ_CORRECTION_AUX"
 offset = 0xc0c
 description = "Shared TX-IQ coefficient and correction-mode word."
+reset = { value = 0x0 }
 
 [[registers.fields]]
 name = "TX_IQ_GAIN_COEFFICIENT"
@@ -2983,6 +3044,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_0C14_OPAQUE"
 offset = 0xc14
 description = "Complete phy_bb_cfo_cfg reads and replaces this word; individual hardware fields remain unnamed."
+reset = { value = 0xc33e0000 }
 
 [[registers.fields]]
 name = "CARRIER_INVERSE"
@@ -2994,6 +3056,7 @@ description = "20 MHz over the carrier, in eighteen fractional bits, rounded: ph
 name = "WORD_0C18_OPAQUE"
 offset = 0xc18
 description = "Complete phy_freq_correct read-modify-writes this word; individual fields remain unnamed."
+reset = { value = 0x79d999a }
 
 [[registers.fields]]
 name = "FREQUENCY_SCALE_BASE"
@@ -3017,6 +3080,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "WORD_0C1C_OPAQUE"
 offset = 0xc1c
 description = "Complete phy_freq_correct read-modify-writes this word; individual fields remain unnamed."
+reset = { value = 0x79d999a }
 
 [[registers.fields]]
 name = "BITS_27_31_OPAQUE"
@@ -3033,7 +3097,8 @@ description = "The ratio's other word (FREQUENCY_SCALE_BASE)."
 [[registers]]
 name = "WORD_0C20_OPAQUE"
 offset = 0xc20
-description = "Final complete phy_fe_reg_init RMW replaces the low byte with 0x57."
+description = "Final complete phy_fe_reg_init RMW replaces the low byte with 0x57. Complete phy_freq_correct writes 0xfa there, with its correction on and with it off (ROM_REV0_FE_FREQ_CORRECT_20261229)."
+reset = { value = 0x57 }
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"

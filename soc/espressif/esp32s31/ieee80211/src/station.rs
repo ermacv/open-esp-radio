@@ -64,9 +64,9 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
 use crate::level::{Counts, Lanes, Start};
 use crate::memory::{
-    ARBITER, BUFFERS, Between, CONTROLLER, Caps, CountedAsks, Dma, GROUPS, LONGEST_RECEIVED,
-    MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places, RECEIVE_BUFFERS,
-    RING, Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
+    ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS,
+    LONGEST_RECEIVED, MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places,
+    RECEIVE_BUFFERS, RING, Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
 };
 use crate::network::Net;
 use crate::parts::{self, Identity, SessionParts};
@@ -137,12 +137,13 @@ const BASIC: Set<SupportedRate> = SupportedRate::Dsss1M
     .union(SupportedRate::Cck5M5.set())
     .union(SupportedRate::Cck11M.set());
 
-/// The state that the receive path reads and writes without the cache, each in a static of the image's.
-pub struct Uncached<const PORT: usize> {
+/// The state that the receive path and the bridge to the network read and write without the cache, each in a static of the image's.
+pub struct Uncached<T: Table, const PORT: usize> {
     pub ring: Lies<'static, MaybeUninit<Ring>>,
     pub stages: Lies<'static, Stages>,
     pub between: Lies<'static, Between>,
     pub port: Lies<'static, Ground<PORT>>,
+    pub bridge: Lies<'static, Bridge<T>>,
 }
 
 /// The rights of the controller's lanes.
@@ -229,7 +230,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         units: of_units,
     }: LaneRights,
     places: &'static mut Places<T, ENGINE>,
-    uncached: Uncached<PORT>,
+    uncached: Uncached<T, PORT>,
     dma: Dma,
     found: Found,
     settings: &'static Settings,
@@ -282,7 +283,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     );
 
     // The bridge to the network.
-    let lanes = places.net.write(BridgeLanes::new(
+    let bridge = uncached.bridge.into_mut();
+    let lanes = bridge.lanes.write(BridgeLanes::new(
         AtomicWaker::new(),
         AtomicWaker::new(),
         notify(),
@@ -291,7 +293,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         notify(),
     ));
     let (net_radio, net) = lanes.split(
-        &mut places.marks,
+        &mut bridge.marks,
         (&mut places.net_radio, &mut places.net_port),
         Interface::Station,
     );
