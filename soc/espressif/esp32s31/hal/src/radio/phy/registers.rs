@@ -49,70 +49,8 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) modem_syscon_resets: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets<
         P::At<instances::ModemSyscon>,
     >,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_agc_recovered_gaps:
-        oer_ip_espressif_wifi_bb_block::registers::ReceiveSense<P::WifiBb>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_bb_recovered_gaps:
-        oer_ip_espressif_wifi_bb_block::registers::ChannelCounters<P::WifiBb>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_brx_recovered_gaps:
-        oer_ip_espressif_wifi_bb_block::registers::ReceiverFrequency<P::WifiBb>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_btagc_recovered:
-        oer_soc_espressif_esp32s31_pac::bt_bb::PhyBtagcRecovered<P::At<instances::BtBb>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_fectrl_recovered:
-        oer_ip_espressif_fe_block::registers::AntennaSwitch<P::At<instances::Fe>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_adc_dump_recovered_fe:
-        oer_ip_espressif_fe_block::registers::AdcDump<P::At<instances::Fe>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_adc_dump_recovered_bt_bb:
-        oer_soc_espressif_esp32s31_pac::bt_bb::PhyAdcDumpRecoveredBtBb<P::At<instances::BtBb>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_adc_dump_recovered_wifi_bb:
-        oer_ip_espressif_wifi_bb_block::registers::SampleDump<P::WifiBb>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_adc_dump_recovered_modem_datadump:
-        oer_soc_espressif_esp32s31_pac::modem_datadump::PhyAdcDumpRecoveredModemDatadump<
-            P::At<instances::ModemDatadump>,
-        >,
     pub(crate) phy_fedata_recovered:
         oer_ip_espressif_fe_block::registers::FrontEndData<P::At<instances::Fe>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_fedata_wifi_recovered:
-        oer_ip_espressif_fe_block::registers::WifiFrontEndData<P::At<instances::Fe>>,
     pub(crate) phy_iq_estimator_oracle:
         oer_ip_espressif_fe_block::registers::Estimator<P::At<instances::Fe>>,
     pub(crate) bluetooth_lp_timer_clock:
@@ -132,12 +70,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) lp_aon_clkrst:
         oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::At<instances::LpAonClkrst>>,
     pub(crate) phy_memory: oer_ip_espressif_fe_block::registers::PbusMemory<P::At<instances::Fe>>,
-    #[expect(
-        dead_code,
-        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
-    )]
-    pub(crate) phy_nrx_recovered_gaps:
-        oer_ip_espressif_wifi_bb_block::registers::ReceiveChain<P::WifiBb>,
     pub(crate) phy_pbus: oer_ip_espressif_fe_block::registers::Pbus<P::At<instances::Fe>>,
     pub(crate) phy_rx_dco_oracle:
         oer_ip_espressif_fe_block::registers::ReceiveDcOffset<P::At<instances::Fe>>,
@@ -191,17 +123,7 @@ impl RadioPhyRegisters {
                     oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets::new(
                         parts.modem_syscon_resets,
                     ),
-                phy_agc_recovered_gaps: parts.phy_agc_recovered_gaps,
-                phy_bb_recovered_gaps: parts.phy_bb_recovered_gaps,
-                phy_brx_recovered_gaps: parts.phy_brx_recovered_gaps,
-                phy_btagc_recovered: parts.phy_btagc_recovered,
-                phy_fectrl_recovered: parts.phy_fectrl_recovered,
-                phy_adc_dump_recovered_fe: parts.phy_adc_dump_recovered_fe,
-                phy_adc_dump_recovered_bt_bb: parts.phy_adc_dump_recovered_bt_bb,
-                phy_adc_dump_recovered_wifi_bb: parts.phy_adc_dump_recovered_wifi_bb,
-                phy_adc_dump_recovered_modem_datadump: parts.phy_adc_dump_recovered_modem_datadump,
                 phy_fedata_recovered: parts.phy_fedata_recovered,
-                phy_fedata_wifi_recovered: parts.phy_fedata_wifi_recovered,
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
                 bluetooth_lp_timer_clock: parts.bluetooth_lp_timer_clock,
                 coex_lp_clock: parts.coex_lp_clock,
@@ -218,7 +140,6 @@ impl RadioPhyRegisters {
                     ),
                 lp_aon_clkrst: parts.lp_aon_clkrst,
                 phy_memory: parts.phy_memory,
-                phy_nrx_recovered_gaps: parts.phy_nrx_recovered_gaps,
                 phy_pbus: parts.phy_pbus,
                 phy_rx_dco_oracle: parts.phy_rx_dco_oracle,
             },

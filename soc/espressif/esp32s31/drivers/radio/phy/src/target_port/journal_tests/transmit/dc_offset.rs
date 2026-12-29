@@ -10,7 +10,7 @@ use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_portable_time_values::Duration;
 
-const RX_PATH: u8 = crate::analog::pbus::RX_PATH;
+const RX_PATH: oer_ip_espressif_fe_block::pbus::PathValue = crate::analog::pbus::RX_PATH;
 const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth;
 
 /// The TX DC word's reads of one gain over hardware ready at once: each of
@@ -39,7 +39,7 @@ const EXIT: [(Selector, PbusPath, u16); 7] = [
     (RftxA, Second, 1),
     (RftxB, First, 0),
     (Rfrx, First, 0x40),
-    (Rfrx, Second, RX_PATH as u16),
+    (Rfrx, Second, RX_PATH.forced()),
     (Bb, First, 0x189),
     (Bb, Second, 0),
 ];
@@ -150,11 +150,11 @@ fn vendor_tx_dc<A: Answers>(
                     counter,
                     hardware,
                     &[
-                        (Bb, First, first | 2),
+                        (Bb, First, first.get() | 2),
                         (
                             RftxA,
                             Second,
-                            u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH) << 3,
+                            crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
                         ),
                     ],
                 );

@@ -1,7 +1,7 @@
 //! The correction of I and Q, each operation against the generated accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
-use oer_ip_espressif_fe_block::registers::Baseband;
+use oer_ip_espressif_fe_block::{iq_correction::IqCorrection, registers::Baseband};
 
 use super::on_journal::{Devices, Placed, quiet, same};
 
@@ -22,24 +22,21 @@ fn same_on_baseband(
 }
 
 #[test]
-fn each_iq_coefficient_is_one_fresh_read_of_its_field() {
+fn a_correction_is_its_gain_then_its_phase_each_one_fresh_read_of_its_field() {
     // SOURCE(esp32s31): ROM_REV0_PHY_IQ_CORRECTION: TX saturates, RX keeps the
-    // low bits, each its own read.
+    // low bits, each its own read. The bounds of a correction are narrower than either.
     same_on_baseband(
         |bb| {
-            bb.set_tx_iq_gain_coefficient(-40);
-            bb.set_tx_iq_phase_coefficient(100);
-            bb.set_tx_iq_gain_coefficient(0x15);
-            bb.set_tx_iq_phase_coefficient(-0x0a);
-            bb.set_rx_iq_gain_coefficient(-1);
-            bb.set_rx_iq_phase_coefficient(-100);
+            bb.set_tx_iq_correction(IqCorrection::new(-31, 63));
+            bb.set_tx_iq_correction(IqCorrection::new(0x15, -0x0a));
+            bb.set_rx_iq_correction(IqCorrection::new(-1, -63));
         },
         |bb| {
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_gain_coefficient_saturated(-40);
+                w.set_tx_iq_gain_coefficient_saturated(-31);
             });
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_phase_coefficient_saturated(100);
+                w.set_tx_iq_phase_coefficient_saturated(63);
             });
             bb.modify_iq_correction_aux(|w| {
                 w.set_tx_iq_gain_coefficient_saturated(0x15);
@@ -51,7 +48,7 @@ fn each_iq_coefficient_is_one_fresh_read_of_its_field() {
                 w.set_rx_iq_gain_coefficient_low_bits(-1);
             });
             bb.modify_iq_correction_control(|w| {
-                w.set_rx_iq_phase_coefficient_low_bits(-100);
+                w.set_rx_iq_phase_coefficient_low_bits(-63);
             });
         },
     );

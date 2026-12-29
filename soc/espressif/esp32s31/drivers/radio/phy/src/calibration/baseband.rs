@@ -10,14 +10,12 @@
 //! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
 //! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
-use crate::{
-    calibration::iq::IqCorrection,
-    rx::{
-        dc_offset::ReceiveDcPair,
-        gain_calibration::{EncodedReceiveGain, ReceiveGainWord},
-    },
-};
+use crate::rx::{dc_offset::ReceiveDcPair, gain_calibration::ReceiveGainWord};
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 pub use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
+use oer_ip_espressif_fe_block::pbus_memory::{
+    EncodedReceiveGain, MixerDigitalGain, TableMemoryIndex,
+};
 use oer_portable_values_bounded::Index;
 
 /// The TX CFR table's length: `phy_bb_init` calls
@@ -60,7 +58,7 @@ pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers).table_base_index();
     for place in Index::<TX_CFR_ENTRIES>::every() {
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers)
-            .write_tx_cfr_entry(tx_cfr_data(place), base.after(place.to_u8()));
+            .write_tx_cfr_entry(tx_cfr_data(place), base.after(place.widen()));
     }
 }
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
@@ -193,22 +191,22 @@ pub fn phy_generated_rx_gain_memory_entry(
         PhyRxGainBank::Wifi => parameters.wifi_auxiliary,
         PhyRxGainBank::Shared => IqCorrection::NONE,
     };
-    let mixer_digital_gain: u8 = match source {
-        PhyRxGainSource::Wifi(_) => 7,
+    let mixer_digital_gain = match source {
+        PhyRxGainSource::Wifi(_) => MixerDigitalGain::constant::<7>(),
         PhyRxGainSource::Shared(source) => {
             source.read(&crate::rx::gain_calibration::SHARED_MIXER_DGAIN)
         }
     };
-    let memory_index = match bank {
-        PhyRxGainBank::Wifi => index.to_u8(),
-        PhyRxGainBank::Shared => index.to_u8().wrapping_add(0x50),
-    };
+    let bank_begins = TableMemoryIndex::new(match bank {
+        PhyRxGainBank::Wifi => 0,
+        PhyRxGainBank::Shared => 0x50,
+    });
     PhyGainMemoryEntry::generated_receive(
-        oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(memory_index),
+        bank_begins.after(index.widen()),
         dc.codes(),
         index_dc.codes(),
-        auxiliary.word(),
-        encoded.get(),
+        auxiliary,
+        encoded,
         mixer_digital_gain,
         crate::analog::pbus::RX_PATH,
     )

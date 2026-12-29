@@ -7,13 +7,15 @@
 
 use oer_ip_espressif_fe_block::{
     front_end::AdcRate,
+    pbus_memory::TableMemoryIndex,
     registers::{
         rx_gain_dc_control::Bits5_6Opaque as RxGainDcCalibration,
         tone_path_0_control::ToneEnableOrArm as ToneArm,
     },
     tones::Selector,
+    transmit_dc_offset::TxDcComparators,
 };
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyAccess};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{AgcUpdate, BssCbw40Digital};
 
@@ -369,28 +371,6 @@ pub(crate) fn release_phy_power_control_tone(registers: &mut impl SharedPhyAcces
         .release_power_control_tone();
 }
 
-/// Publish a transmit IQ correction: its gain, then its phase.
-pub(crate) fn configure_phy_tx_iq_correction(
-    registers: &mut impl SharedPhyAccess,
-    correction: crate::calibration::iq::IqCorrection,
-) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_tx_iq_gain_coefficient(correction.gain());
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_tx_iq_phase_coefficient(correction.phase());
-}
-
-/// Publish a receive IQ correction: its gain, then its phase.
-pub(crate) fn configure_phy_rx_iq_correction(
-    registers: &mut impl SharedPhyAccess,
-    correction: crate::calibration::iq::IqCorrection,
-) {
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_rx_iq_gain_coefficient(correction.gain());
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .set_rx_iq_phase_coefficient(correction.phase());
-}
-
 /// Select the finite correction path at entry to ROM `phy_rfcal_rxiq`.
 pub(crate) fn configure_phy_rxiq_calibration_mode(registers: &mut impl SharedPhyAccess) {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
@@ -416,7 +396,7 @@ pub(crate) fn configure_phy_adc_rate(registers: &mut impl SharedPhyAccess, rate:
 pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAccess) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_baseband, front_end_clocks, pbus};
     /// SOURCE: ROM_REV0_PHY_FE_REG_INIT.
-    const TABLE_MEMORY_BASE_INDEX: u8 = 0xa0;
+    const TABLE_MEMORY_BASE_INDEX: TableMemoryIndex = TableMemoryIndex::new(0xa0);
     pbus(registers).initialize_front_end();
     front_end_baseband(registers).initialize_front_end_prefix();
     front_end_clocks(registers).set_table_base_index(TABLE_MEMORY_BASE_INDEX);
@@ -478,7 +458,9 @@ pub(crate) fn read_phy_tx_dc_ready_status(registers: &mut impl SharedPhyAccess) 
 }
 
 /// Preserve the two independent post-ready comparator reads from the ROM.
-pub(crate) fn read_phy_tx_dc_comparator_status(registers: &mut impl SharedPhyAccess) -> [bool; 2] {
+pub(crate) fn read_phy_tx_dc_comparator_status(
+    registers: &mut impl SharedPhyAccess,
+) -> TxDcComparators {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
         .sample_tx_dc_comparators()
 }
@@ -519,10 +501,10 @@ enum GainBank {
 
 impl GainBank {
     /// Its first entry behind the base.
-    const fn first(self) -> u8 {
+    const fn first(self) -> Index<256> {
         match self {
-            Self::Wifi => 0,
-            Self::Bluetooth => 32,
+            Self::Wifi => Index::constant::<0>(),
+            Self::Bluetooth => Index::constant::<32>(),
         }
     }
 }
@@ -536,7 +518,7 @@ fn publish_tx_gains<const N: usize>(
     let first = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
         .table_base_index()
         .after(bank.first());
-    for (entry, gain) in (0_u8..).zip(&image.gains) {
+    for (entry, gain) in Index::<256>::every().zip(&image.gains) {
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers).write_gain_entry(
             tx_gain_memory_entry(
                 first.after(entry),
@@ -553,15 +535,17 @@ pub(crate) const fn tx_gain_memory_entry(
     index: oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex,
     gain: crate::tx::gain::Gain,
     seed: crate::tx::dc_offset::TransmitDcPoints,
-    config: crate::calibration::iq::IqCorrection,
+    config: oer_ip_espressif_fe_block::iq_correction::IqCorrection,
 ) -> oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry {
     oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::transmit(
         index,
-        gain.radio,
-        gain.baseband.word(),
-        gain.digital,
+        oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
+            radio: gain.radio,
+            baseband: gain.baseband.word(),
+            digital: gain.digital,
+        },
         seed.codes(),
-        config.word(),
+        config,
     )
 }
 

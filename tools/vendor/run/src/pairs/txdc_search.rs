@@ -38,7 +38,7 @@ pub const PAIR: Pair<Detector> = Pair {
             let codes: Vec<u8> = START
                 .codes()
                 .iter()
-                .flat_map(|code| code.to_le_bytes())
+                .flat_map(|code| code.get().to_le_bytes())
                 .collect();
             vec![super::structure(CODES, &[(0, &codes)])]
         },

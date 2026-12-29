@@ -52,12 +52,27 @@ pub fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
     cx.call(Read, ANSWER)
 }
 
-/// The address behind the link that stands now, within `limit`.
+/// The router, in the network that it serves to stations.
+const ROUTER: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
+
+/// The address that the station leased in the router's network, within `limit`.
 pub fn leases(cx: &mut Cx<'_>, limit: Duration) -> Result<Ipv4Addr, Failure> {
+    leases_in(cx, limit, ROUTER)
+}
+
+/// The address that it leased of `server`, in whose network of 254 it lies. One of a network before is given up as the
+/// server refuses it.
+pub fn leases_in(cx: &mut Cx<'_>, limit: Duration, server: Ipv4Addr) -> Result<Ipv4Addr, Failure> {
     let begun = Instant::now();
     loop {
         let now = stands(cx)?;
-        if let Some(address) = now.address {
+        if let Some(address) = now.address
+            && address
+                .iter()
+                .zip(server.octets())
+                .take(3)
+                .all(|(one, other)| *one == other)
+        {
             // A lease outlives its link, and is asked for again behind the next one: only the first one's
             // time says anything.
             let took = now.leased_us.checked_sub(now.linked_us);

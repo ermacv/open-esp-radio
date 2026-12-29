@@ -18,8 +18,8 @@ use crate::{
     tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation, phy_tx_power_db},
     tx::gain::GainAdjustment,
     tx::power_detector::{REFERENCE_CONTROLS, ReferenceCodes},
-    tx::sar::SarCode,
 };
+use oer_ip_espressif_fe_block::power_detector::SarCode;
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
 };

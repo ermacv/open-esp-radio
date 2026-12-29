@@ -28,7 +28,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
-use oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -306,7 +305,6 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
     let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
         let mut state = PhyState::new(PhyConfig::production());
-        hardware.begin_registration();
         oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(hardware).clear_cold_start();
         force_txrx::<_>(log, hardware, ForceTxRx::Hold);
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();

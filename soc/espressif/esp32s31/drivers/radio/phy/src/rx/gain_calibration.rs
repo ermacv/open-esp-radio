@@ -8,6 +8,7 @@
 //! coefficient handoff.
 
 mod quality;
+use oer_ip_espressif_fe_block::pbus_memory::{EncodedReceiveGain, MixerDigitalGain};
 pub use quality::PhyRxGainDcQuality;
 
 use crate::{
@@ -286,30 +287,11 @@ impl ReceiveGainWord {
     /// The gain with the generator's fine code and step behind it, as ROM `phy_gen_rx_gain_table`
     /// joins them; a calibration's has neither.
     pub(crate) const fn encoded(self, fine: u16, step: u8) -> EncodedReceiveGain {
-        EncodedReceiveGain(
+        EncodedReceiveGain::new(
             ((self.0 as u32) << 12)
                 .wrapping_add((fine as u32) << 4)
                 .wrapping_add(step as u32),
         )
-    }
-}
-
-/// A receive gain as the PBUS's commands and the gain memory take it: [`ReceiveGainWord`] from
-/// bit 12 on, the fine code from bit 4, the step below.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EncodedReceiveGain(u32);
-
-impl EncodedReceiveGain {
-    /// A place of a table past its last gain.
-    pub(crate) const UNSET: Self = Self(0);
-
-    pub(crate) const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// How many bits of the fine code are set: what names the fine DC pair.
-    pub(crate) const fn fine_bits(self) -> usize {
-        ((self.0 >> 4) & 0x3f).count_ones() as usize
     }
 }
 
@@ -388,21 +370,38 @@ pub(crate) const fn set_rx_gain(gain: EncodedReceiveGain) -> [ForceTest; 3] {
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
+            crate::analog::pbus::RX_PATH.forced(),
         ),
     ]
 }
 
 /// The mixer's digital gain of each of the shared bank's eleven gains, the
 /// stack-local table vendor `phy_bt_rx_mx_dgain` builds.
-pub(crate) const SHARED_MIXER_DGAIN: [u8; 11] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7];
+pub(crate) const SHARED_MIXER_DGAIN: [MixerDigitalGain; 11] = {
+    const NONE: MixerDigitalGain = MixerDigitalGain::constant::<0>();
+    [
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        NONE,
+        MixerDigitalGain::constant::<4>(),
+        MixerDigitalGain::constant::<7>(),
+    ]
+};
 
 pub(crate) fn shared_mixer_dgain_transaction(
     gain: oer_portable_values_bounded::Index<11>,
 ) -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-        u16::from((crate::analog::pbus::RX_PATH & 0xf8) | gain.read(&SHARED_MIXER_DGAIN)),
+        u16::from(
+            (crate::analog::pbus::RX_PATH.get() & 0xf8) | gain.read(&SHARED_MIXER_DGAIN).get(),
+        ),
     )
 }
 

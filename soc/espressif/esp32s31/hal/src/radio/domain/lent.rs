@@ -1,12 +1,11 @@
-//! The PHY's registers and books, lent from the radio domain for the length
+//! The PHY's registers, lent from the radio domain for the length
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
-use super::{PhyRouteState, RadioDomain, SharedRadioState};
+use super::{RadioDomain, SharedRadioState};
 use crate::radio::modem::ownership::CoexistenceBlocks as _;
 use crate::radio::places::{ChipPlaces, RadioPlaces};
 
-/// The PHY's registers and its route state (its registration epoch), lent
-/// from the domain.
+/// The PHY's registers, lent from the domain.
 ///
 /// ```compile_fail,E0499
 /// use oer_soc_espressif_esp32s31_hal::radio::domain::Clocked;
@@ -17,8 +16,7 @@ use crate::radio::places::{ChipPlaces, RadioPlaces};
 /// }
 /// ```
 ///
-/// Only the PHY's module lends them, so a restore obligation a loan makes is
-/// one the PHY's take-down ends.
+/// Only the PHY's module lends them.
 ///
 /// `C` says whether the calibration module's clocks are held for the length of
 /// the loan: [`Calibrating`](super::Calibrating) alone lends it
@@ -52,7 +50,6 @@ pub struct PhyHardware<
     C = WithoutCalibration,
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
-    pub(crate) restore: &'a mut PhyRouteState,
     pub(crate) bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     pub(crate) clocks: C,
 }
@@ -76,7 +73,6 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
     pub fn reborrow(&mut self) -> PhyHardware<'_, P> {
         PhyHardware {
             registers: self.registers,
-            restore: self.restore,
             bus: self.bus,
             clocks: WithoutCalibration(()),
         }
@@ -86,13 +82,11 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
     pub(super) fn with_calibration(self) -> PhyHardware<'a, P, WithCalibration> {
         let Self {
             registers,
-            restore,
             bus,
             clocks: _,
         } = self;
         PhyHardware {
             registers,
-            restore,
             bus,
             clocks: WithCalibration(()),
         }
@@ -137,8 +131,7 @@ impl<'a, P: RadioPlaces> PhyLoan<'a, P> {
 }
 
 impl<P: RadioPlaces> RadioDomain<P> {
-    /// The PHY's registers and route state: lent by the PHY's module
-    /// while its clocks are held, or at rest to the holder of the right.
+    /// The PHY's registers: lent by the PHY's module while its clocks are held.
     pub(super) fn phy_hardware<'a>(
         &'a mut self,
         bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
@@ -146,7 +139,6 @@ impl<P: RadioPlaces> RadioDomain<P> {
         let state = &mut self.state;
         PhyHardware {
             registers: state.registers.radio_phy_mut(),
-            restore: &mut state.phy,
             bus,
             clocks: WithoutCalibration(()),
         }
@@ -158,11 +150,10 @@ impl<P: RadioPlaces> RadioDomain<P> {
         &'a mut self,
         bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     ) -> PhyLoan<'a, P> {
-        let SharedRadioState { registers, phy, .. } = &mut self.state;
+        let SharedRadioState { registers, .. } = &mut self.state;
         PhyLoan {
             hardware: PhyHardware {
                 registers: &mut registers.radio_phy,
-                restore: phy,
                 bus,
                 clocks: WithoutCalibration(()),
             },

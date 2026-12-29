@@ -162,6 +162,8 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
         PMKID = 4,
         /// The IGTK KDE.
         IGTK = 9,
+        /// The BIGTK KDE.
+        BIGTK = 14,
     }
 }
 
@@ -592,7 +594,8 @@ impl<'a> GtkKde<'a> {
     }
 }
 
-/// An IGTK KDE's data: its Key ID, the IGTK packet number and the IGTK.
+/// An IGTK KDE's data: its Key ID, the IGTK packet number and the IGTK. A BIGTK KDE has the same fields of
+/// a BIGTK.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IgtkKde<'a> {
     /// The Key ID field.

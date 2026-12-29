@@ -618,7 +618,9 @@ fn the_core_s_take_down_follows_the_program_s() {
 #[test]
 fn the_program_writes_its_results_into_the_state() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_rx_iq_outcome(crate::calibration::iq::IqCorrection::new(27, -22));
+    state.apply_rx_iq_outcome(oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(
+        27, -22,
+    ));
     state.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
         saturated_samples: 1,
     });
@@ -829,7 +831,9 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
 fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
     let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>| {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
-            .set_table_base_index(0xfa);
+            .set_table_base_index(
+                oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa),
+            );
     };
     let difference = oer_portable_machine_model::compare_runs(
         models,
@@ -851,7 +855,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
                 for number in 0..32_u8 {
                     let data = if number < 10 { 0x0000_0e13 } else { 0 };
                     let index = oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa)
-                        .after(number);
+                        .after(oer_portable_values_bounded::Index::from_byte(number));
                     assert_eq!(index.byte(), 0xfa_u8.wrapping_add(number));
                     oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware)
                         .write_tx_cfr_entry(data, index);

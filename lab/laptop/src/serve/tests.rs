@@ -11,6 +11,7 @@ fn ht(security: RouterSecurity, coexistence: LaptopCoexistence) -> LaptopNetwork
         width: RouterChannelWidth::Mhz40Below,
         security,
         coexistence,
+        beacons: LaptopBeacons::Open,
     }
 }
 
@@ -105,4 +106,25 @@ fn a_line_of_another_interface_says_nothing_of_ours() {
     for line in ["wlan01: AP-ENABLED", "AP-ENABLED", "wlan0: AP-DISABLED"] {
         assert!(!says(line, "wlan0", "AP-ENABLED"), "{line}");
     }
+}
+
+/// A network that protects its beacons says so to the program and has nobody's address; it needs protected management
+/// frames.
+#[test]
+fn protected_beacons_come_with_an_address_of_nobody() {
+    let of = |security, beacons| {
+        let network = LaptopNetwork::Ht {
+            width: RouterChannelWidth::Mhz20,
+            security,
+            coexistence: LaptopCoexistence::Ignored,
+            beacons,
+        };
+        Served::new("ours", KEY, 9, network, "DE")
+    };
+    let protected = of(RouterSecurity::Wpa3, LaptopBeacons::Protected).unwrap();
+    let file = protected.configuration("wlan0");
+    assert!(has(&file, "beacon_prot=1") && has(&file, "wpa_group_rekey=30"));
+    let open = of(RouterSecurity::Wpa3, LaptopBeacons::Open).unwrap();
+    assert!(!open.configuration("wlan0").contains("beacon_prot"));
+    assert!(of(PLAIN, LaptopBeacons::Protected).is_err());
 }

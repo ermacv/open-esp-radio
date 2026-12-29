@@ -1,26 +1,14 @@
 use super::{RadioHardware, host_place, host_reference};
-use crate::radio::domain::RadioDomain;
 
-/// Begin one registration in `shared`.
-fn register(shared: &mut RadioDomain) -> crate::system::owner::PhyRegistrationEpoch {
-    shared.begin_registration_for_host_test().epoch()
-}
-
+/// The split and its reunion, twice round: the root and the share of the reference that come back are
+/// what a split takes.
 #[test]
-fn a_split_reunites_and_retires_the_registration() {
-    let (mut shared, partitions) =
-        RadioHardware::for_host_test().split(host_place(), host_reference());
-    let first = register(&mut shared);
-    let second = register(&mut shared);
-    assert_ne!(first, second);
-    let (hardware, reference) = RadioHardware::reunite(shared, partitions);
-
-    // Returning to the neutral root retires the registration.
-    let (mut shared, _partitions) = hardware.split(host_place(), reference);
-    {
-        let radio = &mut shared;
-        assert_eq!(radio.registration_epoch(), None);
+fn a_split_reunites_into_what_a_split_takes() {
+    let (mut hardware, mut reference) = (RadioHardware::for_host_test(), host_reference());
+    for _ in 0..2 {
+        let (shared, partitions) = hardware.split(host_place(), reference);
+        assert_eq!(shared.last_phy_take_down(), None);
+        (hardware, reference) = RadioHardware::reunite(shared, partitions);
     }
-    let third = register(&mut shared);
-    assert!(third != first && third != second);
+    let _whole = (hardware, reference);
 }

@@ -1393,17 +1393,19 @@ fn vendor_tx_power<A: Answers>(
     let base =
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware).table_base_index();
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
-    for entry in 0..32u8 {
+    for entry in oer_portable_values_bounded::Index::<32>::every() {
         let gain = crate::channel::next_wifi_tx_gain(&mut generator);
         let (seed, config) = state.tracking_gain_seed(gain.baseband);
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
             PhyGainMemoryEntry::transmit(
-                base.after(entry),
-                gain.radio,
-                gain.baseband.word(),
-                gain.digital,
+                base.after(entry.widen()),
+                oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
+                    radio: gain.radio,
+                    baseband: gain.baseband.word(),
+                    digital: gain.digital,
+                },
                 seed.codes(),
-                config.word(),
+                config,
             ),
         );
     }

@@ -5,6 +5,7 @@
 //! hardware's answers they run over, and the order of every procedure's
 //! writes, its tables and thresholds and its faults ([`order`]).
 
+use oer_ip_espressif_fe_block::power_detector::DetectorReference;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -158,7 +159,8 @@ fn vendor_conversion<A: Answers>(
     }
     Some(
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .power_detector_sar_sample(),
+            .power_detector_sar_sample()
+            .get(),
     )
 }
 
@@ -235,7 +237,10 @@ fn vendor_exit<A: Answers>(
 fn debug_forces(environment: PhyTxCalibrationParameters) -> [(Selector, PbusPath, u16); 15] {
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-    let [a, b, c, d] = environment.dco.codes();
+    let [a, b, c, d] = environment
+        .dco
+        .codes()
+        .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get);
     [
         (Rfrx, First, 0x80),
         (Rfrx, Second, 0),
@@ -268,7 +273,7 @@ fn work_forces() -> [(Selector, PbusPath, u16); 7] {
         (RftxA, Second, 1),
         (RftxB, First, 0),
         (Rfrx, First, 0x40),
-        (Rfrx, Second, u16::from(crate::analog::pbus::RX_PATH)),
+        (Rfrx, Second, crate::analog::pbus::RX_PATH.forced()),
         (Bb, First, 0x189),
         (Bb, Second, 0),
     ]
@@ -324,7 +329,7 @@ fn vendor_reference_codes<A: Answers>(
             crate::journal_runs::selector(0x80),
             crate::journal_runs::attenuation(0x50),
         );
-    for control in [0, 0x5555] {
+    for control in [0, 0x5555].map(DetectorReference::new) {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
             .set_power_detector_reference(control);
         if vendor_average(counter, hardware, 4, poll, cleared).is_none() {
@@ -332,7 +337,7 @@ fn vendor_reference_codes<A: Answers>(
         }
     }
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .set_power_detector_reference(0xaaaa);
+        .set_power_detector_reference(DetectorReference::new(0xaaaa));
     true
 }
 
@@ -396,7 +401,7 @@ fn sample_of(power: i16) -> u16 {
     (0..0x2000)
         .find(|&sample| {
             crate::tx::calibration::phy_tx_power_db(
-                crate::tx::sar::SarCode::new(sample),
+                oer_ip_espressif_fe_block::power_detector::SarCode::new(sample),
                 crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
             )
             .quarters()

@@ -9,11 +9,8 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{RadioPhyParts, RadioPhyRegisters};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
-use crate::radio::{
-    domain::{PhyHardware, WithCalibration},
-    phy::route::PhyRouteState,
-    places::journal::{InJournal, JournalPlaces},
-};
+use crate::radio::domain::{PhyHardware, WithCalibration};
+use crate::radio::places::journal::{InJournal, JournalPlaces};
 use crate::system::owner::SensedHardware;
 
 /// Make in `log` the memory of each block that the radio's parts stand over, the PHY's and the MAC's, every word
@@ -46,8 +43,7 @@ pub fn stand<A: Answers, M: Copy>(log: &JournalLog<A, M>, fill: u32) {
     }
 }
 
-/// Lend `run` the PHY's registers over `log`, with a fresh
-/// route state, as the radio domain lends them to the PHY's right.
+/// Lend `run` the PHY's registers over `log`, as the radio domain lends them to the PHY's right.
 pub fn with_hardware<A: Answers, M: Copy, R>(
     log: &JournalLog<A, M>,
     run: impl FnOnce(&mut PhyHardware<'_, JournalPlaces<'_, A, M>, WithCalibration>) -> R,
@@ -87,11 +83,9 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
         mut sensor,
         mut sensor_supply,
     } = parts(log);
-    let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
     run(
         PhyHardware {
             registers: &mut registers,
-            restore: &mut restore,
             bus: &mut bus,
             clocks: WithCalibration::held(),
         },
@@ -159,7 +153,6 @@ fn domain<'l, A: Answers, M: Copy>(
             coexistence,
             shared_radio,
         },
-        PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
         reference(log),
     )
 }
@@ -243,17 +236,7 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
         modem_syscon_radio: modem_syscon::ModemSysconRadio,
         modem_syscon_clocks: modem_syscon::ModemSysconClocks,
         modem_syscon_resets: modem_syscon::ModemSysconResets,
-        phy_agc_recovered_gaps: wifi_bb::ReceiveSense,
-        phy_bb_recovered_gaps: wifi_bb::ChannelCounters,
-        phy_brx_recovered_gaps: wifi_bb::ReceiverFrequency,
-        phy_btagc_recovered: bt_bb::PhyBtagcRecovered,
-        phy_fectrl_recovered: fe::AntennaSwitch,
-        phy_adc_dump_recovered_fe: fe::AdcDump,
-        phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb,
-        phy_adc_dump_recovered_wifi_bb: wifi_bb::SampleDump,
-        phy_adc_dump_recovered_modem_datadump: modem_datadump::PhyAdcDumpRecoveredModemDatadump,
         phy_fedata_recovered: fe::FrontEndData,
-        phy_fedata_wifi_recovered: fe::WifiFrontEndData,
         phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam,
         phy_iq_estimator_oracle: fe::Estimator,
         bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock,
@@ -264,7 +247,6 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
         lp_aon_clkrst: lp_aonclkrst::LpAonClkrst,
         i2c_ana_mst: i2c_ana_mst::I2cAnaMst,
         phy_memory: fe::PbusMemory,
-        phy_nrx_recovered_gaps: wifi_bb::ReceiveChain,
         phy_pbus: fe::Pbus,
         phy_rx_dco_oracle: fe::ReceiveDcOffset,
         lp_periclkrst: lp_peri_clkrst::LpPericlkrst,
@@ -304,17 +286,7 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
             modem_syscon_resets: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets::new(
                 modem_syscon_resets,
             ),
-            phy_agc_recovered_gaps,
-            phy_bb_recovered_gaps,
-            phy_brx_recovered_gaps,
-            phy_btagc_recovered,
-            phy_fectrl_recovered,
-            phy_adc_dump_recovered_fe,
-            phy_adc_dump_recovered_bt_bb,
-            phy_adc_dump_recovered_wifi_bb,
-            phy_adc_dump_recovered_modem_datadump,
             phy_fedata_recovered,
-            phy_fedata_wifi_recovered,
             phy_iq_estimator_oracle,
             bluetooth_lp_timer_clock,
             coex_lp_clock,
@@ -330,7 +302,6 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
             ),
             lp_aon_clkrst,
             phy_memory,
-            phy_nrx_recovered_gaps,
             phy_pbus,
             phy_rx_dco_oracle,
         },

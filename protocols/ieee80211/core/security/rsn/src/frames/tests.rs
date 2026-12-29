@@ -3,6 +3,7 @@ use crate::announced::AnnouncedParameters;
 use crate::bip::BipPacketNumber;
 use crate::test_engine::software;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::bip::BigtkKeyId;
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
@@ -120,13 +121,12 @@ fn kde(selector: [u8; 4], octets: usize) -> std::vec::Vec<u8> {
     kde
 }
 
-/// What a station meets in Key Data and does not understand: the BIGTK KDE of an access point
-/// with beacon protection (IEEE Std 802.11-2024, 12.7.2, Table 12-10), a KDE of a Data Type that
-/// is reserved, the Wi-Fi Alliance's Transition Disable KDE (WPA3 Specification 4.0, 9.3,
+/// What a station meets in Key Data and does not understand: a WIGTK KDE (IEEE Std 802.11-2024, 12.7.2,
+/// Table 12-10), a KDE of a Data Type that is reserved, the Wi-Fi Alliance's Transition Disable KDE (WPA3 Specification 4.0, 9.3,
 /// Table 5), another vendor's element, and an element no edition named.
 fn not_understood() -> [std::vec::Vec<u8>; 5] {
     [
-        kde([0x00, 0x0f, 0xac, 14], 24),
+        kde([0x00, 0x0f, 0xac, 15], 24),
         kde([0x00, 0x0f, 0xac, 0xf0], 3),
         kde([0x50, 0x6f, 0x9a, 0x20], 1),
         std::vec![ElementId::VENDOR_SPECIFIC.value(), 2, 0x12, 0x34],
@@ -616,4 +616,55 @@ fn message3_says_that_the_transition_is_over() {
         let keys = parse_group_gtk_key_data(data.as_bytes(), None).unwrap();
         assert_eq!(keys.transition, PersonalTransition::Unsaid);
     }
+}
+
+/// A BIGTK KDE is read where the association protects its management frames, and passed over where it does not
+/// (IEEE Std 802.11-2024, 11.52). One that is doubled, of another length or of an IGTK's number is refused.
+#[test]
+fn a_key_of_beacons_is_read_beside_protected_management_frames_alone() {
+    let known = |octets: &[u8]| {
+        let gtk = [&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0][..], &[0x5a; 16]].concat();
+        let igtk = [
+            &[0xdd, 28, 0, 0x0f, 0xac, 9, 4, 0, 1, 0, 0, 0, 0, 0][..],
+            &[0x6b; 16],
+        ];
+        [gtk, igtk.concat(), octets.to_vec()].concat()
+    };
+    let bigtk = |id: u8| {
+        [
+            &[0xdd, 28, 0, 0x0f, 0xac, 14, id, 0, 5, 0, 0, 0, 0, 0][..],
+            &[0x7c; 16],
+        ]
+        .concat()
+    };
+    for (id, is) in [(6, BigtkKeyId::Six), (7, BigtkKeyId::Seven)] {
+        let keys = parse_group_gtk_key_data(&known(&bigtk(id)), BIP).unwrap();
+        let key = keys.bigtk.unwrap();
+        assert_eq!(key.key_id(), is);
+        assert_eq!(
+            key.packet_number(),
+            BipPacketNumber::from_bytes([5, 0, 0, 0, 0, 0])
+        );
+        assert_eq!(key.key().as_bytes(), &[0x7c; 16]);
+    }
+    for (octets, why) in [
+        (bigtk(4), RsnFrameError::InvalidKeyId),
+        ([bigtk(6), bigtk(7)].concat(), RsnFrameError::DuplicateBigtk),
+        (
+            kde([0x00, 0x0f, 0xac, 14], 23),
+            RsnFrameError::UnsupportedKeyData,
+        ),
+    ] {
+        assert_eq!(
+            parse_group_gtk_key_data(&known(&octets), BIP).err(),
+            Some(why)
+        );
+    }
+    let gtk_alone = [&known(&[])[..24], &bigtk(6)].concat();
+    assert!(
+        parse_group_gtk_key_data(&gtk_alone, None)
+            .unwrap()
+            .bigtk
+            .is_none()
+    );
 }

@@ -30,7 +30,7 @@ fn image<const N: usize>() -> Image<N> {
                 digital: 0x40 + entry_byte,
             }
         }),
-        config: crate::IqCorrection::new(2, 35),
+        config: oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(2, 35),
     }
 }
 
@@ -52,11 +52,16 @@ fn vendor_bank(
         oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
             PhyGainMemoryEntry::transmit(
                 oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(first + entry),
-                0x0300 + u16::from(entry),
-                gain,
-                0x40 + entry,
-                seed,
-                0x0123,
+                oer_ip_espressif_fe_block::pbus_memory::TransmitGain {
+                    radio: 0x0300 + u16::from(entry),
+                    baseband: gain,
+                    digital: 0x40 + entry,
+                },
+                seed.map(|code| {
+                    oer_ip_espressif_fe_block::pbus_memory::DcCode::new(code).expect("nine bits")
+                }),
+                // Its word is 0x0123.
+                oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(2, 35),
             ),
         );
     }

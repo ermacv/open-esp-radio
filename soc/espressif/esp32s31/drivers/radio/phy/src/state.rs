@@ -6,13 +6,13 @@
 //! vendor-comparison code, never to the live radio owner.
 
 use crate::rx::gain_calibration::FINE_CODES;
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_protocols_radio_regulatory::QuarterDbm;
 
 use crate::{
     analog::dcode::{ChannelDcodes, DcodePair, Dcodes},
     analog::i2c::PhyRfInitParameterSnapshot,
     calibration::baseband::PhyRxGainMemoryParameters,
-    calibration::iq::IqCorrection,
     channel::{ChannelRequest, WifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},

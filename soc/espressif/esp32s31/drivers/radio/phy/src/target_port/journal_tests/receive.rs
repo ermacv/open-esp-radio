@@ -228,7 +228,8 @@ const DC_IQ_REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
 /// a poll that runs out is the estimate's fault, at its site.
 #[test]
 fn the_dc_iq_estimate_is_the_vendor_s() {
-    use crate::calibration::estimator::{PhyDcIqAccumulatorSnapshot, calculate_dc_iq_estimate};
+    use crate::calibration::estimator::calculate_dc_iq_estimate;
+    use oer_ip_espressif_fe_block::estimator::{Accumulated, DcIqAccumulatorSnapshot};
     for (ready, not_ready, readies) in readiness() {
         for active in [0, 1, 7] {
             let (result, record) = same(
@@ -253,10 +254,10 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
                     outcome.estimate,
                     calculate_dc_iq_estimate(
                         DC_IQ_REQUEST,
-                        PhyDcIqAccumulatorSnapshot {
-                            i: 0x1234,
-                            q: -0x0567,
-                            power: 0x0089_abcd,
+                        DcIqAccumulatorSnapshot {
+                            i: Accumulated::new(0x1234),
+                            q: Accumulated::new(-0x0567),
+                            power: Accumulated::new(0x0089_abcd),
                         }
                     )
                 );
@@ -1065,7 +1066,7 @@ mod crystal_duty {
         (RftxA, Second, 1),
         (RftxB, First, 0),
         (Rfrx, First, 0x40),
-        (Rfrx, Second, crate::analog::pbus::RX_PATH as u16),
+        (Rfrx, Second, crate::analog::pbus::RX_PATH.forced()),
         (Bb, First, 0x189),
         (Bb, Second, 0xf0),
         (Rfrx, First, 0x43),

@@ -373,10 +373,10 @@ the loans take a placement (the chip's by default): `test-support`'s
 whose clock words answer what was written, so a host test runs the
 frame and the PHY's take-down over it.
 The PHY's registers are lent by `Clocked` for one operation:
-`hardware` gives `PhyHardware` (the register partition and its route
-state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
-at rest, while no guard holds the PHY's place, its owner reads them
-through `PhyModule::registers_at_rest`. No loan leaves a request programmed
+`hardware` gives `PhyHardware` (the register partition) and `loan` gives `PhyLoan` (the same with the grant-protect request);
+at rest, while no guard holds the PHY's place, a diagnostic reads the front end's settings through
+`PhyModule::read_front_end`, which holds the module's clocks for the reading and lends nothing that
+writes. No loan leaves a request programmed
 (the grant-protect request is a guard that ends with its scope) and no loan
 leaves a field to write back: a calibration
 that changes a field the registration set writes the registration's value
