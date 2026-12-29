@@ -9,56 +9,34 @@ use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "hot";
+pub(crate) const KEY: &str = "hot";
 
-/// The highest hot level `package` takes in the workspace `metadata`.
+/// The highest hot level `package` takes by its declaration.
 ///
 /// # Errors
 ///
-/// The workspace has no `package`, or `hot` is not a level the attribute
-/// takes.
-pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Option<Level>> {
-    match crate::manifest::declared(metadata, package, KEY)? {
-        None => Ok(None),
-        Some(value) => {
+/// `hot` is not a level the attribute takes.
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Option<Level>> {
+    declared
+        .map(|value| {
             let level = value
                 .as_u64()
                 .and_then(|level| u8::try_from(level).ok())
                 .ok_or_else(|| format!("{package}: `{KEY}` is a level, not {value}"))?;
-            Ok(Some(
-                Level::try_from(level).map_err(|error| format!("{package}: `{KEY}`: {error}"))?,
-            ))
-        }
-    }
-}
-
-/// The highest hot level `package` takes, from the workspace at `root`.
-pub(crate) fn declared(
-    parent: oer_os_process::Parent,
-    root: &std::path::Path,
-    package: &str,
-) -> Result<Option<Level>> {
-    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
+            Level::try_from(level).map_err(|error| format!("{package}: `{KEY}`: {error}").into())
+        })
+        .transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn metadata(open_radio: Value) -> Value {
-        serde_json::json!({ "packages": [
-            { "name": "image", "metadata": { "open-radio": open_radio } },
-        ] })
-    }
-
     #[test]
     fn an_image_names_its_highest_level_or_none() {
+        assert_eq!(read("image", None).unwrap(), None);
         assert_eq!(
-            of_metadata(&metadata(serde_json::json!({})), "image").unwrap(),
-            None
-        );
-        assert_eq!(
-            of_metadata(&metadata(serde_json::json!({ "hot": 2 })), "image")
+            read("image", Some(&serde_json::json!(2)))
                 .unwrap()
                 .map(u8::from),
             Some(2)
@@ -74,9 +52,7 @@ mod tests {
             serde_json::json!(-1),
             serde_json::json!("1"),
         ] {
-            let error = of_metadata(&metadata(serde_json::json!({ "hot": value })), "image")
-                .unwrap_err()
-                .to_string();
+            let error = read("image", Some(&value)).unwrap_err().to_string();
             assert!(error.starts_with("image: `hot`"), "{error}");
         }
     }

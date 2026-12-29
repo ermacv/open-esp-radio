@@ -49,4 +49,3 @@ workspace = true
 
 [package.metadata.open-radio]
 layer = "sans-io"
-test-feature-sets = ["test-support"]
