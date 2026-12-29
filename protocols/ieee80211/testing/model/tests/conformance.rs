@@ -1628,8 +1628,8 @@ fails! { life:
     a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
         "a buffer lent keeps the memory out",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
-    a_block_being_written_fails_when_it_is_forgotten: BlockForgotten,
-        "a block lent keeps the memory out",
+    a_block_that_is_held_fails_when_it_is_waited_for: BlockWaitedFor,
+        "a block is its holder's",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);
     a_sealed_frame_fails_when_it_is_called_verified: SealedIsVerified,
         "nobody opened it",

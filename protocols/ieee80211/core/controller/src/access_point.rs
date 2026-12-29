@@ -29,8 +29,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_installation::mover::{BssMove, Move};
 use oer_protocols_ieee80211_core_roles_ap::machine::{
-    AccessPoint, AccessPointLeft, AccessPointReturns, AccessPointTypes, ApAction, ApDrop,
-    ApLeaveCause, ApLent, ApNotServing, ApNotice, ApReceived, ApStartRefused, BlockReturned,
+    AccessPoint, AccessPointPermits, AccessPointTypes, ApAction, ApDrop, ApLeaveCause, ApLent,
+    ApNotServing, ApNotice, ApReceived, ApStartRefused,
 };
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
@@ -43,7 +43,7 @@ use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
-    Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
+    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
     stays,
 };
 
@@ -234,10 +234,8 @@ enum Life<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     Lives,
     /// The last run is over.
     Ends,
-    /// It begins no more, and its blocks go back to the port.
-    Returns(AccessPointReturns<T, K, CLIENTS>),
-    /// The port has them.
-    Gone(AccessPointLeft<T, K, CLIENTS>),
+    /// It begins no more.
+    Gone(AccessPointPermits<T, K, CLIENTS>),
 }
 
 /// What failed.
@@ -737,7 +735,7 @@ impl<
     type Completion = (Completion<ResponderAsker>, T::Curve);
     /// What its machine drops it answers to who gave it, and it has nothing else to say.
     type Event = Infallible;
-    type Permits = AccessPointLeft<T, K, CLIENTS>;
+    type Permits = AccessPointPermits<T, K, CLIENTS>;
 
     fn of(parts: Self::Parts) -> Self {
         let AccessPointParts { machine, policy } = parts;
@@ -801,16 +799,6 @@ impl<
 
     fn ended(&mut self, now: Instant, ended: Self::Ended, _: &mut impl EventSink<Infallible>) {
         match ended {
-            AccessPointEnded::Bss(BssEnd::Returned(ticket)) => {
-                self.life = match core::mem::replace(&mut self.life, Life::Ends) {
-                    Life::Returns(rest) => match rest.returned(ticket) {
-                        BlockReturned::Yet(rest) => Life::Returns(rest),
-                        BlockReturned::All(left) => Life::Gone(left),
-                    },
-                    // No block of any other's is on its way.
-                    other @ (Life::Lives | Life::Ends | Life::Gone(_)) => other,
-                };
-            }
             AccessPointEnded::Bss(end) => self.machine.bss_ended(end, now),
             AccessPointEnded::Client(end) => self.machine.client_ended(end, now),
             AccessPointEnded::Query(end) => self.machine.query_ended(end, now),
@@ -910,7 +898,7 @@ impl<
         match (&self.side.stands, self.side.wish, &self.life) {
             (Stands::Idle, Wish::Up { at: Tries::Now, .. }, _) => Wants::Run(self.side.policy.on),
             (Stands::Idle, Wish::Down, Life::Lives) => Wants::Nothing,
-            (Stands::Idle, Wish::Down, Life::Gone(_)) => Wants::Gone(BlocksHome(())),
+            (Stands::Idle, Wish::Down, Life::Gone(_)) => Wants::Gone(AllHome(())),
             // It pauses, or the present run serves it.
             (Stands::Idle, Wish::Up { .. }, _)
             | (
@@ -931,7 +919,7 @@ impl<
                 | Stands::Leaves
                 | Stands::Stops(_),
                 Wish::Down | Wish::Up { .. },
-                Life::Lives | Life::Ends | Life::Returns(_) | Life::Gone(_),
+                Life::Lives | Life::Ends | Life::Gone(_),
             ) => Wants::Out,
         }
     }
@@ -955,23 +943,20 @@ impl<
         }
     }
 
-    fn returns(&mut self) -> Option<Self::Order> {
+    fn begins_no_more(&mut self) {
         if let Life::Ends = self.life
             && self.side.wish == Wish::Down
             && let Stands::Idle = self.side.stands
+            && let Some(permits) = self.machine.give()
         {
-            self.life = Life::Returns(self.machine.give()?.returns());
+            self.life = Life::Gone(permits);
         }
-        let Life::Returns(rest) = &mut self.life else {
-            return None;
-        };
-        rest.next_return().map(AccessPointOrder::Bss)
     }
 
     fn gives(&mut self) -> Option<Self::Permits> {
         match core::mem::replace(&mut self.life, Life::Ends) {
             Life::Gone(left) => Some(left),
-            other @ (Life::Lives | Life::Ends | Life::Returns(_)) => {
+            other @ (Life::Lives | Life::Ends) => {
                 self.life = other;
                 None
             }

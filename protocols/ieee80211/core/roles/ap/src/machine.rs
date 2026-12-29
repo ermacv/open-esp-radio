@@ -123,10 +123,7 @@ mod courier;
 mod run;
 
 use admission::{Admission, SaeAdmission, admit, admit_proven, place_for_newcomer};
-pub use courier::{
-    AccessPointLeft, AccessPointPermits, AccessPointReturns, AccessPointTypes, BlockReturned,
-    ClientPermits,
-};
+pub use courier::{AccessPointPermits, AccessPointTypes, ClientPermits};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
 use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
 
@@ -1087,7 +1084,6 @@ impl<
                 }
             }
             // A machine that has its permits asks for no block's return.
-            BssEnd::Returned(_) => {}
             BssEnd::Stopped(ticket, room) => {
                 if let Some(()) = self.courier.stopped(ticket, room)
                     && let Life::Given(_, security) = &mut self.life

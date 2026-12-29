@@ -1,6 +1,6 @@
 # The book of a port's transmit buffers
 
-The port holds every transmit buffer for the installation's life; this
+The port holds the transmit buffers for the installation's life, but for the blocks that a role has for good; this
 crate is the order kept over them, as `receive-list` is for the receive
 ring. Its state is plain data: the engine's record a buffer and the
 device's answer to its lay (both carried, never read), a link a buffer, a list for each logical queue
@@ -28,7 +28,8 @@ The book implements the engine's side of the port contract
   while it was out, is free; **rooms_out** counts those that are out for a queue's frames, whoever
   they were lent for;
 - **lend_block**, **lay_block** and **block_unused** do the same for a buffer that is lent for no
-  queue (`Block`): the lay names it;
+  queue (`Block`): the lay names it. **block** makes one in place of `give`, for a role that has it from one
+  installation to the next. `home`, the proof that an installation's buffers are back, counts none;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins. A chain is of one seal: the book compares it, once for every device, and a frame of
