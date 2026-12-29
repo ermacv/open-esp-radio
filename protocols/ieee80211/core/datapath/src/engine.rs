@@ -2882,6 +2882,11 @@ where
         self.0.0.receive.windows_moved()
     }
 
+    /// The units that the port joined of several buffers, and how many of them brought nothing.
+    pub fn joined_units(&self) -> JoinedUnits {
+        self.0.0.receive.joined()
+    }
+
     /// `peer`'s place.
     fn peer(&mut self, peer: PeerOf<I, COUNT>) -> PeerPlace<'_, engine!(), part!()> {
         let engine = self.0.lent();
@@ -4606,7 +4611,7 @@ pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;
 pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
-pub use receive::{CopyPermit, LendPermit, Room, RxRefusal, RxRefusals};
+pub use receive::{CopyPermit, JoinedUnits, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};

@@ -121,6 +121,11 @@ impl<const L: usize> Joined<L> {
 enum Holds<B: Brand, const L: usize> {
     Nothing,
     /// A unit that nobody took yet, in its buffer, whose handle's span is the frame.
+    ///
+    /// The bare handle, and no [`Held`]: that one goes to the set of the loans' home, and an opening frees
+    /// a lent place for each it finds there, so one of a unit that nobody took would free another's.
+    /// Each way out of this variant gives the handle on: [`Staging::take`], [`Staging::close`] and
+    /// [`Staging::stop`].
     Buffer(Handle<B>),
     /// A unit joined into a long place, taken or not.
     Joined(Joined<L>),
