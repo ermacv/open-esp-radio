@@ -8,7 +8,8 @@
 //! use oer_protocols_ieee80211_contracts_lower_mac::{
 //!     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, Width,
 //! };
-//! use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
+//! use oer_portable_values_bounded::Set;
+//! use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::{self, CAPS};
 //!
 //! /// A port of 20 MHz.
 //! struct Narrow;
@@ -16,17 +17,18 @@
 //!     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
 //!         formats: FormatWidths {
 //!             ht: Width::Mhz20.set(),
+//!             he: Set::EMPTY,
 //!             ..CAPS.formats
 //!         },
 //!         ..CAPS
 //!     };
 //! }
-//! assert_eq!(Narrow::CAPS.beyond(&CAPS), None);
+//! capabilities::narrowed::<Narrow>();
 //! ```
 //!
 //! Everything above the port is written over the image's set, so what it leaves out is neither
 //! offered nor asked for, and [`Port::over`](crate::wifi::Port::over) builds for no set that names
-//! what the port does not do.
+//! what the port does not do, nor for one with HE ([`narrowed`]).
 
 use oer_ip_espressif_wifi_mac_block::TX_TAIL_BYTES;
 use oer_ip_espressif_wifi_mac_block::transmit::MAX_ENCODED_MPDU_LEN;
@@ -122,10 +124,36 @@ const LONGEST_MPDU: usize = MAX_ENCODED_MPDU_LEN - TX_TAIL_BYTES;
 /// }
 /// narrowed::<Wide>();
 /// ```
+///
+/// Nor does a port with HE, though [`CAPS`] has what is sent of it: the causes by which the MAC tells of a
+/// receive were shown with HT alone (`HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`), and a cause that did not
+/// rise for HE would leave its units in the ring.
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_contracts_lower_mac::{
+///     FormatWidths, Ieee80211Capabilities, LowerMacCapabilities, Width,
+/// };
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::{CAPS, narrowed};
+///
+/// struct He;
+/// impl Ieee80211Capabilities for He {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         formats: FormatWidths {
+///             he: Width::Mhz20.set(),
+///             ..CAPS.formats
+///         },
+///         ..CAPS
+///     };
+/// }
+/// narrowed::<He>();
+/// ```
 pub const fn narrowed<K: Ieee80211Capabilities>() {
     const {
         if let Some(name) = K::CAPS.beyond(&CAPS) {
             panic!("{}", name);
+        }
+        if !K::CAPS.formats.he.is_empty() {
+            panic!("the causes of a receive were not shown with HE");
         }
     }
 }

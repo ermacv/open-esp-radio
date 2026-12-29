@@ -260,7 +260,7 @@ pub(crate) mod stamps {
     // data with it.
 
     /// The first statement of a MAC handler's entry whose STATUS sample held
-    /// `RxSuccess`: the cause of the units the next service serves, kept
+    /// `Received`: the cause of the units the next service serves, kept
     /// until that service takes it.
     pub(crate) fn cause(at: Reading<HartCycles, u64>) {
         let kept = KEPT.shared();

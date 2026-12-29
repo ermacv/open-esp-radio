@@ -16,6 +16,7 @@ use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, Uncached, UncachedRef, zeroed::zeroed,
 };
 use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
@@ -170,6 +171,7 @@ impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         formats: FormatWidths {
             ht: Width::Mhz20.set(),
+            he: Set::EMPTY,
             ..CAPS.formats
         },
         rates: RateSupport {

@@ -17,10 +17,10 @@ use oer_portable_memory_placement::{
 };
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Set};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, ChainLength, Ieee80211Capabilities, LowerMacCapabilities, MpduOctets,
-    PhyFormat,
+    AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
+    MpduOctets, PhyFormat, RateSupport,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{AccessPointLayout, Frame};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
@@ -120,10 +120,18 @@ impl PortTypes for Types {
         units_per_interrupt::<RING, { crate::cases::WINDOW }>();
 }
 
-/// Of the port's, aggregates of its own buffers.
+/// Of the port's, no HE and aggregates of its own buffers.
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        formats: FormatWidths {
+            he: Set::EMPTY,
+            ..CAPS.formats
+        },
+        rates: RateSupport {
+            he_max_mcs: None,
+            ..CAPS.rates
+        },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<32>(),
             formats: PhyFormat::Ht.set(),

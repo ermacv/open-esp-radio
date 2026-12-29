@@ -97,7 +97,7 @@ fn what_a_run_does_asks_for_no_stop() {
     let mut bench = bench();
     bench.begin();
     for seen in [
-        MacInterruptSeen::RxSuccess,
+        MacInterruptSeen::Received,
         MacInterruptSeen::TxComplete,
         MacInterruptSeen::TxQueueCollision,
         MacInterruptSeen::TxTimeout,
@@ -118,7 +118,7 @@ fn what_a_run_does_asks_for_no_stop() {
 #[test]
 fn the_second_entry_in_a_row_that_saw_nothing_asks_for_the_stop() {
     let nothing = MacInterruptSeen::Nothing.set();
-    let receive = MacInterruptSeen::RxSuccess.set();
+    let receive = MacInterruptSeen::Received.set();
     let opens = (Signal::Quiet, LineIs::ToOpen);
     let left = (Signal::Quiet, LineIs::Left);
     let mut bench = bench();

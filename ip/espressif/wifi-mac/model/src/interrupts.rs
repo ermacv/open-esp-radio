@@ -150,11 +150,12 @@ impl Ppdu {
         ]
     }
 
-    /// It ends, and its last unit was lost: the causes that rise.
+    /// It ends, and its last unit was lost: the causes that rise. SOURCE:
+    /// `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`.
     pub const fn ends_without_its_last(self) -> u32 {
         match self.told == self.came {
             true => 0,
-            false => status::RX_SUCCESS_MASK,
+            false => status::RX_SUCCESS_MASK | status::RX_ASSOCIATED_AUXILIARY_24_MASK,
         }
     }
 }

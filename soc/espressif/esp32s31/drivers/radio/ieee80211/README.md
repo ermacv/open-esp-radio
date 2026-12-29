@@ -68,7 +68,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **What the port does at the most** (`capabilities::CAPS`) is stated once. An image makes its own set of it by
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
-  over the MAC's queues is not in it.
+  over the MAC's queues is not in it. A port with HE does not build either: the causes by which the MAC
+  tells of a receive were shown with HT alone.
 - **The HE state** (`he`) goes to the MAC in the vendor's order, but for a padding of each constellation's
   own and a leave that writes the start's values (the pairs `he-packet-padding` and `he-leave`). An
   association's color is always its response's; the vendor's own rule is read and was not run.
@@ -78,8 +79,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   its reset, which is lent to the call, or for one that never came.
 - **The MAC bank's handler** (`wifi_interrupt`) samples STATUS,
   ORs what it holds into its latch (`MacRaise`, `MacSeen`), acknowledges
-  the sample and looks again, `LOOKS` times at the most. For a receive (`RxSuccess`,
-  as the vendor) it pends the task that serves the ring, and for a chain's end or for what closes
+  the sample and looks again, `LOOKS` times at the most. For a receive (`Received`,
+  by two causes that the vendor's clears for nobody) it pends the task that serves the ring, and for a chain's end or for what closes
   its line the port's own, each through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, the unit's, which its event registers are wherever they lie, so the

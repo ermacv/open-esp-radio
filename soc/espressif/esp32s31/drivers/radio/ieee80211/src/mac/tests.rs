@@ -224,7 +224,7 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     let enter = |samples: &[MacInterruptSeenSet]| enter(&bytes, samples);
 
     // A receive: latched, its sample acknowledged, the keeper pended, the line open.
-    let rx = MacInterruptSeen::RxSuccess.set();
+    let rx = MacInterruptSeen::Received.set();
     assert_eq!(enter(&[rx]), (std::vec![Acknowledged(rx)], [1, 0]));
     assert_eq!(seen.take(), rx);
     assert_eq!(seen.fatal_word(), None);

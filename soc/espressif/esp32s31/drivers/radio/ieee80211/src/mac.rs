@@ -185,7 +185,7 @@ pub trait HandlerRaise {
 }
 
 /// The MAC bank's handler: one entry over it ([`mac_entry`]), which pends from this handler's witness
-/// (`here`): who serves the ring for a receive (`RxSuccess`), the port's task for a
+/// (`here`): who serves the ring for a receive (`Received`), the port's task for a
 /// chain's end and for what closes the line.
 pub fn wifi_interrupt<E, R, S, P>(
     events: &mut E,
@@ -275,9 +275,9 @@ impl<S, P> MacRaise<S, P> {
         P: HandlerPend<R>,
     {
         self.seen.raise(seen);
-        // For a unit that is answered it rises behind the answer, some 38 us after the unit lies in the
-        // ring: its server is woken once. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228.
-        if seen.contains(MacInterruptSeen::RxSuccess) {
+        // The unit lies in the ring as its cause rises, and none rises behind the answer.
+        // SOURCE: HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229.
+        if seen.contains(MacInterruptSeen::Received) {
             self.ring.pend(here);
         }
         if !seen.intersection(PORTS).is_empty() {

@@ -25,13 +25,21 @@ enum Causes {
 
 /// Every field of the first bank's enable, in one read-modify-write.
 fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
-    let (served, success) = match causes {
-        Causes::None => (false, RxSuccess::Disabled),
-        Causes::Served => (true, RxSuccess::Enabled),
+    let (served, last, counted) = match causes {
+        Causes::None => (
+            false,
+            RxAssociatedAuxiliary5::Disabled,
+            RxAssociatedAuxiliary24::Disabled,
+        ),
+        Causes::Served => (
+            true,
+            RxAssociatedAuxiliary5::Enabled,
+            RxAssociatedAuxiliary24::Enabled,
+        ),
     };
     bank.modify_enable(|w| {
         w.set_bits_0_4_opaque(U32::constant::<0>())
-            .set_rx_associated_auxiliary_5(RxAssociatedAuxiliary5::Disabled)
+            .set_rx_associated_auxiliary_5(last)
             .clear_bit_6_opaque()
             .assign_tx_complete(served)
             .assign_tx_queue_collision(served)
@@ -39,7 +47,7 @@ fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
             .clear_watchdog()
             .clear_bit_12_opaque()
             .clear_bit_13_opaque()
-            .set_rx_success(success)
+            .set_rx_success(RxSuccess::Disabled)
             .clear_sta_beacon_filter()
             .set_bits_16_18_opaque(U32::constant::<0>())
             .assign_tx_timeout(served)
@@ -47,7 +55,7 @@ fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
             .assign_fatal_assertion(served)
             .clear_bit_22_opaque()
             .clear_bit_23_opaque()
-            .set_rx_associated_auxiliary_24(RxAssociatedAuxiliary24::Disabled)
+            .set_rx_associated_auxiliary_24(counted)
             .set_bits_25_26_opaque(U32::constant::<0>())
             .clear_wdev_timer_0()
             .clear_wdev_timer_1()
@@ -65,10 +73,13 @@ impl<P: Placement> Mac<P> {
     /// second (`BLOB_LIBPP_HAL_HE_INIT_PREFIX`), which raises the first bank's source
     /// (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`).
     ///
-    /// Of a receive the success alone is open, where the vendor opens bits 5 and 24 beside it and
-    /// its handler clears them and tells nobody. Everything that they tell of the success tells too:
-    /// 24 comes with it, and 5 some 38 us before it, an entry of its own for a lone frame
-    /// (`HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`).
+    /// DEPARTURE: the vendor's handler (`wDev_ProcessFiq`) serves a receive by its success, bit 14, and
+    /// clears 5 and 24 for nobody. Ours has 5 and 24 open and 14 closed. 24 rises at each so many units
+    /// of a PPDU (`RX_CSI_CONTROL.RX_UNITS_PER_INTERRUPT`) and at the end of an A-MPDU with units that no
+    /// rise told of, also where its last one was lost; 5 rises at the last unit of every PPDU that came
+    /// whole to its end. 14 rises with them and **once more behind the BlockAck**, where nothing is left:
+    /// a pass of the level for nothing for each PPDU. By the owner's word, 2026-12-29.
+    /// SOURCE: `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`, of HT alone: a port with HE does not build.
     pub fn open_interrupts(&mut self) {
         self.close_interrupts();
         enable(&mut self.words, Causes::Served);

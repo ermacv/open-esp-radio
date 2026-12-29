@@ -5,6 +5,11 @@
 //! itself, or posts it to his task; ours latches what it saw and pends the task of a level. Those
 //! calls are answered here, and ours's raise hears and does nothing.
 //!
+//! **Whom a receive wakes is so not compared, and there ours departs.** The vendor serves bit 14 and
+//! clears 5 and 24 for nobody; ours is told by 5 and 24, and 14 is closed, for it rises once more behind
+//! the answer. To the bank the two do the same: what was sampled is cleared. The owner's word,
+//! 2026-12-29. SOURCE: `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`; what is open is the pair `mac-start`'s.
+//!
 //! It is the ROM's copy, which the firmware's link takes.
 
 use oer_analysis_journal_run::planes::Mark;
@@ -60,7 +65,13 @@ pub const PAIR: Pair<Causes> = Pair {
         causes(RX | TX, 0),
         causes(status::TX_TIMEOUT_MASK, 0),
         causes(status::TX_QUEUE_COLLISION_MASK, 0),
+        // A receive as ours has it open: 24 alone, 5 alone, and both.
         causes(status::RX_ASSOCIATED_AUXILIARY_24_MASK, 0),
+        causes(status::RX_ASSOCIATED_AUXILIARY_5_MASK, 0),
+        causes(
+            status::RX_ASSOCIATED_AUXILIARY_24_MASK | status::RX_ASSOCIATED_AUXILIARY_5_MASK,
+            0,
+        ),
         // The same cause again, and another.
         causes(RX, RX),
         causes(RX, TX),
