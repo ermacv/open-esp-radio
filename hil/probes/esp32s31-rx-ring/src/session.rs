@@ -150,6 +150,7 @@ impl SessionPlace {
 
 /// The readings that the session keeps for its owner's questions.
 struct Stored {
+    trial: crate::trial::TrialBook,
     fields: crate::restore::Observer,
     /// The PHY's record after the last channel, and its searches.
     record: PhyRecord,
@@ -358,10 +359,18 @@ pub(crate) fn life<'a, N: QueueNotify>(
         cycles,
     } = parts;
     let book: &'a WaitBook = book.write(WaitBook::default());
-    let timer = SessionTimer::counted(app, cycles, book);
+    let timer = SessionTimer::counted(
+        app,
+        crate::trial::Counter {
+            cycles,
+            breaker: &book.breaker,
+        },
+        book,
+    );
     let mut kept = Kept {
         book,
         stored: stored.write(Stored {
+            trial: crate::trial::TrialBook::NEW,
             fields: crate::restore::Observer::default(),
             record: PhyRecord::CLEAN,
             powered: None,
@@ -391,9 +400,62 @@ pub(crate) fn life<'a, N: QueueNotify>(
         let place = Place::place(&mut slot, &mut radio, &mut right, &mut bus, &timer);
         loop {
             // Nothing is registered.
-            while let Came::Other(()) = either(link.mac.arrived(), inbox.arrived()).await {
+            kept.stored.trial.pulsed = None;
+            loop {
+                // Behind a pulse the host asks again soon, or its console is gone.
+                let silent = async {
+                    match kept
+                        .stored
+                        .trial
+                        .pulsed
+                        .and_then(|at| at.checked_add(Duration::from_millis(10_000)))
+                    {
+                        Some(at) => timer.wait_until(at).await,
+                        None => core::future::pending().await,
+                    }
+                };
+                match either(either(link.mac.arrived(), inbox.arrived()), silent).await {
+                    Came::First(Came::First(())) => break,
+                    Came::First(Came::Other(())) => {}
+                    Came::Other(()) => {
+                        crate::image::warm_reset(service::WarmResetKind::Software);
+                    }
+                }
                 let (ask, reply) = lent::next(inbox).await;
+                kept.stored.trial.pulsed = None;
                 match ask {
+                    Ask::Host(ReceiverCommand::Trial(service::Trial {
+                        ask: service::TrialAsk::Fail { how, at },
+                    })) => {
+                        let began = timer.now();
+                        let ended_well = {
+                            let mut powered =
+                                sensor.power_on_for_registration(|| settle(&timer), &timer);
+                            let settled = powered.settled(&timer).await;
+                            book.breaker.arm(how, at);
+                            pinned!(register = register(&mut *place, settled, NoopPhyObserver));
+                            register.await.is_ok()
+                        };
+                        let polls = book.breaker.disarm();
+                        let _waits = book.take();
+                        reply.answer(Told::Answer(
+                            service::Tried::Registered {
+                                ended_well,
+                                polls,
+                                micros: micros_between(began, timer.now()),
+                                record: phy::phy_record_of(place.trial_record()),
+                                first: place.trial_record().trial_first.map(phy::wait_of),
+                            }
+                            .into(),
+                        ));
+                    }
+                    Ask::Host(ReceiverCommand::Trial(trial)) => {
+                        let tried = kept.stored.trial.at_rest(trial.ask, &timer);
+                        if let service::Tried::Pulsed { .. } = tried {
+                            kept.stored.trial.pulsed = Some(timer.now());
+                        }
+                        reply.answer(Told::Answer(tried.into()));
+                    }
                     Ask::Release => {
                         reply.answer(Told::Released);
                     }
@@ -663,6 +725,11 @@ async fn run<'t, N: QueueNotify>(
         match came {
             Came::Other(()) => {
                 let (ask, reply) = lent::next(inbox).await;
+                if let Ask::Host(ReceiverCommand::Trial(trial)) = &ask {
+                    let tried = kept.stored.trial.up(trial.ask, on.over(), timer);
+                    reply.answer(Told::Answer(tried.into()));
+                    continue;
+                }
                 kept.told(ask, reply, Refusal::AlreadyUp);
             }
             Came::First(Turned::Channel(Ok(_cap))) => {

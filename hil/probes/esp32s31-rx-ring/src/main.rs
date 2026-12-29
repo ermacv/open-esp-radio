@@ -58,6 +58,8 @@ mod restore;
 mod seat;
 #[cfg(target_arch = "riscv32")]
 mod session;
+#[cfg(target_arch = "riscv32")]
+mod trial;
 // The stamps between the handlers and the radio task: likewise.
 #[cfg(any(test, target_arch = "riscv32"))]
 mod stamp;

@@ -34,7 +34,7 @@ pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
 pub(crate) type SessionTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
     AppTimer<'t>,
-    oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    crate::trial::Counter<'t>,
     &'t WaitBook,
 >;
 /// The PHY's guard, over the session's parts.
@@ -51,6 +51,7 @@ pub(crate) type Place<'a, 't> =
 pub(crate) struct WaitBook {
     running: crate::book::Book,
     registration: core::cell::Cell<service::Waits>,
+    pub(crate) breaker: crate::trial::Breaker,
 }
 
 impl WaitBook {
@@ -84,6 +85,9 @@ impl WaitTally for WaitBook {
             .waited(kind, asked.record_micros(), taken.record_micros());
     }
     fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
+        if ready == Seen::NotReady {
+            self.breaker.ran_out();
+        }
         use crate::book::PollKind;
         let kind = match kind {
             Polled::DcIqReadiness => PollKind::DcIqReadiness,
@@ -138,23 +142,30 @@ impl PhyObserver for &FirstRange {
 pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
     service::PhyRecord {
         count: record.count(),
-        last: record.last().map(|last| service::ExhaustedWait {
-            site: site_of(last.site),
-            transaction: match last.transaction {
-                Transaction::Pbus(_) => service::Transaction::Pbus,
-                Transaction::AnalogBus(_) => service::Transaction::AnalogBus,
-                Transaction::MasterReset(_) => service::Transaction::MasterReset,
-                Transaction::RfpllLock => service::Transaction::RfpllLock,
-                Transaction::FrequencyReady => service::Transaction::FrequencyReady,
-                Transaction::SdmStable => service::Transaction::SdmStable,
-                Transaction::ChargePumpLock => service::Transaction::ChargePumpLock,
-                Transaction::TemperatureDac(_) => service::Transaction::TemperatureDac,
-                Transaction::EstimatorReady => service::Transaction::EstimatorReady,
-                Transaction::SarReady => service::Transaction::SarReady,
-                Transaction::TxDcReady => service::Transaction::TxDcReady,
-                Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
-            },
-        }),
+        last: record.last().map(wait_of),
+    }
+}
+
+/// A wait that ran out as the service reports it.
+pub(crate) fn wait_of(
+    last: oer_soc_espressif_esp32s31_drivers_radio_phy::record::ExhaustedWait,
+) -> service::ExhaustedWait {
+    service::ExhaustedWait {
+        site: site_of(last.site),
+        transaction: match last.transaction {
+            Transaction::Pbus(_) => service::Transaction::Pbus,
+            Transaction::AnalogBus(_) => service::Transaction::AnalogBus,
+            Transaction::MasterReset(_) => service::Transaction::MasterReset,
+            Transaction::RfpllLock => service::Transaction::RfpllLock,
+            Transaction::FrequencyReady => service::Transaction::FrequencyReady,
+            Transaction::SdmStable => service::Transaction::SdmStable,
+            Transaction::ChargePumpLock => service::Transaction::ChargePumpLock,
+            Transaction::TemperatureDac(_) => service::Transaction::TemperatureDac,
+            Transaction::EstimatorReady => service::Transaction::EstimatorReady,
+            Transaction::SarReady => service::Transaction::SarReady,
+            Transaction::TxDcReady => service::Transaction::TxDcReady,
+            Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
+        },
     }
 }
 

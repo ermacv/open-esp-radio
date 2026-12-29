@@ -144,6 +144,11 @@ where
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
+    /// MEASURE (762/3, not for a merge): the record of the last registration, its guard gone.
+    pub const fn trial_record(&self) -> &crate::record::PhyRecord {
+        self.state.record()
+    }
+
     /// The radio's domain, reached through the place while no guard holds
     /// it.
     pub fn radio(&mut self) -> &mut RadioDomain<P> {
@@ -385,6 +390,24 @@ where
     /// hardware holds.
     pub fn hardware(&mut self) -> PhyHardware<'_, P> {
         self.place.module.clocked().into_hardware()
+    }
+
+    /// MEASURE (762/3, not for a merge): one analog byte, none where no host serves the block or the
+    /// transaction did not end.
+    pub fn trial_read_analog(&mut self, block: u8, index: u8) -> Option<u8> {
+        let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(
+            crate::analog::i2c::Address::new(block, index),
+        )?;
+        let timer = self.place.timer;
+        let mut record = crate::record::PhyRecord::CLEAN;
+        crate::analog::i2c::read_byte(
+            timer,
+            &mut self.place.module.clocked().into_hardware(),
+            byte,
+            &mut record,
+            crate::record::WaitSite::RxGain,
+        )
+        .ok()
     }
 
     /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the PHY's own

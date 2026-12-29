@@ -313,6 +313,8 @@ pub enum RxDcSearches {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRecord {
     waits: Waits,
+    /// MEASURE (762/3, not for a merge): the first wait that ran out.
+    pub trial_first: Option<ExhaustedWait>,
     vertices: Vertices,
     rx_dc: RxDcSearches,
 }
@@ -321,6 +323,7 @@ impl PhyRecord {
     /// No wait ran out and every search found its vertex.
     pub const CLEAN: Self = Self {
         waits: Waits::Clean,
+        trial_first: None,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
     };
@@ -364,6 +367,7 @@ impl PhyRecord {
     /// Record that the wait of `transaction` at `site` ran out.
     pub(crate) fn exhausted(&mut self, site: WaitSite, transaction: Transaction) {
         let last = ExhaustedWait { site, transaction };
+        self.trial_first.get_or_insert(last);
         self.waits = Waits::Exhausted {
             last,
             count: match self.waits {
