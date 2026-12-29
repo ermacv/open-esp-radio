@@ -145,6 +145,11 @@ pub struct Powered<'s, S: Supply, D: Deadlines = Monotonic> {
 }
 
 impl<S: Supply, D: Deadlines> Powered<'_, S, D> {
+    /// The measurement's: the sensor's own word now, ready or not.
+    pub fn measured_now(&self) -> u32 {
+        self.core.sensor.measured()
+    }
+
     /// The measurement's: left on, its clock shut or not.
     pub fn left(self, shut: bool) {
         let mut left = core::mem::ManuallyDrop::new(self);

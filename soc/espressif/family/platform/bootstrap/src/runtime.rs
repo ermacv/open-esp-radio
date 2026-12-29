@@ -238,14 +238,15 @@ pub fn psram_read_at(
         Line::PsramWindow,
         &early_line!(
             Info,
-            "sensor code {}, before {} {} {}, behind {} {} {}",
+            "sensor code {}, before {} {} {}, behind {} {} {}, at power {}",
             taken.sensor.0,
             taken.words[0],
             taken.words[1],
             taken.words[2],
             taken.words[3],
             taken.words[4],
-            taken.words[5]
+            taken.words[5],
+            taken.words[6]
         ),
     );
 }

@@ -481,9 +481,6 @@ impl BootProfile for S31 {
         let before = look(&sensor, &mut sensor_supply);
         drop(TemperatureSensor::take(&mut sensor, &mut sensor_supply));
         let behind = look(&sensor, &mut sensor_supply);
-        let words = [
-            before[0], before[1], before[2], behind[0], behind[1], behind[2],
-        ];
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut sensor_supply);
         let mut settled = Ok(());
         let mut sensor = sensor.power_on(
@@ -491,6 +488,10 @@ impl BootProfile for S31 {
             deadline.clock(),
         );
         settled?;
+        let at_power = sensor.measured_now();
+        let words = [
+            before[0], before[1], before[2], behind[0], behind[1], behind[2], at_power,
+        ];
         let boot::PsramParts {
             clock: mut controller_clock,
             mut controller,
