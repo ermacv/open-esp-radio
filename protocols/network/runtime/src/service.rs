@@ -34,10 +34,10 @@ use crate::streams::{
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
 /// Commands one turn takes from a lane.
-const TURN_COMMANDS: usize = 4;
+const TURN_COMMANDS: usize = 32;
 /// Frames one turn takes in, and publishes; offers a producer is asked for in
 /// one turn, and its declared works open at once.
-pub(crate) const TURN_FRAMES: usize = 8;
+pub(crate) const TURN_FRAMES: usize = 32;
 /// The most received frames, each of the interface's MTU at the most, that a service reads and may
 /// copy between two looks for a buffer at its port ([`FramePort::lend`]); at a look it writes one
 /// more. Every turn looks, behind its intake, whether or not anything waits.
