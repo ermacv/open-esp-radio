@@ -13,6 +13,19 @@ pub fn of(region: Region) -> Option<&'static BlockFacts> {
     BLOCKS.get(at).map(|(_, facts)| facts)
 }
 
+/// The chip's blocks with no device behind them: each begins from its facts, and holds what is written
+/// where they say that a write reaches.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FromFacts;
+
+impl Answers for FromFacts {
+    fn read(&self, _block: &mut BlockWords<'_>, _read: &Read) {}
+    fn written(&self, _block: &mut BlockWords<'_>, _write: &Write) {}
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        of(region)
+    }
+}
+
 /// The models `A` on this chip: each block begins from its facts.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OnChip<A>(pub A);

@@ -9,7 +9,7 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::cold_handshake_control;
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 
 /// The ready edge over `rest`.
 #[derive(Debug)]
@@ -38,6 +38,18 @@ impl<A> MacReadyEdge<A> {
 }
 
 impl<A: Answers> Answers for MacReadyEdge<A> {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        self.rest.facts(region)
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        self.rest.resets(write)
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        self.rest.reset(region, block);
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         self.rest.written(block, write);
     }

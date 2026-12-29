@@ -1,7 +1,7 @@
-//! The MAC whole: each of its devices over the next, and over them all the words as they were
-//! written.
+//! The MAC whole: each of its devices over the next, and below them all the models of what is no
+//! device of its own.
 
-use oer_portable_machine_model::{AsWritten, Region};
+use oer_portable_machine_model::{Answers, Region};
 
 use crate::activity::{BusyFor, MacActivityModel};
 use crate::edge::MacReadyEdge;
@@ -9,39 +9,39 @@ use crate::interrupts::MacInterruptBank;
 use crate::transmit::MacTransmitQueues;
 use crate::walker::{MacReceiveWalker, Reached};
 
-/// The MAC whose receive walker reaches the memory `R`: its transmit queues first, then its activity,
-/// its walker, its ready edge and its first interrupt bank. Each owns words of its own.
-pub type Mac<R> = MacTransmitQueues<MacActivityModel<Receiver<R>>>;
+/// The MAC whose receive walker reaches the memory `R`, over the models `A`: its transmit queues first,
+/// then its activity, its walker, its ready edge and its first interrupt bank. Each owns words of its own.
+pub type Mac<R, A> = MacTransmitQueues<MacActivityModel<Receiver<R, A>>>;
 
 /// The walker of a [`Mac`], over the devices below it.
-pub type Receiver<R> = MacReceiveWalker<R, MacReadyEdge<MacInterruptBank<AsWritten>>>;
+pub type Receiver<R, A> = MacReceiveWalker<R, MacReadyEdge<MacInterruptBank<A>>>;
 
-impl<R: Reached> Mac<R> {
+impl<R: Reached, A: Answers> Mac<R, A> {
     /// The MAC at its reset, its block at `region`, which goes idle `busy` after a stop is asked for
-    /// and starts when it is asked to.
-    pub fn at_reset(region: Region, memory: R, busy: BusyFor) -> Self {
-        let edge = MacReadyEdge::new(region, MacInterruptBank::at_reset(region, AsWritten));
+    /// and starts when it is asked to; `rest` answers for every other word.
+    pub fn at_reset(region: Region, memory: R, busy: BusyFor, rest: A) -> Self {
+        let edge = MacReadyEdge::new(region, MacInterruptBank::at_reset(region, rest));
         let walker = MacReceiveWalker::new(region, memory, edge);
         Self::new(region, MacActivityModel::new(region, busy, walker))
     }
 
     /// Its activity.
-    pub const fn activity(&self) -> &MacActivityModel<Receiver<R>> {
+    pub const fn activity(&self) -> &MacActivityModel<Receiver<R, A>> {
         &self.rest
     }
 
     /// Its receive walker.
-    pub const fn receiver(&self) -> &Receiver<R> {
+    pub const fn receiver(&self) -> &Receiver<R, A> {
         &self.rest.rest
     }
 
     /// Its ready edge.
-    pub const fn ready(&self) -> &MacReadyEdge<MacInterruptBank<AsWritten>> {
+    pub const fn ready(&self) -> &MacReadyEdge<MacInterruptBank<A>> {
         &self.rest.rest.rest
     }
 
     /// Its first interrupt bank.
-    pub const fn interrupts(&self) -> &MacInterruptBank<AsWritten> {
+    pub const fn interrupts(&self) -> &MacInterruptBank<A> {
         &self.ready().rest
     }
 }

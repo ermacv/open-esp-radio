@@ -46,7 +46,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
     tx_block_ack_transmitter_address_high_q4,
 };
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
 use oer_portable_values_bounded::bits::U32;
 
@@ -382,6 +382,18 @@ impl<A> MacTransmitQueues<A> {
 }
 
 impl<A: Answers> Answers for MacTransmitQueues<A> {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        self.rest.facts(region)
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        self.rest.resets(write)
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        self.rest.reset(region, block);
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == self.region {
             Self::written(self, write);

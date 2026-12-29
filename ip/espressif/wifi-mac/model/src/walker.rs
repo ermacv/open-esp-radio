@@ -28,7 +28,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl},
     rx_control, rx_descriptor_base, rx_last_descriptor, rx_next_descriptor,
 };
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::{
     DmaWindow, DmaWindowAddress,
     arena::{Brand, Device, Refused},
@@ -235,6 +235,18 @@ const LAST: Offset = offset!(rx_last_descriptor::OFFSET);
 const NEXT: Offset = offset!(rx_next_descriptor::OFFSET);
 
 impl<R: Reached, A: Answers> Answers for MacReceiveWalker<R, A> {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        self.rest.facts(region)
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        self.rest.resets(write)
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        self.rest.reset(region, block);
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if self.is(write.region, write.offset, BASE) {
             self.base.set(write.word);
