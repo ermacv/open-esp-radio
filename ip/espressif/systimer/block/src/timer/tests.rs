@@ -1,15 +1,18 @@
 //! The system timer over the journal of its accesses, and over host memory from SYSTIMER's
-//! base. The register offsets and masks are the generated ones.
+//! base.
 
 use std::vec::Vec;
 
 use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
-use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Probe, Read, Write, offset};
+use oer_portable_values_bounded::Index;
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
 use crate::registers::{
-    self, Outputs, SIZE, comp_load, conf, int_clr, int_ena, target_conf, target_hi, target_lo,
+    self, Outputs, SIZE, conf,
+    dictionaries::{ComparatorInterrupt, ComparatorWork},
+    target_conf::{PeriodMode, TimerUnitSel},
     unit0_op,
 };
 
@@ -35,7 +38,7 @@ impl Answers for Chip {
 
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if usize::try_from(read.offset.get()).is_ok_and(|offset| offset == unit0_op::OFFSET) {
+        if read.offset == offset!(unit0_op::OFFSET) {
             let valid = if self.valid {
                 unit0_op::TIMER_UNIT0_VALUE_VALID_MASK
             } else {
@@ -65,25 +68,100 @@ fn timer(log: &Log) -> SystemTimer<Hooked<'_, Log, Unit>, 16> {
     })
 }
 
-/// What `body` stores in the timer's words, in its order, by a word's offset.
+/// What a store in the timer's words did, a comparator by its number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// The counter's latch is asked.
+    Latch,
+    Mode(u8, PeriodMode, TimerUnitSel),
+    High(u8, u32),
+    Low(u8, u32),
+    Load(u8),
+    Work(conf::R),
+    Clear(u8),
+    Enable([ComparatorInterrupt; 3]),
+}
+
+/// What `log` holds, each store by its register's name.
+fn told(log: &Log) -> Vec<Step> {
+    macro_rules! part {
+        ($part:ident, $at:ident) => {
+            registers::$part::<Hooked<'_, Probe, Unit>>::new(Block::hooked_at($at, Unit))
+        };
+    }
+    macro_rules! mode {
+        ($number:literal) => {
+            |at: &Probe| {
+                let mode = part!(Group, at).read_target_conf(Index::constant::<$number>());
+                Step::Mode($number, mode.period_mode(), mode.timer_unit_sel())
+            }
+        };
+    }
+    macro_rules! strobe {
+        ($part:ident, $strobe:ident, $step:expr) => {
+            |at: &Probe| {
+                part!($part, at).$strobe();
+                $step
+            }
+        };
+    }
+    let told = log.told(&[
+        &strobe!(
+            CounterLatch,
+            trigger_unit0_op_timer_unit0_update,
+            Step::Latch
+        ),
+        &mode!(0),
+        &mode!(1),
+        &mode!(2),
+        &|at| Step::High(0, part!(Target0, at).read_target0_hi().hi().get()),
+        &|at| Step::High(1, part!(Target1, at).read_target1_hi().hi().get()),
+        &|at| Step::High(2, part!(Target2, at).read_target2_hi().hi().get()),
+        &|at| Step::Low(0, part!(Target0, at).read_target0_lo().lo()),
+        &|at| Step::Low(1, part!(Target1, at).read_target1_lo().lo()),
+        &|at| Step::Low(2, part!(Target2, at).read_target2_lo().lo()),
+        &strobe!(Target0, trigger_comp0_load_load, Step::Load(0)),
+        &strobe!(Target1, trigger_comp1_load_load, Step::Load(1)),
+        &strobe!(Target2, trigger_comp2_load_load, Step::Load(2)),
+        &|at| Step::Work(part!(Group, at).read_conf()),
+        &strobe!(
+            InterruptEvents,
+            trigger_int_clr_target0_int_clr,
+            Step::Clear(0)
+        ),
+        &strobe!(
+            InterruptEvents,
+            trigger_int_clr_target1_int_clr,
+            Step::Clear(1)
+        ),
+        &strobe!(
+            InterruptEvents,
+            trigger_int_clr_target2_int_clr,
+            Step::Clear(2)
+        ),
+        &|at| {
+            let word = part!(Group, at).read_int_ena();
+            Step::Enable([
+                word.target0_int_ena(),
+                word.target1_int_ena(),
+                word.target2_int_ena(),
+            ])
+        },
+    ]);
+    told.into_iter().map(|(_, step)| step).collect()
+}
+
+/// What `body` stores in the timer's words, in its order, but for the counter's latch.
 fn stores(
     valid: bool,
     body: impl for<'a> FnOnce(SystemTimer<Hooked<'a, Log, Unit>, 16>),
-) -> Vec<(usize, u32)> {
+) -> Vec<Step> {
     let log = JournalLog::new(Chip { valid });
     body(timer(&log));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| (usize::try_from(access.offset.get()).unwrap(), access.value))
-        .filter(|(offset, _)| *offset != unit0_op::OFFSET)
-        .collect()
+    let mut told = told(&log);
+    told.retain(|step| *step != Step::Latch);
+    told
 }
-
-const WORK: u32 =
-    conf::TARGET0_WORK_EN_MASK | conf::TARGET1_WORK_EN_MASK | conf::TARGET2_WORK_EN_MASK;
-const ENABLES: u32 =
-    int_ena::TARGET0_INT_ENA_MASK | int_ena::TARGET1_INT_ENA_MASK | int_ena::TARGET2_INT_ENA_MASK;
 
 /// The shared words are written once, the comparators' work behind their far targets and
 /// their interrupts last, each behind its stale cause's clear.
@@ -94,34 +172,37 @@ fn a_start_loads_far_targets_then_lets_the_comparators_work_and_raise() {
         assert_eq!(started.enables.work(), [true; 3], "read back as written");
         assert_eq!(started.enables.interrupts(), [true; 3]);
     });
-    let at = |offset: usize| {
-        stores
-            .iter()
-            .enumerate()
-            .filter(|(_, store)| store.0 == offset)
-            .map(|(at, store)| (at, store.1))
-            .collect::<Vec<_>>()
-    };
-    let (work, enables) = (at(conf::OFFSET), at(int_ena::OFFSET));
-    assert_eq!((work.len(), enables.len()), (1, 1), "each once: {stores:?}");
-    let at_reset = |offset| oer_ip_espressif_testing_words::SYSTIMER.at_reset(offset);
-    assert_eq!(
-        (work[0].1, enables[0].1),
-        (at_reset(offset!(conf::OFFSET)) | WORK, ENABLES)
-    );
-    assert_eq!(enables[0].0, stores.len() - 1, "the enables are the last");
+    let mut expected: Vec<_> = (0..3)
+        .map(|comparator| Step::Mode(comparator, PeriodMode::Target, TimerUnitSel::Unit0))
+        .collect();
     for comparator in 0..3 {
-        let load = at(comp_load::OFFSET + 4 * comparator);
-        assert!(load.len() == 1 && load[0].0 < work[0].0);
-        let [(high, far)] = at(target_hi::OFFSET + 8 * comparator)[..] else {
-            panic!("one target");
-        };
-        assert!(high < load[0].0 && far > 0, "years ahead");
-        assert_eq!(at(target_conf::OFFSET + 4 * comparator).len(), 1);
+        let far = stores.iter().find_map(|step| match step {
+            Step::High(of, far) if *of == comparator => Some(*far),
+            _ => None,
+        });
+        let far = far.filter(|far| *far > 0).expect("years ahead");
+        let low = stores.iter().find_map(|step| match step {
+            Step::Low(of, low) if *of == comparator => Some(*low),
+            _ => None,
+        });
+        expected.extend([
+            Step::High(comparator, far),
+            Step::Low(comparator, low.expect("a target")),
+            Step::Load(comparator),
+        ]);
     }
-    let clears = at(int_clr::OFFSET);
-    assert_eq!(clears.len(), 3);
-    assert!(clears.iter().all(|(at, _)| *at > work[0].0));
+    // The comparators' work over what the reset leaves beside it.
+    let beside = JournalLog::new(Chip { valid: true });
+    let mut group = registers::Group::new(Block::hooked_at(&beside, Unit));
+    group.modify_conf(|conf| {
+        conf.set_target0_work_en(ComparatorWork::Enabled)
+            .set_target1_work_en(ComparatorWork::Enabled)
+            .set_target2_work_en(ComparatorWork::Enabled);
+    });
+    expected.push(Step::Work(group.read_conf()));
+    expected.extend((0..3).map(Step::Clear));
+    expected.push(Step::Enable([ComparatorInterrupt::Enabled; 3]));
+    assert_eq!(stores, expected);
 }
 
 #[test]
@@ -137,12 +218,10 @@ fn a_latch_that_does_not_settle_starts_nothing() {
 #[test]
 fn a_load_writes_the_comparator_s_own_words_alone_and_strobes_last() {
     for comparator in 0..3 {
-        let mut before = 0;
         let stores = stores(true, |timer| {
             let Ok(Started { mut alarms, .. }) = timer.start() else {
                 panic!("the latch is valid");
             };
-            before = 1;
             let at = Count::new(0x000a_bcde_1234_5678);
             match comparator {
                 0 => alarms.alarm0.target.load(at),
@@ -150,14 +229,12 @@ fn a_load_writes_the_comparator_s_own_words_alone_and_strobes_last() {
                 _ => alarms.alarm2.target.load(at),
             }
         });
-        assert_eq!(before, 1);
-        let load = &stores[stores.len() - 3..];
         assert_eq!(
-            load,
+            stores[stores.len() - 3..],
             [
-                (target_hi::OFFSET + 8 * comparator, 0x000a_bcde),
-                (target_lo::OFFSET + 8 * comparator, 0x1234_5678),
-                (comp_load::OFFSET + 4 * comparator, comp_load::LOAD_MASK),
+                Step::High(comparator, 0x000a_bcde),
+                Step::Low(comparator, 0x1234_5678),
+                Step::Load(comparator),
             ]
         );
     }
@@ -173,11 +250,7 @@ fn each_interrupt_clears_its_own_bit_and_names_its_source() {
     });
     assert_eq!(
         stores[stores.len() - 3..],
-        [
-            (int_clr::OFFSET, int_clr::TARGET2_INT_CLR_MASK),
-            (int_clr::OFFSET, int_clr::TARGET0_INT_CLR_MASK),
-            (int_clr::OFFSET, int_clr::TARGET1_INT_CLR_MASK),
-        ]
+        [Step::Clear(2), Step::Clear(0), Step::Clear(1)]
     );
     struct Bound;
     impl Instance for Bound {
@@ -205,9 +278,5 @@ fn the_counter_strobes_its_update_alone() {
     let counter = timer(&log).counter;
     assert!(counter.valid());
     counter.update();
-    let last = log.accesses().pop().expect("the strobe");
-    assert_eq!(
-        (last.direction, last.value),
-        (Direction::Write, unit0_op::TIMER_UNIT0_UPDATE_MASK)
-    );
+    assert_eq!(told(&log).last(), Some(&Step::Latch));
 }

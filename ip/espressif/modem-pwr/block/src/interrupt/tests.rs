@@ -12,7 +12,7 @@ fn the_power_bank_enables_the_station_tbtt_alone() {
         .owners()
         .power_interrupts
         .enable_station_tbtt_interrupt();
-    assert_eq!(words.changes(), [(enable::OFFSET, 1 << 3)]);
+    assert_eq!(words.changes(), [(enable::OFFSET, enable::TBTT_0_MASK)]);
 }
 
 #[test]
