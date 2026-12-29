@@ -9,14 +9,17 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
+use oer_ip_espressif_modem_pwr_block::registers as power;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width, offset};
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{HandlerRaise, mac_entry};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Answers, Devices, Made, Pair, Start, Step, Structures};
 
@@ -131,31 +134,84 @@ fn run_ours<'c>(
 /// 4. **An entry ends behind three looks at a cause that stands**, its line closed. The vendor's turns
 ///    have no end. No case shows it, for his side would not end. This item comes from our decision.
 fn expected(case: Causes, vendor: &[Step]) -> Vec<Step> {
-    let mut bank = vendor.iter().filter_map(|step| match step {
-        Step::Access(access)
-            if access.region == regions::wifi_mac::REGION
-                && [words::INTERRUPT_STATUS, words::INTERRUPT_CLEAR].contains(&access.offset) =>
-        {
-            Some(*access)
-        }
-        _ => None,
-    });
-    let mut ours: Vec<RawAccess> = Vec::new();
+    let mut ours = left_out(vendor, &gone(case));
     if case.first & FATAL != 0 {
-        let sampled = bank.next();
-        ours.extend(sampled);
-        ours.extend(sampled.map(|sampled| RawAccess {
-            offset: words::INTERRUPT_RAW,
-            direction: Direction::Read,
-            value: case.first,
-            ..sampled
-        }));
-        ours.extend(bank.next());
-    } else if case.behind & !case.first != 0 {
-        // The sample, its clear and the look behind it.
-        ours.extend(bank.take(3));
-    } else {
-        ours.extend(bank);
+        // Behind the sample.
+        ours.insert(ours.len().min(1), raw(case.first));
     }
-    ours.into_iter().map(Step::Access).collect()
+    ours
 }
+
+/// The RAW word read as `causes` stand in it.
+fn raw(causes: u32) -> Step {
+    Step::Access(RawAccess {
+        region: regions::wifi_mac::REGION,
+        offset: words::INTERRUPT_RAW,
+        width: Width::Word,
+        direction: Direction::Read,
+        value: causes,
+    })
+}
+
+/// The status of the MAC's second bank.
+const SECOND_STATUS: Offset = Offset::new(0xc34);
+
+/// The power bank's status, its RAW word and the word that clears it.
+const POWER: [Offset; 3] = [
+    offset!(power::power_interrupt_status::OFFSET),
+    offset!(power::raw::OFFSET),
+    offset!(power::clear::OFFSET),
+];
+
+/// The vendor's steps that ours leaves out, turn by turn: what he asks of the two other banks at each look, what he
+/// clears in them behind each clear of the first, and the turns that ours does not take (2 and 3 of [`expected`]).
+pub(super) fn gone(case: Causes) -> Vec<Gone> {
+    let of_the_mac = |offset| (regions::wifi_mac::REGION, offset);
+    let [status, raised, clear] = POWER.map(|offset| (regions::modem_pwr::REGION, offset));
+    let looks = [
+        Gone::Read(of_the_mac(SECOND_STATUS)),
+        Gone::Read(status),
+        Gone::Read(raised),
+    ];
+    // Nothing stands in the power bank, so he stores zero twice.
+    let nothing = Gone::Store {
+        place: clear,
+        value: 0,
+    };
+    let clears = [
+        Gone::Change {
+            place: of_the_mac(words::SECOND_INTERRUPT_CLEAR),
+            clears: 0,
+            sets: COLOR_COLLISION,
+        },
+        nothing,
+        nothing,
+    ];
+    let look = Gone::Read(of_the_mac(words::INTERRUPT_STATUS));
+    let mut gone = looks.to_vec();
+    // Whether the turn is one of ours, from the first look on.
+    let mut ours = case.first != 0;
+    for (causes, turn) in [(case.first, 0), (case.behind, 1)] {
+        if causes == 0 {
+            continue;
+        }
+        if !ours {
+            gone.push(Gone::Store {
+                place: of_the_mac(words::INTERRUPT_CLEAR),
+                value: causes,
+            });
+        }
+        gone.extend(clears);
+        // The look behind this clear: a fatal cause ends ours before it, and another cause at it.
+        let fatal = causes & FATAL != 0;
+        if fatal || !ours {
+            gone.push(look);
+        }
+        ours = ours && !fatal && (turn == 1 || case.behind & !case.first == 0);
+        gone.extend(looks);
+    }
+    gone
+}
+
+/// The BSS color's collision, the second bank's one named cause.
+const COLOR_COLLISION: u32 = 1 << 12;
