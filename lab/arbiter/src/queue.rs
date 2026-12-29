@@ -7,14 +7,93 @@
 
 use std::time::Duration;
 
-use oer_lab_records::{claims::conflict, standing::Standing};
-
-use crate::{
-    balance,
-    state::{State, Ticket},
+use oer_lab_records::{
+    claims::{Claim, conflict, normalize},
+    readiness::Readiness,
+    standing::Standing,
 };
 
-/// The waiting tickets served before `ticket` that conflict with it, in
+use crate::{
+    balance, maintenance,
+    state::{Holder, State, Ticket},
+};
+
+/// What `ticket` may be granted: its claims, with one of its choices each where it has any.
+pub(crate) fn options(ticket: &Ticket) -> Vec<Vec<Claim>> {
+    if ticket.one_of.is_empty() {
+        return vec![ticket.claims.clone()];
+    }
+    let with = |choice: &Claim| {
+        let claims = ticket.claims.iter().chain([choice]);
+        normalize(&claims.cloned().collect::<Vec<_>>())
+    };
+    ticket.one_of.iter().map(with).collect()
+}
+
+/// All that `ticket` asks for, its choices among it.
+fn wanted(ticket: &Ticket) -> Vec<Claim> {
+    ticket
+        .claims
+        .iter()
+        .chain(&ticket.one_of)
+        .cloned()
+        .collect()
+}
+
+/// The choices of `ticket` that it could be given now: nobody holds them, they are ready, and no maintenance keeps
+/// them from its owner.
+fn free<'a>(state: &State, ticket: &'a Ticket) -> Vec<&'a Claim> {
+    let ready = |claim: &Claim| {
+        matches!(
+            state.readiness.get(&claim.resource),
+            None | Some(Readiness::Ready { .. })
+        )
+    };
+    let is_free = |claim: &&Claim| {
+        let claim = std::slice::from_ref(*claim);
+        claim.iter().all(ready)
+            && maintenance::refusal(&state.maintenance, &ticket.owner, claim).is_none()
+            && !state
+                .holders
+                .iter()
+                .any(|holder| conflict(&holder.ticket.claims, claim))
+    };
+    ticket.one_of.iter().filter(is_free).collect()
+}
+
+/// What `holder` has of what `ticket` waits for; of its choices only where none is free.
+pub(crate) fn in_the_way<'a>(state: &State, holder: &Holder, ticket: &'a Ticket) -> Vec<&'a Claim> {
+    let choices = match free(state, ticket).is_empty() {
+        true => ticket.one_of.as_slice(),
+        false => &[],
+    };
+    ticket
+        .claims
+        .iter()
+        .chain(choices)
+        .filter(|claim| conflict(std::slice::from_ref(claim), &holder.ticket.claims))
+        .collect()
+}
+
+/// Whether the waiting `earlier`, served first, keeps `claims` from a later one: by its own claims, and by the last of
+/// its choices that is free, so that it is left with one when the rest of its claims comes.
+fn keeps(state: &State, earlier: &Ticket, claims: &[Claim]) -> bool {
+    let free = free(state, earlier);
+    conflict(&earlier.claims, claims)
+        || (!free.is_empty()
+            && free
+                .iter()
+                .all(|choice| conflict(std::slice::from_ref(choice), claims)))
+}
+
+/// Whether `earlier`, served first, keeps all that `ticket` may be granted from it.
+pub(crate) fn keeps_all(state: &State, earlier: &Ticket, ticket: &Ticket) -> bool {
+    options(ticket)
+        .iter()
+        .all(|claims| keeps(state, earlier, claims))
+}
+
+/// The waiting tickets served before `ticket` that ask for something it asks for, in
 /// service order.
 pub(crate) fn ahead<'a>(state: &'a State, ticket: &Ticket) -> Vec<&'a Ticket> {
     let mut ahead = state
@@ -23,7 +102,7 @@ pub(crate) fn ahead<'a>(state: &'a State, ticket: &Ticket) -> Vec<&'a Ticket> {
         .filter(|other| {
             other.id != ticket.id
                 && balance::before(state, other, ticket)
-                && conflict(&other.claims, &ticket.claims)
+                && conflict(&wanted(other), &wanted(ticket))
         })
         .collect::<Vec<_>>();
     ahead.sort_by(|a, b| {
@@ -36,16 +115,27 @@ pub(crate) fn ahead<'a>(state: &'a State, ticket: &Ticket) -> Vec<&'a Ticket> {
     ahead
 }
 
-/// Whether the ticket `id` can be granted now.
-pub(crate) fn grantable(state: &State, id: u64) -> bool {
-    let Some(ticket) = state.queue.iter().find(|ticket| ticket.id == id) else {
-        return false;
-    };
+/// Whether the queue lets `ticket` be granted `claims`, one of its [`options`], now.
+pub(crate) fn lets(state: &State, ticket: &Ticket, claims: &[Claim]) -> bool {
     !state
         .holders
         .iter()
-        .any(|holder| conflict(&holder.ticket.claims, &ticket.claims))
-        && ahead(state, ticket).is_empty()
+        .any(|holder| conflict(&holder.ticket.claims, claims))
+        && !state.queue.iter().any(|other| {
+            other.id != ticket.id
+                && balance::before(state, other, ticket)
+                && keeps(state, other, claims)
+        })
+}
+
+/// Whether the ticket `id` can be granted now.
+pub(crate) fn grantable(state: &State, id: u64) -> bool {
+    let ticket = state.queue.iter().find(|ticket| ticket.id == id);
+    ticket.is_some_and(|ticket| {
+        options(ticket)
+            .iter()
+            .any(|claims| lets(state, ticket, claims))
+    })
 }
 
 /// The owner and balance of the waiting ticket that holder `id` blocks and
@@ -61,7 +151,7 @@ pub(crate) fn outranked_by(state: &State, id: u64, slice: Duration) -> Option<(S
         .queue
         .iter()
         .filter(|ticket| {
-            ticket.owner != holder.ticket.owner && conflict(&ticket.claims, &holder.ticket.claims)
+            ticket.owner != holder.ticket.owner && !in_the_way(state, holder, ticket).is_empty()
         })
         .map(|ticket| {
             (
@@ -90,11 +180,11 @@ pub(crate) struct Expected {
 /// holder that a waiting maintenance ticket conflicts with is preempted and
 /// ends within `grace`.
 pub(crate) fn expected_starts(state: &State, grace: Duration) -> Vec<Expected> {
-    let remaining = |ticket: &Ticket| {
+    let until_free = |claims: &[Claim]| {
         state
             .holders
             .iter()
-            .filter(|holder| conflict(&holder.ticket.claims, &ticket.claims))
+            .filter(|holder| conflict(&holder.ticket.claims, claims))
             .map(|holder| {
                 let end = holder.ticket.estimate.saturating_sub(holder.held);
                 // A waiting maintenance ticket preempts the holder.
@@ -105,6 +195,13 @@ pub(crate) fn expected_starts(state: &State, grace: Duration) -> Vec<Expected> {
                 if preempted { end.min(grace) } else { end }
             })
             .max()
+            .unwrap_or(Duration::ZERO)
+    };
+    // Of several choices the one that is free first.
+    let remaining = |ticket: &Ticket| {
+        let each = options(ticket).into_iter();
+        each.map(|claims| until_free(&claims))
+            .min()
             .unwrap_or(Duration::ZERO)
     };
     // Service order puts every ticket after those served before it, so each
@@ -163,6 +260,7 @@ mod tests {
             },
             enqueued: std::time::UNIX_EPOCH,
             claims,
+            one_of: Vec::new(),
             priority: Default::default(),
             run: None,
             scenarios: Vec::new(),

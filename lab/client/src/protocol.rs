@@ -32,13 +32,14 @@ use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::phone::PhoneOperation;
 use oer_lab_records::readiness::Readiness;
 use oer_lab_records::router::RouterOperation;
+use oer_lab_records::waiting::Waiting;
 use serde::{Deserialize, Serialize};
 
 /// The protocol version; another one is refused at the hello, before any
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds, the manifest of a flashed bundle among it: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 18;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -139,8 +140,12 @@ pub struct LeaseRequest {
     pub scenarios: Vec<String>,
     #[serde(default)]
     pub run: Option<String>,
-    /// None claims the whole stand.
+    /// None claims the whole stand, unless there is a choice.
     pub claims: Vec<Claim>,
+    /// Boards of which the lease takes one beside its claims, whichever comes free first: the service chooses as it
+    /// grants.
+    #[serde(default)]
+    pub one_of: Vec<Claim>,
     /// Stand maintenance and its reason: served first, preempting the
     /// holders it conflicts with.
     #[serde(default)]
@@ -170,7 +175,13 @@ pub enum Request {
     /// command inside a lease uses its resources without queueing.
     /// [`Reply::Granted`] carries a token of its own that allows `claims`
     /// only, for the commands it runs in turn.
-    Join { token: String, claims: Vec<Claim> },
+    Join {
+        token: String,
+        claims: Vec<Claim>,
+        /// Boards of which it is given the one that the lease holds, beside its claims.
+        #[serde(default)]
+        one_of: Vec<Claim>,
+    },
     /// End this connection's lease; [`Reply::Ended`] follows once its
     /// operations stopped and its resources' recoveries ended.
     Release,
@@ -356,13 +367,15 @@ pub enum Reply {
     /// another; never said of a request that is granted at once.
     Waiting {
         ticket: u64,
-        message: String,
+        waiting: Waiting,
     },
     /// The lease is granted, or joined. `token` lets the commands this
     /// client runs join it, for what this client holds.
     Granted {
         lease: u64,
         token: String,
+        /// What it holds, the board that was chosen for it among them.
+        claims: Vec<Claim>,
     },
     /// The service ended the lease for `reason`; its operations are being
     /// stopped.

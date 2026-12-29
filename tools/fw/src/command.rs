@@ -10,7 +10,7 @@ use std::{
 
 use oer_board_host_link::{Heard, Held, Naming, REOPENED, Voice};
 use oer_lab_access::{
-    self as access, Asked, Board, Program, Start, Uses, Way,
+    self as access, Asked, Program, Start, Uses, Way,
     console::{Stops, line},
 };
 use oer_os_process::deadline::Deadline;
@@ -64,13 +64,8 @@ pub fn way(parent: oer_os_process::Parent, root: &Path, asked: Asked) -> Result<
 const CHANGES: Uses = Uses::Changes(&SUPPORTED_CHIPS);
 
 /// Write `image`'s `bundle` into `board` and start it.
-fn write_image(
-    image: &str,
-    bundle: &ImageBundle,
-    board: &Board,
-    held: &access::Held,
-) -> Result<()> {
-    eprintln!("fw: writing {image} to {}", board.name());
+fn write_image(image: &str, bundle: &ImageBundle, held: &access::Held) -> Result<()> {
+    eprintln!("fw: writing {image} to {}", held.name());
     for segment in held.write(image, bundle)?.segments {
         eprintln!(
             "fw:   {:<16} {:#08x} {:>8} bytes",
@@ -152,16 +147,17 @@ pub fn run(
     choice: &image::Choice,
 ) -> Result<ExitCode> {
     let board = way.board(named, CHANGES)?;
-    eprintln!("fw: building {image} for board {}", board.name());
+    eprintln!("fw: building {image}, for {}", board.name());
     // Before the board is held: a broken check ends the command here.
     let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
+    image::print_summary(image, &bundle, &report)?;
     let told = told(broken, image, Some(&report));
     let held_board = way.hold(&board)?;
-    write_image(image, &bundle, &board, &held_board)?;
+    write_image(image, &bundle, &held_board)?;
     if oer_build_image_build::console::of_image(parent, root, image)?
         == oer_build_image_build::console::Console::Hil
     {
-        let code = hil_run(image, &board, held_board, &bundle, timeout)?;
+        let code = hil_run(image, held_board, &bundle, timeout)?;
         eprintln!("fw: ran {image}{told}");
         return Ok(code);
     }
@@ -176,7 +172,7 @@ pub fn run(
     let mut reader = Monitor::new(None);
     eprintln!(
         "fw: starting {image} on {} and reading its console, for {}s at most",
-        board.name(),
+        held_board.name(),
         timeout.as_secs()
     );
     let mut console = follow(&held_board, Start::Resets)?;
@@ -299,7 +295,6 @@ fn print_notes(link: &oer_board_host_link::Link, held: &Held<'_, '_>) {
 /// the built image booted and said Hello within `timeout` (0), or not (2).
 fn hil_run(
     image: &str,
-    board: &Board,
     held_board: access::Held,
     bundle: &ImageBundle,
     timeout: Duration,
@@ -327,7 +322,7 @@ fn hil_run(
     eprintln!(
         "fw: starting {image} on {}, which speaks over the host link: waiting {}s for its Hello; \
          its verdict is its scenario's (`cargo hil run`)",
-        board.name(),
+        held_board.name(),
         timeout.as_secs()
     );
     let mut link = open(Start::Resets)?;
@@ -405,7 +400,7 @@ pub fn monitor(way: &Way, root: &Path, named: Option<&str>, watched: &Watched) -
     };
 
     let held_board = way.hold(&board)?;
-    eprintln!("fw: console of {}", board.name());
+    eprintln!("fw: console of {}", held_board.name());
     let mut console = follow(&held_board, start)?;
     let bounded = watched.within.is_some() || watched.until.is_some();
     let mut kept = match bounded {
@@ -490,7 +485,7 @@ pub fn reset(way: &Way, named: Option<&str>) -> Result<ExitCode> {
     let said = held.reset(access::Reset::Rts)?;
     println!(
         "fw: {} reset into its image: {}",
-        board.name(),
+        held.name(),
         said.as_deref().unwrap_or("its ROM said no line")
     );
     Ok(let_go(held, ExitCode::SUCCESS))
@@ -506,6 +501,7 @@ pub fn build(
 ) -> Result<()> {
     let image::Built { bundle, report } =
         image::build(parent, root, image_name, broken, binary, choice)?;
+    image::print_tables(&bundle)?;
     for segment in bundle.segments() {
         eprintln!(
             "fw:   {:<16} {:#08x} {}",
@@ -548,11 +544,12 @@ pub fn flash_image(
         (None, _) => {
             let (bundle, report) =
                 image::held(&oer_os_files::Host, root, image_name, broken, layout_seed)?;
+            image::print_summary(image_name, &bundle, &report)?;
             (bundle, Some(report))
         }
     };
     let held = way.hold(&board)?;
-    write_image(image_name, &bundle, &board, &held)?;
+    write_image(image_name, &bundle, &held)?;
     let code = let_go(held, ExitCode::SUCCESS);
     eprintln!(
         "fw: wrote {image_name}{}",

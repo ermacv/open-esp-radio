@@ -10,6 +10,23 @@
 use oer_lab_records::claims::Claim;
 use oer_lab_records::maintenance::{Maintenance, STAND_SERVICE};
 
+/// Why `entries` keep a request of `owner` from its grant, whichever of `one_of` it is given beside `claims`: none
+/// where one of its choices is left.
+pub fn refuses_every(
+    entries: &[Maintenance],
+    owner: &str,
+    (claims, one_of): (&[Claim], &[Claim]),
+) -> Option<String> {
+    if let Some(refused) = refusal(entries, owner, claims) {
+        return Some(refused);
+    }
+    let each = one_of
+        .iter()
+        .map(|claim| refusal(entries, owner, std::slice::from_ref(claim)));
+    let refused = each.collect::<Option<Vec<_>>>()?;
+    (!refused.is_empty()).then(|| refused.join("; "))
+}
+
 /// Why `owner`'s request for `claims` may not be served while `entries`
 /// keep boards out of service.
 pub fn refusal(entries: &[Maintenance], owner: &str, claims: &[Claim]) -> Option<String> {

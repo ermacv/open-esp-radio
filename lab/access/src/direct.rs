@@ -24,7 +24,7 @@ use oer_lab_model::Stand;
 use crate::{
     Program, Result,
     console::{Console, of_port},
-    select::{Listed, Now, Uses},
+    select::{Listed, Now, Uses, who_holds},
     taken,
 };
 
@@ -75,6 +75,33 @@ fn stand() -> Result<Option<Stand>> {
     }
 }
 
+/// The first of `boards` that `hold` has, passing over those that are used or of another chip.
+///
+/// # Errors
+/// There is none: who uses each; or one could not be asked.
+pub(crate) fn first<T>(
+    boards: &[Listed],
+    mut hold: impl FnMut(&Listed) -> std::result::Result<T, NotHad>,
+) -> Result<(Listed, T)> {
+    let mut used = Vec::new();
+    let mut other = None;
+    for board in boards {
+        match hold(board) {
+            Ok(held) => return Ok((board.clone(), held)),
+            Err(NotHad::Used(by)) => used.push(Listed {
+                now: Now::Used(by),
+                ..board.clone()
+            }),
+            Err(NotHad::Other(why)) => other = Some(why),
+            Err(NotHad::Failed(why)) => return Err(why),
+        }
+    }
+    match (used.is_empty(), other) {
+        (true, Some(why)) => Err(why.into()),
+        _ => Err(format!("{}\nrun this again once one is let go", who_holds(&used)).into()),
+    }
+}
+
 /// A board that this process holds. The kernel lets it go with this value, or with the process.
 pub(crate) struct Direct {
     _hold: Hold,
@@ -88,6 +115,16 @@ pub(crate) struct Direct {
     root: PathBuf,
 }
 
+/// Why a board is not held.
+#[derive(Debug)]
+pub(crate) enum NotHad {
+    /// Somebody uses it, by name.
+    Used(String),
+    /// Its ROM said a chip that the command does not take.
+    Other(String),
+    Failed(Box<dyn std::error::Error + Send + Sync>),
+}
+
 /// Hold `mac` in `holds` for `command`.
 ///
 /// # Errors
@@ -97,11 +134,13 @@ pub(crate) fn held(
     name: &str,
     mac: &DeviceId,
     command: &str,
-) -> std::result::Result<Hold, String> {
+) -> std::result::Result<Hold, NotHad> {
     let by = format!("`{command}` (process {})", std::process::id());
     holds.hold(mac, &by).map_err(|why| match why {
-        NotHeld::Taken { by } => format!("board {name} is used by {by}"),
-        NotHeld::Unknown(why) => format!("whether board {name} is used is not known: {why}"),
+        NotHeld::Taken { by } => NotHad::Used(by),
+        NotHeld::Unknown(why) => {
+            NotHad::Failed(format!("whether board {name} is used is not known: {why}").into())
+        }
     })
 }
 
@@ -112,10 +151,11 @@ impl Direct {
         (name, board): (&str, &Listed),
         uses: Uses,
         program: &Program,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, NotHad> {
         let root = program.root.as_path();
+        let holds = Files::open().map_err(NotHad::Failed)?;
         let mut direct = Self {
-            _hold: held(&Files::open()?, name, &board.mac, &program.command)?,
+            _hold: held(&holds, name, &board.mac, &program.command)?,
             mac: board.mac.clone(),
             chip: board.chip.clone(),
             parent: program.parent,
@@ -123,18 +163,24 @@ impl Direct {
             root: root.to_owned(),
         };
         if let (Uses::Changes(_), None) = (uses, &board.chip) {
-            let espflash = flash::detect(&direct.port()?)?;
-            let chip = Profile::all(&oer_os_files::Host, root)?
-                .into_iter()
-                .find(|profile| profile.facts.espflash_chip == espflash)
-                .map_or(espflash, |profile| profile.facts.id);
-            device::remember_chip(&oer_os_files::Host, &board.mac, &chip)?;
+            let chip = direct.asked(root).map_err(NotHad::Failed)?;
             if !uses.takes(Some(&chip)) {
-                return Err(uses.refuses(name, &chip).into());
+                return Err(NotHad::Other(uses.refuses(name, &chip)));
             }
             direct.chip = Some(chip);
         }
         Ok(direct)
+    }
+
+    /// Its chip, as its ROM says it; it is remembered.
+    fn asked(&self, root: &Path) -> Result<String> {
+        let espflash = flash::detect(&self.port()?)?;
+        let chip = Profile::all(&oer_os_files::Host, root)?
+            .into_iter()
+            .find(|profile| profile.facts.espflash_chip == espflash)
+            .map_or(espflash, |profile| profile.facts.id);
+        device::remember_chip(&oer_os_files::Host, &self.mac, &chip)?;
+        Ok(chip)
     }
 
     /// The board's port now, also a moment behind a reset that took its USB away.
@@ -237,21 +283,40 @@ mod tests {
             .hold(&mac, "lease #7 of ann: cargo hil run aes")
             .unwrap();
         let asks = || held(&holds, "mine", &mac, "cargo fw monitor");
-        let refused = asks().err().unwrap();
-        assert_eq!(
-            refused,
-            "board mine is used by lease #7 of ann: cargo hil run aes"
-        );
+        let by = |refused: Option<NotHad>| match refused {
+            Some(NotHad::Used(by)) => by,
+            _ => panic!("it is used"),
+        };
+        assert_eq!(by(asks().err()), "lease #7 of ann: cargo hil run aes");
         lent.release().unwrap();
         let ours = asks().unwrap();
         // And the second command of the same person.
-        assert!(
-            asks()
-                .err()
-                .unwrap()
-                .contains("`cargo fw monitor` (process ")
-        );
+        assert!(by(asks().err()).contains("`cargo fw monitor` (process "));
         drop(ours);
         assert!(asks().is_ok());
+    }
+
+    /// Nothing waits on this way: the first that may be held is taken, and where none is, all of them are named.
+    #[test]
+    fn the_first_that_may_be_held_is_taken_and_where_none_is_each_holder_is_named() {
+        let board = |last: u8| Listed {
+            id: Some(format!("board-{last}")),
+            mac: DeviceId::parse(&format!("02:00:00:00:00:{last:02x}")).unwrap(),
+            chip: None,
+            port: None,
+            now: Now::Free,
+        };
+        let boards = [board(1), board(2), board(3)];
+        let taken = first(&boards, |board| match board.name() {
+            "board-1" => Err(NotHad::Used("ann".to_owned())),
+            "board-2" => Err(NotHad::Other("another chip".to_owned())),
+            _ => Ok(()),
+        });
+        assert_eq!(taken.unwrap().0.name(), "board-3");
+        let none = first::<()>(&boards, |_| Err(NotHad::Used("ann".to_owned())));
+        let told = none.unwrap_err().to_string();
+        assert!(told.contains("board-1 is used by ann") && told.contains("board-3 is used by ann"));
+        let other = first::<()>(&boards, |_| Err(NotHad::Other("another chip".to_owned())));
+        assert_eq!(other.unwrap_err().to_string(), "another chip");
     }
 }

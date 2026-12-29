@@ -205,8 +205,8 @@ fn lease_claims(
         }
         (false, false) => {}
     }
-    let mut claims = boards
-        .iter()
+    let named = boards.iter().filter(|board| *board != oer_lab_model::ANY);
+    let mut claims = named
         .map(|board| {
             Ok(oer_lab_records::claims::Claim::board(
                 &file.resolve(board)?.device_id()?,
@@ -223,10 +223,30 @@ fn lease_claims(
             mode,
         });
     }
-    if claims.is_empty() {
+    if claims.is_empty() && boards.is_empty() {
         return Err("--air none needs --board: the lease would claim nothing".into());
     }
     Ok(claims)
+}
+
+/// The boards of `attached` that `stand` lets be a device under test, for a lease of one of them.
+fn under_test(
+    stand: &oer_lab_model::Stand,
+    attached: &[oer_lab_client::protocol::AttachedBoard],
+) -> Result<Vec<oer_lab_records::claims::Claim>> {
+    let is_one = |mac: &str| {
+        let entry = stand.board_by_mac(mac);
+        entry.is_some_and(|board| board.has_role(oer_lab_model::BoardRole::Dut))
+    };
+    let boards = attached
+        .iter()
+        .filter(|board| is_one(&board.mac))
+        .map(|board| oer_lab_records::claims::Claim::board(&board.mac))
+        .collect::<Vec<_>>();
+    match boards.is_empty() {
+        true => Err("no board that may be a device under test is plugged in".into()),
+        false => Ok(boards),
+    }
 }
 
 /// The `cargo stand` arguments of a leased command that is itself a stand
@@ -257,8 +277,8 @@ fn check_stand_arguments(args: &[OsString]) -> Result<()> {
 #[command(name = "cargo stand lease", no_binary_name = true)]
 pub(crate) struct LeaseCli {
     /// A board the command uses, by registered name, chip or MAC;
-    /// repeatable.
-    #[arg(long = "board", value_name = "NAME|MAC")]
+    /// repeatable. `any` alone is the first board that comes free of those that may be a device under test.
+    #[arg(long = "board", value_name = "NAME|MAC|any")]
     boards: Vec<String>,
     /// Claim the whole stand: every board, fixture and the air.
     #[arg(long)]
@@ -426,11 +446,21 @@ pub(crate) fn lease(
     let owner = options.owner(parent, ctx)?;
     let stand =
         oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
-    let mut client = crate::service::lease(
-        owner.clone(),
-        work.clone(),
-        lease_claims(&cli.boards, cli.air, cli.stand, &stand)?,
-    )?;
+    let any = cli.boards.iter().any(|board| board == oer_lab_model::ANY);
+    if any && cli.boards.len() > 1 {
+        return Err("`--board any` is one board: it stands alone".into());
+    }
+    let one_of = match any {
+        true => under_test(&stand, &crate::service::client()?.inventory()?)?,
+        false => Vec::new(),
+    };
+    let claims = lease_claims(&cli.boards, cli.air, cli.stand, &stand)?;
+    let asked = (claims, one_of.clone());
+    let (mut client, held) = crate::service::lease_of_one(owner.clone(), work.clone(), asked)?;
+    if let Some(given) = one_of.iter().find(|board| held.contains(board)) {
+        let mac = given.resource.trim_start_matches("board:");
+        eprintln!("stand: took {}", stand.label(mac));
+    }
     let ended = crate::service::command(parent, &client, ctx, &cli.command, &owner)?;
     let (code, succeeded) = match ended {
         crate::service::Ended::Exited(code, succeeded) => (code, succeeded),

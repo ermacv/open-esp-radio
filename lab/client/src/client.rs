@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use oer_lab_records::claims::Claim;
+use oer_lab_records::{claims::Claim, waiting::Waiting};
 
 use crate::protocol::{
     Frame, INPUT_WINDOW, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -129,6 +129,17 @@ pub struct Granted {
     pub lease: u64,
     /// Lets a command inside the lease join it.
     pub token: String,
+    /// What it holds, the board that was chosen for it among them.
+    pub claims: Vec<Claim>,
+}
+
+/// What one that waits for a lease hears.
+#[derive(Clone, Copy, Debug)]
+pub enum Waited<'a> {
+    /// What it waits for now: said first, and again whenever that is another.
+    For(&'a Waiting),
+    /// It waits still: said a few times a second.
+    Still,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -348,25 +359,31 @@ pub fn prepare(parent: oer_os_process::Parent, claims: &[Claim]) -> Result<()> {
         })
 }
 
-/// The outcome of the one `cargo stand follow` this process runs.
+/// The outcome of the first `cargo stand follow` this process runs.
 static FOLLOWED: std::sync::OnceLock<Result<()>> = std::sync::OnceLock::new();
+
+/// Have the service follow the caller's tree.
+fn follow(parent: oer_os_process::Parent) -> Result<()> {
+    oer_os_process::run(
+        parent,
+        oer_os_process::Program::new("cargo").args(["stand", "follow"]),
+    )
+    .map_err(|error| format!("`cargo stand follow` failed: {error}"))
+}
 
 impl Client {
     /// Connect to the service as `client`, once the service follows this
     /// tree: the first connection of the process runs `cargo stand follow`
     /// in it, which ends a service of another run or protocol when it holds
-    /// nothing and starts this tree's (`oer-lab-stand`).
+    /// nothing and starts this tree's (`oer-lab-stand`). A command builds for minutes between two connections, and
+    /// another tree's service may have come meanwhile: one that does not take this client is followed again, once.
     pub fn open(parent: oer_os_process::Parent, client: &str) -> Result<Self> {
-        FOLLOWED
-            .get_or_init(|| {
-                oer_os_process::run(
-                    parent,
-                    oer_os_process::Program::new("cargo").args(["stand", "follow"]),
-                )
-                .map_err(|error| format!("`cargo stand follow` failed: {error}"))
-            })
-            .clone()?;
-        Self::connect(Self::stream()?, client)
+        FOLLOWED.get_or_init(|| follow(parent)).clone()?;
+        let connect = || Self::connect(Self::stream()?, client);
+        connect().or_else(|_| {
+            follow(parent)?;
+            connect()
+        })
     }
 
     /// A stream to the service's socket.
@@ -543,19 +560,19 @@ impl Client {
         }
     }
 
-    /// Queue for a lease and wait for it; `waiting` sees each report. A
+    /// Queue for a lease and wait for it; `waiting` hears each report, and that it waits still. A
     /// command inside a lease (its token in [`crate::protocol::LEASE_ENV`])
     /// joins that lease instead, for the claims it covers.
     pub fn acquire(
         &mut self,
         lease: LeaseRequest,
-        waiting: &mut dyn FnMut(&str),
+        waiting: &mut dyn FnMut(Waited<'_>),
     ) -> Result<Granted> {
         if let Some(token) = std::env::var(crate::protocol::LEASE_ENV)
             .ok()
             .filter(|token| !token.is_empty())
         {
-            let granted = self.join(&token, lease.claims)?;
+            let granted = self.join(&token, lease.claims, lease.one_of)?;
             self.joined = true;
             return Ok(granted);
         }
@@ -569,6 +586,7 @@ impl Client {
                     if oer_os_process::cancellation_requested() {
                         return Err("cancelled while waiting for the lease".to_owned());
                     }
+                    waiting(Waited::Still);
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -576,10 +594,18 @@ impl Client {
                 }
             };
             match reply {
-                Reply::Waiting { message, .. } => waiting(&message),
-                Reply::Granted { lease, token } => {
+                Reply::Waiting { waiting: now, .. } => waiting(Waited::For(&now)),
+                Reply::Granted {
+                    lease,
+                    token,
+                    claims,
+                } => {
                     self.token = Some(token.clone());
-                    return Ok(Granted { lease, token });
+                    return Ok(Granted {
+                        lease,
+                        token,
+                        claims,
+                    });
                 }
                 Reply::Refused { reason } => return Err(reason),
                 other => return Err(format!("unexpected reply to acquire: {other:?}")),
@@ -587,16 +613,25 @@ impl Client {
         }
     }
 
-    /// Work under the lease `token` names, for `claims` it holds.
-    pub fn join(&mut self, token: &str, claims: Vec<Claim>) -> Result<Granted> {
+    /// Work under the lease `token` names, for `claims` it holds and the one of `one_of` that it holds.
+    pub fn join(&mut self, token: &str, claims: Vec<Claim>, one_of: Vec<Claim>) -> Result<Granted> {
         self.send(&Request::Join {
             token: token.to_owned(),
             claims,
+            one_of,
         })?;
         match self.reply()? {
-            Reply::Granted { lease, token } => {
+            Reply::Granted {
+                lease,
+                token,
+                claims,
+            } => {
                 self.token = Some(token.clone());
-                Ok(Granted { lease, token })
+                Ok(Granted {
+                    lease,
+                    token,
+                    claims,
+                })
             }
             Reply::Refused { reason } => Err(reason),
             other => Err(format!("unexpected reply to join: {other:?}")),
@@ -1053,18 +1088,18 @@ mod tests {
 
     #[test]
     fn this_client_is_refused_by_a_service_of_protocol_5_before_any_operation() {
-        assert_eq!(PROTOCOL, 17);
+        assert_eq!(PROTOCOL, 18);
         let (client_end, service_end) = UnixStream::pair().unwrap();
         let service = old_service(service_end);
         let error = Client::connect(client_end, "beacon-stamp").err().unwrap();
         assert!(
-            error.contains("protocol 17") && error.contains("cargo stand install"),
+            error.contains("protocol 18") && error.contains("cargo stand install"),
             "{error}"
         );
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 17, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 18, .. }));
     }
 
     #[test]

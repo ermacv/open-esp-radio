@@ -92,7 +92,8 @@ impl From<By> for oer_lab_access::Asked {
 /// Which board, and the way to it.
 #[derive(clap::Args, Clone, Debug)]
 struct At {
-    /// The board: its MAC, its port, or its name in the stand file. The only one that fits needs no name.
+    /// The board: its MAC, its port, or its name in the stand file; `any` is the first that comes free. The only one
+    /// that fits needs no name.
     #[arg(long)]
     board: Option<String>,
     #[command(flatten)]

@@ -127,20 +127,32 @@ fn publish(
 
 /// A lease of `claims` for `owner`'s `work`; it ends when the client drops.
 pub(crate) fn lease(owner: String, work: String, claims: Vec<Claim>) -> Result<Client> {
+    lease_of_one(owner, work, (claims, Vec::new())).map(|(client, _)| client)
+}
+
+/// The same with the one of `one_of` that comes free first, and what the lease holds.
+pub(crate) fn lease_of_one(
+    owner: String,
+    work: String,
+    (claims, one_of): (Vec<Claim>, Vec<Claim>),
+) -> Result<(Client, Vec<Claim>)> {
     let mut client = client()?;
-    client.acquire(
+    let mut shown = oer_lab_client::shown::Shown::new("stand");
+    let granted = client.acquire(
         LeaseRequest {
             owner,
             work,
             scenarios: Vec::new(),
             run: None,
             claims,
+            one_of,
             maintenance: None,
             divisible: false,
         },
-        &mut |message| eprintln!("stand: {message}"),
+        &mut |waited| shown.hears(waited),
     )?;
-    Ok(client)
+    drop(shown);
+    Ok((client, granted.claims))
 }
 
 /// How a leased command ended.

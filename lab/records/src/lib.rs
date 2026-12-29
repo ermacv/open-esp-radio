@@ -32,3 +32,4 @@ pub mod station;
 pub mod station_link;
 pub mod status;
 pub mod unknown;
+pub mod waiting;
