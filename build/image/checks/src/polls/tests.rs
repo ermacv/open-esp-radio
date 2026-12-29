@@ -19,6 +19,12 @@ fn cached() -> Reads {
     }
 }
 
+fn table() -> Reads {
+    Reads::JumpTable {
+        addresses: vec![PSRAM],
+    }
+}
+
 fn of(poll: Poll) -> Polls {
     Polls { polls: vec![poll] }
 }
@@ -36,23 +42,51 @@ fn an_address_is_cached_where_one_of_its_values_lies_behind_the_cache() {
     };
     let last = PSRAM + 0xfff;
     assert_eq!(
-        reads(&exact(&[last]), &region),
+        reads(&exact(&[last]), &region, &[]),
         Reads::Cached {
             addresses: vec![last]
         }
     );
     assert_eq!(
-        reads(&exact(&[last + 1]), &region),
+        reads(&exact(&[last + 1]), &region, &[]),
         Reads::Uncached {
             addresses: vec![last + 1]
         }
     );
     assert!(matches!(
-        reads(&exact(&[SRAM, PSRAM]), &region),
+        reads(&exact(&[SRAM, PSRAM]), &region, &[]),
         Reads::Cached { .. }
     ));
-    assert_eq!(reads(&LoadAddress::Stack, &region), Reads::Stack);
-    assert_eq!(reads(&LoadAddress::Unread, &region), Reads::Unread);
+    assert_eq!(reads(&LoadAddress::Stack, &region, &[]), Reads::Stack);
+    assert_eq!(reads(&LoadAddress::Unread, &region, &[]), Reads::Unread);
+}
+
+/// A `match` whose arm the compiler knows reads one word of its jump table: by the place of the word, and only where
+/// every value of the address is such a word.
+#[test]
+fn a_word_of_a_jump_table_is_told_apart() {
+    let region = [Region::new(PSRAM, 0x1000).expect("a region")];
+    let at = oer_portable_values_address_space::Address::new;
+    let tables = [Table {
+        start: at(PSRAM + 0x10),
+        words: Some(vec![PSRAM; 2]),
+    }];
+    let read = |addresses: &[u32]| {
+        let exact = addresses.iter().map(|&address| at(address)).collect();
+        reads(&LoadAddress::Exact(exact), &region, &tables)
+    };
+    let (first, last, behind) = (PSRAM + 0x10, PSRAM + 0x14, PSRAM + 0x18);
+    assert_eq!(
+        read(&[first, last]),
+        Reads::JumpTable {
+            addresses: vec![first, last]
+        }
+    );
+    for addresses in [vec![behind], vec![last, behind], vec![PSRAM]] {
+        assert_eq!(read(&addresses), Reads::Cached { addresses });
+    }
+    // The SRAM is lawful, whoever reads it.
+    assert!(matches!(read(&[SRAM]), Reads::Uncached { .. }));
 }
 
 #[test]
@@ -66,6 +100,8 @@ fn a_wait_on_a_cached_a_stack_s_or_an_unread_word_is_refused_and_an_update_is_no
         (cached(), Ends::Settles, true),
         (uncached(), Ends::Waits, true),
         (uncached(), Ends::Counts, true),
+        (table(), Ends::Waits, false),
+        (table(), Ends::Counts, true),
         (Reads::Stack, Ends::Waits, false),
         (Reads::Stack, Ends::Counts, true),
         (Reads::Unread, Ends::Waits, false),

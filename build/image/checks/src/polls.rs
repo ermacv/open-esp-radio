@@ -8,7 +8,9 @@
 //! the cache is the chip's map.
 //!
 //! What it refuses: a load of an address behind the cache in a loop that
-//! waits or counts; a loop that waits and whose address the analysis cannot
+//! waits or counts, but the load of a compiler's jump table in one that counts:
+//! that is a `match` in a loop over something else, whose end does not hang on the
+//! table, which nobody writes; a loop that waits and whose address the analysis cannot
 //! read, since the silence would hide the first; and one that waits while it
 //! loads from its own stack, which may lie in the cached memory. An atomic
 //! update goes round only while another writes, and is lawful anywhere. What
@@ -23,23 +25,30 @@ use std::collections::BTreeSet;
 
 use oer_build_chip_facts::Region;
 use oer_build_image_report::polls::{Ends, Poll, Polls, Reads};
-use oer_build_image_stack::{Lines, LoadAddress, Turns};
+use oer_build_image_stack::{Lines, LoadAddress, Turns, jump_tables::Table};
 
 use crate::Result;
 use crate::stack::Image;
 
-/// What a load at `address` reads, `cached` the regions behind the data cache.
-fn reads(address: &LoadAddress, cached: &[Region]) -> Reads {
+/// What a load at `address` reads, `cached` the regions behind the data cache and `tables` the image's jump tables.
+fn reads(address: &LoadAddress, cached: &[Region], tables: &[Table]) -> Reads {
     match address {
-        LoadAddress::Exact(addresses) => {
-            let addresses: Vec<u32> = addresses.iter().map(|address| address.get()).collect();
+        LoadAddress::Exact(at) => {
+            let dispatches = at
+                .iter()
+                .all(|&address| tables.iter().any(|table| table.holds(address)));
+            let addresses: Vec<u32> = at.iter().map(|address| address.get()).collect();
             if addresses.iter().any(|&address| {
                 let (start, end) = (u64::from(address), u64::from(address) + 1);
                 cached
                     .iter()
                     .any(|region| region.contains_range(start, end))
             }) {
-                Reads::Cached { addresses }
+                if dispatches {
+                    Reads::JumpTable { addresses }
+                } else {
+                    Reads::Cached { addresses }
+                }
             } else {
                 Reads::Uncached { addresses }
             }
@@ -72,7 +81,7 @@ pub(crate) fn part(image: &Image, cached: &[Region], root: &std::path::Path) -> 
                 source: lines
                     .source_line(poll.site)?
                     .map(|line| line.strip_prefix(&root).map_or(line.clone(), str::to_owned)),
-                reads: reads(&poll.address, cached),
+                reads: reads(&poll.address, cached, &image.jump_tables),
                 ends: match poll.turns {
                     Turns::Wait => Ends::Waits,
                     Turns::Count => Ends::Counts,
@@ -90,10 +99,12 @@ pub(crate) fn part(image: &Image, cached: &[Region], root: &std::path::Path) -> 
 fn forbidden(poll: &Poll) -> bool {
     match (&poll.reads, poll.ends) {
         (Reads::Cached { .. }, Ends::Waits | Ends::Counts)
-        | (Reads::Stack | Reads::Unread, Ends::Waits) => true,
+        | (Reads::JumpTable { .. } | Reads::Stack | Reads::Unread, Ends::Waits) => true,
         (Reads::Uncached { .. }, _)
         | (Reads::Cached { .. }, Ends::Settles)
-        | (Reads::Stack | Reads::Unread, Ends::Counts | Ends::Settles) => false,
+        | (Reads::JumpTable { .. } | Reads::Stack | Reads::Unread, Ends::Counts | Ends::Settles) => {
+            false
+        }
     }
 }
 

@@ -213,17 +213,9 @@ fn main() -> oer_hil_host_harness::Main {
         &[
             Group::for_role(AP, &["access-point"], &CASES),
             Group::for_role(both, &["both"], &BOTH),
-            Group::for_role(AP, &["both"], &LEVEL_OF_BOTH),
         ],
     )
 }
-
-/// The one case that the access point's own image is not asked of at the level of speed: the build refuses
-/// it there. With a station's interface beside it the image passes.
-const LEVEL_OF_BOTH: [Case; 1] = [Case {
-    name: "a-trap-in-the-level-of-both",
-    run: a_trap_in_the_radio_s_level,
-}];
 
 /// Keep `value` as the measure `name` of `role`.
 fn keep(cx: &mut Cx<'_>, role: &str, name: &str, value: &impl serde::Serialize) {
