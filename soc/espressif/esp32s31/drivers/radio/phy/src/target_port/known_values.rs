@@ -12,6 +12,9 @@ use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
+/// MEASURE: whether the registration writes none of them.
+pub static TRIAL_SKIPS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 use crate::{
     analog::i2c::known_analog_values,
     fault::PhyFault,
@@ -46,6 +49,9 @@ pub fn known_values<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
+    if TRIAL_SKIPS.load(core::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
     crate::hardware::clear_phy_tx_dc_measurement(registers);
     crate::calibration::estimator::disable(counter, registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)

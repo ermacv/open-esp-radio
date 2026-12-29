@@ -73,6 +73,12 @@ impl Breaker {
     }
 
     pub(crate) fn arm(&self, how: TrialFailure, at: u32) {
+        let skips = &oer_soc_espressif_esp32s31_drivers_radio_phy::TRIAL_SKIPS;
+        match how {
+            TrialFailure::Skip => skips.store(true, core::sync::atomic::Ordering::SeqCst),
+            TrialFailure::Write => skips.store(false, core::sync::atomic::Ordering::SeqCst),
+            TrialFailure::Time | TrialFailure::TimeHeld | TrialFailure::Gate => {}
+        }
         self.begun.set(0);
         self.armed.set(Some((how, at)));
     }

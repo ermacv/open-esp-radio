@@ -452,3 +452,37 @@ pub(crate) fn known(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     verdict(&failed)
 }
+
+/// The same rounds with the known values written and without, in turn in one boot: a registration that nothing failed
+/// before, one behind a failure around the loopback's writes, one behind a failure of a stage.
+pub(crate) fn compared(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    down(cx, "first")?;
+    let found = found(cx)?;
+    let around: Vec<u32> = loopback_polls(&found).into_iter().collect();
+    let stages: Vec<u32> = found
+        .iter()
+        .map(|(_, one)| one.at)
+        .filter(|at| *at > 100)
+        .collect();
+    for round in 0..30_usize {
+        for (arm, how) in [("skip", TrialFailure::Skip), ("write", TrialFailure::Write)] {
+            fail(cx, how, u32::MAX)?;
+            let name = format!("{arm}plain-{round}");
+            next(cx, sender, &name, &mut failed)?;
+            down(cx, &name)?;
+            for (kind, polls) in [("loop", &around), ("stage", &stages)] {
+                let Some(at) = polls.get(round % polls.len().max(1)) else {
+                    continue;
+                };
+                let name = format!("{arm}{kind}-{at}");
+                let one = fail(cx, TrialFailure::Time, *at)?;
+                keep(cx, RECEIVER, &format!("trial/{name}/failed"), &one);
+                next(cx, sender, &name, &mut failed)?;
+                down(cx, &name)?;
+            }
+        }
+    }
+    verdict(&failed)
+}

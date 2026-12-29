@@ -209,6 +209,10 @@ pub enum TrialAsk {
 /// MEASURE (762/3): what makes a poll of a registration run out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TrialFailure {
+    /// None: this registration and those behind it write no known value.
+    Skip,
+    /// None: this one and those behind it write them again.
+    Write,
     /// This poll and those behind it look once, until one finds its hardware not ready.
     Time,
     /// As `Time`, and 20 us held behind the poll that ran out: the command in flight ends.
