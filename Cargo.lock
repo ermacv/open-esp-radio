@@ -5134,7 +5134,6 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-memory-dma",
- "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-testing-models",

@@ -163,7 +163,7 @@ impl Bus for Port<'_> {
 /// What a program finds behind its bus.
 enum Behind<'a> {
     Model(Port<'a>),
-    Chip(Chip<'a>),
+    Chip(Box<Chip<'a>>),
 }
 
 impl Bus for Behind<'_> {
@@ -423,7 +423,7 @@ pub(crate) fn count(
             mark: image.mark,
             seen: &seen,
         }),
-        Some(enters) => Behind::Chip(Chip::new(image, (enters.chosen, at), &seen)),
+        Some(enters) => Behind::Chip(Box::new(Chip::new(image, (enters.chosen, at), &seen))),
     };
     let mut counting = Counting {
         image,

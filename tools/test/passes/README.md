@@ -12,7 +12,8 @@ result, and once a day on `main` beside the images' sizes.
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
-| `count` | Compiles it as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
+| `port` | The cases over the ESP32-S31's own port: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
 ## The cases
 
@@ -34,11 +35,37 @@ connections of TCP and a server's seat that nobody uses. Its port is a wire that
 lends as many buffers as it is asked for, so how many go in a turn is the
 service's own bound. The executor, the bridge to a radio and DHCP are not in it.
 
+### Over the chip's own port
+
+The names of these begin with `port`. The program is entered as the runtime enters an image. It takes the chip, sets the
+MAC up and starts the port, all by the product's own code, and nothing of that code is made for it.
+
+| Case | What one is |
+|---|---|
+| nothing | A pass that finds nothing |
+| received 1, 4, 8, 12, 16 at once | So many frames of an agreement that one interrupt tells of, by the frame. Two of them give what a pass costs and what a frame does |
+| received and home late | A frame whose unit the network lets go behind the next one's landing |
+| received by a network behind | A frame that finds the network without room, which it has behind that |
+| relayed, sent 1, sent 32 at once | As above |
+
+The devices are the models of the driver's tests
+([the MAC's](../../../ip/espressif/wifi-mac/model/src/lib.rs)). They stay on the computer: the evaluator gives them each
+access of a register, and what they do is no instruction of the count. The memory that the MAC reaches lies with them.
+A case says what the air does by a call of an empty function: a frame lands, the air ends what is published, the MAC
+interrupts. The evaluator then enters the program's own handler.
+
+Its network answers a buffer in the call that grants it and says how many frames wait, as the product's does. The
+bridge to a network on another level is not in it, nor the radio's session, which answers at the start alone.
+
 ## What is counted
 
 An instruction is the engine's, or in its cases the network's, if the innermost
 function around it that is no library's is of it or of what it stands on. The model of the port and
 the network of the case are apart: their numbers say nothing of the chip's.
+
+Over the chip's port a second table parts the engine from the driver. What both use, a queue or a number's type, is of
+whoever called it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
+number and no time**, for each waits for a bus.
 
 - **Steps**: everything under the function of that name. One step lies in
   another, so they do not add up. A renamed function leaves the list

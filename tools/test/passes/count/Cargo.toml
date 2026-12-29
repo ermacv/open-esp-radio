@@ -30,7 +30,6 @@ oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/mo
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
-oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }
 clap = { workspace = true, features = ["derive"] }

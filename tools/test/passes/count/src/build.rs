@@ -26,6 +26,9 @@ pub(crate) enum Of {
 }
 
 impl Of {
+    /// Both, in the order of the report.
+    pub(crate) const ALL: [Self; 2] = [Self::Model, Self::Chip];
+
     const fn package(self) -> &'static str {
         match self {
             Self::Model => "oer-tools-test-passes-program",

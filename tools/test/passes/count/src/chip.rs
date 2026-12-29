@@ -70,6 +70,12 @@ fn of_field(word: u32, field: Control) -> u32 {
     (word & mask) >> mask.trailing_zeros()
 }
 
+/// A field's greatest value, of a field of fewer bits than sixteen.
+const fn low_half(most: u32) -> u16 {
+    let [a, b, _, _] = most.to_le_bytes();
+    u16::from_le_bytes([a, b])
+}
+
 const DESCRIPTOR: usize = 12;
 
 impl Reached for Dma {
@@ -85,10 +91,10 @@ impl Reached for Dma {
         };
         let control = Control::ZERO
             .with_size(narrow(field(
-                Control::ZERO.with_size_constant::<{ Control::SIZE_MAX as u16 }>(),
+                Control::ZERO.with_size_constant::<{ low_half(Control::SIZE_MAX) }>(),
             ))?)
             .with_length(narrow(field(
-                Control::ZERO.with_length_constant::<{ Control::LENGTH_MAX as u16 }>(),
+                Control::ZERO.with_length_constant::<{ low_half(Control::LENGTH_MAX) }>(),
             ))?);
         let control = match field(Control::ZERO.with_owner_assigned(true)) {
             0 => control,
@@ -313,7 +319,6 @@ impl Bus for Chip<'_> {
             return Loaded::Value(value);
         }
         let Some((memory, offset)) = self.log.block_at(at) else {
-            if at.get() < 0x8000_0000 && at.get() > 0x200_0000 {}
             return Loaded::NotMine;
         };
         let Some(width) = journal(width) else {
@@ -331,7 +336,6 @@ impl Bus for Chip<'_> {
             return Stored::Done;
         }
         let Some((memory, offset)) = self.log.block_at(at) else {
-            if at.get() < 0x8000_0000 && at.get() > 0x200_0000 {}
             return Stored::NotMine;
         };
         let Some(width) = journal(width) else {

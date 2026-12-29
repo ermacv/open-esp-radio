@@ -123,6 +123,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_both_use_is_of_whoever_called_it() {
+        for (path, of) in [
+            (
+                "oer_soc_espressif_family_radio_ieee80211_transmit_book::Book::take",
+                Some(Group::Driver),
+            ),
+            (
+                "oer_ip_espressif_wifi_mac_block::receive::RxRing::service",
+                Some(Group::Driver),
+            ),
+            (
+                "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
+                Some(Group::Engine),
+            ),
+            ("oer_portable_memory_hand_over::queue::take", None),
+            ("core::ptr::read_volatile", None),
+        ] {
+            assert_eq!(group(path), of, "{path}");
+        }
+    }
+
+    #[test]
     fn a_name_is_its_types_path_and_function() {
         for (name, expected, by) in [
             (
