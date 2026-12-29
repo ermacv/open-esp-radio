@@ -119,14 +119,6 @@ impl<B, const SIZE: usize, T> Run<'_, B, SIZE, T> {
         }
     }
 
-    /// A declared work's producer tag, while it runs or waits as a result.
-    pub(crate) const fn tag(&self) -> Option<&T> {
-        match self {
-            Self::Declared(Declared { tag, .. }) | Self::Ended { tag, .. } => Some(tag),
-            Self::Sending(_) | Self::Finished(_) => None,
-        }
-    }
-
     pub(crate) const fn running(&self) -> bool {
         matches!(self, Self::Sending(_) | Self::Declared(_))
     }
@@ -272,14 +264,6 @@ enum Link<const CREDITS: usize> {
     },
 }
 
-/// What a command leaves in its place when it ends.
-enum Leaves<'m, B, const SIZE: usize, T> {
-    /// Nobody observes it: the place frees.
-    Nothing,
-    /// Its result, for whoever observes it.
-    Result(PlaceState<'m, B, SIZE, T>),
-}
-
 /// A command's result as a take finds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Taken {
@@ -376,11 +360,6 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDI
     /// The neighbor its running command goes through.
     fn hop(&self) -> Option<Ipv4Address> {
         self.run().and_then(Run::hop)
-    }
-
-    /// A declared work's producer tag.
-    pub(crate) fn tag(&self) -> Option<&T> {
-        self.run().and_then(Run::tag)
     }
 }
 
@@ -545,51 +524,32 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         Some(&mut self.get_mut(number?).link)
     }
 
-    /// Write a place's state and hand the old one back: its chain follows
-    /// it, as with [`Self::put`], which writes one in place when nothing of
-    /// the old is needed. An ended command goes on the ended chain only from
-    /// a running one, so its end is told once.
-    fn set(
-        &mut self,
-        number: PlaceNumber<CREDITS>,
-        state: PlaceState<'m, B, SIZE, T>,
-    ) -> PlaceState<'m, B, SIZE, T> {
-        let to = Self::chain_for(number, &state);
-        let old = core::mem::replace(&mut self.get_mut(number).state, state);
-        self.relink(number, to);
-        old
-    }
-
-    /// [`Self::set`] where the place's state before holds no block (it is
-    /// free, declared or a result): the new state is written in place and
-    /// nothing of the old is moved out. A sending command's end, whose block
-    /// goes back to the pool, takes [`Self::set`].
-    fn put(&mut self, number: PlaceNumber<CREDITS>, state: PlaceState<'m, B, SIZE, T>) {
-        let to = Self::chain_for(number, &state);
-        self.get_mut(number).state = state;
-        self.relink(number, to);
-    }
-
-    /// Free `number`, whose state holds no block, as [`Self::free`] does.
-    fn free_unsent(&mut self, number: PlaceNumber<CREDITS>) {
-        self.put(number, PlaceState::Free);
-    }
-
-    /// The chain place `number` goes on in `state`; `None` for none.
-    fn chain_for(
-        number: PlaceNumber<CREDITS>,
-        state: &PlaceState<'m, B, SIZE, T>,
-    ) -> Option<Chain> {
-        // A result is written only where a command ran, and on the close:
-        // its end is told from the ended chain.
-        match (state, number) {
-            (PlaceState::Free, PlaceNumber::Close) => None,
-            (PlaceState::Free, PlaceNumber::Command(_)) => Some(Chain::Free),
-            (PlaceState::Occupied(occupied), _) => match occupied.run {
-                Run::Sending(_) | Run::Declared(_) => Some(Chain::Running),
-                Run::Finished(_) | Run::Ended { .. } => Some(Chain::Ended),
+    /// Nothing is in `number` any more: its place frees.
+    fn free(&mut self, number: PlaceNumber<CREDITS>) {
+        self.get_mut(number).state = PlaceState::Free;
+        self.relink(
+            number,
+            match number {
+                PlaceNumber::Close => None,
+                PlaceNumber::Command(_) => Some(Chain::Free),
             },
-        }
+        );
+    }
+
+    /// `run` is the command of `serial` in `number` from here on, written where it stays. It goes on the running
+    /// chain, or as a result on the ended one.
+    #[inline(always)]
+    fn occupy(&mut self, number: PlaceNumber<CREDITS>, serial: Serial, run: Run<'m, B, SIZE, T>) {
+        let chain = match run {
+            Run::Sending(_) | Run::Declared(_) => Chain::Running,
+            Run::Finished(_) | Run::Ended { .. } => Chain::Ended,
+        };
+        self.get_mut(number).state = PlaceState::Occupied(Occupied {
+            serial,
+            observed: true,
+            run,
+        });
+        self.relink(number, Some(chain));
     }
 
     /// Put `number` on `to`, off the chain it was on.
@@ -629,15 +589,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
                 Fresh::Used => Fresh::Used,
             };
         }
-        // The place was free: nothing of it is moved out.
-        self.put(
-            number,
-            PlaceState::Occupied(Occupied {
-                serial,
-                observed: true,
-                run,
-            }),
-        );
+        self.occupy(number, serial, run);
     }
 
     /// End the command in `number` as `outcome`, if it runs, its block to
@@ -660,13 +612,10 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         outcome: Outcome,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) {
-        if self.get(number).running()
-            && let Some(PlaceState::Occupied(Occupied {
-                run: Run::Sending(sending),
-                ..
-            })) = self.finish(number, outcome)
-        {
-            pool.give(sending.block);
+        if self.get(number).running() {
+            // A sending command's block goes home as its place lets it go.
+            self.finish(number, outcome);
+            pool.take_home();
         }
     }
 
@@ -695,7 +644,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             return Protection::NoneHeld;
         };
         let protection = Protection::by(declared.hop);
-        self.finish_unsent(number, outcome);
+        self.finish(number, outcome);
         protection
     }
 
@@ -720,7 +669,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             return (self.end(number, outcome, pool), None);
         };
         let protection = Protection::by(self.get(number).hop());
-        self.free_unsent(number);
+        self.free(number);
         (protection, Some(tag))
     }
 
@@ -753,56 +702,24 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// End the command. A place nobody observes frees here; otherwise the
-    /// result waits in it, and its end goes on the ended chain.
-    fn finish(
-        &mut self,
-        number: PlaceNumber<CREDITS>,
-        outcome: Outcome,
-    ) -> Option<PlaceState<'m, B, SIZE, T>> {
-        match self.result(number, outcome)? {
-            Leaves::Result(result) => Some(self.set(number, result)),
-            Leaves::Nothing => Some(self.free(number)),
-        }
-    }
-
-    /// What `number`'s command leaves when it ends `outcome`; `None` names
-    /// no command.
-    fn result(
-        &self,
-        number: PlaceNumber<CREDITS>,
-        outcome: Outcome,
-    ) -> Option<Leaves<'m, B, SIZE, T>> {
-        let occupied = self.get(number).occupied()?;
+    /// result waits in it, and its end goes on the ended chain. What the command had is let go
+    /// where it lies, its block among it.
+    fn finish(&mut self, number: PlaceNumber<CREDITS>, outcome: Outcome) {
+        let PlaceState::Occupied(occupied) = &mut self.get_mut(number).state else {
+            return;
+        };
         if !occupied.observed {
-            return Some(Leaves::Nothing);
+            return self.free(number);
         }
         // A declared work's result keeps its tag, for its producer.
-        let run = match &occupied.run {
+        occupied.run = match &occupied.run {
             Run::Declared(declared) => Run::Ended {
                 outcome,
                 tag: declared.tag,
             },
             _ => Run::Finished(outcome),
         };
-        Some(Leaves::Result(PlaceState::Occupied(Occupied {
-            serial: occupied.serial,
-            observed: true,
-            run,
-        })))
-    }
-
-    /// [`Self::finish`] of a command whose state holds no block: a declared
-    /// work's result keeps its tag, and nothing is moved out.
-    fn finish_unsent(&mut self, number: PlaceNumber<CREDITS>, outcome: Outcome) {
-        match self.result(number, outcome) {
-            Some(Leaves::Result(result)) => self.put(number, result),
-            Some(Leaves::Nothing) => self.free_unsent(number),
-            None => {}
-        }
-    }
-
-    fn free(&mut self, number: PlaceNumber<CREDITS>) -> PlaceState<'m, B, SIZE, T> {
-        self.set(number, PlaceState::Free)
+        self.relink(number, Some(Chain::Ended));
     }
 
     /// Every running command whose neighbor is `address` ends `outcome`.
@@ -842,13 +759,10 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     /// The close finished at once, as `serial`'s command: its end is told as
     /// a command's.
     pub(crate) fn close(&mut self, serial: Serial) {
-        self.put(
+        self.occupy(
             PlaceNumber::Close,
-            PlaceState::Occupied(Occupied {
-                serial,
-                observed: true,
-                run: Run::Finished(Outcome::SocketClosed),
-            }),
+            serial,
+            Run::Finished(Outcome::SocketClosed),
         );
     }
 
@@ -859,7 +773,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         let Some(outcome) = place.run().and_then(Run::outcome) else {
             return Some(Taken::Running);
         };
-        self.free_unsent(number);
+        self.free(number);
         Some(Taken::Ended(outcome))
     }
 
@@ -875,7 +789,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         }
         occupied.observed = false;
         if occupied.run.outcome().is_some() {
-            self.free_unsent(number);
+            self.free(number);
         }
     }
 
@@ -899,7 +813,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         for _ in 0..=CREDITS {
             let (number, serial) = self.tell()?;
             if let Some(&Run::Ended { outcome, tag }) = self.get(number).run() {
-                self.free_unsent(number);
+                self.free(number);
                 return Some((number, serial, outcome, tag));
             }
         }

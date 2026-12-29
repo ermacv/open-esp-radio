@@ -29,11 +29,9 @@ use crate::tcp::{
 
 /// A frame that was written in the port's buffer.
 #[derive(Debug, Eq, PartialEq)]
-pub struct Transmitted<B, T> {
+pub struct Transmitted<T> {
     /// The declared work that ended `Accepted` with this frame, with its producer's tag.
     pub ended: Option<(WorkId, T)>,
-    /// What goes next, as the port was told that more waits.
-    pub goes_next: Option<Grant<B>>,
     /// The DSCP that its header has.
     pub dscp: Dscp,
 }
@@ -236,8 +234,8 @@ impl<
         }
     }
 
-    /// Fill the next buffer that the port lends for what was [raised](Self::raise): with
-    /// `expected` if the buffer is for it, or else with the first work of [`Self::demands`] that it
+    /// Fill the next buffer that the port lends for what was [raised](Self::raise): with what `next`
+    /// expects if the buffer is for it, or else with the first work of [`Self::demands`] that it
     /// is for. The frame is written there, and the
     /// core commits it before the buffer is answered. A declared work's
     /// data is `produce`'s to write, in the slot itself, once its headers are
@@ -247,35 +245,30 @@ impl<
     /// was written whole ([`Count::materialised`]).
     ///
     /// The port is told how many more wait that the buffer could have held: of the works that `goes`
-    /// admits the first comes back, to be expected next, and what its source has is counted, with what
+    /// admits the first is what `next` expects from here on, and what its source has is counted, with what
     /// `behind` says lies on its way to that socket and was not taken yet.
     ///
     /// # Errors
-    /// [`Unsent`].
+    /// [`Unsent`]: without a buffer `next` is as it was, and else it expects nothing.
     pub fn publish<P: FramePort, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
-        expected: Option<Grant<B>>,
+        next: &mut Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
-    ) -> Result<Transmitted<B, T>, Unsent> {
-        let picks = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-                     asked: Asked| {
-            expected
-                .filter(|grant| is_for::<P>(asked, grant.goes_to()))
-                .or_else(|| {
-                    let takes =
-                        |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    core.first(now, takes, count).map(Demand::grant)
-                })
+    ) -> Result<Transmitted<T>, Unsent> {
+        let another = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                       asked: Asked| {
+            let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
+            core.first(now, takes, count).map(Demand::grant)
         };
-        self.fill(port, now, picks, produce, (&goes, &behind), count)
+        self.fill(port, now, (next, another), produce, (&goes, &behind), count)
     }
 
-    /// Send the granted work and no other, if the port lends a buffer for it now: for a port with
-    /// one link and no order of its own.
+    /// Send the work that `next` has and no other, if the port lends a buffer for it now: for a port with
+    /// one link and no order of its own. What goes behind it is in `next` then, as [`Self::publish`] leaves it.
     ///
     /// # Errors
     /// [`Unsent`].
@@ -283,80 +276,85 @@ impl<
         &mut self,
         port: &mut P,
         now: Instant,
-        grant: Grant<B>,
+        next: &mut Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Result<Transmitted<B, T>, Unsent> {
-        if raised(port, &grant) == Way::Nowhere {
+    ) -> Result<Transmitted<T>, Unsent> {
+        if let Some(grant) = next
+            && raised(port, grant) == Way::Nowhere
+        {
             self.core
-                .reject(now, &grant, Outcome::Unreachable, &mut self.pool);
+                .reject(now, grant, Outcome::Unreachable, &mut self.pool);
+            *next = None;
             return Err(Unsent::Nowhere);
         }
-        let picks = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-                     asked: Asked| {
-            Some(grant).filter(|grant| is_for::<P>(asked, grant.goes_to()))
-        };
-        self.fill(port, now, picks, produce, (&goes, &|_| 0), count)
+        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>, _| None;
+        self.fill(port, now, (next, none), produce, (&goes, &|_| 0), count)
     }
 
-    /// Fill the next buffer that the port lends with the work that `picks` finds for it.
+    /// Fill the next buffer that the port lends with what `next` expects, or, where the buffer is not for that,
+    /// with what `another` finds for it.
     fn fill<P: FramePort, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
-        picks: impl FnOnce(
-            &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-            Asked,
-        ) -> Option<Grant<B>>,
+        (next, another): (
+            &mut Option<Grant<B>>,
+            impl FnOnce(
+                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                Asked,
+            ) -> Option<Grant<B>>,
+        ),
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
-    ) -> Result<Transmitted<B, T>, Unsent> {
+    ) -> Result<Transmitted<T>, Unsent> {
         let Self { core, pool } = self;
         // What the call below says, if the port has a buffer.
         let mut sent = Err(Unsent::NoBuffer);
         let lent = port.lend(|asked, slot| {
-            let Some(grant) = picks(core, asked) else {
+            // A grant stays where it lies: it is the longest of what goes round here.
+            if !next
+                .as_ref()
+                .is_some_and(|grant| is_for::<P>(asked, grant.goes_to()))
+            {
+                *next = another(core, asked);
+            }
+            let Some(grant) = &*next else {
                 sent = Err(Unsent::NothingWaits);
                 return Answer::Unused;
             };
             // Its frame is left before the walk below, which would lie on it.
-            match core.write_frame(now, &grant, slot, produce) {
+            let unsent = match core.write_frame(now, grant, slot, produce) {
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
                     let (flow, (_, dscp)) = (grant.flow(), grant.goes_to());
                     let ended = core.commit(now, grant, pool);
+                    sent = Ok(Transmitted { ended, dscp });
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    let next = core.first(now, takes, count).map(Demand::grant);
+                    *next = core.first(now, takes, count).map(Demand::grant);
                     let runs = next.as_ref().map_or(0, |next| core.source_of(next));
                     let of = next.as_ref().map_or(flow, Grant::flow);
                     let lies = u8::try_from(of.map_or(0, &behind)).unwrap_or(u8::MAX);
                     let more = More::of(runs.saturating_add(lies));
-                    sent = Ok(Transmitted {
-                        ended,
-                        goes_next: next,
-                        dscp,
-                    });
-                    Answer::Written { frame, more }
+                    return Answer::Written { frame, more };
                 }
                 Some(Err(FillFailed::SlotTooShort)) => {
-                    core.reject(now, &grant, Outcome::Rejected, pool);
-                    sent = Err(Unsent::SlotTooShort);
-                    Answer::Unused
+                    core.reject(now, grant, Outcome::Rejected, pool);
+                    Unsent::SlotTooShort
                 }
                 Some(Err(FillFailed::Declined(_))) => {
-                    core.decline(&grant, pool);
-                    sent = Err(Unsent::Declined);
-                    Answer::Unused
+                    core.decline(grant, pool);
+                    Unsent::Declined
                 }
                 // The work is no longer that one: nothing of it ends here.
-                None => {
-                    sent = Err(Unsent::Stale);
-                    Answer::Unused
-                }
-            }
+                None => Unsent::Stale,
+            };
+            *next = None;
+            sent = Err(unsent);
+            Answer::Unused
         });
         match lent {
             Lent::One => sent,
