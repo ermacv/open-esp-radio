@@ -476,41 +476,45 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
     );
 }
 
-/// A timer at the end of its range: every deadline after it overflows.
-struct AtEnd<'t, A: Answers>(RunCounter<'t, A>);
+/// A timer that counts the waits it is asked for, and ends each at once.
+struct Asked<'t, A: Answers> {
+    counter: RunCounter<'t, A>,
+    waits: core::cell::Cell<u32>,
+}
 
-impl<A: Answers> oer_portable_time_contracts_clock::Clock for AtEnd<'_, A> {
+impl<A: Answers> oer_portable_time_contracts_clock::Clock for Asked<'_, A> {
     fn now(&self) -> Instant {
-        Instant::from_micros(u64::MAX)
+        Instant::from_micros(0)
     }
 }
 
-impl<A: Answers> oer_portable_time_contracts_clock::Timer for AtEnd<'_, A> {
+impl<A: Answers> oer_portable_time_contracts_clock::Timer for Asked<'_, A> {
     fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
+        self.waits.set(self.waits.get() + 1);
         core::future::ready(())
     }
 }
 
-impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for AtEnd<'_, A> {
+impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Asked<'_, A> {
     type Counter = oer_portable_machine_model::RunSteps;
     fn begin(
         &self,
         ask: oer_portable_time_contracts_settle::Ask,
     ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.0.begin(ask)
+        self.counter.begin(ask)
     }
     fn cycles(
         &self,
         limit: oer_portable_time_contracts_settle::SettleLimit,
     ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.0.cycles(limit)
+        self.counter.cycles(limit)
     }
     fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
-        self.0.sample()
+        self.counter.sample()
     }
 }
 
-impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
+impl<A: Answers> crate::wait::WaitTally for Asked<'_, A> {
     const COUNTS: bool = false;
     fn waited(
         &self,
@@ -529,12 +533,11 @@ impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
     }
 }
 
-/// The wake's second I2C stage spins its observation settles and reads no
-/// timer: under a timer whose every deadline overflows, its pairs all
-/// reach the bus, host zero's byte then host one's, and the wake ends
-/// later, at the frequency wait's deadline.
+/// The wake's second I2C stage spins its observation settles and arms no
+/// timer: with the synthesizer ready at once the whole wake waits for none, and
+/// the stage's pairs all reach the bus, host zero's byte then host one's.
 #[test]
-fn the_wake_s_second_i2c_stage_reads_no_timer() {
+fn the_wake_s_second_i2c_stage_arms_no_timer() {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
     let log = JournalLog::new(with_frequency(
         PhyDevices::with_analog(
@@ -552,19 +555,23 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
     ));
     let mut state = PhyState::new(PhyConfig::production());
     let parameters = state.rf_init_parameter_snapshot();
-    let woken = {
+    let (woken, waits) = {
         let log = &log;
-        let timer = AtEnd(RunCounter::new(log));
-        with_sensed_hardware(log, |hardware| {
+        let timer = Asked {
+            counter: RunCounter::new(log),
+            waits: core::cell::Cell::new(0),
+        };
+        let woken = with_sensed_hardware(log, |hardware| {
             run(radio_lifecycle::execute_rf_wake_with_hal(
                 &timer,
                 hardware,
                 &mut state,
                 crate::channel::REGISTRATION_CHANNEL,
             ))
-        })
+        });
+        (woken, timer.waits.get())
     };
-    assert_eq!(woken, Err(super::PhyFault));
+    assert_eq!((woken, waits), (Ok(()), 0));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -833,87 +840,6 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
         }),
         "the readiness that ran out is in the record, at the wake's site"
     );
-}
-
-/// The journal's timer read ten microseconds before the end of the
-/// timer's range: a deadline of more is refused.
-struct Late<'t, 'l, A: Answers>(&'t RunCounter<'l, A>);
-
-impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Late<'_, '_, A> {
-    type Counter = oer_portable_machine_model::RunSteps;
-    fn begin(
-        &self,
-        ask: oer_portable_time_contracts_settle::Ask,
-    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.0.begin(ask)
-    }
-    fn cycles(
-        &self,
-        limit: oer_portable_time_contracts_settle::SettleLimit,
-    ) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        self.0.cycles(limit)
-    }
-
-    fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
-        self.0.sample()
-    }
-}
-
-impl<A: Answers> oer_portable_time_contracts_clock::Clock for Late<'_, '_, A> {
-    fn now(&self) -> oer_portable_time_values::Instant {
-        oer_portable_time_values::Instant::from_micros(u64::MAX - 10)
-    }
-}
-
-impl<A: Answers> oer_portable_time_contracts_clock::Timer for Late<'_, '_, A> {
-    fn wait_until(&self, _at: oer_portable_time_values::Instant) -> impl Future<Output = ()> {
-        core::future::ready(())
-    }
-}
-
-impl<A: Answers> crate::wait::WaitTally for Late<'_, '_, A> {
-    const COUNTS: bool = false;
-    fn waited(
-        &self,
-        _kind: crate::wait::Waited,
-        _asked: oer_portable_time_values::Duration,
-        _taken: oer_portable_time_values::Duration,
-    ) {
-    }
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: crate::wait::PollSpan,
-    ) {
-    }
-}
-
-/// A readiness deadline past the timer's range ends the wake after its
-/// take-downs, and the record keeps the refusal at the wake's site.
-#[test]
-fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
-    let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::Never));
-    let mut state = PhyState::new(PhyConfig::production());
-    let woken = on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal(
-            &Late(timer),
-            hardware,
-            &mut state,
-            crate::channel::REGISTRATION_CHANNEL,
-        ))
-    });
-    assert_eq!(woken, Err(super::PhyFault));
-    assert!(places(&log).ends_with(&wake_take_downs()));
-    assert_eq!(
-        state.record().last(),
-        Some(crate::record::ExhaustedWait {
-            site: crate::record::WaitSite::WakeFrequencyReady,
-            transaction: crate::record::Transaction::DeadlineRefused,
-        })
-    );
-    assert_eq!(state.record().count(), 1, "nothing ran out before it");
 }
 
 /// The wake with the bus's hosts busy from each of its commands: every

@@ -152,7 +152,6 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
                 Transaction::EstimatorReady => service::Transaction::EstimatorReady,
                 Transaction::SarReady => service::Transaction::SarReady,
                 Transaction::TxDcReady => service::Transaction::TxDcReady,
-                Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
             },
         }),
     }

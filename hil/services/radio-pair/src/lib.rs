@@ -875,7 +875,6 @@ pub enum Transaction {
     EstimatorReady,
     SarReady,
     TxDcReady,
-    DeadlineRefused,
 }
 
 /// An operation's waits by kind (the PHY's `wait::Waited`), and

@@ -16,15 +16,6 @@ use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 /// The wait between two looks at the ready edge.
 const BETWEEN_LOOKS: Duration = Duration::from_micros(10);
 
-/// Why the MAC did not come out prepared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NotReady {
-    /// Its ready edge was not there at the deadline.
-    NoEdge,
-    /// The clock cannot hold the deadline.
-    Clock,
-}
-
 /// A MAC that was asked to start, with the times of its looks at the ready edge.
 pub struct Preparing<M: RadioPlaces> {
     mac: StartingMac<M>,
@@ -47,24 +38,16 @@ pub enum Looked<M: RadioPlaces> {
 
 impl<M: RadioPlaces> Preparing<M> {
     /// Ask `mac` to start at `now`, its ready edge due within `within`. The first look is at once.
-    ///
-    /// # Errors
-    ///
-    /// The clock cannot hold the deadline: nothing would end the wait, so the MAC is given up.
     pub fn begin(
         mac: ResetMac<M>,
         walker: &mut WifiRxDmaRegisters<M>,
         now: Instant,
         within: Duration,
-    ) -> Result<Self, HaltedMac<M>> {
-        let mac = mac.begin_cold_start(walker);
-        match now.checked_add(within) {
-            Some(until) => Ok(Self {
-                mac,
-                look: now,
-                until,
-            }),
-            None => Err(mac.give_up()),
+    ) -> Self {
+        Self {
+            mac: mac.begin_cold_start(walker),
+            look: now,
+            until: now.saturating_add(within),
         }
     }
 
@@ -83,9 +66,7 @@ impl<M: RadioPlaces> Preparing<M> {
             Started::Ready(ready) => Looked::Ready(ready),
             Started::Pending(mac) if now >= until => Looked::Never(mac.give_up()),
             Started::Pending(mac) => {
-                let look = now
-                    .checked_add(BETWEEN_LOOKS)
-                    .map_or(until, |next| next.min(until));
+                let look = now.saturating_add(BETWEEN_LOOKS).min(until);
                 Looked::Later(Self { mac, look, until })
             }
         }
@@ -102,25 +83,22 @@ impl<M: RadioPlaces> Preparing<M> {
 ///
 /// # Errors
 ///
-/// Why it is not prepared, with the MAC given up: its way home is its block's reset.
+/// The ready edge was not there at the deadline: the MAC is given up, and its way home is its block's reset.
 pub async fn prepare<M: RadioPlaces, S: MacDelayEntropy, T: Timer>(
     mac: ResetMac<M>,
     walker: &mut WifiRxDmaRegisters<M>,
     platform: &mut S,
     config: MacColdStartConfig,
     (timer, deadline): (&T, Duration),
-) -> Result<PreparedMac<M>, (HaltedMac<M>, NotReady)> {
-    let mut preparing = match Preparing::begin(mac, walker, timer.now(), deadline) {
-        Ok(preparing) => preparing,
-        Err(mac) => return Err((mac, NotReady::Clock)),
-    };
+) -> Result<PreparedMac<M>, HaltedMac<M>> {
+    let mut preparing = Preparing::begin(mac, walker, timer.now(), deadline);
     loop {
         preparing = match preparing.look(timer.now()) {
             Looked::Ready(ready) => {
                 return Ok(ready.configure(walker, platform, config, crate::UNITS_PER_INTERRUPT));
             }
             Looked::Later(preparing) => preparing,
-            Looked::Never(mac) => return Err((mac, NotReady::NoEdge)),
+            Looked::Never(mac) => return Err(mac),
         };
         timer.wait_until(preparing.next()).await;
     }

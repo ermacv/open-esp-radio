@@ -20,7 +20,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
         Home, Lent, NeedsMac, NoRadio, PortLink, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
     },
     powers::ChannelPowers,
-    start::{NotReady, prepare},
+    start::prepare,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
@@ -259,16 +259,10 @@ impl<N: QueueNotify> Questions<N> {
         .await
         {
             Ok(prepared) => prepared,
-            Err((mac, why)) => {
+            Err(mac) => {
                 let mac = served(&mut self.reset, mac).await;
                 served(&mut self.home, Home::NotReady(mac.into())).await;
-                return Err((
-                    phase::MAC_COLD,
-                    match why {
-                        NotReady::NoEdge => 0,
-                        NotReady::Clock => 1,
-                    },
-                ));
+                return Err((phase::MAC_COLD, 0));
             }
         };
         let began = timer.now();

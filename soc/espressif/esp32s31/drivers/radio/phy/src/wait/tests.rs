@@ -13,10 +13,6 @@ mod delays {
         Kind, PollSpan, Polled, Seen, delay,
         poll::{BoundedPoll, Holds, Sampled},
     };
-    use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
-
-    /// The site the cases' waits name.
-    const SITE: WaitSite = WaitSite::WakeFrequencyReady;
 
     fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
         future.poll(&mut Context::from_waker(Waker::noop()))
@@ -24,17 +20,12 @@ mod delays {
 
     #[test]
     fn a_short_settle_completes_at_once_without_the_timer() {
-        let mut record = PhyRecord::CLEAN;
         let clock: VirtualClock = VirtualClock::new();
         assert_eq!(
-            poll(pin!(delay(
-                &clock,
-                Kind::Settle,
-                Duration::from_micros(20),
-                &mut record,
-                SITE
-            ))),
-            Poll::Ready(Ok(()))
+            poll(pin!(
+                delay(&clock, Kind::Settle, Duration::from_micros(20),)
+            )),
+            Poll::Ready(())
         );
         // Spun at the first poll: its twenty microseconds passed on the
         // counter, and no deadline was armed.
@@ -44,16 +35,9 @@ mod delays {
 
     #[test]
     fn backoff_and_long_settles_wait_on_the_timer_from_the_call() {
-        let mut record = PhyRecord::CLEAN;
         for (kind, micros) in [(Kind::Settle, 21), (Kind::Completion, 1)] {
             let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
-            let mut wait = pin!(delay(
-                &clock,
-                kind,
-                Duration::from_micros(micros),
-                &mut record,
-                SITE
-            ));
+            let mut wait = pin!(delay(&clock, kind, Duration::from_micros(micros),));
             clock.advance(Duration::from_micros(micros - 1)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             assert_eq!(
@@ -61,38 +45,10 @@ mod delays {
                 Some(Instant::from_micros(100 + micros))
             );
             clock.advance(Duration::from_micros(1)).unwrap();
-            assert_eq!(poll(wait.as_mut()), Poll::Ready(Ok(())));
+            assert_eq!(poll(wait.as_mut()), Poll::Ready(()));
             // Timed, not spun: the clock stands where the test moved it.
             assert_eq!(clock.now(), Instant::from_micros(100 + micros));
         }
-    }
-
-    #[test]
-    fn a_deadline_past_the_timer_range_is_refused() {
-        let mut record = PhyRecord::CLEAN;
-        let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(u64::MAX - 1));
-        {
-            let mut wait = pin!(delay(
-                &clock,
-                Kind::Completion,
-                Duration::from_micros(2),
-                &mut record,
-                SITE
-            ));
-            assert_eq!(
-                poll(wait.as_mut()),
-                Poll::Ready(Err(crate::fault::PhyFault))
-            );
-        }
-        assert_eq!(
-            record.last(),
-            Some(ExhaustedWait {
-                site: SITE,
-                transaction: Transaction::DeadlineRefused,
-            }),
-            "the refusal is in the record, at its site"
-        );
-        assert_eq!(record.count(), 1);
     }
 
     /// A tally that keeps every wait and every poll it is told of.
@@ -114,32 +70,21 @@ mod delays {
 
     #[test]
     fn a_counted_timer_names_each_wait_with_what_it_asked_and_took() {
-        let mut record = PhyRecord::CLEAN;
         use super::super::{PhyTimer, Waited};
         let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
         let kept = Kept::default();
         let timer = PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(delay(
-                &timer,
-                Kind::Settle,
-                Duration::from_micros(20),
-                &mut record,
-                SITE
-            ))),
-            Poll::Ready(Ok(()))
+            poll(pin!(
+                delay(&timer, Kind::Settle, Duration::from_micros(20),)
+            )),
+            Poll::Ready(())
         );
         for (kind, micros, late) in [(Kind::Settle, 21, 4), (Kind::Completion, 1, 2)] {
-            let mut wait = pin!(delay(
-                &timer,
-                kind,
-                Duration::from_micros(micros),
-                &mut record,
-                SITE
-            ));
+            let mut wait = pin!(delay(&timer, kind, Duration::from_micros(micros),));
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             clock.advance(Duration::from_micros(micros + late)).unwrap();
-            assert_eq!(poll(wait.as_mut()), Poll::Ready(Ok(())));
+            assert_eq!(poll(wait.as_mut()), Poll::Ready(()));
         }
         assert_eq!(
             *kept.0.borrow(),
@@ -156,25 +101,6 @@ mod delays {
                 Duration::from_micros(taken)
             ))
         );
-    }
-
-    #[test]
-    fn a_refused_wait_is_not_counted() {
-        let mut record = PhyRecord::CLEAN;
-        let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(u64::MAX - 1));
-        let kept = Kept::default();
-        let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
-        assert_eq!(
-            poll(pin!(delay(
-                &timer,
-                Kind::Completion,
-                Duration::from_micros(2),
-                &mut record,
-                SITE
-            ))),
-            Poll::Ready(Err(crate::fault::PhyFault))
-        );
-        assert!(kept.0.borrow().is_empty());
     }
 
     /// What a bounded poll does, in its order.
