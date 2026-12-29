@@ -548,27 +548,35 @@ fn after_a_reboot_a_server_alone_gives_no_address_twice() {
     }
 }
 
-/// The default after the same reboot: silence. The clients go on with their
-/// addresses, as RFC 2131, 3.7 lets them, and nothing is recorded.
+/// The default after the same reboot: silence to each REQUEST for an address
+/// that the server has no record of. The clients go on with theirs, as RFC
+/// 2131, 3.7 lets them, and ask anew: each is recorded with the one it has.
 #[test]
-fn after_a_reboot_a_server_among_others_says_nothing() {
+fn after_a_reboot_a_server_among_others_records_who_asks_anew() {
     among(3, None, vec![], &mut |clients| {
         let mut net = Net::new(Air::Clear, 3);
         serve::<8>(terms(), |access| net.run(access, clients, 40));
+        let holds = |clients: &Clients<'_>, now| -> Vec<_> {
+            clients.iter().map(|client| client.holds(now)).collect()
+        };
+        let before = holds(clients, net.now);
+        assert!(before.iter().all(Option::is_some));
         serve::<8>(terms(), |access| {
             for client in &mut *clients {
                 client.rejoins();
             }
             net.events.clear();
-            net.run(access, clients, 200);
-            assert!(net.events.len() > 6, "each asked and asked again");
-            assert!(
-                net.events
-                    .iter()
-                    .all(|event| *event == ServerEvent::NoRecord)
-            );
+            net.run(access, clients, 1);
             assert!(clients.iter().all(|client| !client.confirmed()));
-            assert!(clients.iter().all(|client| client.holds(net.now).is_some()));
+            let mut passes = Passes::default();
+            while !clients.iter().all(|client| client.confirmed()) {
+                passes.one();
+                net.run(access, clients, 1);
+                assert_eq!(holds(clients, net.now), before, "in use all the while");
+            }
+            let silent = |event: &&ServerEvent| **event == ServerEvent::NoRecord;
+            let unanswered = net.events.iter().filter(silent).count();
+            assert_eq!(unanswered, 9, "each asked for its own three times");
         });
     });
 }
