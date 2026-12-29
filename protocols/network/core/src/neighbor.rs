@@ -206,6 +206,12 @@ impl<const N: usize> Neighbors<N> {
         })
     }
 
+    /// The count of the writes of known entries: while two readings are one, whoever waited for a neighbor waits
+    /// still. `None`: it counts no more.
+    pub(crate) fn written(&self) -> Option<u32> {
+        (self.known != EXHAUSTED).then_some(self.known)
+    }
+
     /// Whether a look that found `holds` still holds at `now`: no known
     /// entry changed since, and its entry has not expired. A look then would
     /// find the same. Once

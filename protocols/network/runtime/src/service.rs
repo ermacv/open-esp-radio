@@ -15,14 +15,16 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, Priority};
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
-    Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
-    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves,
-    SocketId, Streams, Unsent,
+    Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused,
+    NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool,
+    Serves, SocketId, Streams, Tells, Told, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};
-use crate::local::{LocalEnd, LocalRefused, NextOffers, Produce, Producer, Producers};
+use crate::local::{
+    LocalEnd, LocalRefused, NextOffers, Part, Produce, Producer, Producers, Telling,
+};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
 use crate::socket::{
     Ending, LendingService, LendingSocket, Request, RestingLanes, RestingLendingLanes, Sent,
@@ -78,6 +80,26 @@ const fn is_prompt(priority: Priority) -> bool {
 /// How long that takes is the image's to measure, with what else its program runs on the level: a
 /// port that waits for its buffers has a time for it.
 pub const FRAMES_BETWEEN_LOOKS: usize = TURN_FRAMES;
+/// What of the waiting the port has not heard of in this turn.
+#[derive(Clone, Copy, Debug)]
+struct Heard {
+    tells: Tells,
+    /// The neighbors' writes that it stands for.
+    neighbors: Option<u32>,
+}
+
+impl Heard {
+    /// What the port is to be told of now, the neighbors written so often: from here on it has heard of it.
+    fn tells(&mut self, written: Option<u32>) -> Tells {
+        let as_before = written.is_some() && written == self.neighbors;
+        self.neighbors = written;
+        match core::mem::replace(&mut self.tells, Tells::Firsts) {
+            Tells::Firsts if as_before => Tells::Firsts,
+            Tells::Firsts | Tells::All => Tells::All,
+        }
+    }
+}
+
 /// What a turn left for the next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Turned {
@@ -1127,6 +1149,8 @@ impl<
     ) {
         // Whether the last turn left only frames.
         let mut only_frames = false;
+        // This port has heard of nothing yet.
+        let mut tells = Tells::All;
         loop {
             if self.stop.try_receive().is_some() {
                 return;
@@ -1137,7 +1161,8 @@ impl<
             } else {
                 Turn::Full
             };
-            let turned = self.turn(port, now, kind, events);
+            let turned = self.turn(port, now, (kind, tells), events);
+            tells = Tells::Firsts;
             only_frames = turned == Turned::Packets;
             if turned != Turned::Wait {
                 // The turn left work no wake will name: the next turn
@@ -1164,7 +1189,7 @@ impl<
         &mut self,
         port: &mut P,
         now: Instant,
-        kind: Turn,
+        (kind, mut tells): (Turn, Tells),
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
     ) -> Turned {
         // What only frames leave, and what more than frames leaves.
@@ -1177,14 +1202,23 @@ impl<
         }
         // What the turn itself lets go it finds by itself.
         self.owner.pool().homecoming().hush();
-        self.local.turn_begins();
+        // What the last turn left out had its buffer, and none since.
+        if self.local.turn_begins() == Part::Out {
+            tells = Tells::All;
+        }
         // A link that changed ends what was prepared for the old one: every
         // turn sees it before a frame moves.
-        self.owner.observe_link(port, now);
+        if self.owner.observe_link(port, now) == LinkNews::Changed {
+            tells = Tells::All;
+        }
+        let mut heard = Heard {
+            tells,
+            neighbors: self.owner.neighbors_written(),
+        };
         if kind == Turn::Full {
             self.owner.tick(port, now, events);
             for index in Index::every() {
-                self.commands(now, index, events);
+                self.commands(port, now, index, events);
             }
             self.seats.hears(now, &mut self.owner, events);
         }
@@ -1203,9 +1237,12 @@ impl<
         tally.stage(Stage::Returns, &mut self.diagnostics);
         let mut took = self.take_in(port, now, events, &mut tally);
         tally.stage(Stage::Receive, &mut self.diagnostics);
-        self.local
-            .offers(now, &mut self.owner, events, tally.steps());
-        let end = self.publish((port, &mut took), now, events, &mut tally);
+        let mut telling = Telling {
+            owner: &mut self.owner,
+            port,
+        };
+        self.local.offers(now, &mut telling, events, tally.steps());
+        let end = self.publish((port, &mut took, &mut heard), now, events, &mut tally);
         packets |= took == Took::Full;
         // More may be ready past the budget; a declining fill kept the
         // producer's flow out of the rest of this turn only.
@@ -1394,6 +1431,7 @@ impl<
     #[inline(never)]
     fn commands(
         &mut self,
+        port: &mut P,
         now: Instant,
         index: Index<SOCKETS>,
         events: &mut impl EventSink<ServiceEvent>,
@@ -1406,6 +1444,8 @@ impl<
             return;
         }
         let mut spent = true;
+        // Whom the port lends a buffer for since a send of this batch.
+        let mut raised = None;
         for _ in 0..self.longest.frames() {
             let Some(request) = bound.ending.0.requests.try_receive() else {
                 spent = false;
@@ -1427,8 +1467,13 @@ impl<
                     };
                     match self.owner.send(now, socket, remote, block) {
                         Ok(command) => {
-                            if let Some(place) = command.work().place() {
+                            let work = command.work();
+                            if let Some(place) = work.place() {
                                 *place.slot(&mut bound.commands) = Commanded::Runs(command, tag);
+                            }
+                            if raised != Some(remote) {
+                                let told = self.owner.tell(port, now, socket, work);
+                                raised = (told == Told::Raised).then_some(remote);
                             }
                         }
                         Err(refused) => {
@@ -1530,14 +1575,14 @@ impl<
     #[inline(never)]
     fn publish(
         &mut self,
-        (port, took): (&mut P, &mut Took),
+        (port, took, heard): (&mut P, &mut Took, &mut Heard),
         now: Instant,
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
         tally: &mut Tally<D>,
     ) -> PublishEnd {
         let mut moved = false;
         let mut frames = 0_usize;
-        let mut next = self.raise(port, now, tally);
+        let mut next = self.raise(port, now, heard, tally);
         let mut most = self.longest.frames();
         let mut looks_at = TURN_FRAMES;
         let end = loop {
@@ -1557,7 +1602,7 @@ impl<
                 looks_at = looks_at.saturating_add(TURN_FRAMES);
                 *took = self.take_in(port, now, events, tally);
                 if *took != Took::Nothing {
-                    next = self.raise(port, now, tally);
+                    next = self.raise(port, now, heard, tally);
                     waits = next.is_some();
                 }
             }
@@ -1603,7 +1648,8 @@ impl<
                 // is raised anew.
                 Err(Unsent::Stale | Unsent::SlotTooShort | Unsent::Nowhere) => {
                     frames = frames.saturating_add(1);
-                    next = self.raise(port, now, tally);
+                    heard.tells = Tells::All;
+                    next = self.raise(port, now, heard, tally);
                 }
                 // One declining fill a turn: the producer's flow is out of the
                 // rest of it, so its declines never stop another's work.
@@ -1611,7 +1657,8 @@ impl<
                     frames = frames.saturating_add(1);
                     report(events, || ServiceEvent::Local(LocalEvent::Declined));
                     self.local.declined();
-                    next = self.raise(port, now, tally);
+                    heard.tells = Tells::All;
+                    next = self.raise(port, now, heard, tally);
                 }
             }
         };
@@ -1622,10 +1669,20 @@ impl<
         end
     }
 
-    /// Tell the port of all that may go, and the first of it.
-    fn raise(&mut self, port: &mut P, now: Instant, tally: &mut Tally<D>) -> Option<Grant<B>> {
+    /// Tell the port of what may go and it has not heard of, and give the first of all that may.
+    fn raise(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+        heard: &mut Heard,
+        tally: &mut Tally<D>,
+    ) -> Option<Grant<B>> {
+        if self.owner.link_news(port) == LinkNews::Changed {
+            heard.tells = Tells::All;
+        }
+        let tells = heard.tells(self.owner.neighbors_written());
         let goes = sits_in(self.local.filtered());
-        self.owner.raise(port, now, goes, tally.steps())
+        self.owner.raise(port, now, (tells, goes), tally.steps())
     }
 
     /// Wait for anything to do: the port, a lane, the producer, a stop or a

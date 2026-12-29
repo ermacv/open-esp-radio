@@ -135,7 +135,8 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Option<Grant<B>> {
-        self.net.raise(&mut self.port, now, goes, count)
+        self.net
+            .raise(&mut self.port, now, (crate::Tells::All, goes), count)
     }
 
     pub(crate) fn publish<C: Count + ?Sized>(

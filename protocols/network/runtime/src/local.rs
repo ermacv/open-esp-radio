@@ -14,6 +14,7 @@ use core::task::{Context, Poll};
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
+use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Count, DatagramSize, Declined, Ends, Flow, NetworkOwner, OpenRefused, Outcome, Payload, Remote,
     SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
@@ -220,7 +221,7 @@ struct Hold<T> {
 
 /// Whether a producer's flow takes part in the rest of a turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Part {
+pub enum Part {
     In,
     /// A fill declined: out for the rest of the turn.
     Out,
@@ -345,8 +346,8 @@ pub enum NextOffers {
 pub(crate) mod sealed {
     use super::{
         Context, Count, DatagramSize, Declined, Ends, EventSink, Flow, Instant, NextOffers,
-        Outcome, Payload, Poll, Remote, SendRefusal, ServiceEvent, SocketId, TagState, Undelivered,
-        WorkId,
+        Outcome, Part, Payload, Poll, Remote, SendRefusal, ServiceEvent, SocketId, TagState,
+        Undelivered, WorkId,
     };
 
     /// What a producer's part of the service asks of the core, whose place
@@ -380,8 +381,9 @@ pub(crate) mod sealed {
         /// What the core keeps of each declared work for its producer.
         type Tag: Copy;
 
-        /// A turn begins: no fill declined in it yet.
-        fn turn_begins(&mut self);
+        /// A turn begins: no fill declined in it yet. Whether the producer's flow took part in the last one to its
+        /// end.
+        fn turn_begins(&mut self) -> Part;
 
         /// The offer step: withdraw what a new generation left stale,
         /// deliver what ended, then ask and declare within the hold rules
@@ -511,11 +513,82 @@ impl<
     }
 }
 
+/// The core as its producer asks it, with the port that hears of each work as it is declared.
+pub(crate) struct Telling<'a, O, P> {
+    pub(crate) owner: &'a mut O,
+    pub(crate) port: &'a mut P,
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    const BLOCKS: usize,
+    T: Copy,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+    P: FramePort,
+> Owner<B, T>
+    for Telling<
+        '_,
+        NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>,
+        P,
+    >
+{
+    fn declare(
+        &mut self,
+        now: Instant,
+        socket: &SocketId<B>,
+        remote: Remote,
+        length: DatagramSize,
+        tag: T,
+    ) -> Result<WorkId, SendRefusal> {
+        let work = self.owner.declare(now, socket, remote, length, tag)?;
+        // One that ended for want of a way is told as every end is.
+        let _told = self.owner.tell(self.port, now, socket, work);
+        Ok(work)
+    }
+
+    fn withdraw_declared(
+        &mut self,
+        socket: &SocketId<B>,
+        state: impl FnMut(&T) -> TagState,
+    ) -> usize {
+        self.owner.withdraw_declared(socket, state)
+    }
+
+    fn next_declared_end(
+        &mut self,
+        ends: &Ends<B>,
+        count: &impl Count,
+    ) -> Option<(WorkId, T, Outcome)> {
+        self.owner.next_declared_end(ends, count)
+    }
+
+    fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
+        self.owner.next_undelivered(socket)
+    }
+
+    fn neighbors_changed(&self) -> u32 {
+        self.owner.neighbors_changed()
+    }
+
+    fn address_version(&self) -> u32 {
+        self.owner.address_version()
+    }
+}
+
 impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
     type Tag = ();
 
     #[inline(always)]
-    fn turn_begins(&mut self) {}
+    fn turn_begins(&mut self) -> Part {
+        Part::In
+    }
 
     #[inline(always)]
     fn offers(
@@ -587,9 +660,10 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
 impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, P, CREDITS> {
     type Tag = P::Tag;
 
-    fn turn_begins(&mut self) {
-        if let Stands::Bound(binding) = &mut self.stands {
-            binding.part = Part::In;
+    fn turn_begins(&mut self) -> Part {
+        match &mut self.stands {
+            Stands::Bound(binding) => core::mem::replace(&mut binding.part, Part::In),
+            Stands::Unbound => Part::In,
         }
     }
 

@@ -8,12 +8,17 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 pub struct LinkSnapshot {
     pub state: LinkState,
     pub epoch: u64,
+    /// Moves with every link of the port that comes or goes, each client's of an access point too: what was raised
+    /// for a link that ended waits unheard, and is raised again once this moved. It wraps. A port of one link whose
+    /// epoch moves so has nothing to add.
+    pub changes: u32,
 }
 
 impl LinkSnapshot {
     pub const DOWN: Self = Self {
         state: LinkState::Down,
         epoch: 0,
+        changes: 0,
     };
 }
 
