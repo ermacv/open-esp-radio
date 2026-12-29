@@ -133,8 +133,7 @@ impl<P: Placement> Mac<P> {
                     w.set_interface_is_soft_ap();
                 }
                 Interface::Station | Interface::Context2 | Interface::Context3 => {
-                    w.clear_interface_is_soft_ap()
-                        .set_address_check_enable(AddressCheckEnable::Disabled);
+                    w.clear_interface_is_soft_ap();
                 }
             });
             self.words.modify_policy(queue, |w| {

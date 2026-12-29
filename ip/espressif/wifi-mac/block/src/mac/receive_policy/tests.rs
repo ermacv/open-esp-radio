@@ -166,8 +166,7 @@ fn the_cold_policies_admit_no_interface() {
                     if soft_ap {
                         w.set_interface_is_soft_ap();
                     } else {
-                        w.clear_interface_is_soft_ap()
-                            .set_address_check_enable(AddressCheckEnable::Disabled);
+                        w.clear_interface_is_soft_ap();
                     }
                 });
                 mac.words.modify_policy(policy, |w| {
