@@ -55,58 +55,71 @@ fn link<'id>(engine: &mut Engine<'_, 'id>, around: &mut Around<'id, StationModel
     );
 }
 
-/// Under an agreement a queue is granted as many buffers as its next publication takes,
-/// at most `LENT` out at once; what comes back unused draws no number, and what is written
-/// goes in the order of the grants.
+/// A queue that only asked is granted one buffer. The answer says how many wait, and as many are
+/// granted at once, but for the most that may be out and what the next publication takes; what is
+/// written goes in the order of the grants, and no buffer comes back unused.
 #[test]
-fn a_run_of_grants_is_as_long_as_the_next_publication_and_what_may_be_out() {
-    on_later(|engine, mut around| {
+fn a_run_of_grants_is_as_long_as_what_waits_and_what_may_be_out() {
+    for (waits, granted) in [(2, 1), (4, 3), (9, 4)] {
+        on_later(|engine, mut around| {
+            linked(&mut *engine, |peer| agree(peer, UP0, 8, &mut around));
+            for id in 1..=waits {
+                around.net.offer(id, UP0, DESTINATION);
+            }
+            assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
+            assert_eq!(out(&around), 1, "one is certain");
+            let _ = answered(engine, &mut around);
+            assert_eq!(around.port.published().len(), 1, "it waits for no other");
+            assert_eq!(out(&around), granted, "of {waits}");
+            let mut answers = 1;
+            while out(&around) > 0 {
+                let _ = answered(engine, &mut around);
+                answers += 1;
+                if out(&around) == 0 {
+                    ends(engine, &mut around, Air::Ack);
+                }
+            }
+            assert_eq!(answers, waits, "each buffer had its frame");
+            assert_eq!(first_sequence(&around, 1), 1);
+        });
+    }
+}
+
+/// What the budget of a section leaves of a run is owed a round, which goes on with it: what waits is
+/// known, and no answer has to come first.
+#[test]
+fn a_run_past_the_budget_goes_on_in_the_round_that_is_owed() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 2, 2, HOUR);
+        around.net.pace = Pace::Later;
         linked(&mut *engine, |peer| agree(peer, UP0, 8, &mut around));
-        for id in 1..=2 {
+        for id in 1..=7 {
             around.net.offer(id, UP0, DESTINATION);
         }
-        assert_eq!(engine.offered(&mut around.turn()), Rest::Event);
-        assert_eq!(out(&around), 4, "what may be out at once");
-        assert!(
-            around
-                .net
-                .held
-                .iter()
-                .all(|grant| grant.priorities().has(UP0))
-        );
-        let _ = answered(engine, &mut around);
-        assert_eq!(around.port.published().len(), 1, "it waits for no other");
-        for _ in 0..3 {
-            let _ = answered(engine, &mut around);
-        }
-        // The first frame said that more waits: one run more, all of it unused.
-        while out(&around) > 0 {
-            let _ = answered(engine, &mut around);
-        }
-        ends(engine, &mut around, Air::Ack);
-        around.net.offer(3, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        let _ = answered(engine, &mut around);
-        ends(engine, &mut around, Air::Ack);
-        let sequences: Vec<_> = (0..3).map(|at| first_sequence(&around, at)).collect();
-        assert_eq!(sequences, [0, 1, 2]);
+        around.net.answer_oldest();
+        for (now_out, rest) in [(2, Rest::Round), (4, Rest::Round), (6, Rest::Event)] {
+            assert_eq!(engine.round(&mut around.turn()), rest);
+            assert_eq!(out(&around), now_out);
+        }
     });
 }
 
-/// The budget and the buffers end with one grant: a queue that still waits is owed a round, though
-/// nothing more may be lent now.
+/// A queue that asks behind the end of the budget is owed a round.
 #[test]
-fn a_queue_past_the_budget_is_owed_a_round_though_every_buffer_is_out() {
+fn a_queue_past_the_budget_is_owed_a_round() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
-        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let (engine, mut around) = station(run, &mut slot, 2, 2, HOUR);
         around.net.pace = Pace::Later;
-        linked(&mut *engine, |peer| agree(peer, UP0, 8, &mut around));
         around.net.offer(1, UP0, DESTINATION);
         around.net.offer(2, WmmUserPriority::UP6, DESTINATION);
         around.net.offer(3, WmmUserPriority::UP1, DESTINATION);
         assert_eq!(engine.offered(&mut around.turn()), Rest::Round);
-        assert_eq!(out(&around), 4, "what may be out at once");
+        assert_eq!(out(&around), 2);
+        assert_eq!(engine.round(&mut around.turn()), Rest::Event);
+        assert_eq!(out(&around), 3);
     });
 }
 

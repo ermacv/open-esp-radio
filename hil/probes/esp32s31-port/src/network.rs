@@ -288,7 +288,11 @@ impl Offers {
                 .due
                 .saturating_add(Duration::from_micros(micros.into()));
         }
-        let more = if self.goes(now) { More::Yes } else { More::No };
+        let more = match self.pace {
+            Pace::AtOnce => More::of(u8::try_from(self.left).unwrap_or(u8::MAX)),
+            Pace::Every { .. } if self.goes(now) => More::of(1),
+            Pace::Every { .. } => More::NONE,
+        };
         write(slot, (self.to, own), &payload, more)
     }
 }
@@ -328,11 +332,7 @@ impl Relays {
         let Some(mut first) = way.waiting.pop_front() else {
             return Answer::Unused;
         };
-        let more = if way.waiting.is_empty() {
-            More::No
-        } else {
-            More::Yes
-        };
+        let more = More::of(u8::try_from(way.waiting.len()).unwrap_or(u8::MAX));
         let payload = match &mut first {
             Waits::Held(held) => match held.view() {
                 Ok(frame) => frame.payload,

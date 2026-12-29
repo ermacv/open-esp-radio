@@ -3,7 +3,10 @@
 //! holds nobody.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_lower_mac::TxEstimate;
+use crate::cost::transmission_air;
+use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxResponse};
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
+use oer_protocols_ieee80211_wire::phy::HtGuardInterval;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP6: WmmUserPriority = WmmUserPriority::UP6;
@@ -22,8 +25,8 @@ macro_rules! linked {
 }
 
 /// Best effort's chain ends as `air` says, and what goes after it is held on the air.
-fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
+fn ends<'id, const CLIENTS: usize, const PEERS: usize, const LENT: usize>(
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, LENT>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     air: Air,
 ) where
@@ -35,8 +38,8 @@ fn ends<'id, const CLIENTS: usize, const PEERS: usize>(
 }
 
 /// The network offers `client` the MSDUs `ids` of `priority`.
-fn offer<'id, const CLIENTS: usize, const PEERS: usize>(
-    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, 8>,
+fn offer<'id, const CLIENTS: usize, const PEERS: usize, const LENT: usize>(
+    engine: &mut ApEngine<'_, 'id, CLIENTS, PEERS, LENT>,
     around: &mut Around<'id, AccessPointModel<CLIENTS>>,
     client: [u8; 6],
     priority: WmmUserPriority,
@@ -238,4 +241,91 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
         assert_eq!(last.frames.len(), LENT, "a whole loan of voice");
         assert_eq!(around.seen.0.len(), lost, "and nobody lost a frame for it");
     });
+}
+
+/// The air that each of two clients took, of work without end: the first at HT MCS 7, the second at
+/// MCS 0, a section granting `section` buffers at the most. With it the most frames of the slow one
+/// that lay in the port at once.
+fn two_paces(section: u8) -> ([u64; 2], usize) {
+    const LENT: usize = 24;
+    /// The octets of an MSDU, of which the longest PPDU holds four at MCS 0.
+    const OCTETS: usize = 1_000;
+    const CHAINS: usize = 200;
+    let at = |mcs| {
+        let mcs = HtMcs::new(mcs).unwrap();
+        PhyRate::Ht(HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal).unwrap())
+    };
+    let rates = [at(7), at(0)];
+    let clients = [CLIENT_A, CLIENT_B];
+    let whose = |frame: &[u8]| clients.iter().position(|of| frame[4..10] == *of).unwrap();
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, LENT>>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, section);
+        around.net.payload = OCTETS;
+        engine.each(&mut |peer, control| {
+            control.aggregate = rates[usize::from(peer)];
+            control.plan = once(rates[usize::from(peer)]);
+        });
+        for index in 0..2 {
+            let mut data = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(mut linked) = data.client(Client::new(index).unwrap()) else {
+                panic!("the client is linked");
+            };
+            let NamePlace::Unnamed(unnamed) = linked.naming() else {
+                panic!("no TID is named");
+            };
+            let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+            let NamePlace::Named(named) = linked.naming() else {
+                panic!("nothing of the TID is laid: its number is told at once");
+            };
+            let _ = named.tx_agreement(granted(16), &mut around.turn());
+        }
+        for client in clients {
+            offer(engine, &mut around, client, UP0, 0..64);
+        }
+        let mut slow = 0;
+        // The first chains begin before either's bound is known.
+        for chain in 0..CHAINS {
+            ends(engine, &mut around, Air::Ack);
+            while engine.round(&mut around.turn()) == Rest::Round {}
+            let went = around.port.published().last().unwrap();
+            let (of, frames) = (whose(&went.frames[0]), went.frames.len() as u32);
+            offer(engine, &mut around, clients[of], UP0, 0..frames);
+            let lie = around.port.mpdus(BEST_EFFORT);
+            if chain > 8 {
+                slow = slow.max(lie.iter().filter(|frame| whose(frame) == 1).count());
+            }
+        }
+        let mut air = [0; 2];
+        for went in around.port.published() {
+            let of = whose(&went.frames[0]);
+            let octets: usize = went.frames.iter().map(|frame| frame.len() + 8).sum();
+            let took = transmission_air(
+                rates[of],
+                PsduOctets::new(octets as u32),
+                TxResponse::BlockAck,
+            );
+            air[of] += took.unwrap().as_micros();
+        }
+        (air, slow)
+    })
+}
+
+/// The shares of the air do not hang on how many buffers a section lends: two clients with work
+/// without end have the same air, a slow one and a fast one, to a chain. The slow one gathers no more
+/// than its chain on the air and one that goes behind it.
+#[test]
+fn long_loans_leave_the_shares_of_the_air_as_they_were() {
+    /// The longest PPDU and its answer.
+    const A_CHAIN: u64 = 5_600;
+    let runs = [2, 24].map(two_paces);
+    for ([fast, slow], of_the_slow) in runs {
+        assert!(fast.abs_diff(slow) <= A_CHAIN, "{fast} and {slow} us");
+        assert!(of_the_slow <= 2 * 4, "{of_the_slow} frames lay");
+    }
+    let share = |[fast, slow]: [u64; 2]| slow * 1_000 / (fast + slow);
+    assert!(
+        share(runs[0].0).abs_diff(share(runs[1].0)) <= 10,
+        "{runs:?}"
+    );
 }

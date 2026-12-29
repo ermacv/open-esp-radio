@@ -3,10 +3,11 @@ extern crate std;
 use std::vec::Vec;
 
 use oer_portable_time_values::Duration;
+use oer_protocols_network_contracts_ethernet::Answer;
 use oer_protocols_network_wire::tcp::{Header, Then};
 
 use super::super::at;
-use super::bench::{GIVEN, OPTIONS, PATIENCE, POOL, bench, text};
+use super::bench::{Bench, GIVEN, OPTIONS, PATIENCE, POOL, bench, text};
 use crate::{ClosedWindow, Coalesce, ConnectionOptions, Delivery, Ending, Progress, WriteRefusal};
 
 const AT_ONCE: ConnectionOptions = ConnectionOptions {
@@ -39,6 +40,37 @@ fn a_text_goes_in_segments_the_last_one_pushed() {
         assert_eq!((b.acknowledged(&id), b.free()), (1600, POOL));
         b.quiet(PATIENCE * 2);
         assert_eq!(b.ended(&id), None);
+    });
+}
+
+/// The port hears how many segments more could go: as many as the text, the peer's window and the
+/// congestion window leave, the least of them.
+#[test]
+fn a_segment_says_how_many_more_may_go() {
+    fn told<B: crate::Brand>(b: &mut Bench<'_, B>) -> Vec<u8> {
+        let answers = core::mem::take(&mut b.net.port_mut().answers);
+        let written = answers.iter().filter_map(|answer| match answer {
+            Answer::Written { more, .. } => Some(more.frames()),
+            Answer::Unused => None,
+        });
+        written.collect()
+    }
+    bench(|b| {
+        let id = b.open_with(AT_ONCE);
+        for block in 0..GIVEN {
+            b.gives(&id, &text(block * 1460, 1460));
+        }
+        told(b);
+        // Three segments are a new connection's congestion window (RFC 5681, 3.1).
+        assert_eq!(b.all().len(), 3);
+        assert_eq!(told(b), [2, 1, 0]);
+    });
+    bench(|b| {
+        let id = b.open_with(AT_ONCE);
+        b.gives(&id, &text(0, 1500));
+        told(b);
+        assert_eq!(b.all().len(), 2);
+        assert_eq!(told(b), [1, 0], "the text ends");
     });
 }
 

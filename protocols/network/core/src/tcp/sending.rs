@@ -372,6 +372,28 @@ impl Sending {
         }
     }
 
+    /// How many segments of new text could go one behind another now, one at the least: a hint, by
+    /// what [`Self::piece`] goes by, and of a repeat no more is said.
+    pub(crate) fn segments(&self, finds: &Finds, stream: Stream<'_>, beside: OptionsLength) -> u8 {
+        let flight = stream.flight;
+        if self.timer == Timer::Probes || flight.first_lost().is_some() {
+            return 1;
+        }
+        let at = flight.high();
+        let usable = span(at, flight.first().plus(self.window.span()));
+        let text = span(at, stream.end)
+            .min(usable)
+            .min(self.reno.room(finds.under_way(flight)));
+        let segment = self.segment.beside(beside).span().get();
+        // Each begun one is one.
+        let whole = text
+            .get()
+            .saturating_add(segment.saturating_sub(1))
+            .checked_div(segment)
+            .unwrap_or(1);
+        u8::try_from(whole).unwrap_or(u8::MAX).max(1)
+    }
+
     /// What may go now, if anything, with `beside` octets of options in its
     /// header (RFC 9293, 3.7.1: they come out of the segment's text).
     pub(crate) fn piece(

@@ -180,17 +180,26 @@ impl PlaceAt {
     }
 }
 
-/// A chain's two ends.
+/// A chain's two ends, and how many places are on it.
 #[derive(Clone, Copy, Debug)]
 enum Line<const CREDITS: usize> {
     Empty,
     Of {
         head: PlaceNumber<CREDITS>,
         tail: PlaceNumber<CREDITS>,
+        count: usize,
     },
 }
 
 impl<const CREDITS: usize> Line<CREDITS> {
+    /// How many places are on it.
+    const fn count(self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Of { count, .. } => count,
+        }
+    }
+
     const fn head(self) -> Option<PlaceNumber<CREDITS>> {
         match self {
             Self::Empty => None,
@@ -211,8 +220,13 @@ impl<const CREDITS: usize> Line<CREDITS> {
             Self::Empty => Self::Of {
                 head: number,
                 tail: number,
+                count: 1,
             },
-            Self::Of { head, .. } => Self::Of { head, tail: number },
+            Self::Of { head, count, .. } => Self::Of {
+                head,
+                tail: number,
+                count: count.saturating_add(1),
+            },
         }
     }
 
@@ -224,9 +238,21 @@ impl<const CREDITS: usize> Line<CREDITS> {
     ) -> Self {
         match (self, previous, next) {
             (Self::Empty, _, _) | (_, None, None) => Self::Empty,
-            (Self::Of { tail, .. }, None, Some(head)) => Self::Of { head, tail },
-            (Self::Of { head, .. }, Some(tail), None) => Self::Of { head, tail },
-            (line @ Self::Of { .. }, Some(_), Some(_)) => line,
+            (Self::Of { tail, count, .. }, None, Some(head)) => Self::Of {
+                head,
+                tail,
+                count: count.saturating_sub(1),
+            },
+            (Self::Of { head, count, .. }, Some(tail), None) => Self::Of {
+                head,
+                tail,
+                count: count.saturating_sub(1),
+            },
+            (Self::Of { head, tail, count }, Some(_), Some(_)) => Self::Of {
+                head,
+                tail,
+                count: count.saturating_sub(1),
+            },
         }
     }
 }
@@ -460,7 +486,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     /// to the place behind it or to nothing, whatever the place says of its
     /// link: a loop that takes until nothing is left ends.
     fn take_first(&mut self, chain: Chain) -> Option<PlaceNumber<CREDITS>> {
-        let Line::Of { head, tail } = *self.ends(chain) else {
+        let Line::Of { head, tail, count } = *self.ends(chain) else {
             return None;
         };
         let next =
@@ -470,7 +496,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
                     Link::Off => None,
                 });
         *self.ends(chain) = match next {
-            Some(head) => Line::Of { head, tail },
+            Some(head) => Line::Of {
+                head,
+                tail,
+                count: count.saturating_sub(1),
+            },
             None => Line::Empty,
         };
         if let Some(Link::On { previous, .. }) = self.link_of(next) {
@@ -871,6 +901,11 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         None
     }
 
+    /// How many commands run.
+    pub(crate) const fn count_running(&self) -> usize {
+        self.running.count()
+    }
+
     /// The oldest running command's place: the running chain's head.
     pub(crate) const fn first_running(&self) -> Option<PlaceNumber<CREDITS>> {
         self.running.head()
@@ -985,6 +1020,24 @@ mod tests {
             at = places.get(number).next();
             Some(number)
         })
+    }
+
+    /// A socket of more places than an octet counts is counted to its last command.
+    #[test]
+    fn a_long_chain_is_counted_to_its_last() {
+        const CREDITS: usize = 300;
+        let mut places = Places::<'static, (), 64, CREDITS, u8>::new();
+        let mut serials = Serials::new();
+        for started in 1..=CREDITS {
+            let vacant = places.vacant().unwrap();
+            places.start(vacant, serials.next(), declared(0));
+            assert_eq!(places.count_running(), started);
+        }
+        for left in (0..CREDITS).rev() {
+            let number = places.first_running().unwrap();
+            places.end_declared(number, Outcome::Accepted);
+            assert_eq!(places.count_running(), left);
+        }
     }
 
     /// Each telling shortens the ended chain by its head, and after as many

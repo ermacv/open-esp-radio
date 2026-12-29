@@ -160,13 +160,27 @@ impl<N, B, L, const PEERS: usize, const MSDU: usize> Network<B, L, PEERS, MSDU> 
 {
 }
 
-/// Whether another work waits for the peer and the priorities of a grant.
+/// How many frames wait yet for the peer and the priorities of a grant as its frame is written, those
+/// among them for which buffers are out already.
+///
+/// It is what the network counts at no cost, and says how many buffers to lend. One too many comes back
+/// unused; what was not counted is told by a later answer. Of nought nothing waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum More {
-    /// One does.
-    Yes,
-    /// None did as the frame was written.
-    No,
+pub struct More(u8);
+
+impl More {
+    /// None waits.
+    pub const NONE: Self = Self(0);
+
+    /// So many wait, or more.
+    pub const fn of(frames: u8) -> Self {
+        Self(frames)
+    }
+
+    /// How many.
+    pub const fn frames(self) -> u8 {
+        self.0
+    }
 }
 
 /// One buffer of the port, lent for the next frame of a peer: whoever holds it writes
@@ -223,7 +237,7 @@ impl<B: FrameRoom, const PEERS: usize, const MSDU: usize> Grant<B, PEERS, MSDU> 
     }
 
     /// The frame was written, with `payload` octets behind its Ethernet header, and
-    /// `more` says whether another work waits.
+    /// `more` says how many wait yet.
     pub fn written(self, payload: Length<MSDU>, more: More) -> Answer<B, PEERS, MSDU> {
         Answer {
             grant: self,

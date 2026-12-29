@@ -1572,6 +1572,9 @@ pub(crate) mod sealed {
         fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)>;
         /// What the connection at `place` would send now.
         fn due(&self, place: RowIndex) -> Option<DueSegment>;
+        /// How many segments the connection of `which` could send one behind another, that one among
+        /// them.
+        fn segments(&self, which: Which) -> u8;
         /// The segment `which` names, while it is still that one, and where
         /// it goes.
         fn segment(
@@ -1729,6 +1732,9 @@ pub(crate) mod sealed {
         fn due(&self, _: RowIndex) -> Option<DueSegment> {
             None
         }
+        fn segments(&self, _: Which) -> u8 {
+            1
+        }
         fn segment(&self, _: Which, _: SegmentSize) -> Option<(Pair, NoSegment)> {
             None
         }
@@ -1806,6 +1812,19 @@ pub(crate) mod sealed {
                 .filter(|half| half.opening.owes() == Owes::Syn)
                 .map(|half| (Which::Half(half.serial), half.station));
             answers.chain(halves).nth(nth)
+        }
+
+        fn segments(&self, which: Which) -> u8 {
+            let Which::Of { place, cut, .. } = which else {
+                return 1;
+            };
+            let place = self.places.entry(place);
+            match (&place.standing, cut) {
+                (Standing::Running(running), Cut::Piece(_)) => {
+                    running.state.segments(&place.stores)
+                }
+                _ => 1,
+            }
         }
 
         fn due(&self, place: RowIndex) -> Option<DueSegment> {

@@ -383,6 +383,23 @@ impl State {
         }
     }
 
+    /// How many segments it could send one behind another now, one at the least ([`Sending::segments`]).
+    pub(crate) fn segments<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> u8 {
+        match self {
+            Self::Open(
+                open @ Open {
+                    ours: Ours::Sending(sending),
+                    ..
+                },
+            ) => sending.segments(
+                &open.finds,
+                stores.send.stream(),
+                open.beside(&stores.receive),
+            ),
+            Self::Opening(_) | Self::Open(_) => 1,
+        }
+    }
+
     /// The header of `cut`, which [`Self::cut`] gave.
     pub(crate) fn header<B, const SIZE: usize>(
         &self,

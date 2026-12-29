@@ -129,7 +129,7 @@ impl FramePort for Port {
         if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             self.went.borrow_mut().push(buffer);
-            self.raised = more == More::Yes;
+            self.raised = more != More::NONE;
         }
         Lent::One
     }

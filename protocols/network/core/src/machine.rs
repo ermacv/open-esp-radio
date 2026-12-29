@@ -3343,6 +3343,25 @@ impl<
         Some(written.and_then(|()| slot.filled(length).ok_or(FillFailed::SlotTooShort)))
     }
 
+    /// How many frames the source of `grant`'s work has, that one among them: the commands that run in
+    /// its socket, the segments that its connection could send. The other sources are not counted, nor
+    /// is it looked whom each goes to: it is a hint ([`More`](oer_protocols_network_contracts_ethernet::More)).
+    pub(crate) fn source_of(&self, grant: &Grant<B>) -> u8 {
+        match grant.work {
+            Work::Datagram { socket, .. } => {
+                let index: Index<SOCKETS> = socket.within();
+                let runs = index.entry(&self.sockets).places.count_running();
+                u8::try_from(runs).unwrap_or(u8::MAX)
+            }
+            Work::Segment { which, .. } => self.tcp.segments(which),
+            Work::Reply { .. }
+            | Work::Request { .. }
+            | Work::Dhcp { .. }
+            | Work::Leasing { .. }
+            | Work::Echo { .. } => 1,
+        }
+    }
+
     /// The first of [`Self::demands`] that `goes`. Its walk has a frame of its own, which whoever
     /// writes a frame beside it does not carry.
     #[inline(never)]

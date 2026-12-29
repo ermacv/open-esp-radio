@@ -1119,23 +1119,17 @@ fn laid_beside_the_air(model: Installed<'_>) {
     let (went, frames) = world.publish();
     assert_eq!((went, frames.len()), (Went::Aggregate, 8));
     // The chain is on the air: the next publication's frames are laid
-    // meanwhile. The chain's own are none of them: what ends it here is the
-    // port's buffers, of which there are 32.
-    for tag in 8..32 {
+    // meanwhile. The chain's own are none of them. The port has 32 subframes, and
+    // its length at the rate holds 20 of these frames, as the chain that went said:
+    // the next waits for the publication, and no number is drawn for it.
+    for tag in 8..28 {
         world.taken(tag, BE);
     }
-    assert_eq!(world.take(32, BE), Intake::NoBuffer);
+    assert_eq!(world.take(28, BE), Intake::Wait(Waits::Queue));
+    assert_eq!(world.next(BE).get(), 28);
     world.block_ack(FrameSet::prefix(ChainLength::constant::<8>()));
     world.settle();
-    // The TID's bound is the port's 32 subframes: the next waits for the
-    // publication, and no number is drawn for it.
-    for tag in 32..40 {
-        world.taken(tag, BE);
-    }
-    assert_eq!(world.take(40, BE), Intake::Wait(Waits::Queue));
-    assert_eq!(world.next(BE).get(), 40);
-    // The frames laid beside the air go as the next chain at once, as many as
-    // the port's length at the rate holds.
+    // The frames laid beside the air go as the next chain at once.
     let (went, frames) = world.publish();
     assert_eq!((went, frames.len()), (Went::Aggregate, 20));
     assert_eq!(
@@ -1144,9 +1138,9 @@ fn laid_beside_the_air(model: Installed<'_>) {
     );
     world.block_ack(FrameSet::prefix(ChainLength::constant::<20>()));
     world.settle();
-    world.taken(40, BE);
+    world.taken(28, BE);
     // Another category's list is its own.
-    world.taken(41, VIDEO);
+    world.taken(29, VIDEO);
 }
 
 fn full_block_ack(model: Installed<'_>) {

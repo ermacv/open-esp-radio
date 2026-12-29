@@ -68,10 +68,10 @@ pub(crate) struct Link {
     number: u32,
 }
 
-/// A buffer that came, with the link that its peer had then.
+/// A buffer that came, with the number of the link that its peer had then ([`Link::number`]).
 struct Came<B, const PEERS: usize, const MSDU: usize> {
     grant: network::Grant<B, PEERS, MSDU>,
-    link: Option<Link>,
+    link: Option<u32>,
 }
 
 /// What is read next.
@@ -254,7 +254,11 @@ impl<
                 }
                 Some(Down::Link { peer, to }) => self.linked(peer, to),
                 Some(Down::Grant(grant)) => {
-                    let link = grant.peer().index().read(self.links);
+                    let link = grant
+                        .peer()
+                        .index()
+                        .read(self.links)
+                        .map(|link| link.number);
                     self.keep(Came { grant, link });
                 }
                 Some(Down::Unit) => {
@@ -381,7 +385,10 @@ impl<
                 return Lent::None;
             };
             let index = grant.peer().index();
-            let Some(now) = index.read(self.links).filter(|now| link == Some(*now)) else {
+            let Some(now) = index
+                .read(self.links)
+                .filter(|now| link == Some(now.number))
+            else {
                 // The link ended that it was lent for.
                 self.unused(grant);
                 continue;
@@ -399,16 +406,13 @@ impl<
             match write(of, &mut Slot::new(grant.frame())) {
                 Answer::Unused => self.unused(grant),
                 Answer::Written { frame, more } => {
-                    let more = match more {
-                        More::Yes => {
-                            for priority in asked.each() {
-                                let raised = at(priority).slot(&mut self.raised);
-                                *raised = raised.and(this);
-                            }
-                            network::More::Yes
+                    if more != More::NONE {
+                        for priority in asked.each() {
+                            let raised = at(priority).slot(&mut self.raised);
+                            *raised = raised.and(this);
                         }
-                        More::No => network::More::No,
-                    };
+                    }
+                    let more = network::More::of(more.frames());
                     let payload = Length::clamped(frame.octets().saturating_sub(HEADER_LEN));
                     self.answer(grant.written(payload, more));
                 }

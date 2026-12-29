@@ -204,11 +204,7 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
         } else {
             self.waiting -= 1;
             grant.frame()[..ETHERNET].copy_from_slice(&[2, 0, 0, 0, 0, 9, 2, 0, 0, 0, 0, 1, 8, 0]);
-            let more = if self.waiting == 0 {
-                More::No
-            } else {
-                More::Yes
-            };
+            let more = More::of(self.waiting as u8);
             grant.written(Length::constant::<40>(), more)
         };
         self.answers.push_back(answer);
@@ -552,7 +548,13 @@ fn running_on(
             let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = StationEngine::place(
                 ground.lay(),
-                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                (
+                    oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                    oer_protocols_ieee80211_core_datapath::engine::Lending {
+                        section: 8,
+                        left_free: 4,
+                    },
+                ),
                 policy,
                 (address(OWN), interface),
                 install.data,
@@ -1182,7 +1184,13 @@ fn on_the_lane(
             let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = StationEngine::place(
                 ground.lay(),
-                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                (
+                    oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                    oer_protocols_ieee80211_core_datapath::engine::Lending {
+                        section: 8,
+                        left_free: 4,
+                    },
+                ),
                 ReceivePolicy {
                     late: LATE,
                     first: Duration::from_millis(60),

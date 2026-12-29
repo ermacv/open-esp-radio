@@ -233,7 +233,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
         let to = self.linked.map_or([0xff; 6], |(_, to, _)| to.octets());
         let header = [&to[..], &OWN, &[0x08, 0x00]].concat();
         grant.frame()[..header.len()].copy_from_slice(&header);
-        let more = if left == 0 { More::No } else { More::Yes };
+        let more = More::of(left);
         Some(grant.written(Length::constant::<40>(), more))
     }
 }
@@ -319,7 +319,13 @@ impl Radio for ByEngine {
             let mut place = MaybeUninit::uninit();
             let engine = Engine::place(
                 &mut place,
-                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                (
+                    oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                    oer_protocols_ieee80211_core_datapath::engine::Lending {
+                        section: 8,
+                        left_free: 4,
+                    },
+                ),
                 ReceivePolicy {
                     late: Duration::from_millis(10),
                     first: Duration::from_millis(60),

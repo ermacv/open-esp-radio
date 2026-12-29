@@ -208,7 +208,7 @@ impl Sends<ModelRoom, PEERS, MSDU> for Network {
                 frame[12..14].copy_from_slice(&msdu.ether_type.octets());
                 frame[14..14 + msdu.payload.len()].copy_from_slice(msdu.payload);
                 let more = self.held.iter().any(|(peer, _)| *peer == of);
-                grant.written(length, if more { More::Yes } else { More::No })
+                grant.written(length, if more { More::of(1) } else { More::NONE })
             }
             None if self.own != 0 => {
                 self.own -= 1;
@@ -220,7 +220,14 @@ impl Sends<ModelRoom, PEERS, MSDU> for Network {
                 let Ok(length) = Length::new(self.octets) else {
                     panic!("the payload fits");
                 };
-                grant.written(length, if self.own != 0 { More::Yes } else { More::No })
+                grant.written(
+                    length,
+                    if self.own != 0 {
+                        More::of(1)
+                    } else {
+                        More::NONE
+                    },
+                )
             }
             None => grant.unused(),
         };
@@ -379,7 +386,10 @@ fn on(mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>, way: Way, linked: u8
         &mut room,
         (
             oer_protocols_ieee80211_core_datapath::engine::OneShare,
-            TOGETHER as u8,
+            oer_protocols_ieee80211_core_datapath::engine::Lending {
+                section: TOGETHER as u8,
+                left_free: 4,
+            },
         ),
         ReceivePolicy {
             late: Duration::from_millis(10),

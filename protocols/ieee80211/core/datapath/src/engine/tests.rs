@@ -203,6 +203,8 @@ pub(super) struct Net<G> {
     pub copy_room: u8,
     /// When it answers a grant.
     pub pace: Pace,
+    /// The octets of an MSDU that is offered.
+    pub payload: usize,
     /// The names of the MSDUs that wait, each with its peer, in order.
     waiting: VecDeque<(u32, u8)>,
     /// The names of the MSDUs that ended here, in order: written in a buffer, refused
@@ -267,6 +269,7 @@ impl<G> Net<G> {
             lend_limit: 4,
             copy_room: 4,
             pace: Pace::AtOnce,
+            payload: PAYLOAD,
             waiting: VecDeque::new(),
             came_home: Vec::new(),
             refused: Vec::new(),
@@ -297,7 +300,7 @@ impl<G> Net<G> {
         frame.extend_from_slice(&destination);
         frame.extend_from_slice(&STATION);
         frame.extend_from_slice(&ether_type.octets());
-        frame.extend((0..PAYLOAD).map(|octet| octet as u8 ^ id as u8));
+        frame.extend((0..self.payload).map(|octet| octet as u8 ^ id as u8));
         self.frames.push((id, priority, frame));
         // A frame to a group is the group's. A station sends everything to its access point,
         // but what a client of ours is sent.
@@ -395,11 +398,10 @@ impl<const PEERS: usize> Net<Grant<ModelRoom, PEERS, MSDU>> {
                 room[..frame.len()].copy_from_slice(frame);
                 let payload = Length::new(frame.len() - 14).expect("the frame fits");
                 self.came_home.push(id);
-                let more = if of_it(self).is_some() {
-                    More::Yes
-                } else {
-                    More::No
-                };
+                let waits = self.waiting.iter();
+                let waits =
+                    waits.filter(|(id, of)| *of == peer && priorities.has(self.priority_of(*id)));
+                let more = More::of(u8::try_from(waits.count()).unwrap_or(u8::MAX));
                 grant.written(payload, more)
             }
         };
@@ -1293,7 +1295,13 @@ fn station_with_radio<'e, 'id, const LENT: usize, const P: usize, const W: usize
     let mut around = Around::new(port, live, Net::new());
     let engine = held(StationEngineOn::place(
         slot,
-        (OneShare, budget),
+        (
+            OneShare,
+            Lending {
+                section: budget,
+                left_free: LENT as u8,
+            },
+        ),
         POLICY,
         (station_address(), interface(BssData::unknown())),
         rights,
@@ -2341,7 +2349,13 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let mut slot = MaybeUninit::uninit();
         let engine = held(StationEngine::<'_, '_, 8>::place(
             &mut slot,
-            (OneShare, 4),
+            (
+                OneShare,
+                Lending {
+                    section: 4,
+                    left_free: 4,
+                },
+            ),
             POLICY,
             (station_address(), interface(BssData::unknown())),
             rights,
@@ -2785,7 +2799,13 @@ where
     let mut around = Around::new(port, live, Net::new());
     let engine = held(ApEngine::place(
         slot,
-        (OneShare, budget),
+        (
+            OneShare,
+            Lending {
+                section: budget,
+                left_free: LENT as u8,
+            },
+        ),
         POLICY,
         (
             access_point_address(),

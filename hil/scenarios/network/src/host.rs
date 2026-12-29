@@ -132,7 +132,7 @@ impl FramePort for Outbox {
             place.truncate(frame.octets());
             // The host lives as long as its core, and hears every frame.
             let _heard = self.out.send(place);
-            if more == More::Yes {
+            if more != More::NONE {
                 self.raised = Raised::Something;
             }
         }

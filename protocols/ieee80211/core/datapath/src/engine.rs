@@ -933,8 +933,8 @@ pub struct Engine<
     const FRAMES: usize,
     const STAGING: usize,
 > {
-    /// The buffers a section grants at most.
-    budget: u8,
+    /// How buffers are lent.
+    lending: Lending,
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The present stay of the radio on a channel.
@@ -1158,6 +1158,17 @@ enum Granting {
 /// [`Engine::GEOMETRY`], and held by every engine.
 #[derive(Clone, Copy, Debug)]
 pub struct EngineFits(());
+
+/// How the engine lends the network buffers: the composition's values.
+#[derive(Clone, Copy, Debug)]
+pub struct Lending {
+    /// The most that one section lends, one at the least. It bounds how long the engine holds its level:
+    /// what is left of a run is a round that is owed.
+    pub section: u8,
+    /// The buffers beside the engine's own that a loan past the frames of a queue which had more air
+    /// leaves free: for a higher category that asks.
+    pub left_free: u8,
+}
 
 /// For how many publications of one queue the composition has transmit buffers: its named choice,
 /// told where the engine is built ([`OneShare`], [`TwoShares`]).
@@ -1531,8 +1542,18 @@ where
         let mut answered = Answered::Nothing;
         while let Some(answer) = turn.network.answer() {
             let (peer, priorities, room, said) = answer.into_parts();
+            // The priorities of a grant all go to its one queue.
+            let queue = priorities
+                .each()
+                .next()
+                .and_then(|asked| self.parts.tid(peer, asked))
+                .map(|tid| QueueId::new(peer, tid));
             let Said::Written { payload, more } = said else {
                 turn.port.unused(room);
+                // Less waits than was said. What waits all the same is raised, or marked already.
+                if let Some(queue) = queue {
+                    self.queues.told(queue, 0);
+                }
                 continue;
             };
             match self
@@ -1549,9 +1570,17 @@ where
             }
             // Also of a buffer that is nobody's: its key was removed, and its link holds. A
             // link that began since finds a bit too many at most.
-            if more == More::Yes && self.parts.link_of(peer).is_some() {
-                for priority in priorities.each() {
-                    self.queues.wait(peer, priority);
+            if let Some(queue) = queue
+                && self.parts.link_of(peer).is_some()
+            {
+                // Those that have a buffer already are told of by its answer.
+                let out = turn.port.queue(queue.list()).lent;
+                let waits = more.frames().saturating_sub(out.to_u8());
+                self.queues.told(queue, waits);
+                if waits != 0 {
+                    for priority in priorities.each() {
+                        self.queues.wait(peer, priority);
+                    }
                 }
             }
         }
@@ -1873,7 +1902,7 @@ where
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
-        let mut budget = self.budget;
+        let mut budget = self.lending.section.max(1);
         let mut again = Again::Anyway;
         let mut goers = self.goers(turn.port);
         let rest = loop {
@@ -1932,10 +1961,9 @@ where
     ///
     /// **A buffer is lent past the frames of a queue that had more air.** A peer whose frames
     /// miss keeps them in the port through all their attempts, and would hold its category's
-    /// other peers as long. Such a loan leaves `LENT` buffers free beside the engine's own, as many
-    /// as are ever lent at once: a higher category that asks finds a whole loan, or finds it taken
-    /// by others' first publications, as it would without this. A port of no more buffers than
-    /// these lends none so.
+    /// other peers as long. Such a loan leaves [`Lending::left_free`] buffers beside the engine's own:
+    /// a higher category that asks finds them, or finds them taken by others' first publications, as
+    /// it would without this. A port of no more buffers than these lends none so.
     ///
     /// **Beside a chain on the air a queue gathers its next one**, its second share, while a whole
     /// publication and the engine's own stay free beside it, or while no higher category asks. One that
@@ -1951,7 +1979,8 @@ where
             return self.parts.may_lend(port, &QueueSet::EMPTY, queue);
         }
         let first = goers.first();
-        let spares = port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS);
+        let left = usize::from(self.lending.left_free);
+        let spares = port.buffers_free().get() > left.saturating_add(S::OWN_BLOCKS);
         let mut rivals = QueueSet::EMPTY;
         // One that holds nothing bars nobody ([`engaged`]).
         for other in port.held().data.both(&goers.now).each_of(queue.category()) {
@@ -2021,15 +2050,14 @@ where
         while let Some(queue) = first_of(first, &among, &self.queues) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
-            // Of the queue one work waits for certain, and more as an answer says so. A held
-            // client gives a buffer up for the first alone: for what may not be there it would
-            // lose a frame for nothing.
-            let mut certain = true;
+            // As many as are known to wait, one of a queue that only asked. A held client gives a
+            // buffer up for the first alone: for a chain it would lose a chain.
+            let mut first_of_it = true;
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
             while let Some(front) = self.grantable(turn.port, (goers, &asking), queue) {
                 if *budget == 0 {
-                    // Of a run that began, the last answer says whether more waits.
+                    // What is left of a run that began is marked, and the next look finds it owed.
                     return match done {
                         Granting::Granted => done,
                         Granting::Owed | Granting::Nothing => Granting::Owed,
@@ -2046,17 +2074,20 @@ where
                 let Ok(room) = room else {
                     // Whose frames stay when a buffer is short: also a poll's answer behind the window.
                     let stay = &goers.standing;
-                    if certain && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
+                    if first_of_it && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
                         continue;
                     }
                     return done;
                 };
-                certain = false;
+                first_of_it = false;
                 *budget = budget.saturating_sub(1);
-                self.queues.granted(queue.peer(), priorities);
+                let left = self.queues.takes(queue, priorities);
                 turn.network
                     .grant(Grant::new(queue.peer(), priorities, room));
                 done = Granting::Granted;
+                if left == 0 {
+                    break;
+                }
             }
         }
         done
@@ -3457,12 +3488,12 @@ impl<
     /// the installation's life: the plane, the peers' pairwise key places, the
     /// group slots, the receive agreements and the rule. The first of the pair names for how many
     /// publications of a queue the port has buffers ([`Shares`]). It takes at most
-    /// `budget` grants a section (at least one), its receive half under
+    /// the grants of `lending`, its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        (_, budget): (Of, u8),
+        (_, lending): (Of, Lending),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, StationRole, 1, GROUPS, AGREEMENTS>,
@@ -3492,7 +3523,7 @@ impl<
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,
-            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+            Self::with(radio, parts, lending, policy, gate, fragments, fits),
         )
     }
 }
@@ -3537,12 +3568,12 @@ impl<
     /// the installation's life: the plane, the peers' pairwise key places, the
     /// group slots, the receive agreements and the rule. The first of the pair names for how many
     /// publications of a queue the port has buffers ([`Shares`]). It takes at most
-    /// `budget` grants a section (at least one), its receive half under
+    /// the grants of `lending`, its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        (_, budget): (Of, u8),
+        (_, lending): (Of, Lending),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
@@ -3574,7 +3605,7 @@ impl<
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,
-            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+            Self::with(radio, parts, lending, policy, gate, fragments, fits),
         )
     }
 
@@ -3691,7 +3722,7 @@ impl<
     /// then the access point's.
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        (_, budget): (Of, u8),
+        (_, lending): (Of, Lending),
         policy: ReceivePolicy,
         (own, station, access_point): BothPolicies<P::Caps, Pace>,
         (station_rights, access_point_rights): (
@@ -3740,7 +3771,7 @@ impl<
         let fits = Self::GEOMETRY;
         Occupied::fill(
             engine,
-            Self::with(radio, parts, budget, policy, gate, fragments, fits),
+            Self::with(radio, parts, lending, policy, gate, fragments, fits),
         )
     }
 
@@ -3802,14 +3833,14 @@ impl<
             &'r mut MaybeUninit<TxQueues<PEERS>>,
         ),
         parts: S,
-        budget: u8,
+        lending: Lending,
         policy: ReceivePolicy,
         gate: TransmitGate<'id>,
         fragments: &'r mut [FragmentContext; CONTEXTS],
         fits: EngineFits,
     ) -> Self {
         Self {
-            budget: if budget == 0 { 1 } else { budget },
+            lending,
             gate,
             stay: Stay::FIRST,
             data: Data::Rested,
@@ -4247,7 +4278,7 @@ impl<
         let (part, _) = &self.parts;
         let mut key = std::format!(
             "{}|{}|{}|{:?} {}|",
-            self.budget,
+            self.lending.section,
             match self.data {
                 Data::Stopped => "stopped",
                 Data::Rested => "rested",
@@ -4309,7 +4340,7 @@ impl<
         let (part, group, _) = &self.parts;
         let mut key = std::format!(
             "{}|{}|{}|{:?} {} {}|",
-            self.budget,
+            self.lending.section,
             match self.data {
                 Data::Stopped => "stopped",
                 Data::Rested => "rested",
@@ -4372,7 +4403,7 @@ impl<
         let (station, access_point, group, ..) = &self.parts;
         std::format!(
             "{}|{:?}|{}|{:?} {}|{}|{}|{}",
-            self.budget,
+            self.lending.section,
             self.data,
             self.receive.key(&[
                 station.agreements.deadline(),

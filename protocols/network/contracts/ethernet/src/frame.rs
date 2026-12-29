@@ -21,18 +21,34 @@ pub enum Answer {
     Written {
         /// Its octets, which the slot has counted.
         frame: Filled,
-        /// Whether another waits that the same buffer could have held.
+        /// How many wait yet that the same buffer could have held.
         more: More,
     },
 }
 
-/// Whether another work waits as a frame is written.
+/// How many frames wait yet as one is written, by what the network counts at no cost: with none
+/// nothing waits, and for any other number the port lends buffers without another raise.
+///
+/// It is a hint of how many to lend. One too many comes back unused, and what was not counted is told
+/// by a later answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum More {
-    /// One does, and the port lends a buffer for it without another raise.
-    Yes,
-    /// None did.
-    No,
+pub struct More(u8);
+
+impl More {
+    /// Nothing waits.
+    pub const NONE: Self = Self(0);
+
+    /// So many wait, or more.
+    #[must_use]
+    pub const fn of(frames: u8) -> Self {
+        Self(frames)
+    }
+
+    /// How many.
+    #[must_use]
+    pub const fn frames(self) -> u8 {
+        self.0
+    }
 }
 
 /// Whether a port had a buffer to lend.
@@ -155,8 +171,8 @@ pub enum Way {
 /// The transmit half of a port: whoever waits is told by it when to write.
 ///
 /// A port keeps one bit of what waits for each of its links and each priority. [`Self::raise`] and
-/// [`More::Yes`] set it, a buffer that is lent for it clears it, and so does the end of the link.
-/// [`More::No`] clears nothing: a work raised right after it was said would be lost.
+/// [`More`] of one and up set it, a buffer that is lent for it clears it, and so does the end of the link.
+/// [`More::NONE`] clears nothing: a work raised right after it was said would be lost.
 ///
 /// The links are the port's, and so is their table: the network names a station by its address and
 /// hears whether there is a way.

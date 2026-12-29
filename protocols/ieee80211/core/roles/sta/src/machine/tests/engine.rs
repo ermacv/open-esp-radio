@@ -152,11 +152,7 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
                 let frame = &FRAMES[usize::from(tag)];
                 grant.frame()[..frame.len()].copy_from_slice(frame);
                 self.home.push(tag);
-                let more = if self.waiting.is_empty() {
-                    More::No
-                } else {
-                    More::Yes
-                };
+                let more = More::of(self.waiting.len() as u8);
                 let payload = Length::new(frame.len() - ETHERNET).unwrap();
                 grant.written(payload, more)
             }
@@ -519,7 +515,13 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let mut fragments = [const { FragmentContext::new() }; 3];
             let mut engine = StationEngine::place(
                 &mut slot,
-                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
+                (
+                    oer_protocols_ieee80211_core_datapath::engine::OneShare,
+                    oer_protocols_ieee80211_core_datapath::engine::Lending {
+                        section: 8,
+                        left_free: 4,
+                    },
+                ),
                 policy,
                 (
                     oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
