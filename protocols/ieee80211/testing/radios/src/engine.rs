@@ -233,7 +233,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
         let to = self.linked.map_or([0xff; 6], |(_, to, _)| to.octets());
         let header = [&to[..], &OWN, &[0x08, 0x00]].concat();
         grant.frame()[..header.len()].copy_from_slice(&header);
-        let more = More::of(u8::try_from(left).unwrap_or(u8::MAX));
+        let more = More::of(left);
         Some(grant.written(Length::constant::<40>(), more))
     }
 }

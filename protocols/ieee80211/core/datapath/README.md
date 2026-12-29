@@ -160,7 +160,7 @@ refused for no place to wait. A unit that cannot be lent (one that the port join
 several buffers) holds a place of the port's of which there are few, and
 keeps it past no round: it is copied at once, or refused by a name of its
 own (`RxRefusal::NoRoomAtOnce`). A unit that waited `late` (a policy
-value the composition gives `Engine::place` beside its budget) from its own
+value the composition gives `Engine::place` beside its `Lending`) from its own
 moment is refused at the head, every late head in one round; a waiting
 unit of a held link is refused when it reaches the head. Data that does not
 decapsulate is refused for its own reason in the round that offers it,
@@ -702,9 +702,13 @@ once.
 - **Acceptance.** A work is the network's until its answer says that it was written.
   From then on the frame is the engine's: it is laid in the same call, or lost and told
   so (`MsduRefused`, or `DataLost` with `LeftBehind`).
-- **A bit** is set by a raise and by an answer that says more waits, and cleared by the
-  first grant for it or by its link's end. "No more" clears none: a work raised just
-  after it was said would be lost.
+- **An answer says how many wait yet** (`More`), and the engine lends as many at once: what waits,
+  less the buffers that are out for the queue, which are told of by their own answers; no more than
+  the next publication lacks, and no more than `LENT` are out. It is a hint: the network counts what
+  costs it nothing, one too many comes back unused, and what was not counted a later answer tells.
+- **A bit** says that something waits. It is set by a raise and by an answer that says more waits, and
+  cleared by the last grant for what is known to wait or by its link's end. A queue that only asked is
+  lent one buffer. "None" clears no bit: a work raised just after it was said would be lost.
 - **A grant names a set of priorities**: those asked for that go to one queue now.
   Admission control lowers one to another, and a peer without QoS has one queue for all.
   The mapping is read at each grant.
@@ -712,10 +716,14 @@ once.
   lent: the peer has a link, no other queue of the category that bars it waits or is
   written for (**The air of a category**, below), the
   frames of the queue that wait and that are being written are fewer than its next
-  publication takes (the port's subframes under an operational agreement on an HT link,
-  one without), and the frame's sequence number lies inside the window. The engine adds:
+  publication takes. Under an operational agreement on an HT link that is the least of the port's
+  subframes, the window, and what the time and length bound of the category's last aggregate held of
+  frames as long as its own; without one it is one. The bound by time is what keeps the shares of the
+  air: a slow client that was lent for a whole chain of subframes would fill the port with frames
+  that wait for several chains of its own, and the others' would find no buffer. The engine adds:
   the interface has its rule, the peer's data goes, a protected one's key is installed, the TID is not named, fewer
-  than `LENT` buffers are out, and the turn's budget. The frames a settlement kept count,
+  than `LENT` buffers are out, and the most of a section (`Lending::section`), whose rest is owed a
+  round. The frames a settlement kept count,
   and the hardware queue may be sending, so that the next chain is laid during this one's
   air and published in the turn of its settlement.
 - **The network may answer in any later turn.** What ends meanwhile disowns what is out
@@ -761,9 +769,9 @@ to its peer in that category, and who had less goes first.
 
 **A client whose frames miss holds nobody.** One publication of a category is laid ahead, and
 another queue's frames that wait bar a grant; but not those of a queue that had more air. So a
-buffer is lent past them, while more than `LENT` are free. At the worst, with best effort's
-frames kept for many clients, `LENT` buffers are left of the port's `FRAMES`, as many as are
-ever lent at once: a higher category that asks has a whole loan of them. Only first
+buffer is lent past them, while more than `Lending::left_free` are free, the composition's value. At
+the worst, with best effort's frames kept for many clients, so many are left of the port's `FRAMES`,
+and a higher category that asks has them. Only first
 publications, which take any free buffer, can leave it less, and they do so without this too.
 
 `DataPlane::lay` lays the frame a buffer holds (`TxPort::lay`): the front (the header

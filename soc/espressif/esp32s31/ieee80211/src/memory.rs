@@ -124,9 +124,11 @@ const _: () = {
 };
 /// The receive window of an agreement: with every unit out and a frame that comes, staging places are free.
 pub const WINDOW: usize = 16;
-/// The buffers that the network fills at once, the received units that it has at once, and its places to copy
-/// into: two MSDUs of 1 500 octets for each long place, since an A-MSDU is copied whole or not at all.
-pub const LENT: usize = 4;
+/// The buffers that the network fills at once: a chain's, so that one way there and back brings the next
+/// one, and four for a higher category, which so waits for no chain to be written.
+pub const LENT: usize = CHAIN + 4;
+/// The received units that the network has at once, and its places to copy into: two MSDUs of 1 500 octets
+/// for each long place, since an A-MSDU is copied whole or not at all.
 pub const UNITS: usize = 4;
 pub const COPIES: usize = 2 * LONG;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;

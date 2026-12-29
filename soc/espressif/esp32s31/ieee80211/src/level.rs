@@ -12,7 +12,9 @@ use oer_portable_memory_placement::{Ground, Uncached, pinned};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{Install, NoBuffer, PortPools, TxPort as _};
-use oer_protocols_ieee80211_core_datapath::engine::{InterfacePolicy, ReceivePolicy};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    InterfacePolicy, Lending, ReceivePolicy, TwoShares,
+};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_installation::keeper::Keeper;
 use oer_protocols_ieee80211_core_installation::mover::Mover;
@@ -41,8 +43,13 @@ use crate::memory::{
 use crate::network::{Draws, Net};
 use crate::parts::{self, Identity};
 
-/// The buffers that a section grants to the network at the most.
-const BUDGET: u8 = 2;
+/// How the engine lends its buffers. A section lends half a chain: a grant is some 3 300 cycles and the
+/// answer to one 6 700, so with as many answers it holds the radio's level for 0.5 ms, while the ring
+/// takes 32 full frames in 2.9 ms at HT40.
+const LENDING: Lending = Lending {
+    section: 16,
+    left_free: 4,
+};
 
 /// What the receive half goes by.
 const RECEIVE: ReceivePolicy = ReceivePolicy {
@@ -192,13 +199,7 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                     let mut port = StationPort::<'_, '_, '_, T>::over(Rights::new(key), tx, parts);
                     let mut engine = Engine::<'_, '_, '_, '_, T>::place(
                         engine.lay(),
-                        (
-                            oer_protocols_ieee80211_core_datapath::engine::TwoShares,
-                            oer_protocols_ieee80211_core_datapath::engine::Lending {
-                                section: BUDGET,
-                                left_free: 4,
-                            },
-                        ),
+                        (TwoShares, LENDING),
                         RECEIVE,
                         (
                             identity.addresses.station,

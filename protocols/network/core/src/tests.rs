@@ -656,6 +656,31 @@ fn a_frame_says_whether_more_waits() {
     });
 }
 
+/// How many the port hears of are those of the socket whose turn is next: what another has is told as
+/// its turn comes.
+#[test]
+fn a_frame_says_how_many_the_next_ones_socket_has() {
+    world!(|stack| {
+        knows_peer(stack);
+        let sockets = [5000, 5001].map(|port| stack.open(port, best_effort()).unwrap());
+        for (socket, waits) in sockets.iter().zip([2, 1]) {
+            for _ in 0..waits {
+                let block = filled(stack.pool(), b"one");
+                let _command = stack.send(at(1), socket, peer(), block).unwrap();
+            }
+        }
+        stack.port_mut().answers.clear();
+        for left in (0..3).rev() {
+            send_next(stack, at(1)).unwrap();
+            let Some(Answer::Written { more, .. }) = stack.port().answers.last() else {
+                panic!("a frame went");
+            };
+            // The turn goes round: one of the first, the other's one, the first's last.
+            assert_eq!(more.frames(), [0, 1, 1][left], "{left} wait");
+        }
+    });
+}
+
 /// A work that was raised may end before its buffer comes: the buffer goes back unused, and the
 /// port lends none until something waits again.
 #[test]
