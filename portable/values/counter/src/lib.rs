@@ -46,7 +46,7 @@ use core::{cmp::Ordering, fmt, marker::PhantomData, num::NonZeroU32};
 ///
 /// A span is no reading:
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0599
 /// use oer_portable_values_counter::Reading;
 ///
 /// enum Counter {}

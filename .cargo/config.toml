@@ -33,6 +33,10 @@ vendor-check = "run --quiet --profile tools -p oer-tools-vendor-cli --"
 # same device models (tools/vendor/run).
 vendor-run = "run --quiet --profile tools -p oer-tools-vendor-run --"
 
+[build]
+# Compares the error code of a `compile_fail` example, which the pinned rustdoc by itself passes over.
+rustdoc = ".cargo/rustdoc"
+
 [net]
 # GitHub access uses HTTPS credentials managed by Git. Delegate git
 # dependencies to the CLI so Cargo shares the configured credential helper.

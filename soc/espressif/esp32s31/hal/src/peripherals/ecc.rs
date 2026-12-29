@@ -74,7 +74,7 @@ where
 /// The proof that ECC's gate is open, and that its memories have their power. The first alone is what the chip's facts
 /// name; that the second stands before it is held by [`EccSupply`], the one maker.
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::ecc::EccClocked(());
 /// ```
 pub struct EccClocked(());

@@ -113,7 +113,7 @@ impl<P: SensorPlaces> Supply for SensorSupply<P> {
 
 /// The proof that the sensor's clock is open: only [`SensorOn`] has one.
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorClocked(());
 /// ```
 pub struct SensorClocked(());

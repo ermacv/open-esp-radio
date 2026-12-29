@@ -271,7 +271,7 @@ pub type UnresetMac<M = ChipPlaces> = RadioAccess<M, Unreset<<M as RadioPlaces>:
 ///
 /// Only [`WifiOn`]'s resets make one:
 ///
-/// ```compile_fail,E0451
+/// ```compile_fail,E0616
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> ResetMac {
@@ -345,7 +345,7 @@ impl<M: RadioPlaces> RadioAccess<M, AtReset<M::WifiMac>> {
 /// }
 /// ```
 ///
-/// ```compile_fail,E0451
+/// ```compile_fail,E0616
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> PreparedMac {
