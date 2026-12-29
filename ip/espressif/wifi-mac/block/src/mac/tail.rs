@@ -22,6 +22,8 @@ impl<P: Placement> Mac<P> {
                 2 => Bits8_15Opaque::Two,
                 4 => Bits8_15Opaque::Four,
                 8 => Bits8_15Opaque::Eight,
+                16 => Bits8_15Opaque::Sixteen,
+                255 => Bits8_15Opaque::All,
                 _ => Bits8_15Opaque::Initialized,
             });
         });

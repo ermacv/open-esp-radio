@@ -30,7 +30,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 24] = [
+const CASES: [Case; 25] = [
+    Case {
+        name: "sixteen",
+        run: sixteen,
+    },
     Case {
         name: "unanswered",
         run: unanswered,
@@ -1128,17 +1132,65 @@ fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A measure: a rise at each sixteenth unit of a PPDU, and at none but its end, beside each eighth.
+fn sixteen(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let each = [8_u8, 16, 255];
+    let mcs7 = |cx: &mut Cx<'_>| {
+        let set = cx
+            .device(station)?
+            .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+        check(set == RateSet::Set, format!("sixteen: {set:?}"))
+    };
+    // A frame alone, by the raw end of its PPDU and by its unit in the ring.
+    aggregating(cx, 0)?;
+    mcs7(cx)?;
+    channel_is_clear(cx, "sixteen-lone")?;
+    let pace = Pace::Every { micros: 10_000 };
+    for _ in 0..8 {
+        for size in each {
+            let sizes = ([1, size], 0, [1, 1], true);
+            watched(cx, "lone", sizes, Loads::Paced(6, pace))?;
+        }
+    }
+    // Nothing is lost: aggregates of 16 and of 20.
+    for window in [16, 20] {
+        aggregating(cx, window)?;
+        mcs7(cx)?;
+        for _ in 0..4 {
+            for size in each {
+                let sizes = ([1, size], 0, [1, 1], true);
+                watched(cx, &format!("window-{window}"), sizes, Loads::Stream(24))?;
+            }
+        }
+    }
+    // Some are, on the air.
+    let sizes = [(8, true), (16, true), (255, true)];
+    for window in [10, 16, 20] {
+        ends_at(cx, Some(-44), window, &[0; 6], &sizes)?;
+    }
+    group_told(cx, &sizes, &[1, 10])
+}
+
 /// A measure: whether the end of a PPDU is told where members of its aggregate are lost.
 fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // First those that are lost for certain, then those of a sender that is hardly heard.
-    ends_at(cx, None, &[0, 100, 101, 1, 4, 5, 9])?;
+    ends_at(cx, None, 10, &[0, 100, 101, 1, 4, 5, 9], &SIZED)?;
     for index in [-44_i8, -50, -55, -60, -65] {
-        ends_at(cx, Some(index), &[0; 6])?;
+        ends_at(cx, Some(index), 10, &[0; 6], &SIZED)?;
     }
     Ok(())
 }
 
-fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Failure> {
+const SIZED: [(u8, bool); 4] = [(1, false), (4, false), (4, true), (8, true)];
+
+fn ends_at(
+    cx: &mut Cx<'_>,
+    index: Option<i8>,
+    window: u8,
+    spoils: &[u8],
+    sizes: &[(u8, bool)],
+) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     boot(cx)?;
     let ap = start(cx, AP)?.access_point;
@@ -1163,11 +1215,14 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
             },
         )?;
     }
-    let agreed = cx
-        .device(station)?
-        .call(Agree { at: 0, window: 10 }, STEP)?;
+    let agreed = cx.device(station)?.call(Agree { at: 0, window }, STEP)?;
     if !matches!(agreed, Agreed::Agreed { .. }) {
-        keep(cx, station, &format!("ends/{index:?}/agreed"), &agreed);
+        keep(
+            cx,
+            station,
+            &format!("ends/{index:?}-{window}/agreed"),
+            &agreed,
+        );
         return Ok(());
     }
     let set = cx
@@ -1175,8 +1230,8 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
         .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
     check(set == RateSet::Set, format!("ends: {station}: {set:?}"))?;
     for (at, &spoilt) in spoils.iter().enumerate() {
-        for (size, closed) in [(1, false), (4, false), (4, true), (8, true)] {
-            let row = format!("ends/{index:?}/{at}-spoilt-{spoilt}/{size}-{closed}");
+        for &(size, closed) in sizes {
+            let row = format!("ends/{index:?}-{window}/{at}-spoilt-{spoilt}/{size}-{closed}");
             take(cx, AP)?;
             let asked = Sizes {
                 sizes: [1, size],
@@ -1190,7 +1245,7 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
             std::thread::sleep(Duration::from_millis(5));
             let stream = Stream {
                 to: 0,
-                frames: 21,
+                frames: if window > 10 { 24 } else { 21 },
                 full: true,
                 spoilt,
             };
@@ -1207,11 +1262,19 @@ fn ends_at(cx: &mut Cx<'_>, index: Option<i8>, spoils: &[u8]) -> Result<(), Fail
 
 /// A measure: what a station is told of PPDUs that nobody answers, beacons and the group's.
 fn unanswered(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    group_told(
+        cx,
+        &[(1, false), (4, false), (1, true), (4, true), (8, true)],
+        &[0, 1, 10],
+    )
+}
+
+fn group_told(cx: &mut Cx<'_>, sizes: &[(u8, bool)], frames: &[u16]) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     aggregating(cx, 0)?;
     hear_group(cx, station, Key::Third)?;
-    for (size, closed) in [(1_u8, false), (4, false), (1, true), (4, true), (8, true)] {
-        for frames in [0_u16, 1, 10] {
+    for &(size, closed) in sizes {
+        for &frames in frames {
             let row = format!("unanswered/{frames}/{size}-{closed}");
             take(cx, station)?;
             let sizes = [1, size];

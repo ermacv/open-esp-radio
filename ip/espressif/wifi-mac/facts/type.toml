@@ -6847,7 +6847,7 @@ name = "BITS_8_15_OPAQUE"
 bits = "15:8"
 class = "plain"
 description = "Complete hal_init replaces bits 15:8 with one through a separate RMW."
-values = [{ name = "INITIALIZED", value = 1 }, { name = "TWO", value = 2 }, { name = "FOUR", value = 4 }, { name = "EIGHT", value = 8 }]
+values = [{ name = "INITIALIZED", value = 1 }, { name = "TWO", value = 2 }, { name = "FOUR", value = 4 }, { name = "EIGHT", value = 8 }, { name = "SIXTEEN", value = 16 }, { name = "ALL", value = 255 }]
 write-values-only = true
 
 [[registers.fields]]
