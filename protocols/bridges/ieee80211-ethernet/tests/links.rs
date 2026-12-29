@@ -329,50 +329,63 @@ impl QueueNotify for Told {
     }
 }
 
-/// The network gives a place back with each frame that it read: the radio is told of one that it
-/// lacked, and of no other.
+/// The network gives a place back with each frame that it read: the radio is told once of those that are given
+/// together, if it lacked one, and of no other.
 #[test]
 fn a_place_tells_only_a_radio_that_lacked_one() {
-    let told: &'static [Told; 4] = Box::leak(Box::default());
-    let [answers, room, places, marked] = told;
-    let lanes = Box::leak(Box::new(Lanes::<
-        ModelRoom,
-        ModelLent,
-        Place,
-        PEERS,
-        1500,
-        BUFFERS,
-        UNITS,
-        COPIES,
-        LANE,
-        &Told,
-        _,
-        OnItsOwnHart,
-    >::new(
-        AtomicWaker::new(),
-        AtomicWaker::new(),
-        answers,
-        room,
-        places,
-        marked,
-    )));
-    let (radio, port) = lanes.split(
-        Box::leak(Box::new(Marks::new())),
-        (Box::leak(Box::new_uninit()), Box::leak(Box::new_uninit())),
-        Interface::Station,
-    );
-    let mut cx = Context::from_waker(Waker::noop());
-    let mut give = || {
-        let mut one = Some(Place([0; 1500]));
-        port.take_places(|| one.take());
-        places.0.load(Ordering::Relaxed)
-    };
-    let _ = radio.room(peer(0));
-    assert!(radio.poll_receives(&mut cx).is_pending());
-    assert_eq!(give(), 1, "it lacked one");
-    // It takes that one, and lacks none.
-    radio.round_begins();
-    let _ = radio.room(peer(0));
-    assert!(radio.poll_receives(&mut cx).is_pending());
-    assert_eq!(give(), 1, "it had one");
+    // Those of the first time, and of a second.
+    for [first, second] in [[COPIES, 0], [1, COPIES - 1]] {
+        let told: &'static [Told; 4] = Box::leak(Box::default());
+        let [answers, room, places, marked] = told;
+        let lanes = Box::leak(Box::new(Lanes::<
+            ModelRoom,
+            ModelLent,
+            Place,
+            PEERS,
+            1500,
+            BUFFERS,
+            UNITS,
+            COPIES,
+            LANE,
+            &Told,
+            _,
+            OnItsOwnHart,
+        >::new(
+            AtomicWaker::new(),
+            AtomicWaker::new(),
+            answers,
+            room,
+            places,
+            marked,
+        )));
+        let (radio, port) = lanes.split(
+            Box::leak(Box::new(Marks::new())),
+            (Box::leak(Box::new_uninit()), Box::leak(Box::new_uninit())),
+            Interface::Station,
+        );
+        let mut cx = Context::from_waker(Waker::noop());
+        // So many places and then none, though the port has cells for more.
+        let mut give = |count: usize| {
+            let told = || places.0.load(Ordering::Relaxed);
+            let (mut given, before) = (0..count, told());
+            port.take_places(|| {
+                assert_eq!(
+                    told(),
+                    before,
+                    "a level above would come between two of them"
+                );
+                given.next().map(|_| Place([0; 1500]))
+            });
+            told()
+        };
+        let _ = radio.room(peer(0));
+        assert!(radio.poll_receives(&mut cx).is_pending());
+        assert_eq!(give(0), 0, "none was there to give");
+        assert_eq!(give(first), 1, "it lacked one, and is told of all at once");
+        // It takes them, and lacks none.
+        radio.round_begins();
+        let _ = radio.room(peer(0));
+        assert!(radio.poll_receives(&mut cx).is_pending());
+        assert_eq!(give(second), 1, "it had one");
+    }
 }
