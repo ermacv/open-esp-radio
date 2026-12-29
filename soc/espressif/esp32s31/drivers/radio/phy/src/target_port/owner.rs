@@ -387,6 +387,24 @@ where
         self.place.module.clocked().into_hardware()
     }
 
+    /// MEASURE (762/3, not for a merge): one analog byte, none where no host serves the block or the
+    /// transaction did not end.
+    pub fn trial_read_analog(&mut self, block: u8, index: u8) -> Option<u8> {
+        let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(
+            crate::analog::i2c::Address::new(block, index),
+        )?;
+        let timer = self.place.timer;
+        let mut record = crate::record::PhyRecord::CLEAN;
+        crate::analog::i2c::read_byte(
+            timer,
+            &mut self.place.module.clocked().into_hardware(),
+            byte,
+            &mut record,
+            crate::record::WaitSite::RxGain,
+        )
+        .ok()
+    }
+
     /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the PHY's own
     /// registers. It touches no register of the MAC's but the PHY's own word in
     /// its block: a MAC that runs is quiet around it, which is its port's.

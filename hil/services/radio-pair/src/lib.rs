@@ -90,6 +90,187 @@ oer_protocols_host_link_wire::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint Trial = "radio-pair/trial" => Tried;
+    topic Tried = "radio-pair/tried";
+}
+
+/// MEASURE (762/3, not for a merge): the values of a page.
+pub const TRIAL_PAGE: usize = 40;
+
+/// MEASURE (762/3): the words of the modem's own three blocks: `MODEM_SYSCON`, `MODEM_LPCON`,
+/// `I2C_ANA_MST`.
+pub const TRIAL_SHARED: [u32; 13 + 23 + 16] = const {
+    let mut out = [0; 52];
+    let mut at = 0;
+    while at < 52 {
+        out[at] = if at < 13 {
+            0x2010_9c00 + 4 * at as u32
+        } else if at < 36 {
+            0x2010_f000 + 4 * (at as u32 - 13)
+        } else {
+            0x2010_f800 + 4 * (at as u32 - 36)
+        };
+        at += 1;
+    }
+    out
+};
+
+/// MEASURE (762/3): [`TRIAL_SHARED`], then the 109 words a registration changes (`peek-words.inc`).
+pub const TRIAL_WORDS: [u32; 52 + 109] = const {
+    let changed = peek_numbers::<109>(include_str!("peek-words.inc"));
+    let mut out = [0; 161];
+    let mut at = 0;
+    while at < 161 {
+        out[at] = if at < 52 {
+            TRIAL_SHARED[at]
+        } else {
+            changed[at - 52]
+        };
+        at += 1;
+    }
+    out
+};
+
+/// MEASURE (762/3): the analog bytes a registration changes, block and index.
+pub const TRIAL_ANALOG: [(u8, u8); 63] = const {
+    let flat = peek_numbers::<126>(include_str!("peek-analog.inc"));
+    let mut out = [(0, 0); 63];
+    let mut at = 0;
+    while at < 63 {
+        out[at] = (flat[2 * at] as u8, flat[2 * at + 1] as u8);
+        at += 1;
+    }
+    out
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialTable {
+    /// The words as they are, RF open.
+    Now,
+    /// The analog bytes, RF open; `u32::MAX` where a transaction did not end.
+    Analog,
+    Before,
+    /// `MODEM_SYSCON` and `MODEM_LPCON` behind the pulse, nothing written since.
+    Behind,
+    After,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialLines {
+    /// `HP_SYS_CLKRST.MODEM_CONF.MODEM_RST_EN`.
+    /// Held for 1 ms. The answer is the analog master's `ANA_CONF1` with it held: as read, and
+    /// behind a write of 0x123.
+    Modem,
+    /// `MODEM_SYSCON.MODEM_RST_CONF` bits 14:10, then `MODEM_LPCON.RST_CONF.RST_I2C_MST`.
+    FrontEndAndMaster,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialGroup {
+    Shared,
+    Outside,
+    FrontEnd,
+    Baseband,
+}
+
+impl TrialGroup {
+    pub const fn has(self, address: u32) -> bool {
+        match self {
+            Self::Shared => matches!(address >> 12, 0x2_0109 | 0x2_010f),
+            Self::Outside => address >> 20 != 0x201,
+            Self::FrontEnd => address >> 12 == 0x2_0100,
+            Self::Baseband => matches!(address >> 12, 0x2_0107 | 0x2_0108),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialAsk {
+    Page {
+        table: TrialTable,
+        page: u16,
+    },
+    /// With nothing registered. No further question within ten seconds: the probe resets the chip.
+    Pulse(TrialLines),
+    /// The group's words into `into` (`Before` or `After`), with nothing registered.
+    Look {
+        into: TrialTable,
+        group: TrialGroup,
+    },
+    ResetConf,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Trial {
+    pub ask: TrialAsk,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Tried {
+    Page {
+        page: u16,
+        pages: u16,
+        values: heapless::Vec<u32, TRIAL_PAGE>,
+    },
+    /// The whole modem: its word with the line held and behind it. The others: each line's word
+    /// with the line held.
+    Pulsed {
+        first: u32,
+        second: u32,
+    },
+    /// `RST_CONF` for its lines 0 to 3: before, with the line stored one, stored zero.
+    /// And the analog master's `ANA_CONF1` around its line: before, held, written while held, let
+    /// go, written behind.
+    ResetConf([[u32; 3]; 4], [u32; 5]),
+    Looked,
+    Refused(Refusal),
+}
+
+const fn peek_numbers<const N: usize>(text: &str) -> [u32; N] {
+    let bytes = text.as_bytes();
+    let mut out = [0u32; N];
+    let mut count = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'/' && at + 1 < bytes.len() && bytes[at + 1] == b'*' {
+            at += 2;
+            while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') {
+                at += 1;
+            }
+            at += 2;
+        } else if byte.is_ascii_digit() {
+            let mut value: u32 = 0;
+            let mut radix = 10;
+            if byte == b'0' && at + 1 < bytes.len() && bytes[at + 1] == b'x' {
+                radix = 16;
+                at += 2;
+            }
+            while at < bytes.len() && bytes[at].is_ascii_hexdigit() {
+                let digit = match bytes[at] {
+                    b'0'..=b'9' => bytes[at] - b'0',
+                    b'a'..=b'f' => bytes[at] - b'a' + 10,
+                    _ => bytes[at] - b'A' + 10,
+                };
+                if digit >= radix as u8 {
+                    panic!("a table's digit outside its radix");
+                }
+                value = value * radix + digit as u32;
+                at += 1;
+            }
+            if count == N {
+                panic!("a table holds more numbers than its length");
+            }
+            out[count] = value;
+            count += 1;
+        } else {
+            at += 1;
+        }
+    }
+    if count != N {
+        panic!("a table holds fewer numbers than its length");
+    }
+    out
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -2477,6 +2658,7 @@ oer_protocols_host_link_device::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Trial(Trial) => command trial,
     }
 }
 
