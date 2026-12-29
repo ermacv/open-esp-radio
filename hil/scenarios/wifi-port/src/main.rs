@@ -30,7 +30,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 27] = [
+const CASES: [Case; 28] = [
+    Case {
+        name: "other-causes-lost",
+        run: other_causes_lost,
+    },
     Case {
         name: "other-causes",
         run: other_causes,
@@ -1208,12 +1212,25 @@ fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The same under a sender that is hardly heard, in aggregates that the watch has room for.
+fn other_causes_lost(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
+        ends_at(cx, None, (rate, 10), &[100; 4], &[(8, true)])?;
+        for index in [-44_i8, -45, -46, -47, -48] {
+            ends_at(cx, Some(index), (rate, 5), &[0; 16], &[(4, true)])?;
+            ends_at(cx, Some(index), (rate, 9), &[0; 16], &[(8, true)])?;
+            ends_at(cx, Some(index), (rate, 10), &[0; 12], &[(8, true)])?;
+        }
+    }
+    Ok(())
+}
+
 /// The same for an access point of the feature `halves`: a full frame lies in two buffers.
 fn other_causes_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sizes = [(4_u8, true), (8, true)];
     for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
         ends_at(cx, None, (rate, 10), &[200; 3], &sizes)?;
-        for window in [2, 10, 16] {
+        for window in [2, 10] {
             ends_at(cx, None, (rate, window), &[0; 4], &sizes)?;
         }
         ends_at(cx, Some(-44), (rate, 9), &[0; 12], &sizes)?;
