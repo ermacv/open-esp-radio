@@ -26,8 +26,7 @@ impl ColdResults {
         xtal_duty: CrystalDuties::ZERO,
     };
 
-    /// Results made of their parts: the parameters and the initial duty
-    /// with the low and high passes' best candidates.
+    /// Results made of their parts: the parameters with the low and high passes' best candidates.
     pub(crate) const fn new(
         parameter: PhyRfInitParameterSnapshot,
         xtal_duty: CrystalDuties,
@@ -43,7 +42,7 @@ impl ColdResults {
         self.parameter
     }
 
-    /// The initial duty and the low and high passes' best candidates.
+    /// The low and high passes' best candidates.
     pub const fn xtal_duty(&self) -> CrystalDuties {
         self.xtal_duty
     }

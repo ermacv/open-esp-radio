@@ -383,7 +383,7 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
             before.charge_pump.get(),
             before.xtal_duty.bytes()
         ),
-        (0, [0; 5], 0, [0; 3])
+        (0, [0; 5], 0, [0; 2])
     );
     let rc = crate::analog::i2c::RcCalibration::of(45);
     let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(
@@ -393,7 +393,6 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
     state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         parameter,
         crate::analog::crystal_duty::CrystalDuties {
-            initial: CrystalDuty::of(0x2a),
             middle: CrystalDuty::of(0x35),
             outer: CrystalDuty::of(0x36),
         },
@@ -405,7 +404,7 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
     assert_eq!(common.rc_result.get(), 45);
     assert_eq!(common.filter_dcap.codes(), [33, 12, 14, 11, 16]);
     assert_eq!(common.charge_pump.get(), 0x5a);
-    assert_eq!(common.xtal_duty.bytes(), [0x2a, 0x35, 0x36]);
+    assert_eq!(common.xtal_duty.bytes(), [0x35, 0x36]);
 }
 
 #[test]

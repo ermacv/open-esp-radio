@@ -201,13 +201,27 @@ pub fn devices(detector: Detector) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            Settled(AnalogAsWritten::behind_the_sensor_s_power_on()),
+            Settled(behind_a_power_cycle()),
         ),
         FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(detector.script());
     devices
+}
+
+/// The analog registers of a chip that no registration has run on since its power came, but for zero where nothing
+/// was read there: the sensor's range, and the crystal's duty, which the vendor's search begins at.
+///
+/// SOURCE: HW_S31_CRYSTAL_DUTY_POWERS_20261229 (63 behind each of ten power cycles).
+fn behind_a_power_cycle() -> AnalogAsWritten {
+    let space = AnalogAsWritten::behind_the_sensor_s_power_on();
+    space.written(
+        analog_i2c::ulp_bod::xtal_duty_initial::ADDRESS,
+        63,
+        RunInstant::from_micros(0),
+    );
+    space
 }
 
 /// `image` given the two tables: `init_data` as constants, `cal_data`

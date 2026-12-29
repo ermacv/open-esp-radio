@@ -29,6 +29,23 @@ fn the_watchdog_writes_its_period_then_its_reset_enable() {
 }
 
 #[test]
+fn the_watchdog_s_end_takes_its_reset_back_first() {
+    same(
+        |bb| {
+            bb.configuration.disarm_watchdog();
+        },
+        |bb| {
+            bb.configuration.modify_baseband_watchdog_enable(|w| {
+                w.set_watchdog_reset_enable(WatchdogResetEnable::Disabled);
+            });
+            bb.configuration.modify_baseband_watchdog_control(|w| {
+                w.clear_search_check_enable();
+            });
+        },
+    );
+}
+
+#[test]
 fn the_automatic_noise_floor_sets_its_four_bits_in_order() {
     same(
         |bb| {

@@ -46,19 +46,6 @@ impl Attenuation {
     }
 }
 
-/// The first tone path's control word as it was read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ToneControl {
-    selector_high: u8,
-    selector_top: U32<2>,
-    negated_step_or_attenuation: u8,
-    tone: ToneArm,
-    txiq_mismatch_mode_opaque: U32<3>,
-    middle_reserved_clear_opaque: U32<2>,
-    txiq_polarity_image: U32<4>,
-    high_nibble_opaque: U32<4>,
-}
-
 /// The polarity argument of ROM `phy_txiq_get_mis_pwr`: one image of each
 /// edge for the vendor's zero (`Normal`) and its one (`Inverted`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,44 +64,6 @@ struct FirstPath {
 }
 
 impl<P: Placement> Baseband<P> {
-    /// Every field of the first tone path's control, from one read: what the calibration of the
-    /// transmitter's I and Q sets out from, which [`Self::write_back_tone_control`] undoes.
-    ///
-    /// SOURCE(esp32s31): rev0 ROM `phy_rfcal_txiq` (0x2f82_b1de) loads the word at +0x72
-    /// and stores it back at +0xca.
-    pub fn read_tone_control(&self) -> ToneControl {
-        let control = self.read_tone_path_0_control();
-        ToneControl {
-            selector_high: control.selector_high(),
-            selector_top: control.selector_top(),
-            negated_step_or_attenuation: control.negated_step_or_attenuation(),
-            tone: control.tone_enable_or_arm(),
-            txiq_mismatch_mode_opaque: control.bits_19_21_opaque(),
-            middle_reserved_clear_opaque: control.bits_22_23_opaque(),
-            txiq_polarity_image: control.txiq_polarity_image(),
-            high_nibble_opaque: control.bits_28_31_opaque(),
-        }
-    }
-
-    /// Stores every field of the first tone path's control, as `phy_txiq_get_mis_pwr` restores the
-    /// word.
-    ///
-    /// The fields cover the whole word, so the stored word is the one that was read.
-    /// The vendor stores it without reading; this update reads the word
-    /// first, a side-effect-free read of a control register.
-    pub fn write_back_tone_control(&mut self, control: ToneControl) {
-        self.modify_tone_path_0_control(|w| {
-            w.set_selector_high(control.selector_high)
-                .set_selector_top(control.selector_top)
-                .set_negated_step_or_attenuation(control.negated_step_or_attenuation)
-                .set_tone_enable_or_arm(control.tone)
-                .set_bits_19_21_opaque(control.txiq_mismatch_mode_opaque)
-                .set_bits_22_23_opaque(control.middle_reserved_clear_opaque)
-                .set_txiq_polarity_image(control.txiq_polarity_image)
-                .set_bits_28_31_opaque(control.high_nibble_opaque);
-        });
-    }
-
     /// One fresh-read RMW of the first tone path's control: the selector's
     /// upper byte, the negated step, the enable, the mismatch mode and the
     /// polarity, with both reserved lanes written zero; the high nibble keeps
@@ -317,6 +266,20 @@ impl<P: Placement> Baseband<P> {
         };
         self.modify_tone_path_0_control(|w| {
             w.set_txiq_polarity_image(second);
+        });
+    }
+
+    /// The end of the mismatch powers: what [`Self::configure_txiq_mismatch_power_first`] and
+    /// [`Self::configure_txiq_mismatch_power_second`] alone set is taken back, the arm, the mode and
+    /// the polarity. The selector and the attenuation stay, as each stop of a tone leaves them.
+    ///
+    /// Nothing takes a tone from what stands here: each start ([`Self::start_calibration_tone`],
+    /// [`Self::configure_power_control_tone`]) writes all of these fields before it arms the path.
+    pub fn end_txiq_mismatch_power(&mut self) {
+        self.modify_tone_path_0_control(|w| {
+            w.set_tone_enable_or_arm(ToneArm::Disarmed)
+                .set_bits_19_21_opaque(U32::constant::<0>())
+                .set_txiq_polarity_image(U32::constant::<0>());
         });
     }
 
