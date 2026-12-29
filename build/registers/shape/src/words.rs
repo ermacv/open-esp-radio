@@ -37,7 +37,16 @@ struct Word {
     erases: Vec<u64>,
 }
 
-/// One bit of a word of a chip: a gate or a reset line, in the block at `base`.
+/// What keeps registers from the CPU, which says how its bit stands as they are kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Keeper {
+    /// A clock's gate: shut as zero.
+    Clock,
+    /// The power of memories: off as one.
+    Power,
+}
+
+/// One bit of a word of a chip: a gate, a power's switch or a reset line, in the block at `base`.
 #[derive(Clone, Debug)]
 pub struct Control {
     pub name: String,
@@ -60,8 +69,8 @@ impl Control {
 /// What of the chip around it a block's registers depend on.
 #[derive(Clone, Debug, Default)]
 pub struct Around {
-    /// The gate that keeps them, from this offset on.
-    pub gate: Option<(Control, u32)>,
+    /// What keeps them, each from its offset on.
+    pub gates: Vec<(Keeper, Control, u32)>,
     /// The lines that erase them, all together.
     pub lines: Vec<Control>,
 }
@@ -156,19 +165,21 @@ impl Words {
 
     /// The value of the block `name` in what is `around` it: a `BlockFacts` of the journal's.
     pub fn render(&self, name: &str, around: &Around) -> String {
-        let gate = around.gate.as_ref().map_or_else(
-            || "None".to_owned(),
-            |(control, from)| {
+        let gates: Vec<_> = around
+            .gates
+            .iter()
+            .map(|(keeper, control, from)| {
                 format!(
-                    "Some(::oer_portable_machine_model::Gate {{ control: {}, from: \
-                     ::oer_portable_values_address_space::Offset::new({from:#x}) }})",
+                    "::oer_portable_machine_model::Gate {{ keeper: ::oer_portable_machine_model::Keeper::{keeper:?}, \
+                     control: {}, from: ::oer_portable_values_address_space::Offset::new({from:#x}) }}",
                     control.render()
                 )
-            },
-        );
+            })
+            .collect();
+        let gates = gates.join(", ");
         let lines: Vec<_> = around.lines.iter().map(Control::render).collect();
         let mut out = format!(
-            "::oer_portable_machine_model::BlockFacts {{ name: {name:?}, gate: {gate}, lines: &[{}], words: &[\n",
+            "::oer_portable_machine_model::BlockFacts {{ name: {name:?}, gates: &[{gates}], lines: &[{}], words: &[\n",
             lines.join(", ")
         );
         for (offset, word) in &self.0 {

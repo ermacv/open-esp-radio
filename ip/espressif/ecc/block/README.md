@@ -7,10 +7,10 @@ from its own facts.
 | File | Holds |
 |---|---|
 | `../facts/type.toml` | the register model's type `ECC`: its registers, its six memories, its interrupt output, the curves and the work modes by name |
-| `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the word no division holds |
+| `../facts/unit.toml` | the gate, the reset and the power it asks for, its three divisions and the word no division holds |
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/lib.rs` | `Ecc`: the block behind its gate; `Clocked`: the atoms of a calculation, by the proof of its clock; `Raising` and `Polling`, the two ways to run one; `Done`, the interrupt handler's |
+| `src/lib.rs` | `Ecc`: the block behind its gate and its memories' power; `Clocked`: the atoms of a calculation, by the proof of both; `Raising` and `Polling`, the two ways to run one; `Done`, the interrupt handler's |
 | `../driver/` | the block as an engine of the curve (`oer-ip-espressif-ecc-driver`) |
 | `../model/` | the block's host model over the journal of register accesses (`oer-ip-espressif-ecc-model`) |
 
@@ -19,13 +19,14 @@ from its own facts.
 - **Its instance**, a type with a base (`oer_portable_machine_mmio::Instance`); a
   division stands at `At<I>`, and `registers::Outputs` asks it for the source
   of the interrupt.
-- **The gate and the reset**, bound by role in the chip's register model. What
+- **The gate, the reset and the memories' power**, bound by role in the chip's register model. What
   else holds or feeds the block there, a parent's reset, a common gate, a
-  source of the clock, its memories' power, is the chip's: it gives them all as one `Supply`,
+  source of the clock, is the chip's: it gives them all as one `Supply`,
   by which the driver switches the block on, and whose guard lends the proof that it is.
   The handler's half asks for none: its line is open as long as a `Raising` lives, and that
   borrows the proof.
-- **The owners.** `Engine` is the driver's. `Status` is `shared`: the driver
+- **The owners.** `Engine` and `Operands` are the driver's: the memories stand on the clock and on
+  their own power, and are a division for that. `Status` is `shared`: the driver
   and the interrupt's handler reach it, and `split` gives each its half over
   the one place the chip's composition puts it in.
 

@@ -2394,6 +2394,7 @@ extent = { size = 0x1000 }
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"]
 clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"], registers = { sources = ["TRM_S31_V02_CRYPTO_CLOCKS"] } }]
 resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"] } }]
+powers = [{ role = "memories", field = "HP_SYS.ECC_MEM_LP_CTRL.ECC_MEM_LP_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"], registers = { from = 0x100, sources = ["HW_S31_ECC_MEMORIES_BEHIND_THEIR_POWER_20261229"] } }]
 muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
 
 [[instances]]

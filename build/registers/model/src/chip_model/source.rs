@@ -65,6 +65,9 @@ pub struct Instance {
     pub resets: Vec<Control>,
     #[serde(default)]
     pub muxes: Vec<Mux>,
+    /// The power of its memories: a bit of another instance that takes it off as one.
+    #[serde(default)]
+    pub powers: Vec<Control>,
     /// Each hart reaches its own copy of the instance's words at the same
     /// address.
     #[serde(default)]
@@ -79,18 +82,18 @@ pub struct Control {
     pub field: String,
     pub sources: Vec<String>,
     /// The instance's registers are this control's, by these sources: a clock keeps them behind its gate, a
-    /// reset puts them at their reset values.
+    /// reset puts them at their reset values, and a power has them in what it feeds.
     #[serde(default)]
     pub registers: Option<RegistersBehind>,
 }
 
-/// The registers of an instance that a shut gate keeps from the CPU, so that a store into them is lost or a load
-/// has no answer, or that a held reset line does and puts at their reset values. An instance without one says
-/// nothing of what a gate or a line does to them.
+/// The registers of an instance that a shut gate or a power that is off keeps from the CPU, so that a store
+/// into them is lost or a load has no answer, or that a held reset line does and puts at their reset values. An
+/// instance without one says nothing of what a gate, a power or a line does to them.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RegistersBehind {
-    /// Of a clock alone: the byte offset from which on they lie behind it, where that is not the whole instance.
+    /// Of a clock and of a power: the byte offset from which on they lie behind it, where that is not the whole instance.
     #[serde(default)]
     pub from: u32,
     pub sources: Vec<String>,

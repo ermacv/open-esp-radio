@@ -6,12 +6,19 @@
 [inputs]
 clocks = ["block"]
 resets = ["block"]
+powers = ["memories"]
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
 
 [[divisions]]
 name = "Engine"
-description = "The configuration and start, the hold against the ECDSA block, the interrupt's enable and the memories of the operands and the results."
-registers = ["CONF", "FREE", "INT_ENA", "K%s", "PX%s", "PY%s", "QX%s", "QY%s", "QZ%s"]
+description = "The configuration and start, the hold against the ECDSA block, and the interrupt's enable."
+registers = ["CONF", "FREE", "INT_ENA"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL"]
+
+[[divisions]]
+name = "Operands"
+description = "The memories of the operands and the results. Their power is a switch of its own."
+registers = ["K%s", "PX%s", "PY%s", "QX%s", "QY%s", "QZ%s"]
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL"]
 
 [[divisions]]

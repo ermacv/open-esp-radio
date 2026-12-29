@@ -10,7 +10,7 @@ use core::{
 
 use oer_ip_espressif_ecc_block::{
     Done, Right,
-    registers::{Engine, Status as StatusWords, conf},
+    registers::{Engine, Operands, Status as StatusWords, conf},
     split,
 };
 use oer_ip_espressif_ecc_model::{Ecc as Model, Ending, Pace};
@@ -312,8 +312,9 @@ fn with(
     log.fill(u32::MAX);
     let log = &log;
     let status = StatusWords::new(Block::hooked_at(log, Unit));
-    let engine = Engine::new(Block::hooked_at(log, Unit));
-    let (accelerator, done) = split(Shut::new(engine), status);
+    let engine = Shut::new(Engine::new(Block::hooked_at(log, Unit)));
+    let operands = Shut::new(Operands::new(Block::hooked_at(log, Unit)));
+    let (accelerator, done) = split(engine, operands, status);
     let executor = Executor {
         log,
         done: RefCell::new(done),

@@ -6,6 +6,7 @@ use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Probe};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CryptoClockWords, Reference240,
 };
@@ -71,7 +72,7 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(Wired<'_, '_>)) -> V
             let word =
                 EccMemoryPower::<Hooked<'_, Probe, instances::HpSys>>::new(Block::hooked(at))
                     .read_ecc_mem_lp_ctrl();
-            Store::LowPower(word.ecc_mem_lp_en())
+            Store::LowPower(word.ecc_mem_lp_en() == EccMemLpEn::Off)
         },
         |at| {
             let word =
@@ -103,6 +104,34 @@ fn it_goes_on_by_its_power_its_gate_and_its_reset_and_off_by_its_gate_and_its_po
             Store::LowPower(true),
         ]
     );
+}
+
+/// The accelerator's operands over the chip's facts: a number is loaded and read by `run`'s supply, or behind it.
+fn loaded(run: impl FnOnce(&mut EccMemories<Hooked<'_, Log, instances::HpSys>>)) {
+    let log = &JournalLog::new(FromFacts);
+    let mut operands = Operands::new(Block::hooked_at(log, instances::Ecc));
+    let mut memories =
+        EccMemories::new(EccMemoryPower::new(Block::hooked_at(log, instances::HpSys)));
+    memories.power_up();
+    operands.modify_k(Index::constant::<0>(), |word| {
+        word.set_data(7);
+    });
+    run(&mut memories);
+    assert_eq!(operands.read_k(Index::constant::<0>()).data(), 7);
+}
+
+/// The chip's facts say that the memories stand behind their power, so a journal over them judges it.
+#[test]
+#[should_panic(
+    expected = "ECC is reached at 0x100 with its power off: HP_SYS.ECC_MEM_LP_CTRL.ECC_MEM_LP_EN is 1"
+)]
+fn its_memories_are_not_reached_without_their_power() {
+    loaded(|memories| memories.power_down());
+}
+
+#[test]
+fn its_memories_are_reached_with_their_power() {
+    loaded(|_| {});
 }
 
 /// The line it lends is the accelerator's own.

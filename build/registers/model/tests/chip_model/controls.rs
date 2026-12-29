@@ -1360,6 +1360,43 @@ fn a_gate_that_keeps_the_registers_is_said_once_and_where_they_begin() -> TestRe
     Ok(())
 }
 
+/// A power has the registers of what it feeds, from a word of the instance on, one alone beside the clock's gate. The
+/// table says it beside the gate, and it opens nothing: its switch is off as one.
+#[test]
+fn a_power_that_keeps_the_registers_stands_beside_the_gate() -> TestResult {
+    let gate = "field = \"CR.CONTROL_1.GATE\", sources = [\"SRC_HEADER\"] }]";
+    let behind = |from: u32| format!("registers = {{ from = {from}, sources = [\"SRC_USE\"] }}");
+    let power = |role: &str, from: u32| {
+        format!(
+            "{{ role = \"{role}\", field = \"CR.BANK0.CONFIG.GATE\", sources = [\"SRC_HEADER\"], {} }}",
+            behind(from)
+        )
+    };
+    let gated = gate.replace(" }]", &format!(", {} }}]", behind(0)));
+    let with = |rows: &str| -> Result<Fixture, Box<dyn std::error::Error>> {
+        let fixture = fixture()?;
+        fixture.edit("root.toml", gate, &format!("{gated}\npowers = [{rows}]"))?;
+        Ok(fixture)
+    };
+    let table = oer_build_registers_model::words::render(&with(&power("memories", 0x40))?.load()?);
+    let kept = |keeper: &str, field: &str| {
+        table.contains(&format!(
+            "Gate {{ keeper: ::oer_portable_machine_model::Keeper::{keeper}, control: \
+             ::oer_portable_machine_model::Control {{ name: \"{field}\""
+        ))
+    };
+    assert!(kept("Clock", "CR.CONTROL_1.GATE"), "{table}");
+    assert!(kept("Power", "CR.BANK0.CONFIG.GATE"), "{table}");
+    assert_eq!(table.matches("opens: 0x1").count(), 1);
+
+    let error = with(&power("memories", 0x1000))?.rejection()?;
+    assert!(error.to_string().contains("inside the instance"), "{error}");
+    let two = format!("{}, {}", power("memories", 0), power("others", 0));
+    let error = with(&two)?.rejection()?;
+    assert!(error.to_string().contains("one power"), "{error}");
+    Ok(())
+}
+
 /// The table has a gate and the lines at the block that they keep and erase, and at the word that has them; a word
 /// that stands through the reset says so.
 #[test]
@@ -1392,7 +1429,7 @@ fn the_journal_s_table_says_what_is_around_a_block() -> TestResult {
     assert_eq!(gated.matches("stands: true").count(), 1);
     // The other instance shares the gate and the line, and says nothing of its registers.
     let beside = block("TIMG1").ok_or("the block is there")?;
-    assert!(beside.contains("gate: None, lines: &[]"), "{beside}");
+    assert!(beside.contains("gates: &[], lines: &[]"), "{beside}");
     let keeper = block("CR").ok_or("the block is there")?;
     assert!(
         keeper.contains(

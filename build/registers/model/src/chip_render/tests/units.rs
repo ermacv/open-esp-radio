@@ -382,6 +382,71 @@ fn a_division_behind_a_gate_is_given_out_shut_and_its_handler_s_is_not() {
     )));
 }
 
+/// The unit with the power of its memories, `edits` applied: the first instance's registers stand on theirs, and the
+/// second says nothing of its own.
+fn with_power(edits: &[(&str, &str)]) -> Result<String, String> {
+    let row = |field: &str, registers: &str| {
+        format!(
+            "powers = [{{ role = \"memories\", field = \"COUNTER.MODE.{field}\", \
+             sources = [\"SRC_HEADER\"]{registers} }}]\n"
+        )
+    };
+    let behind = ", registers = { sources = [\"SRC_HEADER\"] }";
+    let first = "clocks = [{ role = \"count\", field = \"RADIO0";
+    let second = "clocks = [{ role = \"count\", field = \"RADIO1";
+    let mut all = vec![
+        (
+            "clocks = [\"count\"]\n".to_owned(),
+            "clocks = [\"count\"]\npowers = [\"memories\"]\n".to_owned(),
+        ),
+        (first.to_owned(), row("PULSE0_OFF", behind) + first),
+        (second.to_owned(), row("PULSE1_OFF", "") + second),
+    ];
+    all.extend(
+        edits
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned())),
+    );
+    let all: Vec<_> = all
+        .iter()
+        .map(|(from, to)| (from.as_str(), to.as_str()))
+        .collect();
+    let step = "name = \"STEP\"\nbits = \"3:0\"\nclass = \"plain\"\n";
+    let switch = |name: &str, bit: u8| {
+        format!(
+            "\n[[registers.fields]]\nname = \"{name}\"\nbits = \"{bit}\"\nclass = \"plain\"\n\
+             values = [{{ name = \"ON\", value = 0 }}, {{ name = \"OFF\", value = 1 }}]\n"
+        )
+    };
+    rendered_beside(
+        &texts(&all),
+        &[(
+            "types/counter.toml",
+            step,
+            &(step.to_owned() + &switch("PULSE0_OFF", 4) + &switch("PULSE1_OFF", 5)),
+        )],
+    )
+}
+
+/// A division on two things names both, the clock first, and the gate's owner is told of the clock alone.
+#[test]
+fn a_division_on_a_clock_and_a_power_is_shut_by_both() {
+    let (row, gated) = behind_a_gate(0);
+    let rust = with_power(&[(row, &gated)]).expect("the chip renders");
+    let module = "oer_ip_vendor_pulse_block::registers";
+    assert!(
+        rust.contains(&format!(
+            ", ({module}::clocks::Count, {module}::powers::Memories)>,"
+        )),
+        "{rust}"
+    );
+    assert!(rust.contains(&format!("pub type Pulse0 = {module}::clocks::Count;")));
+    // One without the clock's row stands on the power alone, and no gate's owner is told of it.
+    let rust = with_power(&[]).expect("the chip renders");
+    assert!(rust.contains(&format!(", {module}::powers::Memories>,")));
+    assert!(!rust.contains("pub mod gates"));
+}
+
 /// The words of a division lie before the gate's: nothing of it is behind.
 #[test]
 fn a_division_before_the_registers_of_a_gate_is_given_out_open() {

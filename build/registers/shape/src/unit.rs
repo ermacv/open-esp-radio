@@ -91,6 +91,9 @@ pub struct Inputs {
     pub clocks: Vec<String>,
     #[serde(default)]
     pub resets: Vec<String>,
+    /// The powers of its memories.
+    #[serde(default)]
+    pub powers: Vec<String>,
     pub sources: Vec<String>,
 }
 
@@ -482,7 +485,11 @@ impl Unit {
             let entity = format!("{name}.{} -> {}", pair.status, pair.clear);
             cite(&entity, &pair.sources)?;
         }
-        for roles in [&file.inputs.clocks, &file.inputs.resets] {
+        for roles in [
+            &file.inputs.clocks,
+            &file.inputs.resets,
+            &file.inputs.powers,
+        ] {
             let distinct = roles.iter().collect::<BTreeSet<_>>();
             if distinct.len() != roles.len() || roles.iter().any(|role| !names::valid(role)) {
                 return Err(Error::new(
@@ -964,9 +971,9 @@ fn render_outputs(output: &mut String, unit: &Unit) {
     output.push_str("}\n\n");
 }
 
-/// A type for each reset and each clock the type asks its instance for: the role by which the chip says whose line
+/// A type for each reset, each clock and each power the type asks its instance for: the role by which the chip says whose line
 /// holds the instance (`oer_portable_machine_mmio::Resets`), and which value shows its clock running
-/// (`oer_portable_machine_mmio::StandsOn`).
+/// or its power on (`oer_portable_machine_mmio::StandsOn`).
 fn render_roles(output: &mut String, unit: &Unit) {
     let inputs = unit.inputs();
     let name = unit.name();
@@ -988,6 +995,16 @@ fn render_roles(output: &mut String, unit: &Unit) {
             format!(
                 "/// The clocks `{name}` asks its instance for, a type each: the clock's owner gives a\n\
                  /// value as long as it runs, and says of which instance it is the proof\n\
+                 /// (`oer_portable_machine_mmio::StandsOn`)."
+            ),
+        ),
+        (
+            "powers",
+            "power",
+            &inputs.powers,
+            format!(
+                "/// The powers of its memories `{name}` asks its instance for, a type each: the switch's\n\
+                 /// owner gives a value as long as it is on, and says of which instance it is the proof\n\
                  /// (`oer_portable_machine_mmio::StandsOn`)."
             ),
         ),
