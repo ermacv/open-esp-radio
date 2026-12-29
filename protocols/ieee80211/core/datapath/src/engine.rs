@@ -1462,13 +1462,15 @@ where
         places.and(self.intake(turn))
     }
 
-    /// The port's transmit fact: each chain's end, then
-    /// the places' waits, then the intake.
+    /// The port's transmit fact: each chain's end, behind one that was acknowledged whole the next
+    /// publication when it lies whole ([`Self::next_goes`]), then the places' waits, then the intake.
     pub fn transmitted<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        self.settled(turn);
+        if let Some(category) = self.settled(turn) {
+            self.next_goes(turn, category);
+        }
         let places = self.advance_places(turn);
         places.and(self.intake(turn))
     }
@@ -2149,8 +2151,59 @@ where
         (did, again)
     }
 
-    /// Settle every chain the port ended.
-    fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
+    /// The air is free of a chain of `category` that owes nothing: the category's next publication
+    /// goes before the intake, when it lies whole, since nothing that the network answers or is granted
+    /// would make it longer. A shorter one waits for the intake.
+    ///
+    /// It is left to the intake too where something goes before the data: the group's window, and a
+    /// key that waits for its peer's air to be quiet.
+    fn next_goes<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+        category: WmmAccessCategory,
+    ) {
+        if self.data != Data::Flowing {
+            return;
+        }
+        let mut goers = self.goers(turn.port);
+        if goers.first().is_some() {
+            return;
+        }
+        // Whose turn it is the accounts say among all that have something to go, one whose frames the
+        // network still holds too: such a one has it by the intake.
+        let (asking, _) = self.asking(turn.port, &goers);
+        let mut among = QueueSet::EMPTY;
+        for queue in asking.each_of(category) {
+            among.insert(queue);
+        }
+        if among.each().nth(1).is_some() {
+            self.queues.level(&asking);
+        }
+        let Some(queue) = self.queues.least_air(&among) else {
+            return;
+        };
+        let peer = queue.peer();
+        // It is whole when frames of it wait, no buffer is out for more, and none is to be lent.
+        let now = turn.port.queue(queue.list());
+        let whole = self.parts.goes(peer) == Goes::All
+            && now.waiting().get() != 0
+            && now.lent.get() == 0
+            && self
+                .parts
+                .may_lend(turn.port, &QueueSet::EMPTY, queue)
+                .is_none();
+        if whole && !self.parts.key_writes().has(peer.index()) {
+            let _ = self.publish(turn, &mut goers);
+        }
+    }
+
+    /// Settle every chain the port ended: the category of the last one of data that left whole and
+    /// acknowledged.
+    fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Option<WmmAccessCategory> {
+        let mut clean = None;
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
             let ended = self.parts.completed(turn.port, turn.now, turn.events);
@@ -2158,12 +2211,16 @@ where
                 None => break,
                 Some(Settled::Data(ended)) => {
                     self.queues.charge(ended.queue, ended.cost);
+                    if ended.dropped == 0 && ended.kept == 0 {
+                        clean = Some(ended.queue.category());
+                    }
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
                 // of the air has it.
                 Some(Settled::Own(_)) => {}
             }
         }
+        clean
     }
 }
 

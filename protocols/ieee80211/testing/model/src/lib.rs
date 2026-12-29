@@ -268,6 +268,8 @@ pub struct Publication {
     pub backoff: U16<15>,
     /// The time its chain's frames had left to live.
     pub lifetime: RemainingLifetime,
+    /// The buffers that were out for queues as it went.
+    pub rooms_out: usize,
 }
 
 /// The key that a sealed chain named as it started.
@@ -2623,6 +2625,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         queue: Q,
         publication: &mut impl Publish<'c, R, ModelCaps>,
     ) -> Published {
+        let rooms_out = TxPort::<Q, R, ModelCaps, MODEL_TX_BYTES, BUFFERS>::rooms_out(self).get();
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
@@ -2740,6 +2743,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             aifsn: contention.aifsn,
             backoff: contention.backoff.field(),
             lifetime,
+            rooms_out,
             frames: list
                 .iter()
                 .take(count.get())
