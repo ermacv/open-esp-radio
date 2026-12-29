@@ -5,9 +5,9 @@
 
 extern crate std;
 
-use crate::tests::AGE;
 use crate::tests::Room;
 use crate::tests::ported::{NetworkOwner, Service};
+use crate::tests::{AGE, peer_asks};
 use oer_protocols_network_wire::ip::IpProtocol;
 use std::boxed::Box;
 use std::cell::RefCell;
@@ -37,7 +37,6 @@ use oer_protocols_network_core::{
     with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::arp::Operation;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
@@ -581,29 +580,6 @@ fn peer() -> Remote {
         address: Ipv4Address::new(PEER_IP),
         port: 7,
     }
-}
-
-/// The peer's ARP request for us, so the core knows it.
-fn peer_asks() -> Vec<u8> {
-    let mut frame = EthernetHeader {
-        destination: Eui48::new([0xFF; 6]),
-        source: Eui48::new(PEER),
-        ether_type: EtherType::ARP,
-    }
-    .to_bytes()
-    .to_vec();
-    let mut packet = [0; oer_protocols_network_wire::arp::PACKET_LEN];
-    oer_protocols_network_wire::arp::Arp {
-        operation: Operation::Request,
-        sender_hardware: Eui48::new(PEER),
-        sender_protocol: Ipv4Address::new(PEER_IP),
-        target_hardware: Eui48::new([0; 6]),
-        target_protocol: Ipv4Address::new(OUR_IP),
-    }
-    .write(&mut packet)
-    .unwrap();
-    frame.extend_from_slice(&packet);
-    frame
 }
 
 /// Poll `run` once: one turn, and the pass after it.

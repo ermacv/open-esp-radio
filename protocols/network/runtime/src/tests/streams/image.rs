@@ -108,6 +108,7 @@ fn open<B: Brand + 'static>(
             interface,
             tcp: table,
             memory,
+            turn: crate::LongestTurn::CHAIN,
             stop: stopping,
             producer: (),
             diagnostics: (),

@@ -12,7 +12,6 @@ use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::*;
-use crate::service::TURN_COMMANDS;
 use crate::{RequestKind, ServiceEvent};
 
 /// The pool of these tests.
@@ -344,7 +343,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             groups,
             clock,
             ..
-        } = three_of::<_, { TURN_COMMANDS + 4 }>(right, [POOL, POOL]);
+        } = three_of::<_, { LONGEST + 4 }>(right, [POOL, POOL]);
         let mut asked = Asked::default();
         let mut taken = Vec::new();
         let mut held;
@@ -355,7 +354,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             // As many asked for as a turn takes, each apart, three of its own blocks let go, then a
             // close: the turn takes its budget, grants the three that came
             // home, and leaves the close for the next turn.
-            ask_ones(&mut first, TURN_COMMANDS);
+            ask_ones(&mut first, LONGEST);
             drop(own);
             let cx = &mut Context::from_waker(Waker::noop());
             {
@@ -379,7 +378,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
         }
         assert_eq!(
             asked.0,
-            ones(POOL + TURN_COMMANDS),
+            ones(POOL + LONGEST),
             "a closing socket's takes ask for nothing"
         );
         assert_eq!(taken.len(), 3, "granted before the close was taken");

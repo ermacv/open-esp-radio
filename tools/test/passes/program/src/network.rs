@@ -28,8 +28,8 @@ use oer_protocols_network_core::{
     Remote, Secret, TcpTerms, with_local_network,
 };
 use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, MemoryPolicy, Opening, Plan, SeatStorage, Seats, Service,
-    Share, Socket, SocketLanes, StopLane, Waiting, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Seats,
+    Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -280,6 +280,7 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize) {
             interface,
             tcp,
             memory: MemoryPolicy::KEEP,
+            turn: LongestTurn::CHAIN,
             stop,
             producer: (),
             diagnostics: (),

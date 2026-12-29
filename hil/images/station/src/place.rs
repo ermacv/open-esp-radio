@@ -11,8 +11,8 @@ use oer::network::core::{
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Birth, Born, Datagrams, Listen, MemoryPolicy, Opening, Plan, SeatStorage, Seats, Server,
-    Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
+    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, SeatStorage, Seats,
+    Server, Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -186,6 +186,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
             interface,
             tcp,
             memory: MemoryPolicy::KEEP,
+            turn: LongestTurn::CHAIN,
             stop,
             producer: (),
             diagnostics: (),
