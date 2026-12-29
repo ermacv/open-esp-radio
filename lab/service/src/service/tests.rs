@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicU64;
 
 use super::*;
-use oer_lab_client::client::{Client, Ended, Event, ROUTE_BUDGET};
+use oer_lab_client::client::{Client, Ended, Event, ROUTE_BUDGET, Waited};
 use oer_os_clock::VirtualTime;
 use oer_os_files::{Errno, Fault, FileSystem as _, Memory};
 
@@ -324,6 +324,7 @@ fn request(owner: &str) -> LeaseRequest {
         scenarios: Vec::new(),
         run: None,
         claims: vec![Claim::board(A)],
+        one_of: Vec::new(),
         maintenance: None,
         divisible: false,
     }
@@ -354,7 +355,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // greets with protocol 5 and sends its requests at once: the service
     // refuses the hello and ends the connection, so nothing after it is
     // served.
-    assert_eq!(PROTOCOL, 17);
+    assert_eq!(PROTOCOL, 18);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -388,7 +389,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 17"),
+        reason.contains("protocol 5") && reason.contains("service 18"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -457,7 +458,7 @@ fn a_claim_that_names_no_range_of_the_air_is_refused() {
         .unwrap();
     let mut joined = client(&service);
     let refusal = joined
-        .join(&granted.token, claims("2426000-2424000"))
+        .join(&granted.token, claims("2426000-2424000"), Vec::new())
         .unwrap_err()
         .to_string();
     assert!(refusal.contains("no range of the air"), "{refusal}");
@@ -468,7 +469,7 @@ fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
     // A flash names no way to the board: the service hands the request of a
     // client of this protocol to its drivers unchanged, which write over
     // USB, and answers what they answered.
-    assert_eq!(PROTOCOL, 17);
+    assert_eq!(PROTOCOL, 18);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -607,7 +608,7 @@ fn one_that_waits_is_told_who_has_the_board_and_when_that_changes() {
     let mut holder = client(&service);
     // Granted at once: nothing is said.
     let mut silent = Vec::new();
-    let mut say = |message: &str| silent.push(message.to_owned());
+    let mut say = |waited: Waited<'_>| silent.push(format!("{waited:?}"));
     holder.acquire(request("ann"), &mut say).unwrap();
     assert!(silent.is_empty(), "{silent:?}");
 
@@ -615,7 +616,11 @@ fn one_that_waits_is_told_who_has_the_board_and_when_that_changes() {
     let next = std::thread::spawn(move || {
         let mut next = client(&waiter);
         let mut told = Vec::new();
-        let granted = next.acquire(request("bob"), &mut |message| told.push(message.to_owned()));
+        let granted = next.acquire(request("bob"), &mut |waited| {
+            if let Waited::For(waiting) = waited {
+                told.push(waiting.told(std::time::Duration::ZERO, std::time::Duration::ZERO));
+            }
+        });
         granted.map(|_| (told, next))
     });
     service.wait_until(|status| !status.waiting.is_empty());
@@ -639,6 +644,38 @@ fn one_that_waits_is_told_who_has_the_board_and_when_that_changes() {
         "{told:?}"
     );
     assert!(told[1].contains("brings"), "{told:?}");
+}
+
+/// A request for one of several boards is told which it has, and a command inside the lease that takes any is given
+/// that one; a choice of what is no board of the stand is refused.
+#[test]
+fn a_lease_of_any_board_says_which_and_a_command_inside_it_has_that_one() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let any = |one_of| LeaseRequest {
+        claims: Vec::new(),
+        one_of,
+        ..request("ann")
+    };
+    let choice = || vec![Claim::board(A)];
+    let mut holder = client(&service);
+    let granted = holder.acquire(any(choice()), &mut |_| {}).unwrap();
+    assert_eq!(granted.claims, choice());
+    let inside = |one_of| client(&service).join(&granted.token, Vec::new(), one_of);
+    let other = Claim::board("02:00:00:00:00:77");
+    let joined = inside(vec![other.clone(), Claim::board(A)]).unwrap();
+    assert_eq!(joined.claims, choice());
+    assert!(
+        inside(vec![other.clone()])
+            .unwrap_err()
+            .contains("no board")
+    );
+    for wrong in [other, Claim::exclusive("router"), Claim::stand()] {
+        let refused = client(&service).acquire(any(vec![wrong]), &mut |_| {});
+        assert!(refused.unwrap_err().contains("no board"));
+    }
 }
 
 #[test]
@@ -758,10 +795,18 @@ fn a_command_inside_the_lease_joins_it_and_its_loss_stops_only_its_work() {
     let granted = holder.acquire(request("ann"), &mut |_| {}).unwrap();
 
     let mut outsider = client(&service);
-    assert!(outsider.join("not-a-token", vec![Claim::board(A)]).is_err());
     assert!(
         outsider
-            .join(&granted.token, vec![Claim::board("02:00:00:00:00:0b")])
+            .join("not-a-token", vec![Claim::board(A)], Vec::new())
+            .is_err()
+    );
+    assert!(
+        outsider
+            .join(
+                &granted.token,
+                vec![Claim::board("02:00:00:00:00:0b")],
+                Vec::new()
+            )
             .is_err(),
         "a claim the lease does not hold"
     );
@@ -769,7 +814,7 @@ fn a_command_inside_the_lease_joins_it_and_its_loss_stops_only_its_work() {
     let mut inside = client(&service);
     assert_eq!(
         inside
-            .join(&granted.token, vec![Claim::board(A)])
+            .join(&granted.token, vec![Claim::board(A)], Vec::new())
             .unwrap()
             .lease,
         granted.lease
@@ -1037,7 +1082,9 @@ fn a_joined_command_works_only_with_the_claims_it_joined_for() {
         .push(Claim::shared(oer_lab_records::claims::AIR));
     let granted = holder.acquire(lease, &mut |_| {}).unwrap();
     let mut joined = client(&service);
-    let narrowed = joined.join(&granted.token, vec![Claim::board(A)]).unwrap();
+    let narrowed = joined
+        .join(&granted.token, vec![Claim::board(A)], Vec::new())
+        .unwrap();
     assert_ne!(narrowed.token, granted.token);
     joined
         .run(command("hold"), &mut std::io::sink(), None)
@@ -1049,13 +1096,15 @@ fn a_joined_command_works_only_with_the_claims_it_joined_for() {
     // What the joined client hands on allows no more than it holds.
     let air = Claim::shared(oer_lab_records::claims::AIR);
     let refused = client(&service)
-        .join(&narrowed.token, vec![air.clone()])
+        .join(&narrowed.token, vec![air.clone()], Vec::new())
         .unwrap_err();
     assert!(refused.contains("does not allow"), "{refused}");
     client(&service)
-        .join(&narrowed.token, vec![Claim::board(A)])
+        .join(&narrowed.token, vec![Claim::board(A)], Vec::new())
         .unwrap();
-    client(&service).join(&granted.token, vec![air]).unwrap();
+    client(&service)
+        .join(&granted.token, vec![air], Vec::new())
+        .unwrap();
     holder
         .run(command("hold"), &mut std::io::sink(), None)
         .unwrap();

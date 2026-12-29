@@ -39,6 +39,8 @@ pub struct Queued {
     pub scenarios: Vec<String>,
     pub run: Option<String>,
     pub claims: Vec<Claim>,
+    /// Boards of which one is taken beside the claims, whichever is free first; empty where nothing is left to choose.
+    pub one_of: Vec<Claim>,
     pub priority: Priority,
     /// The expected duration, for waiting-time estimates only.
     pub estimate: Duration,
@@ -322,7 +324,13 @@ impl Scheduler {
             estimate: request.estimate,
             process: request.client,
             enqueued: now,
-            claims: normalize(&request.claims),
+            // Nothing at all is the whole stand; a choice alone is that choice.
+            claims: match request.one_of.is_empty() {
+                true => normalize(&request.claims),
+                false if request.claims.is_empty() => Vec::new(),
+                false => normalize(&request.claims),
+            },
+            one_of: request.one_of,
             priority: request.priority,
             run: request.run,
             scenarios: request.scenarios,
@@ -360,17 +368,25 @@ impl Scheduler {
             // A request maintenance keeps waiting holds back no other one.
             let mut view = self.state.clone();
             view.queue.retain(|ticket| {
+                let asked = (ticket.claims.as_slice(), ticket.one_of.as_slice());
                 ticket.id == id
-                    || crate::maintenance::refusal(&view.maintenance, &ticket.owner, &ticket.claims)
+                    || crate::maintenance::refuses_every(&view.maintenance, &ticket.owner, asked)
                         .is_none()
             });
-            if !crate::queue::grantable(&view, id) || !self.ready(id) {
-                continue;
-            }
-            let Some(index) = self.state.queue.iter().position(|ticket| ticket.id == id) else {
+            let mut asked = self.state.queue.iter().enumerate();
+            let Some((index, asks)) = asked.find(|(_, ticket)| ticket.id == id) else {
                 continue;
             };
-            let ticket = self.state.queue.remove(index);
+            let given = crate::queue::options(asks).into_iter().find(|claims| {
+                crate::queue::lets(&view, asks, claims) && self.ready(&asks.owner, claims)
+            });
+            let Some(given) = given else {
+                continue;
+            };
+            let mut ticket = self.state.queue.remove(index);
+            // From here on nothing knows that there was a choice.
+            ticket.claims = given;
+            ticket.one_of.clear();
             let balance = balance::of(&self.state.balances, &ticket.owner);
             let over = self
                 .state
@@ -449,26 +465,21 @@ impl Scheduler {
             .collect()
     }
 
-    /// Whether every stateful resource ticket `id` holds is ready and, when
-    /// it uses the air, what every other stateful resource of the stand may
+    /// Whether every stateful resource that `claims` of `owner` hold is ready and, when
+    /// they use the air, what every other stateful resource of the stand may
     /// put on the air is known.
-    fn ready(&self, id: u64) -> bool {
-        let Some(ticket) = self.state.queue.iter().find(|ticket| ticket.id == id) else {
-            return false;
-        };
-        if crate::maintenance::refusal(&self.state.maintenance, &ticket.owner, &ticket.claims)
-            .is_some()
-        {
+    fn ready(&self, owner: &str, claims: &[Claim]) -> bool {
+        if crate::maintenance::refusal(&self.state.maintenance, owner, claims).is_some() {
             return false;
         }
-        let held = readiness::held(&ticket.claims, &self.stand);
+        let held = readiness::held(claims, &self.stand);
         let ready = held.iter().all(|resource| {
             matches!(
                 self.state.readiness.get(*resource),
                 Some(Readiness::Ready { .. })
             )
         });
-        let air_known = !readiness::uses_air(&ticket.claims)
+        let air_known = !readiness::uses_air(claims)
             || self
                 .stand
                 .iter()

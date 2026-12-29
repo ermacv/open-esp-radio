@@ -67,6 +67,9 @@ pub(crate) struct Ticket {
     #[serde(rename = "enqueued_unix", with = "moments::seconds")]
     pub(crate) enqueued: SystemTime,
     pub(crate) claims: Vec<Claim>,
+    /// Boards of which one is taken beside the claims: chosen as it is granted, and among the claims from then on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) one_of: Vec<Claim>,
     /// Maintenance goes before every ordinary request.
     #[serde(default, skip_serializing_if = "Priority::is_ordinary")]
     pub(crate) priority: Priority,

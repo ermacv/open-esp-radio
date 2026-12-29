@@ -485,13 +485,37 @@ fn metadata_object() -> WriteObject<'static> {
     object
 }
 
+/// The compiler's own metadata comes with `compiler_builtins` at every link: nothing is told of it by its name alone,
+/// and only where it holds nothing.
+#[test]
+fn the_metadata_that_the_compiler_leaves_in_an_rlib_is_passed_over_by_its_name() {
+    let empty = metadata_object().write().unwrap();
+    let members = [("lib.rmeta", &empty), ("lib.rmeta-link", &empty)];
+    let inspection = inspected(
+        "libcompiler_builtins.rlib",
+        &archive(&members.map(|(name, bytes)| (name, bytes.as_slice()))),
+    );
+    assert!(inspection.unwrap().notes.is_empty());
+    let mut holds = metadata_object();
+    let data = holds.add_section(Vec::new(), b".rodata".to_vec(), SectionKind::ReadOnlyData);
+    holds.append_section_data(data, &[1], 1);
+    refused(
+        inspected(
+            "libcore.rlib",
+            &archive(&[("lib.rmeta", &holds.write().unwrap())]),
+        ),
+        "libcore.rlib(lib.rmeta)",
+        "declares no architecture",
+    );
+}
+
 #[test]
 fn an_object_that_puts_nothing_into_the_image_is_noted_not_held() {
     let empty = metadata_object().write().unwrap();
-    let inspection = inspected("libcore.rlib", &archive(&[("lib.rmeta", &empty)])).unwrap();
+    let inspection = inspected("libcore.rlib", &archive(&[("other.o", &empty)])).unwrap();
     assert_eq!(inspection.notes.len(), 1, "{:?}", inspection.notes);
     assert!(
-        inspection.notes[0].starts_with("libcore.rlib(lib.rmeta): no allocated section"),
+        inspection.notes[0].starts_with("libcore.rlib(other.o): no allocated section"),
         "{:?}",
         inspection.notes
     );

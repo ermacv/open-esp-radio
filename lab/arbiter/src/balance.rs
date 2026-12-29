@@ -21,7 +21,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::state::State;
-use oer_lab_records::{claims::conflict, moments, standing::Standing};
+use oer_lab_records::{moments, standing::Standing};
 
 /// Balances halve over this time.
 pub const HALF_LIFE: Duration = Duration::from_secs(2 * 3600);
@@ -68,11 +68,11 @@ fn waiting_on_others(state: &State) -> std::collections::BTreeSet<String> {
         .filter(|ticket| {
             state.holders.iter().any(|holder| {
                 holder.ticket.owner != ticket.owner
-                    && conflict(&holder.ticket.claims, &ticket.claims)
+                    && !crate::queue::in_the_way(state, holder, ticket).is_empty()
             }) || state.queue.iter().any(|other| {
                 other.owner != ticket.owner
                     && before(state, other, ticket)
-                    && conflict(&other.claims, &ticket.claims)
+                    && crate::queue::keeps_all(state, other, ticket)
                     && !crate::queue::grantable(state, other.id)
             })
         })

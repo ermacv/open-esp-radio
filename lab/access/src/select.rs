@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use oer_board_identity::DeviceId;
+use oer_lab_model::ANY;
 
 /// An attached board, as a command names it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,12 +108,7 @@ pub fn select(
     uses: Uses,
     command: &str,
 ) -> Result<Listed, String> {
-    if boards.is_empty() {
-        return Err(format!(
-            "no board is plugged in; connect {} by USB",
-            uses.what()
-        ));
-    }
+    is_any_plugged_in(boards, uses)?;
     if let Some(name) = named {
         let mac = DeviceId::parse(name).ok();
         let found = boards.iter().find(|board| {
@@ -131,18 +127,7 @@ pub fn select(
             Some(_) | None => Ok(board.clone()),
         };
     }
-    let fits = boards
-        .iter()
-        .filter(|board| uses.takes(board.chip.as_deref()))
-        .cloned()
-        .collect::<Vec<_>>();
-    if fits.is_empty() {
-        return Err(format!(
-            "this command works with {} only, and none is plugged in; these are:\n{}",
-            uses.what(),
-            table(boards)
-        ));
-    }
+    let fits = fitting(boards, uses)?;
     let free = fits
         .iter()
         .filter(|board| board.now == Now::Free)
@@ -152,15 +137,60 @@ pub fn select(
         [one] => Ok(one.clone()),
         [] => Err(none_is_free(&fits, command)),
         [first, ..] => Err(format!(
-            "several boards are plugged in; choose one with `--board`:\n{}\nfor example:\n  {command} --board {}",
+            "several boards are plugged in; choose one with `--board`:\n{}\nfor example:\n  \
+             {command} --board {}\nor, for whichever is free first:\n  {command} --board {ANY}",
             table(&free),
             first.name()
         )),
     }
 }
 
-/// That every one of `boards` is held, by whom and for what; and the line that waits for one.
-fn none_is_free(boards: &[Listed], command: &str) -> String {
+/// The boards that `uses` takes, of which the first that comes free is meant: the free ones first, and those whose
+/// chip is known before one that has to be asked.
+///
+/// # Errors
+/// There is none, or nobody is given one.
+pub fn any(boards: &[Listed], uses: Uses, command: &str) -> Result<Vec<Listed>, String> {
+    is_any_plugged_in(boards, uses)?;
+    let mut fits = fitting(boards, uses)?;
+    if fits
+        .iter()
+        .all(|board| matches!(board.now, Now::OutOfService(_)))
+    {
+        return Err(none_is_free(&fits, command));
+    }
+    fits.sort_by_key(|board| (board.now != Now::Free, board.chip.is_none()));
+    Ok(fits)
+}
+
+fn is_any_plugged_in(boards: &[Listed], uses: Uses) -> Result<(), String> {
+    match boards.is_empty() {
+        true => Err(format!(
+            "no board is plugged in; connect {} by USB",
+            uses.what()
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Those of `boards` that `uses` takes; there is one.
+fn fitting(boards: &[Listed], uses: Uses) -> Result<Vec<Listed>, String> {
+    let fits = boards
+        .iter()
+        .filter(|board| uses.takes(board.chip.as_deref()));
+    let fits = fits.cloned().collect::<Vec<_>>();
+    match fits.is_empty() {
+        true => Err(format!(
+            "this command works with {} only, and none is plugged in; these are:\n{}",
+            uses.what(),
+            table(boards)
+        )),
+        false => Ok(fits),
+    }
+}
+
+/// That every one of `boards` is held, by whom and for what.
+pub(crate) fn who_holds(boards: &[Listed]) -> String {
     let mut told = "no board is free:".to_owned();
     for board in boards {
         let now = match &board.now {
@@ -171,20 +201,27 @@ fn none_is_free(boards: &[Listed], command: &str) -> String {
         // To a string: it does not fail.
         let _ok = write!(told, "\n  {} is {now}", board.name());
     }
+    told
+}
+
+/// The same, with the line that waits for one.
+fn none_is_free(boards: &[Listed], command: &str) -> String {
+    let mut told = who_holds(boards);
     let waited = boards
         .iter()
         .find(|board| matches!(board.now, Now::Used(_)));
-    let (what, line) = match waited {
-        Some(board) => (
-            format!("to wait for {} and then run, type", board.name()),
-            format!("{command} --board {}", board.name()),
+    let _ok = match waited {
+        Some(board) => write!(
+            told,
+            "\nto wait for the first that comes free and then run, type:\n  {command} --board {ANY}\n\
+             or, for {name}:\n  {command} --board {name}",
+            name = board.name()
         ),
-        None => (
-            "to wait until one is back in service, type".to_owned(),
-            "cargo stand wait --service".to_owned(),
+        None => write!(
+            told,
+            "\nto wait until one is back in service, type:\n  cargo stand wait --service"
         ),
     };
-    let _ok = write!(told, "\n{what}:\n  {line}");
     told
 }
 
@@ -228,7 +265,8 @@ mod tests {
         // Any chip may be watched: there are two now.
         let several = select(&boards, None, Uses::Watches).unwrap_err();
         assert!(several.contains("/dev/ttyACM2"));
-        assert!(several.ends_with("\n  cargo fw run log --board 02:00:00:00:00:02"));
+        assert!(several.contains("\n  cargo fw run log --board 02:00:00:00:00:02\n"));
+        assert!(several.ends_with("\n  cargo fw run log --board any"));
         assert!(select(&[ours, unasked], None, WRITES).is_err());
         assert!(
             select(&[other], None, WRITES)
@@ -271,7 +309,9 @@ mod tests {
             "no board is free:\n  \
              one is out of service: its USB is lost\n  \
              two is used by ann, `hil aes`, 5s of about 1m\n\
-             to wait for two and then run, type:\n  \
+             to wait for the first that comes free and then run, type:\n  \
+             cargo fw run log --board any\n\
+             or, for two:\n  \
              cargo fw run log --board two"
         );
         // Nobody waits for one that nobody is given.
@@ -279,6 +319,41 @@ mod tests {
             select(&[broken, other], None, WRITES)
                 .unwrap_err()
                 .ends_with("\n  cargo stand wait --service")
+        );
+    }
+
+    #[test]
+    fn any_is_each_board_that_fits_the_free_ones_first() {
+        let used = Listed {
+            now: Now::Used("ann, `hil aes`".to_owned()),
+            ..board(1, Some("esp32s31"))
+        };
+        let unasked = board(2, None);
+        let free = board(3, Some("esp32s31"));
+        let other = board(4, Some("esp32c5"));
+        let boards = [used.clone(), unasked.clone(), free.clone(), other.clone()];
+        assert_eq!(
+            any(&boards, WRITES, TYPED),
+            Ok(vec![free, unasked, used.clone()])
+        );
+        // All are used: it waits. None is given to anybody, or none fits: it is said before a build.
+        assert_eq!(
+            any(std::slice::from_ref(&used), WRITES, TYPED),
+            Ok(vec![used.clone()])
+        );
+        let broken = Listed {
+            now: Now::OutOfService("its USB is lost".to_owned()),
+            ..used
+        };
+        assert!(
+            any(&[broken], WRITES, TYPED)
+                .unwrap_err()
+                .contains("its USB is lost")
+        );
+        assert!(
+            any(&[other], WRITES, TYPED)
+                .unwrap_err()
+                .contains("esp32s31 only")
         );
     }
 

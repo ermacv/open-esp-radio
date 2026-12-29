@@ -44,8 +44,50 @@ pub fn build(
     for warning in built.report.warnings() {
         eprintln!("warning: {warning}");
     }
-    write_analysis_reports(&Host, &built.bundle, &mut std::io::stderr().lock())?;
     Ok(built)
+}
+
+/// Print the frame and panic inventories of `bundle`: what `build` is run for.
+pub fn print_tables(bundle: &ImageBundle) -> Result<()> {
+    write_analysis_reports(&Host, bundle, &mut std::io::stderr().lock())
+}
+
+/// Print what one who runs `image` has to know of its checks: a line where each of them passed, the inventories where
+/// one did not.
+pub fn print_summary(
+    image: &str,
+    bundle: &ImageBundle,
+    report: &oer_build_image_report::Report,
+) -> Result<()> {
+    if report.analysis.broken().next().is_some() {
+        print_tables(bundle)?;
+    }
+    eprintln!("fw: {}", summary(&Host, image, bundle, report)?);
+    Ok(())
+}
+
+/// The image, the octets of its application, its panic sites and where its report is.
+fn summary(
+    fs: &dyn FileSystem,
+    image: &str,
+    bundle: &ImageBundle,
+    report: &oer_build_image_report::Report,
+) -> Result<String> {
+    let application = bundle
+        .segments()
+        .into_iter()
+        .find(|segment| segment.file.ends_with("application.bin"))
+        .ok_or_else(|| format!("the bundle of {image} has no application"))?;
+    let sites = report.analysis.parts.iter().map(|part| match part {
+        oer_build_image_report::Part::Panics { panics, .. } => panics.sites.len(),
+        _ => 0,
+    });
+    Ok(format!(
+        "{image} is {} bytes with {} panic sites; its report is {}",
+        fs.metadata(&application.file)?.len,
+        sites.sum::<usize>(),
+        bundle.path(oer_build_image_report::page::FILE).display()
+    ))
 }
 
 /// The built bundle of `image` shuffled by `layout_seed` and its record, held to what `broken`

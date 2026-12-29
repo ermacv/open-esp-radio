@@ -46,7 +46,8 @@ Debian, Ubuntu and Fedora. The refusal names the group. Add yourself, then log i
 sudo usermod -aG dialout $USER
 ```
 
-**If several boards are plugged in**, the command lists them; name one with `--board` and its MAC or port.
+**If several boards are plugged in**, the command lists them; name one with `--board` and its MAC or port, or take
+the first that is free with `--board any`.
 
 Further: [the commands](tools/fw/README.md), [the examples](examples/README.md), [what a program of your own may
 name](oer/README.md), [checks with a verdict](hil/README.md) such as `cargo hil run aes`.
