@@ -49,8 +49,8 @@ pub const PAIR: Pair<PhyTxIqCalibrationVariant> = Pair {
     run_ours,
     answered: &[],
     differences: &[
-        "the tone's word is read before the environment is entered",
-        "the tone's word is read before it is written back",
+        "the tone's word is not read before the measurement",
+        "the end takes back the arm, the mode and the polarity, where the word read is stored back",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -117,9 +117,6 @@ fn run_ours<'c>(
 
 /// The control word of the first tone's path.
 const TONE: Offset = Offset::new(0x41c);
-/// The word of the correction's mode, whose change begins the calibration.
-const MODE: Offset = Offset::new(0xc0c);
-
 /// The access `step` makes of the word at `offset`.
 fn of(step: &Step, offset: Offset) -> Option<Access> {
     match step {
@@ -138,48 +135,51 @@ fn of_tone(step: &Step, direction: Direction) -> bool {
 /// How ours differs from the vendor's `phy_rfcal_txiq`, computed from the vendor's steps: the
 /// vendor's, but
 ///
-/// 1. **the tone's word is read before the environment is entered.** The vendor reads the word it
-///    will write back (`fe+0x41c`) behind the environment's entry; ours reads it where the level
-///    that holds it is made, right behind the correction's mode (`fe+0xc0c`) that opens the
-///    calibration. The step is moved with the value the vendor read: nothing between the two places
-///    writes the word, or this pair parts. It is the first read of the word that no write of it
-///    follows at once.
-/// 2. **the tone's word is read before it is written back.** The vendor's last write of the word
-///    stores what it read, without a read of its own; ours stores the same value by an update of
-///    every field, which reads the word first. That read is added, of the value the word holds: that
-///    of the access before.
+/// 1. **the tone's word is not read before the measurement.** The vendor reads the word that it will
+///    write back (`fe+0x41c`) behind the environment's entry; ours keeps nothing found. It is the first
+///    read of the word that no write of it follows at once.
+/// 2. **the end takes back what the measurement set.** The vendor's last write of the word stores what it
+///    read, without a read of its own: the path disarmed at the selector and the attenuation of whoever used it last. Ours
+///    clears the arm, the mode and the polarity by an update, which reads the word first: that read is
+///    added, of the value the word holds, that of the access before; the selector and the attenuation stay the
+///    measurement's.
 ///
-/// SOURCE: ROM `phy_rfcal_txiq` (+0x72 and +0xca); why ours has the reads there: `ToneWord` in the PHY
-/// crate's `tx/iq/procedure.rs`, which names what will remove the first, and
-/// `Baseband::write_back_tone_control` of the front end's unit.
+/// SOURCE: ROM `phy_rfcal_txiq` (+0x72 and +0xca). Every start of a tone writes the word's fields before it arms the
+/// path (`Baseband::end_txiq_mismatch_power` of the front end's unit names them), so nobody reads what stands
+/// there; the owner's word on what is found and written back, 2026-11-28.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let entered = vendor
-        .iter()
-        .take_while(|step| of(step, MODE).is_some())
-        .count();
+    use oer_ip_espressif_fe_block::registers::tone_path_0_control as tone;
+    /// The word's fields that the measurement sets and nobody else.
+    const TAKEN_BACK: u32 = tone::TONE_ENABLE_OR_ARM_MASK
+        | tone::BITS_19_21_OPAQUE_MASK
+        | tone::TXIQ_POLARITY_IMAGE_MASK;
     let read = vendor.windows(2).position(|pair| match pair {
         [step, next] => of_tone(step, Direction::Read) && !of_tone(next, Direction::Write),
         _ => false,
     });
-    let mut expected = vendor.to_vec();
     let restored = vendor
         .iter()
         .rposition(|step| of_tone(step, Direction::Write));
-    let held = restored.and_then(|at| {
-        let before = vendor.get(..at)?.iter().rev();
-        before.filter_map(|step| of(step, TONE)).next()
-    });
-    // The later place first: the earlier move does not shift it.
-    if let (Some(restored), Some(held)) = (restored, held) {
-        let read = Access {
-            direction: Direction::Read,
-            ..held
-        };
-        expected.insert(restored, Step::Access(read));
-    }
-    if let Some(read) = read.filter(|read| *read >= entered) {
-        let step = expected.remove(read);
-        expected.insert(entered, step);
+    let mut expected = Vec::with_capacity(vendor.len());
+    let mut held = None;
+    for (at, step) in vendor.iter().enumerate() {
+        let accessed = of(step, TONE);
+        match (accessed, held) {
+            _ if Some(at) == read => {}
+            (Some(stored), Some(held)) if Some(at) == restored => {
+                expected.push(Step::Access(Access {
+                    direction: Direction::Read,
+                    value: held,
+                    ..stored
+                }));
+                expected.push(Step::Access(Access {
+                    value: held & !TAKEN_BACK,
+                    ..stored
+                }));
+            }
+            _ => expected.push(*step),
+        }
+        held = accessed.map(|access| access.value).or(held);
     }
     expected
 }
