@@ -12,6 +12,7 @@
 //! register ordering and arithmetic as caller-driven actions. It can advance
 //! only from externally delivered readiness/timer completions.
 
+use oer_ip_espressif_fe_block::estimator::{Accumulated, DcIqAccumulatorSnapshot};
 use oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable as PhyEstimatorMeasurement;
 use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
 use oer_portable_time_contracts_settle::SettleCounter;
@@ -88,9 +89,10 @@ impl BinaryWindow {
         ))
     }
 
-    /// A signal word on the window's scale: shifted down by the exponent less two.
-    pub(crate) const fn scaled(self, word: i32) -> i32 {
-        word.wrapping_shr((self.0.to_u8() as u32).wrapping_sub(2))
+    /// A signal's sum on the window's scale: shifted down by the exponent less two.
+    pub(crate) const fn scaled(self, sum: Accumulated) -> i32 {
+        sum.get()
+            .wrapping_shr((self.0.to_u8() as u32).wrapping_sub(2))
     }
 }
 
@@ -98,13 +100,6 @@ impl BinaryWindow {
 pub struct PhyDcIqEstimateRequest {
     pub window: Window,
     pub mode: PhyDcIqEstimateMode,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyDcIqAccumulatorSnapshot {
-    pub i: i32,
-    pub q: i32,
-    pub power: i32,
 }
 
 /// A measured DC offset, or how much of one is let be: the estimator's unit, the mean of its
@@ -174,14 +169,8 @@ pub(crate) fn set_enable_target(
 
 pub(crate) fn read_accumulators_target(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-) -> PhyDcIqAccumulatorSnapshot {
-    let snapshot =
-        oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_dc_iq_accumulators();
-    PhyDcIqAccumulatorSnapshot {
-        i: snapshot.i,
-        q: snapshot.q,
-        power: snapshot.power,
-    }
+) -> DcIqAccumulatorSnapshot {
+    oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_dc_iq_accumulators()
 }
 
 /// The readiness poll, each sample a read of the ready status: the
@@ -429,21 +418,21 @@ const fn fraction_of(value: i32) -> u8 {
 /// Convert the three exact accumulator words read after the ready edge.
 pub fn calculate_dc_iq_estimate(
     request: PhyDcIqEstimateRequest,
-    snapshot: PhyDcIqAccumulatorSnapshot,
+    snapshot: DcIqAccumulatorSnapshot,
 ) -> PhyDcIqEstimate {
     let shift = match request.mode {
         PhyDcIqEstimateMode::Radio => 6,
         PhyDcIqEstimateMode::Baseband => 4,
     };
     let divisor = request.window.divisor();
-    let i = crate::division::divide_i32(snapshot.i >> shift, divisor);
-    let q = crate::division::divide_i32(snapshot.q >> shift, divisor);
+    let i = crate::division::divide_i32(snapshot.i.get() >> shift, divisor);
+    let q = crate::division::divide_i32(snapshot.q.get() >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));
     let squares = match request.mode {
         PhyDcIqEstimateMode::Radio => squares,
         PhyDcIqEstimateMode::Baseband => squares >> 4,
     };
-    let linear = crate::division::divide_i32(snapshot.power, divisor)
+    let linear = crate::division::divide_i32(snapshot.power.get(), divisor)
         .wrapping_shl(3)
         .wrapping_sub(squares);
     let linear = if linear < 0 { 0 } else { linear };

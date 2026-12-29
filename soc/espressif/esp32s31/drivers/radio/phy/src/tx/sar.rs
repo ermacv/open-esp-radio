@@ -3,6 +3,7 @@ use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
 use crate::wait::poll::{BoundedPoll, Holds};
 use crate::wait::{PollSpan, Polled, WaitTally};
+use oer_ip_espressif_fe_block::power_detector::SarCode;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Duration;
 
@@ -11,20 +12,6 @@ use oer_portable_time_values::Duration;
 /// MEASUREMENT: s31-a run 1792521908966-002e2465, 21,512 conversions,
 /// 100 forced tracking ticks.
 const READY_MEASURED: Duration = Duration::from_micros(20);
-
-/// What the power detector's converter read, or the mean of several readings.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct SarCode(u16);
-
-impl SarCode {
-    pub(crate) const fn new(code: u16) -> Self {
-        Self(code)
-    }
-
-    pub(crate) const fn get(self) -> u16 {
-        self.0
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Readiness {
@@ -155,10 +142,10 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
     }
-    Ok(SarCode::new(
+    Ok(
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
             .power_detector_sar_sample(),
-    ))
+    )
 }
 
 /// `samples` conversions ([`convert`] by `poll`) and their average,

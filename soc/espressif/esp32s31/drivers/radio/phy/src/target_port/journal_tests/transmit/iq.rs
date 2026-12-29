@@ -12,7 +12,6 @@
 use super::*;
 use crate::analog::dcode::DcodePair;
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
-use crate::calibration::iq::IqCorrection;
 use crate::tx::iq::{
     PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
     PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters, PhyTxIqMisPowerRequest,
@@ -23,6 +22,7 @@ use crate::tx::sar::ReadyPoll;
 use PbusPath::{First, Second};
 use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_values::Duration;
@@ -46,7 +46,7 @@ fn at_power(power: i16) -> u16 {
     (0..0x1000)
         .find(|&sample| {
             crate::tx::calibration::phy_tx_power_db(
-                crate::tx::sar::SarCode::new(sample),
+                oer_ip_espressif_fe_block::power_detector::SarCode::new(sample),
                 crate::ReferenceCodes::halfwords(REFERENCE_CODES),
             )
             .quarters()
@@ -154,9 +154,7 @@ fn vendor_cover<A: Answers>(
     let [iterations @ .., (gain, phase)] = written;
     for (gain, phase) in iterations {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .set_tx_iq_gain_coefficient(gain);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .set_tx_iq_phase_coefficient(phase);
+            .set_tx_iq_correction(IqCorrection::new(gain, phase));
         if !vendor_mis_power(
             counter,
             hardware,
@@ -176,9 +174,7 @@ fn vendor_cover<A: Answers>(
         }
     }
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .set_tx_iq_gain_coefficient(gain);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .set_tx_iq_phase_coefficient(phase);
+        .set_tx_iq_correction(IqCorrection::new(gain, phase));
     true
 }
 

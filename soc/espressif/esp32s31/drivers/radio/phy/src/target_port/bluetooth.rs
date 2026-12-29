@@ -245,7 +245,7 @@ where
     ) -> Result<(), PhyFault> {
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxB, PbusPath::First),
-            u16::from(BLUETOOTH_POWER_PATH) + 0x1c0,
+            BLUETOOTH_POWER_PATH.forced() | 0x1c0,
         ))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
@@ -253,10 +253,10 @@ where
         ))?;
         let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
             .read_result(FORCED_PATH);
-        self.force(ForceTest::new(FORCED_PATH, value | 2))?;
+        self.force(ForceTest::new(FORCED_PATH, value.with_bit_1()))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxA, PbusPath::Second),
-            u16::from(BLUETOOTH_TX_PATH) << 3,
+            BLUETOOTH_TX_PATH.forced() << 3,
         ))?;
         for command in dco.forces() {
             self.force(command)?;

@@ -21,21 +21,43 @@ pub enum EstimatorReadiness {
     Active,
 }
 
+/// What an accumulator of the estimator holds: a signed sum over its window, in no unit that is
+/// known.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Accumulated(i32);
+
+impl Accumulated {
+    /// The sum `sum`.
+    pub const fn new(sum: i32) -> Self {
+        Self(sum)
+    }
+
+    /// The sum of an accumulator's word.
+    const fn of(word: u32) -> Self {
+        Self(word.cast_signed())
+    }
+
+    /// The sum as a number, for a calculation.
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
 /// Three signed accumulators consumed by `phy_dc_iq_est`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DcIqAccumulatorSnapshot {
-    pub i: i32,
-    pub q: i32,
-    pub power: i32,
+    pub i: Accumulated,
+    pub q: Accumulated,
+    pub power: Accumulated,
 }
 
 /// Four signed signal-power words consumed by IQ mismatch calculations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SignalPowerSnapshot {
-    pub sum_i: i32,
-    pub difference_i: i32,
-    pub difference_q: i32,
-    pub sum_q: i32,
+    pub sum_i: Accumulated,
+    pub difference_i: Accumulated,
+    pub difference_q: Accumulated,
+    pub sum_q: Accumulated,
 }
 
 impl<P: Placement> Estimator<P> {
@@ -89,15 +111,15 @@ impl<P: Placement> Estimator<P> {
 
     /// Read I, Q and power accumulators in complete `phy_dc_iq_est` order.
     pub fn read_dc_iq_accumulators(&self) -> DcIqAccumulatorSnapshot {
-        let i = self.read_dc_i_accumulator().value().cast_signed();
-        let q = self.read_dc_q_accumulator().value().cast_signed();
-        let power = self.read_power_accumulator().value().cast_signed();
+        let i = Accumulated::of(self.read_dc_i_accumulator().value());
+        let q = Accumulated::of(self.read_dc_q_accumulator().value());
+        let power = Accumulated::of(self.read_power_accumulator().value());
         DcIqAccumulatorSnapshot { i, q, power }
     }
 
     /// Read the signed total-power accumulator exactly once.
-    pub fn read_total_power(&self) -> i32 {
-        self.read_power_accumulator().value().cast_signed()
+    pub fn read_total_power(&self) -> Accumulated {
+        Accumulated::of(self.read_power_accumulator().value())
     }
 
     /// Read signal words in complete `phy_rxiq_get_mis` physical order.
@@ -106,10 +128,10 @@ impl<P: Placement> Estimator<P> {
     /// sum-Q. The hardware reads remain sum-I, sum-Q, difference-Q,
     /// difference-I as proved by the complete rev0 ROM body.
     pub fn read_rxiq_mismatch(&self) -> SignalPowerSnapshot {
-        let sum_i = self.read_signal_power_sum_i().value().cast_signed();
-        let sum_q = self.read_signal_power_sum_q().value().cast_signed();
-        let difference_q = self.read_signal_power_difference_q().value().cast_signed();
-        let difference_i = self.read_signal_power_difference_i().value().cast_signed();
+        let sum_i = Accumulated::of(self.read_signal_power_sum_i().value());
+        let sum_q = Accumulated::of(self.read_signal_power_sum_q().value());
+        let difference_q = Accumulated::of(self.read_signal_power_difference_q().value());
+        let difference_i = Accumulated::of(self.read_signal_power_difference_i().value());
         SignalPowerSnapshot {
             sum_i,
             difference_i,
@@ -124,10 +146,10 @@ impl<P: Placement> Estimator<P> {
     /// returned common semantic order is sum-I, difference-I, difference-Q,
     /// sum-Q.
     pub fn read_signal_power(&self) -> SignalPowerSnapshot {
-        let sum_i = self.read_signal_power_sum_i().value().cast_signed();
-        let sum_q = self.read_signal_power_sum_q().value().cast_signed();
-        let difference_i = self.read_signal_power_difference_i().value().cast_signed();
-        let difference_q = self.read_signal_power_difference_q().value().cast_signed();
+        let sum_i = Accumulated::of(self.read_signal_power_sum_i().value());
+        let sum_q = Accumulated::of(self.read_signal_power_sum_q().value());
+        let difference_i = Accumulated::of(self.read_signal_power_difference_i().value());
+        let difference_q = Accumulated::of(self.read_signal_power_difference_q().value());
         SignalPowerSnapshot {
             sum_i,
             difference_i,

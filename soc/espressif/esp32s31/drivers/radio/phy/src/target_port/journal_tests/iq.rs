@@ -16,13 +16,14 @@ use crate::rx::iq::{
     rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
 };
 use crate::{
-    calibration::iq::{IqCorrection, IqStep},
+    calibration::iq::IqStep,
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     rx::dc_offset::SearchedReceiveDcPair,
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::{
     pbus::PbusPoint,
@@ -165,17 +166,13 @@ fn vendor_cover<A: Answers>(
 ) -> bool {
     for (gain, phase) in [first, second] {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .set_rx_iq_gain_coefficient(gain);
-        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-            .set_rx_iq_phase_coefficient(phase);
+            .set_rx_iq_correction(IqCorrection::new(gain, phase));
         if !vendor_mismatch(counter, hardware, control, ready) {
             return false;
         }
     }
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .set_rx_iq_gain_coefficient(gain);
-    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .set_rx_iq_phase_coefficient(phase);
+        .set_rx_iq_correction(IqCorrection::new(gain, phase));
     true
 }
 
@@ -376,9 +373,7 @@ fn vendor_search<A: Answers>(
             }
             let (gain, phase) = search.loopback;
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .set_tx_iq_gain_coefficient(gain);
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .set_tx_iq_phase_coefficient(phase);
+                .set_tx_iq_correction(IqCorrection::new(gain, phase));
         }
         if !vendor_dc_offset(counter, hardware, pass.dc_offset, pass.rounds, ready) {
             return false;

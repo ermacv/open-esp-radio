@@ -202,7 +202,7 @@ fn calibrate<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                     force(
                         counter,
                         registers,
-                        ForceTest::new(BB_FIRST, value | 2),
+                        ForceTest::new(BB_FIRST, value.with_bit_1()),
                         record,
                         SITE,
                     )?;

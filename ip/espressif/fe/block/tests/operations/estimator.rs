@@ -3,7 +3,7 @@
 //! model's rules.
 
 use oer_ip_espressif_fe_block::{
-    estimator::{DcIqAccumulatorSnapshot, EstimatorReadiness, SignalPowerSnapshot},
+    estimator::{Accumulated, DcIqAccumulatorSnapshot, EstimatorReadiness, SignalPowerSnapshot},
     pbus::{ForceTest, PbusPoint},
     registers::{
         estimator_control::{MeasurementEnable, StartEnable},
@@ -169,9 +169,9 @@ fn the_accumulators_read_i_q_then_power() {
             assert_eq!(
                 hardware.estimator.read_dc_iq_accumulators(),
                 DcIqAccumulatorSnapshot {
-                    i: 0x1234,
-                    q: -0x0567,
-                    power: 0x0089_abcd,
+                    i: Accumulated::new(0x1234),
+                    q: Accumulated::new(-0x0567),
+                    power: Accumulated::new(0x0089_abcd),
                 }
             );
         },
@@ -184,7 +184,12 @@ fn the_accumulators_read_i_q_then_power() {
     );
     same_accesses(
         script,
-        |hardware| assert_eq!(hardware.estimator.read_total_power(), 0x0089_abcd),
+        |hardware| {
+            assert_eq!(
+                hardware.estimator.read_total_power(),
+                Accumulated::new(0x0089_abcd)
+            )
+        },
         |hardware| {
             let _power = hardware.estimator.read_power_accumulator();
         },
@@ -195,10 +200,10 @@ fn the_accumulators_read_i_q_then_power() {
 fn each_signal_reading_has_its_vendor_s_order() {
     let script = script(Readiness::After(0), Activity::First(0));
     let words = SignalPowerSnapshot {
-        sum_i: 0x0004_5678,
-        difference_i: -0x0001_2345,
-        difference_q: 0x0002_3456,
-        sum_q: 0x0003_4567,
+        sum_i: Accumulated::new(0x0004_5678),
+        difference_i: Accumulated::new(-0x0001_2345),
+        difference_q: Accumulated::new(0x0002_3456),
+        sum_q: Accumulated::new(0x0003_4567),
     };
     // SOURCE(esp32s31): ROM_REV0_PHY_IQ_ESTIMATOR: `phy_rxiq_get_mis` reads the sum
     // of I, the sum of Q, the difference of Q, the difference of I.
@@ -309,7 +314,7 @@ fn estimates(accumulators: Accumulators, forces: [&[ForceTest]; 3]) -> Vec<[i32;
                     force(hardware, *command);
                 }
                 let read = hardware.estimator.read_dc_iq_accumulators();
-                [read.i, read.q, read.power]
+                [read.i, read.q, read.power].map(Accumulated::get)
             })
             .collect()
     })
@@ -382,7 +387,7 @@ fn the_signal_words_follow_their_script() {
         }));
         let sums = on_journal(&mut log, 0, |hardware| {
             (0..6)
-                .map(|_| hardware.estimator.read_signal_power().sum_i)
+                .map(|_| hardware.estimator.read_signal_power().sum_i.get())
                 .collect::<Vec<_>>()
         });
         assert_eq!(log.answers().estimator.measurements(), 6);
@@ -411,7 +416,7 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
         for value in [3, 0x1a5] {
             force(hardware, ForceTest::new(LEVEL, value));
         }
-        hardware.pbus.read_result(LEVEL)
+        hardware.pbus.read_result(LEVEL).get()
     });
     let pbus: &Pbus = &log.answers().pbus;
     assert_eq!(
@@ -430,7 +435,7 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
     );
     let mut log = JournalLog::new(scripted);
     let results = on_journal(&mut log, 0, |hardware| {
-        [other, LEVEL].map(|point| hardware.pbus.read_result(point))
+        [other, LEVEL].map(|point| hardware.pbus.read_result(point).get())
     });
     assert_eq!(results, [0x105, 0x07f]);
 }

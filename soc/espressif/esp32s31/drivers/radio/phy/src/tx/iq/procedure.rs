@@ -11,6 +11,7 @@
 //! Every level is taken down on every way out, in the reverse of its
 //! set-up.
 
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_contracts_settle::SettleCounter;
@@ -24,7 +25,7 @@ use super::{
 use crate::analog::dcode::{DcodePair, ExternalDcodes};
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
-    calibration::{estimator::QuarterDb, iq::IqCorrection},
+    calibration::estimator::QuarterDb,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
@@ -245,7 +246,8 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     let mut phase_sum = 0_i8;
     for iteration in 0..TXIQ_COVER_ITERATIONS {
         let correction = IqCorrection::new(gain, phase);
-        crate::hardware::configure_phy_tx_iq_correction(registers, correction);
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+            .set_tx_iq_correction(correction);
         (gain, phase) = (correction.gain(), correction.phase());
         let inverted = tx_iq_mis_power::<K>(
             counter,
@@ -279,7 +281,8 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
         gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2),
         phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2),
     );
-    crate::hardware::configure_phy_tx_iq_correction(registers, correction);
+    oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
+        .set_tx_iq_correction(correction);
     Ok(PhyTxIqCoverOutcome {
         correction,
         iterations: TXIQ_COVER_ITERATIONS,

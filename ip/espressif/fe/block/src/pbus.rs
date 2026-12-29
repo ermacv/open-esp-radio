@@ -4,6 +4,7 @@
 //! A wait between a command and its end is the caller's.
 
 use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::{U16, U32};
 
 use crate::registers::{
     Pbus,
@@ -48,6 +49,46 @@ impl ForceTest {
     /// Force `value` on `point`.
     pub const fn new(point: PbusPoint, value: u16) -> Self {
         Self { point, value }
+    }
+}
+
+/// What a point of PBUS answers: nine bits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusResult(U16<9>);
+
+impl PbusResult {
+    /// The nine bits.
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+
+    /// The value that the vendor forces back on the point it read: bit 1 set, the rest as read.
+    ///
+    /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS.
+    pub const fn with_bit_1(self) -> u16 {
+        self.0.get() | 2
+    }
+}
+
+/// The value of a path of PBUS, a byte of the vendor's settings that its tables and its force tests
+/// take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PathValue(u8);
+
+impl PathValue {
+    /// The setting `value`.
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The setting.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    /// The value of a force test that takes the setting as it is.
+    pub const fn forced(self) -> u16 {
+        self.0 as u16
     }
 }
 
@@ -106,8 +147,7 @@ impl<P: Placement> Pbus<P> {
                 .set_selector(command.point.selector.into())
                 .set_test_value_of_command(value)
                 .set_path_of_command(
-                    oer_portable_values_bounded::bits::U32::<2>::from(command.point.path).get()
-                        | (value >> TEST_VALUE_WIDTH),
+                    U32::<2>::from(command.point.path).get() | (value >> TEST_VALUE_WIDTH),
                 );
         });
     }
@@ -127,10 +167,10 @@ impl<P: Placement> Pbus<P> {
     /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS: `phy_pbus_rd` and its jump tables at
     /// `0x2f84d910` and `0x2f84d924`; the table answers selector 5 from one
     /// window whichever its path.
-    pub fn read_result(&self, point: PbusPoint) -> u16 {
+    pub fn read_result(&self, point: PbusPoint) -> PbusResult {
         use PbusPath::{First, Second};
         use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-        let bits: oer_portable_values_bounded::bits::U32<9> = match (point.selector, point.path) {
+        let bits: U32<9> = match (point.selector, point.path) {
             (Rfrx, First) => self.read_read_result_3().bits_18_26_opaque(),
             (Rfrx, Second) => self.read_read_result_3().bits_9_17_opaque(),
             (Bb, First) => self.read_read_result_0().bits_9_17_opaque(),
@@ -143,7 +183,7 @@ impl<P: Placement> Pbus<P> {
             (RftxA, Second) => self.read_read_result_4().bits_18_26_opaque(),
             (RftxB, _) => self.read_read_result_4().bits_9_17_opaque(),
         };
-        bits.to_u16()
+        PbusResult(U16::field_u32::<0>(bits.get()))
     }
 
     /// Enable or disable both recovered RX clock bits as one pair.
