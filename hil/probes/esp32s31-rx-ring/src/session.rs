@@ -777,13 +777,33 @@ async fn take_down(
 ) -> Taken {
     match kind {
         service::TakeDownKind::FromOpen => {
+            // MEASURE: the last tuning before the end, at 20 and at 40 MHz by turns. The width is told as `polls`.
+            static DOWN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+            let is_forty = DOWN.fetch_add(1, core::sync::atomic::Ordering::SeqCst) % 2 == 1;
+            let tuned = match phy.rf() {
+                Rf::Open(open) => open
+                    .select_channel(
+                        sensor.settled(timer).await,
+                        oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest {
+                            width: if is_forty {
+                                oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow
+                            } else {
+                                oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20
+                            },
+                            ..oer_soc_espressif_esp32s31_drivers_radio_phy::REGISTRATION_CHANNEL
+                        },
+                        &mut NoopPhyObserver,
+                    )
+                    .is_ok(),
+                Rf::Closed(_) | Rf::Out => false,
+            };
             let began = cycles.sample();
             drop(phy);
             drop(sensor);
             Taken::Done {
                 cycles: cycles.sample().since(began),
-                polls: 0,
-                finished: true,
+                polls: if is_forty { 40 } else { 20 },
+                finished: tuned,
             }
         }
         service::TakeDownKind::LetGoRegistration { polls } => {

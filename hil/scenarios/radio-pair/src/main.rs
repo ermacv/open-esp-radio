@@ -107,6 +107,10 @@ const CASES: [Case; 19] = [
         run: take_down::level_restart_after_take_down,
     },
     Case {
+        name: "forty",
+        run: take_down::forty,
+    },
+    Case {
         name: "warm-reset",
         run: take_down::warm_reset,
     },

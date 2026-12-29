@@ -754,3 +754,43 @@ mod tests {
         assert!((0..MOMENTS).all(|at| moment(0, at) == 1));
     }
 }
+
+/// MEASURE: registrations of one boot, by turns behind a tuning at 20 and at 40 MHz, each with its results.
+pub(crate) fn forty(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (receiver, _) = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    for round in 0..80 {
+        let taken = cx.device(RECEIVER)?.call(
+            TakeDown {
+                kind: TakeDownKind::FromOpen,
+            },
+            STEP,
+        )?;
+        let TakenDown::Down {
+            polls: width,
+            finished: true,
+            ..
+        } = taken
+        else {
+            return Err(Failure::Fail(format!("round {round}: {taken:?}")));
+        };
+        again(cx, sender)?.map_err(Failure::Fail)?;
+        let readings = snapshot(cx, RECEIVER, Snapshot::Up)?;
+        let results: Vec<_> = readings
+            .iter()
+            .filter(|reading| {
+                let name = format!("{:?}", reading.item);
+                name.starts_with("Calibration") || name.starts_with("Wifi")
+            })
+            .map(|reading| format!("{:?}/{} {:?}", reading.item, reading.index, reading.value))
+            .collect();
+        keep(
+            cx,
+            RECEIVER,
+            &format!("behind/{round:02}/{width}"),
+            &results,
+        );
+    }
+    Ok(())
+}
