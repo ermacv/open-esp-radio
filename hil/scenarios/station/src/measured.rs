@@ -112,9 +112,21 @@ impl Joined {
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
     let chains = own_chains(cx)?;
+    let passes = own_passes(cx)?;
     let sent = from_the_station(cx, &joined.socket)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
+    let rows: Vec<Vec<u32>> = passes
+        .iter()
+        .zip(&own_passes(cx)?)
+        .map(|(from, to)| {
+            from.iter()
+                .zip(to)
+                .map(|(from, to)| to.wrapping_sub(*from))
+                .collect()
+        })
+        .collect();
+    cx.measure("passes", json!(rows));
     cx.measure("sent", sent);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
     cx.measure("its-chains", json!(difference(&chains, &now)));
@@ -345,6 +357,19 @@ fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> {
         ("of_25_to_28", g),
         ("of_29_to_32", h),
     ])
+}
+
+fn own_passes(cx: &mut Cx<'_>) -> Result<[[u32; 32]; 4], Failure> {
+    let mut rows = [[0; 32]; 4];
+    for _ in 0..4 {
+        let Chains::Counted(counts) = cx.call(ReadChains, ANSWER)? else {
+            return Err(Failure::Fail("the image counts no chains".to_owned()));
+        };
+        if let Some(row) = rows.get_mut(usize::from(counts.row)) {
+            *row = counts.passes;
+        }
+    }
+    Ok(rows)
 }
 
 fn difference(
