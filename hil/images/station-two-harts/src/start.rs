@@ -83,6 +83,21 @@ struct Parts {
     cache: CacheCounters,
 }
 
+/// MEASURE: hart 0's own counts.
+struct Hart0<I>(I);
+
+impl<I: Fn() -> Option<Duration>> Idles for Hart0<I> {
+    fn idle(&self) -> Option<Duration> {
+        (self.0)()
+    }
+    fn own(&self) -> [u64; 2] {
+        own_counts()
+    }
+}
+
+/// MEASURE (757/11): 0 on a miss, 2 on a miss and a hit, 3 off. The code is the same for each, and so is its layout.
+const AHEAD: u32 = 3;
+
 /// MEASURE: what hart 1 counts of a window.
 struct Counts1<I> {
     idles: I,
@@ -313,6 +328,16 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     } = station;
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_lease, lease) = LEASE.take(lease).split();
+    let trigger = core::hint::black_box(AHEAD);
+    if trigger != 3 {
+        let mut cache = chip.cache;
+        // The image's `.text` in the PSRAM, whatever the layout: 0x50017bac to some 0x500a1310.
+        cache.load_ahead(
+            0x5001_0000,
+            0x9_4000,
+            oer_portable_values_bounded::bits::U32::field::<0>(trigger),
+        );
+    }
     let alarm = hart1.alarm(time.clock, alarm1, time.alarm0);
     // The network runs there for good, so the end of the run is nobody's to wait for.
     let _running = hart1.run(ERRAND.take(errand).write(Errand::Network(Parts {
@@ -370,7 +395,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 secrets,
                 (counted, ask_speed),
                 PHY,
-                (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
+                (
+                    time.clock,
+                    Hart0(|| idle_of(&on_hart).map(|account| account.idle)),
+                ),
             ),
         },
     ) {}

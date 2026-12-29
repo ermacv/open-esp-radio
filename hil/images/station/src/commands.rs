@@ -155,6 +155,7 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
         let (begun, before) = (self.clock.now(), self.beside.idle());
+        let from = self.beside.own();
         let moved = self.speed.ask(asked).await;
         let us = whole(self.clock.now().saturating_duration_since(begun));
         let beside = before
@@ -162,6 +163,11 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             .map(|(before, after)| Beside {
                 us,
                 idle_us: whole(after.saturating_sub(before)),
+                counted: {
+                    let [c, i] = self.beside.own();
+                    let [c0, i0] = from;
+                    [c.wrapping_sub(c0), i.wrapping_sub(i0)]
+                },
             });
         match moved {
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved { beside, ..moved }),

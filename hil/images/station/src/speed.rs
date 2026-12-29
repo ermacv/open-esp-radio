@@ -21,6 +21,9 @@ const AHEAD: usize = 48;
 pub trait Idles {
     fn idle(&self) -> Option<Duration>;
     fn begin(&self) {}
+    fn own(&self) -> [u64; 2] {
+        [0; 2]
+    }
     fn counted(&self) -> Option<[u64; 15]> {
         None
     }

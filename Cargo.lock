@@ -1996,6 +1996,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-ip-cache-block",
 ]

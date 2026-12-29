@@ -316,6 +316,8 @@ pub struct Moved {
 pub struct Beside {
     pub us: u32,
     pub idle_us: u32,
+    /// MEASURE: cycles, instructions.
+    pub counted: [u64; 2],
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

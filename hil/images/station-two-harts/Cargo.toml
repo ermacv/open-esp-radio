@@ -22,6 +22,7 @@ oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 embassy-futures = "0.1.2"
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
 

@@ -140,6 +140,74 @@ impl<P: Placement> L1Cache<P> {
         }
     }
 
+    /// MEASURE (757/11): both instruction caches load ahead, upwards, over one stretch, in the ROM's order.
+    ///
+    /// SOURCE(esp32s31): `pin:esp32s31/rom::Cache_Config_L1_CORE0_ICache_Autoload` @0x2f8021fa,
+    /// `Cache_Enable_L1_CORE0_ICache_Autoload` @0x2f8022a6, and those of core 1.
+    pub fn load_ahead(
+        &mut self,
+        address: u32,
+        size: u32,
+        trigger: oer_portable_values_bounded::bits::U32<2>,
+    ) {
+        use oer_portable_values_bounded::bits::U32;
+        let w = &mut self.words;
+        w.modify_l1_icache0_autoload_sct0_addr(|w| {
+            w.set_l1_icache0_autoload_sct0_addr(address);
+        });
+        w.modify_l1_icache0_autoload_sct0_size(|w| {
+            w.set_l1_icache0_autoload_sct0_size(U32::field::<0>(size));
+        });
+        w.modify_l1_icache0_autoload_sct1_addr(|w| {
+            w.set_l1_icache0_autoload_sct1_addr(0);
+        });
+        w.modify_l1_icache0_autoload_sct1_size(|w| {
+            w.set_l1_icache0_autoload_sct1_size(U32::ZERO);
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.clear_l1_icache0_autoload_order();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_trigger_mode(trigger);
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_sct0_ena();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.clear_l1_icache0_autoload_sct1_ena();
+        });
+        w.modify_l1_icache0_autoload_ctrl(|w| {
+            w.set_l1_icache0_autoload_ena();
+        });
+        w.modify_l1_icache1_autoload_sct0_addr(|w| {
+            w.set_l1_icache1_autoload_sct0_addr(address);
+        });
+        w.modify_l1_icache1_autoload_sct0_size(|w| {
+            w.set_l1_icache1_autoload_sct0_size(U32::field::<0>(size));
+        });
+        w.modify_l1_icache1_autoload_sct1_addr(|w| {
+            w.set_l1_icache1_autoload_sct1_addr(0);
+        });
+        w.modify_l1_icache1_autoload_sct1_size(|w| {
+            w.set_l1_icache1_autoload_sct1_size(U32::ZERO);
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.clear_l1_icache1_autoload_order();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_trigger_mode(trigger);
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_sct0_ena();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.clear_l1_icache1_autoload_sct1_ena();
+        });
+        w.modify_l1_icache1_autoload_ctrl(|w| {
+            w.set_l1_icache1_autoload_ena();
+        });
+    }
+
     /// Turn autoload off in the three caches. A load it began may still run:
     /// a suspension awaits its own cache's.
     pub fn stop_autoload(&mut self) {
