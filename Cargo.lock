@@ -4757,10 +4757,12 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
+ "oer-build-registers-model",
  "oer-ip-ap-memory-octal-psram-model",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",

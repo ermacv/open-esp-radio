@@ -12,7 +12,7 @@
 //! levels it forces) the front end passes them by name. PBUS's modem
 //! enables are a model of their own region.
 
-use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};

@@ -31,7 +31,7 @@ use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{self, Address, Host},
-    i2c_ana_mst::{I2cAnaMst, ana_conf1, i2c0_ctrl, i2c1_ctrl},
+    i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
 

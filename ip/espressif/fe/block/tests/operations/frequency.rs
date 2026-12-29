@@ -466,12 +466,19 @@ fn a_written_word_of_each_kind_is_its_fields_in_the_data_field() {
 }
 
 /// The model latches the RF read alone, by its mode: a pulse in another mode leaves the result as it
-/// was.
+/// was before the first latch, and not as the word stored at its address.
 #[test]
 fn a_read_in_another_mode_latches_nothing() {
     let mut log = JournalLog::new(devices(0x00_0180));
     let read = on_journal(&mut log, 0, |hardware| {
         let fe = &mut hardware.frequency;
+        fe.write_memory(
+            FrequencyMemoryAddress::new(0).expect("in the memory"),
+            FrequencyMemoryPayload::XtalDuty(
+                PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(0x56),
+            ),
+            MemoryWriteMode::ThreeBytes,
+        );
         fe.modify_i2c_number_control(|w| {
             w.set_memory_read_mode(U32::constant::<0>());
         });
@@ -480,7 +487,7 @@ fn a_read_in_another_mode_latches_nothing() {
         });
         fe.read_frequency_memory_read_result().value()
     });
-    assert_eq!(read, 0);
+    assert_eq!(read, 0x00_0180);
 }
 
 #[test]

@@ -1546,7 +1546,7 @@ type RfpllSpace = crate::analog::rfpll::journal_tests::CountedSpace<
 /// over [`correcting`]'s bytes, PBUS idle, the baseband enabled, every
 /// other word (the frequency memory among them) as written.
 fn rfpll_models(script: HostScript) -> PhyDevices<AsWritten, RfpllSpace> {
-    PhyDevices::with_analog(
+    let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(
@@ -1556,7 +1556,9 @@ fn rfpll_models(script: HostScript) -> PhyDevices<AsWritten, RfpllSpace> {
             ),
         ),
         AsWritten,
-    )
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices
 }
 
 fn rfpll_ready() -> PhyDevices<AsWritten, RfpllSpace> {
@@ -1781,7 +1783,7 @@ fn unchanged(address: crate::analog::i2c::Address, earlier: u32) -> Option<u8> {
 #[test]
 fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
     let make = || {
-        PhyDevices::with_analog(
+        let mut devices = PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
             AnalogMaster::new(
@@ -1791,7 +1793,10 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
                 ),
             ),
             AsWritten,
-        )
+        );
+        devices.fe.frequency =
+            FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        devices
     };
     let mut ours = None;
     let mut vendor = None;

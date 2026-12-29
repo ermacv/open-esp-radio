@@ -37,7 +37,8 @@ use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
-use oer_portable_machine_model::{Answers, AsWritten};
+use oer_ip_espressif_fe_model::pbus::{Pbus, PbusScript};
+use oer_portable_machine_model::{Answers, AsWritten, host_idle::HostIdle};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -863,7 +864,13 @@ fn searched(
     search: Search,
 ) -> (Result<PhyRxIqGainOutcome, PhyFault>, PhyRecord) {
     same(
-        || models(script),
+        || {
+            // The passes of these searches are computed from results of zero.
+            let mut devices = models(script);
+            devices.fe.pbus =
+                Pbus::with_bb_results(PbusScript::Idle(HostIdle::AtFirstRead), Some([0; 2]));
+            devices
+        },
         |counter, hardware, record| {
             rx_iq_gain::<_>(
                 counter,
@@ -1071,7 +1078,6 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
-    use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
     let script = estimating(0x0080_0000, Signal::Constant(A));
@@ -1209,9 +1215,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         );
         (result.map(|_| ()), record)
     };
-    let (alone, record) = loopback(PbusScript::Idle(
-        oer_portable_machine_model::host_idle::HostIdle::AtFirstRead,
-    ));
+    let (alone, record) = loopback(PbusScript::Idle(HostIdle::AtFirstRead));
     assert_eq!(alone, Err(PhyFault));
     assert_eq!(record.count(), 1);
     assert_eq!(
@@ -1233,7 +1237,6 @@ fn every_fault_of_the_root_takes_its_levels_down() {
 /// offset's at the offset's.
 #[test]
 fn every_force_fault_of_the_search_keeps_its_site() {
-    use oer_ip_espressif_fe_model::pbus::PbusScript;
     // The loopback's gain seven, the DC offset's four and its round's two,
     // the tone's two.
     for stuck in 0..15 {
