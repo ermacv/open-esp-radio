@@ -1,5 +1,6 @@
 //! The network's end: the engine, as a port that lends its buffers.
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 
@@ -12,7 +13,7 @@ use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::{LentData, NextMsdu};
-use oer_protocols_ieee80211_core_datapath::network;
+use oer_protocols_ieee80211_core_datapath::network::{self, Stands};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopiedFrame, CopyPlace, CopyReason, EthernetFrame, EthernetFrameView,
@@ -127,6 +128,7 @@ pub struct Port<
     const LANE: usize,
     N,
     M,
+    H,
 > {
     lane: WakingSpscReceiver<'p, Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscSender<'p, network::Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
@@ -149,6 +151,8 @@ pub struct Port<
     /// The buffers that lay in the lane before [`Self::front`], and are not lent on yet.
     came: heapless::Deque<Came<B, PEERS, MSDU>, BUFFERS>,
     front: Front<L, C, PEERS>,
+    /// One that stands below the radio's level crosses to no other hart.
+    stands: PhantomData<H>,
 }
 
 impl<
@@ -164,7 +168,8 @@ impl<
     const LANE: usize,
     N,
     M,
-> Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// The end, made in `place`, where it stays.
     pub(crate) fn place(
@@ -204,6 +209,7 @@ impl<
             raised: [Peers::NONE; PRIORITIES],
             came: heapless::Deque::new(),
             front: Front::Lane,
+            stands: PhantomData,
         })
     }
 
@@ -239,7 +245,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// Take from the lane up to the next unit, which is read next.
     fn pull(&mut self) {
@@ -343,7 +350,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> FramePort for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> FramePort for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     fn priority(dscp: Dscp) -> Priority {
         qos::priority(qos::station_user_priority(dscp))
@@ -447,7 +455,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> PortWakes for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> PortWakes for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if self.lane.poll_ready(cx).is_ready() {
@@ -476,7 +485,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> FrameSource for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> FrameSource for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     type Held = Kept<L, PEERS>;
     type CopyPlace = C;

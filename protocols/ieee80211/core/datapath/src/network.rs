@@ -91,6 +91,53 @@ pub trait Receives<L, const PEERS: usize> {
     fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, msdu: MsduParts<'_>);
 }
 
+/// Where the network runs, of two: [`BelowTheLevel`] or [`OnItsOwnHart`]. The composition knows, which places the
+/// network's task, and says it by the type ([`Sends::Stands`]).
+pub trait Stands: sealed::Stands + 'static {
+    /// What a chain that is not whole does on a free air while the network holds buffers of its queue.
+    const PARTIAL: Partial;
+}
+
+/// What a chain of best effort or background that is not whole does on a free air while the network holds buffers of
+/// its queue ([`Stands::PARTIAL`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Partial {
+    /// It waits until it is whole or the buffers have come back.
+    Waits,
+    /// It goes.
+    Goes,
+}
+
+/// The network runs on the hart of the radio's level, which preempts it. A chain's end that falls into its
+/// turn finds the few frames that are written. A chain of them costs the hart a pass and brings the next one
+/// the same way, so what is not whole waits: the hart is what bounds the rate, and not the air.
+///
+/// What is of it stays on its hart:
+///
+/// ```compile_fail,E0277
+/// fn crosses<T: Send>() {}
+/// crosses::<oer_protocols_ieee80211_core_datapath::network::BelowTheLevel>();
+/// ```
+pub struct BelowTheLevel(PhantomData<*const ()>);
+
+/// The network runs on another hart than the radio's level, and writes while a chain is on the air. What
+/// lies goes at once: the air would stand idle for a turn that costs the radio's hart nothing.
+pub struct OnItsOwnHart(());
+
+impl Stands for BelowTheLevel {
+    const PARTIAL: Partial = Partial::Waits;
+}
+
+impl Stands for OnItsOwnHart {
+    const PARTIAL: Partial = Partial::Goes;
+}
+
+mod sealed {
+    pub trait Stands {}
+    impl Stands for super::BelowTheLevel {}
+    impl Stands for super::OnItsOwnHart {}
+}
+
 /// The network's transmit half, `B` a buffer the port lends, for the engine of `PEERS`
 /// peers and frames of at most `MSDU` octets behind their Ethernet header. No call of it
 /// refuses: it has room for every buffer that can be out ([`Self::BUFFERS`]).
@@ -99,6 +146,9 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// was not taken, those of links that ended among them. An engine that lends more does not
     /// build ([`Holds`]).
     const BUFFERS: usize;
+
+    /// Where it runs.
+    type Stands: Stands;
 
     /// `peer` has a link from now on, to `station`: an access point's client, or the
     /// station's access point, to which everything goes whatever its destination; or an

@@ -39,7 +39,9 @@ use oer_protocols_ieee80211_core_datapath::heard::{
     Heard, Shares as UnitShares, Stranger, UnitDesk, UnitTicket,
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{
+    Answer, Grant, OnItsOwnHart, Receives, Sends,
+};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -145,6 +147,7 @@ impl Receives<ModelLent, PEERS> for Nobody {
 impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
     /// It raises nothing, so it is granted none.
     const BUFFERS: usize = usize::MAX;
+    type Stands = OnItsOwnHart;
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}

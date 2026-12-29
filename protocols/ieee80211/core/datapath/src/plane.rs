@@ -644,6 +644,19 @@ impl<X> Linked<X> {
         Ok(self.link.ends.under(rule.protection()).prefix_len())
     }
 
+    /// Whether as many frames of `queue` wait as its next publication takes.
+    fn lies_whole<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
+        queue: QueueId<PEERS>,
+    ) -> bool
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        let waiting = port.queue(queue.list()).waiting().get();
+        waiting >= self.publication_size::<P::Caps>(queue.tid())
+    }
+
     /// Lay the frame the network wrote in `room` as one MPDU of the link ([`DataPlane::lay`]).
     /// `place` is where the link's key lies. `number` gives the packet number of a protected
     /// one, none when it is given later, or refuses the frame by its Ethernet header.
@@ -1396,6 +1409,8 @@ pub struct Order {
 pub enum Form {
     /// What its agreement lets: an aggregate, or one MPDU.
     Fits,
+    /// The same, once as many frames wait as it lets, and nothing before.
+    Whole,
     /// One MPDU, to a client that sleeps and polled, or to the group: whether more of theirs
     /// waits.
     Alone(BufferedTraffic),
@@ -1879,6 +1894,9 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             policy: ProtectionPolicy::new(self.bss.protection, self.rts),
             window: *self.windows.at(queue.category()),
         };
+        if order.form == Form::Whole && !linked.lies_whole(port, queue.id()) {
+            return Attempt::Waits;
+        }
         if let Form::Alone(more) = order.form {
             // The head's alone is read: the others are written as they go.
             linked.rewrite_head(queue.id(), port, |_, _, mpdu| {
@@ -2506,7 +2524,7 @@ where
         });
         let (policy, kept) = (self.policy, &self.linked.kept);
         let next = match self.form {
-            Form::Fits => next,
+            Form::Fits | Form::Whole => next,
             Form::Alone(_) | Form::Given => None,
         };
         // An aggregate under the TID's agreement on an HT link, when the

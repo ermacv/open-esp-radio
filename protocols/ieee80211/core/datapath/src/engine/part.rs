@@ -1035,14 +1035,14 @@ macro_rules! of_one_part {
                         // frame does.
                         (Form::Alone(_), Attempt::Dropped(_)) => kept.answered(queue.tid()),
                         (Form::Alone(_), Attempt::Busy | Attempt::Waits)
-                        | (Form::Fits | Form::Given, _) => {}
+                        | (Form::Fits | Form::Whole | Form::Given, _) => {}
                     }
                     did
                 },
                 |ap, group| {
                     let more = match form {
                         Form::Alone(more) => more,
-                        Form::Fits | Form::Given => BufferedTraffic::Clear,
+                        Form::Fits | Form::Whole | Form::Given => BufferedTraffic::Clear,
                     };
                     let air = ap.plane.air(GROUP_CATEGORY);
                     group.attempt(

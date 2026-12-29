@@ -781,6 +781,20 @@ next packet number, LLC/SNAP) is written over the Ethernet header, by
 buffer that comes back unused draws none. That `MSDU` octets fit behind the longest front
 is checked at compile time.
 
+**On one hart a chain waits for its buffers.** Where the network runs below the radio's level on its hart (`Sends::Stands`,
+`BelowTheLevel`), a chain of best effort or background that is not whole stays on a free air while the network holds
+buffers of its queue (`Form::Whole`). A chain's end that falls into a turn of the network would else find the few frames
+that are written and send them, and the next chain would be as short.
+
+- **It goes** once it is whole or its last buffer has come back, written or unused: each answer is told and brings a look.
+  A datagram alone has no buffer out beside it and goes at once. So do voice, video, what the engine writes itself, a held
+  client's frame, and another queue's chain that has no buffer out.
+- **No time bounds the wait.** It lasts to the end of the network's next turn, 1.5 to 2 ms as a rule. Whatever the
+  executor runs before that turn is in it: a pass of the PHY's tracking, and **every long stretch of the program's own**
+  between two of its waits, for as long as it lasts. The program bounds its stretches; the engine does not.
+- A network that is not run answers nothing, and what waits for it lies until it runs again or gives its buffers back.
+- With a network on a hart of its own (`OnItsOwnHart`) what lies goes at once, and the condition is not in the code.
+
 `DataPlane::publish` asks the port, for each access category whose air is
 free, to publish one of its lists that wait, the one its caller chooses: the
 engine's choice is that of its queues, the least air used

@@ -18,6 +18,7 @@
 //! **Up go** the answers, a lane with a cell a buffer, and [`Marks`]: what waits for a peer, and
 //! whose change was read. A mark is a bit, so it finds room however often it is made.
 
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::Context;
 
@@ -30,7 +31,7 @@ use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee802_wire::{Eui48, ethernet::LONGEST_PAYLOAD};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant};
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Stands};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
@@ -227,7 +228,7 @@ impl<const PEERS: usize> Default for Marks<PEERS> {
 /// their Ethernet header, which lends `BUFFERS` buffers `B` at once and received units `L`.
 ///
 /// `N` tells the radio's task and `M` the network's: which wake crosses there is the
-/// composition's to know, and so is where this lies.
+/// composition's to know, and so is where this lies and where the network runs, `H`.
 pub struct Lanes<
     B,
     L,
@@ -240,6 +241,7 @@ pub struct Lanes<
     const LANE: usize,
     N,
     M,
+    H,
 > {
     down: WakingSpscQueue<Down<B, PEERS, MSDU>, LANE, M, Unheard>,
     answers: WakingSpscQueue<Answer<B, PEERS, MSDU>, BUFFERS, N, Unheard>,
@@ -251,6 +253,7 @@ pub struct Lanes<
     empty: WakingSpscQueue<C, COPIES, M, Unheard>,
     /// Tells the radio of the marks.
     marked: N,
+    stands: PhantomData<fn() -> H>,
 }
 
 /// The places of the two ends, the radio's and the network's, for as long as the lanes are lent.
@@ -267,9 +270,10 @@ pub type Places<
     const LANE: usize,
     N,
     M,
+    H,
 > = (
-    &'p mut MaybeUninit<Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>>,
-    &'p mut MaybeUninit<Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>>,
+    &'p mut MaybeUninit<Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>>,
+    &'p mut MaybeUninit<Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>>,
 );
 
 /// The two ends, each in its place.
@@ -286,9 +290,10 @@ pub type Ends<
     const LANE: usize,
     N,
     M,
+    H,
 > = (
-    &'p mut Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
-    &'p mut Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
+    &'p mut Radio<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>,
+    &'p mut Port<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>,
 );
 
 impl<
@@ -303,7 +308,8 @@ impl<
     const LANE: usize,
     N: QueueNotify,
     M: QueueNotify,
-> Lanes<B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+    H: Stands,
+> Lanes<B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// Empty lanes. The first two tell the network: of what goes down, and of a place that comes
     /// home empty. The others tell the radio: of answers, of room for a unit, of places to copy
@@ -340,6 +346,7 @@ impl<
             written: WakingSpscQueue::with_notifies(Unheard, Unheard),
             empty: WakingSpscQueue::with_notifies(home, Unheard),
             marked,
+            stands: PhantomData,
         }
     }
 
@@ -348,9 +355,9 @@ impl<
     pub fn split<'p>(
         &'p mut self,
         marks: &'static mut Marks<PEERS>,
-        (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>,
+        (radio, port): Places<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>,
         interface: Interface,
-    ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M> {
+    ) -> Ends<'p, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H> {
         let (send, receive) = self.down.split();
         let (answer, answers) = self.answers.split();
         let (give, units) = self.units.split();

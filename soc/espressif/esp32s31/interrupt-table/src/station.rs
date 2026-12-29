@@ -87,6 +87,7 @@ pub struct Table;
 impl radio::Table for Table {
     type Notify = LevelNotify<Esp32s31, RadioTask, RadioAlarmToken, WakeToken, RadioLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
+    type Network = radio::BelowTheLevel;
     type Copied = Away<'static, NetworkBrand, BLOCK>;
     type Heard = Heard;
 }

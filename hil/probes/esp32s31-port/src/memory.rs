@@ -25,6 +25,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::engine::{BssFacts, EmptyBssKeyRoom, EmptyBssRoom};
 #[cfg(not(feature = "access-point"))]
 use oer_protocols_ieee80211_core_datapath::engine::{EmptyGroupRoom, GroupWord};
+use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{EmptyKeyRoom, Frame, NewKey, RoomOf},
     queues::TxList,
@@ -259,7 +260,20 @@ type Unit = Loan<Lent, PLACE>;
 type Told = AtomicWaker;
 type Radio = crate::image::RadioNotify;
 /// What lies between the engine and one interface's network, and the two ends of it.
-type NetLanes = Lanes<Lendable, Unit, Block, PEERS, MSDU, LENT, UNITS, COPIES, LANE, Radio, Told>;
+type NetLanes = Lanes<
+    Lendable,
+    Unit,
+    Block,
+    PEERS,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    Radio,
+    Told,
+    BelowTheLevel,
+>;
 type NetRadio = bridge::Radio<
     'static,
     Lendable,
@@ -273,6 +287,7 @@ type NetRadio = bridge::Radio<
     LANE,
     Radio,
     Told,
+    BelowTheLevel,
 >;
 pub(crate) type NetPort = bridge::Port<
     'static,
@@ -287,6 +302,7 @@ pub(crate) type NetPort = bridge::Port<
     LANE,
     Radio,
     Told,
+    BelowTheLevel,
 >;
 /// A received unit that the network keeps.
 pub(crate) type Held = bridge::Kept<Unit, PEERS>;

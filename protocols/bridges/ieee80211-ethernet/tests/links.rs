@@ -13,7 +13,7 @@ use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::{Peer, Room};
-use oer_protocols_ieee80211_core_datapath::network::{Receives as _, Sends as _};
+use oer_protocols_ieee80211_core_datapath::network::{OnItsOwnHart, Receives as _, Sends as _};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
@@ -50,6 +50,7 @@ type Between = Lanes<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Radio = bridge::Radio<
     'static,
@@ -64,6 +65,7 @@ type Radio = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Port = bridge::Port<
     'static,
@@ -78,6 +80,7 @@ type Port = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 
 fn ends(interface: Interface) -> (&'static mut Radio, &'static mut Port) {

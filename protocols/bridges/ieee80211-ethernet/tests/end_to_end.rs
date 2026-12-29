@@ -7,6 +7,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
+use oer_protocols_ieee80211_core_datapath::network::OnItsOwnHart;
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
@@ -94,8 +95,20 @@ const UNITS: usize = 2;
 const COPIES: usize = 2;
 const LANE: usize = LENT + 1 + UNITS + COPIES + 1;
 /// The lanes and their ends, of a network that copies into places `C`.
-type Between<C> =
-    Lanes<ModelRoom, ModelLent, C, 1, MSDU, LENT, UNITS, COPIES, LANE, AtomicWaker, AtomicWaker>;
+type Between<C> = Lanes<
+    ModelRoom,
+    ModelLent,
+    C,
+    1,
+    MSDU,
+    LENT,
+    UNITS,
+    COPIES,
+    LANE,
+    AtomicWaker,
+    AtomicWaker,
+    OnItsOwnHart,
+>;
 type Radio<'p, C> = bridge::Radio<
     'p,
     ModelRoom,
@@ -109,6 +122,7 @@ type Radio<'p, C> = bridge::Radio<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 type Port<'p, C> = bridge::Port<
     'p,
@@ -123,6 +137,7 @@ type Port<'p, C> = bridge::Port<
     LANE,
     AtomicWaker,
     AtomicWaker,
+    OnItsOwnHart,
 >;
 
 /// A place of a network that is played by hand, by its name.

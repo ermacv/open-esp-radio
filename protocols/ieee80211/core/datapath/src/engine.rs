@@ -121,7 +121,7 @@ use crate::events::{DataEvent, DataLoss};
 use crate::heard::{Heard, Stranger, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
-use crate::network::{Holds, Said};
+use crate::network::{Holds, Partial, Said};
 use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
@@ -132,7 +132,9 @@ use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence}
 use crate::record::{Attempt, Settled, What, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
 
-pub use crate::network::{Answer, Grant, More, Network, Receives, Sends};
+pub use crate::network::{
+    Answer, BelowTheLevel, Grant, More, Network, OnItsOwnHart, Receives, Sends, Stands,
+};
 
 /// What the engine tells the interface's controller in a section, handed
 /// over at once: the pump's end of the controller.
@@ -2156,6 +2158,21 @@ where
                     Goes::Nothing if given.has(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
                     Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                    // While the network writes, on a hart that this level takes from it, a chain of what is
+                    // written already would go for each few frames ([`BelowTheLevel`]). Each buffer that is out
+                    // comes back, and its answer brings the next look.
+                    Goes::All
+                        if <<X::Network as Sends<P::Room, PEERS, MSDU>>::Stands as Stands>::PARTIAL
+                            == Partial::Waits
+                            && matches!(
+                                queue.category(),
+                                WmmAccessCategory::BestEffort | WmmAccessCategory::Background
+                            )
+                            && !given.has(queue)
+                            && port.queue(queue.list()).lent.get() != 0 =>
+                    {
+                        Form::Whole
+                    }
                     Goes::All => Form::Fits,
                     Goes::Next | Goes::Again(_) | Goes::First => {
                         let replies = parts.reply_waits(queue.peer());
