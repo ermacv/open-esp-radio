@@ -1984,7 +1984,7 @@ pub struct KeeperTimes {
     pub empty_longest: u32,
     /// The longest wait of a unit: from the first statement of the first
     /// MAC handler's entry after the last service whose STATUS sample held
-    /// `RxSuccess`, to the start of the service that served it. A unit served
+    /// `Received`, to the start of the service that served it. A unit served
     /// before such an entry is not timed.
     pub wait_longest: u32,
     /// The polls before which a MAC handler had an entry with a receive cause, with the
@@ -2064,7 +2064,7 @@ pub struct Rates {
 pub struct Interrupts {
     /// The handler's entries.
     pub entries: u32,
-    /// Its entries whose STATUS sample held `RxSuccess`.
+    /// Its entries whose STATUS sample held `Received`.
     pub with_receive: u32,
     /// The longest entry, from the handler's first statement to its last,
     /// in CPU cycles.

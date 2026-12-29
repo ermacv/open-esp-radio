@@ -32,7 +32,11 @@ use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AmpduCapabilities, FormatWidths, PhyFormat, RateSupport,
+};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
     Ieee80211Capabilities, InterfaceProtection, Joins, LowerMacCapabilities, MpduOctets, PortKey,
@@ -65,6 +69,7 @@ use session::{Log, Mac, Model, OfNow, Session};
 pub(crate) mod asks;
 mod session;
 mod whose;
+use crate::capabilities::CAPS;
 use crate::received::{HEADER, tests::LATE};
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
@@ -87,13 +92,25 @@ const PLACE: usize = COUNT * SIZE;
 const LONG: usize = 2 * SIZE;
 const DOWN: usize = STAGING + 2;
 
-/// The set of these tests' image: the port's, with their buffers.
+/// The set of these tests' image: the port's without HE, with their buffers.
 struct Caps;
 
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        formats: FormatWidths {
+            he: Set::EMPTY,
+            ..CAPS.formats
+        },
+        rates: RateSupport {
+            he_max_mcs: None,
+            ..CAPS.rates
+        },
+        ampdu: AmpduCapabilities {
+            formats: PhyFormat::Ht.set(),
+            ..CAPS.ampdu
+        },
         max_mpdu_length: MpduOctets::constant::<TX_BYTES>(),
-        ..crate::capabilities::CAPS
+        ..CAPS
     };
 }
 
@@ -269,7 +286,9 @@ impl<H: Dma> KeeperRing for SuiteRing<H> {
                 self.session.receiver().air(&unit, Air::Addressed),
                 Fate::Stored
             );
-            self.session.interrupts().raise(status::RX_SUCCESS_MASK);
+            self.session
+                .interrupts()
+                .raise(status::RX_ASSOCIATED_AUXILIARY_5_MASK);
             asks::enters(self.session.events());
         }
         service
@@ -841,7 +860,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             Wrong::Walk => {
                 let unit = self.unit(&[0; 24], header(24));
                 self.session.receiver().air_with_a_wrong_length(&unit);
-                self.rises(status::RX_SUCCESS_MASK);
+                self.rises(status::RX_ASSOCIATED_AUXILIARY_5_MASK);
             }
             Wrong::Fatal => self.rises(status::FATAL_ASSERTION_MASK),
             Wrong::Phy => self.session.needs_stop(),
@@ -1372,7 +1391,10 @@ fn the_line_over_two_runs<'id, H: Dma>(
         let opened = [LineStore::Opened].to_vec();
         const NOTHING: u32 = 0;
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened.clone()));
-        assert_eq!(hears(status::RX_SUCCESS_MASK), (Signal::Quiet, Vec::new()));
+        assert_eq!(
+            hears(status::RX_ASSOCIATED_AUXILIARY_5_MASK),
+            (Signal::Quiet, Vec::new())
+        );
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened));
         assert_eq!(hears(NOTHING), (Signal::Raised, Vec::new()));
         // Its stop, and the next run's start.
@@ -1558,7 +1580,8 @@ fn handed_of<H: Dma>(stand: &mut Stand<'_, '_, H, StationModel>, came: Came) -> 
 }
 
 cases! {
-    // The MAC tells of each eighth unit and of a PPDU's end, and nobody counts or waits.
+    // The MAC tells of each eighth unit and of a PPDU's end, once, and nobody counts or waits: nothing
+    // asks for a round behind the answer.
     every_unit_of_a_ppdu_is_handed_without_another_event: StationModel, "wifi_test_ppdu",
         |stand, rights| {
             let mut rule = RulePlace::new(rights.data.expect("the rights are home").receive);
@@ -1572,9 +1595,9 @@ cases! {
             assert!(Round::open(&mut stand.port, Instant::EPOCH).staged().is_none());
             let _ = Asks::taken();
             let cases = [
-                (Came::All(8), 2),
-                (Came::All(9), 3),
-                (Came::All(7), 2),
+                (Came::All(8), 1),
+                (Came::All(9), 2),
+                (Came::All(7), 1),
                 (Came::All(1), 1),
                 (Came::ButTheLast(9), 2),
                 (Came::ButTheLast(8), 1),

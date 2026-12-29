@@ -93,7 +93,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the walker is off before the MAC is asked",
         "the core is held through the configuration, where the vendor masks and clears the bank",
         "the bank opens behind the preparation, for the causes with a handler alone",
-        "of a receive the success alone is open: bits 5 and 24, which the vendor opens, stay closed",
+        "of a receive bits 5 and 24 are open and its success is closed, which the vendor opens too",
         "the second bank stays closed",
         "the receive buffers' words are the ring's cold publication's, the MAC's two limits round the \
          image's DMA memory among them",
@@ -439,12 +439,13 @@ pub(super) const GONE: [Gone; 36] = {
 ///    `HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`: nothing stands in the bank.
 /// 3. **The bank opens behind the preparation**, once the core's gates are open, for the causes
 ///    that our handler serves: of the mask that the vendor stores at its end ours leaves out
-///    [`WITHOUT_A_HANDLER`] and [`BESIDE_A_RECEIVE`]. Before it both banks are closed and cleared.
+///    [`WITHOUT_A_HANDLER`] and [`RECEIVE_SUCCESS`]. Before it both banks are closed and cleared.
 ///    SOURCE: the owner's word, 2026-12-24, for the causes;
 ///    `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
-///    **Of a receive the success alone is open.** The vendor opens bits 5 and 24 beside it, and its
-///    handler clears them and tells nobody; whatever they tell of the success tells too. SOURCE: the
-///    owner's word, 2026-12-28; `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
+///    **Of a receive bits 5 and 24 are open and its success is closed** ([`RECEIVE_SUCCESS`]). The vendor
+///    opens the three and serves the success, which rises once more behind the answer, where the other
+///    two have told of all. SOURCE: the owner's word, 2026-12-29;
+///    `HW_WIFIMAC_RECEIVE_BY_5_AND_24_20261229`.
 ///    **The second bank stays closed**, where `hal_he_init` opens the BSS color's collision, which
 ///    would raise the first bank's source and enter a handler that does not know it. SOURCE: the
 ///    owner's word, 2026-12-24; `HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`.
@@ -603,7 +604,7 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
         fill,
         words::INTERRUPT_ENABLE,
         u32::MAX,
-        mask.unwrap_or(0) & !WITHOUT_A_HANDLER & !BESIDE_A_RECEIVE,
+        mask.unwrap_or(0) & !WITHOUT_A_HANDLER & !RECEIVE_SUCCESS,
     );
     steps
 }
@@ -617,8 +618,8 @@ pub(super) const VENDORS_BANK: u32 = 0x19a8_49e0;
 /// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
 const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
 
-/// Those that rise beside a receive's success: bits 5 and 24.
-const BESIDE_A_RECEIVE: u32 = 1 << 5 | 1 << 24;
+/// A receive's success: bit 14.
+const RECEIVE_SUCCESS: u32 = 1 << 14;
 
 /// The units of one interrupt in the receive control, as the vendor stores them and as ours does.
 const UNITS: u32 = 0x0000_ff00;

@@ -32,7 +32,7 @@ fn an_empty_sample_acknowledges_nothing() {
 /// What was sampled is stored into the clear word, no lane more.
 #[test]
 fn an_acknowledgement_stores_its_sample_alone() {
-    const SAMPLED: u32 = status::TX_COMPLETE_MASK | status::RX_SUCCESS_MASK;
+    const SAMPLED: u32 = status::TX_COMPLETE_MASK | status::RX_ASSOCIATED_AUXILIARY_24_MASK;
     let mut memory = words(0);
     memory[status::OFFSET / WORD] = SAMPLED;
     let mut expected = memory.clone();
@@ -77,12 +77,12 @@ fn the_seen_set_names_each_observed_cause_and_side_event() {
         "every cause and side event; the others are the handler's"
     );
     let one = MacInterruptObservation::from_semantic_events(
-        MacInterruptCause::RxSuccess.set(),
+        MacInterruptCause::Received.set(),
         MacInterruptSideEvent::Unhandled.set(),
     );
     assert_eq!(
         one.seen(),
-        MacInterruptSeen::RxSuccess
+        MacInterruptSeen::Received
             .set()
             .union(MacInterruptSeen::Unhandled.set())
     );
@@ -107,4 +107,27 @@ fn a_cause_is_up_again_by_its_bit_alone() {
             assert_eq!(sample.holds_again(cleared), bit == cleared_bit);
         }
     }
+}
+
+/// Each of the two causes of a receive is one by itself, and its success, which is closed, is none.
+#[test]
+fn a_receive_is_told_of_by_its_two_causes_alone() {
+    let seen = |causes: u32| {
+        let mut memory = words(0);
+        memory[status::OFFSET / WORD] = causes;
+        bank(&mut memory)
+            .mac_interrupt_status()
+            .observation()
+            .seen()
+    };
+    for cause in [
+        status::RX_ASSOCIATED_AUXILIARY_5_MASK,
+        status::RX_ASSOCIATED_AUXILIARY_24_MASK,
+    ] {
+        assert_eq!(seen(cause), MacInterruptSeen::Received.set());
+    }
+    assert_eq!(
+        seen(status::RX_SUCCESS_MASK),
+        MacInterruptSeen::Unhandled.set()
+    );
 }

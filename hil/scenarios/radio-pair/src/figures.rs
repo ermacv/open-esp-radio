@@ -455,7 +455,7 @@ pub(crate) fn handler_entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// The unacknowledged load: [`PROBES`] broadcast Probe Requests, then
 /// [`SILENCE_MS`] of silence. What it reads: the handler's entries with
-/// `RxSuccess` for those frames; the
+/// `Received` for those frames; the
 /// units given against the MAC's count of frames stored (`mpdu`); and, at
 /// the silence's end, the completed units the ring holds unserved. It
 /// fails if a Probe Request's unit is given only in the silence's window

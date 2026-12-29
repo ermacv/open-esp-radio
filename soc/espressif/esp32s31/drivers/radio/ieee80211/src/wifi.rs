@@ -1236,7 +1236,7 @@ where
         let seen = self.parts.seen.take();
         let (rx, ring) = match self.parts.radio.runs() {
             Some(Runs { served, .. }) => {
-                if seen.contains(MacInterruptSeen::RxSuccess) {
+                if seen.contains(MacInterruptSeen::Received) {
                     self.parts.rx.came(served);
                 }
                 (

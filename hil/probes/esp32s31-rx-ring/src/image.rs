@@ -267,13 +267,13 @@ static MAC_FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSps
 /// window.
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static MAC_LONGEST: crate::cells::Longest = crate::cells::Longest::new();
-/// The handler's entries whose STATUS sample held `RxSuccess`.
+/// The handler's entries whose STATUS sample held `Received`.
 static WITH_RECEIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The MAC bank's events as the port's handler reads them, each STATUS
 /// sample's receive cause counted: the probe's record of what each entry
 /// saw, beside the latch's union of a round. An entry whose sample holds
-/// `RxSuccess` stamps its first statement's cycles as a unit's cause.
+/// `Received` stamps its first statement's cycles as a unit's cause.
 struct Causes<'a> {
     events: &'a mut MacInterruptEventRegisters,
     entered: Reading<HartCycles, u64>,
@@ -301,7 +301,7 @@ impl oer_ip_espressif_wifi_mac_block::events::MacEvents for Causes<'_> {
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
         // published with them.
-        if seen.contains(MacInterruptSeen::RxSuccess) {
+        if seen.contains(MacInterruptSeen::Received) {
             crate::receive::stamps::cause(self.entered);
             WITH_RECEIVE.fetch_add(1, Relaxed);
             self.receive.set(true);
@@ -766,7 +766,7 @@ impl TakeInterrupts for service::Interrupts {
             &mut self.tx_queue_collision,
             MacInterruptSeen::TxQueueCollision,
         );
-        count(&mut self.rx_success, MacInterruptSeen::RxSuccess);
+        count(&mut self.rx_success, MacInterruptSeen::Received);
         count(&mut self.tx_timeout, MacInterruptSeen::TxTimeout);
         count(&mut self.unhandled, MacInterruptSeen::Unhandled);
         count(&mut self.fatal, MacInterruptSeen::FatalAssertion);
