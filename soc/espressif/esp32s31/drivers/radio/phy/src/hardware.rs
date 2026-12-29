@@ -72,8 +72,7 @@ pub(crate) fn configure_phy_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
     front_end_baseband(registers).restore_tx_gain_compensation();
 }
 
-/// Complete rev0 ROM `phy_bb_bss_cbw40`: the MAC's channel offset and the modem's 40 MHz state,
-/// then the front end's filters.
+/// Complete rev0 ROM `phy_bb_bss_cbw40`: the MAC's channel offset, then [`select_phy_bandwidth`].
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn configure_phy_bss_bandwidth(
@@ -81,28 +80,38 @@ pub(crate) fn configure_phy_bss_bandwidth(
     width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth,
 ) {
     use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{
-        front_end_frequency, mac_channel_offset, modem_baseband,
-    };
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{PhyChannelWidth, mac_channel_offset};
     mac_channel_offset(registers).set_primary(width.bss_primary_offset());
-    modem_baseband(registers).set_40mhz(match width {
-        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20 => {
-            BssCbw40Digital::Disabled
+    match width {
+        PhyChannelWidth::Mhz20 => {
+            select_phy_bandwidth(registers, BssCbw40Digital::Disabled, FilterBandwidth::Mhz20);
         }
-        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove
-        | oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow => {
-            BssCbw40Digital::Enabled
+        PhyChannelWidth::Mhz40SecondaryAbove | PhyChannelWidth::Mhz40SecondaryBelow => {
+            select_phy_bandwidth(registers, BssCbw40Digital::Enabled, FilterBandwidth::Mhz40);
         }
-    });
-    front_end_frequency(registers).configure_bss_filter(match width {
-        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20 => {
-            FilterBandwidth::Mhz20
-        }
-        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove
-        | oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow => {
-            FilterBandwidth::Mhz40
-        }
-    });
+    }
+}
+
+/// The modem's 40 MHz state, then the front end's filters.
+fn select_phy_bandwidth(
+    registers: &mut impl SharedPhyAccess,
+    modem: BssCbw40Digital,
+    filters: oer_ip_espressif_fe_block::frequency::FilterBandwidth,
+) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{front_end_frequency, modem_baseband};
+    modem_baseband(registers).set_40mhz(modem);
+    front_end_frequency(registers).configure_bss_filter(filters);
+}
+
+/// The width of the last channel taken back: 20 MHz, as a chip behind its reset has it. The MAC's
+/// word is left to its owner: its clock is off here, and its reset comes with its next start.
+///
+/// The vendor writes nothing behind its close of RF, and has no other end. The width stood up to the tuning at the next
+/// registration's end, and no result of the calibration under it was other
+/// (SOURCE: HW_S31_CALIBRATION_BEHIND_40_MHZ_20261229).
+pub(crate) fn end_phy_bandwidth(registers: &mut impl SharedPhyAccess) {
+    use oer_ip_espressif_fe_block::frequency::FilterBandwidth;
+    select_phy_bandwidth(registers, BssCbw40Digital::Disabled, FilterBandwidth::Mhz20);
 }
 
 /// Complete rev0 ROM `phy_bb_cbw_chan_cfg`: the channel's place in the MAC, then the baseband's three

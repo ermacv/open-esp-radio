@@ -174,10 +174,8 @@ async fn vendor_until_clear<A: Answers>(
         timer,
         Kind::Settle,
         oer_portable_time_values::Duration::from_micros(10),
-        record,
-        WaitSite::ColdOpenI2c,
     )
-    .await?;
+    .await;
     pbus_clear::<_>(timer, hardware, record, WaitSite::ColdPbusClear)
 }
 

@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     hold_wifi, release_wifi, with_phy_module,
-    words::{BASEBAND_AT_40_MHZ, BASEBAND_SWITCHES, MAC_CHANNEL, PRIMARY_PLACE},
+    words::{MAC_CHANNEL, PRIMARY_PLACE},
 };
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{AnalogSpace, ReadWrite, command_of},
@@ -232,20 +232,9 @@ fn left_for_good() -> BTreeMap<Place, u32> {
 
 /// The settings of a use that a result can be read under other than usual, those of a failure beside them.
 fn settings_of_a_use() -> BTreeMap<Place, u32> {
-    use fe::fbw_bt_filter_control as filters;
     let mut settings: BTreeMap<_, _> = settings().into_iter().collect();
     settings.extend(left_for_good());
     settings.extend([
-        // The width of the last channel, up to the tuning at the registration's end: no result depends on it.
-        // SOURCE: HW_S31_CALIBRATION_BEHIND_40_MHZ_20261229.
-        (
-            front_end(filters::OFFSET),
-            filters::BITS_17_18_OPAQUE_MASK | filters::BITS_20_21_OPAQUE_MASK,
-        ),
-        (
-            word_at(BASEBAND_SWITCHES.region, BASEBAND_SWITCHES.offset),
-            BASEBAND_AT_40_MHZ,
-        ),
         // The primary's place, in a MAC that is at rest.
         (
             word_at(MAC_CHANNEL.region, MAC_CHANNEL.offset),

@@ -503,10 +503,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         now: Instant,
     ) -> Radio<C, W> {
         let walker = W::Ring::walker(&mut parts.ring);
-        match Preparing::begin(mac, walker, now, self.parts.cold.ready_within) {
-            Ok(mac) => Radio::Rises(parts, way, Rising::Preparing(mac)),
-            Err(mac) => given_up(parts, way, mac, Why::Failed(StartFailure::Mac)),
-        }
+        let mac = Preparing::begin(mac, walker, now, self.parts.cold.ready_within);
+        Radio::Rises(parts, way, Rising::Preparing(mac))
     }
 
     /// The channel's powers written and the core opened, the ring published and served, and last the handler's line opened: one

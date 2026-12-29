@@ -316,12 +316,7 @@ async fn wake_body<R: CalibrationAccess>(
     const READY: WaitSite = WaitSite::WakeFrequencyReady;
     const READY_WITHIN: Duration = Duration::from_micros(20);
     const READY_RETRY: Duration = Duration::from_micros(10);
-    let Ok(deadline) = timer.deadline_after(READY_WITHIN) else {
-        state
-            .record_mut()
-            .exhausted(READY, Transaction::DeadlineRefused);
-        return Err(PhyFault);
-    };
+    let deadline = timer.now().saturating_add(READY_WITHIN);
     while !crate::wake::frequency_ready(&mut calibrating) {
         if timer.now() >= deadline {
             state
@@ -329,14 +324,7 @@ async fn wake_body<R: CalibrationAccess>(
                 .exhausted(READY, Transaction::FrequencyReady);
             return Err(PhyFault);
         }
-        delay::<_>(
-            timer,
-            Kind::Completion,
-            READY_RETRY,
-            state.record_mut(),
-            READY,
-        )
-        .await?;
+        delay::<_>(timer, Kind::Completion, READY_RETRY).await;
     }
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut())?;
     Ok(())

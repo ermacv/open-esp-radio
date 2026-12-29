@@ -8,7 +8,6 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::SkipClock;
-use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     init::MacDelayEntropy,
     registers::journal::{MacParts, with_mac_parts},
@@ -70,7 +69,7 @@ fn preparing(
     at: Option<u32>,
     clock: &SkipClock,
     deadline: Duration,
-) -> (Result<(), NotReady>, u32, Duration) {
+) -> (Result<(), ()>, u32, Duration) {
     let log: JournalLog<Edge, Unmarked> = JournalLog::new(Edge {
         at,
         looks: Cell::new(0),
@@ -96,7 +95,7 @@ fn preparing(
             (clock, deadline),
         ));
         match preparing.poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(answer) => answer.map(|_| ()).map_err(|(_halted, why)| why),
+            Poll::Ready(answer) => answer.map(|_| ()).map_err(|_halted| ()),
             Poll::Pending => panic!("a clock that skips its waits is waited for"),
         }
     });
@@ -128,14 +127,5 @@ fn the_last_look_is_at_the_deadline() {
     let (answer, looks, took) = preparing(Some(11), &SkipClock::new(), DEADLINE);
     assert_eq!((answer, looks, took), (Ok(()), 11, DEADLINE));
     let (answer, looks, took) = preparing(None, &SkipClock::new(), DEADLINE);
-    assert_eq!((answer, looks, took), (Err(NotReady::NoEdge), 11, DEADLINE));
-}
-
-/// A deadline past the clock's range is no edge that did not come: the MAC is given up unasked for
-/// it.
-#[test]
-fn a_deadline_that_the_clock_cannot_hold_is_a_refusal_of_its_own() {
-    let clock = SkipClock::starting_at(Instant::from_micros(u64::MAX));
-    let (answer, looks, _) = preparing(Some(1), &clock, DEADLINE);
-    assert_eq!((answer, looks), (Err(NotReady::Clock), 0));
+    assert_eq!((answer, looks, took), (Err(()), 11, DEADLINE));
 }
