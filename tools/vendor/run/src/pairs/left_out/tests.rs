@@ -209,7 +209,7 @@ fn a_transaction_that_is_left_out_parts() {
 fn the_control_of_the_dc_offset_parts() {
     let place = (fe::REGION, dco_control::CONTROL);
     let (read, write) = (Direction::Read, Direction::Write);
-    let (stood, cleared) = (u32::MAX, u32::MAX & !dco_control::FIELD);
+    let (stood, cleared) = (u32::MAX, !dco_control::FIELD);
     let vendor = [
         access(place, read, stood),
         access(place, read, stood),
