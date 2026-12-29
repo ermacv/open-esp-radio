@@ -19,11 +19,11 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_ip_espressif_wifi_bb_block::registers::agc_init_high_control;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    ack_rate_table, address_high, address_low, beamforming, bssid_high, channel_tx_offset_control,
-    control, core_enable_control, cts_rate_table, delay_primary, delay_secondary, enable,
-    immediate_response, interrupt_1_enable, multi_bssid_control, ofdma_tb_and_beamforming, policy,
-    radio_init_control, rx_control, rx_csi_control, rx_descriptor_base, rx_descriptor_high_window,
-    rx_descriptor_lower_limit, rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
+    ack_rate_table, address_high, beamforming, bssid_high, channel_tx_offset_control, control,
+    core_enable_control, cts_rate_table, delay_primary, delay_secondary, enable,
+    interrupt_1_enable, ofdma_tb_and_beamforming, policy, radio_init_control, rx_control,
+    rx_csi_control, rx_descriptor_high_window, rx_descriptor_lower_limit,
+    rx_descriptor_upper_limit, word_007c_opaque,
 };
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
@@ -313,7 +313,14 @@ fn run_ours<'c>(
 
 /// The words of the MAC's block the expectation names, by their offsets.
 mod word {
-    use super::*;
+    use oer_ip_espressif_wifi_mac_block::registers::{
+        address_low, bssid_high, channel_tx_offset_control, control, core_enable_control,
+        immediate_response, multi_bssid_control, policy, radio_init_control, rx_csi_control,
+        rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
+        rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
+    };
+
+    use super::{Offset, offset};
 
     /// The two interface addresses, two words each.
     pub const ADDRESSES: Offset = offset!(address_low::OFFSET);
