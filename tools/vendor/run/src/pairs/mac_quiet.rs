@@ -5,6 +5,7 @@
 //! exactly and has no pair.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_testing_radio::running;
 
 use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_journal_run::run::Answered;
@@ -17,12 +18,11 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, RunSteps};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_values_counter::{Reading, Ticks};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::with_mac_parts;
 
 use super::left_out::{Gone, left_out};
 use super::{Activity, Devices, Made, Pair, Start, Step};
@@ -146,7 +146,7 @@ fn run_ours<'c>(
         polled: Cell::new(false),
     };
     with_mac_parts(log, |parts| {
-        let mut open = OpenMac::for_journal(parts.access);
+        let mut open = running(parts.access);
         open.mac_mut()
             .quiet(&counter)
             .map_err(|busy| format!("{busy:?}"))?;

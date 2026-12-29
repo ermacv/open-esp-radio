@@ -38,27 +38,6 @@ pub struct RadioParts<P: RadioPlaces = ChipPlaces> {
     pub temperature_sensor: TemperatureSensorPeripherals<P>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<'a, H> RadioParts<oer_portable_machine_mmio::hook::HookedPlaces<'a, H>>
-where
-    H: oer_portable_machine_mmio::hook::Hook,
-{
-    /// The radio's partitions over the memories of `hook`.
-    pub fn hooked(hook: &'a H) -> Self {
-        Self {
-            wifi_mac: WifiMacPeripherals::hooked(hook),
-            wifi_rx_dma: WifiRxDmaPeripherals::hooked(hook),
-            wifi_interrupts: WifiInterruptPeripherals::hooked(hook),
-            mac_local_time: MacLocalTimePeripherals::hooked(hook),
-            radio_phy: RadioPhyPeripherals::hooked(hook),
-            coexistence: CoexistencePeripherals::hooked(hook),
-            shared_radio: SharedRadioPeripherals::hooked(hook),
-            analog_bus: AnalogBusPeripherals::hooked(hook),
-            temperature_sensor: TemperatureSensorPeripherals::hooked(hook),
-        }
-    }
-}
-
 /// The radio's owners: the shared radio owner and the protocol partitions.
 struct RadioPartitions<P: RadioPlaces> {
     shared: SharedRadioRegisters<P>,
@@ -210,27 +189,6 @@ pub struct ProtocolPartitions<P: RadioPlaces = ChipPlaces> {
     pub sensor: crate::peripherals::temperature_sensor::ShutSensor<P::Sensor>,
     /// What the sensor stands on, lent to its power-on.
     pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply<P>,
-}
-
-/// The radio's share of a clock tree over the memories of `hook`. No access.
-#[cfg(any(test, feature = "test-support"))]
-pub fn reference_over<H: oer_portable_machine_mmio::hook::Hook>(hook: &H) -> Reference {
-    let boot = oer_soc_espressif_esp32s31_pac::ownership::BootPeripherals::hooked(hook);
-    let clocks = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(
-        boot.hp_sys_clkrst_boot_clock,
-    );
-    let (_trunk, shares) = clocks.share_out();
-    shares.radio
-}
-
-/// The radio's domain over the memories of `hook`, by value.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn domain_over<H: oer_portable_machine_mmio::hook::Hook>(
-    hook: &H,
-) -> RadioDomain<oer_portable_machine_mmio::hook::HookedPlaces<'_, H>> {
-    let RadioPartitions { shared, .. } =
-        RadioHardware::compose(RadioParts::hooked(hook), 0..0).partitions;
-    RadioDomain::new(shared, reference_over(hook))
 }
 
 impl<P: RadioPlaces> RadioHardware<P> {
