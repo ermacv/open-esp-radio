@@ -3,7 +3,7 @@
 //! because nothing left the domain.
 use super::{RadioDomain, SharedRadioState};
 use crate::radio::modem::ownership::CoexistenceBlocks as _;
-use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::radio::places::{ChipPlaces, RadioPlaces};
 
 /// The PHY's registers, lent from the domain.
 ///
@@ -46,12 +46,11 @@ use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 /// ```
 pub struct PhyHardware<
     'a,
-    P: crate::radio::phy::registers::RadioPlacement = crate::radio::phy::registers::ChipPlacement,
+    P: crate::radio::places::RadioPlaces = crate::radio::places::ChipPlaces,
     C = WithoutCalibration,
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
-    pub(crate) bus:
-        &'a mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
+    pub(crate) bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     pub(crate) clocks: C,
 }
 
@@ -69,7 +68,7 @@ impl WithCalibration {
     }
 }
 
-impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
+impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
     /// The same loan, for a shorter borrow.
     pub fn reborrow(&mut self) -> PhyHardware<'_, P> {
         PhyHardware {
@@ -108,13 +107,13 @@ pub struct WithCoexistence(());
 ///     let _loan = clocked.loan();
 /// }
 /// ```
-pub struct PhyLoan<'a, P: RadioPlacement = ChipPlacement> {
+pub struct PhyLoan<'a, P: RadioPlaces = ChipPlaces> {
     hardware: PhyHardware<'a, P>,
     grant_timer: &'a mut oer_ip_espressif_coex_block::registers::GrantProtect<P::Coex>,
     clock: WithCoexistence,
 }
 
-impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
+impl<'a, P: RadioPlaces> PhyLoan<'a, P> {
     /// The registers alone.
     pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P> {
         &mut self.hardware
@@ -131,11 +130,11 @@ impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
     }
 }
 
-impl<P: RadioPlacement> RadioDomain<P> {
+impl<P: RadioPlaces> RadioDomain<P> {
     /// The PHY's registers: lent by the PHY's module while its clocks are held.
     pub(super) fn phy_hardware<'a>(
         &'a mut self,
-        bus: &'a mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
+        bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     ) -> PhyHardware<'a, P> {
         let state = &mut self.state;
         PhyHardware {
@@ -149,7 +148,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// guard that holds the coexistence module's clocks beside the PHY's.
     pub(super) fn phy_loan<'a>(
         &'a mut self,
-        bus: &'a mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
+        bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     ) -> PhyLoan<'a, P> {
         let SharedRadioState { registers, .. } = &mut self.state;
         PhyLoan {

@@ -18,8 +18,8 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperatio
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::RoutedCommand;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
@@ -70,7 +70,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
 
 type Hardware<'h, 'a, S, M> = SensedHardware<
     'h,
-    JournalPlacement<'a, Devices<S>, M>,
+    JournalPlaces<'a, Devices<S>, M>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

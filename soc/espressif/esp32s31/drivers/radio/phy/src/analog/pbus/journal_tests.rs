@@ -13,8 +13,8 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, RunInstant, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -53,7 +53,7 @@ const SAMPLE_PAST: u64 = 1;
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a, M> = SensedHardware<
     'h,
-    JournalPlacement<'a, Devices, M>,
+    JournalPlaces<'a, Devices, M>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

@@ -36,28 +36,28 @@ use super::{
     ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown, WithCalibration,
 };
 use crate::peripherals::temperature_sensor::Reader;
-use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use crate::radio::phy::{FrontEndRead, front_end_read};
+use crate::radio::places::{ChipPlaces, RadioPlaces};
 use crate::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The PHY's module: the radio's domain, the PHY's right and the analog
 /// bus.
 #[must_use = "the PHY's place is made from its module"]
-pub struct PhyModule<'a, P: RadioPlacement = ChipPlacement> {
+pub struct PhyModule<'a, P: RadioPlaces = ChipPlaces> {
     radio: &'a mut RadioDomain<P>,
     _right: &'a mut PhyStateRight<ChipPhy>,
-    bus: &'a mut AnalogBus<P::I2c, P::I2cRam>,
+    bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
 }
 
-impl<P: RadioPlacement> RadioDomain<P> {
+impl<P: RadioPlaces> RadioDomain<P> {
     /// The PHY's module over the radio's domain, the PHY's right and the
     /// analog bus, with no write: its clocks are held only by
     /// [`PhyModule::clocked`].
     pub const fn phy_module<'a>(
         &'a mut self,
         right: &'a mut PhyStateRight<ChipPhy>,
-        bus: &'a mut AnalogBus<P::I2c, P::I2cRam>,
+        bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
     ) -> PhyModule<'a, P> {
         PhyModule {
             radio: self,
@@ -67,7 +67,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 }
 
-impl<'a, P: RadioPlacement> PhyModule<'a, P> {
+impl<'a, P: RadioPlaces> PhyModule<'a, P> {
     /// A diagnostic's reading of the front end's settings at rest: what a boot or a take-down left. The
     /// module's clocks are held for the reading, which is lent nothing that writes, and released
     /// behind it. The baseband is not read so: its own gates are not this
@@ -80,7 +80,7 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     ///     module.read_front_end(|front_end| front_end.baseband.restore_tx_gain_compensation());
     /// }
     /// ```
-    pub fn read_front_end<R>(&mut self, read: impl FnOnce(FrontEndRead<'_, P::Fe>) -> R) -> R {
+    pub fn read_front_end<R>(&mut self, read: impl FnOnce(FrontEndRead<'_, P>) -> R) -> R {
         let mut clocked = self.clocked();
         let answer = read(front_end_read(&clocked.hardware()));
         clocked.release();
@@ -137,11 +137,11 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
 /// The PHY's module with its clocks held: the one view that lends the PHY's
 /// registers. Letting it go leaves the clocks held; [`Self::release`]
 /// switches them off.
-pub struct Clocked<'m, 'a, P: RadioPlacement = ChipPlacement> {
+pub struct Clocked<'m, 'a, P: RadioPlaces = ChipPlaces> {
     module: &'m mut PhyModule<'a, P>,
 }
 
-impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
+impl<'m, 'a, P: RadioPlaces> Clocked<'m, 'a, P> {
     /// RF closed, or the PHY taken down: the PHY module's clocks released
     /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
     /// dependencies no other module holds are switched off.
@@ -188,7 +188,10 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
 
     /// Lend the PHY's registers with the powered temperature sensor beside
     /// them.
-    pub fn sensed<'h>(&'h mut self, sensor: Reader<'h, P::Tsens>) -> SensedHardware<'h, P> {
+    pub fn sensed<'h>(
+        &'h mut self,
+        sensor: Reader<'h, P::At<instances::LpTsens>>,
+    ) -> SensedHardware<'h, P> {
         SensedHardware::new(self.hardware(), sensor)
     }
 
@@ -211,11 +214,11 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
 /// The coexistence module's clocks held for a pass of the PHY's ([`Clocked::protecting`]): it lends
 /// the PHY's registers with its request to the arbiter, and its destructor releases the module.
 #[must_use = "letting the guard go releases the coexistence module's clocks"]
-pub struct Protecting<'m, 'a, P: RadioPlacement = ChipPlacement> {
+pub struct Protecting<'m, 'a, P: RadioPlaces = ChipPlaces> {
     clocked: Clocked<'m, 'a, P>,
 }
 
-impl<P: RadioPlacement> Protecting<'_, '_, P> {
+impl<P: RadioPlaces> Protecting<'_, '_, P> {
     /// Lend the PHY's registers with the request to the arbiter.
     pub fn loan(&mut self) -> PhyLoan<'_, P> {
         let module = &mut *self.clocked.module;
@@ -223,7 +226,7 @@ impl<P: RadioPlacement> Protecting<'_, '_, P> {
     }
 }
 
-impl<P: RadioPlacement> Drop for Protecting<'_, '_, P> {
+impl<P: RadioPlaces> Drop for Protecting<'_, '_, P> {
     /// The coexistence module's release: no wait and no refusal.
     fn drop(&mut self) {
         self.clocked
@@ -237,11 +240,11 @@ impl<P: RadioPlacement> Drop for Protecting<'_, '_, P> {
 /// wake's calibration ([`Clocked::calibrating`]): it lends the PHY's
 /// registers, and its destructor releases the calibration module.
 #[must_use = "letting the guard go releases the calibration module's clocks"]
-pub struct Calibrating<'m, 'a, P: RadioPlacement = ChipPlacement> {
+pub struct Calibrating<'m, 'a, P: RadioPlaces = ChipPlaces> {
     clocked: Clocked<'m, 'a, P>,
 }
 
-impl<P: RadioPlacement> Calibrating<'_, '_, P> {
+impl<P: RadioPlaces> Calibrating<'_, '_, P> {
     /// The PHY's registers.
     pub fn hardware(&mut self) -> PhyHardware<'_, P, WithCalibration> {
         self.clocked.hardware().with_calibration()
@@ -250,13 +253,13 @@ impl<P: RadioPlacement> Calibrating<'_, '_, P> {
     /// The PHY's registers with the powered temperature sensor beside them.
     pub fn sensed<'h>(
         &'h mut self,
-        sensor: Reader<'h, P::Tsens>,
+        sensor: Reader<'h, P::At<instances::LpTsens>>,
     ) -> SensedHardware<'h, P, WithCalibration> {
         SensedHardware::new(self.hardware(), sensor)
     }
 }
 
-impl<P: RadioPlacement> Drop for Calibrating<'_, '_, P> {
+impl<P: RadioPlaces> Drop for Calibrating<'_, '_, P> {
     /// The calibration module's release: no wait and no refusal.
     fn drop(&mut self) {
         self.clocked

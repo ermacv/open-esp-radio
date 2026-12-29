@@ -4,7 +4,8 @@
 use std::vec::Vec;
 
 use super::*;
-use crate::radio::phy::registers::journal::{JournalPlacement, with_hardware_and_sensor, words};
+use crate::radio::phy::registers::journal::{with_hardware_and_sensor, words};
+use crate::radio::places::journal::JournalPlaces;
 use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
@@ -22,7 +23,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
 
 type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
 type Log = JournalLog<Devices>;
-type Stands<'l> = SensorSupply<JournalPlacement<'l, Devices, Unmarked>>;
+type Stands<'l> = SensorSupply<JournalPlaces<'l, Devices, Unmarked>>;
 
 /// The models, the analog bus's hosts and the sensor's output as asked.
 fn log(hosts: HostIdle, output: SensorOutput) -> Log {
@@ -119,7 +120,7 @@ fn sensed<R>(
         &'l Log,
         &mut SensedHardware<
             '_,
-            JournalPlacement<'l, Devices, Unmarked>,
+            JournalPlaces<'l, Devices, Unmarked>,
             crate::radio::domain::WithCalibration,
         >,
     ) -> R,

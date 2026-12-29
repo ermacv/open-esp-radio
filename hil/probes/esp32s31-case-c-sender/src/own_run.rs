@@ -23,19 +23,20 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     start::{NotReady, prepare},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
+use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
         client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
         init::MacColdStartConfig,
-        registers::{Chip, MacPlacement, WifiRxDmaRegisters},
+        registers::WifiRxDmaRegisters,
     },
 };
 
 use crate::radio::{self, Identity, READY_WITHIN, RadioTimer, Sources};
 
 /// Where the chip's MAC lies.
-type ChipMac = <Chip as MacPlacement>::Mac;
+type ChipMac = <ChipPlaces as RadioPlaces>::WifiMac;
 
 /// A failure: its phase and its index.
 pub(crate) type Failure = (u32, u32);
@@ -289,7 +290,7 @@ impl<N: QueueNotify> Questions<N> {
 /// The station's receive policy under which a frame addressed to the
 /// station is taken and acknowledged whatever its BSSID: the HAL's scan
 /// transition with the broadcast BSSID.
-fn station_policy<Q>(access: &mut OpenMac<Chip, Q>) {
+fn station_policy<Q>(access: &mut OpenMac<ChipPlaces, Q>) {
     let broadcast = oer_ip_espressif_wifi_mac_block::MacBssid::new([0xff; 6]);
     access.mac_mut().receive_as_station(broadcast);
     access.mac_mut().receive_as_scanning_station();
@@ -297,7 +298,7 @@ fn station_policy<Q>(access: &mut OpenMac<Chip, Q>) {
 
 /// The MAC's run of either image: the port's.
 pub(crate) type MacRun<Q = Sends> =
-    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<Chip, Q>;
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<ChipPlaces, Q>;
 
 /// A run begun: the MAC's run, the ring in its place and its walker's start.
 pub(crate) type Begun<'p, B, const BYTES: usize, const N: usize, Q> = (
@@ -313,7 +314,7 @@ pub(crate) type Begun<'p, B, const BYTES: usize, const N: usize, Q> = (
 /// opens it.
 pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
     (prepared, powers): (PreparedMac, &TxPowerTable),
-    sending: impl FnOnce(OpenMac) -> OpenMac<Chip, Q>,
+    sending: impl FnOnce(OpenMac) -> OpenMac<ChipPlaces, Q>,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
 ) -> Begun<'p, B, BYTES, N, Q>

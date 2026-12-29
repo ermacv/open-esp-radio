@@ -58,7 +58,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 use service::Rate;
 
@@ -211,7 +211,7 @@ const LIST: Queue = QueueId::of_tid(PRIORITY).list();
 type TxBook = Book<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type TxBookPlace = BookPlace<Queue, Record, TxBuffer, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, K> =
-    TxDevice<'a, 'm, Chip, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
+    TxDevice<'a, 'm, ChipPlaces, Caps, K, Raised, Chain<Queue>, SenderTx, PLACE, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
 pub(super) type ProbePort<'p, 'a, 'm, K> =
     Port<'p, Queue, Record, Device<'a, 'm, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
@@ -454,7 +454,7 @@ impl<'id> Sender<'_, 'id> {
     /// `f` with the port, the book and the device, lent for the call, and the mint of its channel.
     pub(super) fn with_port<K: SettleCounter + Clock, T>(
         &mut self,
-        mut mac: TxQueues<'_, <Chip as MacPlacement>::Mac, DmaWindow>,
+        mut mac: TxQueues<'_, <ChipPlaces as RadioPlaces>::WifiMac, DmaWindow>,
         counter: &K,
         f: impl for<'c> FnOnce(&mut ProbePort<'_, '_, '_, K>, &OnChannel<'c, Caps>) -> T,
     ) -> T {

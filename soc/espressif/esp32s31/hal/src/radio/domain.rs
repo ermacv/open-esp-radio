@@ -34,7 +34,7 @@ mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};
 
 /// Shared registers and the clock state that must stay with them.
-struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
+struct SharedRadioState<P: RadioPlaces = ChipPlaces> {
     registers: SharedRadioRegisters<P>,
     clocks: ModemClocks,
     last_phy_take_down: Option<PhyTakeDown>,
@@ -122,11 +122,11 @@ impl PhyStateRight<ChipPhy> {
 /// Its placement is the chip's; a host test of the HAL's `test-support`
 /// places it over a journal.
 #[must_use = "dropping the radio domain permanently loses the shared registers"]
-pub struct RadioDomain<P: RadioPlacement = ChipPlacement> {
+pub struct RadioDomain<P: RadioPlaces = ChipPlaces> {
     state: SharedRadioState<P>,
 }
 
-impl<P: RadioPlacement> RadioDomain<P> {
+impl<P: RadioPlaces> RadioDomain<P> {
     /// Place the shared owner in one domain. This performs no MMIO.
     pub(crate) fn new(registers: SharedRadioRegisters<P>, reference: Reference) -> Self {
         Self {
@@ -193,7 +193,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     pub(crate) fn reset_wifi_mac_block<T>(
         &mut self,
         width: crate::radio::phy::PhyChannelWidth,
-        pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::ModemSyscon>) -> T,
+        pulse: impl for<'l> FnOnce(&MacResetLine<'l, P::At<instances::ModemSyscon>>) -> T,
     ) -> T {
         let registers = &mut self.state_mut().registers;
         let mac = pulse(
@@ -220,7 +220,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
 /// it (`HW_S31_WIFI_POWER_GATE_BEHIND_A_CLOSED_BUS_20261225`).
 ///
 /// Letting it go leaves the clocks held; [`Self::release`] switches them off.
-pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
+pub(crate) struct WifiClocked<'r, P: RadioPlaces> {
     radio: &'r mut RadioDomain<P>,
 }
 
@@ -228,11 +228,11 @@ pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
 /// blocks beside it, are reached at all
 /// ([`ClockedBy`](oer_portable_machine_mmio::ClockedBy)). Only the domain makes one, and it
 /// borrows the domain, whose accounting keeps the clocks.
-pub struct WifiPowered<'r, P: RadioPlacement> {
+pub struct WifiPowered<'r, P: RadioPlaces> {
     _radio: &'r RadioDomain<P>,
 }
 
-impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
+impl<'r, P: RadioPlaces> WifiClocked<'r, P> {
     /// Wi-Fi's power-up, its own two things: its power gate opens, then its low-power clock is
     /// selected.
     ///
@@ -281,15 +281,13 @@ impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
     }
 }
 
-impl RadioDomain {
+impl<P: RadioPlaces> RadioDomain<P> {
     /// The parts. Nothing keeps them: the PHY's right, which the reunion takes beside them, comes back
     /// only from the PHY's take-down.
-    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, Reference) {
+    pub(crate) fn into_parts(self) -> (SharedRadioRegisters<P>, Reference) {
         (self.state.registers, self.state.reference)
     }
-}
 
-impl<P: RadioPlacement> RadioDomain<P> {
     /// Whether each modem clock dependency `module` lists is on, for a test
     /// of the accounting.
     #[cfg(test)]
@@ -325,7 +323,8 @@ mod tests;
 
 use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
-use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::radio::places::{ChipPlaces, RadioPlaces};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::SlowSource;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::WifiSource;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
+use oer_soc_espressif_esp32s31_pac::instances;

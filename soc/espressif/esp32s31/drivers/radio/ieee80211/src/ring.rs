@@ -10,25 +10,24 @@ use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacPlacement, WifiRxDmaRegisters,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 
 use crate::{KeeperRing, Service};
 
 /// The walker of the MAC `M` started on its published ring.
-pub type Enabled<M> = WalkerEnabled<<M as MacPlacement>::Mac>;
+pub type Enabled<M> = WalkerEnabled<<M as RadioPlaces>::WifiMac>;
 
 /// A ring that its port publishes at each start and releases at each stop, and that rests in the
 /// port in between ([`Self::Rest`]): its table, its walker's registers and every buffer's handle.
 pub trait PublishedRing:
-    KeeperRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as MacPlacement>::Mac>>
+    KeeperRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as RadioPlaces>::WifiMac>>
     + Sized
 {
     /// Where the registers of the walker's MAC lie.
-    type Mac: MacPlacement;
+    type Mac: RadioPlaces;
     /// The ring while it is not published.
     type Rest;
 
@@ -123,7 +122,7 @@ pub struct RingRest<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: MacPlacement + 'static,
+    M: RadioPlaces + 'static,
     C = CycleCounter,
 > {
     /// Its parts.
@@ -138,7 +137,7 @@ impl<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: MacPlacement + 'static,
+    M: RadioPlaces + 'static,
     C,
 > RingRest<B, BYTES, N, M, C>
 {
@@ -162,7 +161,7 @@ pub struct OwnRing<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    M: MacPlacement + 'static,
+    M: RadioPlaces + 'static,
     C = CycleCounter,
 > {
     ring: HalRing<B, BYTES, N, WifiRxDmaRegisters<M>, C>,
@@ -172,11 +171,11 @@ pub struct OwnRing<
 impl<B, const BYTES: usize, const N: usize, M, C> KeeperRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
-    M: MacPlacement + 'static,
+    M: RadioPlaces + 'static,
     C: SettleCounter + Copy,
 {
     type Enabled = Enabled<M>;
-    type Edge = WalkerEdge<M::Mac>;
+    type Edge = WalkerEdge<M::WifiMac>;
     type Spares = HandleSet<B>;
     type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = N;
@@ -198,7 +197,7 @@ where
 impl<B, const BYTES: usize, const N: usize, M, C> PublishedRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
-    M: MacPlacement + 'static,
+    M: RadioPlaces + 'static,
     C: SettleCounter + Copy,
 {
     type Mac = M;

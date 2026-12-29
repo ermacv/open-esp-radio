@@ -12,7 +12,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
     StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{client::ResetMac, registers::MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
 
@@ -175,7 +176,7 @@ pub struct Down(());
 
 impl Down {
     /// The MAC is at its reset.
-    pub const fn by_reset<M: MacPlacement>(_mac: &ResetMac<M>) -> Self {
+    pub const fn by_reset<M: RadioPlaces>(_mac: &ResetMac<M>) -> Self {
         Self(())
     }
 

@@ -44,7 +44,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _, Laid};
@@ -369,7 +369,7 @@ fn link<'c>(
         |mac| {
             let mut mac = mac.transmit();
             let mut device = TxDevice {
-                mac: TxMac::<JournalPlacement<'_, Devices, Mark>>::Runs(&mut mac, &powers),
+                mac: TxMac::<JournalPlaces<'_, Devices, Mark>>::Runs(&mut mac, &powers),
                 parts: TxParts {
                     installation: &mut installation,
                     air: &mut air,

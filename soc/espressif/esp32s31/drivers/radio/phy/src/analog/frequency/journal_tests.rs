@@ -19,8 +19,8 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
@@ -80,7 +80,7 @@ fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
 
 type Hardware<'h, 'a, S> = SensedHardware<
     'h,
-    JournalPlacement<'a, Devices<S>, Unmarked>,
+    JournalPlaces<'a, Devices<S>, Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 
@@ -736,7 +736,7 @@ fn the_initialization_ends_done_or_at_the_command_that_ran_out() {
 
 type JournalHardware<'h, 'a, S = Snapshot> = SensedHardware<
     'h,
-    JournalPlacement<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
+    JournalPlaces<'a, Devices<S>, oer_portable_machine_model::Unmarked>,
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 

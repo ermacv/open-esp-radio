@@ -1,11 +1,12 @@
 use super::*;
-use crate::radio::phy::registers::host::with_registers;
+use crate::radio::phy::registers::journal::with_hardware;
+use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_pac::dictionaries::IcgStateMap;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_soc_espressif_esp32s31_pac::pmu::hp_active_icg_modem::HpActiveDigIcgModemCode;
 
 /// The power state's fields as the registers hold them.
-fn read<P: crate::radio::phy::registers::RadioPlacement>(
+fn read<P: crate::radio::places::RadioPlaces>(
     registers: &RadioPhyRegisters<P>,
 ) -> (
     RegModemClkEn,
@@ -42,7 +43,10 @@ fn read<P: crate::radio::phy::registers::RadioPlacement>(
 #[test]
 fn the_last_release_writes_the_idle_values_whatever_was_there_before() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
-        with_registers(fill, |registers| {
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
+        with_hardware(&log, |hardware| {
+            let registers = &mut *hardware.registers;
             registers.publish_modem_power_state();
             let (bus, code, _) = read(registers);
             assert_eq!(bus, RegModemClkEn::Enabled);

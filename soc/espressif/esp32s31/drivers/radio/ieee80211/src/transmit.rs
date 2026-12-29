@@ -76,7 +76,7 @@ use oer_protocols_ieee80211_wire::ampdu::{
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
 };
@@ -279,12 +279,12 @@ enum TakenBack {
 }
 
 /// Who ends the chain a view of an end names.
-enum EndedBy<'d, 'm, M: MacPlacement> {
+enum EndedBy<'d, 'm, M: RadioPlaces> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
-    Mac(MacTxEnd, &'d mut TxQueues<'m, M::Mac, DmaWindow>),
+    Mac(MacTxEnd, &'d mut TxQueues<'m, M::WifiMac, DmaWindow>),
     /// Nobody: its bound came without an end.
-    Bound(&'d mut TxQueues<'m, M::Mac, DmaWindow>),
+    Bound(&'d mut TxQueues<'m, M::WifiMac, DmaWindow>),
     /// The MAC's reset: the end lies in the queue's state.
     Reset,
 }
@@ -386,7 +386,7 @@ impl<C: Copy> TxAir<C> {
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
     /// ends aborted, for its settlement; one held for the reset and an ended
     /// one keep the end they have. The MAC at its reset is the proof.
-    pub fn ended_by_reset<M: MacPlacement>(&mut self, _mac: &ResetMac<M>) {
+    pub fn ended_by_reset<M: RadioPlaces>(&mut self, _mac: &ResetMac<M>) {
         for air in &mut self.queues {
             let (chain, sent) = match *air {
                 Air::Free => continue,
@@ -399,7 +399,7 @@ impl<C: Copy> TxAir<C> {
 
     /// The place's take-down at the MAC's reset. A chain not settled is let go:
     /// its records are the book's, which the engine empties.
-    pub fn retire<M: MacPlacement>(air: Occupied<'_, Self>, _mac: &ResetMac<M>) {
+    pub fn retire<M: RadioPlaces>(air: Occupied<'_, Self>, _mac: &ResetMac<M>) {
         let (Self { .. }, _) = Occupied::vacate(air);
     }
 
@@ -478,7 +478,7 @@ pub struct TxDevice<
     const N: usize,
     const BYTES: usize,
 > where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -491,10 +491,13 @@ pub struct TxDevice<
 }
 
 /// The MAC's queues, as the device has them.
-pub enum TxMac<'a, 'm, M: MacPlacement> {
+pub enum TxMac<'a, 'm, M: RadioPlaces> {
     /// Of a MAC that runs, with the powers of its channel
     /// ([`ChannelPowers`](crate::powers::ChannelPowers)).
-    Runs(&'a mut TxQueues<'m, M::Mac, DmaWindow>, &'a TxPowerTable),
+    Runs(
+        &'a mut TxQueues<'m, M::WifiMac, DmaWindow>,
+        &'a TxPowerTable,
+    ),
     /// The radio is stopped: the MAC is at its reset or away, and nothing is asked of it.
     Stopped,
 }
@@ -597,11 +600,11 @@ where
 /// The view of a free queue, with the MAC that starts its next chain.
 pub struct TxFree<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
+    mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
 }
@@ -623,11 +626,11 @@ pub struct TxLinked<
     const N: usize,
     const BYTES: usize,
 > where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
+    mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
     head: Index<N>,
@@ -651,7 +654,7 @@ pub struct TxEnded<
     const N: usize,
     const BYTES: usize,
 > where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -662,7 +665,7 @@ pub struct TxEnded<
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> DeviceTypes
     for TxDevice<'_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -692,9 +695,9 @@ where
     /// The first queue whose chain `mac` ended, and what it says of it; else the first whose bound
     /// came. The MAC's two words of the queues' ends are read once, and only with a chain
     /// on the air.
-    fn ended_by_mac<M: MacPlacement>(
+    fn ended_by_mac<M: RadioPlaces>(
         &self,
-        mac: &TxQueues<'_, M::Mac, DmaWindow>,
+        mac: &TxQueues<'_, M::WifiMac, DmaWindow>,
     ) -> Option<(Index<TX_QUEUES>, Look)>
     where
         K: Clock,
@@ -730,7 +733,7 @@ enum Look {
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     TxDevice<'_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -755,7 +758,7 @@ where
 impl<'a, 'm, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Device<N, BYTES, TX_QUEUES, C, Caps> for TxDevice<'a, 'm, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
@@ -850,7 +853,7 @@ const fn interface(role: VifRole) -> MacInterface {
 impl<'d, 'a, 'm, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Free<N, C, Caps> for TxFree<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
@@ -925,11 +928,11 @@ pub struct TxLinking<
     const N: usize,
     const BYTES: usize,
 > where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
+    mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
     head: Index<N>,
@@ -947,7 +950,7 @@ pub struct TxLinking<
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     TxLinking<'_, '_, '_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -973,7 +976,7 @@ where
 impl<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Linking<N> for TxLinking<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -1068,7 +1071,7 @@ fn settings<K: Ieee80211Capabilities>(
 impl<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
     Linked<C> for TxLinked<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     Caps: Ieee80211Capabilities,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
@@ -1239,7 +1242,7 @@ fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggre
 impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Ended<C>
     for TxEnded<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
 where
-    M: MacPlacement,
+    M: RadioPlaces,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
     R: TxIndication,

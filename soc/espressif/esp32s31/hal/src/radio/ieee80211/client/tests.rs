@@ -4,7 +4,8 @@
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::phy::registers::journal::{JournalPlacement, with_domain, with_phy_module};
+use crate::radio::phy::registers::journal::{with_domain, with_phy_module};
+use crate::radio::places::journal::JournalPlaces;
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
@@ -17,8 +18,8 @@ use oer_portable_machine_model::{
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 type Log = JournalLog<AsWritten, Unmarked>;
-type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlacement<'l, AsWritten, Unmarked>>;
-type Off<'l> = WifiOff<JournalPlacement<'l, AsWritten, Unmarked>>;
+type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlaces<'l, AsWritten, Unmarked>>;
+type Off<'l> = WifiOff<JournalPlaces<'l, AsWritten, Unmarked>>;
 
 const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 

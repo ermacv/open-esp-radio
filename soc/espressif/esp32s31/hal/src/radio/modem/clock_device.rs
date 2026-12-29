@@ -22,7 +22,8 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_family_radio_modem_clock::execution::RegisterPort;
 
 use crate::power::clock::Dependency;
-use crate::radio::phy::{RadioPhyRegisters, registers::RadioPlacement};
+use crate::radio::phy::RadioPhyRegisters;
+use crate::radio::places::RadioPlaces;
 
 /// What a dependency switches.
 enum Device {
@@ -62,7 +63,7 @@ impl Device {
     }
 }
 
-impl<P: RadioPlacement> RegisterPort<Dependency> for RadioPhyRegisters<P> {
+impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
     fn publish_power_state(&mut self) {
         self.publish_modem_power_state();
     }

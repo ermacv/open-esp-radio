@@ -1,13 +1,13 @@
 //! Composition of the shared PHY and coexistence parts from the reset root.
 #![forbid(unsafe_code)]
 use crate::radio::phy::RadioPhyRegisters;
-use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::radio::places::{ChipPlaces, RadioPlaces};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 
 /// Shared register ownership held by the radio domain (`RadioDomain`), at
 /// a placement: the chip's, or a host test's journal.
-pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
+pub struct SharedRadioRegisters<P: RadioPlaces = ChipPlaces> {
     pub(crate) radio_phy: RadioPhyRegisters<P>,
     pub(crate) coexistence: P::Coexistence,
     pub(crate) shared_radio: SharedBasebandParts<P>,
@@ -68,7 +68,7 @@ impl SharedRadioRegisters {
     }
 }
 
-impl<P: RadioPlacement> SharedRadioRegisters<P> {
+impl<P: RadioPlaces> SharedRadioRegisters<P> {
     pub const fn radio_phy(&self) -> &RadioPhyRegisters<P> {
         &self.radio_phy
     }
@@ -117,7 +117,7 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
 }
 
 /// The shared baseband word Wi-Fi writes: `RADIO_INIT_CONTROL`.
-pub struct SharedBasebandParts<P: RadioPlacement = ChipPlacement> {
+pub struct SharedBasebandParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) shared_radio_init_control:
         oer_ip_espressif_wifi_mac_block::registers::RadioInit<P::WifiMac>,
 }
