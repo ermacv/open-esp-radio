@@ -256,6 +256,23 @@ pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'i
     assert_eq!(ends(engine, around), [End::Frame(0, FrameEnd::Delivered)]);
 }
 
+/// Of an access point too: the end of a frame that finds no buffer free is told as one is free again.
+#[test]
+fn an_end_without_a_block_is_told_as_one_is_free_again() {
+    on_clients(|engine, mut around| {
+        let probe = frame(&mut around, order(FrameClass::Management, OPEN), 7);
+        give(engine, &mut around, (2, FrameTo::Client(A)), probe);
+        answers(engine, &mut around, Air::Ack);
+        let mut taken: Vec<_> = core::iter::from_fn(|| around.port.lend_block().ok()).collect();
+        assert_eq!(ends(engine, &mut around), []);
+        around.port.block_unused(taken.pop().unwrap());
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Frame(2, FrameEnd::Delivered)]
+        );
+    });
+}
+
 /// A BSS from its start to its stop by its lanes: a key goes before the Message 3 that brings it,
 /// data waits for the release, both farewells go under the key with the link's data at rest, the
 /// link ends behind the second, and the stop leaves nothing of the interface in the port.

@@ -602,7 +602,11 @@ pub(super) enum FramePlace<T, B> {
     Lies(T, Then),
     /// It came to this, and what follows it is being done.
     Follows(T, FrameEnd, Following),
-    /// All of it is done, and its end waits for a block.
+    /// All of it is done, and its end is told with a block for the next frame. The frame's own buffer is free by
+    /// then, but for a frame that was given up behind others of its list; the network is lent none of the last
+    /// [`OWN_BLOCKS`](super::Parts::OWN_BLOCKS). Where none is free, one comes back as a chain is settled, as a frame
+    /// is withdrawn or as the network answers a loan. Each of them is a section of the data, and whoever runs one
+    /// asks for the ends behind it again (`give_ends` of the runtime).
     Ended(T, FrameEnd),
     /// It was not laid, and this is done behind it all the same.
     Refused(T, Unsent, B, Behind),
@@ -1584,8 +1588,7 @@ where
             ))
         }
         FramePlace::Ended(ticket, end) => {
-            // Its end is told with a block for the next frame: without one free, behind a later
-            // section.
+            // Without a block free, behind a later section ([`FramePlace::Ended`]).
             let Ok(block) = port.lend_block() else {
                 lane.frame = FramePlace::Ended(ticket, end);
                 return None;

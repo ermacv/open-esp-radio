@@ -1390,8 +1390,7 @@ ends! {
                 }
                 FramePlace::Ended(ticket, end) => match port.lend_block() {
                     Ok(block) => (ticket, end, block),
-                    // Its end is told with a block for the next frame: without one free, behind a
-                    // later section.
+                    // Without a block free, behind a later section ([`FramePlace::Ended`]).
                     Err(_) => {
                         cell.place = FramePlace::Ended(ticket, end);
                         continue;
