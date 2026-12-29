@@ -498,8 +498,9 @@ fn screaming(name: &str) -> String {
     out
 }
 
-/// The debug triggers of each hart, from the interrupt contract: the
-/// runtime checks the triggers it arms against it at compile time.
+/// The debug triggers of each hart and the most octets that one watches, from the interrupt
+/// contract: the runtime checks the triggers it arms against the first at compile time, and
+/// watches no more of a guard than the second.
 pub fn debug_triggers(facts: &Facts) -> Result<String> {
     let interrupts = facts
         .interrupts
@@ -507,8 +508,10 @@ pub fn debug_triggers(facts: &Facts) -> Result<String> {
         .ok_or_else(|| format!("{}: the debug triggers need `[interrupts]`", facts.id))?;
     interrupts.validate()?;
     Ok(format!(
-        "/// The debug triggers each hart has, from the chip facts.\npub const DEBUG_TRIGGERS: usize = {};\n",
-        interrupts.debug_triggers
+        "/// The debug triggers each hart has, from the chip facts.\npub const DEBUG_TRIGGERS: usize = {};\n\
+         /// The most octets that a debug trigger watches, a power of two, from the chip facts.\n\
+         pub const DEBUG_TRIGGER_OCTETS: u32 = {};\n",
+        interrupts.debug_triggers, interrupts.debug_trigger_octets
     ))
 }
 

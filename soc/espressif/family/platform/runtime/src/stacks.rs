@@ -92,6 +92,11 @@ const ISR_STACK_GUARD_TRIGGER: usize = 2;
 #[cfg(target_arch = "riscv32")]
 const STACK_GUARD_TRIGGER: usize = 0;
 
+/// The most octets of a guard that its trigger watches.
+#[cfg(all(target_arch = "riscv32", any(stack_guard, isr_stack_guard)))]
+const WATCHED: Offset =
+    Offset::new(oer_soc_espressif_family_contracts_platform::DEBUG_TRIGGER_OCTETS);
+
 /// Both triggers the runtime arms lie among the hart's debug triggers (the
 /// chip facts' `debug-triggers`).
 #[cfg(target_arch = "riscv32")]
@@ -195,12 +200,12 @@ pub(crate) fn guard_stack<const H: u8>() -> Result<(), crate::BootError> {
     }
     let hart = Hart::new(u32::from(H)).map_err(|_| crate::BootError::NoInterruptStack)?;
     let guard = Stretch::linked(&hart.at(&crate::layout::stack_symbols()).task_guard);
-    let data2 = guard::napot_guard(guard)?;
+    let data2 = guard::napot_guard(guard, WATCHED)?;
     oer_portable_machine_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2 as usize);
     Ok(())
 }
 
-/// Make every store into the aligned guard of this hart's interrupt
+/// Make a store into the watched octets below this hart's interrupt
 /// stack raise a breakpoint exception. Interrupt handlers run with the
 /// triggers of the context they interrupted (`vectors.s`); the trap into
 /// the exception entry clears `tcontrol.mte` and the entry leaves it clear,
@@ -214,7 +219,7 @@ fn guard_interrupt_stack(hart: Hart, stack: Stretch) -> Result<(), crate::BootEr
     let end = Offset::of_usize(hart.at(&crate::layout::stack_symbols()).guard)
         .and_then(|octets| stack.start().checked_add(octets));
     let guard = end.and_then(|end| Stretch::new(stack.start(), end));
-    let data2 = guard::napot_guard(guard)?;
+    let data2 = guard::napot_guard(guard, WATCHED)?;
     oer_portable_machine_riscv::arm_store_trigger(ISR_STACK_GUARD_TRIGGER, data2 as usize);
     Ok(())
 }

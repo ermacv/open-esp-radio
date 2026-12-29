@@ -106,7 +106,8 @@ rounding to it). No maximum applies. A chip states no guard: a chip file
 naming `isr-stack-guard-bytes` is refused. The chip states its debug
 triggers per hart (`debug-triggers`, generated as the platform port's
 `DEBUG_TRIGGERS`), which the runtime's guard triggers are checked against at
-compile time, and the exception entries that stand at once on a hart's interrupt stack
+compile time, the most octets that one watches (`debug-trigger-octets`, the port's
+`DEBUG_TRIGGER_OCTETS`), and the exception entries that stand at once on a hart's interrupt stack
 (`exception-frames`, the port's `EXCEPTION_FRAMES`), which the runtime exports to the
 stack analysis.
 

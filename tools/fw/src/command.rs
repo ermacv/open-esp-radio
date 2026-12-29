@@ -153,6 +153,7 @@ pub fn run(
         console,
         bundle,
         report,
+        ..
     } = image::build(parent, root, image, broken, None, choice)?;
     image::print_summary(image, &bundle, &report)?;
     let told = told(broken, image, Some(&report));

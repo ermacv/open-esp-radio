@@ -524,8 +524,12 @@ fn build(
     spec.output = output_of(&spec.output, features);
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = choice.default_features;
-    let oer_build_image_build::Built { bundle, report, .. } =
-        oer_build_image_build::build(parent, &spec).map_err(|error| format!("{image}: {error}"))?;
+    let oer_build_image_build::Built {
+        bundle,
+        report,
+        harts,
+        ..
+    } = oer_build_image_build::build(parent, &spec).map_err(|error| format!("{image}: {error}"))?;
     for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }
@@ -534,7 +538,7 @@ fn build(
         .elfs
         .get("runtime")
         .ok_or_else(|| format!("{image}: its report has no measure of the program"))?;
-    let bounds = crate::stacks::Bounds::of(runtime);
+    let bounds = crate::stacks::Bounds::of(runtime, &harts);
     Ok((bundle, crate::run::Broken::of(&report), bounds))
 }
 
