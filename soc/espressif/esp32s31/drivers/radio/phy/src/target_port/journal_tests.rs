@@ -711,8 +711,8 @@ fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
         .collect();
     // The second I2C stage's parallel pair writes the register first; the
     // channel's two writes are the wake's last.
-    let first = capacitance.command();
-    let reset = capacitance.both();
+    let first = capacitance.command().get();
+    let reset = capacitance.both().get();
     assert_ne!(first, reset, "the two values differ on these models");
     assert_eq!(
         written.get(written.len().saturating_sub(2)..),

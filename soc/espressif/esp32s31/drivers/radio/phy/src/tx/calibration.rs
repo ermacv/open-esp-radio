@@ -148,15 +148,17 @@ impl TxCapacitance {
     /// The byte that programs the low bank's code under its two command bits.
     ///
     /// SOURCE(esp32s31): rev0 ROM `phy_set_txcap_reg`.
-    pub(crate) const fn command(self) -> u8 {
-        self.low.to_u8() | 0xc0
+    pub(crate) const fn command(self) -> crate::analog::i2c::TxCapacitorByte {
+        crate::analog::i2c::TxCapacitorByte::of(self.low.to_u8() | 0xc0)
     }
 
     /// Both banks' codes in one byte, as the retained wake writes them.
     ///
     /// SOURCE(esp32s31): rev0 ROM `phy_set_txcap_reset`.
-    pub(crate) const fn both(self) -> u8 {
-        self.low.to_u8() | self.high.to_u8().wrapping_shl(4)
+    pub(crate) const fn both(self) -> crate::analog::i2c::TxCapacitorByte {
+        crate::analog::i2c::TxCapacitorByte::of(
+            self.low.to_u8() | self.high.to_u8().wrapping_shl(4),
+        )
     }
 
     /// The low and the high bank's codes.

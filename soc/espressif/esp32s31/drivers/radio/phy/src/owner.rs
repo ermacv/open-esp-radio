@@ -4,8 +4,6 @@
 
 use oer_portable_time_values::{Duration, Instant};
 
-pub use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
-
 use crate::PhyState;
 
 /// The vendor's period of Wi-Fi's tracking, for a policy to take: the period

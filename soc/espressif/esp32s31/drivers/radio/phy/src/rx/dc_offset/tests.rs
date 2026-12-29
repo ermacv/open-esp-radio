@@ -8,7 +8,7 @@ fn compensation_matches_reachable_rom_branches() {
             DcOffset::new(measurement),
             DcOffset::new(previous),
             crate::rx::dc_offset::ControlPopulation::number(population),
-            upper,
+            ControlUpper::number(upper),
         )
         .get()
     };

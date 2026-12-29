@@ -626,7 +626,7 @@ pub(crate) fn rx_iq_init<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCont
         counter,
         registers,
         crate::tx::iq::TX_CAP_BYTE,
-        parameters.capacitance.channel_6.command(),
+        parameters.capacitance.channel_6.command().get(),
         record,
         WaitSite::RxIqInit,
     )?;

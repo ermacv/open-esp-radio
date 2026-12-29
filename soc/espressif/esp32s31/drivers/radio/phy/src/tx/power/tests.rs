@@ -125,7 +125,7 @@ fn a_profile_pairs_its_target_below_its_maximum() {
 #[test]
 fn tx_cap_selection_uses_three_recovered_channel_bands() {
     let cap = crate::tx::calibration::TxCapacitances::of([1, 2, 3, 4, 5, 6]);
-    let at = |frequency| cap.at(frequency).command();
+    let at = |frequency| cap.at(frequency).command().get();
     assert_eq!(CHANNEL_FREQUENCIES.map(at), [0xc1, 0xc3, 0xc5]);
     assert_eq!(at(CHANNEL_SIX), 0xc3);
 }

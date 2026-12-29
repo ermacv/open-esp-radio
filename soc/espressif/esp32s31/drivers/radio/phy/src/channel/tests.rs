@@ -2,10 +2,22 @@ use super::*;
 
 #[test]
 fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
-    assert_eq!(rom_code_mhz(1), 2_412);
-    assert_eq!(rom_code_mhz(11), 2_462);
-    assert_eq!(rom_code_mhz(14), 2_484);
-    assert_eq!(rom_code_mhz(2_462), 2_462);
+    assert_eq!(
+        crate::analog::rfpll::SynthesizerFrequency::of_rom_code(1).mhz(),
+        2_412
+    );
+    assert_eq!(
+        crate::analog::rfpll::SynthesizerFrequency::of_rom_code(11).mhz(),
+        2_462
+    );
+    assert_eq!(
+        crate::analog::rfpll::SynthesizerFrequency::of_rom_code(14).mhz(),
+        2_484
+    );
+    assert_eq!(
+        crate::analog::rfpll::SynthesizerFrequency::of_rom_code(2_462).mhz(),
+        2_462
+    );
     let number = |mhz| ChannelNumber::of(TableFrequency::clamped(mhz)).number();
     assert_eq!(number(2_412), 1);
     assert_eq!(number(2_462), 11);
@@ -44,7 +56,10 @@ fn the_registration_s_channel_is_the_vendor_s_channel_11() {
         ChannelNumber::of(REGISTRATION_CHANNEL.frequency).number(),
         11
     );
-    assert_eq!(REGISTRATION_CHANNEL.width, crate::PhyChannelWidth::Mhz20);
+    assert_eq!(
+        REGISTRATION_CHANNEL.width,
+        oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz20
+    );
 }
 
 #[test]
@@ -75,37 +90,43 @@ fn retained_wake_tx_cap_selects_both_channel_group_nibbles() {
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(1))
-            .both(),
+            .both()
+            .get(),
         0x21
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(3))
-            .both(),
+            .both()
+            .get(),
         0x21
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(4))
-            .both(),
+            .both()
+            .get(),
         0x43
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(8))
-            .both(),
+            .both()
+            .get(),
         0x43
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(9))
-            .both(),
+            .both()
+            .get(),
         0x65
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(13))
-            .both(),
+            .both()
+            .get(),
         0x65
     );
 }
@@ -116,19 +137,22 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(1))
-            .command(),
+            .command()
+            .get(),
         0xc1
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(4))
-            .command(),
+            .command()
+            .get(),
         0xc3
     );
     assert_eq!(
         capacitance
             .at(crate::analog::rfpll::table_frequency!(13))
-            .command(),
+            .command()
+            .get(),
         0xc5
     );
 }
@@ -169,14 +193,14 @@ fn the_gain_target_is_the_base_plus_0x54_less_the_correction() {
         adjustment: GainAdjustment::new(3),
         base: GainBase::new(10),
     });
-    assert_eq!(generator.target, 91);
+    assert_eq!(generator.target, crate::tx::gain::GainReference::new(91));
     let generator = begin_wifi_tx_gain(WifiTxGainRequest {
         frequency: crate::analog::rfpll::table_frequency!(1),
         curve: crate::tx::power::PhyTxPowerOutcome::UNMEASURED.power_curve,
         adjustment: GainAdjustment::new(-5),
         base: GainBase::new(-20),
     });
-    assert_eq!(generator.target, 69);
+    assert_eq!(generator.target, crate::tx::gain::GainReference::new(69));
 }
 
 /// The walk over the gain table needs it to fall entry by entry.

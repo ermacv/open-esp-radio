@@ -625,7 +625,7 @@ fn the_program_writes_its_results_into_the_state() {
         saturated_samples: 1,
     });
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-        temperature: crate::tracking::Temperature::from_celsius(33),
+        temperature: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(33),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
     });
@@ -645,7 +645,7 @@ fn the_program_writes_its_results_into_the_state() {
         (
             0,
             crate::rx::saturation::RxSaturation::Clear,
-            crate::tracking::Temperature::from_celsius(-76)
+            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(-76)
         )
     );
     // Each differs from its mark.

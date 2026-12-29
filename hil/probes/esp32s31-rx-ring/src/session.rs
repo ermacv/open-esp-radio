@@ -206,7 +206,7 @@ impl Kept<'_> {
                         policy.tracking_period = Duration::from_millis(millis);
                         if let service::PassThreshold::Zero = threshold {
                             policy.thresholds.calibration =
-                                oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::TemperatureShift::from_degrees(0);
+                                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift::from_degrees(0);
                         }
                         policy
                     }

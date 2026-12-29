@@ -347,14 +347,14 @@ pub(crate) mod bus {
     pub(crate) fn tx_capacitance<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess>(
         calibrating: &mut BbpllCalibrating<'_, R>,
         counter: &K,
-        value: u8,
+        value: crate::analog::i2c::TxCapacitorByte,
         record: &mut PhyRecord,
     ) -> Result<(), PhyFault> {
         crate::analog::i2c::write_byte(
             counter,
             calibrating.registers,
             routed_byte!(crate::channel::TX_CAP_ADDRESS),
-            value,
+            value.get(),
             record,
             WaitSite::WakeTxCap,
         )

@@ -2,6 +2,7 @@
 //! inputs and its outcome. The gain encodings are generated at compile
 //! time; the measured DC tables live in the caller's place.
 
+use crate::rx::gain_calibration::{FineCode, FineStep};
 use oer_portable_values_bounded::Index;
 
 use crate::{
@@ -309,7 +310,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 ReceiveDcPair::MIDDLE
             };
             let unset = ReceiveDcPair::MIDDLE.i.get();
-            let encoded = gain.read(gains).encoded(0, 0);
+            let encoded = gain.read(gains).encoded(FineCode::NONE, FineStep::FIRST);
             let mut commands = [
                 ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), unset),
                 ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), unset),

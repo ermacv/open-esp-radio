@@ -17,12 +17,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
-    tracking::{
-        Branch, CalibrationBranches, Measured, TemperatureShift, TrackingDecision, TrackingInputs,
-        i2c,
-    },
+    tracking::{Branch, CalibrationBranches, Measured, TrackingDecision, TrackingInputs, i2c},
     tx_dc, tx_power,
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 
@@ -116,7 +114,7 @@ const ABOVE: ChannelRequest = ChannelRequest {
         Some(frequency) => frequency,
         None => panic!("2 447 MHz is a frequency of the table"),
     },
-    width: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyChannelWidth::Mhz40SecondaryAbove,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 const BELOW: ChannelRequest = ChannelRequest {
@@ -124,7 +122,7 @@ const BELOW: ChannelRequest = ChannelRequest {
         Some(frequency) => frequency,
         None => panic!("2 452 MHz is a frequency of the table"),
     },
-    width: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyChannelWidth::Mhz40SecondaryBelow,
+    width: oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
 };
 
 /// Each width's request as the vendor's `phy_chip_set_chan` takes it: raw

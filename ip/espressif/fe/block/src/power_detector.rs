@@ -23,6 +23,16 @@ impl SarCode {
     }
 }
 
+/// The two fields that a calibration of the transmitter's DC offset sets, as read. No meaning of
+/// either is established.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxDcPowerDetector {
+    /// Bits 7 to 0 of the detector's second table word.
+    pub table: u8,
+    /// Bits 11 to 4 of its control.
+    pub calibration: u8,
+}
+
 /// The word of the power detector's reference. No meaning of its bits is established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DetectorReference(u16);
@@ -215,10 +225,10 @@ impl<P: Placement> Baseband<P> {
 
     /// The two fields that a calibration of the transmitter's DC offset sets, the table's byte and
     /// the calibration's: two reads, no write.
-    pub fn observe_txdc_power_detector(&self) -> (u8, u8) {
-        (
-            self.read_power_detector_table_1().bits_0_7_opaque(),
-            self.read_power_detector_control().bits_4_11_opaque(),
-        )
+    pub fn observe_txdc_power_detector(&self) -> TxDcPowerDetector {
+        TxDcPowerDetector {
+            table: self.read_power_detector_table_1().bits_0_7_opaque(),
+            calibration: self.read_power_detector_control().bits_4_11_opaque(),
+        }
     }
 }

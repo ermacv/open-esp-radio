@@ -42,7 +42,7 @@ impl TableFrequency {
     /// The frequency `code` names, a channel number or MHz as rev0 ROM
     /// `phy_ieee2mhz` reads it; none outside the table.
     pub const fn new(code: u16) -> Option<Self> {
-        let mhz = crate::channel::rom_code_mhz(code);
+        let mhz = super::SynthesizerFrequency::of_rom_code(code).mhz();
         if mhz >= 2_400 && mhz <= 2_484 {
             Some(Self { mhz })
         } else {

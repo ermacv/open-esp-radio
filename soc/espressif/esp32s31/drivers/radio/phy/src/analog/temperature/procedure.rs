@@ -47,7 +47,7 @@ const fn selected(found: Range, temperature: Temperature) -> Range {
 /// there, else the range that temperature names (`phy_tsens_dac_cal`).
 /// [`temperature`] writes it where it is another than `found`.
 pub const fn selected_from(found: Range, code: Code) -> Range {
-    selected(found, temperature_from_code(code, found.offset()))
+    selected(found, temperature_from_code(code, found))
 }
 
 /// Rev0 ROM `phy_tsens_temp_read`, whole. The vendor writes the range's
@@ -80,7 +80,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
         return Err(PhyFault);
     };
     let code = registers.temperature_code();
-    let temperature = temperature_from_code(code, current.offset());
+    let temperature = temperature_from_code(code, current);
     let next = selected_from(current, code);
     if !current.holds(temperature) {
         registers

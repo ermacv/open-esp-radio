@@ -10,7 +10,9 @@
 
 use oer_portable_time_values::Duration;
 
-use super::{Temperature, TemperatureShift};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    Temperature, TemperatureShift,
+};
 
 /// What a branch of the pass does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,9 +1,8 @@
 //! A Wi-Fi channel as the PHY tunes it.
 
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    ChannelRequest, PhyChannelWidth, TableFrequency,
-};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{ChannelRequest, TableFrequency};
+use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 
 /// The PHY's request for `channel`, as the vendor's Wi-Fi layer makes it:
 /// the channel's centre frequency (the primary's at 20 MHz, 10 MHz toward

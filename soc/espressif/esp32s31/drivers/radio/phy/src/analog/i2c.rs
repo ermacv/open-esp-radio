@@ -294,13 +294,18 @@ impl FilterCodes {
     }
 }
 
-/// The byte of the transmit capacitance's low register as read back.
+/// The byte of the transmit capacitance's low register, as it is written or read back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TxCapacitorByte(u8);
 
 impl TxCapacitorByte {
     /// The byte as read.
     pub(crate) const fn read(byte: u8) -> Self {
+        Self(byte)
+    }
+
+    /// The byte `byte` to write.
+    pub(crate) const fn of(byte: u8) -> Self {
         Self(byte)
     }
 

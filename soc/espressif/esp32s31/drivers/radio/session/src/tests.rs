@@ -39,7 +39,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     Polled, Seen, WaitTally, Waited, short_settle,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyChannelWidth, PhyPlace, Rf, register,
+    NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyPlace, Rf, register,
 };
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, sdm::update_enable};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
@@ -51,6 +51,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, wifi_off, with_mac_parts,
 };
+use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
@@ -1254,9 +1255,8 @@ fn a_release_takes_down_what_is_up() {
 /// Each branch runs from its own threshold on, and not below it.
 #[test]
 fn a_branch_runs_from_its_threshold_on() {
-    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
-        Branch, TemperatureShift, TrackingInputs,
-    };
+    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{Branch, TrackingInputs};
+    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
     let inputs = |rfpll, tx_power, common, transmit| {
         let rig = Rig::new();
         let mut made = None;
