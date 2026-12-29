@@ -67,7 +67,12 @@ impl<B: Brand> Spares for HandleSet<B> {
 pub type Place<'p, const L: usize> = Lent<'p, &'p mut [u8; L]>;
 
 /// What goes down: a frame with its bytes.
+///
+/// Its buffer is a bare handle where the brand is an arena's, and no owner that goes home by itself: that
+/// home is where the units of the network come back to, and the port's round counts each that comes for a
+/// place that was lent. So whoever takes one gives it on, to a place of the port's or to the spares.
 #[derive(Debug)]
+#[must_use = "a unit that is let go takes its buffer out of the ring's for good"]
 pub enum Down<'p, B, const L: usize> {
     /// A single unit's buffer, rebound: its frame's bytes.
     Rebound {

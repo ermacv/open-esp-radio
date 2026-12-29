@@ -1194,6 +1194,11 @@ fn a_joined_unit_waits_for_no_hole_and_for_no_room() {
             }
         );
         assert_eq!(engine.deadline(), None, "it does not wait");
+        let joined = JoinedUnits {
+            came: 2,
+            dropped: 1,
+        };
+        assert_eq!(station_flowing(&mut *engine).joined_units(), joined);
     });
 }
 

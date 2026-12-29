@@ -86,6 +86,7 @@ impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
         {
             reply.give(Counted {
                 refused: engine.interface().map(|flowing| flowing.refusals()),
+                joined: engine.interface().map(|flowing| flowing.joined_units()),
                 heard: heard.word(),
             });
         }

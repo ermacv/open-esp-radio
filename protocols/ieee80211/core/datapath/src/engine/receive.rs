@@ -276,6 +276,16 @@ impl RxRefusals {
     }
 }
 
+/// The units that the port joined of several buffers, each count saturating.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct JoinedUnits {
+    /// Those that came to the engine's delivery.
+    pub came: u16,
+    /// Those of them of which nothing was delivered: data that found no room for all of its MSDUs or was
+    /// refused for another reason, and a frame for the controller.
+    pub dropped: u16,
+}
+
 /// What a round did, for the section that opened it.
 pub struct Rounded {
     /// What comes after it.
@@ -491,6 +501,7 @@ struct Delivery<'r, 'id, H, const STAGING: usize> {
     refusals: RxRefusals,
     /// The windows that began at a unit which could not wait behind their holes, saturating.
     windows_moved: u16,
+    joined: JoinedUnits,
 }
 
 impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
@@ -528,6 +539,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                     reorder: 0,
                 },
                 windows_moved: 0,
+                joined: JoinedUnits {
+                    came: 0,
+                    dropped: 0,
+                },
             },
         }
     }
@@ -581,6 +596,11 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     /// How often a window began at a unit that could not wait behind its holes.
     pub(super) const fn windows_moved(&self) -> u16 {
         self.delivery.windows_moved
+    }
+
+    /// The units that the port joined of several buffers.
+    pub(super) const fn joined(&self) -> JoinedUnits {
+        self.delivery.joined
     }
 
     /// The receive half's state, for the engine's search: the core's (the
@@ -1102,12 +1122,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             UnitHandle::Joined(unit) => {
                 let read = msdus(&section.round.unit(&unit), own);
                 let data = read.map(|msdus| (msdus, msdus.count()));
-                match self.delivery.pressure.offer_at_once(I::ROLE, data, link) {
+                let offered = self.delivery.pressure.offer_at_once(I::ROLE, data, link);
+                let joined = &mut self.delivery.joined;
+                joined.came = joined.came.saturating_add(1);
+                match offered {
                     Ok((msdus, copies, peer)) => {
                         copy(section, &unit, (msdus, copies), peer);
                         section.round.release(unit);
                     }
                     Err(reason) => {
+                        joined.dropped = joined.dropped.saturating_add(1);
                         section.round.release(unit);
                         self.delivery.refusals.count(reason);
                     }
@@ -1137,6 +1161,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
         let unit = match handle {
             UnitHandle::Lendable(unit) => unit,
             UnitHandle::Joined(unit) => {
+                self.joined.came = self.joined.came.saturating_add(1);
+                self.joined.dropped = self.joined.dropped.saturating_add(1);
                 told.units_mut().dropped(class);
                 round.release(unit);
                 return;

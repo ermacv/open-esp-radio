@@ -73,6 +73,7 @@ impl<B: Brand> HandleSet<B> {
     /// is not said.
     ///
     /// A handle put while this looks may be missed: who puts it tells its taker after.
+    #[must_use = "a buffer whose handle is let go is out of its arena for good"]
     pub fn pick(&self) -> Option<Handle<B>> {
         for at in Index::<WORDS>::every() {
             let word = at.entry(&self.words);
