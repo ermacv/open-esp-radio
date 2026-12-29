@@ -19,7 +19,7 @@ use oer_portable_crypto_contracts_engine::curve::{
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, JournalLog, Read, Region, RunDuration, RunInstant, Write, offset,
+    Answers, BlockWords, JournalLog, Read, Region, RunDuration, RunInstant, Write, offset,
 };
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
@@ -79,7 +79,8 @@ impl ResetLine<resets::Block> for Reset<'_> {
             Fed::Off,
             "a reset with no clock"
         );
-        chip.ecc.reset(now(self.0));
+        self.0
+            .lend(Unit, |block| chip.ecc.reset(block, now(self.0)));
         chip.resets.set(chip.resets.get() + 1);
     }
 
@@ -122,7 +123,7 @@ const REFERENCE: Hertz = Hertz::constant::<240_000_000>();
 const CRYSTAL: Hertz = Hertz::constant::<40_000_000>();
 
 impl Answers for Chip {
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         self.reached();
         {
             if write.offset == offset!(conf::OFFSET) && write.word & conf::START_MASK != 0 {
@@ -135,12 +136,12 @@ impl Answers for Chip {
                 }
             }
         }
-        self.ecc.written(write);
+        self.ecc.written(block, write);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         self.reached();
-        self.ecc.answer(read).unwrap_or_else(|| read.written())
+        self.ecc.read(block, read);
     }
 }
 
@@ -332,9 +333,10 @@ fn is_erased(executor: &Executor<'_>) -> bool {
     executor.line.get() == Line::Closed
         && !chip.ecc.runs(now)
         && !chip.ecc.raises(now)
-        && Memory::ALL
-            .iter()
-            .all(|memory| chip.ecc.number(*memory, now) == ZERO)
+        && Memory::ALL.iter().all(|memory| {
+            let number = |block: &mut BlockWords<'_>| chip.ecc.number(block, *memory, now);
+            executor.log.lend(Unit, number) == ZERO
+        })
 }
 
 struct Asker;
@@ -651,7 +653,9 @@ fn the_engine_goes_off_with_its_value_and_comes_on_again_as_the_first_time() {
         let chip = executor.log.answers();
         for _ in 0..2 {
             assert_eq!(chip.fed.get(), Fed::Off);
-            chip.ecc.fill(0x5a5a_5a5a);
+            executor
+                .log
+                .lend(Unit, |block| Model::fill(block, 0x5a5a_5a5a));
             engine(&mut |curve| {
                 assert!(chip.fed.get() == Fed::On && is_erased(executor));
                 answers(executor, curve);

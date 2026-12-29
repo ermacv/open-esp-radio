@@ -7,7 +7,7 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_fe_block::registers::{Baseband, SIZE, tx_dc_measurement_control_status};
-use oer_portable_machine_model::{Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 
 /// The words of the front-end block a copy holds: the block's window.
@@ -138,8 +138,15 @@ impl TxDcMeasurement {
         self.control.set(write.word);
     }
 
-    /// The answer of `read` if it reads the word.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: what the device holds then in a word of its own is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if let Some(word) = self.found(read) {
+            block.set(read.offset, word);
+        }
+    }
+
+    /// The word `read` finds if it is the measurement's.
+    fn found(&self, read: &Read) -> Option<u32> {
         use tx_dc_measurement_control_status::{
             I_COMPARATOR_HIGH_START, I_COMPARATOR_HIGH_WIDTH, MEASUREMENT_READY_START,
             MEASUREMENT_READY_WIDTH, Q_COMPARATOR_HIGH_START, Q_COMPARATOR_HIGH_WIDTH,
@@ -164,7 +171,7 @@ impl TxDcMeasurement {
         } else {
             U32::<MEASUREMENT_READY_WIDTH>::ZERO
         }
-        .place::<MEASUREMENT_READY_START>(read.written());
+        .place::<MEASUREMENT_READY_START>(read.word);
         let word = if self.script.i.at(earlier) {
             U32::<I_COMPARATOR_HIGH_WIDTH>::ONES
         } else {

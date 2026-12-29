@@ -3,7 +3,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::with_hardware;
 use crate::radio::phy::{front_end_baseband, receive_dc_offset};
@@ -71,7 +71,7 @@ struct OnesUntilWritten {
 }
 
 impl Answers for OnesUntilWritten {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         if write.region == regions::fe::REGION
             && Some(write.offset)
                 == oer_portable_values_address_space::Offset::of_usize(self.offset)
@@ -80,14 +80,12 @@ impl Answers for OnesUntilWritten {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region == regions::fe::REGION
             && Some(read.offset) == oer_portable_values_address_space::Offset::of_usize(self.offset)
             && !self.written.get()
         {
-            u32::MAX
-        } else {
-            read.written()
+            block.set(read.offset, u32::MAX);
         }
     }
 }

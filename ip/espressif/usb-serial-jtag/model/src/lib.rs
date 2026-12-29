@@ -27,7 +27,7 @@ use oer_ip_espressif_usb_serial_jtag_block::{
     PACKET,
     registers::{bus_reset_st, ep1, ep1_conf, int_clr, int_ena, int_raw, int_st},
 };
-use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
 use oer_portable_values_address_space::Offset;
 
 #[cfg(test)]
@@ -200,14 +200,18 @@ impl UsbSerialJtag {
         }
     }
 
-    /// The word `read` gets, or `None` when it is not the block's.
-    pub fn word(&self, read: &Read) -> Option<u32> {
-        if read.region != self.region {
-            return None;
+    /// `read` comes: when it is one of the block's, the word it finds is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if read.region == self.region {
+            block.set(read.offset, self.found(read));
         }
+    }
+
+    /// The word of the block's that `read` finds.
+    fn found(&self, read: &Read) -> u32 {
         let when = |condition: bool, mask: u32| if condition { mask } else { 0 };
         let is = |at: Offset| read.offset == at;
-        Some(if is(offset!(ep1::OFFSET)) {
+        if is(offset!(ep1::OFFSET)) {
             self.out.borrow_mut().pop_front().map_or_else(
                 || {
                     self.misused();
@@ -228,17 +232,17 @@ impl UsbSerialJtag {
         } else if is(offset!(bus_reset_st::OFFSET)) {
             when(!self.in_reset.get(), bus_reset_st::USB_BUS_RESET_ST_MASK)
         } else {
-            read.written()
-        })
+            read.word
+        }
     }
 }
 
 impl Answers for UsbSerialJtag {
-    fn written(&self, write: &Write) {
-        self.stored(write);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        Self::read(self, block, read);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.word(read).unwrap_or_else(|| read.written())
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
+        self.stored(write);
     }
 }

@@ -2,12 +2,11 @@
 //! write protection: a store to a configuration word lands only while the
 //! write-protect word holds the key.
 
-use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{
-    Answers, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
+    Answers, BlockWords, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
@@ -38,48 +37,18 @@ const GUARDED: [Offset; 3] = [
 /// SOURCE: ESP-IDF 4d80c1b2 `mwdt_ll.h:243`.
 const UNLOCK: u32 = 0x50D8_3AA1;
 
-/// A model of one group's write protection: what each guarded word holds,
-/// and whether the key is stored.
-struct Protection {
-    region: Region,
-    unlocked: Cell<bool>,
-    held: [Cell<u32>; 3],
-}
-
-impl Protection {
-    fn new(region: Region, fill: u32) -> Self {
-        Self {
-            region,
-            unlocked: Cell::new(fill == UNLOCK),
-            held: [Cell::new(fill), Cell::new(fill), Cell::new(fill)],
-        }
-    }
-}
+/// A model of one group's write protection.
+struct Protection(Region);
 
 impl Answers for Protection {
-    fn kept(&self, write: &Write) -> u32 {
-        if write.region != self.region {
-            return write.word;
-        }
-        if write.offset == KEY {
-            self.unlocked.set(write.word == UNLOCK);
-            return write.word;
-        }
-        match GUARDED.iter().position(|offset| *offset == write.offset) {
-            Some(index) if self.unlocked.get() => {
-                self.held[index].set(write.word);
-                write.word
-            }
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        let locked = block.word(KEY) != UNLOCK;
+        if write.region == self.0 && GUARDED.contains(&write.offset) && locked {
             // The hardware drops a store to a locked word.
-            Some(index) => self.held[index].get(),
-            None => write.word,
+            block.set(write.offset, write.before);
         }
-    }
-
-    fn written(&self, _: &Write) {}
-
-    fn answer(&self, read: &Read) -> u32 {
-        read.written()
     }
 }
 
@@ -156,7 +125,7 @@ const STOP: [Step; 4] = [
 /// Stop the watchdog over the group's words filled with `fill` under the
 /// protection's model: the stores, and the configuration word after them.
 fn stop(fill: u32) -> (Vec<Step>, wdtconfig0::R) {
-    let log = JournalLog::new(Protection::new(GROUP, fill));
+    let log = JournalLog::new(Protection(GROUP));
     log.fill(fill);
     MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, Unit))).stop();
     let done = steps(&log);
@@ -177,7 +146,7 @@ fn a_stop_clears_the_enable_and_the_protection_inside_the_key() {
 #[test]
 fn a_store_without_the_key_is_lost() {
     // The model's own check: a locked group keeps its configuration.
-    let log = JournalLog::new(Protection::new(GROUP, u32::MAX));
+    let log = JournalLog::new(Protection(GROUP));
     log.fill(u32::MAX);
     let mut part = Watchdog::new(Block::hooked_at(&log, Unit));
     part.modify_wdtconfig0(|w| {

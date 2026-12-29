@@ -10,7 +10,7 @@ use oer_ip_espressif_fe_block::registers::{
     Baseband, SIZE, power_detector_control, power_detector_sar_control_status,
     power_detector_sar_result,
 };
-use oer_portable_machine_model::{Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 
 use crate::pbus::Pbus;
@@ -162,8 +162,15 @@ impl Sar {
         self.control.set(write.word);
     }
 
-    /// The answer of `read` if it reads the ready status or the sample.
-    pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
+    /// `read` comes: what the device holds then in a word of its own is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read, pbus: &Pbus) {
+        if let Some(word) = self.found(read, pbus) {
+            block.set(read.offset, word);
+        }
+    }
+
+    /// The word `read` finds if it is the ready status or the sample.
+    fn found(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         match read.offset {
             at if at == offset!(power_detector_sar_control_status::OFFSET) => {
                 let since = self.since_trigger.get();
@@ -182,7 +189,7 @@ impl Sar {
                     } else {
                         U32::<SAR_READY_WIDTH>::ZERO
                     }
-                    .place::<SAR_READY_START>(read.written()),
+                    .place::<SAR_READY_START>(read.word),
                 )
             }
             at if at == offset!(power_detector_sar_result::OFFSET) => {
@@ -193,7 +200,7 @@ impl Sar {
                 let sample = U32::<SAR_SAMPLE_WIDTH>::field::<0>(u32::from(
                     self.script.samples.at(earlier, pbus),
                 ));
-                Some(sample.place::<SAR_SAMPLE_START>(read.written()))
+                Some(sample.place::<SAR_SAMPLE_START>(read.word))
             }
             _ => None,
         }

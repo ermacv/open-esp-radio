@@ -23,15 +23,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_machine_model::{Read, Region, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{
         CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
@@ -39,14 +37,10 @@ use oer_soc_espressif_esp32s31_pac::{
         l1_icache1_preload_ctrl, lock_ctrl, sync_ctrl,
     },
     dictionaries::L1CacheMap,
-    instances,
 };
 
 #[cfg(test)]
 mod tests;
-
-/// The words of the block a copy holds: its window.
-const WORDS: usize = instances::cache::SIZE / 4;
 
 /// One of the chip's cores, each with its own instruction cache.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,8 +145,6 @@ enum Engine {
 pub struct Caches {
     region: Region,
     completion: Completion,
-    /// Each word as it was last written; zero before.
-    words: Box<[Cell<u32>]>,
     silent: Cell<Option<Flag>>,
     engine: Cell<Engine>,
     fetch: [Cell<Fetch>; 2],
@@ -165,7 +157,6 @@ impl Caches {
         Self {
             region,
             completion,
-            words: (0..WORDS).map(|_| Cell::new(0)).collect(),
             silent: Cell::new(None),
             engine: Cell::new(Engine::Idle),
             fetch: [Cell::new(Fetch::Open), Cell::new(Fetch::Open)],
@@ -199,18 +190,14 @@ impl Caches {
         self.silent.get() == Some(flag)
     }
 
-    /// Told of `write`: a write of the block keeps its word; the command
+    /// Told of `write`, which stands in `block`: the command
     /// it starts, if it starts one.
-    pub fn written(&self, write: &Write) -> Option<Started> {
+    pub fn written(&self, block: &BlockWords<'_>, write: &Write) -> Option<Started> {
         if write.region != self.region {
             return None;
         }
-        let word = usize::try_from(write.offset.get())
-            .ok()
-            .and_then(|offset| self.words.get(offset / 4))?;
-        word.set(write.word);
-        let mut copy: Vec<u32> = self.words.iter().map(Cell::get).collect();
-        let words = CacheBoot::host(&mut copy).ok()?;
+        let mut image = block.image();
+        let words = CacheBoot::host(&mut image).ok()?;
         if write.offset == offset!(l1_icache_ctrl::OFFSET) {
             let gates = words.read_l1_icache_ctrl();
             self.bus(Core::Zero, gates.l1_icache_shut_ibus0());
@@ -275,12 +262,18 @@ impl Caches {
         })
     }
 
-    /// The word `read` gets, or `None` when it is not the model's.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
-        if read.region != self.region {
-            return None;
+    /// `read` comes: the flags of its word are put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if read.region == self.region
+            && let Some(word) = self.found(read)
+        {
+            block.set(read.offset, word);
         }
-        let written = read.written();
+    }
+
+    /// The word that `read` finds, or `None` where it has no flag of the model's.
+    fn found(&self, read: &Read) -> Option<u32> {
+        let written = read.word;
         let ended = |mask: u32, flag| {
             Some(if self.silenced(flag) {
                 written & !mask

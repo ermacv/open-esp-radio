@@ -172,7 +172,7 @@ fn a_bit_that_stays_leaves_its_leaf_out() {
             } else {
                 0
             };
-            read.written() | set
+            read.word | set
         },
         |read: &Read| {
             let set = if is_multi_bssid(read) {
@@ -180,7 +180,7 @@ fn a_bit_that_stays_leaves_its_leaf_out() {
             } else {
                 0
             };
-            read.written() | set
+            read.word | set
         },
     );
     same_answered(

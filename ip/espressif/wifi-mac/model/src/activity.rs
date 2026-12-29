@@ -9,7 +9,9 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::control;
-use oer_portable_machine_model::{Answers, Read, Region, RunDuration, RunInstant, Write, offset};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
+};
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,11 +76,7 @@ impl<A> MacActivityModel<A> {
 }
 
 impl<A: Answers> Answers for MacActivityModel<A> {
-    fn kept(&self, write: &Write) -> u32 {
-        self.rest.kept(write)
-    }
-
-    fn written(&self, write: &Write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if self.is_control(write.region, write.offset.get()) {
             let asked = write.word & control::RX_BLOCK_MASK != 0;
             self.requested.set(match self.requested.get() {
@@ -86,19 +84,22 @@ impl<A: Answers> Answers for MacActivityModel<A> {
                 _ => asked.then_some(write.now),
             });
         }
-        self.rest.written(write);
+        self.rest.written(block, write);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        let word = self.rest.answer(read);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.rest.read(block, read);
         if !self.is_control(read.region, read.offset.get()) {
-            return word;
+            return;
         }
-        let idle = word & !(control::ACTIVE_STATE_MASK | self.states);
-        if self.is_busy(read.now) {
-            idle | self.states
-        } else {
-            idle
-        }
+        let states = match self.is_busy(read.now) {
+            true => self.states,
+            false => 0,
+        };
+        block.put(
+            read.offset,
+            control::ACTIVE_STATE_MASK | self.states,
+            states,
+        );
     }
 }

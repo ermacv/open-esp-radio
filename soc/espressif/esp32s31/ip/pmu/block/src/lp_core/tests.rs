@@ -2,11 +2,12 @@
 //! what the words beside the request say as it is asked.
 
 use oer_soc_espressif_esp32s31_pac::instances;
-use std::{cell::RefCell, vec, vec::Vec};
+use std::{cell::RefCell, vec};
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_pac::pmu::{PmuLpCore, lp_cpu_pwr0, lp_cpu_pwr1};
+
 use oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION as PMU;
 
 use super::LpCore;
@@ -23,15 +24,15 @@ enum Core {
 }
 
 struct Pmu {
-    words: RefCell<Vec<u32>>,
     core: RefCell<Core>,
 }
 
 impl Answers for Pmu {
-    fn written(&self, write: &Write) {
-        let mut words = self.words.borrow_mut();
-        words[write.offset.get() as usize / 4] = write.word;
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.offset.get() as usize == lp_cpu_pwr1::OFFSET {
+            let mut words = block.image();
             let part = PmuLpCore::host(&mut words).expect("the copy holds the block");
             let sleep = part.read_lp_cpu_pwr0();
             let held = sleep.lp_cpu_slp_stall_en()
@@ -40,10 +41,6 @@ impl Answers for Pmu {
                 && part.read_lp_cpu_pwr2().lp_cpu_wakeup_en() == 0;
             *self.core.borrow_mut() = if held { Core::Held } else { Core::Sleeps };
         }
-    }
-
-    fn answer(&self, read: &Read) -> u32 {
-        self.words.borrow()[read.offset.get() as usize / 4]
     }
 }
 
@@ -54,9 +51,9 @@ fn the_core_is_held_whatever_was_found() {
     for found in [0, u32::MAX, 0x1ff0_0000, 0x5a5a_a5a5] {
         for core in [Core::Runs, Core::Sleeps, Core::Held] {
             let log = JournalLog::new(Pmu {
-                words: RefCell::new(vec![found; PMU.bytes() / 4]),
                 core: RefCell::new(core),
             });
+            log.fill(found);
             let mut device = LpCore::new(PmuLpCore::new(Block::hooked_at(&log, instances::Pmu)));
             device.hold();
             drop(device);

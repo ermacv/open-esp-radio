@@ -33,7 +33,9 @@ use oer_ip_espressif_ecc_block::{
     Memory, Number, WORDS, WorkMode,
     registers::{conf, free, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
 };
-use oer_portable_machine_model::{Answers, Read, Region, RunDuration, RunInstant, Write, offset};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
+};
 use oer_portable_values_address_space::Offset;
 
 mod arithmetic;
@@ -95,6 +97,47 @@ impl Pace {
     }
 }
 
+/// The accelerator's memories.
+const MEMORIES: [Memory; 6] = [
+    Memory::K,
+    Memory::Px,
+    Memory::Py,
+    Memory::Qx,
+    Memory::Qy,
+    Memory::Qz,
+];
+
+/// Where the word `index` of `memory` lies in the block.
+fn place(memory: Memory, index: usize) -> Offset {
+    let start = match memory {
+        Memory::K => offset!(k::OFFSET),
+        Memory::Px => offset!(px::OFFSET),
+        Memory::Py => offset!(py::OFFSET),
+        Memory::Qx => offset!(qx::OFFSET),
+        Memory::Qy => offset!(qy::OFFSET),
+        Memory::Qz => offset!(qz::OFFSET),
+    };
+    Offset::of_usize(index.saturating_mul(k::STRIDE))
+        .and_then(|beyond| start.checked_add(beyond))
+        .unwrap_or(start)
+}
+
+/// The first words of `memory` in `block`.
+fn first(block: &BlockWords<'_>, memory: Memory) -> Number {
+    let mut number = arithmetic::ZERO;
+    for (index, word) in number.iter_mut().enumerate() {
+        *word = block.word(place(memory, index));
+    }
+    number
+}
+
+/// `number` stands in the first words of `memory` in `block`.
+fn put(block: &mut BlockWords<'_>, memory: Memory, number: &Number) {
+    for (index, word) in number.iter().enumerate() {
+        block.set(place(memory, index), *word);
+    }
+}
+
 /// The work modes this model computes.
 const COMPUTED: [WorkMode; 4] = [
     WorkMode::PointMultiply,
@@ -136,9 +179,6 @@ pub struct Ecc {
     region: Region,
     pace: Pace,
     ending: Cell<Ending>,
-    memories: [Cell<[u32; k::COUNT]>; 6],
-    /// `CONF` as it was last stored.
-    conf: Cell<u32>,
     /// `FREE`: another block may take the accelerator.
     free: Cell<bool>,
     enabled: Cell<bool>,
@@ -148,14 +188,12 @@ pub struct Ecc {
 }
 
 impl Ecc {
-    /// The accelerator at the journal's `region`, its memories zero.
+    /// The accelerator at the journal's `region`.
     pub fn new(region: Region, pace: Pace) -> Self {
         Self {
             region,
             pace,
             ending: Cell::new(Ending::InTime),
-            memories: [const { Cell::new([0; k::COUNT]) }; 6],
-            conf: Cell::new(0),
             free: Cell::new(true),
             enabled: Cell::new(false),
             raw: Cell::new(false),
@@ -164,10 +202,12 @@ impl Ecc {
         }
     }
 
-    /// Every word of every memory is `word`: what an earlier user left.
-    pub fn fill(&self, word: u32) {
-        for memory in &self.memories {
-            memory.set([word; k::COUNT]);
+    /// Every word of every memory in `block` is `word`: what an earlier user left.
+    pub fn fill(block: &mut BlockWords<'_>, word: u32) {
+        for memory in MEMORIES {
+            for index in 0..k::COUNT {
+                block.set(place(memory, index), word);
+            }
         }
     }
 
@@ -176,11 +216,12 @@ impl Ecc {
         self.ending.set(ending);
     }
 
-    /// The block's reset, at `now`.
-    pub fn reset(&self, now: RunInstant) {
-        self.settle(now);
+    /// The block's reset, at `now`: its memories keep what they hold.
+    pub fn reset(&self, block: &mut BlockWords<'_>, now: RunInstant) {
+        self.settle(block, now);
         self.running.set(Running::No);
-        self.conf.set(0);
+        block.set(offset!(conf::OFFSET), 0);
+        block.set(offset!(int_ena::OFFSET), 0);
         self.free.set(true);
         self.enabled.set(false);
         self.raw.set(false);
@@ -188,8 +229,7 @@ impl Ecc {
 
     /// Whether the interrupt stands at `now`.
     pub fn raises(&self, now: RunInstant) -> bool {
-        self.settle(now);
-        self.enabled.get() && self.raw.get()
+        self.enabled.get() && (self.raw.get() || self.has_ended(now))
     }
 
     /// Whether another block may take the accelerator, also in the middle of a calculation.
@@ -199,88 +239,45 @@ impl Ecc {
 
     /// Whether a calculation runs at `now`.
     pub fn runs(&self, now: RunInstant) -> bool {
-        self.settle(now);
-        matches!(self.running.get(), Running::Until { .. })
+        matches!(self.running.get(), Running::Until { .. }) && !self.has_ended(now)
     }
 
-    /// The first words of `memory`, as the hardware holds them at `now`.
-    pub fn number(&self, memory: Memory, now: RunInstant) -> Number {
-        self.settle(now);
-        self.first(memory)
+    /// Whether a calculation's time has passed by `now`, and nothing reached the block since.
+    fn has_ended(&self, now: RunInstant) -> bool {
+        matches!(self.running.get(), Running::Until { end: Some(end), .. } if end <= now)
     }
 
-    fn cell(&self, memory: Memory) -> &Cell<[u32; k::COUNT]> {
-        let [k, px, py, qx, qy, qz] = &self.memories;
-        match memory {
-            Memory::K => k,
-            Memory::Px => px,
-            Memory::Py => py,
-            Memory::Qx => qx,
-            Memory::Qy => qy,
-            Memory::Qz => qz,
-        }
-    }
-
-    fn first(&self, memory: Memory) -> Number {
-        let words = self.cell(memory).get();
-        let mut number = arithmetic::ZERO;
-        for (word, held) in number.iter_mut().zip(words) {
-            *word = held;
-        }
-        number
-    }
-
-    fn put(&self, memory: Memory, number: &Number) {
-        let mut words = self.cell(memory).get();
-        for (held, word) in words.iter_mut().zip(number) {
-            *held = *word;
-        }
-        self.cell(memory).set(words);
+    /// The first words of `memory` in `block`, as the hardware holds them at `now`.
+    pub fn number(&self, block: &mut BlockWords<'_>, memory: Memory, now: RunInstant) -> Number {
+        self.settle(block, now);
+        first(block, memory)
     }
 
     /// A calculation whose time has passed by `now` ends.
-    fn settle(&self, now: RunInstant) {
+    fn settle(&self, block: &mut BlockWords<'_>, now: RunInstant) {
         if let Running::Until {
             end: Some(end),
             answer,
         } = self.running.get()
             && end <= now
         {
-            self.put(Memory::Px, &answer.x);
-            self.put(Memory::Py, &answer.y);
+            put(block, Memory::Px, &answer.x);
+            put(block, Memory::Py, &answer.y);
             self.on_curve.set(answer.on_curve);
-            self.conf.set(self.conf.get() & !conf::START_MASK);
+            block.put(offset!(conf::OFFSET), conf::START_MASK, 0);
             self.raw.set(true);
             self.running.set(Running::No);
         }
     }
 
-    /// The memory and the word a byte offset lies in.
-    fn place(at: Offset) -> Option<(Memory, usize)> {
-        let at = usize::try_from(at.get()).ok()?;
-        [
-            (Memory::K, k::OFFSET),
-            (Memory::Px, px::OFFSET),
-            (Memory::Py, py::OFFSET),
-            (Memory::Qx, qx::OFFSET),
-            (Memory::Qy, qy::OFFSET),
-            (Memory::Qz, qz::OFFSET),
-        ]
-        .into_iter()
-        .find_map(|(memory, start)| {
-            let index = at.checked_sub(start)? / k::STRIDE;
-            (index < k::COUNT).then_some((memory, index))
-        })
-    }
-
-    /// What `work` gives of the memories as they are.
-    fn compute(&self, work: Option<WorkMode>) -> Answer {
+    /// What `work` gives of the memories in `block` as they are.
+    fn compute(block: &BlockWords<'_>, work: Option<WorkMode>) -> Answer {
         let (k, x, y) = (
-            self.first(Memory::K),
-            self.first(Memory::Px),
-            self.first(Memory::Py),
+            first(block, Memory::K),
+            first(block, Memory::Px),
+            first(block, Memory::Py),
         );
-        let q = [Memory::Qx, Memory::Qy, Memory::Qz].map(|memory| self.first(memory));
+        let q = [Memory::Qx, Memory::Qy, Memory::Qz].map(|memory| first(block, memory));
         let none = [NO_ANSWER; WORDS];
         let coordinates = |point: Option<(Number, Number)>| {
             let (x, y) = point.unwrap_or((none, none));
@@ -301,28 +298,28 @@ impl Ecc {
                 y,
                 on_curve: arithmetic::is_on_curve(&x, &y),
             },
-            Some(WorkMode::ModMultiply) if self.conf.get() & conf::MOD_BASE_MASK != 0 => Answer {
-                x,
-                y: arithmetic::modular(&x, &y).unwrap_or(none),
-                on_curve: false,
-            },
+            Some(WorkMode::ModMultiply)
+                if block.word(offset!(conf::OFFSET)) & conf::MOD_BASE_MASK != 0 =>
+            {
+                Answer {
+                    x,
+                    y: arithmetic::modular(&x, &y).unwrap_or(none),
+                    on_curve: false,
+                }
+            }
             _ => coordinates(None),
         }
     }
 
     /// Told of `write`, when it is one of the block's.
-    pub fn written(&self, write: &Write) {
+    pub fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region != self.region {
             return;
         }
-        self.settle(write.now);
-        if let Some((memory, index)) = Self::place(write.offset) {
-            let mut words = self.cell(memory).get();
-            if let Some(word) = words.get_mut(index) {
-                *word = write.word;
-            }
-            self.cell(memory).set(words);
-        } else if write.offset == offset!(free::OFFSET) {
+        self.settle(block, write.now);
+        // What came of a calculation that ended before the write lies under it.
+        block.set(write.offset, write.word);
+        if write.offset == offset!(free::OFFSET) {
             self.free.set(write.word & free::FREE_MASK != 0);
         } else if write.offset == offset!(int_ena::OFFSET) {
             self.enabled
@@ -332,21 +329,20 @@ impl Ecc {
                 self.raw.set(false);
             }
         } else if write.offset == offset!(conf::OFFSET) {
-            self.conf.set(write.word);
             if write.word & conf::START_MASK != 0 {
-                self.start(write.now);
+                self.start(block, write.now);
             }
         } else {
             // It reads as written.
         }
     }
 
-    fn start(&self, now: RunInstant) {
-        let code =
-            (self.conf.get() & conf::WORK_MODE_MASK) >> conf::WORK_MODE_MASK.trailing_zeros();
+    fn start(&self, block: &BlockWords<'_>, now: RunInstant) {
+        let conf = block.word(offset!(conf::OFFSET));
+        let code = (conf & conf::WORK_MODE_MASK) >> conf::WORK_MODE_MASK.trailing_zeros();
         let work = COMPUTED.into_iter().find(|work| work.bits().get() == code);
         let disturbed = matches!(self.running.get(), Running::Until { .. });
-        let answer = self.compute(if disturbed { None } else { work });
+        let answer = Self::compute(block, if disturbed { None } else { work });
         let end = match self.ending.get() {
             Ending::Never => None,
             Ending::InTime => now.checked_add(self.pace.of(work)),
@@ -354,41 +350,37 @@ impl Ecc {
         self.running.set(Running::Until { end, answer });
     }
 
-    /// The word `read` gets, or `None` when it is not the block's.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: when it is one of the block's, its status bits are put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != self.region {
-            return None;
+            return;
         }
-        self.settle(read.now);
-        if let Some((memory, index)) = Self::place(read.offset) {
-            return self.cell(memory).get().get(index).copied();
-        }
+        self.settle(block, read.now);
         let bit = |set: bool, mask: u32| if set { mask } else { 0 };
-        Some(if read.offset == offset!(int_raw::OFFSET) {
-            bit(self.raw.get(), int_raw::CALC_DONE_INT_RAW_MASK)
+        if read.offset == offset!(int_raw::OFFSET) {
+            let raw = bit(self.raw.get(), int_raw::CALC_DONE_INT_RAW_MASK);
+            block.set(read.offset, raw);
         } else if read.offset == offset!(int_st::OFFSET) {
-            bit(
-                self.raw.get() && self.enabled.get(),
-                int_st::CALC_DONE_INT_ST_MASK,
-            )
+            let raised = self.raw.get() && self.enabled.get();
+            block.set(read.offset, bit(raised, int_st::CALC_DONE_INT_ST_MASK));
         } else if read.offset == offset!(free::OFFSET) {
-            bit(self.free.get(), free::FREE_MASK)
+            block.set(read.offset, bit(self.free.get(), free::FREE_MASK));
         } else if read.offset == offset!(conf::OFFSET) {
-            (self.conf.get() & !conf::VERIFICATION_RESULT_MASK)
-                | bit(self.on_curve.get(), conf::VERIFICATION_RESULT_MASK)
+            let result = bit(self.on_curve.get(), conf::VERIFICATION_RESULT_MASK);
+            block.put(read.offset, conf::VERIFICATION_RESULT_MASK, result);
         } else {
-            read.written()
-        })
+            // It reads as it stands.
+        }
     }
 }
 
 /// The accelerator alone in a journal.
 impl Answers for Ecc {
-    fn written(&self, write: &Write) {
-        self.written(write);
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        Self::read(self, block, read);
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.answer(read).unwrap_or_else(|| read.written())
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        Self::written(self, block, write);
     }
 }

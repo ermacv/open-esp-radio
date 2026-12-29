@@ -32,8 +32,8 @@ struct Fixture {
 }
 
 impl Answers for Fixture {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.port.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.port.written(block, write) {
             let mut seen = self.started.take();
             seen.push(started);
             self.started.set(seen);
@@ -41,8 +41,8 @@ impl Answers for Fixture {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.port.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
     }
 }
 
@@ -159,7 +159,7 @@ fn a_reset_ends_the_transaction_and_gives_each_word_its_reset_value_until_it_is_
     });
     assert!(words.start_cmd_usr().is_ok());
     assert!(words.read_cmd().usr(), "it runs");
-    log.answers().port.reset();
+    log.lend(instances::Spi1, |block| log.answers().port.reset(block));
     assert!(!words.read_cmd().usr(), "the reset ended it");
     assert_eq!(
         words.read_w(Index::constant::<15>()).buf(),

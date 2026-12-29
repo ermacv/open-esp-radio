@@ -16,7 +16,7 @@ use oer_ip_espressif_fe_block::registers::{
     Frequency, SIZE, frequency_control, frequency_memory_data, frequency_memory_read_control,
     frequency_memory_read_result, frequency_parameter_1_status, i2c_number_control,
 };
-use oer_portable_machine_model::{Read, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 
@@ -301,9 +301,16 @@ impl FrequencySynthesizer {
         }
     }
 
-    /// The answer of `read` if it reads the read result after a read
-    /// pulse latched one, or the parameter status.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: what the device holds then in a word of its own is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if let Some(word) = self.found(read) {
+            block.set(read.offset, word);
+        }
+    }
+
+    /// The word `read` finds if it is the read result behind a read pulse that latched one, or the
+    /// parameter status.
+    fn found(&self, read: &Read) -> Option<u32> {
         match read.offset {
             at if at == offset!(frequency_memory_read_result::OFFSET) => self.result.get(),
             at if at == offset!(frequency_parameter_1_status::OFFSET) => {
@@ -323,7 +330,7 @@ impl FrequencySynthesizer {
                     } else {
                         U32::<FREQUENCY_READY_WIDTH>::ZERO
                     }
-                    .place::<FREQUENCY_READY_START>(read.written()),
+                    .place::<FREQUENCY_READY_START>(read.word),
                 )
             }
             _ => None,

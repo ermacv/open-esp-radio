@@ -9,7 +9,7 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::cold_handshake_control;
-use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
 
 /// The ready edge over `rest`.
 #[derive(Debug)]
@@ -38,22 +38,18 @@ impl<A> MacReadyEdge<A> {
 }
 
 impl<A: Answers> Answers for MacReadyEdge<A> {
-    fn kept(&self, write: &Write) -> u32 {
-        self.rest.kept(write)
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        self.rest.written(block, write);
     }
 
-    fn written(&self, write: &Write) {
-        self.rest.written(write);
-    }
-
-    fn answer(&self, read: &Read) -> u32 {
-        let word = self.rest.answer(read);
-        if read.region != self.region || read.offset != offset!(cold_handshake_control::OFFSET) {
-            return word;
-        }
-        match self.stands.get() {
-            true => word | cold_handshake_control::READY_MASK,
-            false => word & !cold_handshake_control::READY_MASK,
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.rest.read(block, read);
+        if read.region == self.region && read.offset == offset!(cold_handshake_control::OFFSET) {
+            let ready = match self.stands.get() {
+                true => cold_handshake_control::READY_MASK,
+                false => 0,
+            };
+            block.put(read.offset, cold_handshake_control::READY_MASK, ready);
         }
     }
 }

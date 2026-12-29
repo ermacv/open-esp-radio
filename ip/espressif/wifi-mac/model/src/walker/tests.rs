@@ -1,4 +1,4 @@
-use oer_portable_machine_model::{AsWritten, RunInstant, Width};
+use oer_portable_machine_model::{AsWritten, JournalLog, Width};
 use oer_portable_values_address_space::Address;
 use oer_portable_values_bounded::bits::U16;
 
@@ -55,7 +55,7 @@ fn region() -> Region {
 }
 
 /// The walker enabled over four armed descriptors, each linked to the next and the last to none.
-fn walks() -> (MacReceiveWalker<Rc<List>, AsWritten>, Rc<List>) {
+fn walks() -> (Log, Rc<List>) {
     let armed = WifiRxDmaDescriptorControl::ZERO
         .with_size(U16::constant::<{ SIZE as u16 }>())
         .with_owner();
@@ -64,33 +64,32 @@ fn walks() -> (MacReceiveWalker<Rc<List>, AsWritten>, Rc<List>) {
         descriptors: RefCell::new(links.map(|link| (armed, link, Vec::new())).to_vec()),
         taken: Cell::new(None),
     });
-    let walker = MacReceiveWalker::new(region(), Rc::clone(&list), AsWritten);
+    let log = Log::new(MacReceiveWalker::new(region(), Rc::clone(&list), AsWritten));
     assert_eq!(
-        walker.air(&[1; 100], Air::Unacknowledged),
+        log.answers().air(&[1; 100], Air::Unacknowledged),
         Fate::Lost,
         "it is off"
     );
-    write(&walker, BASE, at(0));
-    write(&walker, CONTROL, rx_control::WALKER_ENABLE_MASK);
-    (walker, list)
+    write(&log, BASE, at(0));
+    write(&log, CONTROL, rx_control::WALKER_ENABLE_MASK);
+    (log, list)
 }
 
-fn write(walker: &MacReceiveWalker<Rc<List>, AsWritten>, offset: Offset, value: u32) {
-    let mut write = Write {
-        region: region(),
-        offset,
-        width: Width::Word,
-        value,
-        word: value,
-        now: RunInstant::from_micros(0),
-    };
-    write.word = walker.kept(&write);
-    walker.written(&write);
+type Log = JournalLog<MacReceiveWalker<Rc<List>, AsWritten>>;
+
+fn write(log: &Log, offset: Offset, value: u32) {
+    // The memory is made at the first write.
+    let _made = log.block(region(), 0);
+    let (block, offset) = log
+        .block_at(region().base().checked_add(offset).unwrap())
+        .unwrap();
+    log.write_at(block, offset, Width::Word, value);
 }
 
 #[test]
 fn a_frame_goes_into_as_many_descriptors_as_it_takes_and_the_last_is_done() {
-    let (walker, list) = walks();
+    let (log, list) = walks();
+    let walker = log.answers();
     let unit: Vec<u8> = (0..200).collect();
     assert_eq!(walker.air(&unit, Air::Addressed), Fate::Stored);
     let list = list.descriptors.borrow();
@@ -103,7 +102,8 @@ fn a_frame_goes_into_as_many_descriptors_as_it_takes_and_the_last_is_done() {
 
 #[test]
 fn a_zero_link_takes_what_nobody_acknowledges_and_the_doorbell_sends_it_on() {
-    let (walker, list) = walks();
+    let (log, list) = walks();
+    let walker = log.answers();
     for _ in 0..3 {
         assert_eq!(walker.air(&[1; 100], Air::Addressed), Fate::Stored);
     }
@@ -116,7 +116,7 @@ fn a_zero_link_takes_what_nobody_acknowledges_and_the_doorbell_sends_it_on() {
     assert_eq!(walker.air(&[2; 100], Air::Unacknowledged), Fate::Stored);
     assert_eq!((walker.last.get(), walker.next.get()), (at(3), 0));
     let doorbell = rx_control::WALKER_ENABLE_MASK | rx_control::APPEND_DESCRIPTOR_RELOAD_MASK;
-    write(&walker, CONTROL, doorbell);
+    write(&log, CONTROL, doorbell);
     assert_eq!(walker.next.get(), 0, "nothing is linked behind it");
     {
         let mut list = list.descriptors.borrow_mut();
@@ -129,13 +129,14 @@ fn a_zero_link_takes_what_nobody_acknowledges_and_the_doorbell_sends_it_on() {
         Fate::Lost,
         "it stands until it is rung"
     );
-    write(&walker, CONTROL, doorbell);
+    write(&log, CONTROL, doorbell);
     assert_eq!(walker.next.get(), at(0));
 }
 
 #[test]
 fn a_buffer_that_was_taken_back_is_not_written_and_that_is_told() {
-    let (walker, list) = walks();
+    let (log, list) = walks();
+    let walker = log.answers();
     list.taken.set(Some(0));
     assert_eq!(walker.air(&[1; 100], Air::Addressed), Fate::Lost);
     assert_eq!(walker.refused(), [Refused::NotLent]);

@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
 use crate::registers::{
@@ -26,16 +26,16 @@ struct Chip {
 }
 
 impl Answers for Chip {
-    fn written(&self, _: &Write) {}
-    fn answer(&self, read: &Read) -> u32 {
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if usize::try_from(read.offset.get()).is_ok_and(|offset| offset == unit0_op::OFFSET) {
-            return if self.valid {
+            let valid = if self.valid {
                 unit0_op::TIMER_UNIT0_VALUE_VALID_MASK
             } else {
                 0
             };
+            block.set(read.offset, valid);
         }
-        read.written()
     }
 }
 

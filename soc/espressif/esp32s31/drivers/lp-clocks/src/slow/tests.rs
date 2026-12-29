@@ -8,7 +8,9 @@ use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
+use oer_portable_machine_model::{
+    Answers, BlockWords, Direction, JournalLog, Read, Unmarked, Write, offset,
+};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
@@ -124,7 +126,7 @@ const fn threshold(word: u32) -> u32 {
 }
 
 impl Answers for Counter {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         if write.region != regions::timg0::REGION {
             return;
         }
@@ -144,11 +146,11 @@ impl Answers for Counter {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != regions::timg0::REGION {
-            return read.written();
+            return;
         }
-        if read.offset == CONFIGURATION {
+        let word = if read.offset == CONFIGURATION {
             if self.started.get() {
                 self.samples.set(self.samples.get() + 1);
             }
@@ -161,7 +163,7 @@ impl Answers for Counter {
             } else {
                 U32::<RTC_CALI_START_CYCLING_WIDTH>::ZERO
             }
-            .place::<RTC_CALI_START_CYCLING_START>(read.written());
+            .place::<RTC_CALI_START_CYCLING_START>(read.word);
             if self.ready().is_some() {
                 U32::<RTC_CALI_RDY_WIDTH>::ONES
             } else {
@@ -181,10 +183,11 @@ impl Answers for Counter {
             } else {
                 U32::<RTC_CALI_TIMEOUT_WIDTH>::ZERO
             }
-            .place::<RTC_CALI_TIMEOUT_START>(read.written())
+            .place::<RTC_CALI_TIMEOUT_START>(read.word)
         } else {
-            read.written()
-        }
+            read.word
+        };
+        block.set(read.offset, word);
     }
 }
 

@@ -71,7 +71,7 @@ fn each_operation_is_its_register_operation() {
             |walker| walker.order_device_accesses(),
         ),
     ];
-    let answers: fn() -> Answer = || |read| read.written();
+    let answers: fn() -> Answer = || |read| read.word;
     for (name, held, register) in pairs {
         for fill in [0, u32::MAX] {
             let parted = compare_runs(
@@ -96,7 +96,7 @@ fn the_cursor_is_last_then_next() {
         } else if read.offset == offset!(rx_next_descriptor::OFFSET) {
             0xdef0_1250
         } else {
-            read.written()
+            read.word
         }
     });
     assert_eq!(
@@ -111,7 +111,7 @@ fn the_cursor_is_last_then_next() {
 /// The cursor's two reads, LAST and NEXT, a fence behind each.
 #[test]
 fn the_cursor_reads_its_two_words_in_order() {
-    let log = Log::new(Read::written);
+    let log = Log::new(|read| read.word);
     let (alone, whole) = {
         let log = &log;
         let block = Block::hooked_at(log, Unit);

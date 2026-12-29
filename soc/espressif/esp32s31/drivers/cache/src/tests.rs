@@ -4,7 +4,7 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
@@ -24,8 +24,8 @@ struct Stand {
 }
 
 impl Answers for Stand {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.caches.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.caches.written(block, write) {
             let mut all = self.started.borrow_mut();
             all.push(started);
             if all.len() == self.endless.get() {
@@ -34,8 +34,8 @@ impl Answers for Stand {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.caches.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.caches.read(block, read);
     }
 }
 

@@ -13,7 +13,7 @@ use oer_portable_crypto_modes::{
     rfc3394::{KeyUnwrapError, unwrap},
 };
 use oer_portable_machine_mmio::{Block as Registers, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use std::vec::Vec;
 
 /// The `STATE` codes the model answers, by their generated names.
@@ -164,7 +164,7 @@ fn element(at: usize, offset: usize, count: usize) -> Option<usize> {
 }
 
 impl Answers for Chip {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         assert_eq!(self.gate.get(), Gate::On, "a store with no clock");
         let at = usize::try_from(write.offset.get()).unwrap();
         if let Some(index) = element(at, key::OFFSET, key::COUNT) {
@@ -211,17 +211,16 @@ impl Answers for Chip {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         assert_eq!(self.gate.get(), Gate::On, "a read with no clock");
         let at = usize::try_from(read.offset.get()).unwrap();
         if at == state_word::OFFSET {
-            return self.status().get();
+            block.set(read.offset, self.status().get());
         }
         if let Some(index) = element(at, text_out::OFFSET, text_out::COUNT) {
             self.step(Step::Output);
-            return self.output.get()[index];
+            block.set(read.offset, self.output.get()[index]);
         }
-        read.written()
     }
 }
 

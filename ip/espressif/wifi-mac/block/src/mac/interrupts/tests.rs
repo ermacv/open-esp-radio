@@ -14,7 +14,7 @@ fn standing(read: &Read) -> u32 {
     if read.offset.get() as usize == crate::registers::raw::OFFSET {
         STANDING
     } else {
-        read.written()
+        read.word
     }
 }
 

@@ -7,7 +7,7 @@ mod model;
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, Instance};
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -76,19 +76,12 @@ enum Found {
 struct Run {
     log: JournalLog<ClockTree>,
     answered: Result<ClockStart, CpuClockFailure>,
-    /// The accesses the test made to leave the clock as found.
-    found: usize,
 }
 
 impl Run {
-    /// What the hardware saw from the bring-up's first write on.
+    /// What the hardware saw.
     fn seen(&self) -> Vec<Seen> {
-        self.log
-            .answers()
-            .seen()
-            .into_iter()
-            .skip_while(|seen| !matches!(seen, Seen::Update(..)))
-            .collect()
+        self.log.answers().seen()
     }
 
     /// The bring-up's writes, in order.
@@ -96,7 +89,6 @@ impl Run {
         self.log
             .accesses()
             .into_iter()
-            .skip(self.found)
             .filter(|access| access.direction == Direction::Write)
             .collect()
     }
@@ -132,11 +124,72 @@ impl Run {
     }
 }
 
-/// Leave the clock as `found` through the devices, then bring it up over
+/// An earlier stage's `change` of the block of `instance`, over a copy of its words.
+fn earlier<I: Instance>(log: &JournalLog<ClockTree>, instance: I, change: impl FnOnce(&mut [u32])) {
+    log.lend(instance, |block| {
+        let mut image = block.image();
+        change(&mut image);
+        block.replace(&image);
+    });
+}
+
+/// The clock as an earlier stage left it, `found`.
+fn leave(log: &JournalLog<ClockTree>, found: Found) {
+    let stage = |root, dividers| {
+        earlier(log, instances::HpSysClkrst, |words| {
+            let words = HpSysClkrstBootClock::host(words).expect("the copy holds the block");
+            BootClocks::new(words).stage(root, dividers);
+        });
+    };
+    let divide = |pair| {
+        earlier(log, instances::LpAonClkrst, |words| {
+            let words = LpAonClkrstCpll::host(words).expect("the copy holds the block");
+            CpllDivider::new(words).set_dividers(pair);
+        });
+    };
+    let other = CpllDividers {
+        feedback: 15,
+        reference: U32::constant::<2>(),
+    };
+    let slower = BusDividers { cpu: 3, ..DIVIDERS };
+    match found {
+        Found::Rom => {}
+        Found::Loader => {
+            stage(ROOT, slower);
+            divide(PAIR);
+        }
+        Found::OtherPair => {
+            stage(ROOT, DIVIDERS);
+            divide(other);
+        }
+        Found::OtherRoot => {
+            stage(CpuRoot::RcFast, DIVIDERS);
+            divide(PAIR);
+        }
+        Found::Wanted => {
+            stage(ROOT, DIVIDERS);
+            divide(PAIR);
+        }
+        Found::Fractional => {
+            stage(ROOT, DIVIDERS);
+            divide(PAIR);
+            earlier(log, instances::HpSysClkrst, |words| {
+                HpSysClkrstBootClock::host(words)
+                    .expect("the copy holds the block")
+                    .modify_cpu_freq_ctrl0(|word| {
+                        word.set_reg_cpu_clk_div_numerator(U32::constant::<1>());
+                    });
+            });
+        }
+    }
+}
+
+/// Leave the clock as `found`, then bring it up over
 /// the models.
 fn run(tree: ClockTree, found: Found) -> Run {
     let log = JournalLog::new(tree);
-    let (answered, found_at) = {
+    leave(&log, found);
+    let answered = {
         let log = &log;
         let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
             log,
@@ -156,45 +209,12 @@ fn run(tree: ClockTree, found: Found) -> Run {
             instances::Pmu,
         )));
         let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
-        let other = CpllDividers {
-            feedback: 15,
-            reference: U32::constant::<2>(),
-        };
-        let slower = BusDividers { cpu: 3, ..DIVIDERS };
-        match found {
-            Found::Rom => {}
-            Found::Loader => {
-                clocks.stage(ROOT, slower);
-                divider.set_dividers(PAIR);
-            }
-            Found::OtherPair => {
-                clocks.stage(ROOT, DIVIDERS);
-                divider.set_dividers(other);
-            }
-            Found::OtherRoot => {
-                clocks.stage(CpuRoot::RcFast, DIVIDERS);
-                divider.set_dividers(PAIR);
-            }
-            Found::Wanted => {
-                clocks.stage(ROOT, DIVIDERS);
-                divider.set_dividers(PAIR);
-            }
-            Found::Fractional => {
-                clocks.stage(ROOT, DIVIDERS);
-                divider.set_dividers(PAIR);
-                HpSysClkrstBootClock::new(Block::hooked_at(log, instances::HpSysClkrst))
-                    .modify_cpu_freq_ctrl0(|word| {
-                        word.set_reg_cpu_clk_div_numerator(U32::constant::<1>());
-                    });
-            }
-        }
-        let found_at = log.accesses().len();
         let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
             .expect("below the watchdog");
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-        let answered = bring_up(
+        bring_up(
             CpuClockDevices {
                 clocks: &mut clocks,
                 divider: &mut divider,
@@ -208,18 +228,13 @@ fn run(tree: ClockTree, found: Found) -> Run {
             Some(PAIR),
             WAITS,
             &deadline,
-        );
-        (answered, found_at)
+        )
     };
-    Run {
-        log,
-        answered,
-        found: found_at,
-    }
+    Run { log, answered }
 }
 
 fn tree(update: Update, calibration: Calibration) -> ClockTree {
-    ClockTree::new(0, update, calibration, Selector::Follows)
+    ClockTree::new(update, calibration, Selector::Follows)
 }
 
 /// The one set-up: the reset clock through one update, the pair, the ties
@@ -343,7 +358,6 @@ fn an_update_that_never_ends_is_a_named_timeout_after_its_one_start() {
 #[test]
 fn a_selector_that_does_not_read_back_is_a_readback_failure() {
     let tree = ClockTree::new(
-        0,
         Update::Completes,
         Calibration::Ends,
         Selector::StuckAtCrystal,

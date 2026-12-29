@@ -3,8 +3,8 @@
 //! names no device behind it.
 //!
 //! - A write of the command word that sets its user command starts a
-//!   transaction. The model takes it from the port's words as written,
-//!   read by the PAC's accessors over a copy of the block: the command
+//!   transaction. The model takes it from the block's words,
+//!   read by the PAC's accessors: the command
 //!   phase's value, the address, the dummy cycles and the bits of its
 //!   input ([`Started`]). The composition hands it to the device behind
 //!   the port and gives the port what the device answered
@@ -14,30 +14,23 @@
 //! - The data words read what the device answered to the last
 //!   transaction, or as written when it answered nothing.
 //! - The controller's reset ([`CommandPort::reset`]) ends a running
-//!   transaction and gives every word of the block its reset value, which
-//!   it reads until it is written.
+//!   transaction and gives every word of the block its reset value.
 //! - Every other word of the block reads as written.
 #![no_std]
 #![forbid(unsafe_code)]
 
-extern crate alloc;
-
-use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
-use oer_portable_machine_model::{Read, Region, Write, offset};
+use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    spi1_mem_c::{Spi1Flash, clock, cmd, ctrl, user, user1, user2, w},
+use oer_soc_espressif_esp32s31_pac::spi1_mem_c::{
+    Spi1Flash, clock, cmd, ctrl, user, user1, user2, w,
 };
 
 #[cfg(test)]
 mod tests;
-
-/// The words of the block a copy holds: its window.
-const WORDS: usize = instances::spi1::SIZE / 4;
 
 /// The port's data words.
 pub const DATA_WORDS: usize = 16;
@@ -48,12 +41,12 @@ pub const DATA_WORDS: usize = 16;
 /// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221 (`CTRL` 0x002ca00c,
 /// `CLOCK` 0x00030103, `USER` 0x80000000, `USER1` 0x5c000007, `USER2`
 /// 0x70000000, `TIMING_CALI` 0).
-const RESET: [(usize, u32); 5] = [
-    (ctrl::OFFSET, 0x002c_a00c),
-    (clock::OFFSET, 0x0003_0103),
-    (user::OFFSET, 0x8000_0000),
-    (user1::OFFSET, 0x5c00_0007),
-    (user2::OFFSET, 0x7000_0000),
+const RESET: [(Offset, u32); 5] = [
+    (offset!(ctrl::OFFSET), 0x002c_a00c),
+    (offset!(clock::OFFSET), 0x0003_0103),
+    (offset!(user::OFFSET), 0x8000_0000),
+    (offset!(user1::OFFSET), 0x5c00_0007),
+    (offset!(user2::OFFSET), 0x7000_0000),
 ];
 
 /// When a started transaction ends.
@@ -97,8 +90,6 @@ fn last<const WIDTH: u32, const N: usize>(field: U32<WIDTH>) -> Option<Index<N>>
 pub struct CommandPort {
     region: Region,
     completion: Completion,
-    /// Each word as it was last written or reset; `None` before either.
-    words: Box<[Cell<Option<u32>>]>,
     state: Cell<State>,
     /// The data words the device answered; none when it answered nothing.
     input: Cell<Option<[u32; DATA_WORDS]>>,
@@ -111,54 +102,34 @@ impl CommandPort {
         Self {
             region,
             completion,
-            words: (0..WORDS).map(|_| Cell::new(None)).collect(),
             state: Cell::new(State::Idle),
             input: Cell::new(None),
         }
     }
 
-    fn word(&self, offset: usize) -> Option<&Cell<Option<u32>>> {
-        self.words.get(offset / 4)
-    }
-
     /// The controller's reset: a running transaction ends, what the
-    /// device answered is gone, and every word reads its reset value until
-    /// it is written.
-    pub fn reset(&self) {
-        for word in &self.words {
-            word.set(Some(0));
-        }
+    /// device answered is gone, and every word of `block` has its reset value.
+    pub fn reset(&self, block: &mut BlockWords<'_>) {
+        block.fill(0);
         for (offset, value) in RESET {
-            if let Some(word) = self.word(offset) {
-                word.set(Some(value));
-            }
+            block.set(offset, value);
         }
         self.state.set(State::Idle);
         self.input.set(None);
     }
 
-    /// Told of `write`: a write of the block keeps its word; one of the
+    /// Told of `write`, which stands in `block`: one of the
     /// command word that sets the user command starts a transaction, which
     /// it returns.
-    pub fn written(&self, write: &Write) -> Option<Started> {
+    pub fn written(&self, block: &BlockWords<'_>, write: &Write) -> Option<Started> {
         if write.region != self.region {
             return None;
-        }
-        if let Some(word) = usize::try_from(write.offset.get())
-            .ok()
-            .and_then(|offset| self.word(offset))
-        {
-            word.set(Some(write.word));
         }
         if write.offset != offset!(cmd::OFFSET) {
             return None;
         }
-        let mut copy: Vec<u32> = self
-            .words
-            .iter()
-            .map(|word| word.get().unwrap_or(0))
-            .collect();
-        let view = Spi1Flash::host(&mut copy).ok()?;
+        let mut image = block.image();
+        let view = Spi1Flash::host(&mut image).ok()?;
         if !view.read_cmd().usr() {
             return None;
         }
@@ -188,24 +159,23 @@ impl CommandPort {
         self.input.set(input);
     }
 
-    /// The answer of `read` when it reads the block's command word, one
-    /// of its data words the device answered, or a word the reset gave
-    /// its value and nothing wrote since.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: the command word, or one of the data words that the device answered,
+    /// is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         if read.region != self.region {
-            return None;
+            return;
         }
         if read.offset == offset!(cmd::OFFSET) {
-            return Some(self.command_word(read.written()));
+            block.set(read.offset, self.command_word(read.word));
+            return;
         }
-        let offset = usize::try_from(read.offset.get()).ok()?;
-        let data = offset
-            .checked_sub(w::OFFSET)
-            .and_then(|bytes| Index::<DATA_WORDS>::new(bytes / 4).ok());
-        if let (Some(index), Some(input)) = (data, self.input.get()) {
-            return Some(index.read(&input));
+        let data = read.offset.get().checked_sub(offset!(w::OFFSET).get());
+        let data = data.and_then(|bytes| usize::try_from(bytes / 4).ok());
+        if let Some(index) = data.and_then(|index| Index::<DATA_WORDS>::new(index).ok())
+            && let Some(input) = self.input.get()
+        {
+            block.set(read.offset, index.read(&input));
         }
-        self.word(offset)?.get()
     }
 
     /// The command word: as written while the transaction runs, each

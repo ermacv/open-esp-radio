@@ -12,7 +12,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_tsens_block::registers::{Control, SIZE, clk_conf, ctrl};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_portable_time_values::Duration;
 
 use super::*;
@@ -51,7 +51,7 @@ impl Chip {
 }
 
 impl Answers for Chip {
-    fn written(&self, write: &Write) {
+    fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         match usize::try_from(write.offset.get()).unwrap() {
             clk_conf::OFFSET => {
                 let was = self.readout.replace(write.word);
@@ -66,9 +66,7 @@ impl Answers for Chip {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        read.written()
-    }
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 }
 
 type Log = JournalLog<Chip>;

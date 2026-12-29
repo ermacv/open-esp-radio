@@ -33,8 +33,8 @@ struct Fixture {
 }
 
 impl Answers for Fixture {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.port.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.port.written(block, write) {
             let mut seen = self.started.take();
             seen.push(started);
             self.started.set(seen);
@@ -42,8 +42,8 @@ impl Answers for Fixture {
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.port.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.port.read(block, read);
     }
 }
 

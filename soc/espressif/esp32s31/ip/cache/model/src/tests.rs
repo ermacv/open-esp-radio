@@ -2,7 +2,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalLog, Read, Region, Write};
+use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Region, Write};
 
 use super::*;
 
@@ -21,14 +21,14 @@ struct Alone {
 }
 
 impl Answers for Alone {
-    fn written(&self, write: &Write) {
-        if let Some(started) = self.caches.written(write) {
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        if let Some(started) = self.caches.written(block, write) {
             self.started.set(Some(started));
         }
     }
 
-    fn answer(&self, read: &Read) -> u32 {
-        self.caches.answer(read).unwrap_or_else(|| read.written())
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        self.caches.read(block, read);
     }
 }
 

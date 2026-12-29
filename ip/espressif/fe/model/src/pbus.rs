@@ -12,7 +12,9 @@ use oer_ip_espressif_fe_block::registers::pbus_command::{Path, Selector};
 use oer_ip_espressif_fe_block::registers::{
     self as fe, pbus_command, read_result_0, status_clock_force,
 };
-use oer_portable_machine_model::{Read, RunInstant, Write, host_idle::HostIdle, offset};
+use oer_portable_machine_model::{
+    BlockWords, Read, RunInstant, Write, host_idle::HostIdle, offset,
+};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
@@ -202,9 +204,16 @@ impl Pbus {
         }
     }
 
-    /// The answer of `read` if it reads the status word: what was written,
-    /// with the busy bit the script gives.
-    pub fn answer(&self, read: &Read) -> Option<u32> {
+    /// `read` comes: what the device holds then in a word of its own is put into `block`.
+    pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if let Some(word) = self.found(read) {
+            block.set(read.offset, word);
+        }
+    }
+
+    /// The word `read` finds if it is the status word, with the busy bit the script gives, or the
+    /// result.
+    fn found(&self, read: &Read) -> Option<u32> {
         if read.offset.get() / 4 == offset!(read_result_0::OFFSET).get() / 4 {
             // Both results are read-only fields: placed at their generated
             // starts over the word as written, each value's low bits that
@@ -217,7 +226,7 @@ impl Pbus {
             let first = U32::<BITS_9_17_OPAQUE_WIDTH>::field::<0>(u32::from(first));
             let second = U32::<RESULT_WINDOW_0_RX_DCO_WIDTH>::field::<0>(u32::from(second));
             return Some(second.place::<RESULT_WINDOW_0_RX_DCO_START>(
-                first.place::<BITS_9_17_OPAQUE_START>(read.written()),
+                first.place::<BITS_9_17_OPAQUE_START>(read.word),
             ));
         }
         if read.offset.get() / 4 != offset!(status_clock_force::OFFSET).get() / 4 {
@@ -232,7 +241,7 @@ impl Pbus {
             }
         };
         self.busy_at_last_read.set(Some(!idle));
-        with_fe_mut(read.written(), status_clock_force::OFFSET, |pbus| {
+        with_fe_mut(read.word, status_clock_force::OFFSET, |pbus| {
             pbus.modify_status_clock_force(|w| {
                 w.assign_busy(!idle);
             });

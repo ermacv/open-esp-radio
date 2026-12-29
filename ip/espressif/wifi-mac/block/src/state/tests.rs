@@ -66,7 +66,7 @@ fn same(
 ) {
     for fill in [0, u32::MAX] {
         let parted = compare_runs(
-            || Read::written as fn(&Read) -> u32,
+            || (|read| read.word) as fn(&Read) -> u32,
             |log| over(log, fill, &states),
             |log| over(log, fill, &expected),
         );
@@ -196,7 +196,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
 #[test]
 fn a_look_reads_the_answer_once() {
     for (fill, comes) in [(0, false), (u32::MAX, true)] {
-        let mut log = Log::marked(Read::written as fn(&Read) -> u32);
+        let mut log = Log::marked((|read| read.word) as fn(&Read) -> u32);
         over(&mut log, fill, |log, mac, _| {
             let looked = Starting(mac).look();
             assert_eq!(matches!(looked, Look::Ready(_)), comes);
