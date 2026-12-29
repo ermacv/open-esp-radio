@@ -19,7 +19,8 @@ use oer_hil_host_harness::{Case, Cx, Failure, Role, Scenario, check};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
     PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
-    Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
+    Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted,
+    Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_host_link_wire::Service as _;
 
