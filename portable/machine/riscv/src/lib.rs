@@ -352,8 +352,55 @@ pub mod passes {
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
     }
 
+    /// What lies where: the buffers that are out, the datagrams in the socket's lane, those in the core,
+    /// the blocks that the program was given and did not take, and whether the network's turn runs.
+    pub const OUT: usize = 0;
+    pub const LANE: usize = 1;
+    pub const CORE: usize = 2;
+    pub const GRANTED: usize = 3;
+    pub const TURN: usize = 4;
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static LIES: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+
+    pub fn more(at: usize) {
+        LIES[at].fetch_add(1, Relaxed);
+    }
+
+    pub fn less(at: usize) {
+        let _ = LIES[at].fetch_update(Relaxed, Relaxed, |lies| lies.checked_sub(1));
+    }
+
+    /// A chain of `frames` starts on a free air: of the single things, 8 counts them, 9 those of 28 and
+    /// more, and of the others 10 where a buffer was out, 11 where a datagram lay with the network, 12
+    /// where the program had a block, 13 where it had none; 14 where the network's turn ran, and 15
+    /// their frames.
+    pub fn starts(frames: usize) {
+        add(3, 8, 1);
+        if frames >= 28 {
+            return add(3, 9, 1);
+        }
+        let lies = |at: usize| LIES[at].load(Relaxed) != 0;
+        let whose = if lies(OUT) {
+            10
+        } else if lies(LANE) || lies(CORE) {
+            11
+        } else if lies(GRANTED) {
+            12
+        } else {
+            13
+        };
+        add(3, whose, 1);
+        if lies(TURN) {
+            add(3, 14, 1);
+        }
+        add(3, 15, frames as u32);
+        add(3, 16 + (frames.saturating_sub(1) / 2).min(13), 1);
+    }
+
     /// The engine took an answer.
     pub fn takes() {
+        less(OUT);
         NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);
     }
 

@@ -426,6 +426,8 @@ impl<
     fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
         #[cfg(target_arch = "riscv32")]
         oer_portable_machine_riscv::passes::count(0);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::more(oer_portable_machine_riscv::passes::OUT);
         self.send(Down::Grant(grant));
     }
 

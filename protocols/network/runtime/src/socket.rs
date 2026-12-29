@@ -616,6 +616,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// A reservation that came, if any.
     fn take_reserved(&mut self) -> Option<Block<'m, B, SIZE>> {
         let block = self.told.grants.take()?;
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::less(oer_portable_machine_riscv::passes::GRANTED);
         self.asked = self.asked.saturating_sub(1);
         self.refill();
         Some(block)
@@ -752,6 +754,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         credit.held.set(Held::Runs);
         credit.came.take();
         permit.send(Request::Send { tag, remote, block });
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::more(oer_portable_machine_riscv::passes::LANE);
         Ok(Observer {
             credit,
             freed: &credits.freed,

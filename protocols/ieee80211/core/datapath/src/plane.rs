@@ -790,6 +790,11 @@ impl<X> Linked<X> {
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
                 }
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::starts(match &head {
+                    Head::Joining(joining) => joining.count,
+                    _ => 1,
+                });
                 self.bounded(category, &head);
                 if let (Head::Given(id, ..), Some(came)) = (head, came) {
                     *came = Came::Went(id);
@@ -890,6 +895,8 @@ impl<X> Linked<X> {
     /// The chain of `category` that was ready went, its last number `last`: it is the one given last.
     pub(crate) fn next_went(&mut self, category: WmmAccessCategory, last: SequenceNumber) {
         *self.given.at_mut(category) = last;
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(30);
     }
 
     /// What the last aggregate of `category` costs the air.

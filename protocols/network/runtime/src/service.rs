@@ -1099,7 +1099,11 @@ impl<
             } else {
                 Turn::Full
             };
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::more(oer_portable_machine_riscv::passes::TURN);
             let turned = self.turn(port, now, kind, events);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::less(oer_portable_machine_riscv::passes::TURN);
             only_frames = turned == Turned::Packets;
             if turned != Turned::Wait {
                 // The turn left work no wake will name: the next turn
@@ -1399,12 +1403,20 @@ impl<
                     }
                 }
                 Request::Send { tag, remote, block } => {
+                    #[cfg(target_arch = "riscv32")]
+                    oer_portable_machine_riscv::passes::less(
+                        oer_portable_machine_riscv::passes::LANE,
+                    );
                     let Some(Open { id: socket, .. }) = bound.stands.open() else {
                         bound.unsent(tag, Sent::Ended(Outcome::Closed));
                         continue;
                     };
                     match self.owner.send(now, socket, remote, block) {
                         Ok(command) => {
+                            #[cfg(target_arch = "riscv32")]
+                            oer_portable_machine_riscv::passes::more(
+                                oer_portable_machine_riscv::passes::CORE,
+                            );
                             if let Some(place) = command.work().place() {
                                 *place.slot(&mut bound.commands) = Commanded::Runs(command, tag);
                             }
@@ -1523,6 +1535,10 @@ impl<
                 tally.steps(),
             ) {
                 Ok(transmitted) => {
+                    #[cfg(target_arch = "riscv32")]
+                    oer_portable_machine_riscv::passes::less(
+                        oer_portable_machine_riscv::passes::CORE,
+                    );
                     moved = true;
                     frames = frames.saturating_add(1);
                     if is_prompt(P::priority(transmitted.dscp)) {
@@ -1807,6 +1823,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             return Granted::Nothing;
         };
         open.reserving = open.reserving.saturating_sub(1);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::more(oer_portable_machine_riscv::passes::GRANTED);
         self.ending.0.told.grants(block);
         Granted::Block
     }

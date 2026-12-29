@@ -3640,6 +3640,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
@@ -3926,6 +3927,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "heapless",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
