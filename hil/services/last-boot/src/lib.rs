@@ -106,7 +106,10 @@ pub struct Started {
     /// Hart 0's reset cause as each start read it since the program was last asked to refuse,
     /// the first refusal's first and this one's last, as many as are kept; zero after them.
     pub causes: [u8; CAUSES],
+    pub gates: [u32; GATES],
 }
+
+pub const GATES: usize = 19;
 
 /// Say that this start is well.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

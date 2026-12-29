@@ -79,6 +79,46 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     static CAME: [u32; 1 + CAUSES];
 }
 
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The gates' measure: the magic, then of each gate the step before the access and the words read.
+    static GATES: [u32; service::GATES];
+}
+const MAGIC: u32 = 0xa7b1_0762;
+
+fn gates(
+    radio: &mut oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
+) -> [u32; service::GATES] {
+    let put = |at: usize, word: u32| {
+        if let Some(mut kept) = GATES.try_lock()
+            && let Some(place) = kept.get_mut(at)
+        {
+            *place = word;
+        }
+        oer_portable_machine_riscv::fence();
+    };
+    let kept = || GATES.try_lock().map_or([0; service::GATES], |kept| *kept);
+    if kept()[0] != MAGIC {
+        (1..service::GATES).for_each(|at| put(at, 0));
+        put(0, MAGIC);
+    }
+    for of in 0..3_u32 {
+        let base = 1 + 6 * of as usize;
+        if kept()[base] != 0 {
+            continue;
+        }
+        let mut at = base + 1;
+        radio.measure_gate(
+            of,
+            |step| put(base, step),
+            |word| {
+                put(at, word);
+                at += 1;
+            },
+        );
+    }
+    kept()
+}
+
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// What the host asked, on its way to the future that ends the program.
@@ -127,6 +167,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         alarm,
         trap,
     } = irq;
+    let mut chip = chip;
+    let gates = gates(&mut chip.radio);
     let brownout = switched(chip.brownout);
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -136,6 +178,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             .and_then(|counted| u32::try_from(counted.as_micros()).ok())
             .unwrap_or(u32::MAX),
         causes,
+        gates,
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();

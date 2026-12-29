@@ -70,6 +70,70 @@ pub struct RadioHardware<P: RadioPlaces = ChipPlaces> {
     partitions: RadioPartitions<P>,
 }
 
+impl RadioHardware<ChipPlaces> {
+    /// A measure, not merged: `of` 0: `CLK_CONF_POWER_ST` behind the modem's register bus; 1: the analog master's
+    /// `I2C0_CTRL1` behind its gate; 2: the first word of its command memory behind the same.
+    #[expect(unsafe_code, reason = "a measure, not merged")]
+    pub fn measure_gate(&mut self, of: u32, mut step: impl FnMut(u32), mut read: impl FnMut(u32)) {
+        use crate::power::clock::Dependency;
+        use oer_soc_espressif_family_radio_modem_clock::RegisterPort as _;
+        fn load(at: usize) -> u32 {
+            let word: *const u32 = core::ptr::with_exposed_provenance(at);
+            // SAFETY: a measure: a mapped register of the modem, which nobody else reaches meanwhile.
+            let read = unsafe { word.read_volatile() };
+            oer_portable_machine_riscv::fence();
+            read
+        }
+        fn store(at: usize, value: u32) {
+            let word: *mut u32 = core::ptr::with_exposed_provenance_mut(at);
+            // SAFETY: as above.
+            unsafe { word.write_volatile(value) };
+            oer_portable_machine_riscv::fence();
+        }
+        let radio = &mut self.partitions.shared.radio_phy;
+        let bus = radio.publish_modem_power_state();
+        radio.open(Dependency::Pll160AndModemSource, &bus);
+        radio.open(Dependency::AnalogI2cMaster, &bus);
+        let (at, one, two) = match of {
+            0 => (0x2010_9c0c, 0x5555_5500, 0x6666_6600),
+            1 => (0x2010_f824, 0x155, 0x2aa),
+            _ => (0x2010_fc00, 0x1234_5678, 0x0abc_def0),
+        };
+        step(1);
+        let found = load(at);
+        read(found);
+        step(2);
+        store(at, one);
+        read(load(at));
+        if of == 0 {
+            radio.peripherals.modem_clocks.close_register_bus();
+        } else {
+            radio.close(Dependency::AnalogI2cMaster, &bus);
+        }
+        oer_portable_machine_riscv::fence();
+        step(3);
+        read(load(at));
+        step(4);
+        store(at, two);
+        step(5);
+        read(load(at));
+        step(6);
+        if of == 0 {
+            radio.peripherals.modem_clocks.open_register_bus();
+        } else {
+            radio.open(Dependency::AnalogI2cMaster, &bus);
+        }
+        oer_portable_machine_riscv::fence();
+        step(7);
+        read(load(at));
+        store(at, found);
+        radio.close(Dependency::AnalogI2cMaster, &bus);
+        radio.close(Dependency::Pll160AndModemSource, &bus);
+        radio.withdraw_modem_power_state(bus);
+        step(9);
+    }
+}
+
 impl<P: RadioPlaces> RadioHardware<P> {
     /// The temperature sensor's SAR power and reset word, before the
     /// split ([`SensorSupply::observe_power_word`]). Writes nothing.

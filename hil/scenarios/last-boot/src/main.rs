@@ -50,6 +50,10 @@ const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[
     Case {
+        name: "two-gates",
+        run: two_gates,
+    },
+    Case {
         name: "each-end-is-told",
         run,
     },
@@ -604,6 +608,26 @@ fn cuts(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+fn two_gates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for round in 0..2 {
+        cx.power_cycle()?;
+        for start in 0..3 {
+            let started = cx.call(AskStart, ANSWER)?;
+            for (of, words) in ["syscon", "master", "memory"]
+                .iter()
+                .zip(started.gates.get(1..).unwrap_or_default().chunks(6))
+            {
+                cx.measure(
+                    format!("gates/{round}/{start}/{of}"),
+                    serde_json::json!(format!("{words:08x?}")),
+                );
+            }
+            cx.reset()?;
+        }
+    }
+    Ok(())
+}
+
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut differ = Vec::new();
     for step in STEPS {
@@ -734,6 +758,7 @@ mod tests {
             let started = Started {
                 after_micros,
                 causes: [0; CAUSES],
+                gates: [0; oer_hil_services_last_boot::GATES],
             };
             assert_eq!(began_untimely(act, &started).is_none(), timely);
         }
