@@ -144,6 +144,83 @@ pub struct EccSurroundings {
 }
 
 impl EccParts {
+    /// Measure the accelerator behind the power of its memories: a word of the first memory, one of the last and one of
+    /// control, with the power on, off, and on again. `step` is told each access before it is made, `read` each word.
+    pub fn measure_memories(
+        &mut self,
+        clock: &EccClock<'_>,
+        mut step: impl FnMut(u32),
+        mut read: impl FnMut(u32),
+    ) {
+        use oer_ip_espressif_ecc_block::registers::free::Free;
+        use oer_portable_machine_mmio::Fence;
+        use oer_portable_values_bounded::Index;
+        const FIRST: Index<12> = Index::constant::<0>();
+        const LAST: Index<12> = Index::constant::<11>();
+        self.memories.power_up();
+        clock.run_from_reset();
+        let clocked = EccClocked(());
+        let mut engine = self.engine.opened(&clocked);
+        step(1);
+        engine.modify_k(FIRST, |w| {
+            w.set_data(0x5a5a_1234);
+        });
+        engine.modify_qz(LAST, |w| {
+            w.set_data(0x3c3c_5678);
+        });
+        engine.modify_free(|w| {
+            w.set_free(Free::Held);
+        });
+        engine.order(Fence::All);
+        step(2);
+        read(engine.read_k(FIRST).data());
+        read(engine.read_qz(LAST).data());
+        read(u32::from(engine.read_free().free() == Free::Held));
+        step(3);
+        self.memories.power_down();
+        let power = self.memories.read();
+        read(
+            power.ecc_mem_lp_mode().get()
+                | u32::from(power.ecc_mem_lp_en()) << 2
+                | u32::from(power.ecc_mem_lp_force_ctrl()) << 3,
+        );
+        step(4);
+        read(engine.read_k(FIRST).data());
+        step(5);
+        read(engine.read_qz(LAST).data());
+        step(6);
+        engine.modify_k(FIRST, |w| {
+            w.set_data(0xa5a5_4321);
+        });
+        engine.order(Fence::All);
+        step(7);
+        read(engine.read_k(FIRST).data());
+        step(8);
+        read(u32::from(engine.read_free().free() == Free::Held));
+        step(9);
+        engine.modify_free(|w| {
+            w.set_free(Free::Free);
+        });
+        engine.order(Fence::All);
+        step(10);
+        read(u32::from(engine.read_free().free() == Free::Held));
+        step(11);
+        self.memories.power_up();
+        read(engine.read_k(FIRST).data());
+        read(engine.read_qz(LAST).data());
+        read(u32::from(engine.read_free().free() == Free::Held));
+        step(12);
+        engine.modify_k(FIRST, |w| {
+            w.set_data(0x1357_2468);
+        });
+        engine.order(Fence::All);
+        read(engine.read_k(FIRST).data());
+        step(13);
+        clock.close();
+        self.memories.power_down();
+        step(14);
+    }
+
     pub(crate) fn new(parts: EccPeripherals) -> Self {
         Self {
             engine: parts.ecc_engine,

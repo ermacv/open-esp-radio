@@ -79,6 +79,58 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     static CAME: [u32; 1 + CAUSES];
 }
 
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// ECC's memories: the step before the access under [`MAGIC`], the runs, the words read.
+    static MEMORIES: [u32; service::MEASURED];
+}
+/// What tells a step of [`MEMORIES`]'s from any other word.
+const MAGIC: u32 = 0xecc1_0000;
+const DONE: u32 = MAGIC | 14;
+
+/// Measure ECC behind the power of its memories, unless a run before this one stopped at an access: its step is kept.
+fn measured(
+    ecc: &mut oer_soc_espressif_esp32s31_hal::peripherals::ecc::EccParts,
+    clocks: &mut oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::CryptoClocks,
+) -> [u32; service::MEASURED] {
+    use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::CryptoSource;
+    let put = |at: usize, word: u32| {
+        if let Some(mut kept) = MEMORIES.try_lock()
+            && let Some(place) = kept.get_mut(at)
+        {
+            *place = word;
+        }
+        oer_portable_machine_riscv::fence();
+    };
+    let kept = || {
+        MEMORIES
+            .try_lock()
+            .map_or([0; service::MEASURED], |kept| *kept)
+    };
+    let [step, runs, ..] = kept();
+    if step & 0xffff_0000 == MAGIC && step != DONE {
+        return kept();
+    }
+    put(
+        1,
+        if step == DONE {
+            runs.wrapping_add(1)
+        } else {
+            1
+        },
+    );
+    let mut at = 2;
+    let mut on = clocks.on(CryptoSource::Crystal);
+    ecc.measure_memories(
+        &on.lend().ecc,
+        |step| put(0, MAGIC | step),
+        |word| {
+            put(at, word);
+            at = at.wrapping_add(1);
+        },
+    );
+    kept()
+}
+
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// What the host asked, on its way to the future that ends the program.
@@ -136,9 +188,16 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             .and_then(|counted| u32::try_from(counted.as_micros()).ok())
             .unwrap_or(u32::MAX),
         causes,
+        measured: [0; service::MEASURED],
     };
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (_clocks, shares) = chip.clocks.running();
+    let mut ecc = chip.ecc;
+    let mut crypto = chip.crypto_clocks.sharing(shares.crypto);
+    let started = Started {
+        measured: measured(&mut ecc, &mut crypto),
+        ..started
+    };
     let mut device = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
