@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "sections";
+pub(crate) const KEY: &str = "sections";
 
 /// A memory as the manifest names it.
 #[derive(Clone, Copy, Deserialize)]
@@ -47,28 +47,14 @@ struct Place {
     from: Option<Memory>,
 }
 
-/// What `package`, in the workspace at `root`, says of its sections.
+/// What `package` says of its sections, the chip's choice where it says nothing.
 ///
 /// # Errors
 ///
-/// `cargo metadata` fails, or as [`of_metadata`].
-pub(crate) fn declared(
-    parent: oer_os_process::Parent,
-    root: &std::path::Path,
-    package: &str,
-) -> Result<ImageSections> {
-    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
-}
-
-/// What `package` says in the workspace `metadata`, as [`declared`].
-///
-/// # Errors
-///
-/// The workspace has no `package`, or its word is malformed or names a place that
-/// no program runs in yet.
-pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<ImageSections> {
+/// Its word is malformed or names a place that no program runs in yet.
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<ImageSections> {
     let mut sections = ImageSections::default();
-    let Some(declared) = crate::manifest::declared(metadata, package, KEY)? else {
+    let Some(declared) = declared else {
         return Ok(sections);
     };
     let entries = declared
@@ -109,25 +95,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn read(value: &Value) -> Result<ImageSections> {
-        let metadata = json!({"packages": [
-            {"name": "image", "metadata": {"open-radio": {"sections": value}}},
-        ]});
-        of_metadata(&metadata, "image")
-    }
-
     #[test]
     fn each_section_is_read_by_itself_in_both_forms() {
-        let plain = json!({"packages": [{"name": "plain", "metadata": null}]});
-        assert_eq!(
-            of_metadata(&plain, "plain").unwrap(),
-            ImageSections::default()
-        );
-        let read = read(&json!({
-            "bss": "sram",
-            "data": { "runs": "sram", "from": "psram" },
-            "rodata": "psram",
-        }))
+        assert_eq!(read("plain", None).unwrap(), ImageSections::default());
+        let read = read(
+            "image",
+            Some(&json!({
+                "bss": "sram",
+                "data": { "runs": "sram", "from": "psram" },
+                "rodata": "psram",
+            })),
+        )
         .unwrap();
         assert_eq!(
             read,
@@ -164,7 +142,7 @@ mod tests {
                 "no octets lie in the SRAM",
             ),
         ] {
-            let error = read(&value).unwrap_err().to_string();
+            let error = read("image", Some(&value)).unwrap_err().to_string();
             assert!(error.contains(says), "{value}: {error}");
         }
     }

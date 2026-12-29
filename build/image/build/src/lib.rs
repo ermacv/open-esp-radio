@@ -42,7 +42,7 @@ pub mod images;
 mod installed_trap;
 pub mod instrumentation;
 mod large_values;
-mod manifest;
+pub mod manifest;
 pub mod panic_budget;
 pub mod probe;
 mod radio;
@@ -155,15 +155,14 @@ impl Application {
 /// classes and the stack choices its application makes.
 pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> {
     let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
+    let application = &spec.application;
+    let manifest = manifest::Manifest::read(parent, &spec.root, &application.package)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
-    let (harts, paint) = harts::declared(parent, &spec.root, &spec.application, &profile)?;
-    let sections = sections::declared(parent, &spec.root, &spec.application.package)?;
-    let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
-    let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
-    let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
-    let cached_polls = cached_polls::declared(parent, &spec.root, &spec.application.package)?;
-    let reviews = stack_reviews::declared(parent, &spec.root, &spec.application.package)?;
+        manifest.instrumentation(&application.features, application.default_features)?;
+    let harts = manifest.harts(&profile)?;
+    let paint = manifest.paint()?;
+    let panics = manifest.panics()?;
+    let declared = &manifest.declared;
     // The bundle's output is this build's alone; the host's file system
     // holds it.
     let lease = exclusion::lease(&spec.output)?;
@@ -183,20 +182,23 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
             instrumentation: &instrumentation,
             harts: &harts,
             paint,
-            sections,
-            installed: &installed,
-            cached_polls: &cached_polls,
-            reviews: &reviews,
+            sections: declared.sections,
+            installed: &declared.installed,
+            cached_polls: &declared.cached_polls,
+            reviews: &declared.reviews,
             panics: &panics,
-            hot,
+            hot: declared.hot,
+            radio: declared.radio,
+            console: declared.console,
         },
         |input, bundle| staged::cargo(parent, input, bundle),
     )
 }
 
-/// What one image build made: its bundle and its record.
+/// What one image build made: its bundle and its record, and what the image's console speaks.
 #[derive(Debug)]
 pub struct Built {
+    pub console: console::Console,
     pub bundle: oer_build_image_bundle::ImageBundle,
     pub report: oer_build_image_report::Report,
 }
@@ -227,11 +229,13 @@ pub fn check(parent: oer_os_process::Parent, spec: &ImageSpec, check: RuntimeChe
         return Err("a runtime check builds no image; its gates need a build".into());
     }
     let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
-    let (harts, _) = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let application = &spec.application;
+    let manifest = manifest::Manifest::read(parent, &spec.root, &application.package)?;
+    let harts = manifest.harts(&profile)?;
     let policy = StackPolicy::load(&oer_os_files::Host, &spec.root.join(&spec.stack_policy))?
         .for_image(&harts)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
+        manifest.instrumentation(&application.features, application.default_features)?;
     let cache = compile_cache(&spec.root, &instrumentation);
     // The image linker the flags name is this checkout's.
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -242,6 +246,7 @@ pub fn check(parent: oer_os_process::Parent, spec: &ImageSpec, check: RuntimeChe
         check.subcommand(),
         &policy,
         &instrumentation,
+        manifest.declared.radio,
     )?;
     command.env("CARGO_TARGET_DIR", &cache);
     cargo::ensure_fetched(parent, &spec.root)?;
@@ -278,7 +283,7 @@ pub fn profile(
 }
 
 /// The Cargo `subcommand` (`build`, `check` or `clippy`) of `spec`'s runtime with the
-/// image compiler of `policy` and the classes of `instrumentation`: the
+/// image compiler of `policy`, the classes of `instrumentation` and the numbers of its `radio`: the
 /// application package for the chip's target with the firmware profile, its
 /// features alone, against the committed pins.
 fn runtime_command(
@@ -288,6 +293,7 @@ fn runtime_command(
     subcommand: &str,
     policy: &StackPolicy,
     instrumentation: &instrumentation::Instrumentation,
+    radio: Option<oer_build_image_radio::Numbers>,
 ) -> Result<oer_os_process::Program> {
     let application = &spec.application;
     let mut command = cargo::command(parent);
@@ -315,7 +321,7 @@ fn runtime_command(
             None => command.env_remove(name),
         };
     }
-    radio::hand(parent, &mut command, &spec.root, &application.package)?;
+    radio::hand(&mut command, radio)?;
     hand_seed(&mut command, spec.layout_seed);
     link_inputs(&mut command, profile);
     crate::compiler::configure(

@@ -1,16 +1,244 @@
 //! What an application package declares under its
 //! `[package.metadata.open-radio]`, read from `cargo metadata`.
+//!
+//! [`Manifest`] is all of it, read once a build: each part in the type of the module whose it is. A key that nobody
+//! asks for is refused with the names of those that are, and so is one inside a part, by the part's own type: a
+//! misspelt key would else build another image than the one that was asked for.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use oer_os_process::Parent;
 
+use oer_build_chip_profile::image_sections::ImageSections;
+use oer_build_image_checks::{
+    linker::hot::Level, panics::Budget, roots::InstalledTrap, stack::CoverageReview,
+};
 use serde_json::Value;
 
-use crate::Result;
+use crate::{
+    Result, cached_polls, console, harts, hot, installed_trap, instrumentation, panic_budget,
+    radio, sections, stack_reviews,
+};
+
+/// The table's name in a manifest.
+const TABLE: &str = "package.metadata.open-radio";
+
+/// A table of a manifest whose keys are asked for one by one.
+pub(crate) struct Table<'a> {
+    /// Its name, for a message.
+    name: String,
+    left: BTreeMap<&'a str, &'a Value>,
+    known: Vec<&'static str>,
+}
+
+impl<'a> Table<'a> {
+    /// The table `name` of `package`, empty where it is not declared.
+    ///
+    /// # Errors
+    ///
+    /// It is no table.
+    pub(crate) fn of(package: &str, name: &str, declared: Option<&'a Value>) -> Result<Self> {
+        let left = match declared {
+            None | Some(Value::Null) => BTreeMap::new(),
+            Some(declared) => declared
+                .as_object()
+                .ok_or_else(|| format!("{package}: `{name}` is a table, not {declared}"))?
+                .iter()
+                .map(|(key, value)| (key.as_str(), value))
+                .collect(),
+        };
+        Ok(Self {
+            name: format!("{package}: `{name}`"),
+            left,
+            known: Vec::new(),
+        })
+    }
+
+    /// What the table says under `key`, which is a key of it from here on.
+    pub(crate) fn take(&mut self, key: &'static str) -> Option<&'a Value> {
+        self.known.push(key);
+        self.left.remove(key).filter(|value| !value.is_null())
+    }
+
+    /// Every key of it was asked for.
+    ///
+    /// # Errors
+    ///
+    /// One was not: the refusal names it and those that were.
+    pub(crate) fn ended(self) -> Result<()> {
+        let Some(unknown) = self.left.keys().next() else {
+            return Ok(());
+        };
+        Err(format!(
+            "{} has no key `{unknown}`; it has {}",
+            self.name,
+            self.known
+                .iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .into())
+    }
+}
+
+/// What a package declares, each part read by the module whose it is.
+#[derive(Debug)]
+pub(crate) struct Declared {
+    pub(crate) console: console::Console,
+    pub(crate) instrumentation: instrumentation::Declared,
+    pub(crate) harts: Option<harts::Declared>,
+    pub(crate) sections: ImageSections,
+    pub(crate) hot: Option<Level>,
+    pub(crate) installed: Vec<InstalledTrap>,
+    pub(crate) cached_polls: Vec<String>,
+    pub(crate) reviews: Vec<CoverageReview>,
+    pub(crate) radio: Option<oer_build_image_radio::Numbers>,
+    /// None where the package declares none, which an image's build refuses.
+    pub(crate) budget: Option<Budget>,
+}
+
+impl Declared {
+    /// What `package` declares in the table `declared`.
+    ///
+    /// # Errors
+    ///
+    /// A key that nobody knows, at whatever depth, or a part that is not of its form.
+    pub(crate) fn of(package: &str, declared: Option<&Value>) -> Result<Self> {
+        let mut table = Table::of(package, TABLE, declared)?;
+        let console = table.take(console::KEY);
+        let own = table.take(instrumentation::KEY);
+        let features = table.take(instrumentation::FEATURES);
+        let harts = table.take(harts::KEY);
+        let sections = table.take(sections::KEY);
+        let hot = table.take(hot::KEY);
+        let installed = table.take(installed_trap::KEY);
+        let cached_polls = table.take(cached_polls::KEY);
+        let reviews = table.take(stack_reviews::KEY);
+        let radio = table.take(radio::KEY);
+        let budget = table.take(panic_budget::KEY);
+        // The two that are no word to an image: the layer tests' and `cargo hil`'s.
+        let _: Option<&Value> = table.take("layer");
+        let _: Option<&Value> = table.take("hil-scenario");
+        table.ended()?;
+        Ok(Self {
+            console: console::read(package, console)?,
+            instrumentation: instrumentation::Declared::read(package, own, features)?,
+            harts: harts
+                .map(|harts| harts::Declared::read(package, harts))
+                .transpose()?,
+            sections: sections::read(package, sections)?,
+            hot: hot::read(package, hot)?,
+            installed: installed_trap::read(package, installed)?,
+            cached_polls: cached_polls::read(package, cached_polls)?,
+            reviews: stack_reviews::read(package, reviews)?,
+            radio: radio::read(package, radio)?,
+            budget: budget
+                .map(|budget| panic_budget::read(package, budget))
+                .transpose()?,
+        })
+    }
+}
+
+/// Whether `package`, whose manifest has the table `declared`, says there nothing that nobody knows: the rule that
+/// the layer tests hold every package of the tree to, those that no pipeline builds among them.
+///
+/// # Errors
+///
+/// As a build of the package refuses it.
+pub fn check(package: &str, declared: &toml::Value) -> Result<()> {
+    Declared::of(package, Some(&serde_json::to_value(declared)?)).map(drop)
+}
+
+/// An application package of the workspace, with what its manifest declares.
+#[derive(Debug)]
+pub(crate) struct Manifest {
+    /// The workspace's `cargo metadata`.
+    workspace: Value,
+    package: String,
+    pub(crate) declared: Declared,
+}
+
+impl Manifest {
+    /// The manifest of `package` in the workspace at `root`. A build reads it once.
+    ///
+    /// # Errors
+    ///
+    /// `cargo metadata` fails, the workspace has no `package`, or as [`Declared::of`].
+    pub(crate) fn read(parent: Parent, root: &Path, package: &str) -> Result<Self> {
+        Self::of(workspace_metadata(parent, root)?, package)
+    }
+
+    /// The manifest of `package` in the `workspace`'s metadata.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`].
+    pub(crate) fn of(workspace: Value, package: &str) -> Result<Self> {
+        let declared = entry(&workspace, package)?
+            .get("metadata")
+            .and_then(|metadata| metadata.get("open-radio"));
+        Ok(Self {
+            declared: Declared::of(package, declared)?,
+            package: package.to_owned(),
+            workspace,
+        })
+    }
+
+    /// The harts the image runs on the chip of `profile`, ascending.
+    ///
+    /// # Errors
+    ///
+    /// The declaration names a hart outside the chip or one twice, or omits the boot hart.
+    pub(crate) fn harts(
+        &self,
+        profile: &oer_build_chip_profile::Profile,
+    ) -> Result<Vec<oer_build_chip_profile::image_harts::ImageHart>> {
+        harts::of_chip(&self.package, self.declared.harts.as_ref(), profile)
+    }
+
+    /// Whether the image's start paints its stacks.
+    ///
+    /// # Errors
+    ///
+    /// None once the manifest was read.
+    pub(crate) fn paint(&self) -> Result<oer_build_chip_profile::policy::StackPaint> {
+        harts::paint(&self.workspace, &self.package)
+    }
+
+    /// The classes of a build with `features`, and with the package's defaults when `default_features`.
+    ///
+    /// # Errors
+    ///
+    /// The declaration has a table for a feature that the package has not.
+    pub(crate) fn instrumentation(
+        &self,
+        features: &[String],
+        default_features: bool,
+    ) -> Result<instrumentation::Instrumentation> {
+        self.declared.instrumentation.of_build(
+            &self.package,
+            &package_features(&self.workspace, &self.package)?,
+            &enabled_features(&self.workspace, &self.package, features, default_features)?,
+        )
+    }
+
+    /// The panic check's contract of the image.
+    ///
+    /// # Errors
+    ///
+    /// The image declares no budget.
+    pub(crate) fn panics(&self) -> Result<oer_build_image_checks::panics::Contract> {
+        panic_budget::contract(
+            &self.workspace,
+            &self.package,
+            self.declared.budget.as_ref(),
+        )
+    }
+}
 
 /// The workspace's `cargo metadata --format-version 1`.
-pub(crate) fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
+fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
     let output = crate::output(
         parent,
         crate::cargo::command(parent).current_dir(root).args([
@@ -56,7 +284,7 @@ fn feature_table<'a>(
 /// # Errors
 ///
 /// As [`feature_table`].
-pub(crate) fn enabled_features(
+fn enabled_features(
     metadata: &Value,
     package: &str,
     features: &[String],
@@ -90,10 +318,7 @@ pub(crate) fn enabled_features(
 /// # Errors
 ///
 /// As [`feature_table`].
-pub(crate) fn package_features(
-    metadata: &Value,
-    package: &str,
-) -> Result<std::collections::BTreeSet<String>> {
+fn package_features(metadata: &Value, package: &str) -> Result<std::collections::BTreeSet<String>> {
     Ok(feature_table(metadata, package)?.keys().cloned().collect())
 }
 
@@ -123,16 +348,5 @@ fn entry<'a>(metadata: &'a Value, package: &str) -> Result<&'a Value> {
         .ok_or_else(|| format!("the workspace has no package {package}").into())
 }
 
-/// What `package` declares under `key` in `metadata`; `None` when it
-/// declares nothing.
-pub(crate) fn declared<'a>(
-    metadata: &'a Value,
-    package: &str,
-    key: &str,
-) -> Result<Option<&'a Value>> {
-    Ok(entry(metadata, package)?
-        .get("metadata")
-        .and_then(|metadata| metadata.get("open-radio"))
-        .and_then(|open_radio| open_radio.get(key))
-        .filter(|declared| !declared.is_null()))
-}
+#[cfg(test)]
+mod tests;

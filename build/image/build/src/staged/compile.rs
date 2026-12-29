@@ -25,6 +25,7 @@ pub(crate) fn cargo(
         own_reviews,
         panics,
         hot,
+        radio,
         output,
         previous_link,
         log,
@@ -49,8 +50,15 @@ pub(crate) fn cargo(
     let release = cache.join(target).join(spec.level.profile());
     let runtime_elf = {
         let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
-        let mut runtime =
-            crate::runtime_command(parent, spec, profile, "build", policy, instrumentation)?;
+        let mut runtime = crate::runtime_command(
+            parent,
+            spec,
+            profile,
+            "build",
+            policy,
+            instrumentation,
+            radio,
+        )?;
         runtime.env("CARGO_TARGET_DIR", &cache);
         let link_steps = output.join(super::link_steps_file("runtime"));
         crate::write_over(&Host, &link_steps, b"")?;

@@ -7,16 +7,15 @@ use serde_json::Value;
 
 use crate::Result;
 
-const KEY: &str = "cached-polls";
+pub(crate) const KEY: &str = "cached-polls";
 
-/// The functions `package` declares in the workspace `metadata`.
+/// The functions that `package` declares, none where it says nothing.
 ///
 /// # Errors
 ///
-/// The workspace has no `package`, the key is no list of names, or `package`
-/// is no probe: no hart of a product polls such a word.
-fn of_metadata(metadata: &Value, package: &str) -> Result<Vec<String>> {
-    let Some(value) = crate::manifest::declared(metadata, package, KEY)? else {
+/// The key is no list of names, or `package` is no probe: no hart of a product polls such a word.
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Vec<String>> {
+    let Some(value) = declared else {
         return Ok(Vec::new());
     };
     if !package.starts_with(crate::probe::PROBE_PACKAGE_PREFIX) {
@@ -27,40 +26,19 @@ fn of_metadata(metadata: &Value, package: &str) -> Result<Vec<String>> {
     })
 }
 
-/// [`of_metadata`] of the checkout at `root`.
-pub(crate) fn declared(
-    parent: oer_os_process::Parent,
-    root: &std::path::Path,
-    package: &str,
-) -> Result<Vec<String>> {
-    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_probe_alone_declares_the_functions_that_poll_a_cached_word() {
-        let metadata = |package: &str, open_radio: Value| {
-            serde_json::json!({ "packages": [
-                { "name": package, "metadata": { "open-radio": open_radio } },
-            ] })
-        };
         let probe = "oer-hil-probes-chip-harts";
-        let named = serde_json::json!({ KEY: ["harts::poll"] });
-        assert_eq!(
-            of_metadata(&metadata(probe, named.clone()), probe).unwrap(),
-            ["harts::poll"]
-        );
-        assert!(
-            of_metadata(&metadata(probe, serde_json::json!({})), probe)
-                .unwrap()
-                .is_empty()
-        );
+        let named = serde_json::json!(["harts::poll"]);
+        assert_eq!(read(probe, Some(&named)).unwrap(), ["harts::poll"]);
+        assert!(read(probe, None).unwrap().is_empty());
         let image = "oer-hil-images-network";
-        assert!(of_metadata(&metadata(image, named), image).is_err());
-        let wrong = serde_json::json!({ KEY: "harts::poll" });
-        assert!(of_metadata(&metadata(probe, wrong), probe).is_err());
+        assert!(read(image, Some(&named)).is_err());
+        let wrong = serde_json::json!("harts::poll");
+        assert!(read(probe, Some(&wrong)).is_err());
     }
 }

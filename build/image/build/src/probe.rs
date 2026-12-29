@@ -118,8 +118,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         .collect();
     let chip = chip_of(package, &chips)?;
     let profile = oer_build_chip_profile::Profile::load(&oer_os_files::Host, root, chip)?;
-    let metadata = crate::manifest::workspace_metadata(parent, root)?;
-    let analysis = analysis(root, package, &profile, &metadata)?;
+    let manifest = crate::manifest::Manifest::read(parent, root, package)?;
+    let analysis = analysis(root, &profile, &manifest)?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
     let policy = oer_build_chip_profile::policy::StackPolicy::load(
@@ -128,7 +128,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     )?
     .for_image(&analysis.harts)?
     .with_image_sections(analysis.sections)
-    .with_image_paint(crate::harts::paint(&metadata, package)?);
+    .with_image_paint(manifest.paint()?);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -258,26 +258,25 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
 }
 
 /// Cargo reports executables for both newly linked and Fresh binaries.
-/// The image linker's analysis specification of the probe `package` of
-/// `profile`'s chip, from the workspace `metadata`: a diagnostic image, whose
+/// The image linker's analysis specification of the probe of `manifest` on
+/// `profile`'s chip: a diagnostic image, whose
 /// stacks are sized as an image's (a proven bound, else the size it
 /// declares), running the harts it declares like an image does, so a
 /// secondary it launches links its launch template's stacks.
 fn analysis(
     root: &Path,
-    package: &str,
     profile: &oer_build_chip_profile::Profile,
-    metadata: &serde_json::Value,
+    manifest: &crate::manifest::Manifest,
 ) -> Result<oer_build_image_checks::linker::strict::Spec> {
     Ok(oer_build_image_checks::linker::strict::Spec {
         root: root.to_owned(),
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
-        harts: crate::harts::of_metadata(metadata, package, profile)?,
-        sections: crate::sections::of_metadata(metadata, package)?,
-        hot: crate::hot::of_metadata(metadata, package)?,
-        installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
-        stack_reviews: crate::stack_reviews::of_metadata(metadata, package)?,
+        harts: manifest.harts(profile)?,
+        sections: manifest.declared.sections,
+        hot: manifest.declared.hot,
+        installed_traps: manifest.declared.installed.clone(),
+        stack_reviews: manifest.declared.reviews.clone(),
     })
 }
 
@@ -364,7 +363,8 @@ mod tests {
             {"name": "boot-hart", "metadata": null},
         ]});
         let policy = |package: &str| {
-            let spec = analysis(root, package, &profile, &metadata).unwrap();
+            let manifest = crate::manifest::Manifest::of(metadata.clone(), package).unwrap();
+            let spec = analysis(root, &profile, &manifest).unwrap();
             oer_build_chip_profile::policy::StackPolicy::load(&fs, &root.join(&spec.stack_policy))
                 .unwrap()
                 .for_image(&spec.harts)

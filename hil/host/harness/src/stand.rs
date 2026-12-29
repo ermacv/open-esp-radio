@@ -524,7 +524,7 @@ fn build(
     spec.output = output_of(&spec.output, features);
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = choice.default_features;
-    let oer_build_image_build::Built { bundle, report } =
+    let oer_build_image_build::Built { bundle, report, .. } =
         oer_build_image_build::build(parent, &spec).map_err(|error| format!("{image}: {error}"))?;
     for warning in report.warnings() {
         eprintln!("warning: {warning}");
