@@ -31,8 +31,8 @@ use crate::power::clock::{ModemClockModule, ModemClocks};
 mod lent;
 pub use crate::radio::modem::power_state::ModemBusHeld;
 pub use lent::{
-    PhyHardware, PhyLoan, WifiBusHeld, WithCalibration, WithCoexistence, WithPhy,
-    WithoutCalibration,
+    LentGrant, LentRequest, PhyHardware, PhyLoan, WifiBusHeld, WithCalibration, WithCoexistence,
+    WithPhy, WithoutCalibration,
 };
 mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};

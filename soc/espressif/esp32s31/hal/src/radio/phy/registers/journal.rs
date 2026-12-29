@@ -160,8 +160,8 @@ fn domain<'l, A: Answers, M: Copy>(
     registers: RadioPhyRegisters<JournalPlaces<'l, A, M>>,
 ) -> crate::radio::domain::RadioDomain<JournalPlaces<'l, A, M>> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
-        phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect::new(
-            Block::hooked(log),
+        phy_grant_protect_timer: Shut::new(
+            oer_ip_espressif_coex_block::registers::GrantProtect::new(Block::hooked(log)),
         ),
     };
     let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {

@@ -15,11 +15,17 @@ pub struct SharedRadioRegisters<P: RadioPlaces = ChipPlaces> {
     pub(crate) shared_radio: SharedBasebandParts<P>,
 }
 
+/// The PHY's grant-protect timer, shut behind the coexistence's clock.
+pub type GrantTimer<C> = Shut<
+    oer_ip_espressif_coex_block::registers::GrantProtect<C>,
+    oer_ip_espressif_coex_block::registers::clocks::Function,
+>;
+
 /// The coexistence blocks a radio domain holds, by what the domain reads
 /// of them: the PHY's grant-protect timer.
 pub trait CoexistenceBlocks<C: oer_portable_machine_mmio::Placement> {
     /// The PHY's grant-protect timer.
-    fn grant_timer(&mut self) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<C>;
+    fn grant_timer(&mut self) -> &mut GrantTimer<C>;
 }
 
 /// On the chip, the generated partition's whole coexistence blocks, which
@@ -31,7 +37,7 @@ impl
 {
     fn grant_timer(
         &mut self,
-    ) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<
+    ) -> &mut GrantTimer<
         oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
     > {
         &mut self.phy_grant_protect_timer
@@ -41,11 +47,11 @@ impl
 /// Off the chip (a host test's placement), the one coexistence block the
 /// domain reads.
 pub struct GrantTimerBlock<C: oer_portable_machine_mmio::Placement> {
-    pub(crate) phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect<C>,
+    pub(crate) phy_grant_protect_timer: GrantTimer<C>,
 }
 
 impl<C: oer_portable_machine_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
-    fn grant_timer(&mut self) -> &mut oer_ip_espressif_coex_block::registers::GrantProtect<C> {
+    fn grant_timer(&mut self) -> &mut GrantTimer<C> {
         &mut self.phy_grant_protect_timer
     }
 }

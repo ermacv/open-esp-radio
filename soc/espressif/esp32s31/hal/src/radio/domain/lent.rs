@@ -2,7 +2,9 @@
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
 use super::{RadioDomain, SharedRadioState};
-use crate::radio::modem::ownership::CoexistenceBlocks as _;
+use oer_portable_machine_mmio::On;
+
+use crate::radio::modem::ownership::{CoexistenceBlocks as _, GrantTimer};
 use crate::radio::places::{ChipPlaces, RadioPlaces};
 
 /// The PHY's registers, lent from the domain.
@@ -157,9 +159,18 @@ impl<'a, P: crate::radio::places::RadioPlaces> PhyHardware<'a, P> {
 /// The coexistence module's clocks are held: its guard's loan keeps one for its length.
 pub struct WithCoexistence(());
 
+/// The timer of the PHY's request to the arbiter, for as long as its loan is borrowed.
+pub type LentGrant<'c, P> =
+    oer_ip_espressif_coex_block::registers::GrantProtect<On<'c, <P as RadioPlaces>::Coex>>;
+
+/// The request that stands over a lent timer.
+pub type LentRequest<'r, 'c, P> =
+    oer_ip_espressif_coex_block::grant_protect::Requested<'r, On<'c, <P as RadioPlaces>::Coex>>;
+
 /// The PHY's registers with its request to the coexistence's arbiter, lent
 /// from the domain by the guard that holds the arbiter's clock
-/// ([`Protecting`](super::Protecting)). A timer of the block takes no write behind a closed clock,
+/// ([`Protecting`](super::Protecting)). A timer of the block takes no write behind a closed clock
+/// (HW_S31_COEX_LOSES_A_STORE_BEHIND_ITS_GATE_20261229),
 /// and the PHY's module does not hold it, so no other loan has the request:
 ///
 /// ```compile_fail,E0599
@@ -170,7 +181,7 @@ pub struct WithCoexistence(());
 /// ```
 pub struct PhyLoan<'a, P: RadioPlaces = ChipPlaces> {
     hardware: PhyHardware<'a, P>,
-    grant_timer: &'a mut oer_ip_espressif_coex_block::registers::GrantProtect<P::Coex>,
+    grant_timer: &'a mut GrantTimer<P::Coex>,
     clock: WithCoexistence,
 }
 
@@ -181,13 +192,8 @@ impl<'a, P: RadioPlaces> PhyLoan<'a, P> {
     }
 
     /// The registers beside the timer of the request.
-    pub fn hardware_and_grant(
-        &mut self,
-    ) -> (
-        &mut PhyHardware<'a, P>,
-        oer_ip_espressif_coex_block::grant_protect::Clocked<'_, P::Coex>,
-    ) {
-        (&mut self.hardware, self.grant_timer.clocked(&self.clock))
+    pub fn hardware_and_grant(&mut self) -> (&mut PhyHardware<'a, P>, LentGrant<'_, P>) {
+        (&mut self.hardware, self.grant_timer.opened(&self.clock))
     }
 }
 

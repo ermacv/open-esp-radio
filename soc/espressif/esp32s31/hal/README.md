@@ -383,6 +383,7 @@ value that opens them (`radio::places` says of which blocks):
 | `ModemBusHeld` | the accounting's first hold of anything, which opens the modem's register bus; its last release takes it | the clocks' low-power side (`MODEM_LPCON`) |
 | `WithPhy` | the loan of the PHY's module | the front end, and the tick in `MODEM_LPCON` |
 | `WithCalibration` | the calibration guard's loan | the baseband's receive block |
+| `WithCoexistence` | the loan of a pass's guard (`Protecting`) | the PHY's timer of the arbiter |
 | `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY |
 | `WifiPowered` | Wi-Fi's level as it comes up | the MAC, by value for the length of its states |
 | `WithMac` | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates |
