@@ -144,7 +144,19 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
 
 fn receives(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let joined = Joined::to(cx, wide)?;
+    let passes = own_passes(cx)?;
     let taken = to_the_station(cx, &joined.socket, wide.offered())?;
+    let rows: Vec<Vec<u32>> = passes
+        .iter()
+        .zip(&own_passes(cx)?)
+        .map(|(from, to)| {
+            from.iter()
+                .zip(to)
+                .map(|(from, to)| to.wrapping_sub(*from))
+                .collect()
+        })
+        .collect();
+    cx.measure("passes", json!(rows));
     let behind = Network::link(cx, "received-ends", joined.own)?;
     cx.measure("received", taken);
     cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
