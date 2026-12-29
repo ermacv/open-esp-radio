@@ -368,6 +368,8 @@ impl<
             let this = Peers::one(peer);
             *raised = raised.and(this);
             of.entry(&self.marks.waits).raise(this);
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::count(1);
             self.marked.notify();
         }
         Way::Raised(Asked {
@@ -431,6 +433,8 @@ impl<
     }
 
     fn flush(&mut self) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(2);
         self.answers.flush();
     }
 }
