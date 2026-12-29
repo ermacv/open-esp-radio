@@ -310,6 +310,10 @@ payload-crc32 = "__runtime_payload_crc32"
 # images. The image pipeline writes it behind the link
 # (`build/image/build/src/texts.rs`), and the image says it to its host.
 texts-name = "__texts_name"
+# The ends of each span of the runtime's code, in SRAM for the fatal path: that path compares a
+# word with them and may not name the PSRAM itself, which it would if the compiler knew them
+# (soc/espressif/family/platform/runtime `layout.rs`).
+code-spans = "__runtime_code_spans"
 # A secondary hart's labels in the runtime's entry
 # (soc/espressif/family/platform/runtime `entry.rs`), each followed by the hart's
 # number: its stack-free fault stub and its report.
@@ -640,6 +644,7 @@ span = "critical_data"
 region = "sram"
 requires = "strict-data"
 align = ["entry-loop-step"]
+body = "code-spans"
 inputs = [
     [".flash.critical.rodata", ".flash.critical.rodata.*"],
     [".data.critical", ".data.critical.*"],

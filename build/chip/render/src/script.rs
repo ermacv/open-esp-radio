@@ -505,6 +505,22 @@ fn texts_name(chip: &Chip<'_>, body: &mut Vec<Statement>) {
     body.push(Statement::Word(number(0), source()));
 }
 
+/// The ends of each span of the runtime's code ([`crate::sections::CODE`]), its start's word first.
+fn code_spans(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
+    let source = || family("the ends of each span of the code, for the fatal path");
+    body.push(Statement::Align(number(4), source()));
+    body.push(Statement::Symbol(Symbol::here(
+        &chip.rows.link.symbols.code_spans,
+        source(),
+    )));
+    for span in crate::sections::CODE {
+        for end in chip.bounds(SectionImage::Runtime, span)? {
+            body.push(Statement::Word(Expr::symbol(end), source()));
+        }
+    }
+    Ok(())
+}
+
 /// Each hart's interrupt stack, from the region's start: its bottom, its
 /// guard's end and its top.
 fn interrupt_stacks(chip: &Chip<'_>, body: &mut Vec<Statement>) {
@@ -736,6 +752,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
         )),
         Some(Body::PayloadEnd) => payload_end(chip, region, &mut body)?,
         Some(Body::TextsName) => texts_name(chip, &mut body),
+        Some(Body::CodeSpans) => code_spans(chip, &mut body)?,
         None => {}
     }
     for input in &row.inputs {
@@ -1435,6 +1452,31 @@ mod tests {
         assert!(entry < start, "{runtime}");
     }
 
+    /// Two words a span, start first, in the SRAM's initialized data: the fatal path reads them where the
+    /// compiler does not know them.
+    #[test]
+    fn the_ends_of_the_code_s_spans_are_words_of_the_sram() {
+        let runtime = scripts_of(&inputs()).unwrap().runtime;
+        let (_, data) = runtime.split_once("\n  .critical.data :").unwrap();
+        let (output, _) = data.split_once("} >").unwrap();
+        let words: Vec<&str> = output
+            .lines()
+            .skip_while(|line| line.trim() != "__runtime_code_spans = ABSOLUTE(.);")
+            .filter_map(|line| line.trim().strip_prefix("LONG("))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "__runtime_text_start);",
+                "__runtime_text_end);",
+                "__runtime_isr_text_start);",
+                "__runtime_isr_text_end);",
+                "__runtime_hot_text_start);",
+                "__runtime_hot_text_end);",
+            ]
+        );
+    }
+
     #[test]
     fn the_names_the_hand_written_code_reads_are_the_rows() {
         let mut inputs = inputs();
@@ -1655,11 +1697,13 @@ mod tests {
         assert!(!entry.contains("AT("), "{entry}");
         let at = |text: &str| script.find(text).unwrap();
         assert!(at("*(.text._start") < at("*(.text .text.*)"));
-        assert!(script.contains("LONG(__runtime_entry_text_start);"));
-        assert!(!script.contains("LONG(__runtime_text_start);"));
+        // The header's words end where the next output begins.
+        let header = |script: &str| script.split_once("\n  .isr.stack ").unwrap().0.to_owned();
+        assert!(header(&script).contains("LONG(__runtime_entry_text_start);"));
+        assert!(!header(&script).contains("LONG(__runtime_text_start);"));
         let (script, _) = moved(&[StandardSection::Rodata]);
         assert_eq!(opens(&script, ".entry.text"), None);
-        assert!(script.contains("LONG(__runtime_text_start);"));
+        assert!(header(&script).contains("LONG(__runtime_text_start);"));
     }
 
     /// The bootstrap clears what the header names as the BSS: where it lies elsewhere than the

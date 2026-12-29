@@ -20,8 +20,12 @@ fn of(layout: &Layout, image: SectionImage) -> impl Iterator<Item = &Section> {
         .filter(move |section| section.image == image)
 }
 
-/// The runtime's declarations of its spans' bounds and load bounds, inside
-/// its existing extern block (`section_markers!()`), and `spans()`: every
+/// The spans that hold the runtime's code: its text, the strict code and the hot one. The link writes their
+/// ends as a table (`body = "code-spans"`), which the runtime reads by this count.
+pub(crate) const CODE: [&str; 3] = ["text", "isr", "hot_text"];
+
+/// The runtime's declarations of its spans' bounds and load bounds and of the table of its code's spans,
+/// inside its existing extern block (`section_markers!()`), and `spans()`: every
 /// bounded span's address range by its id, a copied span's load image's
 /// start (`<id>_load_start`), and each requirement's one span by its name, which the runtime's
 /// `layout.rs` reads.
@@ -34,8 +38,19 @@ pub fn runtime_symbols(layout: &Layout) -> String {
             add_line!(text, "safe static {symbol}: [u8; 0];");
         }
     }
+    add_line!(
+        text,
+        "safe static {}: [[u32; 2]; CODE_SPANS];",
+        layout.link.symbols.code_spans
+    );
+    text.push_str("}; }\n");
+    add!(
+        text,
+        "/// The spans that hold the image's code.\n#[cfg(chip_vectors)]\npub(crate) const CODE_SPANS: usize = {};\n",
+        CODE.len()
+    );
     text.push_str(
-        "}; }\n/// The linked image's spans (the family's `[[sections]]`), as address\n/// ranges.\n#[derive(Clone, Debug, Eq, PartialEq)]\npub struct Spans {\n",
+        "/// The linked image's spans (the family's `[[sections]]`), as address\n/// ranges.\n#[derive(Clone, Debug, Eq, PartialEq)]\npub struct Spans {\n",
     );
     for section in of(layout, SectionImage::Runtime) {
         if section.bounds.is_some() {

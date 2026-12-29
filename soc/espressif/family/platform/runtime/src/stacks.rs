@@ -249,18 +249,11 @@ fn written(bounds: core::ops::Range<usize>) -> Depth {
     })
 }
 
-#[cfg(all(target_arch = "riscv32", chip_vectors))]
-crate::placed_static! {
-    /// The ends of each span of the image's code. They lie in SRAM for the fatal path, whose own
-    /// words would else name memory that it may not touch.
-    static CODE: [[&[u8; 0]; 2]; 3] = crate::layout::CODE, in critical_data "code_bounds";
-}
-
 /// Each span of the image's code.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub(crate) fn code() -> [Option<Stretch>; 3] {
-    CODE.each_ref()
-        .map(|[start, end]| Stretch::linked(&(start.as_ptr().addr()..end.as_ptr().addr())))
+pub(crate) fn code() -> [Option<Stretch>; crate::layout::CODE_SPANS] {
+    crate::layout::code_spans()
+        .map(|[start, end]| Stretch::new(Address::new(start), Address::new(end)))
 }
 
 /// The words of `hart`'s interrupt stack from `sp` up to its top; none where `sp` is not the

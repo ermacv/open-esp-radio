@@ -162,6 +162,9 @@ pub enum Body {
     /// The word that holds the name of the image's table of texts
     /// (`[link.symbols] texts-name`).
     TextsName,
+    /// The ends of each span of the runtime's code, two words a span
+    /// (`[link.symbols] code-spans`).
+    CodeSpans,
 }
 
 /// A size a span has at least, by the fact that states it.
@@ -338,6 +341,8 @@ pub struct LinkSymbols {
     pub payload_crc32: String,
     /// The word of the name of an image's table of texts.
     pub texts_name: String,
+    /// The table of the ends of each span of the runtime's code.
+    pub code_spans: String,
     /// A secondary hart's fault stub, followed by the hart's number.
     pub secondary_fault: String,
     /// A secondary hart's report, followed by the hart's number.
