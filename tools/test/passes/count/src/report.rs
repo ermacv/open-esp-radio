@@ -145,6 +145,29 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
             }
         ));
     }
+    if now.iter().any(|case| case.driver != 0) {
+        text.push_str(
+            "\nOf them, over the chip's own port. A round is a turn of the radio's level. An access of a register waits for \
+             a bus, and is given no price here.\n\n| case | the engine | the driver | rounds | loads | stores |\n|---|---:|---:|---:|---:|---:|\n",
+        );
+        for case in now.iter().filter(|case| case.driver != 0) {
+            let a_frame = |count: u64| {
+                let hundredths = each(count.saturating_mul(100), case.frames);
+                format!("{}.{:02}", hundredths / 100, hundredths % 100)
+            };
+            let [loads, stores] = case.accesses.map(a_frame);
+            text.push_str(&format!(
+                "| {} | {} | {} | {} | {loads} | {stores} |\n",
+                case.name,
+                each(
+                    case.engine.instructions.saturating_sub(case.driver),
+                    case.frames
+                ),
+                each(case.driver, case.frames),
+                a_frame(case.rounds),
+            ));
+        }
+    }
     text.push_str(&conditions(now));
     for case in now {
         let was = of(&case.name);
@@ -205,6 +228,26 @@ mod tests {
                 .collect(),
             ..Case::default()
         }
+    }
+
+    /// A case over the chip's port has its driver's part, its rounds and its accesses by the frame; one over the
+    /// model has no row of them.
+    #[test]
+    fn a_case_over_the_port_has_its_driver_apart() {
+        let model = case(&[("a", 400)]);
+        let port = Case {
+            name: String::from("port sent"),
+            driver: 100,
+            rounds: 6,
+            accesses: [2, 0],
+            ..case(&[("a", 400)])
+        };
+        let text = text(&[model, port], None, 1);
+        assert!(
+            text.contains("| port sent | 75 | 25 | 1.50 | 0.50 | 0.00 |"),
+            "{text}"
+        );
+        assert!(!text.contains("| sent | 75 |"));
     }
 
     #[test]

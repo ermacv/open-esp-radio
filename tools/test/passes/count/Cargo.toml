@@ -25,6 +25,13 @@ oer-os-command-line = { path = "../../../../os/command-line" }
 oer-os-files = { path = "../../../../os/files" }
 oer-os-process = { path = "../../../../os/process" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
+oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

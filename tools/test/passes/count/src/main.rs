@@ -1,4 +1,4 @@
-//! `cargo passes`: the passes of `oer-tools-test-passes-program`, compiled as an image is, run on
+//! `cargo passes`: the passes of `oer-tools-test-passes-program`, compiled as an image is, and those of `oer-tools-test-passes-chip` over the chip's own port, run on
 //! the evaluator and counted in instructions: each case, the engine's steps, and its functions
 //! with the lines of the code's cache that each takes. With `--against` a checkout of another
 //! revision is counted beside it. A report: no number fails.
@@ -12,6 +12,7 @@ use clap::{CommandFactory as _, Parser};
 use oer_os_process::Parent;
 
 mod build;
+mod chip;
 mod count;
 mod image;
 mod names;
@@ -35,17 +36,22 @@ struct Cli {
     functions: usize,
 }
 
-/// The cases of the checkout at `root` whose names hold `text`; none where it has no program.
+/// The cases of the checkout at `root` whose names hold `text`; none where it has no program. A program whose
+/// cases are none of them is built all the same: it is what knows their names.
 fn counted(parent: Parent, root: &Path, text: &str) -> Result<Option<Vec<count::Case>>> {
-    let Some(program) = build::program(parent, root)? else {
-        return Ok(None);
-    };
-    let image = image::Image::read(&program.elf)?;
-    let mut cases = Vec::new();
-    for case in image.cases.iter().filter(|case| case.name.contains(text)) {
-        cases.push(count::count(&image, case, program.misaligned)?);
+    let mut cases = None;
+    for of in build::Of::ALL {
+        let Some(program) = build::program(parent, root, of)? else {
+            continue;
+        };
+        let image = image::Image::read(&program.elf, of)?;
+        let cases = cases.get_or_insert_with(Vec::new);
+        let wanted = |(_, case): &(u32, &image::Case)| case.name.contains(text);
+        for case in (0..).zip(&image.cases).filter(wanted) {
+            cases.push(count::count(&image, case, program.misaligned)?);
+        }
     }
-    Ok(Some(cases))
+    Ok(cases)
 }
 
 fn run(parent: Parent, cli: &Cli) -> Result<()> {
