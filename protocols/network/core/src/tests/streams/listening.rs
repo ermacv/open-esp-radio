@@ -16,8 +16,8 @@ use super::bench::{
     bench_on, frame, frame_from, remote, text,
 };
 use crate::{
-    ConnectRefused, ConnectionId, Ending, Interface, ListenOptions, ListenRefused, ListenerId, Mtu,
-    NetEvent, Read, WindowBlocks,
+    Coalesce, ConnectRefused, ConnectionId, ConnectionOptions, Ending, Interface, ListenOptions,
+    ListenRefused, ListenerId, Mtu, NetEvent, Read, WindowBlocks,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -740,5 +740,27 @@ fn a_window_grows_when_a_connection_is_accepted() {
         b.says(&text(0, 1460));
         b.says(&text(1460, 1460));
         assert_eq!(b.one().acknowledges(), b.next);
+    });
+}
+
+/// The answer to a stranger's SYN goes before the rest of a connection's text.
+#[test]
+fn the_answer_to_a_syn_goes_before_the_rest_of_a_batch() {
+    bench(|b| {
+        let id = b.open_with(ConnectionOptions {
+            coalesce: Coalesce::Never,
+            ..OPTIONS
+        });
+        let text: std::vec::Vec<u8> = b"batch".iter().copied().cycle().take(1460).collect();
+        for _ in 0..super::bench::GIVEN {
+            b.gives(&id, &text);
+        }
+        let _listener = b.listens();
+        let syn = super::bench::frame(&b.knock(1234), &[]);
+        let now = at(b.now);
+        let sent = urgent_goes_first!(b.net, now, b.net.input(now, &syn, &mut ()), now);
+        let sent = super::bench::seen(&sent).unwrap();
+        assert!(matches!(sent.header.control, Control::Synchronize(_)));
+        assert_eq!(sent.header.ports.destination, 1234);
     });
 }

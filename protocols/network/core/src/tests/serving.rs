@@ -1341,3 +1341,29 @@ fn a_core_without_a_server_is_as_large_as_it_was() {
     assert!(size_of::<LeasePlace>() <= 300);
     assert!(size_of::<LeaseTable<16>>() <= 16 * 300 + 1300);
 }
+
+/// What the server owes a client goes before the rest of a batch to another.
+#[test]
+fn an_offer_goes_before_the_rest_of_a_batch() {
+    serve::<2>(alone(), |access| {
+        let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        access.input(at(0), &request, &mut ());
+        let _reply = sent(access, at(0));
+        for port in [5000, 5001] {
+            let socket = access.open(port, best_effort()).unwrap();
+            for _ in 0..2 {
+                let block = filled(access.pool(), b"batch");
+                let command = access.send(at(0), &socket, peer(), block).unwrap();
+                access.drop_observer(command);
+            }
+        }
+        let discover = Ask::discover(CLIENT).frame();
+        let sent = urgent_goes_first!(
+            access,
+            at(1),
+            access.input(at(1), &discover, &mut ()),
+            at(1)
+        );
+        assert_eq!(Told::parse(&sent).unwrap().kind(), MessageType::Offer);
+    });
+}

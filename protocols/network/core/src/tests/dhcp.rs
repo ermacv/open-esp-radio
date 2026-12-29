@@ -2208,3 +2208,34 @@ fn a_refused_request_for_another_neighbor_leaves_the_renewal_owed() {
         );
     });
 }
+
+/// A renewal comes by its time, between two turns of a batch.
+#[test]
+fn a_renewal_goes_before_the_rest_of_a_batch() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        // The server is met just before T1, so its REQUEST needs no question first.
+        let now = secs(499);
+        stack.tick(now, &mut ());
+        let met = arp_frame(Operation::Request, (SERVER, SERVER_IP), OFFERED);
+        stack.input(now, &met, &mut ());
+        while stack.poll_demand(now).is_some() {
+            send_next(stack, now).unwrap();
+        }
+        let server = Remote {
+            address: Ipv4Address::new(SERVER_IP),
+            port: 7,
+        };
+        for port in [5000, 5001] {
+            let socket = stack.open(port, best_effort()).unwrap();
+            for _ in 0..2 {
+                let block = filled(stack.pool(), b"batch");
+                let command = stack.send(now, &socket, server, block).unwrap();
+                stack.drop_observer(command);
+            }
+        }
+        let renews = secs(500);
+        let sent = urgent_goes_first!(stack, now, stack.tick(renews, &mut ()), renews);
+        assert_eq!(asked(&sent).unwrap().0, MessageType::Request);
+    });
+}

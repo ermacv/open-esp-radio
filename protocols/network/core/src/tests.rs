@@ -2090,6 +2090,33 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
     });
 }
 
+/// A batch waits in `$net` whose every frame has `batch` in it. Two of it go, `$urgent` comes, and the frame that was
+/// expected is handed in all the same: what is urgent goes before it, and the batch behind that.
+macro_rules! urgent_goes_first {
+    ($net:expr, $now:expr, $urgent:expr, $then:expr) => {{
+        let ours = |frame: &std::vec::Vec<u8>| frame.windows(5).any(|octets| octets == b"batch");
+        let mut next = $net.raise($now, |_| true, &());
+        $net.port_mut().sent.clear();
+        for _ in 0..2 {
+            let sent = $net.publish($now, next, $crate::tests::unproduced, |_| true, &());
+            next = sent.expect("the batch goes").goes_next;
+        }
+        assert!(next.is_some(), "more of the batch waits");
+        assert!($net.port().sent.iter().all(ours), "only the batch went");
+        $urgent;
+        let sent = $net.publish($then, next, $crate::tests::unproduced, |_| true, &());
+        next = sent.expect("a frame goes").goes_next;
+        let urgent = $net.port().sent[2].clone();
+        assert!(!ours(&urgent), "the urgent one goes first: {urgent:?}");
+        while let Some(grant) = next.take() {
+            let sent = $net.publish($then, Some(grant), $crate::tests::unproduced, |_| true, &());
+            next = sent.expect("the batch goes on").goes_next;
+        }
+        assert!($net.port().sent[3..].iter().any(ours), "the batch goes on");
+        urgent
+    }};
+}
+
 mod ages;
 mod another_link;
 mod blocks;
@@ -2103,6 +2130,7 @@ mod idle;
 mod lending;
 mod links;
 mod materialised;
+mod next;
 mod ported;
 mod prepared;
 mod produced;

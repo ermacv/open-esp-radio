@@ -31,6 +31,7 @@ use crate::block::{Block, BlockRefused, CoreBrand, Group, Pool, Tag};
 use crate::dhcp::server::{Cast, Due, DueFrame, NoServer, ServerEvent, ServerReply, Serves};
 use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
+use crate::door::Changes;
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{Lender, LoansRefused, NotLent};
@@ -142,13 +143,51 @@ impl<B> Demand<B> {
 
     /// Choose this work.
     pub const fn grant(self) -> Grant<B> {
+        self.seen(Seen::Alone)
+    }
+
+    /// [`Self::grant`] by a walk of a core that was changed `changes` times, which knows of `control`.
+    pub(crate) const fn found(self, changes: Changes, control: Control) -> Grant<B> {
+        self.seen(Seen::Walked { changes, control })
+    }
+
+    const fn seen(self, seen: Seen) -> Grant<B> {
         Grant {
             work: self.work,
             peer: self.ready.peer,
             dscp: self.ready.dscp,
             brand: self.brand,
+            seen,
         }
     }
+}
+
+/// What is known of the network's own work, which goes before any data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Control {
+    /// Some may be ready.
+    MayWait,
+    /// A walk came past all of its sources and none was.
+    None,
+}
+
+impl Control {
+    /// What a walk knows that came to `demand`, by itself or behind others.
+    pub(crate) fn beside<B>(self, demand: &Demand<B>) -> Self {
+        match demand.ready.class {
+            Class::Control => Self::MayWait,
+            Class::Data => self,
+        }
+    }
+}
+
+/// How a grant came about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Seen {
+    /// By a demand alone.
+    Alone,
+    /// By a walk of the core as it was then.
+    Walked { changes: Changes, control: Control },
 }
 
 /// What kind of work a frame is.
@@ -180,9 +219,36 @@ pub struct Grant<B> {
     peer: Eui48,
     dscp: Dscp,
     brand: Tag<B>,
+    seen: Seen,
 }
 
 impl<B> Grant<B> {
+    /// Whether a walk found it that knew the core as it is, changed `now` times.
+    pub(crate) fn found_at(&self, now: Changes) -> bool {
+        matches!(self.seen, Seen::Walked { changes, .. } if changes == now)
+    }
+
+    /// What is known of the control work of a core that was changed `now` times.
+    pub(crate) fn control_at(&self, now: Changes) -> Control {
+        match self.seen {
+            Seen::Walked { changes, control } if changes == now => control,
+            Seen::Walked { .. } | Seen::Alone => Control::MayWait,
+        }
+    }
+
+    /// Whether its commit makes no control work: a datagram's, or a piece of a connection's text.
+    pub(crate) const fn is_data(&self) -> bool {
+        match self.work {
+            Work::Datagram { .. } => true,
+            Work::Segment { which, .. } => which.is_text(),
+            Work::Reply { .. }
+            | Work::Request { .. }
+            | Work::Dhcp { .. }
+            | Work::Leasing { .. }
+            | Work::Echo { .. } => false,
+        }
+    }
+
     /// The station that its frame goes to, and the DSCP that its header has.
     pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
         (self.peer, self.dscp)
@@ -3362,20 +3428,47 @@ impl<
         }
     }
 
-    /// The first of [`Self::demands`] that `goes`. Its walk has a frame of its own, which whoever
-    /// writes a frame beside it does not carry.
+    /// The first of [`Self::demands`] that `goes`, and what is known of the control work then: with
+    /// none by what is `known` the walk begins behind its sources. It has a frame of its own, which
+    /// whoever writes a frame beside it does not carry.
     #[inline(never)]
-    pub fn first<C: Count + ?Sized>(
+    pub(crate) fn first<C: Count + ?Sized>(
         &self,
         now: Instant,
+        known: Control,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Option<Demand<B>> {
-        // Certainly no work: nothing is walked.
-        if self.idle() {
-            return None;
+    ) -> Option<(Demand<B>, Control)> {
+        let walk = match known {
+            Control::None => Demands {
+                at: DemandAt::FLOWS,
+                ..self.demands(now, count)
+            },
+            // Certainly no work: nothing is walked.
+            Control::MayWait if self.idle() => return None,
+            Control::MayWait => self.demands(now, count),
+        };
+        let mut control = Control::None;
+        let mut found = None;
+        for demand in walk {
+            control = control.beside(&demand);
+            if goes(&demand) {
+                found = Some((demand, control));
+                break;
+            }
         }
-        self.demands(now, count).find(goes)
+        // The core's tests hold every short walk against the whole one.
+        #[cfg(test)]
+        {
+            let whole = self.demands(now, &()).find(&goes);
+            let work = |demand: &Demand<B>| (demand.work, demand.ready);
+            assert_eq!(
+                found.as_ref().map(|(demand, _)| work(demand)),
+                whole.as_ref().map(work),
+                "a walk behind the control work finds what the whole one does"
+            );
+        }
+        found
     }
 
     /// The next ready work, and the next socket's turn. A direct interface
@@ -4205,6 +4298,14 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     Done,
 }
 
+impl<const CREDITS: usize, const NEIGHBORS: usize> DemandAt<CREDITS, NEIGHBORS> {
+    /// Behind the network's own work: the flow whose turn it is.
+    const FLOWS: Self = Self::Datagrams {
+        offset: 0,
+        at: None,
+    };
+}
+
 /// Every piece of work ready now, as [`Core::demands`] walks it: control
 /// first (ARP replies, requests, the DHCP client's message, the DHCP
 /// server's replies, echo replies), then
@@ -4369,10 +4470,7 @@ impl<
                 },
                 DemandAt::Acknowledgements(place) => {
                     let Some(place) = place else {
-                        self.at = DemandAt::Datagrams {
-                            offset: 0,
-                            at: None,
-                        };
+                        self.at = DemandAt::FLOWS;
                         continue;
                     };
                     let next = core.tcp.before(place).saturating_add(1);

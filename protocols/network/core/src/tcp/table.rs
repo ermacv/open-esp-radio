@@ -780,6 +780,19 @@ pub enum Which {
     },
 }
 
+impl Which {
+    /// Whether it carries a connection's text.
+    pub(crate) const fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Of {
+                cut: Cut::Piece(_),
+                ..
+            }
+        )
+    }
+}
+
 /// A connection's segment that may go now.
 pub struct DueSegment {
     pub(crate) which: Which,

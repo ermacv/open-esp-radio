@@ -3,8 +3,8 @@ extern crate std;
 use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, Then};
 
 use super::super::at;
-use super::bench::{ANSWERS, bench, frame};
-use crate::{NetEvent, Read};
+use super::bench::{ANSWERS, GIVEN, OPTIONS, bench, frame, seen};
+use crate::{Coalesce, ConnectionOptions, NetEvent, Read};
 
 /// RFC 9293, 3.10.7.1: each question has its own answer, and a RST none.
 #[test]
@@ -205,5 +205,59 @@ fn a_segment_is_between_two_hosts() {
             b.none();
         }
         assert_eq!(b.events.0, [NetEvent::BadSource; 2]);
+    });
+}
+
+/// A connection whose text is a batch of whole segments, which all may go.
+fn batch<B: core::fmt::Debug>(b: &mut super::bench::Bench<'_, B>) -> crate::ConnectionId<B> {
+    let id = b.open_with(ConnectionOptions {
+        coalesce: Coalesce::Never,
+        ..OPTIONS
+    });
+    let text: std::vec::Vec<u8> = b"batch".iter().copied().cycle().take(1460).collect();
+    for _ in 0..GIVEN {
+        b.gives(&id, &text);
+    }
+    id
+}
+
+/// What is owed to a stranger goes before the rest of a connection's text.
+#[test]
+fn a_strangers_reset_goes_before_the_rest_of_a_batch() {
+    bench(|b| {
+        let _id = batch(b);
+        b.port = 4000;
+        let stranger = frame(&b.stream(Then::More), b"abc");
+        let now = at(b.now);
+        let sent = urgent_goes_first!(b.net, now, b.net.input(now, &stranger, &mut ()), now);
+        assert!(seen(&sent).unwrap().is_reset());
+    });
+}
+
+/// So does the acknowledgement of another connection, which has no text to carry it.
+#[test]
+fn a_bare_acknowledgement_goes_before_the_rest_of_anothers_batch() {
+    bench(|b| {
+        let first = b.open_with(ConnectionOptions {
+            coalesce: Coalesce::Never,
+            ..OPTIONS
+        });
+        let _second = b.open();
+        let text: std::vec::Vec<u8> = b"batch".iter().copied().cycle().take(1460).collect();
+        for _ in 0..GIVEN {
+            b.gives(&first, &text);
+        }
+        let now = at(b.now);
+        let whole = super::bench::text(0, 1460);
+        let sent = urgent_goes_first!(
+            b.net,
+            now,
+            for _ in 0..2 {
+                b.says(&whole);
+            },
+            now
+        );
+        let sent = seen(&sent).unwrap();
+        assert_eq!((sent.text.len(), sent.acknowledges()), (0, b.next));
     });
 }

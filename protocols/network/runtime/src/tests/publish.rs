@@ -400,3 +400,65 @@ impl oer_portable_records_contracts_events::EventSink<oer_protocols_network_core
 
 mod diagnostics;
 mod idle;
+
+/// A turn that began with nothing urgent left more of a batch behind. A question comes meanwhile: its answer goes
+/// before the next frame of the batch.
+#[test]
+fn what_comes_amid_a_batch_and_is_urgent_goes_before_its_next_frame() {
+    with_local_network(|right| {
+        let PlanBench {
+            service,
+            mut sockets,
+            wire,
+            stop,
+            clock,
+            ..
+        } = plan_bench(right);
+        let drive = async {
+            let observers = queue_four_each(&mut sockets, &wire).await;
+            take_then_fill(&wire, 2);
+            settle().await;
+            assert_eq!(datagrams(&wire.0.borrow()).len(), 3, "two of eight went");
+            let mut question = EthernetHeader {
+                destination: Eui48::new([0xFF; 6]),
+                source: Eui48::new(PEER),
+                ether_type: EtherType::ARP,
+            }
+            .to_bytes()
+            .to_vec();
+            let mut packet = [0; arp::PACKET_LEN];
+            Arp {
+                operation: Operation::Request,
+                sender_hardware: Eui48::new(PEER),
+                sender_protocol: Ipv4Address::new(PEER_IP),
+                target_hardware: Eui48::new([0; 6]),
+                target_protocol: Ipv4Address::new(OUR_IP),
+            }
+            .write(&mut packet)
+            .unwrap();
+            question.extend_from_slice(&packet);
+            wire.0.borrow_mut().incoming.push_back(question);
+            let before = wire.0.borrow().sent.len();
+            take_then_fill(&wire, 2);
+            settle().await;
+            let kinds: Vec<_> = wire.0.borrow().sent[before..]
+                .iter()
+                .map(|frame| EthernetHeader::parse(frame).unwrap().0.ether_type)
+                .collect();
+            assert_eq!(kinds, [EtherType::ARP, EtherType::IPV4]);
+            open_port(&wire, Room::Free);
+            for observer in observers {
+                assert_eq!(result_of(observer).await, Sent::Ended(Outcome::Accepted));
+            }
+            stop.try_send(()).ok().unwrap();
+        };
+        let serve = async {
+            let mut service = service;
+            service.run(clock, &mut ()).await;
+            service.ended()
+        };
+        let (mut ended, ()) = run_tasks(clock, serve, drive);
+        assert_eq!(datagrams(&wire.0.borrow()).len(), 9, "each datagram once");
+        home(&mut ended, sockets);
+    });
+}

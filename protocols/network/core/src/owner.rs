@@ -12,11 +12,12 @@ use oer_protocols_network_wire::ip::Dscp;
 use crate::block::{Block, CoreBrand, Group, Pool};
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
+use crate::door::Door;
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
-    Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, NetEvent, OpenRefused, Outcome,
+    Arrival, CommandId, CommandState, Configuration, Control, Core, DatagramSize, Declined, Demand,
+    Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, NetEvent, OpenRefused, Outcome,
     Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
 };
 use crate::payload::Payload;
@@ -119,7 +120,7 @@ pub struct NetworkOwner<
     S = NoServer,
     X = NoTcp,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+    core: Door<Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>>,
     pool: Pool<'m, B, SIZE, BLOCKS>,
 }
 
@@ -169,7 +170,7 @@ impl<
         tcp: X,
     ) -> Self {
         Self {
-            core: Core::with_tcp(brand, interface, tcp),
+            core: Door::new(Core::with_tcp(brand, interface, tcp)),
             pool,
         }
     }
@@ -187,7 +188,7 @@ impl<
         first: FirstSocket<B>,
     ) -> Self {
         Self {
-            core: Core::with_first(brand, interface, tcp, first),
+            core: Door::new(Core::with_first(brand, interface, tcp, first)),
             pool,
         }
     }
@@ -205,14 +206,19 @@ impl<
     ) -> Option<Grant<B>> {
         let Self { core, pool } = self;
         // Certainly no work: nothing is walked.
-        if core.idle() {
+        if core.look().idle() {
             return None;
         }
         loop {
             let mut first = None;
             let mut nowhere = None;
-            for demand in core.demands(now, count).filter(|demand| goes(demand)) {
-                let grant = demand.grant();
+            let mut control = Control::None;
+            for demand in core.look().demands(now, count) {
+                control = control.beside(&demand);
+                if !goes(&demand) {
+                    continue;
+                }
+                let grant = demand.found(core.changes(), control);
                 let way = raised(port, &grant);
                 if way == Way::Nowhere {
                     nowhere = Some(grant);
@@ -228,14 +234,17 @@ impl<
             }
             match nowhere {
                 // Each pass ends one work, so the walk behind it is shorter.
-                Some(grant) => core.reject(now, &grant, Outcome::Unreachable, pool),
+                Some(grant) => core
+                    .change()
+                    .reject(now, &grant, Outcome::Unreachable, pool),
                 None => return first,
             }
         }
     }
 
     /// Fill the next buffer that the port lends for what was [raised](Self::raise): with
-    /// `expected` if the buffer is for it, or else with the first work of [`Self::demands`] that it
+    /// `expected` if the buffer is for it and nothing but frames sent changed the core since it was
+    /// found, or else with the first work of [`Self::demands`] that it
     /// is for. The frame is written there, and the
     /// core commits it before the buffer is answered. A declared work's
     /// data is `produce`'s to write, in the slot itself, once its headers are
@@ -258,14 +267,16 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
+        let changes = self.core.changes();
         let picks = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
                      asked: Asked| {
             expected
-                .filter(|grant| is_for::<P>(asked, grant.goes_to()))
+                .filter(|grant| grant.found_at(changes) && is_for::<P>(asked, grant.goes_to()))
                 .or_else(|| {
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    core.first(now, takes, count).map(Demand::grant)
+                    core.first(now, Control::MayWait, takes, count)
+                        .map(|(demand, control)| demand.found(changes, control))
                 })
         };
         self.fill(port, now, picks, produce, &goes, count)
@@ -287,6 +298,7 @@ impl<
     ) -> Result<Transmitted<B, T>, Unsent> {
         if raised(port, &grant) == Way::Nowhere {
             self.core
+                .change()
                 .reject(now, &grant, Outcome::Unreachable, &mut self.pool);
             return Err(Unsent::Nowhere);
         }
@@ -314,21 +326,30 @@ impl<
         // What the call below says, if the port has a buffer.
         let mut sent = Err(Unsent::NoBuffer);
         let lent = port.lend(|asked, slot| {
-            let Some(grant) = picks(core, asked) else {
+            let Some(grant) = picks(core.look(), asked) else {
                 sent = Err(Unsent::NothingWaits);
                 return Answer::Unused;
             };
             // Its frame is left before the walk below, which would lie on it.
-            match core.write_frame(now, &grant, slot, produce) {
+            match core.look().write_frame(now, &grant, slot, produce) {
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
-                    let ended = core.commit(now, grant, pool);
+                    // Data makes no control work: what the walk that found it knows of that holds.
+                    let known = grant.control_at(core.changes());
+                    let ended = if grant.is_data() {
+                        core.publishing().commit(now, grant, pool)
+                    } else {
+                        core.change().commit(now, grant, pool)
+                    };
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    let next = core.first(now, takes, count).map(Demand::grant);
+                    let next = core
+                        .look()
+                        .first(now, known, takes, count)
+                        .map(|(demand, control)| demand.found(core.changes(), control));
                     let more = next
                         .as_ref()
-                        .map_or(More::NONE, |next| More::of(core.source_of(next)));
+                        .map_or(More::NONE, |next| More::of(core.look().source_of(next)));
                     sent = Ok(Transmitted {
                         ended,
                         goes_next: next,
@@ -336,12 +357,12 @@ impl<
                     Answer::Written { frame, more }
                 }
                 Some(Err(FillFailed::SlotTooShort)) => {
-                    core.reject(now, &grant, Outcome::Rejected, pool);
+                    core.change().reject(now, &grant, Outcome::Rejected, pool);
                     sent = Err(Unsent::SlotTooShort);
                     Answer::Unused
                 }
                 Some(Err(FillFailed::Declined(_))) => {
-                    core.decline(&grant, pool);
+                    core.change().decline(&grant, pool);
                     sent = Err(Unsent::Declined);
                     Answer::Unused
                 }
@@ -365,47 +386,49 @@ impl<
         now: Instant,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        self.core.tick(now, &mut self.pool, events);
-        if self.core.oldest().is_some_and(|until| until <= now) {
+        self.core.change().tick(now, &mut self.pool, events);
+        if self.core.look().oldest().is_some_and(|until| until <= now) {
             let sleeps = |station| port.sleeps(station);
-            self.core.expire(now, sleeps, &mut self.pool, events);
+            self.core
+                .change()
+                .expire(now, sleeps, &mut self.pool, events);
         }
     }
 
     /// Tell the core the port's link at `now`; see [`Core::link`].
     pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) {
-        self.core.link(now, port.link());
+        self.core.change().link(now, port.link());
     }
 
     /// See [`Core::configuration`].
     pub fn configuration(&self) -> Configuration {
-        self.core.configuration()
+        self.core.look().configuration()
     }
 
     /// See [`Core::configuration_changes`].
     pub const fn configuration_changes(&self) -> u32 {
-        self.core.configuration_changes()
+        self.core.look().configuration_changes()
     }
 
     /// How often a socket's datagrams were prepared.
     #[cfg(test)]
     pub(crate) const fn prepares(&self) -> usize {
-        self.core.prepares()
+        self.core.look().prepares()
     }
 
     /// See [`Core::address_version`].
     pub const fn address_version(&self) -> u32 {
-        self.core.address_version()
+        self.core.look().address_version()
     }
 
     /// See [`Core::poll_deadline`].
     pub fn poll_deadline(&self) -> Option<Instant> {
-        self.core.poll_deadline()
+        self.core.look().poll_deadline()
     }
 
     /// See [`Core::idle`].
     pub fn idle(&self) -> bool {
-        self.core.idle()
+        self.core.look().idle()
     }
 
     /// See [`Core::demands`].
@@ -414,7 +437,7 @@ impl<
         now: Instant,
         count: &'s C,
     ) -> impl Iterator<Item = Demand<B>> + Clone + 's {
-        self.core.demands(now, count)
+        self.core.look().demands(now, count)
     }
 
     /// The ready work as the chain of iterators it was, for the test that
@@ -425,17 +448,17 @@ impl<
         now: Instant,
         count: &'s C,
     ) -> impl Iterator<Item = Demand<B>> + Clone + 's {
-        self.core.demands_chain(now, count)
+        self.core.look().demands_chain(now, count)
     }
 
     /// See [`Core::poll_demand`].
     pub fn poll_demand(&self, now: Instant) -> Option<Demand<B>> {
-        self.core.poll_demand(now)
+        self.core.look().poll_demand(now)
     }
 
     /// Take one received frame; see [`Core::input`].
     pub fn input(&mut self, now: Instant, frame: &[u8], events: &mut impl EventSink<NetEvent>) {
-        self.core.input(now, frame, &mut self.pool, events);
+        self.core.change().input(now, frame, &mut self.pool, events);
     }
 
     /// Take one frame from the port, if one waits. A datagram for a lending
@@ -454,7 +477,7 @@ impl<
     where
         P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     {
-        let core = &mut self.core;
+        let core = self.core.change();
         let pool = &mut self.pool;
         let mut lent = None;
         let taken = port.take_frame(|frame, holding| {
@@ -544,7 +567,7 @@ impl<
     /// # Errors
     /// [`OpenRefused`].
     pub fn open(&mut self, port: u16, dscp: Dscp) -> Result<SocketId<B>, OpenRefused> {
-        self.core.open(port, dscp)
+        self.core.change().open(port, dscp)
     }
 
     /// See [`Core::open_local`].
@@ -552,7 +575,7 @@ impl<
     /// # Errors
     /// [`OpenRefused`].
     pub fn open_local(&mut self, port: u16, dscp: Dscp) -> Result<SocketId<B>, OpenRefused> {
-        self.core.open_local(port, dscp)
+        self.core.change().open_local(port, dscp)
     }
 
     /// See [`Core::declare`].
@@ -567,7 +590,7 @@ impl<
         length: DatagramSize,
         tag: T,
     ) -> Result<WorkId, SendRefusal> {
-        self.core.declare(now, socket, remote, length, tag)
+        self.core.change().declare(now, socket, remote, length, tag)
     }
 
     /// See [`Core::withdraw_declared`].
@@ -576,7 +599,7 @@ impl<
         socket: &SocketId<B>,
         state: impl FnMut(&T) -> TagState,
     ) -> usize {
-        self.core.withdraw_declared(socket, state)
+        self.core.change().withdraw_declared(socket, state)
     }
 
     /// See [`Core::next_declared_end`].
@@ -585,12 +608,12 @@ impl<
         ends: &Ends<B>,
         count: &C,
     ) -> Option<(WorkId, T, Outcome)> {
-        self.core.next_declared_end(ends, count)
+        self.core.change().next_declared_end(ends, count)
     }
 
     /// See [`Core::neighbors_changed`].
     pub const fn neighbors_changed(&self) -> u32 {
-        self.core.neighbors_changed()
+        self.core.look().neighbors_changed()
     }
 
     /// See [`Core::send`].
@@ -604,7 +627,7 @@ impl<
         remote: Remote,
         block: Block<'m, B, SIZE>,
     ) -> Result<CommandId<B>, SendRefused<'m, B, SIZE>> {
-        self.core.send(now, socket, remote, block)
+        self.core.change().send(now, socket, remote, block)
     }
 
     /// See [`Core::receive`].
@@ -615,12 +638,12 @@ impl<
         &mut self,
         socket: &SocketId<B>,
     ) -> Result<Option<Arrival<'m, B, SIZE>>, StaleSocket> {
-        self.core.receive(socket)
+        self.core.change().receive(socket)
     }
 
     /// See [`Core::next_undelivered`].
     pub fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
-        self.core.next_undelivered(socket)
+        self.core.change().next_undelivered(socket)
     }
 
     /// See [`Core::close`].
@@ -628,7 +651,7 @@ impl<
     /// # Errors
     /// [`StaleSocket`].
     pub fn close(&mut self, socket: SocketId<B>) -> Result<CommandId<B>, StaleSocket> {
-        self.core.close(socket, &mut self.pool)
+        self.core.change().close(socket, &mut self.pool)
     }
 
     /// See [`Core::open_lending`]: the credit is granted from this owner's
@@ -644,6 +667,7 @@ impl<
         credit: usize,
     ) -> Result<SocketId<B>, OpenRefused> {
         self.core
+            .change()
             .open_lending(port, dscp, group, credit, &mut self.pool)
     }
 
@@ -657,32 +681,32 @@ impl<
         dscp: Dscp,
         group: Group<B>,
     ) -> Result<SocketId<B>, OpenRefused> {
-        self.core.open_in(port, dscp, group)
+        self.core.change().open_in(port, dscp, group)
     }
 
     /// See [`Core::queued`].
     pub fn queued(&self) -> impl Iterator<Item = Queued<B>> + '_ {
-        self.core.queued()
+        self.core.look().queued()
     }
 
     /// See [`Core::evict`].
     pub fn evict(&mut self, queued: Queued<B>, eviction: Eviction) -> Evicted {
-        self.core.evict(queued, eviction, &mut self.pool)
+        self.core.change().evict(queued, eviction, &mut self.pool)
     }
 
     /// See [`Core::take_result`].
     pub fn take_result(&mut self, command: CommandId<B>) -> CommandState<B> {
-        self.core.take_result(command)
+        self.core.change().take_result(command)
     }
 
     /// See [`Core::next_end`].
     pub fn next_end<C: Count + ?Sized>(&mut self, ends: &Ends<B>, count: &C) -> Option<WorkId> {
-        self.core.next_end(ends, count)
+        self.core.change().next_end(ends, count)
     }
 
     /// See [`Core::drop_observer`].
     pub fn drop_observer(&mut self, command: CommandId<B>) {
-        self.core.drop_observer(command);
+        self.core.change().drop_observer(command);
     }
 
     /// The pool, for blocks to fill and blocks to give back.
@@ -697,17 +721,17 @@ impl<
         B: core::fmt::Debug,
         T: core::fmt::Debug,
     {
-        self.core.begun()
+        self.core.look().begun()
     }
 
     /// See [`Core::ends`].
     pub fn ends(&mut self) {
-        self.core.ends(&mut self.pool);
+        self.core.change().ends(&mut self.pool);
     }
 
     /// See [`Core::begins`].
     pub fn begins(&mut self) {
-        self.core.begins();
+        self.core.change().begins();
     }
 }
 
@@ -729,7 +753,7 @@ impl<
     /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was
     /// read.
     pub fn leave(&mut self, id: ConnectionId<B>) -> End {
-        self.core.leave(id, &mut self.pool)
+        self.core.change().leave(id, &mut self.pool)
     }
 
     /// See [`Core::connect`].
@@ -744,6 +768,7 @@ impl<
         window: WindowBlocks,
     ) -> Result<ConnectionId<B>, ConnectRefused> {
         self.core
+            .change()
             .connect(now, remote, options, window, &mut self.pool)
     }
 
@@ -756,12 +781,12 @@ impl<
         port: u16,
         options: ListenOptions,
     ) -> Result<ListenerId<B>, ListenRefused> {
-        self.core.listen(port, options)
+        self.core.change().listen(port, options)
     }
 
     /// See [`Core::accept`].
     pub fn accept(&mut self, id: &ListenerId<B>, window: WindowBlocks) -> Option<Accepted<B>> {
-        self.core.accept(id, window, &self.pool)
+        self.core.change().accept(id, window, &self.pool)
     }
 
     /// See [`Core::unlisten`].
@@ -771,7 +796,7 @@ impl<
         id: ListenerId<B>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        self.core.unlisten(now, id, &mut self.pool, events);
+        self.core.change().unlisten(now, id, &mut self.pool, events);
     }
 
     /// See [`Core::write`].
@@ -784,7 +809,7 @@ impl<
         id: &ConnectionId<B>,
         block: Block<'m, B, SIZE>,
     ) -> Result<(), WriteRefused<'m, B, SIZE>> {
-        self.core.write(now, id, block)
+        self.core.change().write(now, id, block)
     }
 
     /// See [`Core::read`].
@@ -793,12 +818,12 @@ impl<
     /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
     /// next read after one came back has it.
     pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
-        self.core.read(id, &mut self.pool)
+        self.core.change().read(id, &mut self.pool)
     }
 
     /// See [`Core::finish`].
     pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) {
-        self.core.finish(now, id, &mut self.pool);
+        self.core.change().finish(now, id, &mut self.pool);
     }
 
     /// See [`Core::abort`].
@@ -808,17 +833,17 @@ impl<
         id: ConnectionId<B>,
         events: &mut impl EventSink<NetEvent>,
     ) -> End {
-        self.core.abort(now, id, &mut self.pool, events)
+        self.core.change().abort(now, id, &mut self.pool, events)
     }
 
     /// See [`Core::progress`].
     pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
-        self.core.progress(id)
+        self.core.look().progress(id)
     }
 
     /// See [`Core::stored`].
     pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
-        self.core.stored(id)
+        self.core.look().stored(id)
     }
 
     /// See [`Core::take_end`].
@@ -826,6 +851,6 @@ impl<
     /// # Errors
     /// [`NotEnded`], with the connection.
     pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
-        self.core.take_end(id, &mut self.pool)
+        self.core.change().take_end(id, &mut self.pool)
     }
 }

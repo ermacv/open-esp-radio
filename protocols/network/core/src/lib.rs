@@ -103,6 +103,7 @@ mod block;
 mod brand;
 mod dhcp;
 mod diagnostics;
+mod door;
 mod echo;
 mod interface;
 mod loans;
