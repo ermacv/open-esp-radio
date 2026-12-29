@@ -18,8 +18,8 @@ use oer_portable_machine_mmio::{
     hook::{Hook, Hooked},
 };
 use oer_portable_machine_model::{
-    Access as Entry, Answers, BlockWords, Direction, JournalLog, Read, ReadTime, Region, Width,
-    Write, offset,
+    Access as Entry, Answers, BlockWords, Direction, JournalLog, Place, Probe, Read, ReadTime,
+    Region, Width, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -36,7 +36,7 @@ use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{
     CommandPort as PortModel, Completion, DATA_WORDS,
 };
 use oer_soc_espressif_esp32s31_pac::{
-    cache::{CacheBoot, dictionaries::IbusAccess, l1_icache_ctrl},
+    cache::{CacheBoot, dictionaries::IbusAccess},
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
     instances,
     spi_mem_c::{
@@ -290,25 +290,25 @@ const START_CLOCK: FlashClock = FlashClock {
 
 /// The writes of the driver's one set-up, in their order: the close, the
 /// pulse, SPI0's words, SPI1's, the one latch and the open.
-const SET_UP_WRITES: [(Region, usize); 18] = [
-    (SPI0, spi_mem_cache_fctrl::OFFSET),
-    (KEEPER, flash_ctrl0::OFFSET),
-    (KEEPER, flash_ctrl0::OFFSET),
-    (SPI0, spi_mem_ctrl::OFFSET),
-    (SPI0, spi_mem_user::OFFSET),
-    (SPI0, spi_mem_user1::OFFSET),
-    (SPI0, spi_mem_user2::OFFSET),
-    (SPI0, spi_mem_clock::OFFSET),
-    (SPI0, spi_mem_ctrl2::OFFSET),
-    (SPI0, spi_mem_mmu_power_ctrl::OFFSET),
-    (SPI0, spi_mem_din_mode::OFFSET),
-    (SPI0, spi_mem_din_num::OFFSET),
-    (SPI0, spi_mem_timing_cali::OFFSET),
-    (SPI0, spi_mem_cache_fctrl::OFFSET),
-    (SPI1, spi1_words::clock::OFFSET),
-    (SPI1, spi1_words::timing_cali::OFFSET),
-    (SPI0, spi_mem_timing_cali::OFFSET),
-    (SPI0, spi_mem_cache_fctrl::OFFSET),
+const SET_UP_WRITES: [Place; 18] = [
+    Place::at(SPI0, offset!(spi_mem_cache_fctrl::OFFSET)),
+    Place::at(KEEPER, offset!(flash_ctrl0::OFFSET)),
+    Place::at(KEEPER, offset!(flash_ctrl0::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_ctrl::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_user::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_user1::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_user2::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_clock::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_ctrl2::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_mmu_power_ctrl::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_din_mode::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_din_num::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_timing_cali::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_cache_fctrl::OFFSET)),
+    Place::at(SPI1, offset!(spi1_words::clock::OFFSET)),
+    Place::at(SPI1, offset!(spi1_words::timing_cali::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_timing_cali::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_cache_fctrl::OFFSET)),
 ];
 
 /// SPI0's set-up words as the loader leaves them, which the driver's
@@ -430,51 +430,44 @@ impl Board {
         )))
     }
 
-    /// The writes made from the journal's entry `from` on: each one's
-    /// region and byte offset.
-    fn writes(&self, from: usize) -> Vec<(Region, usize)> {
-        self.written(from)
-            .into_iter()
-            .map(|(region, offset, _)| (region, offset))
-            .collect()
+    /// The places written from the journal's entry `from` on.
+    fn writes(&self, from: usize) -> Vec<Place> {
+        self.written(from).iter().map(Entry::place).collect()
     }
 
     /// How often core 0's instruction bus was shut from the journal's entry
     /// `from` on, where it was open at that entry.
     fn shuts(&self, from: usize) -> usize {
-        let bus = |word| {
-            let mut words = vec![word; instances::cache::SIZE / 4];
-            let view = CacheBoot::host(&mut words).expect("host memory holds it");
-            view.read_l1_icache_ctrl().l1_icache_shut_ibus0()
-        };
         let mut before = IbusAccess::Enabled;
         self.log
             .accesses()
             .iter()
             .skip(from)
-            .filter(|access| {
-                access.direction == Direction::Write
-                    && access.region == CACHE
-                    && access.offset == offset!(l1_icache_ctrl::OFFSET)
+            .filter(|access| access.direction == Direction::Write)
+            .filter_map(|access| {
+                access.by(|at| {
+                    CacheBoot::<Hooked<'_, Probe, instances::Cache>>::new(Block::hooked(at))
+                        .read_l1_icache_ctrl()
+                        .l1_icache_shut_ibus0()
+                })
             })
-            .filter(|access| {
-                let now = bus(access.value);
-                let shut = before == IbusAccess::Enabled && now == IbusAccess::Disabled;
-                before = now;
+            .filter(|now| {
+                let shut = before == IbusAccess::Enabled && *now == IbusAccess::Disabled;
+                before = *now;
                 shut
             })
             .count()
     }
 
     /// The writes made from the journal's entry `from` on, the cache's left
-    /// out: each one's region, byte offset and word.
-    fn written(&self, from: usize) -> Vec<(Region, usize, u32)> {
+    /// out.
+    fn written(&self, from: usize) -> Vec<Entry> {
         self.log
             .accesses()
             .iter()
             .skip(from)
             .filter(|access| access.direction == Direction::Write && access.region != CACHE)
-            .map(|access: &Entry| (access.region, access.offset.get() as usize, access.value))
+            .copied()
             .collect()
     }
 
@@ -510,12 +503,12 @@ impl Board {
 const IDLE: BootWait = wait("flash-idle");
 const NOT_AT_REST: WaitFailure = WaitFailure::TimedOut("flash-idle");
 
-const INTERFACE: (Region, usize) = (SPI0, spi_mem_cache_fctrl::OFFSET);
-const CLOCK: (Region, usize) = (KEEPER, flash_ctrl0::OFFSET);
+const INTERFACE: Place = Place::at(SPI0, offset!(spi_mem_cache_fctrl::OFFSET));
+const CLOCK: Place = Place::at(KEEPER, offset!(flash_ctrl0::OFFSET));
 
 /// The interface's word as the loader leaves it, open, and closed.
-const OPEN: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0x4000_0005);
-const CLOSED: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0xc000_0005);
+const OPEN: Entry = INTERFACE.stores(0x4000_0005);
+const CLOSED: Entry = INTERFACE.stores(0xc000_0005);
 
 impl Board {
     fn cache(&self) -> L1Cache<Placed<'_, instances::Cache>> {
@@ -728,7 +721,7 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
 
 /// [`SET_UP_WRITES`] with the start's clock written before the interface
 /// opens.
-fn set_up_and_clock() -> Vec<(Region, usize)> {
+fn set_up_and_clock() -> Vec<Place> {
     let mut writes = SET_UP_WRITES.to_vec();
     writes.insert(writes.len() - 1, CLOCK);
     writes
@@ -758,54 +751,66 @@ fn a_take_that_finds_the_controllers_and_the_clock_otherwise_brings_them_to_rest
 /// and the pulse, the flag not read again after it, and the interface open
 /// by the last write to a controller alone.
 fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board, from: usize) {
-    let flag = (SPI0, spi_smem_axi_addr_ctrl::OFFSET);
-    let interface = (SPI0, spi_mem_cache_fctrl::OFFSET);
+    let flag = Place::at(SPI0, offset!(spi_smem_axi_addr_ctrl::OFFSET));
     let entries: Vec<Entry> = board.log.accesses().into_iter().skip(from).collect();
-    let place = |entry: &Entry| (entry.region, entry.offset.get() as usize);
-    let steps: Vec<(Direction, (Region, usize), u32)> = entries
-        .iter()
-        .filter(|entry| entry.direction == Direction::Write || place(entry) == flag)
-        .map(|entry| (entry.direction, place(entry), entry.value))
+    /// Whether the interface's word closes it.
+    fn is_closing(at: &Probe) -> bool {
+        Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
+            .read_spi_mem_cache_fctrl()
+            .spi_close_axi_inf_en()
+    }
+    let steps: Vec<Entry> = entries
+        .into_iter()
+        .filter(|entry| entry.direction == Direction::Write || entry.place() == flag)
         .collect();
     let close = steps
         .iter()
-        .position(|&(direction, place, word)| {
-            direction == Direction::Write && place == interface && closes(word)
-        })
+        .position(|step| step.direction == Direction::Write && step.by(is_closing) == Some(true))
         .expect("the interface is closed");
-    let idle = 1_u32 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_START;
+    let idle = |step: &Entry| {
+        assert_eq!((step.direction, step.place()), (Direction::Read, flag));
+        step.by(|at| {
+            Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
+                .read_spi_smem_axi_addr_ctrl()
+                .spi_all_axi_trans_afifo_empty()
+        })
+    };
+    let [busy, still_busy, at_rest, pulse] = &steps[close + 1..close + 5] else {
+        panic!("four steps")
+    };
     assert_eq!(
-        steps[close + 1..close + 5],
-        [
-            (Direction::Read, flag, 0),
-            (Direction::Read, flag, 0),
-            (Direction::Read, flag, idle),
-            (
-                Direction::Write,
-                (KEEPER, flash_ctrl0::OFFSET),
-                steps[close + 4].2
-            ),
-        ],
+        [busy, still_busy, at_rest].map(idle),
+        [Some(false), Some(false), Some(true)],
         "two busy reads, the idle one, then the pulse"
     );
-    assert!(asserted(steps[close + 4].2), "the pulse's first write");
+    assert_eq!(pulse.direction, Direction::Write);
+    let resets = pulse.by(|at| {
+        let word = HpSysClkrstFlashClock::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+            Block::hooked(at),
+        )
+        .read_flash_ctrl0();
+        [word.reg_flash_axi_rst_en(), word.reg_flash_apb_rst_en()]
+    });
+    assert_eq!(
+        resets,
+        Some([Reset::Asserted; 2]),
+        "the pulse's first write"
+    );
     assert!(
-        !steps[close + 5..]
-            .iter()
-            .any(|&(_, place, _)| place == flag),
+        !steps[close + 5..].iter().any(|step| step.place() == flag),
         "no wait after the pulse"
     );
     let opens: Vec<usize> = steps
         .iter()
         .enumerate()
         .skip(close)
-        .filter(|&(_, &(_, place, word))| place == interface && !closes(word))
+        .filter(|(_, step)| step.by(is_closing) == Some(false))
         .map(|(index, _)| index)
         .collect();
     let last = steps
         .iter()
-        .rposition(|&(direction, (region, _), _)| {
-            direction == Direction::Write && region != KEEPER && region != CACHE
+        .rposition(|step| {
+            step.direction == Direction::Write && step.region != KEEPER && step.region != CACHE
         })
         .expect("a controller is written");
     assert_eq!(opens, [last], "opened once, by the last write");
@@ -987,42 +992,46 @@ fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, 
 
 /// The writes from `from` on without the command port's transactions',
 /// each of which writes SPI1's words but its clock and its timing.
-fn sweep_writes(board: &Board, from: usize) -> Vec<(Region, usize)> {
+fn sweep_writes(board: &Board, from: usize) -> Vec<Place> {
     board
         .writes(from)
         .into_iter()
-        .filter(|(region, offset)| {
-            *region != SPI1
-                || [spi1_words::clock::OFFSET, spi1_words::timing_cali::OFFSET].contains(offset)
+        .filter(|place| {
+            place.region() != SPI1
+                || [
+                    Place::at(SPI1, offset!(spi1_words::clock::OFFSET)),
+                    Place::at(SPI1, offset!(spi1_words::timing_cali::OFFSET)),
+                ]
+                .contains(place)
         })
         .collect()
 }
 
 /// The writes that move the clock to the sweep's rate, SPI1's dummy input
 /// left out ([`sweep_writes`]).
-const TO_THE_SWEEP: [(Region, usize); 6] = [
+const TO_THE_SWEEP: [Place; 6] = [
     INTERFACE,
     CLOCK,
-    (SPI0, spi_mem_clock::OFFSET),
-    (SPI1, spi1_words::clock::OFFSET),
-    (SPI0, spi_mem_ctrl::OFFSET),
+    Place::at(SPI0, offset!(spi_mem_clock::OFFSET)),
+    Place::at(SPI1, offset!(spi1_words::clock::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_ctrl::OFFSET)),
     INTERFACE,
 ];
 
 /// The writes of one timing.
-const TIMING: [(Region, usize); 8] = [
+const TIMING: [Place; 8] = [
     INTERFACE,
-    (SPI0, spi_mem_din_mode::OFFSET),
-    (SPI0, spi_mem_din_num::OFFSET),
-    (SPI0, spi_mem_timing_cali::OFFSET),
-    (SPI0, spi_mem_timing_cali::OFFSET),
-    (SPI1, spi1_words::timing_cali::OFFSET),
-    (SPI0, spi_mem_timing_cali::OFFSET),
+    Place::at(SPI0, offset!(spi_mem_din_mode::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_din_num::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_timing_cali::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_timing_cali::OFFSET)),
+    Place::at(SPI1, offset!(spi1_words::timing_cali::OFFSET)),
+    Place::at(SPI0, offset!(spi_mem_timing_cali::OFFSET)),
     INTERFACE,
 ];
 
 /// The writes of a sweep that applies `timings` timings.
-fn swept(timings: usize) -> Vec<(Region, usize)> {
+fn swept(timings: usize) -> Vec<Place> {
     let mut writes = TO_THE_SWEEP.to_vec();
     for _ in 0..timings {
         writes.extend(TIMING);
@@ -1083,8 +1092,8 @@ fn a_candidate_s_dummy_reaches_the_cache_s_reads_only_when_it_is_tried_through_t
     let cache_dummies: Vec<u32> = board
         .written(from)
         .windows(2)
-        .filter(|pair| (pair[0].0, pair[0].1) == (SPI0, spi_mem_din_num::OFFSET))
-        .map(|pair| cache_dummy(pair[1].2))
+        .filter(|pair| pair[0].place() == Place::at(SPI0, offset!(spi_mem_din_num::OFFSET)))
+        .map(|pair| pair[1].by(cache_dummy).expect("SPI0's timing word"))
         .collect();
     let mut expected = vec![0; TIMINGS.len()];
     expected.extend(TIMINGS.iter().map(|timing| timing.extra_dummy.get()));
@@ -1107,21 +1116,18 @@ fn the_sweep_s_clocks_and_dummy_inputs_keep_their_source_s_order() {
         [
             INTERFACE,
             CLOCK,
-            (SPI0, spi_mem_clock::OFFSET),
-            (SPI1, spi1_words::clock::OFFSET),
-            (SPI0, spi_mem_ctrl::OFFSET),
-            (SPI1, spi1_words::ctrl::OFFSET),
+            Place::at(SPI0, offset!(spi_mem_clock::OFFSET)),
+            Place::at(SPI1, offset!(spi1_words::clock::OFFSET)),
+            Place::at(SPI0, offset!(spi_mem_ctrl::OFFSET)),
+            Place::at(SPI1, offset!(spi1_words::ctrl::OFFSET)),
             INTERFACE,
         ]
     );
 }
 
-/// The cache's extra dummy cycles in `word`, SPI0's timing word.
-fn cache_dummy(word: u32) -> u32 {
-    let mut words = vec![0_u32; instances::spi0::SIZE / 4];
-    words[spi_mem_timing_cali::OFFSET / 4] = word;
-    Spi0Flash::host(&mut words)
-        .expect("host memory holds it")
+/// The cache's extra dummy cycles in SPI0's timing word.
+fn cache_dummy(at: &Probe) -> u32 {
+    Spi0Flash::<Hooked<'_, Probe, instances::Spi0>>::new(Block::hooked(at))
         .read_spi_mem_timing_cali()
         .spi_mem_extra_dummy_cyclelen()
         .get()

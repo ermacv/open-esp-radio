@@ -14,7 +14,8 @@ use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
-    Answers, BlockWords, Direction, Entry, JournalLog, Read, Region, RunDuration, Write, offset,
+    Access, Answers, BlockWords, Direction, Entry, JournalLog, Place, Probe, Read, Region,
+    RunDuration, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -479,20 +480,12 @@ fn run(log: &Log, profile: PsramProfile) -> Run {
     }
 }
 
-/// The journal's index and value of the bring-up's writes to `region` at
-/// `offset`.
-fn writes_at(
-    log: &Log,
-    region: oer_portable_machine_model::Region,
-    at: oer_portable_values_address_space::Offset,
-) -> Vec<(usize, u32)> {
+/// The bring-up's writes at `place`, each with its index in the journal.
+fn writes_at(log: &Log, place: Place) -> Vec<(usize, Access)> {
     log.accesses()
-        .iter()
+        .into_iter()
         .enumerate()
-        .filter(|(_, access)| {
-            access.direction == Direction::Write && access.region == region && access.offset == at
-        })
-        .map(|(index, access)| (index, access.value))
+        .filter(|(_, access)| access.direction == Direction::Write && access.place() == place)
         .collect()
 }
 
@@ -589,17 +582,22 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     // is read for nothing and the seven of the mode registers.
     let starts = writes_at(
         &log,
-        regions::memspi3::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        Place::at(
+            regions::memspi3::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        ),
     );
     let input_reads = log
         .accesses()
         .iter()
         .take(starts[8].0)
         .filter(|access| {
-            access.region == regions::memspi3::REGION
-                && access.direction == Direction::Read
-                && access.offset == offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET)
+            access.direction == Direction::Read
+                && access.place()
+                    == Place::at(
+                        regions::memspi3::REGION,
+                        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::w::OFFSET),
+                    )
         })
         .count();
     assert_eq!(input_reads, 4);
@@ -612,11 +610,20 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     // matched); nothing maps after them.
     let mut selected: Vec<u32> = writes_at(
         &log,
-        regions::memspi2::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::mmu_item_index::OFFSET),
+        Place::at(
+            regions::memspi2::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::mmu_item_index::OFFSET),
+        ),
     )
     .into_iter()
-    .map(|(_, index)| index)
+    .map(|(_, selected)| {
+        let index = selected.by(|at| {
+            Memspi2PsramMmu::<Hooked<'_, Probe, instances::Memspi2>>::new(Block::hooked(at))
+                .read_mmu_item_index()
+                .mmu_item_index()
+        });
+        index.expect("the index's word")
+    })
     .collect();
     selected.dedup();
     assert_eq!(selected, (0..256).chain(0..256).collect::<Vec<_>>());
@@ -636,8 +643,12 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     );
     // The lines are dropped after the last entry's write, and nothing is
     // mapped after it.
-    let contents = writes_at(&log, regions::memspi2::REGION, CONTENT);
-    let after = writes_at(&log, regions::cache::REGION, offset!(sync_ctrl::OFFSET))[0].0;
+    let contents = writes_at(&log, Place::at(regions::memspi2::REGION, CONTENT));
+    let after = writes_at(
+        &log,
+        Place::at(regions::cache::REGION, offset!(sync_ctrl::OFFSET)),
+    )[0]
+    .0;
     assert_eq!(contents.iter().filter(|(at, _)| *at < after).count(), 256);
     assert_eq!(contents.len(), 256);
 }
@@ -700,25 +711,33 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
     // transaction after the chip select's timing.
     let first_start = writes_at(
         &log,
-        regions::memspi3::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        Place::at(
+            regions::memspi3::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        ),
     )[0]
     .0;
     let chip_select = writes_at(
         &log,
-        regions::memspi2::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::smem_ac::OFFSET),
+        Place::at(
+            regions::memspi2::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::smem_ac::OFFSET),
+        ),
     );
     assert!(chip_select.last().unwrap().0 < first_start);
     let cache_access = writes_at(
         &log,
-        regions::memspi2::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+        Place::at(
+            regions::memspi2::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+        ),
     );
     let last_start = writes_at(
         &log,
-        regions::memspi3::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        Place::at(
+            regions::memspi3::REGION,
+            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+        ),
     )
     .last()
     .unwrap()
@@ -733,64 +752,74 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     let supply = offset!(oer_soc_espressif_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
     // Each write by its time on the journal's one clock, and by its place in the journal.
     let writes = log.answers().writes.borrow();
-    let when = |wanted, offset| {
+    let when = |wanted: Place| {
         writes
             .iter()
-            .filter(|(region, at, _)| (*region, *at) == (wanted, offset))
+            .filter(|(region, at, _)| Place::at(*region, *at) == wanted)
             .map(|(_, _, now)| *now)
             .collect::<Vec<_>>()
     };
-    let written = |region, offset| {
-        writes_at(&log, region, offset)
+    let written = |place| {
+        writes_at(&log, place)
             .into_iter()
             .map(|(index, _)| index)
             .collect::<Vec<_>>()
     };
     // The supply's power, its last write (the current limit lifted), its settle, then
     // everything of the PLL: its references, its ties and its 500-MHz gate.
-    let supplied = written(
+    let supplied = written(Place::at(
         regions::pmu::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::pmu::psram_cfg::OFFSET),
-    );
-    let limited = *written(regions::pmu::REGION, supply).last().unwrap();
+    ));
+    let limited = *written(Place::at(regions::pmu::REGION, supply))
+        .last()
+        .unwrap();
     assert!(!supplied.is_empty() && supplied.iter().all(|index| *index < limited));
     // The level stands before the regulator gets its power: the reset's codes name 0.5 V.
-    let levelled = writes_at(&log, regions::pmu::REGION, supply)
+    let levelled = writes_at(&log, Place::at(regions::pmu::REGION, supply))
         .into_iter()
-        .filter(|(_, word)| {
-            let mut words = std::vec![0; regions::pmu::REGION.bytes() / 4];
-            words[supply.get() as usize / 4] = *word;
-            let ldo = PmuBootClock::host(&mut words).unwrap().read_ext_ldo_ctrl();
-            (ldo.ext_ldo_dref(), ldo.ext_ldo_mul()) == (crate::SUPPLY.dref, crate::SUPPLY.mul)
+        .filter(|(_, stored)| {
+            let level = stored.by(|at| {
+                let ldo = PmuBootClock::<Hooked<'_, Probe, instances::Pmu>>::new(Block::hooked(at))
+                    .read_ext_ldo_ctrl();
+                (ldo.ext_ldo_dref(), ldo.ext_ldo_mul())
+            });
+            level == Some((crate::SUPPLY.dref, crate::SUPPLY.mul))
         })
         .map(|(index, _)| index)
         .next()
         .unwrap();
     assert!(supplied.iter().all(|index| levelled < *index));
-    let lifted = *when(regions::pmu::REGION, supply).last().unwrap();
+    let lifted = *when(Place::at(regions::pmu::REGION, supply))
+        .last()
+        .unwrap();
     let bound = WAITS.supply_settle.bound().as_micros();
     let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);
-    for (what, region, offset) in [
+    for (what, place) in [
         (
             "references",
-            regions::hp_sys_clkrst::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::OFFSET),
+            Place::at(
+                regions::hp_sys_clkrst::REGION,
+                offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_500m_ctrl0::OFFSET),
+            ),
         ),
-        ("ties", regions::pmu::REGION, ties),
+        ("ties", Place::at(regions::pmu::REGION, ties)),
         (
             "gate",
-            regions::hp_alive_sys::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
+            Place::at(
+                regions::hp_alive_sys::REGION,
+                offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
+            ),
         ),
     ] {
-        let settled = when(region, offset)[0].checked_sub(lifted).unwrap();
+        let settled = when(place)[0].checked_sub(lifted).unwrap();
         assert!(settled >= bound, "{what}: {settled} µs after the supply");
         assert!(
             settled < bound + 50,
             "{what}: {settled} µs, only the settle"
         );
     }
-    let tied = written(regions::pmu::REGION, ties);
+    let tied = written(Place::at(regions::pmu::REGION, ties));
     // Each value reads its byte and writes it back with its own field changed, over
     // what the ones before it left.
     let commands = on_the_bus(&log);
@@ -815,12 +844,15 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
     }
     // The divider: the set-up's code between the capacitor's enable and the reference, the
     // rate's at the end; the calibration let run between the values and the rate's code.
-    let dividers = written(regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET));
+    let dividers = written(Place::at(
+        regions::lp_aon_clkrst::REGION,
+        offset!(mspi_div::OFFSET),
+    ));
     let [set_up, rate] = dividers[..] else {
         panic!("two divider writes: {dividers:?}");
     };
     assert!(at[1] < set_up && set_up < at[2] && at[3] < rate);
-    let calibration = written(regions::hp_sys_clkrst::REGION, CALIBRATIONS);
+    let calibration = written(Place::at(regions::hp_sys_clkrst::REGION, CALIBRATIONS));
     let [let_run, started, stopped] = calibration[..] else {
         panic!("let run, a start and a stop: {calibration:?}");
     };
@@ -836,40 +868,42 @@ fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the
         .iter()
         .enumerate()
         .filter(|(_, access)| {
-            access.region == regions::hp_sys_clkrst::REGION
-                && access.offset == CALIBRATIONS
+            access.place() == Place::at(regions::hp_sys_clkrst::REGION, CALIBRATIONS)
                 && access.direction == Direction::Read
         })
         .map(|(index, _)| index)
         .collect();
-    let powered = written(
+    let powered = written(Place::at(
         regions::pmu::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::pmu::hp_active_hp_ck_power::OFFSET),
-    );
+    ));
     let on = *tied.last().max(powered.last()).unwrap();
     assert!(ends.iter().any(|end| on < *end && *end < at[0]));
     assert!(ends.iter().any(|end| rate < *end && *end < stopped));
     // The function clock's word is the controller's; its last write opens it.
-    let function_clock = *written(
+    let function_clock = *written(Place::at(
         regions::hp_sys_clkrst::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::psram_ctrl0::OFFSET),
-    )
+    ))
     .last()
     .unwrap();
-    let command = written(
+    let command = written(Place::at(
         regions::memspi3::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
-    );
+    ));
     assert!(stopped < function_clock && function_clock < command[0]);
-    let opened = *when(
+    let opened = *when(Place::at(
         regions::hp_sys_clkrst::REGION,
         offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::psram_ctrl0::OFFSET),
-    )
+    ))
     .last()
     .unwrap();
-    let divided = *when(regions::lp_aon_clkrst::REGION, offset!(mspi_div::OFFSET))
-        .last()
-        .unwrap();
+    let divided = *when(Place::at(
+        regions::lp_aon_clkrst::REGION,
+        offset!(mspi_div::OFFSET),
+    ))
+    .last()
+    .unwrap();
     assert!(
         opened - divided >= WAITS.memory_pll_rate.bound().as_micros(),
         "the PLL is at its rate before the controller has its clock"
@@ -968,7 +1002,7 @@ fn a_density_the_model_does_not_name_maps_nothing_and_keeps_the_owner() {
         let spi2 = Memspi2Psram::new(Block::hooked_at(&log, instances::Memspi2));
         assert!(!spi2.read_cache_fctrl().axi_req_en(), "no cache access");
         assert_eq!(
-            writes_at(&log, regions::memspi2::REGION, CONTENT).len(),
+            writes_at(&log, Place::at(regions::memspi2::REGION, CONTENT)).len(),
             1,
             "nothing mapped: the run's own write alone"
         );
@@ -1074,7 +1108,7 @@ fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
     );
     assert!(run.owner_returned, "the failure gives the owner back");
     assert!(synced(&log).is_empty());
-    let contents: Vec<_> = writes_at(&log, regions::memspi2::REGION, CONTENT)
+    let contents: Vec<_> = writes_at(&log, Place::at(regions::memspi2::REGION, CONTENT))
         .into_iter()
         .filter(|(at, _)| *at >= left)
         .collect();
@@ -1136,40 +1170,20 @@ fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
     );
 }
 
-/// A block's words as its writes at `region` left them, from zero, after
-/// each write.
-fn replay(log: &Log, region: oer_portable_machine_model::Region, words: usize) -> Vec<Vec<u32>> {
-    let mut memory = std::vec![0; words];
-    let mut states = Vec::new();
-    for access in log.accesses() {
-        if access.region != region || access.direction != Direction::Write {
-            continue;
-        }
-        memory[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
-        states.push(memory.clone());
-    }
-    states
-}
-
 #[test]
 fn the_controller_s_two_resets_are_asserted_together_then_released_together() {
     let log = journal(REGISTERS, Completion::AfterBusyReads(0));
     let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
-    let mut resets: Vec<(Reset, Reset)> = Vec::new();
-    for mut words in replay(
-        &log,
-        regions::hp_sys_clkrst::REGION,
-        oer_soc_espressif_esp32s31_pac::instances::hp_sys_clkrst::SIZE / 4,
-    ) {
-        let ctrl = HpSysClkrstPsramClock::host(&mut words)
-            .unwrap()
-            .read_psram_ctrl0();
-        let pair = (ctrl.reg_psram_axi_rst_en(), ctrl.reg_psram_apb_rst_en());
-        if resets.last() != Some(&pair) {
-            resets.push(pair);
-        }
-    }
+    let resets = log.writes_of(|at| {
+        let ctrl = HpSysClkrstPsramClock::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+            Block::hooked(at),
+        )
+        .read_psram_ctrl0();
+        (ctrl.reg_psram_axi_rst_en(), ctrl.reg_psram_apb_rst_en())
+    });
+    let mut resets: Vec<(Reset, Reset)> = resets.into_iter().map(|(_, pair)| pair).collect();
+    resets.dedup();
     assert_eq!(
         resets.last_chunk::<2>(),
         Some(&[
@@ -1184,19 +1198,20 @@ fn only_the_memory_pll_s_active_state_power_changes() {
     let log = journal(REGISTERS, Completion::AfterBusyReads(0));
     let run = run(&log, profile(16 * MIB));
     assert!(run.answered.is_ok());
-    let words = oer_soc_espressif_esp32s31_pac::instances::pmu::SIZE / 4;
-    let mut expected = std::vec![0; words];
-    PmuActiveCkPower::host(&mut expected)
-        .unwrap()
+    let active = |at: &Probe| {
+        PmuActiveCkPower::<Hooked<'_, Probe, instances::Pmu>>::new(Block::hooked(at))
+            .read_hp_active_hp_ck_power()
+    };
+    let expected = JournalLog::<_, oer_portable_machine_model::Unmarked>::new(
+        oer_soc_espressif_esp32s31_testing_models::facts::FromFacts,
+    );
+    PmuActiveCkPower::new(Block::hooked_at(&expected, instances::Pmu))
         .modify_hp_active_hp_ck_power(|w| {
             w.set_hp_active_xpd_mpll().set_hp_active_xpd_mpll_i2c();
         });
-    let active = offset!(oer_soc_espressif_esp32s31_pac::pmu::hp_active_hp_ck_power::OFFSET);
-    let index = usize::try_from(active.get() / 4).unwrap();
-    let last = replay(&log, regions::pmu::REGION, words)
-        .last()
-        .map(|memory| memory[index]);
-    assert_eq!(last, Some(expected[index]));
+    let last = log.writes_of(active).pop().map(|(_, word)| word);
+    assert!(last.is_some());
+    assert_eq!(last, expected.writes_of(active).pop().map(|(_, word)| word));
 }
 
 #[test]
@@ -1240,9 +1255,10 @@ impl Answers for EveryStepRefusedOnce {
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        const USR: u32 = 1 << 18;
-        // Bit 17 is another command's, which a start waits out.
-        let word = [USR, 0, 1 << 17, 0, USR].get(reads).copied().unwrap_or(0);
+        const USR: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
+        const FLASH_PE: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::FLASH_PE_MASK;
+        // The other is another command's, which a start waits out.
+        let word = [USR, 0, FLASH_PE, 0, USR].get(reads).copied().unwrap_or(0);
         block.set(read.offset, word);
     }
 }
@@ -1278,8 +1294,11 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
         .iter()
         .filter(|access| {
             access.direction == Direction::Write
-                && access.offset
-                    == offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::user2::OFFSET)
+                && access.place()
+                    == Place::at(
+                        regions::memspi3::REGION,
+                        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::user2::OFFSET),
+                    )
         })
         .count();
     assert_eq!(user2_writes, 1, "the transaction is set up once");
@@ -1307,7 +1326,7 @@ impl Answers for BusyBeforeAndAfter {
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        const USR: u32 = 1 << 18;
+        const USR: u32 = oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::USR_MASK;
         let word = [USR, USR, USR, 0, 0, USR, USR, USR]
             .get(reads)
             .copied()
@@ -1412,16 +1431,20 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
         );
         let last = writes_at(
             &log,
-            regions::memspi3::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+            Place::at(
+                regions::memspi3::REGION,
+                offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+            ),
         )
         .last()
         .unwrap()
         .0;
         let access = writes_at(
             &log,
-            regions::memspi2::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+            Place::at(
+                regions::memspi2::REGION,
+                offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::cache_fctrl::OFFSET),
+            ),
         );
         assert!(!access.is_empty() && access.iter().all(|(at, _)| *at > last));
     }
