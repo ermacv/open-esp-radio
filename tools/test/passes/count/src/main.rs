@@ -20,7 +20,9 @@ mod report;
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Parser)]
-#[command(about = "What a pass of the data engine costs in instructions, by step and by function")]
+#[command(
+    about = "What a pass of the data engine and a turn of the network cost in instructions, by step and by function"
+)]
 struct Cli {
     /// A checkout of another revision, counted beside this one.
     #[arg(long, value_name = "CHECKOUT")]

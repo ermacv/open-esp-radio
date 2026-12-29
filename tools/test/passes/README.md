@@ -1,8 +1,9 @@
-# What a pass of the engine costs
+# What a pass of the engine and a turn of the network cost
 
 `cargo passes` counts the instructions that a pass of the data engine
 ([datapath](../../../protocols/ieee80211/core/datapath/README.md)) runs on the
-chip's processor, on a computer and without a board. `cargo passes --against
+chip's processor, and those of the network's service
+([runtime](../../../protocols/network/runtime/README.md)), on a computer and without a board. `cargo passes --against
 <checkout>` counts another revision beside it. **A report, never a gate**: no
 number fails, and nobody has to run it before a review. CI runs it on every
 pull request that changes what the program is made of, its base beside its
@@ -26,11 +27,17 @@ clients as it can have and with fifteen.
 | sent | A frame of the network's |
 | received together, sent together | 32 frames in one aggregate, by the frame |
 | nothing | A pass that finds nothing |
+| network sends 1, 4, 8, 32 | So many datagrams of 1 472 octets that a program gives at once, until the service waits, by the datagram |
+
+The network is the station image's: a socket of 64 datagrams beside two
+connections of TCP and a server's seat that nobody uses. Its port is a wire that
+lends as many buffers as it is asked for, so how many go in a turn is the
+service's own bound. The executor, the bridge to a radio and DHCP are not in it.
 
 ## What is counted
 
-An instruction is the engine's if the innermost function around it that is no
-library's is of the engine or of what it stands on. The model of the port and
+An instruction is the engine's, or in its cases the network's, if the innermost
+function around it that is no library's is of it or of what it stands on. The model of the port and
 the network of the case are apart: their numbers say nothing of the chip's.
 
 - **Steps**: everything under the function of that name. One step lies in
@@ -70,3 +77,7 @@ clients), with the instructions of the port in both:
 
 The board has several passes a frame when frames wait, and fewer when they do
 not; the program has always the same.
+
+**On a board a turn of the network may begin with none of its lines in the cache**,
+where a radio's level ran before it. The cases of the network have the lines of
+one go in their column, which such a turn waits for whatever it brings.

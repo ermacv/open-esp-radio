@@ -57,6 +57,8 @@ use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority}
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
+use crate::network;
+
 /// The product's access point's.
 const CLIENTS: usize = 15;
 const PEERS: usize = CLIENTS + 1;
@@ -78,8 +80,8 @@ const HT: HtRate = {
     }
 };
 /// The frames before the count begins, and those that are counted.
-const WARM: u16 = 8;
-const COUNTED: u16 = 16;
+pub(crate) const WARM: u16 = 8;
+pub(crate) const COUNTED: u16 = 16;
 
 type Model<'id> = ModelPort<'id, AccessPointModel<CLIENTS>, PLACES, Frame, TxList<PEERS>, BUFFERS>;
 type Engine<'r, 'id> = EngineOfAccessPoint<
@@ -285,7 +287,7 @@ type Section<'t, 'id> = Turn<'t, Model<'id>, (Network, (), Controller, NoDraw)>;
 
 /// The count begins and ends here: 1 a frame's begin, 2 its end. The evaluator reads the number.
 #[inline(never)]
-fn mark(of: u32) {
+pub(crate) fn mark(of: u32) {
     core::hint::black_box(of);
 }
 
@@ -638,10 +640,10 @@ fn on(mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>, way: Way, linked: u8
 
 /// The cases, by the names of their functions; `$together` frames of each lie between two marks.
 macro_rules! cases {
-    ($($name:ident: $way:ident, $linked:literal, $together:expr;)*) => {
+    ($($name:ident: $run:expr, $together:expr;)*) => {
         $(#[inline(never)]
         fn $name() {
-            run(Way::$way, $linked);
+            $run;
         })*
 
         // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
@@ -655,18 +657,22 @@ macro_rules! cases {
 }
 
 cases! {
-    relayed_with_2_clients: Relayed, 2, 1_u16;
-    relayed_with_15_clients: Relayed, 15, 1_u16;
-    streamed_with_2_clients: Streamed, 2, 1_u16;
-    streamed_with_15_clients: Streamed, 15, 1_u16;
-    received_with_1_client: Received, 1, 1_u16;
-    received_with_15_clients: Received, 15, 1_u16;
-    sent_with_2_clients: Sent, 2, 1_u16;
-    sent_with_15_clients: Sent, 15, 1_u16;
-    received_together_with_1_client: ReceivedTogether, 1, TOGETHER;
-    received_together_with_15_clients: ReceivedTogether, 15, TOGETHER;
-    sent_together_with_2_clients: SentTogether, 2, TOGETHER;
-    sent_together_with_15_clients: SentTogether, 15, TOGETHER;
-    nothing_with_1_client: Nothing, 1, 1_u16;
-    nothing_with_15_clients: Nothing, 15, 1_u16;
+    relayed_with_2_clients: run(Way::Relayed, 2), 1_u16;
+    relayed_with_15_clients: run(Way::Relayed, 15), 1_u16;
+    streamed_with_2_clients: run(Way::Streamed, 2), 1_u16;
+    streamed_with_15_clients: run(Way::Streamed, 15), 1_u16;
+    received_with_1_client: run(Way::Received, 1), 1_u16;
+    received_with_15_clients: run(Way::Received, 15), 1_u16;
+    sent_with_2_clients: run(Way::Sent, 2), 1_u16;
+    sent_with_15_clients: run(Way::Sent, 15), 1_u16;
+    received_together_with_1_client: run(Way::ReceivedTogether, 1), TOGETHER;
+    received_together_with_15_clients: run(Way::ReceivedTogether, 15), TOGETHER;
+    sent_together_with_2_clients: run(Way::SentTogether, 2), TOGETHER;
+    sent_together_with_15_clients: run(Way::SentTogether, 15), TOGETHER;
+    nothing_with_1_client: run(Way::Nothing, 1), 1_u16;
+    nothing_with_15_clients: run(Way::Nothing, 15), 1_u16;
+    network_sends_1: network::run(1), 1_u16;
+    network_sends_4_at_once: network::run(4), 4_u16;
+    network_sends_8_at_once: network::run(8), 8_u16;
+    network_sends_32_at_once: network::run(32), 32_u16;
 }
