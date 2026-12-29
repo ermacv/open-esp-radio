@@ -544,6 +544,8 @@ pub enum SlotsSeen {
         spans: [[u32; 32]; 2],
         /// The second.
         gaps: [[u32; 32]; 2],
+        /// The first numbers that the engine drew.
+        drew: [[u32; 32]; 2],
         /// The least span, in cycles.
         least: u32,
         /// The longest.

@@ -325,6 +325,10 @@ pub mod measure {
         pub octets: AtomicU32,
         started: AtomicU32,
         ended: AtomicU32,
+        /// How many numbers the engine drew, and the first of them since the count began anew.
+        pub drawn: AtomicU32,
+        /// They.
+        pub drew: [AtomicU32; BINS],
         /// From a start to its end.
         pub spans: [AtomicU32; BINS],
         /// From an end to the next start.
@@ -342,6 +346,8 @@ pub mod measure {
         width: AtomicU32::new(2_880),
         octets: AtomicU32::new(0),
         started: AtomicU32::new(0),
+        drawn: AtomicU32::new(0),
+        drew: [const { AtomicU32::new(0) }; BINS],
         ended: AtomicU32::new(0),
         spans: [const { AtomicU32::new(0) }; BINS],
         gaps: [const { AtomicU32::new(0) }; BINS],
@@ -359,6 +365,15 @@ pub mod measure {
         let bin = cycles.checked_div(WORDS.width.load(Relaxed)).unwrap_or(0) as usize;
         if let Some(bin) = bins.get(if bin < BINS { bin } else { BINS - 1 }) {
             bin.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The engine drew `number`.
+    #[inline(always)]
+    pub fn draws(number: u32) {
+        let at = WORDS.drawn.fetch_add(1, Relaxed) as usize;
+        if let Some(place) = WORDS.drew.get(at) {
+            place.store(number, Relaxed);
         }
     }
 

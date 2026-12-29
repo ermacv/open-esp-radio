@@ -1039,6 +1039,7 @@ fn field(
     #[cfg(target_arch = "riscv32")]
     {
         use core::sync::atomic::Ordering::Relaxed;
+        oer_portable_machine_riscv::measure::draws(own.get().into());
         let field = oer_portable_machine_riscv::measure::WORDS
             .field
             .load(Relaxed);
