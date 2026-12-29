@@ -147,6 +147,7 @@ placed_static! {
     static NESTS: AtomicBool = AtomicBool::new(false), in critical_data "hart_exchange";
 }
 
+#[expect(unsafe_code, reason = "a measure, not merged")]
 unsafe extern "C" {
     static __runtime_stack_hart0_bottom: u8;
     static __runtime_stack_hart1_bottom: u8;
@@ -156,11 +157,11 @@ unsafe extern "C" {
 
 placed_static! {
     /// 0: none; 1: below the task's stack; 2: below the interrupts'.
-    static BELOW: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
+    static WALKS: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
 }
 
 pub fn store_below(interrupt: bool) {
-    BELOW.store(if interrupt { 2 } else { 1 }, SeqCst);
+    WALKS.store(if interrupt { 2 } else { 1 }, SeqCst);
 }
 
 #[expect(unsafe_code, reason = "a measure, not merged")]
@@ -182,7 +183,7 @@ fn walk<const H: u8>(interrupt: bool) {
 /// Trap on hart `H` in the handler of its `msip`, entered from the handler of the line below. An
 /// upper handler that does not come leaves the hart here, and the watchdog ends the program.
 pub fn trap_nested<const H: u8>(on: &OnHart<H>) -> ! {
-    if BELOW.load(SeqCst) == 1 {
+    if WALKS.load(SeqCst) == 1 {
         walk::<H>(false);
     }
     NESTS.store(true, SeqCst);
@@ -375,7 +376,7 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
         D::lower::<H>(&self.0);
         fence_o_rw();
         if NESTS.load(SeqCst) {
-            if BELOW.load(SeqCst) == 2 {
+            if WALKS.load(SeqCst) == 2 {
                 walk::<H>(true);
             }
             trap_in_the_upper();

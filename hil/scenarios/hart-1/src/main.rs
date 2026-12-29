@@ -1277,7 +1277,7 @@ fn below_each_stack(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 serde_json::json!({ "end": format!("{:x?}", told.end) }),
             );
             let lawful = matches!(&told.end, End::Exception(fault)
-                if fault.trap.hart == u32::from(number(hart))
+                if fault.trap.hart == number(hart)
                     && fault.trap.mcause & CAUSE == 3
                     && fault.trap.mtval & 0x3ff == 0x3fc
                     && fault.trap.sp.wrapping_sub(fault.trap.mtval) < 0x4000
