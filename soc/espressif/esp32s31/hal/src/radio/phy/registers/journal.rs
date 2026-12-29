@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{RadioPhyParts, RadioPhyRegisters};
-use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
+use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply, ShutSensor};
 use crate::radio::domain::{PhyHardware, WithCalibration};
 use crate::radio::places::journal::{InJournal, JournalPlaces};
 use crate::system::owner::SensedHardware;
@@ -62,7 +62,7 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
         let mut range = oer_ip_espressif_tsens_block::RangeSince::Stands;
         run(&mut SensedHardware::new(
             hardware,
-            Reader::new(sensor, &mut range),
+            Reader::new(Sensor::new(sensor.opened(&())), &mut range),
         ))
     })
 }
@@ -73,7 +73,7 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     run: impl for<'h> FnOnce(
         PhyHardware<'h, JournalPlaces<'l, A, M>, WithCalibration>,
-        &'h mut Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+        &'h mut ShutSensor<InJournal<'l, A, M, instances::LpTsens>>,
         &'h mut SensorSupply<JournalPlaces<'l, A, M>>,
     ) -> R,
 ) -> R {
@@ -103,7 +103,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     run: impl FnOnce(
         crate::radio::domain::PhyModule<'_, JournalPlaces<'l, A, M>>,
         (
-            Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+            ShutSensor<InJournal<'l, A, M, instances::LpTsens>>,
             SensorSupply<JournalPlaces<'l, A, M>>,
         ),
     ) -> R,
@@ -219,7 +219,7 @@ type Bus<'l, A, M> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
 struct Parts<'l, A: Answers, M: Copy> {
     registers: RadioPhyRegisters<JournalPlaces<'l, A, M>>,
     bus: Bus<'l, A, M>,
-    sensor: Sensor<InJournal<'l, A, M, instances::LpTsens>>,
+    sensor: ShutSensor<InJournal<'l, A, M, instances::LpTsens>>,
     sensor_supply: SensorSupply<JournalPlaces<'l, A, M>>,
 }
 
@@ -328,7 +328,7 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
     Parts {
         registers,
         bus,
-        sensor: Sensor::new(tsens_control),
+        sensor: ShutSensor::new(tsens_control),
         sensor_supply: SensorSupply::new(
             oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock::new(lp_periclkrst),
             oer_soc_espressif_esp32s31_ip_pmu_block::SarSide::new(pmu_sar_i2c),

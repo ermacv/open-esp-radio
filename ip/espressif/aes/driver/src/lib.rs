@@ -14,12 +14,14 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_ip_espressif_aes_block::{Accelerator, BlockWords, KeyWords, State, Supply};
+use oer_ip_espressif_aes_block::{
+    Accelerator, BlockWords, KeyWords, ShutEngine, State, Supplied, Supply,
+};
 use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::{Aes128Engine, Block, BlockEngine, EngineStopped},
 };
-use oer_portable_machine_mmio::ResetLine;
+use oer_portable_machine_mmio::{On, ResetLine};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, settle};
 use oer_portable_values_bounded::bits::U32;
 use zeroize::Zeroize;
@@ -53,7 +55,7 @@ pub enum AesStop {
 /// Nothing of a failure outlives the keyed run that met it: the next key starts the block as the
 /// first did. What the last stop observed stays in the engine for its holder.
 pub struct AesBlocks<'h, S: Supply, K: SettleCounter> {
-    accelerator: &'h mut Accelerator<S::Place>,
+    registers: &'h mut ShutEngine<S::Place>,
     supply: S,
     counter: K,
     /// What the last stop observed; absent until the engine first stops.
@@ -82,10 +84,10 @@ enum Direction {
 }
 
 impl<'h, S: Supply, K: SettleCounter> AesBlocks<'h, S, K> {
-    /// The engine over the accelerator and what its chip gives. Nothing is written.
-    pub const fn new(accelerator: &'h mut Accelerator<S::Place>, supply: S, counter: K) -> Self {
+    /// The engine over the accelerator's registers and what its chip gives. Nothing is written.
+    pub const fn new(registers: &'h mut ShutEngine<S::Place>, supply: S, counter: K) -> Self {
         Self {
-            accelerator,
+            registers,
             supply,
             counter,
             last_stop: None,
@@ -96,37 +98,69 @@ impl<'h, S: Supply, K: SettleCounter> AesBlocks<'h, S, K> {
     pub const fn last_stop(&self) -> Option<AesStop> {
         self.last_stop
     }
+}
 
-    /// Record what a stop observed, and answer the stop.
-    fn stop(&mut self, observed: AesStop) -> EngineStopped {
-        self.last_stop = Some(observed);
-        EngineStopped
-    }
+impl<'h, S: Supply, K: SettleCounter> Aes128Engine for AesBlocks<'h, S, K> {
+    type Stop = EngineStopped;
+    type Keyed<'a>
+        = Keyed<'a, S, K>
+    where
+        Self: 'a;
 
-    /// Erase the key and the blocks and gate the clock.
-    fn clear(&mut self) {
-        // SOURCE(esp32s31): aes_ll_reset_register and the AES register reset values.
-        // No DMA ever reaches request storage. Reset restores the documented
-        // output state; explicit writes erase all software key/input words.
-        let line = self.supply.reset_line();
-        line.assert();
-        line.release();
-        self.accelerator.write_key(&KeyWords::default());
-        self.accelerator.write_block(&BlockWords::default());
-        self.supply.switch_off();
-    }
-
-    fn initialize(&mut self, key: &Aes128Key) -> Result<(), EngineStopped> {
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Keyed<'a, S, K>) -> T,
+    ) -> Result<T, EngineStopped> {
         // The accelerator is reset at each key, though its owner alone has
         // it: the reset erases the output words, which no store can (they are
         // read-only, TRM_S31_V01_AES), and it is the way out of a block that
         // did not end.
-        self.supply.switch_on();
-        self.accelerator.disable_interrupt();
-        self.accelerator.disable_dma();
-        self.accelerator.disable_pseudo_rounds();
-        self.accelerator.hold();
-        let observation = self.accelerator.state();
+        //
+        // From here on every way out is the stop: a key that is refused, the body's end.
+        let mut keyed = Keyed {
+            on: self.supply.on(),
+            registers: self.registers,
+            counter: &self.counter,
+            last_stop: &mut self.last_stop,
+            run: KeyedRun::Unset,
+        };
+        keyed.initialize(key)?;
+        Ok(body(&mut keyed))
+    }
+}
+
+/// The engine with its key, in the direction of its last block or
+/// ended by a failed one. Its end, which only [`AesBlocks`] reaches, is the stop: the block
+/// reset, the key and block words erased, the clock gated.
+pub struct Keyed<'a, S: Supply + 'a, K: SettleCounter> {
+    registers: &'a mut ShutEngine<S::Place>,
+    counter: &'a K,
+    last_stop: &'a mut Option<AesStop>,
+    run: KeyedRun,
+    /// The gate, which closes behind the stop's writes.
+    on: S::On<'a>,
+}
+
+impl<S: Supply, K: SettleCounter> Keyed<'_, S, K> {
+    /// The accelerator, whose gate is open as long as the key stands.
+    fn accelerator(&mut self) -> Accelerator<On<'_, S::Place>> {
+        Accelerator::new(self.registers.opened(self.on.clocked()))
+    }
+
+    /// Record what a stop observed, and answer the stop.
+    fn stop(&mut self, observed: AesStop) -> EngineStopped {
+        *self.last_stop = Some(observed);
+        EngineStopped
+    }
+
+    fn initialize(&mut self, key: &Aes128Key) -> Result<(), EngineStopped> {
+        let mut accelerator = self.accelerator();
+        accelerator.disable_interrupt();
+        accelerator.disable_dma();
+        accelerator.disable_pseudo_rounds();
+        accelerator.hold();
+        let observation = accelerator.state();
         if state(observation) != Some(State::Idle) {
             return Err(self.stop(AesStop::InvalidState {
                 observation: observation.get(),
@@ -138,43 +172,11 @@ impl<'h, S: Supply, K: SettleCounter> AesBlocks<'h, S, K> {
             *out = *word;
         }
         block.zeroize();
-        self.accelerator.write_key(&words);
+        accelerator.write_key(&words);
         words.zeroize();
         Ok(())
     }
-}
 
-impl<'h, S: Supply, K: SettleCounter> Aes128Engine for AesBlocks<'h, S, K> {
-    type Stop = EngineStopped;
-    type Keyed<'a>
-        = Keyed<'a, 'h, S, K>
-    where
-        Self: 'a;
-
-    fn with_key<'a, T>(
-        &'a mut self,
-        key: &Aes128Key,
-        body: impl FnOnce(&mut Keyed<'a, 'h, S, K>) -> T,
-    ) -> Result<T, EngineStopped> {
-        // From here on every way out is the stop: a key that is refused, the body's end.
-        let mut keyed = Keyed {
-            engine: self,
-            run: KeyedRun::Unset,
-        };
-        keyed.engine.initialize(key)?;
-        Ok(body(&mut keyed))
-    }
-}
-
-/// The engine with its key, in the direction of its last block or
-/// ended by a failed one. Its end, which only [`AesBlocks`] reaches, is the stop: the block
-/// reset, the key and block words erased, the clock gated.
-pub struct Keyed<'a, 'h, S: Supply, K: SettleCounter> {
-    engine: &'a mut AesBlocks<'h, S, K>,
-    run: KeyedRun,
-}
-
-impl<S: Supply, K: SettleCounter> Keyed<'_, '_, S, K> {
     /// Select `direction` for the next block, writing the mode word only
     /// when it changes, or answer the run's failure.
     fn enter(&mut self, direction: Direction) -> Result<(), EngineStopped> {
@@ -183,8 +185,8 @@ impl<S: Supply, K: SettleCounter> Keyed<'_, '_, S, K> {
             KeyedRun::Directed(current) if current == direction => Ok(()),
             KeyedRun::Unset | KeyedRun::Directed(_) => {
                 match direction {
-                    Direction::Encrypt => self.engine.accelerator.encrypt128(),
-                    Direction::Decrypt => self.engine.accelerator.decrypt128(),
+                    Direction::Encrypt => self.accelerator().encrypt128(),
+                    Direction::Decrypt => self.accelerator().decrypt128(),
                 }
                 self.run = KeyedRun::Directed(direction);
                 Ok(())
@@ -195,33 +197,30 @@ impl<S: Supply, K: SettleCounter> Keyed<'_, '_, S, K> {
     /// Run `block` in the selected direction; a failure ends the run and is
     /// returned by this call.
     fn block(&mut self, block: &mut Block) -> Result<(), EngineStopped> {
-        let result = self.engine.run(block);
+        let result = self.run(block);
         if result.is_err() {
             self.run = KeyedRun::Ended;
         }
         result
     }
-}
 
-impl<'h, S: Supply, K: SettleCounter> AesBlocks<'h, S, K> {
     /// Write `block`, start it and wait for it on `STATE` within
     /// [`BLOCK_SETTLE`]; the output replaces `block`, or the block is erased
     /// and the failure returned.
     fn run(&mut self, block: &mut Block) -> Result<(), EngineStopped> {
-        let engine = self;
         let mut words = to_words(block);
-        engine.accelerator.write_block(&words);
+        let mut accelerator = Accelerator::new(self.registers.opened(self.on.clocked()));
+        accelerator.write_block(&words);
         words.zeroize();
-        engine.accelerator.start();
-        let accelerator = &*engine.accelerator;
+        accelerator.start();
         let mut observation = State::Work.bits();
-        let settled = settle(Settle::new(BLOCK_SETTLE, &engine.counter), || {
+        let settled = settle(Settle::new(BLOCK_SETTLE, self.counter), || {
             observation = accelerator.state();
             (state(observation) != Some(State::Work)).then_some(())
         });
         let observed = match settled {
             Ok(()) if state(observation) == Some(State::Idle) => {
-                let mut words = engine.accelerator.read_block();
+                let mut words = accelerator.read_block();
                 from_words(&words, block);
                 words.zeroize();
                 return Ok(());
@@ -234,11 +233,11 @@ impl<'h, S: Supply, K: SettleCounter> AesBlocks<'h, S, K> {
             },
         };
         block.zeroize();
-        Err(engine.stop(observed))
+        Err(self.stop(observed))
     }
 }
 
-impl<S: Supply, K: SettleCounter> BlockEngine for Keyed<'_, '_, S, K> {
+impl<S: Supply, K: SettleCounter> BlockEngine for Keyed<'_, S, K> {
     type Stop = EngineStopped;
 
     fn encrypt(&mut self, block: &mut Block) -> Result<(), EngineStopped> {
@@ -252,9 +251,18 @@ impl<S: Supply, K: SettleCounter> BlockEngine for Keyed<'_, '_, S, K> {
     }
 }
 
-impl<S: Supply, K: SettleCounter> Drop for Keyed<'_, '_, S, K> {
+impl<S: Supply, K: SettleCounter> Drop for Keyed<'_, S, K> {
+    /// Erase the key and the blocks. The gate closes behind it, with its guard.
     fn drop(&mut self) {
-        self.engine.clear();
+        // SOURCE(esp32s31): aes_ll_reset_register and the AES register reset values.
+        // No DMA ever reaches request storage. Reset restores the documented
+        // output state; explicit writes erase all software key/input words.
+        let line = self.on.reset_line();
+        line.assert();
+        line.release();
+        let mut accelerator = self.accelerator();
+        accelerator.write_key(&KeyWords::default());
+        accelerator.write_block(&BlockWords::default());
     }
 }
 

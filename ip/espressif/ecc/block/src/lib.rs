@@ -8,7 +8,8 @@
 //!
 //! - [`registers`] is rendered from the unit's facts (`../facts/`): each
 //!   register's fields and each division's type with its accessors.
-//! - [`Ecc`] has the atoms of a calculation: the hold against the ECDSA
+//! - [`Ecc`] is the block behind its gate, and [`Clocked`], which the proof of its clock
+//!   makes of it, has the atoms of a calculation: the hold against the ECDSA
 //!   block, a memory's number, the two ways to run one, what the hardware
 //!   answers and the erasure. Their order, the wait and what to do when a
 //!   calculation does not end are a driver's.
@@ -28,19 +29,19 @@
 //! has no operation that waits for its handler:
 //!
 //! ```compile_fail,E0599
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Polled, registers::resets};
+//! # use oer_ip_espressif_ecc_block::{Calculation, Clocked, Polled, registers::resets};
 //! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn raise(ecc: &mut Ecc<Host<'_>, Polled>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
+//! fn raise<'c>(ecc: Clocked<'c, Host<'c>, Polled>, calculation: Calculation, reset: &'c impl ResetLine<resets::Block>) {
 //!     drop(ecc.raise(calculation, reset));
 //! }
 //! ```
 //!
 //! ```
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Right, registers::resets};
+//! # use oer_ip_espressif_ecc_block::{Calculation, Clocked, Right, registers::resets};
 //! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn raise<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
+//! fn raise<'c, L: Right>(ecc: Clocked<'c, Host<'c>, L>, calculation: Calculation, reset: &'c impl ResetLine<resets::Block>) {
 //!     drop(ecc.raise(calculation, reset));
 //! }
 //! ```
@@ -52,11 +53,11 @@
 //!   lives and never else, so the handler runs for no other calculation;
 //! - both borrow the block, so neither begins while the other lives:
 //!
-//! ```compile_fail,E0499
-//! # use oer_ip_espressif_ecc_block::{Calculation, Ecc, Right, registers::resets};
+//! ```compile_fail,E0382
+//! # use oer_ip_espressif_ecc_block::{Calculation, Clocked, Right, registers::resets};
 //! # use oer_portable_machine_mmio::ResetLine;
 //! # use oer_portable_machine_mmio::Host;
-//! fn both<L: Right>(ecc: &mut Ecc<Host<'_>, L>, calculation: Calculation, reset: &impl ResetLine<resets::Block>) {
+//! fn both<'c, L: Right>(mut ecc: Clocked<'c, Host<'c>, L>, calculation: Calculation, reset: &'c impl ResetLine<resets::Block>) {
 //!     let raising = ecc.raise(calculation, reset);
 //!     let _polling = ecc.poll(calculation);
 //!     drop(raising);
@@ -79,13 +80,15 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, InterruptSource, Placement, ResetBy, ResetLine, SourceNumber};
+use oer_portable_machine_mmio::{
+    At, InterruptSource, On, Placement, ResetBy, ResetLine, Shut, SourceNumber, StandsOn,
+};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::Hertz;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
 use registers::{
-    Engine, Outputs, Status,
+    Engine, Outputs, Status, clocks,
     conf::{ClkEn, KeyLength, MemClockGateForceOn, Reset, Start, Whole},
     free::Free,
     int_ena::CalcDoneIntEna,
@@ -172,37 +175,74 @@ pub struct Polled;
 
 /// What an instance runs on, which its chip gives: the power of its memories, its gate, its reset
 /// and its clock lie in words of other blocks. The driver takes it and switches the accelerator on
-/// and off by it; the clock does not change as long as it is held.
+/// by it; the clock does not change as long as it is held.
 pub trait Supply {
     /// Where the instance lies.
-    type Place: Placement + ResetBy<resets::Block, Self::Reset>;
+    type Place: Placement
+        + ResetBy<resets::Block, Self::Reset>
+        + StandsOn<clocks::Block, Self::Clocked>;
     /// The line that holds it in its reset.
     type Reset: ResetLine<resets::Block>;
+    /// What shows that its gate is open, and that its memories have their power. The guard alone lends it.
+    type Clocked;
+    /// The instance on. The guard's end closes its gate, then takes its memories' power off.
+    type On: Supplied<Reset = Self::Reset, Clocked = Self::Clocked>;
     /// The slowest clock the chip runs it on.
     const SLOWEST: Hertz;
+
+    /// Its memories' power, then its gate opened, then its reset set and released.
+    fn on(self) -> Self::On;
+}
+
+/// The guard of a [`Supply`] that is on.
+pub trait Supplied {
+    type Reset;
+    type Clocked;
 
     /// Its clock's rate.
     fn rate(&self) -> Hertz;
 
-    /// The line that holds it in its reset.
+    /// The line that holds the instance in its reset.
     fn reset_line(&self) -> &Self::Reset;
 
-    /// Its memories' power, then its gate, then its reset, set and released.
-    fn switch_on(&mut self);
-
-    /// Its gate closed, then its memories' power off.
-    fn switch_off(&mut self);
+    /// The proof that opens the instance's registers ([`Ecc::clocked`]).
+    fn clocked(&self) -> &Self::Clocked;
 }
 
 /// The accelerator, with the right `G` to its interrupt's handler, or without
-/// one ([`Polled`]).
+/// one ([`Polled`]). Its gate may be shut, so it has no operation: each is
+/// [`Clocked`]'s.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Ecc<P: Placement, G = Polled> {
-    words: Words<P>,
+    engine: Shut<Engine<P>, clocks::Block>,
+    status: Shut<Status<P>, clocks::Block>,
     right: G,
 }
 
-/// The interrupt handler's part: it clears the status of a [`Raising`].
+impl<P: Placement, G> Ecc<P, G> {
+    /// The accelerator, as long as `clock`, the proof of its clock, stands. Nothing is written.
+    pub fn clocked<'c, C>(&'c mut self, clock: &'c C) -> Clocked<'c, P, G>
+    where
+        P: StandsOn<clocks::Block, C>,
+    {
+        Clocked {
+            words: Words {
+                engine: self.engine.opened(clock),
+                status: self.status.opened(clock),
+            },
+            right: &mut self.right,
+        }
+    }
+}
+
+/// The accelerator with its gate open.
+pub struct Clocked<'c, P: Placement, G = Polled> {
+    words: Words<On<'c, P>>,
+    right: &'c mut G,
+}
+
+/// The interrupt handler's part: it clears the status of a [`Raising`]. It asks no proof of the clock: its line is
+/// open as long as a [`Raising`] lives, and that borrows the proof.
 #[must_use = "bind it, or no end of a calculation is told"]
 pub struct Done<P: Placement> {
     status: Status<P>,
@@ -222,10 +262,14 @@ impl<P: Placement> Done<P> {
 /// The accelerator, polled, and its handler's part, over its words. It writes
 /// nothing: the block may have no clock yet, and its reset leaves the interrupt
 /// off.
-pub const fn split<P: Placement>(engine: Engine<P>, status: Status<P>) -> (Ecc<P>, Done<P>) {
+pub const fn split<P: Placement>(
+    engine: Shut<Engine<P>, clocks::Block>,
+    status: Status<P>,
+) -> (Ecc<P>, Done<P>) {
     (
         Ecc {
-            words: Words { engine, status },
+            engine,
+            status: Shut::new(status),
             right: Polled,
         },
         Done { status },
@@ -236,7 +280,8 @@ impl<P: Placement> Ecc<P> {
     /// Take in the right to the handler that holds this block's [`Done`].
     pub fn served<L: Right>(self, line: L) -> Ecc<P, L> {
         Ecc {
-            words: self.words,
+            engine: self.engine,
+            status: self.status,
             right: line,
         }
     }
@@ -247,36 +292,37 @@ impl<P: Placement, L: Right> Ecc<P, L> {
     pub fn unserved(self) -> (Ecc<P>, L) {
         (
             Ecc {
-                words: self.words,
+                engine: self.engine,
+                status: self.status,
                 right: Polled,
             },
             self.right,
         )
     }
+}
 
+impl<'c, P: Placement, L: Right> Clocked<'c, P, L> {
     /// Run `calculation`, on P-256, over what the memories hold; its end
     /// raises the interrupt, whose line opens last. `reset` is the line that holds this
     /// instance in its reset, the end of a calculation that still runs when the guard
     /// goes: it alone ends one.
     ///
     /// SOURCE: `HW718_S31_ECC_20261222`.
-    pub fn raise<'a, R: ResetLine<resets::Block>>(
-        &'a mut self,
+    pub fn raise<R: ResetLine<resets::Block>>(
+        self,
         calculation: Calculation,
-        reset: &'a R,
-    ) -> Raising<'a, P, L, R>
+        reset: &'c R,
+    ) -> Raising<'c, P, L, R>
     where
         P: ResetBy<resets::Block, R>,
     {
-        self.words.clear();
-        self.words.set_enable(CalcDoneIntEna::Enabled);
-        self.words.start(calculation);
+        let Self { mut words, right } = self;
+        words.clear();
+        words.set_enable(CalcDoneIntEna::Enabled);
+        words.start(calculation);
         Raising {
-            _open: self.right.open(),
-            enabled: Enabled {
-                words: &mut self.words,
-                reset,
-            },
+            _open: right.open(),
+            enabled: Enabled { words, reset },
         }
     }
 }
@@ -294,7 +340,7 @@ pub struct Raising<'a, P: Placement, L: Right + 'a, R: ResetLine<resets::Block>>
 
 /// The block with its interrupt on.
 struct Enabled<'a, P: Placement, R: ResetLine<resets::Block>> {
-    words: &'a mut Words<P>,
+    words: Words<On<'a, P>>,
     reset: &'a R,
 }
 
@@ -315,12 +361,12 @@ impl<P: Placement, L: Right, R: ResetLine<resets::Block>> Raising<'_, P, L, R> {
         self.enabled.words.is_raised()
     }
 
-    /// [`Ecc::verdict`].
+    /// [`Clocked::verdict`].
     pub fn verdict(&self) -> VerificationResult {
         self.enabled.words.verdict()
     }
 
-    /// [`Ecc::read`].
+    /// [`Clocked::read`].
     pub fn read(&self, memory: Memory, number: &mut Number) {
         self.enabled.words.read(memory, number);
     }
@@ -340,7 +386,7 @@ impl<P: Placement> Polling<'_, P> {
 }
 
 /// What needs no handler, with the right to one or without it.
-impl<P: Placement, G> Ecc<P, G> {
+impl<'c, P: Placement, G> Clocked<'c, P, G> {
     /// Hold the accelerator: the ECDSA block takes it from no calculation.
     pub fn hold(&mut self) {
         self.words.engine.modify_free(|word| {
@@ -350,7 +396,7 @@ impl<P: Placement, G> Ecc<P, G> {
 
     /// Run `calculation`, on P-256, over what the memories hold; its end is
     /// polled.
-    pub fn poll(&mut self, calculation: Calculation) -> Polling<'_, P> {
+    pub fn poll(&mut self, calculation: Calculation) -> Polling<'_, On<'c, P>> {
         self.words.clear();
         self.words.start(calculation);
         Polling { words: &self.words }

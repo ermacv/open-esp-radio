@@ -10,7 +10,7 @@ come from its own facts.
 | `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the words no division holds |
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/lib.rs` | `Accelerator`: the atoms of a calculation |
+| `src/lib.rs` | `ShutEngine`: the driver's registers behind the block's gate; `Accelerator`: the atoms of a calculation, over the registers that the proof of the clock opens; `Supply`: what a chip gives |
 
 ## What a chip adds
 
@@ -22,6 +22,8 @@ come from its own facts.
   source of the clock, is the chip's.
 - **What it runs on**, one `Supply` for the driver (`../driver`): the instance's place, its gate and
   its reset line.
+- **The proof that its gate is open**, which the guard of its `Supply` lends and nobody else has: a
+  chip says of it that it is this instance's (`StandsOn<clocks::Block, _>`).
 - **The owners.** `Engine` is the driver's, with the interrupt's enable;
   `Interrupt`, the clear, is the driver's and the handler's (`shared`). An owner that polls keeps `Interrupt` unbound: the interrupt tells
   the end of a transfer by DMA, and the Typical mode raises none.

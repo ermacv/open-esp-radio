@@ -23,7 +23,7 @@ use crate::radio::places::{ChipPlaces, Places, RadioPlaces};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 pub use oer_ip_espressif_tsens_block::{
-    Code, Range, Reader, Sensor, Supply, Temperature, TemperatureShift,
+    Code, Range, Reader, Sensor, ShutSensor, Supplied, Supply, Temperature, TemperatureShift,
 };
 pub use oer_soc_espressif_esp32s31_ip_pmu_block::SAR_I2C_RESET_SETTLE;
 
@@ -42,9 +42,9 @@ pub struct SensorSupply<P: RadioPlaces = ChipPlaces> {
 /// The sensor of the generated ownership partition and what it stands on. No MMIO.
 pub(crate) fn parts(
     parts: oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals,
-) -> (Sensor<SensorPlacement>, SensorSupply) {
+) -> (ShutSensor<SensorPlacement>, SensorSupply) {
     (
-        Sensor::new(parts.temperature_control),
+        parts.temperature_control,
         SensorSupply::new(
             SensorClock::new(parts.lp_periclkrst),
             SarSide::new(parts.pmu_sar_i2c),
@@ -69,26 +69,69 @@ impl<P: RadioPlaces> SensorSupply<P> {
 }
 
 impl<P: RadioPlaces> Supply for SensorSupply<P> {
-    type Place = P::At<instances::LpTsens>;
+    type Place = P::Sensor;
+    type Clocked = SensorClocked;
+    type On<'s>
+        = SensorOn<'s, P>
+    where
+        Self: 's;
 
-    fn power_side_on(&mut self, settle: impl FnOnce()) {
-        self.side.power_on(settle);
-    }
-
-    fn power_side_off(&mut self) {
-        self.side.switch_off();
-    }
-
-    fn open_clock(&mut self) {
+    fn with_clock(&mut self) -> SensorOn<'_, P> {
         self.clock.open();
+        SensorOn {
+            supply: self,
+            clocked: SensorClocked(()),
+        }
     }
 
-    fn close_clock(&mut self) {
-        self.clock.close();
+    fn on(&mut self, settle: impl FnOnce()) -> SensorOn<'_, P> {
+        let mut on = SensorOn {
+            supply: self,
+            clocked: SensorClocked(()),
+        };
+        on.power_on(settle);
+        on
+    }
+}
+
+/// The proof that the sensor's clock is open: only [`SensorOn`] has one.
+///
+/// ```compile_fail,E0423
+/// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorClocked(());
+/// ```
+pub struct SensorClocked(());
+
+/// The sensor's clock open. Its end closes the clock, then takes the analog side's power off.
+#[must_use = "the clock closes with its guard"]
+pub struct SensorOn<'s, P: RadioPlaces = ChipPlaces> {
+    supply: &'s mut SensorSupply<P>,
+    clocked: SensorClocked,
+}
+
+impl<P: RadioPlaces> Supplied for SensorOn<'_, P> {
+    type Supply = SensorSupply<P>;
+    type Clocked = SensorClocked;
+
+    fn power_on(&mut self, settle: impl FnOnce()) {
+        let SensorSupply { clock, side } = &mut *self.supply;
+        side.power_on(settle);
+        clock.open();
+        clock.pulse_reset();
     }
 
-    fn pulse_reset(&mut self) {
-        self.clock.pulse_reset();
+    fn clocked(&self) -> &SensorClocked {
+        &self.clocked
+    }
+
+    fn supply(&self) -> &SensorSupply<P> {
+        self.supply
+    }
+}
+
+impl<P: RadioPlaces> Drop for SensorOn<'_, P> {
+    fn drop(&mut self) {
+        self.supply.clock.close();
+        self.supply.side.switch_off();
     }
 }
 

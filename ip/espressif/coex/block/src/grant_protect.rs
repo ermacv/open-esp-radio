@@ -1,15 +1,9 @@
 //! The PHY's request to the arbiter while it calibrates: timer five.
 
-use oer_portable_machine_mmio::{ClockedBy, Placement};
+use oer_portable_machine_mmio::{Placement, StandsOn};
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use crate::registers::{GrantProtect, configuration::Parameter1};
-
-/// The clocks that the block asks for, by their roles in its facts.
-pub mod clocks {
-    /// The block's own.
-    pub enum Function {}
-}
+use crate::registers::{GrantProtect, clocks, configuration::Parameter1};
 
 /// A priority before the arbiter, the greater the stronger: four bits.
 pub type Priority = Index<16>;
@@ -28,7 +22,7 @@ impl<P: Placement> GrantProtect<P> {
     /// ```
     pub const fn clocked<'c, C>(&'c mut self, _clock: &'c C) -> Clocked<'c, P>
     where
-        P: ClockedBy<clocks::Function, C>,
+        P: StandsOn<clocks::Function, C>,
     {
         Clocked { timer: self }
     }

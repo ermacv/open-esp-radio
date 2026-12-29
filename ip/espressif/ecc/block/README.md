@@ -10,7 +10,7 @@ from its own facts.
 | `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the word no division holds |
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/lib.rs` | `Accelerator`: the atoms of a calculation; `Raising` and `Polled`, the two ways to run one; `Done`, the interrupt handler's |
+| `src/lib.rs` | `Ecc`: the block behind its gate; `Clocked`: the atoms of a calculation, by the proof of its clock; `Raising` and `Polling`, the two ways to run one; `Done`, the interrupt handler's |
 | `../driver/` | the block as an engine of the curve (`oer-ip-espressif-ecc-driver`) |
 | `../model/` | the block's host model over the journal of register accesses (`oer-ip-espressif-ecc-model`) |
 
@@ -22,7 +22,9 @@ from its own facts.
 - **The gate and the reset**, bound by role in the chip's register model. What
   else holds or feeds the block there, a parent's reset, a common gate, a
   source of the clock, its memories' power, is the chip's: it gives them all as one `Supply`,
-  by which the driver switches the block on and off.
+  by which the driver switches the block on, and whose guard lends the proof that it is.
+  The handler's half asks for none: its line is open as long as a `Raising` lives, and that
+  borrows the proof.
 - **The owners.** `Engine` is the driver's. `Status` is `shared`: the driver
   and the interrupt's handler reach it, and `split` gives each its half over
   the one place the chip's composition puts it in.

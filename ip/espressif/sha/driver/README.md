@@ -11,7 +11,7 @@ ShaBlocks::new(accelerator, supply, counter)    off
         run.compress(origin, &mut state)        one block, ended on return
 ```
 
-- **What it is given.** The accelerator, lent, and its `Supply`: the interface by which the block
+- **What it is given.** The accelerator's registers, shut and lent, and its `Supply`: the interface by which the block
   asks its chip for the gate and the reset. On the S31 it is the HAL's `ShaSupply`, over SHA's view
   of the crypto clocks; the composition's `crypto::sha_engine` builds the engine in the task that
   owns them. The engine runs on the hart its composition places the SHA owner on and never yields.

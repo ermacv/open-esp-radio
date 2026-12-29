@@ -17,7 +17,7 @@ use oer_ip_espressif_ecc_model::{Ecc as Model, Ending, Pace};
 use oer_portable_crypto_contracts_engine::curve::{
     Kind, MAP_LEN, Parity, Point, Request, Scalar, Step,
 };
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, Region, RunDuration, RunInstant, Write, offset,
 };
@@ -98,24 +98,41 @@ struct Wired<'a> {
 impl<'a> Supply for Wired<'a> {
     type Place = Hooked<'a, Log, Unit>;
     type Reset = Reset<'a>;
+    type Clocked = ();
+    type On = Running<'a>;
     const SLOWEST: Hertz = CRYSTAL;
 
-    fn rate(&self) -> Hertz {
-        self.rate
-    }
-
-    fn reset_line(&self) -> &Reset<'a> {
-        &self.reset
-    }
-
-    fn switch_on(&mut self) {
+    fn on(self) -> Running<'a> {
         self.reset.0.answers().fed.set(Fed::Held);
         self.reset.assert();
         self.reset.release();
+        Running(self)
+    }
+}
+
+/// The accelerator with its gate open.
+struct Running<'a>(Wired<'a>);
+
+impl<'a> Supplied for Running<'a> {
+    type Reset = Reset<'a>;
+    type Clocked = ();
+
+    fn rate(&self) -> Hertz {
+        self.0.rate
     }
 
-    fn switch_off(&mut self) {
-        self.reset.0.answers().fed.set(Fed::Off);
+    fn reset_line(&self) -> &Reset<'a> {
+        &self.0.reset
+    }
+
+    fn clocked(&self) -> &() {
+        &()
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.reset.0.answers().fed.set(Fed::Off);
     }
 }
 
@@ -296,7 +313,7 @@ fn with(
     let log = &log;
     let status = StatusWords::new(Block::hooked_at(log, Unit));
     let engine = Engine::new(Block::hooked_at(log, Unit));
-    let (accelerator, done) = split(engine, status);
+    let (accelerator, done) = split(Shut::new(engine), status);
     let executor = Executor {
         log,
         done: RefCell::new(done),

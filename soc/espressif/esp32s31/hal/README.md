@@ -275,7 +275,8 @@ The temperature sensor is a device beside the radio's partitions, handed out by 
 from `Root::into_bootstrap`. It is the unit `ip/espressif/tsens`: its words, the table of its
 ranges and, in the unit's driver, its power-on, its switch-off and when it can be read.
 
-The HAL gives what it stands on here, `SensorSupply`, the unit's `Supply`:
+The HAL gives what it stands on here, `SensorSupply`, the unit's `Supply`, whose guard `SensorOn`
+has the one proof that the sensor's clock is open (`SensorClocked`):
 
 - the analog side (`SarSide` of `ip/pmu`), the SAR's analog-I2C power and reset word
   `PMU.ANA_PERI_PWR_CTRL`: SAR-I2C reset held, its named 1 µs settle (`SAR_I2C_RESET_SETTLE`), the
@@ -397,22 +398,24 @@ back, because nothing left the domain.
 source 57), and the power of its memories (`EccMemories`). Its gate and its
 reset are lent by `Hardware::crypto_clocks` (`EccClock`). `EccSupply` puts the clock and the
 power together as the unit's `Supply`, by which its driver, `oer-ip-espressif-ecc-driver`,
-switches it on and off.
+switches it on. The guard, `EccOn`, has the proof that the gate is open (`EccClocked`), and it
+is made behind the memories' power: the facts name the gate alone, so that this second condition is held
+by its one maker.
 
 ## Typical AES
 
 `Hardware::aes`, transferred through the root's adoption resources, owns the
-unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
+unit's registers (`ip/espressif/aes`), shut, and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
 a group of `esp32s31/ip/hp-sys-clkrst`), made with the share of the 240 MHz reference; on, it is
 a guard, which lends AES a view of its own (`AesClock`) and switches the group off at its end. `into_polled` keeps the interrupt's part unbound: it tells the end of a transfer by
 DMA alone, and nothing transfers by DMA. `AesSupply` is the clock as the
-unit's `Supply`. The unit's driver, `oer-ip-espressif-aes-driver`, owns the sequence and waits.
+unit's `Supply`; its guard `AesOn` opens the gate, lends the proof of it and closes it. The unit's driver, `oer-ip-espressif-aes-driver`, owns the sequence and waits.
 The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.
 
 ## Typical SHA
 
-`Hardware::sha` owns the unit's `Accelerator` (`ip/espressif/sha`) and its interrupt's part, which
+`Hardware::sha` owns the unit's registers (`ip/espressif/sha`), shut, and its interrupt's part, which
 `into_polled` keeps unbound as AES's. Its gate and its reset are `ShaClock`, a view that the
-crypto clocks lend, and `ShaSupply` is that clock as the unit's `Supply`. The unit's driver,
+crypto clocks lend, and `ShaSupply` is that clock as the unit's `Supply`, with the guard `ShaOn`. The unit's driver,
 `oer-ip-espressif-sha-driver`, owns the sequence and waits.

@@ -4,14 +4,15 @@
 //! parts performs no hardware writes.
 
 use core::marker::PhantomData;
+use oer_ip_espressif_ecc_block::registers::{clocks, resets};
 pub use oer_ip_espressif_ecc_block::{
-    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, Right, SecurityMode,
-    VerificationResult, WorkMode,
+    Calculation, Clocked, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, Right,
+    SecurityMode, VerificationResult, WorkMode,
     registers::{Engine, Status},
     split,
 };
-use oer_ip_espressif_ecc_block::{Supply, registers::resets};
-use oer_portable_machine_mmio::{At, Placement, ResetBy};
+pub use oer_ip_espressif_ecc_block::{Supplied, Supply};
+use oer_portable_machine_mmio::{At, Placement, ResetBy, Shut, StandsOn};
 use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock, EccLine};
@@ -51,11 +52,52 @@ impl<'h, E, C: Placement, M: Placement> EccSupply<'h, E, C, M> {
 
 impl<'h, E, C: Placement, M: Placement> Supply for EccSupply<'h, E, C, M>
 where
-    E: Placement + ResetBy<resets::Block, EccLine<'h, C>>,
+    E: Placement + ResetBy<resets::Block, EccLine<'h, C>> + StandsOn<clocks::Block, EccClocked>,
 {
     type Place = E;
     type Reset = EccLine<'h, C>;
+    type Clocked = EccClocked;
+    type On = EccOn<'h, C, M>;
     const SLOWEST: Hertz = XTAL;
+
+    fn on(self) -> EccOn<'h, C, M> {
+        self.memories.power_up();
+        self.clock.run_from_reset();
+        EccOn {
+            clock: self.clock,
+            memories: self.memories,
+            clocked: EccClocked(()),
+        }
+    }
+}
+
+/// The proof that ECC's gate is open, and that its memories have their power. The first alone is what the chip's facts
+/// name; that the second stands before it is held by [`EccSupply`], the one maker.
+///
+/// ```compile_fail,E0423
+/// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::ecc::EccClocked(());
+/// ```
+pub struct EccClocked(());
+
+/// [`EccOn`] opens the gate of this instance.
+impl StandsOn<clocks::Block, EccClocked> for EccPlacement {}
+
+/// The accelerator with its memories' power on and its gate open. Its end closes the gate, then
+/// takes the power off.
+#[must_use = "the accelerator goes off with its guard"]
+pub struct EccOn<'h, C = CryptoClocksPlacement, M = EccMemoriesPlacement>
+where
+    C: Placement,
+    M: Placement,
+{
+    clock: EccClock<'h, C>,
+    memories: &'h mut EccMemories<M>,
+    clocked: EccClocked,
+}
+
+impl<'h, C: Placement, M: Placement> Supplied for EccOn<'h, C, M> {
+    type Reset = EccLine<'h, C>;
+    type Clocked = EccClocked;
 
     fn rate(&self) -> Hertz {
         match self.clock.source() {
@@ -68,12 +110,13 @@ where
         self.clock.reset_line()
     }
 
-    fn switch_on(&mut self) {
-        self.memories.power_up();
-        self.clock.run_from_reset();
+    fn clocked(&self) -> &EccClocked {
+        &self.clocked
     }
+}
 
-    fn switch_off(&mut self) {
+impl<C: Placement, M: Placement> Drop for EccOn<'_, C, M> {
+    fn drop(&mut self) {
         self.clock.close();
         self.memories.power_down();
     }
@@ -81,8 +124,8 @@ where
 
 /// The accelerator, split once from Root.
 pub struct EccParts {
-    /// The driver's words.
-    pub engine: Engine<EccPlacement>,
+    /// The driver's words, behind the gate of its clock.
+    pub engine: Shut<Engine<EccPlacement>, clocks::Block>,
     /// The status of a calculation, source 57's, of which the driver and the
     /// interrupt's handler each hold a value ([`split`]).
     pub status: Status<EccPlacement>,

@@ -343,6 +343,70 @@ fn a_unit_s_type_is_its_crate_s_and_its_instances_are_the_chip_s() {
     assert!(!rust.contains("unit_3"), "three claims");
 }
 
+/// The first instance's clock, behind whose gate its registers stand from `from` on.
+fn behind_a_gate(from: u32) -> (&'static str, String) {
+    let row = "field = \"RADIO0.RAD_ENABLE.RX\", sources = [\"SRC_HEADER\"]";
+    (
+        row,
+        format!("{row}, registers = {{ from = {from}, sources = [\"SRC_HEADER\"] }}"),
+    )
+}
+
+#[test]
+fn a_division_behind_a_gate_is_given_out_shut_and_its_handler_s_is_not() {
+    let (row, gated) = behind_a_gate(0);
+    let rust = with_unit(&[(row, &gated)]).expect("the chip renders");
+    let module = "oer_ip_vendor_pulse_block::registers";
+    let place = |instance| format!("oer_portable_machine_mmio::At<super::instances::{instance}>");
+    let counter = format!("{module}::Counter<{}>", place("Pulse0"));
+    assert!(
+        rust.contains(&format!(
+            "pub counter0: oer_portable_machine_mmio::Shut<{counter}, {module}::clocks::Count>,"
+        )),
+        "{rust}"
+    );
+    assert_eq!(
+        rust.matches("oer_portable_machine_mmio::Shut::new(")
+            .count(),
+        1
+    );
+    assert!(rust.contains(&format!(
+        "pub first0: {module}::FirstInterrupt<{}>,",
+        place("Pulse0")
+    )));
+}
+
+/// The words of a division lie before the gate's: nothing of it is behind.
+#[test]
+fn a_division_before_the_registers_of_a_gate_is_given_out_open() {
+    let (row, gated) = behind_a_gate(0xfc);
+    let rust = with_unit(&[(row, &gated)]).expect("the chip renders");
+    assert!(!rust.contains("Shut"));
+}
+
+/// A debt is named while it stands and no longer.
+#[test]
+fn an_instance_not_shut_yet_is_named_and_a_name_without_a_gate_is_refused() {
+    let named = |edits: &[(&str, &str)], instance: &str| {
+        rendered_beside(
+            &texts(edits),
+            &[(
+                "policy.toml",
+                "chip = ",
+                &format!("not-shut-yet = [\"{instance}\"]\nchip = "),
+            )],
+        )
+    };
+    let (row, gated) = behind_a_gate(0);
+    let rust = named(&[(row, &gated)], "PULSE0").expect("the debt is named");
+    assert!(!rust.contains("Shut"));
+    let error = named(&[(row, &gated)], "PULSE1").expect_err("the second has no such gate");
+    assert!(
+        error.contains("PULSE1") && error.contains("no part of it is behind a gate"),
+        "{error}"
+    );
+}
+
 /// The unit with a reset, whose two instances' lines lie in one word; `values` are the
 /// second line's, and `flags` the part's that holds the word.
 fn with_resets(values: &str, flags: &str) -> Result<String, String> {

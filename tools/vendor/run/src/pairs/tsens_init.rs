@@ -70,7 +70,7 @@ pub const BEFORE_A_REGISTRATION: super::Before = super::Before {
 pub const POWER: Pair<Cold> = Pair {
     name: "tsens-power",
     vendor: "phy_set_tsens_power",
-    ours: "oer_ip_espressif_tsens_driver::SwitchedOff::power_on",
+    ours: "oer_ip_espressif_tsens_driver::TemperatureSensor::power_on",
     arguments: |_| vec![(Reg::A0, 1)],
     run_ours: run_our_power_on,
     differences: &[

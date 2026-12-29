@@ -83,28 +83,55 @@ struct Wired<'l>(&'l Log);
 
 impl<'l> Supply for Wired<'l> {
     type Place = Hooked<'l, Log, Unit>;
+    type Clocked = ();
+    type On<'s>
+        = Fed<'s, 'l>
+    where
+        Self: 's;
 
-    fn power_side_on(&mut self, settle: impl FnOnce()) {
-        self.0.answers().step(Step::SideHeld);
-        settle();
-        self.0.answers().step(Step::SideOn);
-    }
-
-    fn power_side_off(&mut self) {
-        self.0.answers().step(Step::SideOff);
-    }
-
-    fn open_clock(&mut self) {
+    fn with_clock(&mut self) -> Fed<'_, 'l> {
         self.0.answers().step(Step::ClockOpen);
+        Fed(self)
     }
 
-    fn close_clock(&mut self) {
-        self.0.answers().step(Step::ClockClosed);
+    fn on(&mut self, settle: impl FnOnce()) -> Fed<'_, 'l> {
+        let mut on = Fed(self);
+        on.power_on(settle);
+        on
+    }
+}
+
+/// The sensor with its clock open.
+struct Fed<'s, 'l>(&'s mut Wired<'l>);
+
+impl<'l> Supplied for Fed<'_, 'l> {
+    type Supply = Wired<'l>;
+    type Clocked = ();
+
+    fn power_on(&mut self, settle: impl FnOnce()) {
+        let chip = self.0.0.answers();
+        chip.step(Step::SideHeld);
+        settle();
+        for step in [Step::SideOn, Step::ClockOpen, Step::Reset] {
+            chip.step(step);
+        }
+        chip.readout.set(0);
     }
 
-    fn pulse_reset(&mut self) {
-        self.0.answers().step(Step::Reset);
-        self.0.answers().readout.set(0);
+    fn clocked(&self) -> &() {
+        &()
+    }
+
+    fn supply(&self) -> &Wired<'l> {
+        self.0
+    }
+}
+
+impl Drop for Fed<'_, '_> {
+    fn drop(&mut self) {
+        let chip = self.0.0.answers();
+        chip.step(Step::ClockClosed);
+        chip.step(Step::SideOff);
     }
 }
 
@@ -124,10 +151,12 @@ impl oer_portable_machine_mmio::Instance for Unit {
 }
 
 /// `body` with the sensor, untouched, what it stands on, and the time.
-fn with(body: impl for<'l> FnOnce(&'l Log, &mut Sensor<Hooked<'l, Log, Unit>>, &mut Wired<'l>)) {
+fn with(
+    body: impl for<'l> FnOnce(&'l Log, &mut ShutSensor<Hooked<'l, Log, Unit>>, &mut Wired<'l>),
+) {
     let log = Log::new(Chip::default());
     let log = &log;
-    let mut sensor = Sensor::new(Control::new(Block::hooked_at(log, Unit)));
+    let mut sensor = ShutSensor::new(Control::new(Block::hooked_at(log, Unit)));
     body(log, &mut sensor, &mut Wired(log));
 }
 
@@ -199,22 +228,9 @@ fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
     });
 }
 
-/// A sensor switched off and kept: its power-on is the first one's, and let go it is switched off
-/// once more.
-#[test]
-fn a_sensor_kept_switched_off_goes_on_as_the_first_time_or_off_again() {
-    over(|log, mut sensor| {
-        let off = sensor.power_on(settle(log), log).switch_off();
-        assert_eq!(log.answers().take_steps(), [&ON[..], &OFF[..]].concat());
-        let off = off.power_on(settle(log), log).switch_off();
-        assert_eq!(log.answers().take_steps(), [&ON[..], &OFF[..]].concat());
-        drop(off);
-        assert_eq!(log.answers().take_steps(), OFF);
-    });
-}
-
-/// The guard is there from the first write: a settle that does not return leaves the sensor and
-/// its side off, of either power-on.
+/// The guard is there from the first write: a settle that does not return leaves the clock and the
+/// analog side off, of either power-on. The sensor's own power is written only where its clock was
+/// open: a registration's.
 #[test]
 fn a_power_on_that_is_cut_short_leaves_the_sensor_off() {
     for for_registration in [false, true] {
@@ -229,8 +245,16 @@ fn a_power_on_that_is_cut_short_leaves_the_sensor_off() {
             }));
             assert!(cut.is_err());
             let steps = log.answers().take_steps();
-            assert_eq!(steps[steps.len() - 4], Step::SideHeld);
-            assert_eq!(steps[steps.len() - 3..], OFF);
+            let held = steps
+                .iter()
+                .position(|step| *step == Step::SideHeld)
+                .expect("the side's reset was held");
+            let behind = &steps[held + 1..];
+            if for_registration {
+                assert_eq!(behind, OFF);
+            } else {
+                assert_eq!(behind, [Step::ClockClosed, Step::SideOff]);
+            }
         });
     }
 }
@@ -259,7 +283,8 @@ fn behind_a_power_on_what_is_left_of_its_time_is_waited_once() {
         assert_eq!(waited(log, &mut powered), Duration::from_micros(50));
         assert_eq!(waited(log, &mut powered), NOTHING);
         // A new power-on has its own time.
-        let mut powered = powered.switch_off().power_on(|| {}, log);
+        drop(powered);
+        let mut powered = sensor.power_on(|| {}, log);
         assert_eq!(waited(log, &mut powered), BEHIND_POWER_ON);
         drop(powered);
         let mut powered = sensor.power_on_for_registration(|| {}, log);
@@ -282,7 +307,8 @@ fn a_range_written_is_waited_for_from_the_sensor_s_return() {
         assert_eq!(waited(log, &mut powered), BEHIND_A_RANGE);
         assert_eq!(waited(log, &mut powered), NOTHING);
         end(powered.settled(log)).reader().range_is_written();
-        let mut powered = powered.switch_off().power_on(|| {}, log);
+        drop(powered);
+        let mut powered = sensor.power_on(|| {}, log);
         assert_eq!(waited(log, &mut powered), BEHIND_POWER_ON);
         assert_eq!(waited(log, &mut powered), NOTHING);
     });

@@ -35,7 +35,7 @@ pub mod transmit;
 pub use state::with_open;
 pub use state::{
     Addresses, AtReset, Beside, BusClocked, Halted, Look, MacBusy, Off, Open, Prepared, Ready,
-    Starting, Unreset, clocks,
+    Starting, Unreset,
 };
 
 pub use registers::rx_csi_control::RxUnitsPerInterrupt;

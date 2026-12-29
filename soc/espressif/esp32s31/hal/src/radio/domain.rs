@@ -226,7 +226,7 @@ pub(crate) struct WifiClocked<'r, P: RadioPlaces> {
 
 /// Wi-Fi's clocks held and its power gate open: the proof by which its MAC, and Wi-Fi's words of the
 /// blocks beside it, are reached at all
-/// ([`ClockedBy`](oer_portable_machine_mmio::ClockedBy)). Only the domain makes one, and it
+/// ([`StandsOn`](oer_portable_machine_mmio::StandsOn)). Only the domain makes one, and it
 /// borrows the domain, whose accounting keeps the clocks.
 pub struct WifiPowered<'r, P: RadioPlaces> {
     _radio: &'r RadioDomain<P>,

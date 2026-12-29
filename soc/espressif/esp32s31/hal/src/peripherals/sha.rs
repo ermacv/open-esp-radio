@@ -4,13 +4,15 @@
 //! SHA IRQ and no transfer by DMA.
 
 use super::crypto_clocks::{CryptoClocksPlacement, ShaClock};
-use oer_ip_espressif_sha_block::{Supply, registers::Interrupt};
-use oer_portable_machine_mmio::{At, InterruptSource};
+use oer_ip_espressif_sha_block::registers::{Interrupt, clocks};
+use oer_portable_machine_mmio::{At, InterruptSource, StandsOn};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ShaLine;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::ShaPeripherals};
 
 /// The accelerator, its state and its words.
-pub use oer_ip_espressif_sha_block::{Accelerator, BlockWords, State, StateWords};
+pub use oer_ip_espressif_sha_block::{
+    Accelerator, BlockWords, ShutEngine, State, StateWords, Supplied, Supply,
+};
 
 /// Where the accelerator lies.
 pub type ShaPlacement = At<instances::Sha>;
@@ -20,14 +22,15 @@ pub type ShaPlacement = At<instances::Sha>;
 /// through that hart's launch parts. Its gate and its reset are the crypto clocks'
 /// (`Hardware::crypto_clocks`), whose owner goes with it and lends them there.
 pub struct ShaParts {
-    accelerator: Accelerator<ShaPlacement>,
+    /// Shut: its gate is the crypto clocks' to open.
+    accelerator: ShutEngine<ShaPlacement>,
     interrupt: ShaInterrupt,
 }
 
 impl ShaParts {
     pub(crate) fn new(sha: ShaPeripherals) -> Self {
         Self {
-            accelerator: Accelerator::new(sha.sha_engine),
+            accelerator: sha.sha_engine,
             interrupt: ShaInterrupt {
                 _part: sha.sha_interrupt,
             },
@@ -48,13 +51,14 @@ impl ShaParts {
 /// before the crypto clocks are lent to it. It may go to the task that owns
 /// them.
 pub struct ShaPolled {
-    accelerator: Accelerator<ShaPlacement>,
+    /// Shut: its gate is the crypto clocks' to open.
+    accelerator: ShutEngine<ShaPlacement>,
     _interrupt: ShaInterrupt,
 }
 
 impl ShaPolled {
-    /// The accelerator, lent to the driver that polls it.
-    pub const fn accelerator(&mut self) -> &mut Accelerator<ShaPlacement> {
+    /// The accelerator's registers, lent to the driver that polls it.
+    pub const fn accelerator(&mut self) -> &mut ShutEngine<ShaPlacement> {
         &mut self.accelerator
     }
 }
@@ -83,16 +87,53 @@ impl<'h> ShaSupply<'h> {
 impl<'h> Supply for ShaSupply<'h> {
     type Place = ShaPlacement;
     type Reset = ShaLine<'h, CryptoClocksPlacement>;
+    type Clocked = ShaClocked;
+    type On<'a>
+        = ShaOn<'a, 'h>
+    where
+        Self: 'a;
+
+    fn on(&mut self) -> ShaOn<'_, 'h> {
+        self.0.run_from_reset();
+        ShaOn {
+            clock: &self.0,
+            clocked: ShaClocked(()),
+        }
+    }
+}
+
+/// The proof that SHA's gate is open: only [`ShaOn`] has one.
+///
+/// ```compile_fail,E0423
+/// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaClocked(());
+/// ```
+pub struct ShaClocked(());
+
+/// [`ShaOn`] opens the gate of this instance.
+impl StandsOn<clocks::Block, ShaClocked> for ShaPlacement {}
+
+/// The accelerator with its gate open. Its end closes it.
+#[must_use = "the gate closes with its guard"]
+pub struct ShaOn<'a, 'h> {
+    clock: &'a ShaClock<'h>,
+    clocked: ShaClocked,
+}
+
+impl<'h> Supplied for ShaOn<'_, 'h> {
+    type Reset = ShaLine<'h, CryptoClocksPlacement>;
+    type Clocked = ShaClocked;
 
     fn reset_line(&self) -> &Self::Reset {
-        self.0.reset_line()
+        self.clock.reset_line()
     }
 
-    fn switch_on(&mut self) {
-        self.0.run_from_reset();
+    fn clocked(&self) -> &ShaClocked {
+        &self.clocked
     }
+}
 
-    fn switch_off(&mut self) {
-        self.0.close();
+impl Drop for ShaOn<'_, '_> {
+    fn drop(&mut self) {
+        self.clock.close();
     }
 }

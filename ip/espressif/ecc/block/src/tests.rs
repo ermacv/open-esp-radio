@@ -3,7 +3,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_machine_mmio::{Block, Host, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Host, ResetLine, Shut, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, OneBlock, compare_runs};
 use oer_portable_values_bounded::Index;
 
@@ -94,7 +94,7 @@ fn over(fill: u32, body: impl for<'a> FnOnce(Ecc<Placed<'a>>, Done<Placed<'a>>))
     let log = Log::marked(OneBlock(&oer_ip_espressif_testing_words::ECC));
     log.fill(fill);
     let (engine, status) = parts(&log);
-    let (ecc, done) = split(engine, status);
+    let (ecc, done) = split(Shut::new(engine), status);
     body(ecc, done);
 }
 
@@ -110,7 +110,7 @@ fn same(
             |log| {
                 log.fill(fill);
                 let (engine, status) = parts(log);
-                let (ecc, done) = split(engine, status);
+                let (ecc, done) = split(Shut::new(engine), status);
                 operation(ecc, done, Outside(log));
             },
             |log| {
@@ -185,7 +185,7 @@ fn raised(
     log.mark(Outer::LetGo);
     // Every word of every memory: `an_erasure_leaves_no_word_of_any_memory`.
     let (engine, status) = parts(log);
-    split(engine, status).0.erase();
+    split(Shut::new(engine), status).0.clocked(&()).erase();
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn a_raising_calculation_opens_its_line_last_and_ends_in_the_reverse_order() {
     same(
         |ecc, _done, outside| {
             let mut ecc = ecc.served(outside);
-            let raising = ecc.raise(PRODUCT, &outside);
+            let raising = ecc.clocked(&()).raise(PRODUCT, &outside);
             drop(raising);
         },
         |engine, status, log| raised(engine, status, log, PRODUCT),
@@ -206,10 +206,10 @@ fn a_block_gives_back_the_right_it_took_and_polls_with_it_or_without() {
     same(
         |ecc, _done, outside| {
             let mut served = ecc.served(outside);
-            served.poll(CHECK).is_ended();
+            served.clocked(&()).poll(CHECK).is_ended();
             let (mut ecc, right): (Ecc<_, Polled>, _) = served.unserved();
-            ecc.poll(CHECK).is_ended();
-            drop(ecc.served(right).raise(CHECK, &outside));
+            ecc.clocked(&()).poll(CHECK).is_ended();
+            drop(ecc.served(right).clocked(&()).raise(CHECK, &outside));
         },
         |engine, status, log| {
             for _ in 0..2 {
@@ -225,14 +225,16 @@ fn a_block_gives_back_the_right_it_took_and_polls_with_it_or_without() {
 fn a_polled_calculation_clears_the_status_and_enables_nothing() {
     same(
         |mut ecc, _done, _| {
-            ecc.poll(CHECK).is_ended();
+            ecc.clocked(&()).poll(CHECK).is_ended();
         },
         |engine, status, _| {
             started(engine, status, CHECK);
             status.read_int_raw();
         },
     );
-    over(0, |mut ecc, _done| assert!(!ecc.poll(CHECK).is_ended()));
+    over(0, |mut ecc, _done| {
+        assert!(!ecc.clocked(&()).poll(CHECK).is_ended())
+    });
 }
 
 #[test]
@@ -247,7 +249,7 @@ fn the_handler_clears_the_status_and_nothing_else() {
 fn an_end_is_the_raw_status() {
     let mut ended = false;
     over(u32::MAX, |mut ecc, _done| {
-        ended = ecc.poll(CHECK).is_ended();
+        ended = ecc.clocked(&()).poll(CHECK).is_ended();
     });
     assert!(ended);
 }
@@ -255,6 +257,7 @@ fn an_end_is_the_raw_status() {
 #[test]
 fn each_memory_keeps_its_own_number() {
     over(0, |mut ecc, _done| {
+        let mut ecc = ecc.clocked(&());
         for (of, memory) in (1..).zip(Memory::ALL) {
             ecc.load(memory, &number(of));
         }
@@ -271,7 +274,10 @@ fn an_erasure_leaves_no_word_of_any_memory() {
     let mut words = words(u32::MAX);
     let mut status = self::words(0);
     let status = Status::host(&mut status).expect("the words");
-    split(engine(&mut words), status).0.erase();
+    split(Shut::new(engine(&mut words)), status)
+        .0
+        .clocked(&())
+        .erase();
     let engine = engine(&mut words);
     for index in Index::every() {
         for word in [
@@ -290,7 +296,7 @@ fn an_erasure_leaves_no_word_of_any_memory() {
 #[test]
 fn the_hold_is_its_bit_alone() {
     same(
-        |mut ecc, _done, _| ecc.hold(),
+        |mut ecc, _done, _| ecc.clocked(&()).hold(),
         |engine, _, _| {
             engine.modify_free(|word| {
                 word.set_free(Free::Held);
@@ -307,8 +313,8 @@ fn the_verdict_is_what_the_hardware_shows() {
         (u32::MAX, VerificationResult::OnCurve),
         (0, VerificationResult::OffCurve),
     ] {
-        over(fill, |ecc, _done| {
-            assert_eq!(ecc.verdict(), verdict);
+        over(fill, |mut ecc, _done| {
+            assert_eq!(ecc.clocked(&()).verdict(), verdict);
         });
     }
 }

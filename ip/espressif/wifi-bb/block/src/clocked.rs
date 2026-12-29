@@ -2,15 +2,9 @@
 //! watchdog (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), so its divisions have no operation of their
 //! own: each is asked of a [`Clocked`], which a proof of the clock alone makes.
 
-use oer_portable_machine_mmio::{ClockedBy, Placement};
+use oer_portable_machine_mmio::{Placement, StandsOn};
 
-use crate::registers::{LowRateReceiver, ReceiverAgc};
-
-/// The clocks that the block asks for, by their roles in its facts.
-pub mod clocks {
-    /// Its register bus's.
-    pub enum Bus {}
-}
+use crate::registers::{LowRateReceiver, ReceiverAgc, clocks};
 
 /// A division `D` of the receive block, lent for as long as the proof of its clock is.
 ///
@@ -31,7 +25,7 @@ impl<P: Placement> ReceiverAgc<P> {
     /// The division with its bus clocked, as `_bus` shows. Nothing is written.
     pub const fn clocked<'c, C>(&'c mut self, _bus: &'c C) -> Clocked<'c, Self>
     where
-        P: ClockedBy<clocks::Bus, C>,
+        P: StandsOn<clocks::Bus, C>,
     {
         Clocked { division: self }
     }
@@ -41,7 +35,7 @@ impl<P: Placement> LowRateReceiver<P> {
     /// The division with its bus clocked, as `_bus` shows. Nothing is written.
     pub const fn clocked<'c, C>(&'c mut self, _bus: &'c C) -> Clocked<'c, Self>
     where
-        P: ClockedBy<clocks::Bus, C>,
+        P: StandsOn<clocks::Bus, C>,
     {
         Clocked { division: self }
     }

@@ -43,8 +43,9 @@
 //!   owner's context, and no other write falls between the two. A line so lent that
 //!   holds a block in its reset is that block's instance's alone ([`ResetBy`]).
 //! - **What a block stands on.** The clocks it asks for are switched by the owners of
-//!   other words: it takes a value that shows one running, and the owner says of which
-//!   instance that value is the proof ([`ClockedBy`]).
+//!   other words: such a value shows one running, and the owner says of which
+//!   instance it is the proof ([`StandsOn`]). An owner of registers behind a gate has no
+//!   access without it ([`Shut`]).
 //! - **What orders an access.** A fence is asked of the block whose accesses
 //!   it orders ([`Block::order`], [`Fence`]): at an instance it is the
 //!   processor's instruction, over a test's hook an entry of its record.
@@ -310,6 +311,7 @@ mod reached {
     pub trait Reached<M> {}
     impl<I: Addresses> Reached<I::Memory> for At<I> {}
     impl<M> Reached<M> for Host<'_> {}
+    impl<M, P: Reached<M>> Reached<M> for super::On<'_, P> {}
     #[cfg(any(test, feature = "test-support"))]
     impl<M, H: super::hook::Hook, I: super::Instance> Reached<M> for super::hook::Hooked<'_, H, I> {}
 }
@@ -513,10 +515,10 @@ pub trait LayoutWord {
 }
 
 /// Sharing policies of generated register-word lists.
-mod clock;
 mod reset;
-pub use clock::ClockedBy;
+mod stands;
 pub use reset::{ResetBy, ResetLine, Resets};
+pub use stands::{On, RegisterOwner, Shut, StandsOn};
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
 

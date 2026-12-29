@@ -14,12 +14,12 @@ extern crate std;
 
 use core::marker::PhantomData;
 
-use oer_ip_espressif_sha_block::{Accelerator, State, Supply};
+use oer_ip_espressif_sha_block::{Accelerator, ShutEngine, State, Supplied, Supply};
 use oer_portable_crypto_contracts_engine::{
     block::EngineStopped,
     hash::{Hash, HashEngine, HashRun, Origin, Sha1, Sha256, within_a_block},
 };
-use oer_portable_machine_mmio::ResetLine;
+use oer_portable_machine_mmio::{On, ResetLine};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, settle};
 
 /// The named settle of one block, from its start to `BUSY` reading idle.
@@ -42,7 +42,7 @@ pub enum ShaStop {
 /// met it: the next run starts the block as the first did. What the last stop observed
 /// stays in the engine for its holder.
 pub struct ShaBlocks<'h, S: Supply, K: SettleCounter> {
-    accelerator: &'h mut Accelerator<S::Place>,
+    registers: &'h mut ShutEngine<S::Place>,
     supply: S,
     counter: K,
     /// What the last stop observed; absent until the engine first stops.
@@ -50,10 +50,10 @@ pub struct ShaBlocks<'h, S: Supply, K: SettleCounter> {
 }
 
 impl<'h, S: Supply, K: SettleCounter> ShaBlocks<'h, S, K> {
-    /// The engine over the accelerator and what its chip gives. Nothing is written.
-    pub const fn new(accelerator: &'h mut Accelerator<S::Place>, supply: S, counter: K) -> Self {
+    /// The engine over the accelerator's registers and what its chip gives. Nothing is written.
+    pub const fn new(registers: &'h mut ShutEngine<S::Place>, supply: S, counter: K) -> Self {
         Self {
-            accelerator,
+            registers,
             supply,
             counter,
             last_stop: None,
@@ -66,16 +66,20 @@ impl<'h, S: Supply, K: SettleCounter> ShaBlocks<'h, S, K> {
     }
 
     /// Lend it for a run by `H`: on from its reset, whose zeros are the run's first block.
-    fn run<H: Select>(&mut self) -> Run<'_, 'h, S, K, H> {
-        self.supply.switch_on();
-        self.accelerator.disable_interrupt();
-        self.accelerator.hold();
-        H::select(self.accelerator);
-        Run {
-            engine: self,
+    fn run<H: Select>(&mut self) -> Run<'_, S, K, H> {
+        let mut run = Run {
+            on: self.supply.on(),
+            registers: self.registers,
+            counter: &self.counter,
+            last_stop: &mut self.last_stop,
             stage: Stage::Hashing,
             hash: PhantomData,
-        }
+        };
+        let mut accelerator = run.accelerator();
+        accelerator.disable_interrupt();
+        accelerator.hold();
+        H::select(&mut accelerator);
+        run
     }
 }
 
@@ -107,17 +111,26 @@ enum Stage {
 
 /// The engine, lent for a run by `H`. Its end is the block's reset, which leaves zeros in both of
 /// its memories, and its gate closed.
-pub struct Run<'a, 'h, S: Supply, K: SettleCounter, H> {
-    engine: &'a mut ShaBlocks<'h, S, K>,
+pub struct Run<'a, S: Supply + 'a, K: SettleCounter, H> {
+    registers: &'a mut ShutEngine<S::Place>,
+    counter: &'a K,
+    last_stop: &'a mut Option<ShaStop>,
     stage: Stage,
     hash: PhantomData<H>,
+    /// The gate, which closes behind the end's reset.
+    on: S::On<'a>,
 }
 
-impl<S: Supply, K: SettleCounter, H> Run<'_, '_, S, K, H> {
+impl<S: Supply, K: SettleCounter, H> Run<'_, S, K, H> {
+    /// The accelerator, whose gate is open as long as the run is.
+    fn accelerator(&mut self) -> Accelerator<On<'_, S::Place>> {
+        Accelerator::new(self.registers.opened(self.on.clocked()))
+    }
+
     fn write_first<const N: usize>(&mut self, first: &[u32; N]) {
         const { within_a_block::<N>() }
         match self.stage {
-            Stage::Hashing => self.engine.accelerator.write_block(first),
+            Stage::Hashing => self.accelerator().write_block(first),
             Stage::Ended => {}
         }
     }
@@ -131,20 +144,19 @@ impl<S: Supply, K: SettleCounter, H> Run<'_, '_, S, K, H> {
             Stage::Hashing => {}
             Stage::Ended => return Err(EngineStopped),
         }
-        let engine = &mut *self.engine;
+        let mut accelerator = Accelerator::new(self.registers.opened(self.on.clocked()));
         match origin {
-            Origin::Initial => engine.accelerator.start(),
+            Origin::Initial => accelerator.start(),
             Origin::Given(from) => {
-                engine.accelerator.write_state(from);
-                engine.accelerator.resume();
+                accelerator.write_state(from);
+                accelerator.resume();
             }
             Origin::InPlace => {
-                engine.accelerator.write_state(state);
-                engine.accelerator.resume();
+                accelerator.write_state(state);
+                accelerator.resume();
             }
         }
-        let accelerator = &*engine.accelerator;
-        let settled = settle(Settle::new(BLOCK_SETTLE, &engine.counter), || {
+        let settled = settle(Settle::new(BLOCK_SETTLE, self.counter), || {
             matches!(accelerator.state(), State::Idle).then_some(())
         });
         match settled {
@@ -153,7 +165,7 @@ impl<S: Supply, K: SettleCounter, H> Run<'_, '_, S, K, H> {
                 Ok(())
             }
             Err(_unsettled) => {
-                engine.last_stop = Some(ShaStop::Timeout);
+                *self.last_stop = Some(ShaStop::Timeout);
                 self.stage = Stage::Ended;
                 Err(EngineStopped)
             }
@@ -161,18 +173,17 @@ impl<S: Supply, K: SettleCounter, H> Run<'_, '_, S, K, H> {
     }
 }
 
-impl<S: Supply, K: SettleCounter, H> Drop for Run<'_, '_, S, K, H> {
+impl<S: Supply, K: SettleCounter, H> Drop for Run<'_, S, K, H> {
     fn drop(&mut self) {
         // The reset erases both memories (`HW726_S31_SHA_20261228`), and is the way out of a block
         // that did not end.
-        let line = self.engine.supply.reset_line();
+        let line = self.on.reset_line();
         line.assert();
         line.release();
-        self.engine.supply.switch_off();
     }
 }
 
-impl<S: Supply, K: SettleCounter> HashRun<Sha1> for Run<'_, '_, S, K, Sha1> {
+impl<S: Supply, K: SettleCounter> HashRun<Sha1> for Run<'_, S, K, Sha1> {
     type Stop = EngineStopped;
 
     fn write<const N: usize>(&mut self, first: &[u32; N]) {
@@ -188,7 +199,7 @@ impl<S: Supply, K: SettleCounter> HashRun<Sha1> for Run<'_, '_, S, K, Sha1> {
     }
 }
 
-impl<S: Supply, K: SettleCounter> HashRun<Sha256> for Run<'_, '_, S, K, Sha256> {
+impl<S: Supply, K: SettleCounter> HashRun<Sha256> for Run<'_, S, K, Sha256> {
     type Stop = EngineStopped;
 
     fn write<const N: usize>(&mut self, first: &[u32; N]) {
@@ -207,7 +218,7 @@ impl<S: Supply, K: SettleCounter> HashRun<Sha256> for Run<'_, '_, S, K, Sha256> 
 impl<'h, S: Supply, K: SettleCounter> HashEngine<Sha1> for ShaBlocks<'h, S, K> {
     type Stop = EngineStopped;
     type Run<'a>
-        = Run<'a, 'h, S, K, Sha1>
+        = Run<'a, S, K, Sha1>
     where
         Self: 'a;
 
@@ -222,7 +233,7 @@ impl<'h, S: Supply, K: SettleCounter> HashEngine<Sha1> for ShaBlocks<'h, S, K> {
 impl<'h, S: Supply, K: SettleCounter> HashEngine<Sha256> for ShaBlocks<'h, S, K> {
     type Stop = EngineStopped;
     type Run<'a>
-        = Run<'a, 'h, S, K, Sha256>
+        = Run<'a, S, K, Sha256>
     where
         Self: 'a;
 
