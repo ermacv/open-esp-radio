@@ -204,6 +204,8 @@ pub enum TrialAsk {
     Lines {
         mask: u8,
     },
+    /// The marks set, RF open; asked again, taken back.
+    Mark,
     Page {
         table: TrialTable,
         page: u16,

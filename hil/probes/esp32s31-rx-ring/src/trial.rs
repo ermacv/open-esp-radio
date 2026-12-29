@@ -114,6 +114,7 @@ pub(crate) struct TrialBook {
     /// `MODEM_SYSCON` and `MODEM_LPCON` right behind a pulse, their gates not written again.
     behind: [u32; ALWAYS],
     after: Table,
+    marked: Option<[u32; MARKS.len()]>,
     lines_before: FrontEnd,
     lines_after: FrontEnd,
 }
@@ -125,6 +126,7 @@ impl TrialBook {
         before: [0; TRIAL_WORDS.len()],
         behind: [0; ALWAYS],
         after: [0; TRIAL_WORDS.len()],
+        marked: None,
         lines_before: [0; service::TRIAL_FRONT_END.len()],
         lines_after: [0; service::TRIAL_FRONT_END.len()],
     };
@@ -159,6 +161,34 @@ impl TrialBook {
                 }
                 _ => self.kept(table, page),
             },
+            // With RF open the front end takes a store: the marks set, then taken back.
+            TrialAsk::Mark => {
+                let at = |offset: u16| FRONT_END_AT + usize::from(offset);
+                match self.marked.take() {
+                    None => {
+                        let stood = MARKS.map(|(offset, _)| read(at(offset)));
+                        for ((offset, bits), stood) in MARKS.iter().zip(stood) {
+                            write(at(*offset), stood ^ bits);
+                        }
+                        self.marked = Some(stood);
+                    }
+                    Some(stood) => {
+                        for ((offset, _), stood) in MARKS.iter().zip(stood) {
+                            write(at(*offset), stood);
+                        }
+                    }
+                }
+                let taken = MARKS.map(|(offset, _)| read(at(offset)));
+                let mut values = heapless::Vec::new();
+                for word in taken {
+                    let _ = values.push(word);
+                }
+                Tried::Page {
+                    page: 0,
+                    pages: 1,
+                    values,
+                }
+            }
             TrialAsk::Pulse(TrialLines::Modem) => {
                 let conf = read(MODEM_CONF);
                 write(MODEM_CONF, conf | MODEM_RST_EN);
@@ -190,13 +220,9 @@ impl TrialBook {
         up.gates();
         settle(timer);
         let answer = match ask {
-            TrialAsk::Page { .. } => Tried::Refused(Refusal::NotUp),
+            TrialAsk::Page { .. } | TrialAsk::Mark => Tried::Refused(Refusal::NotUp),
             TrialAsk::ResetConf => reset_conf(timer),
             TrialAsk::Lines { mask } => {
-                let stood = MARKS.map(|(offset, _)| read(FRONT_END_AT + usize::from(offset)));
-                for ((offset, bits), stood) in MARKS.iter().zip(stood) {
-                    write(FRONT_END_AT + usize::from(*offset), stood ^ bits);
-                }
                 self.lines_before = front_end();
                 let modem = read(SYSCON_RST_CONF);
                 write(SYSCON_RST_CONF, modem | (u32::from(mask) << 10 & FRONT_END));
@@ -206,9 +232,6 @@ impl TrialBook {
                 settle(timer);
                 let second = read(SYSCON_RST_CONF);
                 self.lines_after = front_end();
-                for ((offset, _), stood) in MARKS.iter().zip(stood) {
-                    write(FRONT_END_AT + usize::from(*offset), stood);
-                }
                 Tried::Pulsed { first, second }
             }
             TrialAsk::Look { into, group } => {

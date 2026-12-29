@@ -236,20 +236,23 @@ pub(crate) fn stalls(cx: &mut Cx<'_>) -> Result<(), Failure> {
     verdict(&failed)
 }
 
-/// Each line of the front end alone, none and all, twice, a registration behind each.
+/// The marks set with RF open, the PHY's end behind a tuning at 20 or 40 MHz, `RST_FE` or no line, a registration,
+/// the marks taken back.
 pub(crate) fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut failed = Vec::new();
     let sender = begun(cx, &mut failed)?;
-    for round in 0..2 {
-        for mask in [0, 1, 2, 4, 8, 16, 31] {
-            let name = format!("mask-{mask}-{round}");
-            down(cx, &name)?;
-            let pulsed = ask(cx, TrialAsk::Lines { mask })?;
-            keep(cx, RECEIVER, &format!("trial/{name}/pulsed"), &pulsed);
-            kept(cx, TrialTable::LinesBefore, &format!("trial/{name}/before"))?;
-            kept(cx, TrialTable::LinesAfter, &format!("trial/{name}/after"))?;
-            next(cx, sender, &name, &mut failed)?;
-        }
+    for (round, mask) in [0, 0, 16, 16, 0, 0, 16, 16].into_iter().enumerate() {
+        let name = format!("mask-{mask}-{round}");
+        let marked = ask(cx, TrialAsk::Mark)?;
+        keep(cx, RECEIVER, &format!("trial/{name}/marked"), &marked);
+        down(cx, &name)?;
+        let pulsed = ask(cx, TrialAsk::Lines { mask })?;
+        keep(cx, RECEIVER, &format!("trial/{name}/pulsed"), &pulsed);
+        kept(cx, TrialTable::LinesBefore, &format!("trial/{name}/before"))?;
+        kept(cx, TrialTable::LinesAfter, &format!("trial/{name}/after"))?;
+        next(cx, sender, &name, &mut failed)?;
+        let back = ask(cx, TrialAsk::Mark)?;
+        keep(cx, RECEIVER, &format!("trial/{name}/back"), &back);
     }
     verdict(&failed)
 }
