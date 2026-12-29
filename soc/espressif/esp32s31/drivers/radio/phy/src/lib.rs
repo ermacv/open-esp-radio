@@ -133,10 +133,13 @@ mod journal_runs;
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
 // PHY's state right (or the HAL's journal in a test) is lent.
 pub use analog::dcode::dcode;
+pub use analog::frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init};
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
+pub use analog::pbus::memory::pbus_memory;
 pub use analog::pbus::pbus_clear;
+pub use hardware::ToneSelector;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
@@ -165,6 +168,7 @@ pub use tx::dc_offset::{
 };
 pub use tx::dc_power_detector::{Component, PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
 pub use tx::gain::GainAdjustment;
+pub use tx::iq::{PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant, tx_iq_calibration};
 pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
 pub use tx::power_detector::ReferenceCodes;
 pub use tx::sar::Unwatched;
