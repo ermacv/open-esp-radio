@@ -40,7 +40,7 @@ pub(crate) fn read(
             selected: divider.reg_sec_dpa_cfg_sel(),
         },
         reference: Reference {
-            open: reference.reg_ref_240m_clk_en(),
+            open: matches!(reference.reg_ref_240m_clk_en(), ClockGate::Enabled),
             divider: reference.reg_ref_240m_clk_div_num(),
         },
         memory_mode: memory.ecc_mem_lp_mode().get().to_le_bytes()[0],

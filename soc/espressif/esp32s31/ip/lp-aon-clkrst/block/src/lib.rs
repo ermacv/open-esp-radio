@@ -19,6 +19,8 @@ extern crate std;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
+/// The rates that the PLLs of this block multiply, the crystal's, as the register model has them.
+pub use oer_soc_espressif_esp32s31_pac::clock_sources;
 pub use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::root_clk_conf::FastClkSel as LpFastSource;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -43,14 +45,8 @@ pub struct CpllDividers {
     pub reference: U32<4>,
 }
 
-/// The CPU PLL's rate.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:448-453`
-/// (`CLK_LL_PLL_320M_FREQ_MHZ`, the only CPLL rate, from the 40 MHz XTAL).
-pub const CPLL: Hertz = Hertz::constant::<320_000_000>();
-
-/// The CPU PLL's dividers for [`CPLL`]: feedback 8 over reference 1.
+/// The CPU PLL's dividers for [`CPLL`], which the bootstrap sets: feedback 8 over reference 1. A reset
+/// leaves 15 over 2, which is 300 MHz.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`
@@ -58,6 +54,30 @@ pub const CPLL: Hertz = Hertz::constant::<320_000_000>();
 pub const CPLL_320: CpllDividers = CpllDividers {
     feedback: 8,
     reference: U32::constant::<1>(),
+};
+
+/// The rate that the CPU PLL runs at on [`CPLL_320`]: 320 MHz.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:448-453`
+/// (`CLK_LL_PLL_320M_FREQ_MHZ`, the only CPLL rate, from the 40 MHz XTAL).
+pub const CPLL: Hertz = const {
+    match clock_sources::XTAL
+        .get()
+        .checked_mul(CPLL_320.feedback as u32)
+    {
+        Some(scaled) => match (
+            scaled.checked_rem(CPLL_320.reference.get()),
+            scaled.checked_div(CPLL_320.reference.get()),
+        ) {
+            (Some(0), Some(rate)) => match Hertz::new(rate) {
+                Some(rate) => rate,
+                None => panic!("the CPU PLL runs"),
+            },
+            _ => panic!("the CPU PLL's rate is whole hertz"),
+        },
+        None => panic!("the scaled crystal fits a word"),
+    }
 };
 
 /// The CPU PLL's divider word.
@@ -176,6 +196,11 @@ mod tests {
     use std::vec;
 
     use super::*;
+
+    #[test]
+    fn the_cpu_pll_s_rate_is_the_crystal_by_its_dividers() {
+        assert_eq!(CPLL.get(), 320_000_000);
+    }
 
     /// Bits 25:23, every other bit set or clear.
     #[test]

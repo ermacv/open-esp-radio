@@ -1782,6 +1782,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-tools-test-ui-cases",
 ]
 
@@ -4731,6 +4732,7 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-soc-espressif-family-registers-analog-i2c",
 ]
 

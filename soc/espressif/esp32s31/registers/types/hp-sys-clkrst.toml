@@ -3608,6 +3608,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_240M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3627,6 +3628,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_160M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"

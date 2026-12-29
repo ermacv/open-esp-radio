@@ -1,18 +1,13 @@
-//! The chip's clock tree as the HAL composes it: the crystal's rate and the
-//! CPU's rates. The clock words
+//! The chip's clock tree as the HAL composes it: the CPU's rates. The clock words
 //! themselves are the ip crates' devices.
 
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
 
 use oer_portable_values_counter::Hertz;
+use oer_soc_espressif_esp32s31_pac::clock_sources::XTAL;
 
 use super::CpuProfile;
-
-/// The chip's supported crystal: the clock owner's divider
-/// calculation and the PHY's RFPLL read it.
-/// SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clk_tree_defs.h:125-127`.
-pub const XTAL: Hertz = Hertz::constant::<40_000_000>();
 
 /// The rates the CPU runs at on this chip, while the bootstrap runs and
 /// after it:

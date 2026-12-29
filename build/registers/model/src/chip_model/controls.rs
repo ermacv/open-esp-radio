@@ -351,9 +351,92 @@ pub(super) fn expand(
             sources: group.sources.clone(),
         });
     }
+    for clock in &root.clock_sources {
+        let Some(gate) = &clock.gate else { continue };
+        resolve(&clock.name, gate, ControlKind::Clock)?;
+        if field_kinds.insert(gate, ControlKind::Clock).is_some() {
+            return Err(refused(
+                context,
+                &clock.name,
+                ErrorKind::ClockSource(format!(
+                    "{gate} is linked already: a gate is an instance's, a group's or a source's, one alone"
+                )),
+            ));
+        }
+    }
+    check_dividers(context, root, registers, &clocks, &field_kinds)?;
     let linked = field_kinds.keys().copied().collect::<BTreeSet<_>>();
     check_unbound(context, root, &fields, &linked)?;
     Ok(Controls { links, groups })
+}
+
+/// The divider of a source is a plain field that nothing else is said to be, and it divides the
+/// source's parent by its code and one. Where the two rates and the field's value behind a reset are
+/// known, they agree: a wrong parent, rate or field is seen.
+fn check_dividers(
+    context: Context<'_>,
+    root: &RootFile,
+    registers: &[ExpandedRegister],
+    clocks: &BTreeMap<&str, &super::ClockSource>,
+    kinds: &BTreeMap<&str, ControlKind>,
+) -> Result<(), Error> {
+    let mut dividers = BTreeSet::new();
+    for clock in &root.clock_sources {
+        let Some(divider) = clock.divider.as_deref() else {
+            continue;
+        };
+        let fail = |reason: String| refused(context, &clock.name, ErrorKind::ClockSource(reason));
+        let Some((register, field)) = registers.iter().find_map(|register| {
+            let field = register
+                .fields
+                .iter()
+                .find(|field| field.identity == divider)?;
+            matches!(register.location, Location::Mmio { .. }).then_some((register, field))
+        }) else {
+            return Err(refused(
+                context,
+                &clock.name,
+                ErrorKind::UnknownField(divider.to_owned()),
+            ));
+        };
+        if field.class != FieldClass::Plain {
+            return Err(fail(format!(
+                "{divider} is a {} field, and a divider is a plain one",
+                field.class.label()
+            )));
+        }
+        if let Some(kind) = kinds.get(divider) {
+            return Err(fail(format!("{divider} is linked as a {}", kind.label())));
+        }
+        if !dividers.insert(divider) {
+            return Err(fail(format!("{divider} divides another source")));
+        }
+        let Some(parent) = clock.parent.as_deref().and_then(|name| clocks.get(name)) else {
+            return Err(fail(
+                "a divider needs the parent that it divides".to_owned(),
+            ));
+        };
+        let mask = 1u64
+            .checked_shl(bits(field.width))
+            .map_or(u64::MAX, |end| end.saturating_sub(1));
+        let place = |word: u32| u64::from(word) >> field.low.get() & mask;
+        let code = register
+            .reset
+            .filter(|reset| reset.mask.is_none_or(|known| place(known) == mask))
+            .map(|reset| place(reset.value));
+        if let (Some(parent_hz), Some(hz), Some(code)) =
+            (parent.frequency_hz, clock.frequency_hz, code)
+        {
+            let divisor = code.saturating_add(1);
+            if hz.checked_mul(divisor) != Some(parent_hz) {
+                return Err(fail(format!(
+                    "{} at {parent_hz} Hz divided by {divisor}, the divider behind a reset, is not {hz} Hz",
+                    parent.name
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every field whose type says that it is a gate or a reset is linked, or grouped, or
@@ -387,7 +470,7 @@ fn check_unbound(
             return Err(fail("its type does not say that it is a gate or a reset"));
         }
         if linked.contains(control.field.as_str()) {
-            return Err(fail("an instance or a group has it"));
+            return Err(fail("an instance, a group or a clock source has it"));
         }
         if !unbound.insert(control.field.as_str()) {
             return Err(fail("it is listed twice"));
@@ -399,7 +482,7 @@ fn check_unbound(
                 context,
                 identity,
                 ErrorKind::Control(
-                    "is a gate or a reset that no instance and no group binds; bind it, or name it in [[unbound-controls]]"
+                    "is a gate or a reset that no instance, no group and no clock source binds; bind it, or name it in [[unbound-controls]]"
                         .to_owned(),
                 ),
             ));
@@ -492,7 +575,11 @@ fn preflight(
         )?;
     }
     for clock in &root.clock_sources {
-        budget.include(context, &clock.name, 1, 1, 0)?;
+        let text = [&clock.gate, &clock.divider]
+            .into_iter()
+            .flatten()
+            .fold(0u64, |sum, field| sum.saturating_add(field.len() as u64));
+        budget.include(context, &clock.name, 1, 1, text)?;
     }
     Ok(count)
 }
@@ -567,11 +654,16 @@ fn check_clock_sources<'a>(
                 mmio::ErrorKind::Duplicate(format!("clock source {}", clock.name)),
             ));
         }
-        if clock.frequency_hz == Some(0) {
+        if clock
+            .frequency_hz
+            .is_some_and(|hz| hz == 0 || u32::try_from(hz).is_err())
+        {
             return Err(refused(
                 context,
                 &clock.name,
-                ErrorKind::ClockSource("frequency must be positive when known".to_owned()),
+                ErrorKind::ClockSource(
+                    "a known frequency is positive and fits thirty-two bits of hertz".to_owned(),
+                ),
             ));
         }
     }

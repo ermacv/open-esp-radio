@@ -235,7 +235,7 @@ fn variants() -> Vec<(&'static str, Vec<Edit>)> {
                     "[[ram-regions]]",
                     "[[shared-controls]]\nname = \"RADIO_COMMON\"\nfield = \"COUNTER.MODE.COMMON_CLK_EN\"\n\
              instances = [\"RADIO0\", \"RADIO1\"]\nsources = [\"SRC_HEADER\"]\n\n\
-             [[clock-sources]]\nname = \"XTAL\"\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
+             [[clock-sources]]\nname = \"XTAL\"\nfrequency-hz = 40000000\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
                 ),
             ]),
         ),
