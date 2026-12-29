@@ -4,6 +4,7 @@
 use core::cell::Cell;
 
 use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use crate::radio::phy::registers::journal::with_hardware;
 use crate::radio::phy::{front_end_baseband, receive_dc_offset};
@@ -72,6 +73,13 @@ struct OnesUntilWritten {
 }
 
 impl Answers for OnesUntilWritten {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         if write.region == regions::fe::REGION
             && Some(write.offset)
@@ -119,9 +127,9 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
 #[test]
 fn the_view_leaves_out_the_tone_word_s_reads_alone() {
     use oer_ip_espressif_fe_block::tones::{Attenuation, Selector};
-    use oer_portable_machine_model::{AsWritten, Entry};
+    use oer_portable_machine_model::Entry;
     use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
-    let log = JournalLog::<AsWritten, u8>::marked(AsWritten);
+    let log = JournalLog::<FromFacts, u8>::marked(FromFacts);
     let log = &log;
     with_hardware(log, |hardware| {
         let word = front_end_baseband(hardware).read_tone_control();

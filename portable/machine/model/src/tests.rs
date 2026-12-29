@@ -1014,3 +1014,129 @@ fn an_entry_between_two_readings_ends_their_row() {
     // By the accesses before each, which a hold is none of.
     assert_eq!(log.spun_at(), [(2, micros(2)), (3, micros(1))]);
 }
+
+/// The facts of [`Unit`]'s first three words; its fourth is in none.
+static FACTS: BlockFacts = BlockFacts {
+    name: "UNIT",
+    words: &[
+        // A mixed word: the hardware's low byte has no value at the reset, its next one has.
+        WordFacts {
+            offset: at(0),
+            name: "MIXED",
+            hardware: 0xffff,
+            triggers: 0,
+            reset: 0x1234_5600,
+            known: 0xffff_ff00,
+        },
+        WordFacts {
+            offset: at(4),
+            name: "START",
+            hardware: 0,
+            triggers: 0x1,
+            reset: 0x10,
+            known: u32::MAX,
+        },
+        WordFacts {
+            offset: at(8),
+            name: "PLAIN",
+            hardware: 0,
+            triggers: 0,
+            reset: 0,
+            known: 0,
+        },
+    ],
+};
+
+/// The unit by its facts, whose model says the low byte of its first word where it knows one.
+struct ByFacts {
+    low: Option<u32>,
+}
+
+impl Answers for ByFacts {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        if let Some(low) = self.low
+            && read.offset == at(0)
+        {
+            block.put(read.offset, 0xff, low);
+        }
+    }
+
+    fn written(&self, _block: &mut BlockWords<'_>, _write: &Write) {}
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        (region == REGION).then_some(&FACTS)
+    }
+}
+
+/// The word of the unit at `offset` of `log`, read as the code reads it.
+fn read(log: &JournalLog<ByFacts>, offset: Offset) -> u32 {
+    let memory = Hook::memory::<Unit>(log);
+    log.read_at(memory, offset, Width::Word)
+}
+
+/// `word` written there, as the code writes it.
+fn write(log: &JournalLog<ByFacts>, offset: Offset, word: u32) {
+    let memory = Hook::memory::<Unit>(log);
+    log.write_at(memory, offset, Width::Word, word);
+}
+
+#[test]
+fn a_memory_begins_at_the_reset_that_its_facts_give() {
+    let log = JournalLog::new(ByFacts { low: Some(0x78) });
+    assert_eq!(read(&log, at(0)), 0x1234_5678);
+    assert_eq!(read(&log, at(4)), 0x10);
+    // Bits that the code writes and whose reset nobody knows, and a word of no fact, begin at zero.
+    assert_eq!([read(&log, at(8)), read(&log, at(12))], [0, 0]);
+}
+
+/// The fill that a test says is every bit of every word, whoever writes it.
+#[test]
+fn a_said_fill_stands_over_the_facts() {
+    let log = JournalLog::new(ByFacts { low: None });
+    log.fill(0xaaaa_aaaa);
+    assert_eq!([read(&log, at(0)), read(&log, at(4))], [0xaaaa_aaaa; 2]);
+}
+
+/// No write reaches the hardware's bits, and what starts something holds nothing.
+#[test]
+fn a_write_leaves_what_the_facts_say() {
+    let log = JournalLog::new(ByFacts { low: Some(0x78) });
+    write(&log, at(0), 0xabcd_ffff);
+    assert_eq!(read(&log, at(0)), 0xabcd_5678);
+    write(&log, at(4), 0x21);
+    assert_eq!(read(&log, at(4)), 0x20);
+    let written = log.accesses().into_iter().map(|access| access.value);
+    // The record holds what the code stored.
+    assert_eq!(
+        written.collect::<Vec<_>>(),
+        [0xabcd_ffff, 0xabcd_5678, 0x21, 0x20]
+    );
+}
+
+/// The refusal names the register, the bits, the model that has to say them and the step.
+#[test]
+#[should_panic(
+    expected = "UNIT.MIXED is read, and nobody has said its bits 0x000000ff, which only the hardware writes: the \
+                model of UNIT in `oer_portable_machine_model::tests::ByFacts` has to (in the step: a look)"
+)]
+fn a_read_of_a_bit_that_nobody_has_said_fails() {
+    let log = JournalLog::new(ByFacts { low: None });
+    log.label("a look");
+    read(&log, at(0));
+}
+
+/// A byte's read asks for its own bits alone.
+#[test]
+fn a_byte_beside_the_unknown_one_is_read() {
+    let log = JournalLog::new(ByFacts { low: None });
+    let memory = Hook::memory::<Unit>(&log);
+    assert_eq!(log.read_at(memory, at(1), Width::Byte), 0x56);
+}
+
+/// A test that says the words of a block says the bits that it changes, and those that it puts.
+#[test]
+fn what_a_test_lends_a_block_is_known() {
+    let log = JournalLog::new(ByFacts { low: None });
+    log.lend(Unit, |block| block.put(at(0), 0xff, 0));
+    assert_eq!(read(&log, at(0)), 0x1234_5600);
+}

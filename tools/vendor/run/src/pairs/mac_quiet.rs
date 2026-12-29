@@ -14,11 +14,12 @@ use oer_ip_espressif_wifi_mac_model::{
     interrupts::MacInterruptBank,
 };
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, RunSteps};
+use oer_portable_machine_model::{Direction, JournalLog, RunSteps};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -84,7 +85,7 @@ fn models(case: Quiet) -> Devices {
             regions::wifi_mac::REGION,
             BusyFor::Time(BUSY),
             bit,
-            AsWritten,
+            FromFacts,
         )),
     };
     PhyDevices::new(

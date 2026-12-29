@@ -8,7 +8,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, AsWritten, Entry, JournalLog, RunInstant};
+use oer_portable_machine_model::{Access, Entry, JournalLog, RunInstant};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -18,6 +18,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
     Command, OnTheBus, ReadWrite, bus_view,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
@@ -180,14 +181,14 @@ impl<F: Fn(Address, u32) -> Option<u8>> AnalogSpace for CountedSpace<F> {
 
 /// The models of a run: the analog master as `script` says over `space`,
 /// PBUS idle and the baseband enabled, every other word as written.
-pub(crate) type Devices<S> = PhyDevices<AsWritten, S>;
+pub(crate) type Devices<S> = PhyDevices<FromFacts, S>;
 
 pub(crate) fn models<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
     PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(script, space),
-        AsWritten,
+        FromFacts,
     )
 }
 

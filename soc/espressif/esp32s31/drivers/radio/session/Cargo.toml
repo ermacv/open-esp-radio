@@ -27,6 +27,7 @@ oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/d
 [dev-dependencies]
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 

@@ -629,6 +629,20 @@ fn check_register(
             check_window(field, field_width, window).map_err(fail)?;
             context.sources(&field_entity, &window.sources)?;
         }
+        if let Some(reads) = &field.reads {
+            if !field.class.readable() {
+                return Err(fail(ErrorKind::Values(
+                    "`reads` on a field whose class has no read".into(),
+                )));
+            }
+            if !fits(reads.value, field_width) {
+                return Err(fail(ErrorKind::Values(format!(
+                    "`reads` gives {:#x}, wider than the field",
+                    reads.value
+                ))));
+            }
+            context.sources(&field_entity, &reads.sources)?;
+        }
         for value in &field.values {
             if !value.sources.is_empty() {
                 context.sources(&field_entity, &value.sources)?;

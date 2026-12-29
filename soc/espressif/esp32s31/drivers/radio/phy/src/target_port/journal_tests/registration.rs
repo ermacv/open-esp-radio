@@ -11,7 +11,6 @@ use oer_ip_espressif_fe_model::estimator::Readiness;
 use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
-use oer_ip_espressif_fe_model::pbus::Pbus;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::Conversion;
 use oer_ip_espressif_fe_model::power_detector::Samples;
@@ -22,7 +21,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, RunDuration};
+use oer_portable_machine_model::{Direction, JournalLog, Region, RunDuration};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
@@ -33,6 +32,7 @@ use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::vec::Vec;
@@ -80,6 +80,7 @@ pub(super) const TX_DC: TxDcScript = TxDcScript {
 /// The estimator ready with a steady signal.
 pub(super) const ESTIMATOR: EstimatorScript = EstimatorScript {
     ready: Readiness::After(0),
+    beside: 0,
     activity: Activity::First(0),
     accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
     signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -102,7 +103,7 @@ pub(super) fn models_of(hosts: HostScript) -> Devices {
             hosts,
             SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(SAR);
@@ -280,7 +281,9 @@ fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
 #[test]
 fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     let mut devices = models(HostIdle::AtFirstRead);
-    devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
+    devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+        PbusScript::Idle(HostIdle::NeverAfterCommand),
+    );
     let (answer, places, record) = registered(devices);
     assert_eq!(answer, Err(PhyFault));
     assert_eq!(

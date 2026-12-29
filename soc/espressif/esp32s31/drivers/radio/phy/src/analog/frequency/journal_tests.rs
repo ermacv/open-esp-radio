@@ -16,7 +16,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
+use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs, compare_runs_by};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -30,6 +30,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::{collections::BTreeMap, vec::Vec};
@@ -55,14 +56,14 @@ use crate::{
 
 /// The models of a run: the analog master as `script` says over `space`,
 /// the synthesizer's memory latching `unwritten` where nothing was stored.
-type Devices<S> = PhyDevices<AsWritten, S>;
+type Devices<S> = PhyDevices<FromFacts, S>;
 
 fn devices<S: AnalogSpace>(script: HostScript, space: S, unwritten: u32) -> Devices<S> {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(script, space),
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::new(unwritten);
     devices

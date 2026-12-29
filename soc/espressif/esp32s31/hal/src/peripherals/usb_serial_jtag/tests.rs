@@ -20,7 +20,8 @@ use super::{
 };
 use oer_ip_espressif_usb_serial_jtag_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Asked, Direction, Entry, JournalLog};
+use oer_portable_machine_model::{Asked, Direction, Entry, JournalLog};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 fn memory(fill: u32) -> Vec<u32> {
@@ -72,7 +73,7 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     );
 }
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 
 fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
@@ -123,7 +124,7 @@ fn on_journal(
     // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0` at 0x144, bit 0) and
     // `cnnt_sys_reg.h` (`HP_USB_DEVICE_CTRL` at 0x34, the 48 MHz clock bit 30, the reset bit 31).
     let [conf0, bus_clock, phy_clock] = words;
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     assert!(log.block(regions::usb_device::REGION, conf0).is_some());
     assert!(
         log.block(regions::hp_sys_clkrst::REGION, bus_clock)

@@ -10,7 +10,7 @@ use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::control;
 use oer_portable_machine_model::{
-    Answers, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
+    Answers, BlockFacts, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
 };
 
 /// How long the MAC stays busy after its stop request.
@@ -76,6 +76,18 @@ impl<A> MacActivityModel<A> {
 }
 
 impl<A: Answers> Answers for MacActivityModel<A> {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        self.rest.facts(region)
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        self.rest.resets(write)
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        self.rest.reset(region, block);
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if self.is_control(write.region, write.offset.get()) {
             let asked = write.word & control::RX_BLOCK_MASK != 0;

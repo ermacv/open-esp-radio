@@ -6,9 +6,7 @@ use oer_ip_espressif_fe_block::registers::{
     mode::WorkModeEnable, pbus_command::DebugModeEnable, status_clock_force,
 };
 use oer_ip_espressif_fe_model::pbus::{PbusScript, Published};
-use oer_portable_machine_model::{
-    AsWritten, JournalLog, Unmarked, compare_runs, host_idle::HostIdle, offset,
-};
+use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs, host_idle::HostIdle, offset};
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -20,6 +18,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     types::PhyWifiEnable,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::{
     counter::Jumping,
     phy::{devices::PhyDevices, modem::WifiBaseband},
@@ -54,12 +53,12 @@ fn settle<K: SettleCounter>(counter: &K) -> Settle<'_, K> {
     Settle::new(LIMIT, counter)
 }
 
-type Devices = PhyDevices<AsWritten>;
+type Devices = PhyDevices<FromFacts>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlaces<'a, Devices, Unmarked>, WithCalibration>;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
-    PhyDevices::new(script, baseband, AsWritten)
+    PhyDevices::new(script, baseband, FromFacts)
 }
 
 /// Run `run` on a PHY over `log`, lent the run's time, and what it

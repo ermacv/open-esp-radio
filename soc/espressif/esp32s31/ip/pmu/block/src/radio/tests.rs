@@ -1,14 +1,15 @@
 //! The device on a journal of register accesses, against literal words and the PAC's accessors.
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{Direction, JournalLog, Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::pmu::PmuActiveCkPower;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use std::vec::Vec;
 
 use super::*;
 
-type Log = JournalLog<AsWritten, Unmarked>;
+type Log = JournalLog<FromFacts, Unmarked>;
 type Parts<'l> = (
     PmuRadio<Hooked<'l, Log, instances::Pmu>>,
     PmuActiveCkPower<Hooked<'l, Log, instances::Pmu>>,
@@ -29,7 +30,7 @@ fn stores(
     fill: u32,
     operation: impl for<'l> FnOnce(&mut RadioSupply<Hooked<'l, Log, instances::Pmu>>),
 ) -> Vec<(u32, u32)> {
-    let mut log = Log::new(AsWritten);
+    let mut log = Log::new(FromFacts);
     over(&mut log, fill, |(radio, _)| {
         operation(&mut RadioSupply::new(radio));
     });
@@ -85,7 +86,7 @@ fn a_code_counts_by_two_updates_and_keeps_the_word_s_other_bits() {
         assert_eq!((slept.len(), slept[0]), (3, (code, asleep)));
         assert_eq!(stored[1..], slept[1..], "the two updates are the same");
         let parted = compare_runs(
-            || AsWritten,
+            || FromFacts,
             |log| {
                 over(log, kept, |(radio, _)| {
                     RadioSupply::new(radio).gate_as_active();
@@ -112,7 +113,7 @@ fn a_code_counts_by_two_updates_and_keeps_the_word_s_other_bits() {
 fn the_radio_s_power_is_put_at_rest_and_nothing_else_is_written() {
     for kept in [0, u32::MAX] {
         let parted = compare_runs(
-            || AsWritten,
+            || FromFacts,
             |log| {
                 over(log, kept, |(pmu, active)| {
                     RadioSupply::new(pmu).rest(&mut ActivePower::new(active));

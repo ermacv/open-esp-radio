@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
+use oer_portable_machine_model::{Direction, JournalLog, Region};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CryptoClockWords, Reference240,
 };
@@ -15,11 +15,12 @@ use oer_soc_espressif_esp32s31_pac::{
     },
     hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<FromFacts>;
 type Supplied<'h, 'a> = EccSupply<
     'h,
     Hooked<'a, Log, instances::HpSysClkrst>,
@@ -32,7 +33,7 @@ type Store = (Region, u32);
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
 fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(fill);
     let log = &log;
     let word = CryptoClock::new(Block::hooked_at(log, instances::HpSysClkrst));

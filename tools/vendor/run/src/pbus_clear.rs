@@ -10,8 +10,8 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -21,6 +21,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -65,11 +66,11 @@ pub const CASES: [Case; 4] = {
     ]
 };
 
-type Devices = PhyDevices<AsWritten>;
+type Devices = PhyDevices<FromFacts>;
 
 /// The models of `case`, made fresh for each side.
 const fn devices(case: Case) -> Devices {
-    PhyDevices::new(PbusScript::Idle(case.idle), case.baseband, AsWritten)
+    PhyDevices::new(PbusScript::Idle(case.idle), case.baseband, FromFacts)
 }
 
 /// What a case's two runs left.

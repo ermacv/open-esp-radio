@@ -1,13 +1,14 @@
 use super::*;
 use crate::radio::phy::registers::journal::with_hardware;
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// Every bit set: the registration's fields at their most.
 const ALL: u32 = 0xffff_ffff;
 
 #[test]
 fn the_take_down_switches_power_enables_and_resets_off() {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(ALL);
     let read = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
@@ -46,7 +47,7 @@ fn config<P: RadioPlaces>(
 
 #[test]
 fn configuration_is_left_for_the_next_take() {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(ALL);
     let (before, after) = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;

@@ -206,27 +206,25 @@ impl Pbus {
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
     pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if let Some(word) = self.found(read) {
-            block.set(read.offset, word);
+        if let Some((said, word)) = self.found(read) {
+            block.put(read.offset, said, word);
         }
     }
 
     /// The word `read` finds if it is the status word, with the busy bit the script gives, or the
     /// result.
-    fn found(&self, read: &Read) -> Option<u32> {
+    fn found(&self, read: &Read) -> Option<(u32, u32)> {
         if read.offset.get() / 4 == offset!(read_result_0::OFFSET).get() / 4 {
-            // Both results are read-only fields: placed at their generated
-            // starts over the word as written, each value's low bits that
-            // its field holds.
             use read_result_0::{
-                BITS_9_17_OPAQUE_START, BITS_9_17_OPAQUE_WIDTH, RESULT_WINDOW_0_RX_DCO_START,
-                RESULT_WINDOW_0_RX_DCO_WIDTH,
+                BITS_9_17_OPAQUE_MASK as FIRST, BITS_9_17_OPAQUE_START,
+                RESULT_WINDOW_0_RX_DCO_MASK as SECOND, RESULT_WINDOW_0_RX_DCO_START,
             };
-            let [first, second] = self.bb_results?;
-            let first = U32::<BITS_9_17_OPAQUE_WIDTH>::field::<0>(u32::from(first));
-            let second = U32::<RESULT_WINDOW_0_RX_DCO_WIDTH>::field::<0>(u32::from(second));
-            return Some(second.place::<RESULT_WINDOW_0_RX_DCO_START>(
-                first.place::<BITS_9_17_OPAQUE_START>(read.word),
+            let [first, second] = self.bb_results?.map(u32::from);
+            // Each value's low bits that its field holds.
+            return Some((
+                FIRST | SECOND,
+                (first << BITS_9_17_OPAQUE_START) & FIRST
+                    | (second << RESULT_WINDOW_0_RX_DCO_START) & SECOND,
             ));
         }
         if read.offset.get() / 4 != offset!(status_clock_force::OFFSET).get() / 4 {
@@ -241,11 +239,8 @@ impl Pbus {
             }
         };
         self.busy_at_last_read.set(Some(!idle));
-        with_fe_mut(read.word, status_clock_force::OFFSET, |pbus| {
-            pbus.modify_status_clock_force(|w| {
-                w.assign_busy(!idle);
-            });
-        })
+        let busy = status_clock_force::BUSY_MASK;
+        Some((busy, if idle { 0 } else { busy }))
     }
 }
 
@@ -259,17 +254,4 @@ fn with_fe<R>(
     let mut words = [0; FE_WORDS];
     *words.get_mut(offset / 4)? = word;
     fe::Pbus::host(&mut words).ok().map(|pbus| read(&pbus))
-}
-
-/// The word at `offset` of a copy of the front end whose word there is
-/// `word`, after `change` of the PBUS part over it.
-fn with_fe_mut(
-    word: u32,
-    offset: usize,
-    change: impl FnOnce(&mut fe::Pbus<oer_portable_machine_mmio::Host<'_>>),
-) -> Option<u32> {
-    let mut words = [0; FE_WORDS];
-    *words.get_mut(offset / 4)? = word;
-    change(&mut fe::Pbus::host(&mut words).ok()?);
-    words.get(offset / 4).copied()
 }

@@ -31,6 +31,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of;
 use std::vec::Vec;
 
 /// The SAR sample whose linear power's pass, against [`REFERENCE_CODES`]
@@ -724,8 +725,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             let (result, record) = calibrated(
                 || {
                     let mut devices = on_target();
-                    devices.fe.pbus =
-                        oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(stuck));
+                    devices.fe.pbus = pbus_of(PbusScript::StuckFrom(stuck));
                     devices
                 },
                 variant,
@@ -782,9 +782,9 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
     let (result, record) = calibrated(
         || {
             let mut devices = models(Samples::Constant(at_power(0x40)));
-            devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::Idle(
-                HostIdle::After(oer_portable_time_values::Duration::from_micros(40)),
-            ));
+            devices.fe.pbus = pbus_of(PbusScript::Idle(HostIdle::After(
+                oer_portable_time_values::Duration::from_micros(40),
+            )));
             devices
         },
         Loopback,
@@ -823,7 +823,7 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
             let mut devices = models(found_at_once_then_moving());
             // The exit's force tests, after the gain's seven; the
             // disabling's two commands, after the enabling's two.
-            devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(7));
+            devices.fe.pbus = pbus_of(PbusScript::StuckFrom(7));
             devices.analog = AnalogMaster::new(
                 HostScript::StuckFrom(2),
                 AnalogAsWritten::behind_the_sensor_s_power_on(),
@@ -862,7 +862,7 @@ fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitP
 fn root_models<S: AnalogSpace>(
     space: S,
     samples: Samples,
-) -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<AsWritten, S> {
+) -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<FromFacts, S> {
     let mut devices = crate::analog::rfpll::journal_tests::models(AT_ONCE, space);
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(SarScript {

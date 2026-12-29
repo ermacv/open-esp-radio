@@ -10,14 +10,13 @@ use std::vec::Vec;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bus_contracts_command_port::Opcode;
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{
-    Answers, AsWritten, BlockWords, Direction, JournalLog, Read, Write, offset,
-};
+use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write, offset};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::psram::{Psram as Model, Transaction as Started};
 
 use super::*;
@@ -104,7 +103,7 @@ fn a_divider_refuses_zero_and_what_eight_bits_cannot_count() {
 
 #[test]
 fn the_clock_divides_by_two_or_runs_undivided() {
-    let log = journal(AsWritten);
+    let log = journal(FromFacts);
     let mut port = port(&log);
     port.set_clock(ClockDivider::new(2).expect("two"));
     let clock = view(&log).read_clock();
@@ -214,7 +213,7 @@ fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
 /// The command word as a start of the user command writes it, taken from a
 /// start over plain memory.
 fn started_word() -> u32 {
-    let log = journal(AsWritten);
+    let log = journal(FromFacts);
     let mut port = port(&log);
     let idle = port.idle().ok().expect("idle");
     let _running = idle.start().ok().expect("started");
@@ -233,6 +232,13 @@ struct BusyAtSecondRead {
 }
 
 impl Answers for BusyAtSecondRead {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
@@ -267,7 +273,7 @@ fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
 
 #[test]
 fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
-    let log = journal(AsWritten);
+    let log = journal(FromFacts);
     let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle");
     idle.configure(&read(0), ChipSelectLine::One);
@@ -309,7 +315,7 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
 
 #[test]
 fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
-    let log = journal(AsWritten);
+    let log = journal(FromFacts);
     let mut port = port(&log);
     let mut idle = port.idle().ok().expect("idle");
     idle.configure(&read(0), ChipSelectLine::One);
@@ -331,7 +337,7 @@ fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
 
 #[test]
 fn a_block_goes_out_whole_and_its_length_leaves_with_it() {
-    let log = journal(AsWritten);
+    let log = journal(FromFacts);
     let mut port = port(&log);
     let block = core::array::from_fn(|index| 0xa500 + index as u32);
     let sent = Transaction {

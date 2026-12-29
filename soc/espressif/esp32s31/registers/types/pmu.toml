@@ -392,6 +392,7 @@ reserved = { mask = 0x8007fff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "BITS_0_3_OPAQUE"
 bits = "3:0"
 class = "plain"
+reads = { value = 0, sources = ["HW31_S31_CK_POWER_READBACK_20261027"] }
 description = "Bits 3:0 set together to 0xf by rev0 ROM phy_open_fe_bb_clk+0x34, alongside bit22. Individual physical effects and necessity are unknown; the public header labels this region reserved. In HW31 the requested15 reads0; only bit22 changes in the complete word and all lanes outside0x0040000f are preserved. Storage and functional effects remain unresolved. SOURCE: HW31_S31_CK_POWER_READBACK_20261027."
 
 [[registers.fields]]

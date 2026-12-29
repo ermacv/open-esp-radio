@@ -272,6 +272,7 @@ impl<P: RadioPlaces> Drop for Calibrating<'_, '_, P> {
 #[cfg(test)]
 mod tests {
     use super::ModemClockModule;
+    use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     /// The calibration guard over a domain on a journal: the calibration
     /// module held while it lives, released at its end, the PHY module's
@@ -279,9 +280,9 @@ mod tests {
     #[test]
     fn the_calibration_guard_releases_the_calibration_module() {
         use crate::radio::phy::registers::journal::with_phy_module;
-        use oer_portable_machine_model::{AsWritten, JournalLog};
+        use oer_portable_machine_model::JournalLog;
 
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         let (inside, after, phy) = with_phy_module(&log, |mut module, _sensor| {
             let mut clocked = module.clocked();
             let calibrating = clocked.calibrating();
@@ -310,10 +311,10 @@ mod tests {
     #[test]
     fn a_take_down_with_the_clocks_off_switches_them_on_for_its_body() {
         use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
-        use oer_portable_machine_model::{AsWritten, JournalLog};
+        use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         let body = with_phy_module(&log, |mut module, _sensor| {
             assert!(!module.radio().module_held(ModemClockModule::Phy));
             module.take_down(|_hardware| modem_bus_clock(&log))
@@ -328,9 +329,9 @@ mod tests {
     #[test]
     fn a_second_calibration_makes_the_first_one_s_accesses() {
         use crate::radio::phy::registers::journal::with_phy_module;
-        use oer_portable_machine_model::{AsWritten, JournalLog};
+        use oer_portable_machine_model::JournalLog;
 
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         with_phy_module(&log, |mut module, _sensor| {
             let mut clocked = module.clocked();
             let mut from = log.accesses().len();
@@ -355,10 +356,10 @@ mod tests {
     #[test]
     fn the_take_down_frame_releases_the_module_s_clock() {
         use crate::radio::phy::registers::journal::{modem_bus_clock, with_phy_module};
-        use oer_portable_machine_model::{AsWritten, JournalLog};
+        use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         let (held, body) = with_phy_module(&log, |mut module, _sensor| {
             let _clocked = module.clocked();
             let held = modem_bus_clock(&log);

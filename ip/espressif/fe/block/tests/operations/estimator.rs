@@ -26,6 +26,7 @@ const WORDS: [i32; 4] = [0x0004_5678, -0x0001_2345, 0x0002_3456, 0x0003_4567];
 fn script(ready: Readiness, activity: Activity) -> EstimatorScript {
     EstimatorScript {
         ready,
+        beside: 0,
         activity,
         accumulators: Accumulators::Constant(DC),
         signal: Signal::Constant(WORDS),

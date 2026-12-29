@@ -11,6 +11,7 @@ use oer_soc_espressif_esp32s31_ip_cache_model::{
 use oer_soc_espressif_esp32s31_pac::{
     cache::CacheBoot, hp_sys_clkrst::HpSysClkrstCacheClock, instances,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 
@@ -24,6 +25,13 @@ struct Stand {
 }
 
 impl Answers for Stand {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if let Some(started) = self.caches.written(block, write) {
             let mut all = self.started.borrow_mut();
@@ -87,8 +95,8 @@ fn clocks_of<A: Answers>(
 /// data cache).
 #[test]
 fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
-    use oer_portable_machine_model::{AsWritten, compare_runs};
-    type Log = JournalLog<AsWritten>;
+    use oer_portable_machine_model::compare_runs;
+    type Log = JournalLog<FromFacts>;
     /// What stood in the words before the take.
     #[derive(Clone, Copy, Debug)]
     enum Left {
@@ -117,7 +125,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
     };
     for left in [Left::ByTheRom, Left::ByTheLoader] {
         let parted = compare_runs(
-            || AsWritten,
+            || FromFacts,
             |log| {
                 over(log, left, &|log| {
                     let words = CacheBoot::new(Block::hooked_at(log, instances::Cache));

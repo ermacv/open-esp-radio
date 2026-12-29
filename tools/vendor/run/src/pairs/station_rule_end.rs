@@ -8,7 +8,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
+use oer_portable_machine_model::{JournalLog, Unmarked};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceProtection, ReceiveRule, Receives, StationReceive, SupportedFilter, VifRole,
@@ -16,6 +16,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::rates::Minted;
 use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, interface_end};
@@ -67,7 +68,7 @@ fn run_ours<'c>(
     });
     let mut writes = LinkWrites::new();
     // The interface up to its end, over words of its own: what the port keeps of it.
-    let before = JournalLog::<_, Unmarked>::new(AsWritten);
+    let before = JournalLog::<_, Unmarked>::new(FromFacts);
     stand(&before, 0);
     with_mac(&before, |mac| {
         writes.set_receive::<Minted, _>(

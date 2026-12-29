@@ -4,8 +4,9 @@ extern crate std;
 
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use static_assertions::assert_not_impl_any;
 
@@ -39,7 +40,7 @@ impl MacDelayEntropy for Sources {
     }
 }
 
-type Log = JournalLog<AsWritten, Unmarked>;
+type Log = JournalLog<FromFacts, Unmarked>;
 
 /// How far a MAC came whose ready edge was looked at once.
 #[derive(Debug, Eq, PartialEq)]
@@ -52,9 +53,9 @@ enum Came {
 /// The preparation over a fresh journal, every word `fill`: how far the MAC came, and each write to
 /// its block, by its offset, with its value.
 fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
-    let log = Log::new(AsWritten);
+    let log = Log::new(FromFacts);
     log.fill(fill);
-    let answer = with_mac_parts(&log, |parts: MacParts<'_, AsWritten, Unmarked>| {
+    let answer = with_mac_parts(&log, |parts: MacParts<'_, FromFacts, Unmarked>| {
         let MacParts {
             access, mut walker, ..
         } = parts;

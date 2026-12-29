@@ -10,7 +10,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
+use oer_portable_machine_model::{JournalLog, compare_runs_by};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
@@ -20,6 +20,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
@@ -41,7 +42,7 @@ const SITE: WaitSite = WaitSite::ChannelTemperature;
 const DAC: analog_i2c::Field = analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC;
 
 /// The models of a run.
-type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
+type Devices = PhyDevices<FromFacts, AnalogAsWritten>;
 
 /// The models: the analog master as `script` says over registers that read
 /// the DAC `dac` until written, the sensor reading `code`; PBUS idle and the
@@ -51,7 +52,7 @@ fn devices(script: HostScript, dac: u8, code: u8) -> Devices {
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(script, AnalogAsWritten::new(dac_byte(dac))),
-        AsWritten,
+        FromFacts,
     );
     devices.temperature = TemperatureSensor::new(SensorOutput::Code(code));
     devices

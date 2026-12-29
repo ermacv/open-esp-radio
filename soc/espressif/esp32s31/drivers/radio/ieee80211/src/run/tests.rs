@@ -8,22 +8,21 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_portable_machine_model::{
-    Access, AsWritten, Direction, JournalLog, Region, RunDuration, Unmarked,
-};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Region, RunDuration, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;
 
 use super::*;
 use crate::NoHandler;
 
-type Model = MacActivityModel<AsWritten>;
+type Model = MacActivityModel<FromFacts>;
 type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlaces<'l, Model, Unmarked>;
 type TestRun<'l> = MacRun<Placement<'l>, Silent>;
@@ -39,7 +38,7 @@ fn over<R>(
     let log = Log::new(MacActivityModel::new(
         regions::wifi_mac::REGION,
         busy,
-        AsWritten,
+        FromFacts,
     ));
     log.fill(fill);
     let log = &log;

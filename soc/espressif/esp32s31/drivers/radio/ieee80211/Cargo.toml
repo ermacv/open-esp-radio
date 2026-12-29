@@ -35,6 +35,7 @@ oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/reg
 oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
 [dev-dependencies]
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../../family/radio/ieee80211/policy" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }

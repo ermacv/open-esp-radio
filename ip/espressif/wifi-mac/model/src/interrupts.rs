@@ -14,7 +14,7 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::{clear, enable, raw, rx_csi_control, status};
-use oer_portable_machine_model::{Answers, BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 
 /// The bank's own words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,6 +159,18 @@ impl Ppdu {
 }
 
 impl<A: Answers> Answers for MacInterruptBank<A> {
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        self.rest.facts(region)
+    }
+
+    fn resets(&self, write: &Write) -> &'static [Region] {
+        self.rest.resets(write)
+    }
+
+    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        self.rest.reset(region, block);
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if write.region == self.region && write.offset == offset!(rx_csi_control::OFFSET) {
             let units = write.word & rx_csi_control::RX_UNITS_PER_INTERRUPT_MASK;

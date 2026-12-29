@@ -126,6 +126,13 @@ const fn threshold(word: u32) -> u32 {
 }
 
 impl Answers for Counter {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         if write.region != regions::timg0::REGION {
             return;

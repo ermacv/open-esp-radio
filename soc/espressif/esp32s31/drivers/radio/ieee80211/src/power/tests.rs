@@ -2,20 +2,21 @@
 
 extern crate std;
 
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use std::vec::Vec;
 
 use super::*;
 use crate::Masked;
 
-type Log = JournalLog<AsWritten, Unmarked>;
+type Log = JournalLog<FromFacts, Unmarked>;
 
 /// `body` over the parts of a MAC on a fresh journal whose words are `fill`.
-fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, AsWritten, Unmarked>)) {
-    let log = Log::new(AsWritten);
+fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, FromFacts, Unmarked>)) {
+    let log = Log::new(FromFacts);
     log.fill(fill);
     let log = &log;
     with_mac_parts(log, |parts| body(log, parts));

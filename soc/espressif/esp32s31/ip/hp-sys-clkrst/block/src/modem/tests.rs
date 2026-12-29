@@ -1,8 +1,9 @@
 //! The device on a journal of register accesses.
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 
@@ -13,13 +14,13 @@ fn stores(
         &mut ModemClocks<
             oer_portable_machine_mmio::hook::Hooked<
                 'l,
-                JournalLog<AsWritten>,
+                JournalLog<FromFacts>,
                 instances::HpSysClkrst,
             >,
         >,
     ),
 ) -> std::vec::Vec<(u32, u32)> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(found);
     change(&mut ModemClocks::new(HpSysClkrstRadio::new(
         Block::hooked_at(&log, instances::HpSysClkrst),
@@ -72,7 +73,7 @@ fn a_change_of_the_source_keeps_the_word_s_other_bits() {
 #[test]
 fn the_register_bus_is_one_bit() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(fill);
         let mut clocks = ModemClocks::new(HpSysClkrstRadio::new(Block::hooked_at(
             &log,

@@ -1,16 +1,17 @@
 //! The pads' atom over the journal, read back through the PAC's view.
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::iomux_mspi_pin::IomuxMspiPsramPins;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
 
 #[test]
 fn every_psram_pad_drives_at_two_and_the_strobe_is_powered() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(fill);
         PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
             &log,
@@ -47,7 +48,7 @@ fn every_psram_pad_drives_at_two_and_the_strobe_is_powered() {
 #[test]
 fn a_point_delays_the_strobe_or_every_other_pad() {
     for fill in [0, u32::MAX] {
-        let log = JournalLog::new(AsWritten);
+        let log = JournalLog::new(FromFacts);
         log.fill(fill);
         let words = || IomuxMspiPsramPins::new(Block::hooked_at(&log, instances::IomuxMspiPin));
         let mut pads = PsramPads::new(words());

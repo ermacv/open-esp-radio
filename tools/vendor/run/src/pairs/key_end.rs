@@ -4,7 +4,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, Width};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, Width};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -16,6 +16,7 @@ use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr;
 
@@ -67,7 +68,7 @@ fn run_ours<'c>(
     let peer = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 9])).ok_or("a station")?;
     let mut writes = LinkWrites::new();
     // The interface up to this key's removal, over words of its own: what the port keeps of it.
-    let before = JournalLog::<_, Unmarked>::new(AsWritten);
+    let before = JournalLog::<_, Unmarked>::new(FromFacts);
     stand(&before, 0);
     with_mac(&before, |registers| {
         let mac = registers;

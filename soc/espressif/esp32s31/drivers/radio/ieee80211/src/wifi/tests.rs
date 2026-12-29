@@ -31,7 +31,6 @@ use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
-use oer_portable_values_counter::Ticks;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
@@ -444,8 +443,6 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     clock: &'static VirtualClock,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
-    /// The MAC's time.
-    time: Reading<MacTime>,
     /// How many frames arrived.
     landed: u8,
     /// The frame that runs, and when it began.
@@ -597,7 +594,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             clock,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
             // Some events before its turn.
-            time: Reading::new(u32::MAX - 4),
             landed: 0,
             runs: None,
             holds: Holds::Nothing,
@@ -644,14 +640,21 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         self.session.keeps.set(true);
     }
 
-    /// The words that hold something.
+    /// The words that hold something, but the MAC's local time, which no code of ours sets.
     fn words(&self) -> Vec<((Region, u32), u32)> {
         let memories = self.session.log().memories();
         let words = memories.into_iter().flat_map(|(region, words)| {
             let at = (0..).step_by(4).zip(words);
             at.map(move |(offset, word)| ((region, offset), word))
         });
-        words.filter(|(_, word)| *word != 0).collect()
+        let time = oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr::REGION;
+        let time = (
+            time,
+            oer_ip_espressif_modem_pwr_block::registers::counter::OFFSET as u32,
+        );
+        words
+            .filter(|(at, word)| *word != 0 && *at != time)
+            .collect()
     }
 
     /// The MAC raises `causes`: its handler enters while its line is open and a cause is enabled.
@@ -689,11 +692,11 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         );
     }
 
-    /// The MAC's counter goes on by a tick: where it stands now.
+    /// The MAC's counter goes on by a tick, which is a microsecond of the run: where it stands now.
     fn ticks(&mut self) -> Reading<MacTime> {
-        self.time = self.time.after(Ticks::new(1));
-        set_word(&self.session, |mac| mac.mac_local_time(), self.time.count());
-        self.time
+        let time = self.session.log().time();
+        time.advance(oer_portable_machine_model::RunDuration::from_micros(1));
+        Reading::new(self.session.air().local_time(time.now()))
     }
 
     /// What was started goes on the air, which ends it unless it is held.
@@ -947,8 +950,18 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             .map(|access| (access.offset.get(), access.value))
             .collect()
     }
+    /// The words that do not hold what their reset leaves: a memory comes to be with the first block over
+    /// it, and its words at their reset are nothing that a run left.
     fn state(&self) -> Words {
-        named(self.words())
+        let mut words = self.words();
+        words.retain(|((region, offset), word)| {
+            let facts = oer_soc_espressif_esp32s31_testing_models::facts::of(*region);
+            *word
+                != facts.map_or(0, |facts| {
+                    facts.at_reset(oer_portable_values_address_space::Offset::new(*offset))
+                })
+        });
+        named(words)
     }
     fn interface_record<I: InterfaceRole>(&self) -> Vec<Self::Programmed> {
         let accesses = self.session.log().accesses();
@@ -1431,7 +1444,8 @@ cases! {
             let rules = scan().unwrap();
             let _set = off.set(&mut stand.port, address(), &rules, InterfaceProtection::Open);
             for floor in [96, 91] {
-                set_word(&stand.session, |mac| mac.noise_floor().level(), CODE_OF_ZERO - 16 * floor);
+                let code = oer_portable_values_bounded::bits::U32::new(CODE_OF_ZERO - 16 * floor);
+                stand.session.air().hears(code.expect("of twelve bits"));
                 suite::Harness::land(&mut stand, &beacon);
                 let mut round = Round::open(&mut stand.port, Instant::EPOCH);
                 let unit = round.staged().expect("the beacon is handed");
@@ -1569,16 +1583,6 @@ fn started<'id, H: Dma>(
         Ok(StartPoll::Running(running)) => running,
         _ => panic!("the start runs the radio"),
     }
-}
-
-/// The word that `read` reads last of `session`'s MAC, written as `value`.
-fn set_word<R>(session: &Session, read: impl FnOnce(&OpenMac<Mac>) -> R, value: u32) {
-    let log = session.log();
-    drop(read(&session.access()));
-    let read = *log.accesses().last().expect("it is a read");
-    let at = read.region.base().checked_add(read.offset).unwrap();
-    let (block, offset) = log.block_at(at).unwrap();
-    log.write_at(block, offset, read.width, value);
 }
 
 cases! {

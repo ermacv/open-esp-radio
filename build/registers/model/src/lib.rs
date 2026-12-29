@@ -41,6 +41,7 @@ mod descriptions;
 mod register_evidence;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic;
+pub mod words;
 
 pub use descriptions::descriptions;
 pub use register_evidence::{RegisterEvidenceCatalog, RegisterEvidenceRange, RegisterEvidenceSet};
@@ -179,6 +180,24 @@ pub fn render_into(
     let chip = Chip::load(&oer_os_files::Host, root, chip)?;
     let path = out.join("pac.rs");
     std::fs::write(&path, chip.pac(&oer_os_files::Host)?)
+        .map_err(|source| ChipError::Write { path, source })?;
+    Ok(chip.inputs)
+}
+
+/// The recipe of the tests' models of `chip`: what its facts say of each word ([`words::render`]), written to
+/// `out/words.rs`; the files and directories it comes from, for the recipe to track.
+///
+/// # Errors
+///
+/// The model is refused, or the file is not written.
+pub fn render_words_into(
+    root: &Path,
+    chip: &str,
+    out: &Path,
+) -> std::result::Result<Vec<PathBuf>, ChipError> {
+    let chip = Chip::load(&oer_os_files::Host, root, chip)?;
+    let path = out.join("words.rs");
+    std::fs::write(&path, words::render(&chip.model))
         .map_err(|source| ChipError::Write { path, source })?;
     Ok(chip.inputs)
 }

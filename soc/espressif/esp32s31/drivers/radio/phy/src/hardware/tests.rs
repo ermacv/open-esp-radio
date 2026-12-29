@@ -69,7 +69,7 @@ fn vendor_bank(
 
 /// Any devices: a publication reads the table's base alone, zero here.
 fn devices() -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices<
-    oer_portable_machine_model::AsWritten,
+    oer_soc_espressif_esp32s31_testing_models::facts::FromFacts,
 > {
     use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_portable_machine_model::host_idle::HostIdle;
@@ -78,7 +78,7 @@ fn devices() -> oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevi
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        oer_portable_machine_model::AsWritten,
+        oer_soc_espressif_esp32s31_testing_models::facts::FromFacts,
     )
 }
 

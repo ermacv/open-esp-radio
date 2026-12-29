@@ -73,9 +73,10 @@ fn each_interrupt_part_names_its_line_s_source() {
 #[test]
 fn a_line_raises_behind_its_fence_and_lowers_before_it() {
     use oer_portable_machine_mmio::{Block, Fence};
-    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
+    use oer_portable_machine_model::{Direction, Entry, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let (line, _) = FromCpu0::new(hp_system::FromCpu0::new(Block::hooked_at(
         &log,
         instances::HpSys,

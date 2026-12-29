@@ -23,31 +23,14 @@ use core::cell::Cell;
 use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
-use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_pac::spi1_mem_c::{
-    Spi1Flash, clock, cmd, ctrl, user, user1, user2, w,
-};
+use oer_soc_espressif_esp32s31_pac::spi1_mem_c::{Spi1Flash, cmd, w};
 
 #[cfg(test)]
 mod tests;
 
 /// The port's data words.
 pub const DATA_WORDS: usize = 16;
-
-/// The words the controller's reset gives that are not zero, by their
-/// byte offset.
-///
-/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221 (`CTRL` 0x002ca00c,
-/// `CLOCK` 0x00030103, `USER` 0x80000000, `USER1` 0x5c000007, `USER2`
-/// 0x70000000, `TIMING_CALI` 0).
-const RESET: [(Offset, u32); 5] = [
-    (offset!(ctrl::OFFSET), 0x002c_a00c),
-    (offset!(clock::OFFSET), 0x0003_0103),
-    (offset!(user::OFFSET), 0x8000_0000),
-    (offset!(user1::OFFSET), 0x5c00_0007),
-    (offset!(user2::OFFSET), 0x7000_0000),
-];
 
 /// When a started transaction ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,13 +90,9 @@ impl CommandPort {
         }
     }
 
-    /// The controller's reset: a running transaction ends, what the
-    /// device answered is gone, and every word of `block` has its reset value.
-    pub fn reset(&self, block: &mut BlockWords<'_>) {
-        block.fill(0);
-        for (offset, value) in RESET {
-            block.set(offset, value);
-        }
+    /// The controller's reset, whose words the caller puts at their reset values: a running transaction
+    /// ends, and what the device answered is gone.
+    pub fn reset(&self) {
         self.state.set(State::Idle);
         self.input.set(None);
     }

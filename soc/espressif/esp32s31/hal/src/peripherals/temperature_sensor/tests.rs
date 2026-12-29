@@ -10,8 +10,9 @@ use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{AnalogAsWritten, AnalogMaster, HostScript},
@@ -21,7 +22,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
     },
 };
 
-type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
+type Devices = PhyDevices<FromFacts, AnalogAsWritten>;
 type Log = JournalLog<Devices>;
 type Stands<'l> = SensorSupply<JournalPlaces<'l, Devices, Unmarked>>;
 
@@ -34,7 +35,7 @@ fn log(hosts: HostIdle, output: SensorOutput) -> Log {
             HostScript::Idle(hosts),
             AnalogAsWritten::behind_the_sensor_s_power_on(),
         ),
-        AsWritten,
+        FromFacts,
     );
     devices.temperature = TemperatureSensor::new(output);
     Log::new(devices)
@@ -59,10 +60,10 @@ fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<(words::Word, u32)> 
         .collect()
 }
 
-/// The analog side's reset is held across the settle, its power on before its reset's release; off,
-/// its word is what its power-on begins from.
+/// The analog side's reset is held across the settle, its power on before its reset's release. The
+/// chip's reset leaves its power on; off, it has none, and goes on again by the same steps.
 #[test]
-fn the_analog_side_goes_on_behind_its_settle_and_off_to_where_it_began() {
+fn the_analog_side_goes_on_behind_its_settle_from_the_reset_and_from_off() {
     const ON: u32 = words::SAR_POWERED | words::SAR_RESET_RELEASED;
     let mut settled = 0;
     let made = stores(|supply| {
@@ -70,12 +71,21 @@ fn the_analog_side_goes_on_behind_its_settle_and_off_to_where_it_began() {
         assert_eq!(supply.observe_power_word(), ON);
         supply.power_side_off();
         assert_eq!(supply.observe_power_word(), 0);
+        supply.power_side_on(|| settled += 1);
+        assert_eq!(supply.observe_power_word(), ON);
     });
-    assert_eq!(settled, 1);
+    assert_eq!(settled, 2);
     assert_eq!(
         made,
-        [0, words::SAR_POWERED, ON, words::SAR_RESET_RELEASED, 0]
-            .map(|word| (words::SAR_POWER_WORD, word))
+        [
+            [words::SAR_POWERED, words::SAR_POWERED, ON].as_slice(),
+            &[words::SAR_RESET_RELEASED, 0],
+            &[0, words::SAR_POWERED, ON],
+        ]
+        .concat()
+        .into_iter()
+        .map(|word| (words::SAR_POWER_WORD, word))
+        .collect::<Vec<_>>()
     );
 }
 

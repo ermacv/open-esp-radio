@@ -175,9 +175,10 @@ fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
 #[test]
 fn a_release_writes_the_boot_word_between_two_fences() {
     use oer_portable_machine_mmio::{Block, Fence};
-    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
+    use oer_portable_machine_model::{Direction, Entry, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     let mut words = CoreControlRegisters {
         stall: super::PmuCpuStall::new(Block::hooked_at(&log, instances::Pmu)),
         status: super::HpSysCoreStallStatus::new(Block::hooked_at(&log, instances::HpSys)),

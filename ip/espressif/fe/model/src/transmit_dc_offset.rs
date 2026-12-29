@@ -8,7 +8,6 @@ use core::cell::Cell;
 
 use oer_ip_espressif_fe_block::registers::{Baseband, SIZE, tx_dc_measurement_control_status};
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
-use oer_portable_values_bounded::bits::U32;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = SIZE / 4;
@@ -140,16 +139,16 @@ impl TxDcMeasurement {
 
     /// `read` comes: what the device holds then in a word of its own is put into `block`.
     pub fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if let Some(word) = self.found(read) {
-            block.set(read.offset, word);
+        if let Some((said, word)) = self.found(read) {
+            block.put(read.offset, said, word);
         }
     }
 
     /// The word `read` finds if it is the measurement's.
-    fn found(&self, read: &Read) -> Option<u32> {
+    fn found(&self, read: &Read) -> Option<(u32, u32)> {
         use tx_dc_measurement_control_status::{
-            I_COMPARATOR_HIGH_START, I_COMPARATOR_HIGH_WIDTH, MEASUREMENT_READY_START,
-            MEASUREMENT_READY_WIDTH, Q_COMPARATOR_HIGH_START, Q_COMPARATOR_HIGH_WIDTH,
+            I_COMPARATOR_HIGH_MASK as I, MEASUREMENT_READY_MASK as READY,
+            Q_COMPARATOR_HIGH_MASK as Q,
         };
         if read.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return None;
@@ -166,25 +165,12 @@ impl TxDcMeasurement {
             .set(since.map(|reads| reads.saturating_add(1)));
         let earlier = self.reads.get();
         self.reads.set(earlier.saturating_add(1));
-        let word = if ready {
-            U32::<MEASUREMENT_READY_WIDTH>::ONES
-        } else {
-            U32::<MEASUREMENT_READY_WIDTH>::ZERO
-        }
-        .place::<MEASUREMENT_READY_START>(read.word);
-        let word = if self.script.i.at(earlier) {
-            U32::<I_COMPARATOR_HIGH_WIDTH>::ONES
-        } else {
-            U32::<I_COMPARATOR_HIGH_WIDTH>::ZERO
-        }
-        .place::<I_COMPARATOR_HIGH_START>(word);
-        Some(
-            if self.script.q.at(earlier) {
-                U32::<Q_COMPARATOR_HIGH_WIDTH>::ONES
-            } else {
-                U32::<Q_COMPARATOR_HIGH_WIDTH>::ZERO
-            }
-            .place::<Q_COMPARATOR_HIGH_START>(word),
-        )
+        let when = |condition: bool, mask: u32| if condition { mask } else { 0 };
+        Some((
+            READY | I | Q,
+            when(ready, READY)
+                | when(self.script.i.at(earlier), I)
+                | when(self.script.q.at(earlier), Q),
+        ))
     }
 }

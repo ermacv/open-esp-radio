@@ -303,6 +303,13 @@ impl Flash {
 }
 
 impl Answers for Flash {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         if self.port.written(block, write).is_some() {
             self.port.load(Some(self.input));
@@ -364,15 +371,11 @@ fn a_start_refused_gives_the_idle_view_back() {
     assert!(port.idle().is_err(), "the port lent back while it runs");
 }
 
-/// The words the controller's reset gives the port's set-up.
-///
-/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: `CTRL` 0x002ca00c,
-/// `CLOCK` 0x00030103, `RD_STATUS` not among the words that changed.
+/// The words the controller's reset gives.
 fn reset() -> Vec<u32> {
-    let mut words = memory(0);
-    words[oer_soc_espressif_esp32s31_pac::spi1_mem_c::ctrl::OFFSET / 4] = 0x002c_a00c;
-    words[oer_soc_espressif_esp32s31_pac::spi1_mem_c::clock::OFFSET / 4] = 0x0003_0103;
-    words
+    oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
+        oer_soc_espressif_esp32s31_testing_models::regions::spi1::REGION,
+    )
 }
 
 #[test]

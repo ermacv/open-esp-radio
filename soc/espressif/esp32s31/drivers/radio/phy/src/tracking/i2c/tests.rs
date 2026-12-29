@@ -1,6 +1,6 @@
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
+use oer_portable_machine_model::{JournalLog, compare_runs_by};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -12,6 +12,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -80,7 +81,7 @@ fn measured(state: &mut PhyState, temperature: i16) {
     });
 }
 
-type Devices = PhyDevices<AsWritten, AnalogAsWritten>;
+type Devices = PhyDevices<FromFacts, AnalogAsWritten>;
 
 /// The models: the hosts idle as `idle` says, every register read as
 /// written, 0xa5 before.
@@ -89,7 +90,7 @@ fn devices(idle: HostIdle) -> Devices {
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0xa5)),
-        AsWritten,
+        FromFacts,
     )
 }
 

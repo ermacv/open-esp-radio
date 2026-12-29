@@ -19,10 +19,11 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
@@ -42,11 +43,11 @@ type Hardware<'a, 'b, A> = SensedHardware<
 /// The models of a whole baseband: every wait over at its first read, the
 /// SAR's sample moving, the TX DC's comparators cycling, the estimator
 /// ready with a steady signal (made up for a test).
-fn models() -> PhyDevices<AsWritten> {
+fn models() -> PhyDevices<FromFacts> {
     let mut devices = PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        FromFacts,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(SarScript {
@@ -72,6 +73,7 @@ fn models() -> PhyDevices<AsWritten> {
     });
     devices.fe.estimator = Estimator::new(EstimatorScript {
         ready: Readiness::After(0),
+        beside: 0,
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
         signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -399,7 +401,7 @@ fn agc_enable() -> std::vec::Vec<Place> {
 /// The program over `make`'s models: its answer and the places of its
 /// accesses.
 fn failed(
-    make: impl Fn() -> PhyDevices<AsWritten>,
+    make: impl Fn() -> PhyDevices<FromFacts>,
 ) -> (
     Result<(), crate::fault::PhyFault>,
     std::vec::Vec<Place>,
@@ -505,6 +507,7 @@ fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
         let mut devices = models();
         devices.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::Never,
+            beside: 0,
             activity: Activity::First(0),
             accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
             signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
@@ -527,7 +530,7 @@ fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
 
 /// The models with the synthesizer ready for the first `switches` channel
 /// switches and never after.
-fn stuck_after(switches: usize) -> PhyDevices<AsWritten> {
+fn stuck_after(switches: usize) -> PhyDevices<FromFacts> {
     let mut devices = models();
     devices.fe.frequency =
         FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(switches));
@@ -538,7 +541,7 @@ fn stuck_after(switches: usize) -> PhyDevices<AsWritten> {
 /// switch on: the fewest switches ready at once for which the program
 /// reaches the channel and fails in it (the earlier procedures switch the
 /// frequency too).
-fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
+fn stuck_in_the_channel() -> PhyDevices<FromFacts> {
     let switches = (0..256)
         .find(|switches| {
             let mut log = JournalLog::new(stuck_after(*switches));
@@ -670,9 +673,9 @@ enum Branch {
 /// and value.
 fn atom_writes(
     fill: u32,
-    atom: impl FnOnce(&mut Hardware<'_, '_, AsWritten>),
+    atom: impl FnOnce(&mut Hardware<'_, '_, FromFacts>),
 ) -> std::vec::Vec<(oer_portable_machine_model::Region, usize, u32)> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(FromFacts);
     log.fill(fill);
     with_sensed_hardware(&log, atom);
     log.accesses()
@@ -699,7 +702,7 @@ struct Atom {
 }
 
 impl Atom {
-    fn of(atom: fn(&mut Hardware<'_, '_, AsWritten>)) -> Self {
+    fn of(atom: fn(&mut Hardware<'_, '_, FromFacts>)) -> Self {
         let zeros = atom_writes(0, atom);
         let ones = atom_writes(u32::MAX, atom);
         let (first, last) = (zeros[0], zeros[zeros.len() - 1]);
@@ -829,7 +832,7 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
 /// 0xe13 and the rest zero (SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM).
 #[test]
 fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
-    let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>| {
+    let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<FromFacts>>| {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
             .set_table_base_index(
                 oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0xfa),
@@ -887,7 +890,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
 /// Bluetooth's TX gain initialization over `devices` from a new state: the
 /// last wait its record keeps, if any.
 fn bluetooth_gain_last(
-    devices: PhyDevices<AsWritten>,
+    devices: PhyDevices<FromFacts>,
 ) -> Option<(crate::record::WaitSite, crate::record::Cause)> {
     let log = JournalLog::new(devices);
     let log = &log;
@@ -919,7 +922,9 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     let mut sites = std::collections::BTreeSet::new();
     for from in 0..400 {
         let mut devices = models();
-        devices.fe.pbus = oer_ip_espressif_fe_model::pbus::Pbus::new(PbusScript::StuckFrom(from));
+        devices.fe.pbus = oer_soc_espressif_esp32s31_testing_models::phy::devices::pbus_of(
+            PbusScript::StuckFrom(from),
+        );
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));
         }

@@ -4036,6 +4036,7 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
@@ -4111,6 +4112,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
 ]
 
@@ -4209,6 +4211,7 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-ieee802-wire",
@@ -4266,6 +4269,7 @@ dependencies = [
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-model",
  "oer-portable-machine-model",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -4466,6 +4470,7 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4614,6 +4619,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4670,6 +4676,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4696,6 +4703,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -4757,10 +4765,13 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
+ "oer-build-registers-model",
  "oer-ip-ap-memory-octal-psram-model",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
+ "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-tsens-block",
+ "oer-ip-espressif-wifi-bb-block",
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",

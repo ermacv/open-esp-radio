@@ -185,7 +185,7 @@ type DcodeBytes = crate::analog::rfpll::journal_tests::CountedSpace<
 >;
 
 /// The transmit path's models over analog registers whose D-codes differ.
-fn with_dcodes() -> PhyDevices<AsWritten, DcodeBytes> {
+fn with_dcodes() -> PhyDevices<FromFacts, DcodeBytes> {
     let mut models = PhyDevices::with_analog(
         IDLE,
         WifiBaseband::Enabled,
@@ -195,7 +195,7 @@ fn with_dcodes() -> PhyDevices<AsWritten, DcodeBytes> {
                 dcode_byte as fn(crate::analog::i2c::Address, u32) -> Option<u8>,
             ),
         ),
-        AsWritten,
+        FromFacts,
     );
     models.fe = devices(Conversion::After(0), IDLE).fe;
     models

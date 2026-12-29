@@ -19,6 +19,13 @@ struct Stand {
 }
 
 impl Answers for Stand {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         self.started
             .borrow_mut()

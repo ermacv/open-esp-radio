@@ -72,33 +72,6 @@ fn flash_word(index: u32) -> u32 {
     index.wrapping_mul(0x9e37_79b9) ^ 0x5a5a_5a5a
 }
 
-/// SPI0's words after the controller's reset, by byte offset; every
-/// other word of the controller reads 0, and the MMU's two words are
-/// kept.
-fn spi0_reset() -> Vec<Option<u32>> {
-    let mut words = vec![0_u32; instances::spi0::SIZE / 4];
-    words[spi_mem_ctrl::OFFSET / 4] = 0x802c_200c;
-    words[spi_mem_user1::OFFSET / 4] = 0x5c00_0047;
-    words[spi_mem_user2::OFFSET / 4] = 0x7000_0000;
-    words[spi_mem_clock::OFFSET / 4] = 0x0003_0103;
-    words[spi_mem_ctrl2::OFFSET / 4] = 0x2c00;
-    words[spi_mem_cache_fctrl::OFFSET / 4] = 0xc000_0000;
-    words[spi_mem_mmu_power_ctrl::OFFSET / 4] = 0x1320_0000;
-    let mut view = Spi0Flash::host(&mut words).expect("host memory holds it");
-    view.modify_spi_mem_ctrl2(|w| {
-        w.set_spi_mem_cs_setup_time(U32::constant::<1>())
-            .set_spi_mem_cs_hold_time(U32::constant::<1>());
-    });
-    view.modify_spi_mem_timing_cali(|w| {
-        w.set_spi_mem_timing_clk_ena();
-    });
-    let mut reset: Vec<Option<u32>> = words.into_iter().map(Some).collect();
-    for kept in [mmu_item_content::OFFSET, spi_mem_mmu_item_index::OFFSET] {
-        reset[kept / 4] = None;
-    }
-    reset
-}
-
 /// Whether `word`, the keeper's flash word, holds both of the flash
 /// controller's resets asserted.
 fn asserted(word: u32) -> bool {
@@ -219,6 +192,13 @@ impl Stand {
 }
 
 impl Answers for Stand {
+    fn facts(
+        &self,
+        region: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        oer_soc_espressif_esp32s31_testing_models::facts::of(region)
+    }
+
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
         let command = self.caches.written(block, write);
         assert_eq!(command, None, "the flash's driver syncs no cache");
@@ -273,14 +253,26 @@ impl Answers for Stand {
         &[]
     }
 
+    /// The words go to their reset, but the two of the MMU, whose entries stand through it.
+    ///
+    /// SOURCE: HW_S31_FLASH_RESET_WORDS_20261221.
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
+        let mut words = oer_soc_espressif_esp32s31_testing_models::facts::at_reset(region);
         if region == SPI1 {
-            self.port.reset(block);
-            return;
-        }
-        let mut words = block.image();
-        for (word, reset) in words.iter_mut().zip(spi0_reset()) {
-            *word = reset.unwrap_or(*word);
+            self.port.reset();
+        } else {
+            for (index, kept) in [
+                (
+                    mmu_item_content::OFFSET / 4,
+                    offset!(mmu_item_content::OFFSET),
+                ),
+                (
+                    spi_mem_mmu_item_index::OFFSET / 4,
+                    offset!(spi_mem_mmu_item_index::OFFSET),
+                ),
+            ] {
+                words[index] = block.word(kept);
+            }
         }
         block.replace(&words);
     }
