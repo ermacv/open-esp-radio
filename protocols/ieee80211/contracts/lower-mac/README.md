@@ -237,7 +237,10 @@ engine's. The device writes the values and keeps none.
 | `unused(room)` | the buffer came back unused: it is free | nothing |
 | `disown(queue)` | the buffers lent for the queue are nobody's: each is free as it comes back, and its frame is laid nowhere; the queue has nothing lent | nothing: it waits for nobody |
 | `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`); a sealed chain asks its key (`Publish::key`) as it starts | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's contender has a chain out) or `Lost` (below) |
-| `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
+| `prepare(queue, publication)` | of the frames that wait, as `publish`, but nothing goes: the chain is ready behind the one that the hardware queue has out, whichever queue that is of; neither the contention nor the lifetime is asked | `Prepared::Ready`, `Nothing` (none waits, or none chosen) or `Free` (there is nothing to be ready behind) |
+| `ready(contender)` | reads, changing nothing | the queue whose chain is ready there |
+| `unprepare(contender)` | the ready chain is none; its frames wait as they did | nothing: it is never refused |
+| `settle(next, ended)` | where a chain is ready behind one that was answered, `next` is asked first, of both chains and the end: an answer (`Start`: the contention, the lifetime) says that every frame was acknowledged, and the ready chain goes before the settlement; none, or any other end, and it is none. Then the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `lend_block()` | lends a free buffer for a frame that somebody encodes whole, for no queue: nothing disowns it, it counts for none, and no retirement waits for it | the buffer (`TxTypes::Block`, a `FrameRoom` without a front), or `NoBuffer` |
 | `lay_block::<I>(queue, block, length, write)` | the block came back with an MPDU of `length` in it: `write` is given its octets, numbers it and answers what goes with it (`LayingBlock`: its seal, its record), and it lies at the tail of `queue` | `Ok`, or what `write` refused with, the buffer free |
 | `block_unused(block)` | the block came back unused: it is free | nothing |
@@ -247,6 +250,13 @@ engine's. The device writes the values and keeps none.
 | `air(contender)` | reads, at once and changing nothing | the air of the contender's hardware queue: `HardwareIs::Free`, or `Out` until the chain is settled |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
 | `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record, which `write` may change, and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+
+A ready chain is no state of its frames: they are counted among those that wait, no record changes, and
+nothing of it has left before its start, which is its acceptance point. So taking it back loses nothing.
+`withdraw` and `rewrite` of its queue, a key written or removed (`LinkCommands`) and a receive rule set,
+changed or ended (`ControlCommands`) take it back by themselves. The frames of the chain ahead of one that
+went are taken by `Settlement::left`, which has no answer: a frame that stayed would lie before frames on
+the air.
 
 **A contender is an access category or the beacon** (`TxContender`). A beacon alone goes by the
 second: it waits a PIFS and draws no backoff (IEEE Std 802.11-2024, 10.3.2.3.4). Which hardware

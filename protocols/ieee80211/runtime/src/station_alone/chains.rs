@@ -81,7 +81,8 @@ impl EventSink<DataEvent> for Chains {
             DataEvent::DataLost(_)
             | DataEvent::MsduRefused(_)
             | DataEvent::BlockAckStartsAhead { .. }
-            | DataEvent::BlockAckOverstated { .. } => {}
+            | DataEvent::BlockAckOverstated { .. }
+            | DataEvent::NextChain(_) => {}
         }
     }
 }
