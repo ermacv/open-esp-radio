@@ -215,19 +215,27 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
     if now.iter().any(|case| case.driver != 0) {
         text.push_str(
             "\nOf them, over the chip's own port. A round is a turn of the radio's level. An access of a register waits for \
-             a bus, and is given no price here.\n\n| case | the engine | the driver | rounds | loads | stores |\n|---|---:|---:|---:|---:|---:|\n",
+             a bus, and is given no price here. The bridge has two ends: the radio's runs in its rounds, and the \
+             network's in a turn of its own, on another hart where the image has two. A wake tells the end that it names.\n\n\
+             | case | the engine | the driver | the bridge, the radio's end | the network's end | rounds | loads | stores | \
+             wakes of the radio | of the network |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n",
         );
         for case in now.iter().filter(|case| case.driver != 0) {
             let a_frame = |count: u64| hundredths(count, case.frames);
             let [loads, stores] = case.accesses.map(a_frame);
+            let [radio, network] = case.wakes.map(a_frame);
+            let others = [case.driver, case.bridge, case.network];
             text.push_str(&format!(
-                "| {} | {} | {} | {} | {loads} | {stores} |\n",
+                "| {} | {} | {} | {} | {} | {} | {loads} | {stores} | {radio} | {network} |\n",
                 case.name,
                 each(
-                    case.engine.instructions.saturating_sub(case.driver),
+                    others.iter().fold(case.engine.instructions, |left, of| left
+                        .saturating_sub(*of)),
                     case.frames
                 ),
                 each(case.driver, case.frames),
+                each(case.bridge, case.frames),
+                each(case.network, case.frames),
                 a_frame(case.rounds),
             ));
         }
@@ -340,16 +348,19 @@ mod tests {
         let port = Case {
             name: String::from("port sent"),
             driver: 100,
+            bridge: 40,
+            network: 60,
+            wakes: [4, 2],
             rounds: 6,
             accesses: [2, 0],
             ..case(&[("a", 400)])
         };
         let text = text(&[model, port], None, 1);
         assert!(
-            text.contains("| port sent | 75 | 25 | 1.50 | 0.50 | 0.00 |"),
+            text.contains("| port sent | 50 | 25 | 10 | 15 | 1.50 | 0.50 | 0.00 | 1.00 | 0.50 |"),
             "{text}"
         );
-        assert!(!text.contains("| sent | 75 |"));
+        assert!(!text.contains("| sent | 50 |"));
     }
 
     #[test]

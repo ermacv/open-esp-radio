@@ -91,6 +91,11 @@ pub(crate) struct Case {
     pub(crate) around: u64,
     /// Over the chip's port: how many of [`Self::engine`] are the driver's, and the loads and stores of registers.
     pub(crate) driver: u64,
+    /// Those of the bridge in the radio's rounds, and all that the network's own turn runs of ours.
+    pub(crate) bridge: u64,
+    pub(crate) network: u64,
+    /// The wakes over the bridge: of the radio's level, and of the network.
+    pub(crate) wakes: [u64; 2],
     pub(crate) accesses: [u64; 2],
     /// The rounds of the level.
     pub(crate) rounds: u64,
@@ -236,6 +241,14 @@ impl Lines {
     }
 }
 
+/// Whose turn runs.
+#[derive(Clone, Copy)]
+enum Whose {
+    Radio,
+    /// The network's, behind the bridge.
+    Network,
+}
+
 struct Counting<'a> {
     image: &'a Image,
     seen: &'a Seen,
@@ -245,6 +258,7 @@ struct Counting<'a> {
     last: u32,
     /// Between a mark that begins and one that ends.
     counts: bool,
+    turn: Whose,
     case: Case,
     lines: BTreeSet<u32>,
     placed: Lines,
@@ -411,8 +425,14 @@ impl Watch for Counting<'_> {
         self.written.ran(&written, line);
         let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
         one(&mut self.case.engine);
-        if group == Some(Group::Driver) {
-            self.case.driver = self.case.driver.saturating_add(1);
+        let of = match (self.turn, group) {
+            (Whose::Network, _) => Some(&mut self.case.network),
+            (Whose::Radio, Some(Group::Driver)) => Some(&mut self.case.driver),
+            (Whose::Radio, Some(Group::Bridge)) => Some(&mut self.case.bridge),
+            (Whose::Radio, Some(Group::Engine) | None) => None,
+        };
+        if let Some(of) = of {
+            *of = of.saturating_add(1);
         }
         let placed = self
             .case
@@ -480,6 +500,7 @@ pub(crate) fn count(
         callers: Vec::new(),
         last: 0,
         counts: false,
+        turn: Whose::Radio,
         case: Case {
             name: case.name.clone(),
             ..Case::default()
@@ -544,6 +565,15 @@ pub(crate) fn count(
                     counting.case.rounds = counting.case.rounds.saturating_add(1);
                 }
             }
+            Some(of @ (4 | 5)) => {
+                let [radio, network] = &mut counting.case.wakes;
+                let wakes = if of == 4 { radio } else { network };
+                if counting.counts {
+                    *wakes = wakes.saturating_add(1);
+                }
+            }
+            Some(6) => counting.turn = Whose::Network,
+            Some(7) => counting.turn = Whose::Radio,
             Some(_) => {
                 counting.counts = false;
                 let of = &mut counting.case;
