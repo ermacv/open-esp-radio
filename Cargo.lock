@@ -1997,6 +1997,8 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-values-counter",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-ip-cache-block",
 ]
 
@@ -4278,6 +4280,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-ieee80211-policy",

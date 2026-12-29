@@ -918,6 +918,20 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
             return;
         };
         let mac = runs.mac.open();
+        {
+            let p = mac.mac().receive_statistics().primary;
+            let words = [
+                p.end,
+                p.fcs_error,
+                p.signal_field,
+                p.abort,
+                p.buffer_full,
+                p.fifo_overflow,
+            ];
+            for (word, value) in crate::received::HEARD.shared().iter().skip(6).zip(words) {
+                word.store(value.into(), core::sync::atomic::Ordering::Relaxed);
+            }
+        }
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {

@@ -270,6 +270,8 @@ fn told(moved: &Moved) -> serde_json::Value {
     json!({
         "datagrams": moved.datagrams,
         "counted": moved.counted,
+        "probe": moved.probe,
+        "heard": moved.heard,
         "octets": moved.octets,
         "us": moved.us,
         "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),

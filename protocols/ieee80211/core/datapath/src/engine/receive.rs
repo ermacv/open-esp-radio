@@ -108,6 +108,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
+pub use pressure::PROBE;
 use pressure::{Decision, Kind, Link, Need, Place, Places, Pressure, Slotted, Stands};
 
 /// What the network takes of received frames now: units it borrows in

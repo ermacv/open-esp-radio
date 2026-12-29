@@ -4575,6 +4575,7 @@ mod permit;
 mod radio;
 mod rates;
 mod receive;
+pub use receive::PROBE;
 mod room;
 mod senders;
 mod station;

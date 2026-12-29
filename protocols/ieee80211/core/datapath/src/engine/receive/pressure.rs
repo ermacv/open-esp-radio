@@ -43,6 +43,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{PLACES, VifRole};
 
 use super::{Copies, CopyPermit, LendPermit, Room, RxRefusal};
 
+/// MEASURE: refusals, episodes, the oldest's age, then four episodes: outside, waiting, lent, age, refusals.
+pub static PROBE: [core::sync::atomic::AtomicU32; 1024] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 1024];
+
 /// What a unit needs of the network, read by the round from its bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Need<T> {
@@ -666,6 +670,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             return self.decided(unit, answer, to);
         }
         if place == Place::Last {
+            self.probe(places, now);
             return Decision::Refused(Kind::Unit(unit), RxRefusal::NoPlaceToWait);
         }
         let turn = self.next_turn();
@@ -789,6 +794,43 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// Where one more unit would hold its place, beside those the core's units
     /// take and those taken outside it.
+    /// MEASURE: what stood as a unit found no place.
+    fn probe(&self, places: Places, now: Instant) {
+        use core::sync::atomic::Ordering::Relaxed;
+        let p = &PROBE;
+        let us = now.as_micros() as u32;
+        let head = self.units.iter().map(|w| w.since).min();
+        let age = head.map_or(0, |s| now.saturating_duration_since(s).as_micros() as u32);
+        let at = |i: usize| p.get(i);
+        if let (Some(all), Some(episodes), Some(oldest), Some(last)) = (at(0), at(1), at(2), at(23))
+        {
+            all.fetch_add(1, Relaxed);
+            oldest.fetch_max(age, Relaxed);
+            if us.wrapping_sub(last.swap(us, Relaxed)) > 5_000 {
+                let nth = episodes.fetch_add(1, Relaxed) as usize;
+                if nth < 4 {
+                    let values = [
+                        places.outside.get() as u32,
+                        self.units.count() as u32,
+                        self.lent.into(),
+                        age,
+                    ];
+                    for (i, value) in values.into_iter().enumerate() {
+                        if let Some(word) = at(3 + nth * 5 + i) {
+                            word.store(value, Relaxed);
+                        }
+                    }
+                }
+            }
+            let nth = (episodes.load(Relaxed) as usize).wrapping_sub(1);
+            if nth < 4
+                && let Some(word) = at(7 + nth * 5)
+            {
+                word.fetch_add(1, Relaxed);
+            }
+        }
+    }
+
     pub(super) fn place(&self, Places { outside, staging }: Places) -> Place {
         let taken = outside
             .get()

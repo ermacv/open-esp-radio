@@ -24,6 +24,9 @@ pub trait Idles {
     fn counted(&self) -> Option<[u64; 15]> {
         None
     }
+    fn words(&self) -> Option<([u32; 24], [u32; 12])> {
+        None
+    }
 }
 
 impl<F: Fn() -> Option<Duration>> Idles for F {
@@ -102,6 +105,8 @@ impl<'a, I: Idles> Window<'a, I> {
                 .map(|(before, after)| whole(after.saturating_sub(before))),
             beside: None,
             counted: self.idles.counted(),
+            probe: self.idles.words().map(|(probe, _)| probe),
+            heard: self.idles.words().map(|(_, heard)| heard),
         })
     }
 }

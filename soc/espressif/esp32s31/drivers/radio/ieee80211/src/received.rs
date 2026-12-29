@@ -71,6 +71,32 @@ pub struct Frame<'h> {
     prefix: &'h [u8; WifiRxControlPrefix::SIZE],
 }
 
+// MEASURE: units short, long, other; the level's sum, weakest and strongest as -dBm; then the MAC's words: ends,
+// checksums, signal fields, aborts, no buffer, overflow.
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    pub static HEARD: [core::sync::atomic::AtomicU32; 12] = [const { core::sync::atomic::AtomicU32::new(0) }; 12], shared, in "measure_heard";
+}
+
+fn heard(rate: RxEvidence<PhyRate>, rssi: Dbm) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let [short, long, other, sum, weakest, strongest, ..] = &*HEARD.shared();
+    match rate {
+        RxEvidence::HardwareObserved(PhyRate::Ht(rate)) if rate.short_gi() => short,
+        RxEvidence::HardwareObserved(PhyRate::Ht(_)) => long,
+        _ => {
+            other.fetch_add(1, Relaxed);
+            return;
+        }
+    }
+    .fetch_add(1, Relaxed);
+    let level = u32::from(rssi.get().unsigned_abs());
+    sum.fetch_add(level, Relaxed);
+    weakest.fetch_max(level, Relaxed);
+    if level < strongest.load(Relaxed) || strongest.load(Relaxed) == 0 {
+        strongest.store(level, Relaxed);
+    }
+}
+
 /// The metadata of a unit: what its header says, and its signal over the noise. The MAC writes an
 /// RSSI for each frame that the port vouches for, and the noise floor stands in a word of the
 /// baseband, so every unit has both.
@@ -182,6 +208,7 @@ impl Frame<'_> {
     pub fn meta(&self, channel: Channel, noise: Dbm) -> UnitMeta {
         let rssi = WifiRxControlPrefix::new(self.prefix).rssi().value();
         let rssi = Dbm::new(rssi.cast_signed());
+        heard(rate(self.prefix), rssi);
         UnitMeta {
             common: RxMeta {
                 rssi_dbm: RxEvidence::HardwareObserved(rssi),

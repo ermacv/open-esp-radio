@@ -309,6 +309,8 @@ pub struct Moved {
     /// MEASURE: cycles, instructions, ibus1 waited lines, ibus0 waited lines, dbus0 accesses waited lines back, dbus1 the
     /// same, overflow.
     pub counted: Option<[u64; 15]>,
+    pub probe: Option<[u32; 24]>,
+    pub heard: Option<[u32; 12]>,
 }
 
 /// The console's hart, from the host's question to its answer.

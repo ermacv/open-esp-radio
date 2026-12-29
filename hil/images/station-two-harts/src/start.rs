@@ -88,6 +88,15 @@ struct Counts1<I> {
     idles: I,
     cache: core::cell::RefCell<CacheCounters>,
     from: core::cell::Cell<[u64; 2]>,
+    mac: core::cell::Cell<[u32; 12]>,
+}
+
+fn first<const N: usize>(words: &[core::sync::atomic::AtomicU32]) -> [u32; N] {
+    core::array::from_fn(|at| {
+        words
+            .get(at)
+            .map_or(0, |word| word.load(core::sync::atomic::Ordering::Relaxed))
+    })
 }
 
 fn own_counts() -> [u64; 2] {
@@ -101,7 +110,19 @@ impl<I: Fn() -> Option<Duration>> Idles for Counts1<I> {
     fn idle(&self) -> Option<Duration> {
         (self.idles)()
     }
+    fn words(&self) -> Option<([u32; 24], [u32; 12])> {
+        let mut heard = first::<12>(&*HEARD.shared());
+        for (word, from) in heard.iter_mut().zip(self.mac.get()).skip(6) {
+            *word = word.wrapping_sub(from) & 0xffff;
+        }
+        Some((first::<24>(&PROBE), heard))
+    }
     fn begin(&self) {
+        use core::sync::atomic::Ordering::Relaxed;
+        self.mac.set(first::<12>(&*HEARD.shared()));
+        for word in PROBE.iter().take(24).chain(HEARD.shared().iter().take(6)) {
+            word.store(0, Relaxed);
+        }
         self.cache.borrow_mut().start(
             Bus::Ibus0
                 .set()
@@ -222,6 +243,8 @@ struct NoCommand;
 #[cfg(oer_profile)]
 impl profile::Commander for NoCommand {}
 
+use oer_protocols_ieee80211_core_datapath::engine::PROBE;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::HEARD;
 use oer_soc_espressif_esp32s31_ip_cache_block::counters::{Bus, CacheCounters};
 
 oer::esp32s31::entry!(main);
@@ -506,6 +529,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         idles: || idle_of(&on_hart).map(|account| account.idle),
         cache: core::cell::RefCell::new(cache),
         from: core::cell::Cell::new([0; 2]),
+        mac: core::cell::Cell::new([0; 12]),
     };
     {
         pinned!(
