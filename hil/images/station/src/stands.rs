@@ -2,7 +2,6 @@
 
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
-use oer::network::runtime::Watch;
 use oer::station::{
     self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StationFailure,
 };
@@ -26,17 +25,20 @@ pub const NOTHING: Stands = Stands {
     now_us: 0,
 };
 
+/// The octets of the network's address, or none.
+pub type Address = Option<[u8; 4]>;
+
 /// Say in `stands` what the station and the network say, for good, or until the controller is gone.
 pub async fn follow(
     mut asks: Asking<'_, (), station::Standing>,
-    mut address: Watch<'_>,
+    addresses: Asking<'_, (), Address>,
     clock: &impl Clock,
     stands: &Latest<Stands>,
 ) {
     let mut now = NOTHING;
-    let mut standing = asks.ask(());
+    let (mut standing, mut address) = (asks.ask(()), addresses.ask(()));
     loop {
-        match select(standing.arrived(), address.changed()).await {
+        match select(standing.arrived(), address.arrived()).await {
             Either::First(()) => match standing.try_answered() {
                 Ok((Ok(said), end)) => {
                     asks = end;
@@ -69,13 +71,18 @@ pub async fn follow(
                 Ok((Err(_), _)) => return,
                 Err(waits) => standing = waits,
             },
-            Either::Second(said) => {
-                let leased = said.and_then(|said| said.ipv4());
-                now.address = leased.map(|leased| leased.address().octets());
-                if leased.is_some() {
-                    now.leased_us = clock.now().as_micros();
+            Either::Second(()) => match address.try_answered() {
+                Ok((Ok(leased), end)) => {
+                    now.address = leased;
+                    if leased.is_some() {
+                        now.leased_us = clock.now().as_micros();
+                    }
+                    address = end.ask(());
                 }
-            }
+                // The network's users are gone, and nobody says an address.
+                Ok((Err(_), _)) => return,
+                Err(waits) => address = waits,
+            },
         }
         stands.say(now);
     }
@@ -149,5 +156,43 @@ const fn refusals(refused: BeaconRefusals) -> Refusals {
         unknown_key: refused.unknown_key,
         replayed: refused.replayed,
         forged: refused.forged,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::future::Future as _;
+    use core::pin::pin;
+    use core::task::{Context, Waker};
+
+    use oer_portable_memory_hand_over::exchange::Exchange;
+
+    use super::*;
+
+    struct At(u64);
+
+    impl Clock for At {
+        fn now(&self) -> Instant {
+            Instant::from_micros(self.0)
+        }
+    }
+
+    /// Each address that the network's users answer is said, and the next is asked for at once: they may be on
+    /// another hart, and what they are not asked they do not say.
+    #[test]
+    fn an_address_is_said_and_the_next_one_asked_for() {
+        let (mut standing, mut lease) = (Exchange::new(), Exchange::<(), Address>::new());
+        let (asks, _controller) = standing.split();
+        let (addresses, mut users) = lease.split();
+        let (clock, stands) = (At(7), Latest::new(NOTHING));
+        let mut follows = pin!(follow(asks, addresses, &clock, &stands));
+        let mut cx = Context::from_waker(Waker::noop());
+        for (address, leased_us) in [(Some([192, 0, 2, 7]), 7), (None, 7)] {
+            assert!(follows.as_mut().poll(&mut cx).is_pending());
+            users.try_next().expect("it is asked").give(address);
+            assert!(follows.as_mut().poll(&mut cx).is_pending());
+            let now = stands.read();
+            assert_eq!((now.address, now.leased_us), (address, leased_us));
+        }
     }
 }

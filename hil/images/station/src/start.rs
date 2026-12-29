@@ -27,13 +27,14 @@ use oer::station::{
 use oer::time::{Clock, Duration, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, Request};
-use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_station::commands::{AsksStanding, Commands};
 use oer_hil_images_station::place::{self, Ends, Made, Places};
-use oer_hil_images_station::stands::{NOTHING, Reads, follow};
+use oer_hil_images_station::speed::NothingBeside;
+use oer_hil_images_station::stands::{Address, NOTHING, Reads, follow};
 use oer_hil_images_station::{echo, services, settings};
 
 /// The console's state: only the console's future touches it.
@@ -48,6 +49,9 @@ static ADDRESS: Place<OfAddress, ConfigurationWatch> = Place::new(ConfigurationW
 type OfSpeed = Next<OfAddress>;
 /// The host's questions for datagrams, to the owner of the network's socket.
 static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::new(Exchange::new());
+type OfLease = Next<OfSpeed>;
+/// The console's question for the network's address, to the network's users.
+static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new());
 
 static CHANNELS: [ScanChannel<On>; settings::CHANNELS.len()] =
     match station::scanned(&settings::DOMAIN, settings::CHANNELS) {
@@ -110,7 +114,7 @@ use oer_hil_services_profile::sampler as profile;
 #[cfg(oer_profile)]
 sampler::placed_static! {
     /// The samples of the program counter, until the host has them.
-    static SAMPLER: Place<Next<OfSpeed>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLER: Place<Next<OfLease>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
 }
 
 /// What an image of the class `profile` serves beside its own: the sampler.
@@ -190,6 +194,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
     let (speed, rights) = rights.next();
+    let (lease, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
@@ -255,8 +260,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             address: ADDRESS.take(address),
             port: net,
             speed,
+            lease: LEASE.take(lease).split(),
             sampler,
-            station: Commands::over(asks, secrets, (counted, ask_speed), PHY, time.clock),
+            station: Commands::over(
+                asks,
+                secrets,
+                (counted, ask_speed),
+                PHY,
+                (time.clock, NothingBeside),
+            ),
         },
     ) {}
 }
@@ -276,10 +288,15 @@ struct Beside<'a, C> {
     port: &'static mut NetPort,
     /// The host's questions for datagrams.
     speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
+    /// The end that asks for the network's address, and the one that answers.
+    lease: (
+        Asking<'static, (), Address>,
+        Answering<'static, (), Address>,
+    ),
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
     station: (
-        Commands<'static, Caps, Heard, Level, C>,
+        Commands<'static, Caps, Heard, Level, C, NothingBeside>,
         AsksStanding<'static>,
     ),
 }
@@ -322,6 +339,7 @@ fn users<C: Clock>(
         address,
         port,
         mut speed,
+        lease: (ask_lease, mut leased),
         sampler,
         station: (commands, standing),
     } = beside;
@@ -354,10 +372,11 @@ fn users<C: Clock>(
         echoes = async {
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
             pinned!(streams = echo::streams(&mut tcp, timer));
-            select(datagrams, streams).await;
+            pinned!(addresses = echo::addresses(address, &mut leased));
+            select(select(datagrams, streams), addresses).await;
         }
     );
-    pinned!(follows = follow(standing, address, &clock, &stands));
+    pinned!(follows = follow(standing, ask_lease, &clock, &stands));
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, timer).await;

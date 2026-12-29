@@ -57,14 +57,14 @@ its images. A failure of a start that said so is no failure of a row. At the sec
 its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
 leaves USB for a moment.
 
-Six images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md),
-[`hil-aes`](../hil/images/aes/README.md), [`hil-station`](../hil/images/station/README.md), [`hil-network`](../hil/images/network/README.md) and
+Seven images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md),
+[`hil-aes`](../hil/images/aes/README.md), [`hil-station`](../hil/images/station/README.md), [`hil-station-two-harts`](../hil/images/station-two-harts/README.md), [`hil-network`](../hil/images/network/README.md) and
 [`hil-network-two-harts`](../hil/images/network-two-harts/README.md).
 
 ## A second hart
 
 An image declares its harts (`[package.metadata.open-radio] harts = { boot = {}, 1 = {} }`) and takes
-the feature `second-hart`. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
+the feature `second-hart`, or `network-on-hart-1` where the network behind its radio runs there. `chip.adopt_both::<Second>(InterruptTable)` brings hart 1 up and
 gives it at rest; `secondary::second!` names what the program runs there and what it lends
 it, and `Hart1::run` begins a run, which ends when that function returns. Its executor's
 alarm is `secondary::HartAlarm1`, which `Hart1::alarm` makes of a comparator: the run waits by it

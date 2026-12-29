@@ -13,6 +13,9 @@ description = "The ESP32-S31's one interrupt table for the images on `oer`, with
 console = []
 ## Hart 1's rows: its own line and its executor's alarm.
 second-hart = []
+## The network behind a radio runs on hart 1: a chain goes with what lies there, and waits for no buffer that the
+## network fills meanwhile. Without it the network is below the radio's level on hart 0.
+network-on-hart-1 = ["second-hart"]
 ## The clock of what an image's networks count.
 network = ["dep:oer-protocols-network-runtime"]
 ## A Wi-Fi station: the radio's level, its alarm, the MAC's handler and the curve's engine, with the

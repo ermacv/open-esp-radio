@@ -1,0 +1,20 @@
+[package]
+name = "oer-hil-scenarios-station-two-harts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of a Wi-Fi station: its cases against the image whose network runs on hart 1"
+
+[dependencies]
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-scenarios-station = { path = "../station" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

@@ -29,6 +29,11 @@ host-link = [
 ]
 ## Hart 1: the program's side of it, and its executor's alarm.
 second-hart = ["oer-soc-espressif-esp32s31-interrupt-table?/second-hart"]
+## The network behind a radio runs on hart 1, which the radio is told by its table.
+network-on-hart-1 = [
+    "second-hart",
+    "oer-soc-espressif-esp32s31-interrupt-table?/network-on-hart-1",
+]
 ## The network: the core, its runtime and what a port of theirs needs, as the
 ## module `network`, and the clock of what a network counts.
 network = [
