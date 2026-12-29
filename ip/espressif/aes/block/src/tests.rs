@@ -8,10 +8,7 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{
-    AsWritten, Direction, JournalBlock, JournalLog, Region, compare_runs,
-};
-use oer_portable_values_address_space::Address;
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, compare_runs};
 
 use super::{
     Accelerator, DmaEnable, Engine, Free, Index, IntEna, Mode, PseudoEn, UseHardwareKey,
@@ -19,31 +16,36 @@ use super::{
 };
 
 type Log = JournalLog<AsWritten>;
-type Words<'l> = Engine<Hooked<'l, Log>>;
+type Words<'l> = Engine<Hooked<'l, Log, Unit>>;
 /// An operation of the accelerator over a journal.
-type Operation = fn(&mut Accelerator<Hooked<'_, Log>>);
+type Operation = fn(&mut Accelerator<Hooked<'_, Log, Unit>>);
 
-const REGION: Region = match Region::new("AES", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block ends inside the address space"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
 
-fn words(log: &Log, memory: JournalBlock) -> Words<'_> {
-    Engine::new(Block::hooked(log, memory).expect("the memory holds the block"))
+fn words(log: &Log) -> Words<'_> {
+    Engine::new(Block::hooked_at(log, Unit))
 }
 
 /// `operation` makes the accesses of `expected`, over zeros and over ones.
-fn same(operation: impl Fn(&mut Accelerator<Hooked<'_, Log>>), expected: impl Fn(&mut Words<'_>)) {
+fn same(
+    operation: impl Fn(&mut Accelerator<Hooked<'_, Log, Unit>>),
+    expected: impl Fn(&mut Words<'_>),
+) {
     for fill in [0, u32::MAX] {
         let difference = compare_runs(
             || AsWritten,
             |log| {
-                let memory = log.block(REGION, fill);
-                operation(&mut Accelerator::new(words(log, memory)));
+                log.fill(fill);
+                operation(&mut Accelerator::new(words(log)));
             },
             |log| {
-                let memory = log.block(REGION, fill);
-                expected(&mut words(log, memory));
+                log.fill(fill);
+                expected(&mut words(log));
             },
         );
         assert_eq!(difference, None, "over {fill:#x}");
@@ -51,10 +53,9 @@ fn same(operation: impl Fn(&mut Accelerator<Hooked<'_, Log>>), expected: impl Fn
 }
 
 /// The words that `operation` stores over zeros, each with its byte offset.
-fn stores(operation: impl FnOnce(&mut Accelerator<Hooked<'_, Log>>)) -> Vec<(usize, u32)> {
-    let mut log = Log::new(AsWritten);
-    let memory = log.block(REGION, 0);
-    operation(&mut Accelerator::new(words(&log, memory)));
+fn stores(operation: impl FnOnce(&mut Accelerator<Hooked<'_, Log, Unit>>)) -> Vec<(usize, u32)> {
+    let log = Log::new(AsWritten);
+    operation(&mut Accelerator::new(words(&log)));
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
@@ -204,7 +205,7 @@ fn a_start_is_one_store_of_its_trigger() {
 #[test]
 fn the_state_and_the_block_are_read_where_they_lie() {
     let answer = [0xa1a2_a3a4, 0xb1b2_b3b4, 0xc1c2_c3c4, 0xd1d2_d3d4];
-    let mut log = JournalLog::new(|read: &oer_portable_machine_model::Read| {
+    let log = JournalLog::new(|read: &oer_portable_machine_model::Read| {
         let offset = usize::try_from(read.offset.get()).expect("a small block");
         if offset == registers::state::OFFSET {
             return 2;
@@ -214,10 +215,7 @@ fn the_state_and_the_block_are_read_where_they_lie() {
             .and_then(|at| answer.get(at / 4).copied())
             .unwrap_or(u32::MAX)
     });
-    let memory = log.block(REGION, 0);
-    let accelerator = Accelerator::new(Engine::new(
-        Block::hooked(&log, memory).expect("the memory holds the block"),
-    ));
+    let accelerator = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
     assert_eq!(accelerator.state().get(), 2);
     assert_eq!(accelerator.read_block(), answer);
     assert_eq!(log.accesses().len(), 5);

@@ -7,18 +7,16 @@
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, compare_runs};
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, IcgState, IcgStateMap},
     modem_lpcon::{ModemLpconChipClocks, ModemLpconPhyTick, ModemLpconPower},
 };
-use oer_soc_espressif_esp32s31_testing_models::regions::modem_lpcon::REGION;
 use std::vec::Vec;
 
 use crate::{LowPowerGates, LowPowerSources, PhyTick, WifiSource};
 
-type Placed<'l> = Hooked<'l, JournalLog<AsWritten>>;
-
-const HOLDS: &str = "the memory holds the block";
+type Placed<'l> = Hooked<'l, JournalLog<AsWritten>, instances::ModemLpcon>;
 
 /// The block's parts, as an expectation writes them.
 struct Parts<'l> {
@@ -28,12 +26,12 @@ struct Parts<'l> {
 }
 
 fn parts(log: &mut JournalLog<AsWritten>, fill: u32) -> Parts<'_> {
-    let memory = log.block(REGION, fill);
+    log.fill(fill);
     let log = &*log;
     Parts {
-        gates: ModemLpconChipClocks::new(Block::hooked(log, memory).expect(HOLDS)),
-        power: ModemLpconPower::new(Block::hooked(log, memory).expect(HOLDS)),
-        tick: ModemLpconPhyTick::new(Block::hooked(log, memory).expect(HOLDS)),
+        gates: ModemLpconChipClocks::new(Block::hooked_at(log, instances::ModemLpcon)),
+        power: ModemLpconPower::new(Block::hooked_at(log, instances::ModemLpcon)),
+        tick: ModemLpconPhyTick::new(Block::hooked_at(log, instances::ModemLpcon)),
     }
 }
 

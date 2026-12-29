@@ -10,21 +10,18 @@ use oer_protocols_ieee80211_wire::he::{HeOperationFields, HePeerState};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::management::AidField;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 /// What the MAC holds after each of `states`, written one behind another.
 fn held(states: &[StationHe]) -> Vec<Vec<u32>> {
-    let mut log = JournalLog::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(AsWritten);
     let mut held = Vec::new();
-    with_mac(&log, memories, |registers| {
+    with_mac(&log, |registers| {
         for state in states {
             set(registers, *state);
             let words = log.memories().into_iter().flat_map(|(_, words)| words);
             held.push(words.collect());
         }
-    })
-    .expect("each memory holds its block's window");
+    });
     held
 }
 

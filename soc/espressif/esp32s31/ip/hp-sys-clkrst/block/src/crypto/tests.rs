@@ -1,12 +1,12 @@
 //! The crypto clocks' words over the journal: each operation's stores, in
 //! their order, and the fields they leave.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 use crate::{BootClocks, HpSysClkrstBootClock};
@@ -35,18 +35,23 @@ enum Step {
 
 /// Runs `body` over words filled with `fill`; the steps its stores make, each
 /// store's in the order of the list above.
-fn steps(fill: u32, body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log>>)) -> Vec<Vec<Step>> {
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(regions::hp_sys_clkrst::REGION, fill);
+fn steps(
+    fill: u32,
+    body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log, instances::HpSysClkrst>>),
+) -> Vec<Vec<Step>> {
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
     let words = CryptoClockWords::new(
-        CryptoClock::new(Block::hooked(&log, memory).expect("the word")),
-        Reference240::new(Reference240Word::new(
-            Block::hooked(&log, memory).expect("the reference's word"),
-        )),
+        CryptoClock::new(Block::hooked_at(&log, instances::HpSysClkrst)),
+        Reference240::new(Reference240Word::new(Block::hooked_at(
+            &log,
+            instances::HpSysClkrst,
+        ))),
     );
-    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(
-        Block::hooked(&log, memory).expect("the tree"),
-    ))
+    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+        &log,
+        instances::HpSysClkrst,
+    )))
     .share_out();
     body(words.sharing(shares.crypto));
     // Each store read back through the parts' own getters, on fresh words.
@@ -66,11 +71,11 @@ fn steps(fill: u32, body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log>>)) ->
 /// What changed between two values of the word at `offset`.
 fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
     let read = |value| {
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(regions::hp_sys_clkrst::REGION, value);
+        let log = JournalLog::new(AsWritten);
+        log.fill(value);
         let word =
-            CryptoClock::new(Block::hooked(&log, memory).expect("the word")).read_crypto_ctrl0();
-        let reference = Reference240Word::new(Block::hooked(&log, memory).expect("its word"));
+            CryptoClock::new(Block::hooked_at(&log, instances::HpSysClkrst)).read_crypto_ctrl0();
+        let reference = Reference240Word::new(Block::hooked_at(&log, instances::HpSysClkrst));
         let open = reference.read_ref_240m_ctrl0().reg_ref_240m_clk_en() == ClockGate::Enabled;
         let reference_at = log.accesses().last().expect("the read").offset;
         (word, open, reference_at)
@@ -219,7 +224,7 @@ fn the_crystal_needs_no_reference_and_replaces_another_source() {
 /// with `fill`.
 fn lent(
     fill: u32,
-    body: impl for<'a, 'b> FnOnce(CryptoViews<'b, Hooked<'a, Log>>),
+    body: impl for<'a, 'b> FnOnce(CryptoViews<'b, Hooked<'a, Log, instances::HpSysClkrst>>),
 ) -> Vec<Vec<Step>> {
     let steps = steps(fill, |mut clocks| {
         body(clocks.on(CryptoSource::Crystal).lend());

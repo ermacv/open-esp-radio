@@ -318,53 +318,53 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
     stock: Stock<B, PLACE>,
     run: impl for<'a, 'm> FnOnce(&mut OverTheDevice<'a, TheDevice<'a, 'm, Journal<'_>, B>, AsWritten>),
 ) {
-    let mut log = JournalLog::new(MacTransmitQueues::new(
+    let log = JournalLog::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
         AsWritten,
     ));
-    let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_open(log, memories.wifi_mac(), |mac| {
-        let mut mac = mac.transmit();
-        let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
-            ResetMac::for_journal(access)
-        })
-        .expect("the first lending took the same memories");
-        let mut book = BookPlace::new(Record::default(), TxLaid::NONE);
-        let (book, mut installation) =
-            transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);
-        let mut air = MaybeUninit::uninit();
-        let mut air = TxAir::build(&mut air);
-        let powers = TxPowerTable::new(
-            [oer_ip_espressif_wifi_mac_block::TxPowerPair {
-                primary: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
-                alternate: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
-            }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
-        );
-        let counter = Ticking::default();
-        let mut raised = Raised::default();
-        let mut device = TxDevice {
-            mac: TxMac::Runs(&mut mac, &powers),
-            parts: TxParts {
-                installation: &mut installation,
-                air: &mut air,
-                counter: &counter,
-                indication: &mut raised,
-            },
-            sends: PhantomData,
-        };
-        let seat = TheDevice {
-            port: Port {
-                book,
-                device: &mut device,
-            },
-            reset: &reset,
-        };
-        run(&mut OverTheDevice::new(seat, log.answers()));
-        assert_eq!(raised.0, 0, "the model does nothing that it must not");
-        TxAir::retire(air, &reset);
-    })
-    .expect("each memory holds its block's window");
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            let mut mac = mac.transmit();
+            let reset =
+                with_mac_parts(log, |MacParts { access, .. }| ResetMac::for_journal(access));
+            let mut book = BookPlace::new(Record::default(), TxLaid::NONE);
+            let (book, mut installation) =
+                transmit_side(stock.arena, stock.rooms.into_iter(), &mut book);
+            let mut air = MaybeUninit::uninit();
+            let mut air = TxAir::build(&mut air);
+            let powers = TxPowerTable::new(
+                [oer_ip_espressif_wifi_mac_block::TxPowerPair {
+                    primary: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
+                    alternate: oer_ip_espressif_wifi_mac_block::TxPowerIndex::new(0),
+                }; oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT],
+            );
+            let counter = Ticking::default();
+            let mut raised = Raised::default();
+            let mut device = TxDevice {
+                mac: TxMac::Runs(&mut mac, &powers),
+                parts: TxParts {
+                    installation: &mut installation,
+                    air: &mut air,
+                    counter: &counter,
+                    indication: &mut raised,
+                },
+                sends: PhantomData,
+            };
+            let seat = TheDevice {
+                port: Port {
+                    book,
+                    device: &mut device,
+                },
+                reset: &reset,
+            };
+            run(&mut OverTheDevice::new(seat, log.answers()));
+            assert_eq!(raised.0, 0, "the model does nothing that it must not");
+            TxAir::retire(air, &reset);
+        },
+    );
 }
 
 #[test]

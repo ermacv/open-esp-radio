@@ -9,18 +9,24 @@ keeps the placement sealed and calls the journal on each load, store and
 fence;
 the journal records, answers and compares.
 
-- **Regions and memories.** A `Region` is a value made once from the
-  instance it stands for: its base address (an `Address<Image>` of
-  `oer-portable-values-address-space`) and bytes, and a name for a difference's
-  message alone; it names no kind of contents. `Region::new` refuses a
-  region that does not end inside the 32-bit space, so a const item makes
-  one or the build fails. The journal holds one memory a region
-  (`JournalLog::block`); several register blocks or parts stand over one.
-  A model knows a block by its region, never by its name.
-  `JournalLog::block_at` gives the memory that holds an address, with the
-  address's offset in it, and `JournalLog::read_at` and
-  `JournalLog::write_at` access it there, for a reader that reaches the
-  memories by address (a machine's bus: `analysis/journal-run`).
+- **Instances and memories.** The journal holds one memory an instance. A hooked
+  placement names its instance in its type (`Hooked<'_, JournalLog<..>, I>`), so the memory
+  is made as the first block stands over it, of the instance's bytes, each word the
+  journal's fill (`JournalLog::fill`), and a part cannot stand over another
+  instance's. A block that lists a word outside its instance's window does not build.
+  `Block::hooked_at(&log, I)` says the instance where nothing else does.
+  A test of a unit makes an instance of its own (`impl Instance for Unit`).
+  Two instances over one address are a fault of their test: the second has no memory,
+  and no comparison of its accesses holds.
+- **Regions.** A `Region` is what a model and a record know of an instance
+  (`Region::of::<I>()`): its base address (an `Address<Image>` of
+  `oer-portable-values-address-space`) and its bytes, by which two are the same, and a
+  name for a difference's message, the last word of the type's path.
+  `JournalLog::block` makes a region's memory before a block stands over it: with
+  another fill than the rest, or for a reader that reaches the memories by address
+  (a machine's bus: `analysis/journal-run`), which finds them by
+  `JournalLog::block_at` and accesses them by `JournalLog::read_at` and
+  `JournalLog::write_at`. It refuses a region that has an address of another.
 - **Offsets.** A byte offset in a memory is an `Offset` of the address
   crate. `mmio` hands the journal a `usize`: one function takes its low
   32 bits, which keep every bit, since `mmio` hands only offsets below a

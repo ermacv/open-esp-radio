@@ -158,7 +158,6 @@ fn run_ours<'c>(
     case: Case,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
     let rate = HeRate::new(
         case.mcs,

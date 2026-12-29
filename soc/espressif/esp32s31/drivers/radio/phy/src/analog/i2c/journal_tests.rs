@@ -19,7 +19,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOn
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::RoutedCommand;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
@@ -122,13 +121,9 @@ fn on<T, S: AnalogSpace>(
         &mut PhyRecord,
     ) -> Result<T, PhyFault>,
 ) -> Run<T, S> {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(&log, memories, |hardware| {
-        procedure(&log, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    let result = with_sensed_hardware(&log, |hardware| procedure(&log, hardware, &mut record));
     let delays = log
         .entries()
         .into_iter()
@@ -151,11 +146,9 @@ fn journalled<T, S: AnalogSpace>(
     log: &mut JournalLog<Devices<S>>,
     body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut Hardware<'_, '_, S, Unmarked>) -> T,
 ) -> T {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = RunCounter::new(log);
-    with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-        .expect("each memory holds its block's window")
+    with_sensed_hardware(log, |hardware| body(&counter, hardware))
 }
 
 /// `procedure` and `expected`, each on a journal of its own over fresh

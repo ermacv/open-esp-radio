@@ -4,8 +4,8 @@
 use std::{collections::BTreeSet, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, JournalBlock, JournalLog, Region, Unmarked, Width};
-use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, Width};
+use oer_portable_values_address_space::Offset;
 
 use crate::registers::{
     InterruptEnable, InterruptEvents, LowPowerTimer, WifiWords, word_0058_opaque as mode,
@@ -15,13 +15,15 @@ use crate::{MacPowerInterruptRegisters, WifiPowerWords};
 /// The words up to the block's last.
 const WORDS: usize = 0x8d4 / 4;
 
-pub(crate) const REGION: Region = match Region::new("modem_pwr", Address::new(0x1000), WORDS * 4) {
-    Some(region) => region,
-    None => panic!("the block's words are a region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = WORDS * 4;
+}
 
 type Log = JournalLog<AsWritten, Unmarked>;
-type Placed<'l> = Hooked<'l, Log>;
+type Placed<'l> = Hooked<'l, Log, Unit>;
 
 /// The block's two owners.
 pub(crate) struct Owners<'l> {
@@ -29,14 +31,13 @@ pub(crate) struct Owners<'l> {
     pub(crate) power_interrupts: MacPowerInterruptRegisters<Placed<'l>>,
 }
 
-/// The owners over `memory` of `log`.
-pub(crate) fn owners(log: &Log, memory: JournalBlock) -> Owners<'_> {
-    const HOLDS: &str = "the memory holds the block";
+/// The owners over `log`.
+pub(crate) fn owners(log: &Log) -> Owners<'_> {
     Owners {
-        power: WifiPowerWords::new(WifiWords::new(Block::hooked(log, memory).expect(HOLDS))),
+        power: WifiPowerWords::new(WifiWords::new(Block::hooked_at(log, Unit))),
         power_interrupts: MacPowerInterruptRegisters::new(
-            InterruptEnable::new(Block::hooked(log, memory).expect(HOLDS)),
-            InterruptEvents::new(Block::hooked(log, memory).expect(HOLDS)),
+            InterruptEnable::new(Block::hooked_at(log, Unit)),
+            InterruptEvents::new(Block::hooked_at(log, Unit)),
         ),
     }
 }
@@ -44,36 +45,41 @@ pub(crate) fn owners(log: &Log, memory: JournalBlock) -> Owners<'_> {
 /// The words of a run, and what they held before it.
 pub(crate) struct Registers {
     log: Log,
-    memory: JournalBlock,
     before: Vec<u32>,
 }
 
 impl Registers {
     /// Every word `fill`.
     pub(crate) fn filled(fill: u32) -> Self {
-        let mut log = Log::new(AsWritten);
-        let memory = log.block(REGION, fill);
+        let log = Log::new(AsWritten);
+        log.fill(fill);
         Self {
             log,
-            memory,
             before: vec![fill; WORDS],
         }
     }
 
     /// The same, with `value` in the word at `offset`.
     pub(crate) fn with_power(self, offset: Offset, value: u32) -> Self {
-        self.log.write_at(self.memory, offset, Width::Word, value);
+        self.log.write_at(
+            oer_portable_machine_mmio::hook::Hook::memory::<Unit>(&self.log),
+            offset,
+            Width::Word,
+            value,
+        );
         let before = self.words();
         Self { before, ..self }
     }
 
     pub(crate) fn owners(&self) -> Owners<'_> {
-        owners(&self.log, self.memory)
+        owners(&self.log)
     }
 
     fn words(&self) -> Vec<u32> {
-        let mut memories = self.log.memories();
-        memories.pop().expect("the one memory").1
+        let block = self.owners();
+        let words = self.log.memories().pop().expect("the one memory").1;
+        drop(block);
+        words
     }
 
     /// Every changed word as its offset and what it holds now, in the order of the memory.

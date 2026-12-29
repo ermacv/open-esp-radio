@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
@@ -153,7 +153,6 @@ fn run_ours<'c>(
     case: Installed,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let individual = |octets| IndividualAddress::new(Eui48::new(octets)).ok_or("a station");
     let own = individual([2, 0, 0, 0, 0, 9])?;
@@ -166,19 +165,18 @@ fn run_ours<'c>(
     };
     let mut writes = LinkWrites::new();
     // The interface up to this key, over words of its own: what the port keeps of it.
-    let mut before = JournalLog::<_, Unmarked>::new(AsWritten);
-    let words_before = RadioMemories::new(&mut before, 0);
-    with_mac(&before, words_before, |registers| {
+    let before = JournalLog::<_, Unmarked>::new(AsWritten);
+    stand(&before, 0);
+    with_mac(&before, |registers| {
         writes.set_receive::<Minted, _>(
             registers,
             case.role,
             own,
             (receives, InterfaceProtection::Ccmp128(Spp::NotNegotiated)),
         );
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     let key = Ccmp128Key::new(&KEY);
-    with_mac(log, memories, |registers| {
+    with_mac(log, |registers| {
         let mac = registers;
         match case.whose {
             Whose::Pairwise(place) => {
@@ -192,8 +190,7 @@ fn run_ours<'c>(
             }
         }
         Ok::<_, &str>(())
-    })
-    .map_err(|error| format!("{error:?}"))??;
+    })?;
     Ok(Made::accesses(log))
 }
 

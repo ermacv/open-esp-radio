@@ -131,25 +131,22 @@ impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
     RadioAccess<crate::radio::phy::registers::journal::JournalPlacement<'a, A, J>>
 {
     /// Every part over its instance's memory of `log`.
-    fn hooked(
-        log: &'a oer_portable_machine_model::JournalLog<A, J>,
-        memories: crate::radio::phy::registers::journal::RadioMemories,
-    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+    fn hooked(log: &'a oer_portable_machine_model::JournalLog<A, J>) -> Self {
         use oer_ip_espressif_modem_pwr_block::registers::{
             InterruptEnable, InterruptEvents, LocalTime, WifiWords,
         };
         use oer_portable_machine_mmio::Block;
-        Ok(Self {
-            mac: Open::of_modelled(Mac::hooked(log, memories.wifi_mac)?),
-            power: WifiPowerWords::new(WifiWords::new(Block::hooked(log, memories.modem_pwr)?)),
-            baseband: NoiseFloor::new(Block::hooked(log, memories.wifi_bb)?),
-            baseband_rx: LowRateReceiver::new(Block::hooked(log, memories.wifi_bb)?),
+        Self {
+            mac: Open::of_modelled(Mac::hooked(log)),
+            power: WifiPowerWords::new(WifiWords::new(Block::hooked(log))),
+            baseband: NoiseFloor::new(Block::hooked(log)),
+            baseband_rx: LowRateReceiver::new(Block::hooked(log)),
             power_interrupts: MacPowerInterruptRegisters::new(
-                InterruptEnable::new(Block::hooked(log, memories.modem_pwr)?),
-                InterruptEvents::new(Block::hooked(log, memories.modem_pwr)?),
+                InterruptEnable::new(Block::hooked(log)),
+                InterruptEvents::new(Block::hooked(log)),
             ),
-            local_time: MacLocalTime::new(LocalTime::new(Block::hooked(log, memories.modem_pwr)?)),
-        })
+            local_time: MacLocalTime::new(LocalTime::new(Block::hooked(log))),
+        }
     }
 }
 

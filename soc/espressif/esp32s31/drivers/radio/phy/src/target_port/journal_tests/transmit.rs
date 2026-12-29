@@ -20,7 +20,6 @@ use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -419,10 +418,9 @@ fn a_conversion_never_ready_ends_after_its_poll() {
             1 + 2 + 20,
         ),
     ] {
-        let mut log = JournalLog::new(sampled(Conversion::Never, Samples::Constant(0), IDLE));
-        let memories = RadioMemories::new(&mut log, 0);
+        let log = JournalLog::new(sampled(Conversion::Never, Samples::Constant(0), IDLE));
         let mut record = PhyRecord::CLEAN;
-        let result = with_sensed_hardware(&log, memories, |hardware| {
+        let result = with_sensed_hardware(&log, |hardware| {
             crate::tx::sar::convert::<_, _>(
                 &log,
                 hardware,
@@ -432,8 +430,7 @@ fn a_conversion_never_ready_ends_after_its_poll() {
                 &mut record,
                 site,
             )
-        })
-        .expect("each memory holds its block's window");
+        });
         assert_eq!(result, Err(PhyFault));
         assert_eq!(
             record.last_cause(),

@@ -8,26 +8,29 @@ use oer_ip_espressif_usb_serial_jtag_block::{
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Region};
-use oer_portable_values_address_space::Address;
 use oer_portable_values_bounded::Set;
 
 use super::{Raised, UsbSerialJtag};
 
-const REGION: Region = match Region::new("USB_SERIAL_JTAG", Address::new(0x1000), SIZE) {
-    Some(region) => region,
-    None => panic!("the block's region"),
-};
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
+const REGION: Region = Region::of::<Unit>();
 
 type Log = JournalLog<UsbSerialJtag>;
 
-fn with(run: impl FnOnce(&UsbSerialJtag, Fifo<Hooked<'_, Log>>, Handler<Hooked<'_, Log>>)) {
-    let mut log = Log::new(UsbSerialJtag::new(REGION));
-    let block = log.block(REGION, 0);
-    let held = "the journal holds the block";
+fn with(
+    run: impl FnOnce(&UsbSerialJtag, Fifo<Hooked<'_, Log, Unit>>, Handler<Hooked<'_, Log, Unit>>),
+) {
+    let log = Log::new(UsbSerialJtag::new(REGION));
     run(
         log.answers(),
-        Fifo::new(Endpoint::new(Block::hooked(&log, block).expect(held))),
-        Handler::new(Events::new(Block::hooked(&log, block).expect(held))),
+        Fifo::new(Endpoint::new(Block::hooked_at(&log, Unit))),
+        Handler::new(Events::new(Block::hooked_at(&log, Unit))),
     );
 }
 

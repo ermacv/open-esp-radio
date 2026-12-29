@@ -2,29 +2,32 @@
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
+use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::pmu::PmuActiveCkPower;
-use oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION;
 use std::vec::Vec;
 
 use super::*;
 
 type Log = JournalLog<AsWritten, Unmarked>;
-type Parts<'l> = (PmuRadio<Hooked<'l, Log>>, PmuActiveCkPower<Hooked<'l, Log>>);
+type Parts<'l> = (
+    PmuRadio<Hooked<'l, Log, instances::Pmu>>,
+    PmuActiveCkPower<Hooked<'l, Log, instances::Pmu>>,
+);
 
 /// `run` over the PMU's two parts, every word `kept` by the reset.
 fn over(log: &mut Log, kept: u32, run: impl FnOnce(Parts<'_>)) {
-    let memory = log.block(REGION, kept);
+    log.fill(kept);
     let log = &*log;
     run((
-        PmuRadio::new(Block::hooked(log, memory).expect("the memory holds the block")),
-        PmuActiveCkPower::new(Block::hooked(log, memory).expect("the memory holds the block")),
+        PmuRadio::new(Block::hooked_at(log, instances::Pmu)),
+        PmuActiveCkPower::new(Block::hooked_at(log, instances::Pmu)),
     ));
 }
 
 /// What `operation` stores over words of `fill`: each word's offset and value, in their order.
 fn stores(
     fill: u32,
-    operation: impl for<'l> FnOnce(&mut RadioSupply<Hooked<'l, Log>>),
+    operation: impl for<'l> FnOnce(&mut RadioSupply<Hooked<'l, Log, instances::Pmu>>),
 ) -> Vec<(u32, u32)> {
     let mut log = Log::new(AsWritten);
     over(&mut log, fill, |(radio, _)| {

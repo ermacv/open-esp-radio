@@ -2,11 +2,12 @@
 //! journal, the words answered as written: each test reads the order of
 //! the stores, block by block and word by word, from the journal.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Watchdog, wdtconfig0, wdtwprotect};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{AsWritten, Direction, JournalBlock, JournalLog, offset};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
@@ -25,24 +26,11 @@ type Log = JournalLog<AsWritten>;
 /// SOURCE: ESP-IDF 4d80c1b2 `mwdt_ll.h:243` and `rwdt_ll.h:25-27`.
 const UNLOCK: u32 = 0x50D8_3AA1;
 
-/// The journal's four memories: both timer groups, the clock keeper and
-/// the LP watchdog block, each word filled with `fill`.
-struct Memories {
-    timg0: JournalBlock,
-    timg1: JournalBlock,
-    clkrst: JournalBlock,
-    lp_wdt: JournalBlock,
-}
-
-fn journal(fill: u32) -> (Log, Memories) {
-    let mut log = JournalLog::new(AsWritten);
-    let memories = Memories {
-        timg0: log.block(regions::timg0::REGION, fill),
-        timg1: log.block(regions::timg1::REGION, fill),
-        clkrst: log.block(regions::hp_sys_clkrst::REGION, fill),
-        lp_wdt: log.block(regions::lp_wdt::REGION, fill),
-    };
-    (log, memories)
+/// A journal whose every word is `fill`.
+fn journal(fill: u32) -> Log {
+    let log = JournalLog::new(AsWritten);
+    log.fill(fill);
+    log
 }
 
 /// A store, by its block's watchdog or word.
@@ -176,18 +164,12 @@ fn holds() -> Holds {
 
 #[test]
 fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
-    let (log, memories) = journal(0);
+    let log = journal(0);
     {
         let watchdogs = take_over(
-            MainWatchdog::new(Watchdog::new(
-                Block::hooked(&log, memories.timg0).expect("the words"),
-            )),
-            RtcWatchdog::new(LpWdt::new(
-                Block::hooked(&log, memories.lp_wdt).expect("the words"),
-            )),
-            SuperWatchdog::new(LpWdtSwd::new(
-                Block::hooked(&log, memories.lp_wdt).expect("the words"),
-            )),
+            MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0))),
+            RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt))),
+            SuperWatchdog::new(LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt))),
         );
         let taken = steps(&log);
         assert_eq!(
@@ -216,10 +198,11 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_hands_it_on_fed() {
 
 #[test]
 fn a_reset_that_is_asked_for_is_the_wide_one_after_the_short_hold() {
-    let (log, memories) = journal(0);
-    let _resets = reset_all(RtcWatchdog::new(LpWdt::new(
-        Block::hooked(&log, memories.lp_wdt).expect("the words"),
-    )));
+    let log = journal(0);
+    let _resets = reset_all(RtcWatchdog::new(LpWdt::new(Block::hooked_at(
+        &log,
+        instances::LpWdt,
+    ))));
     // The word halves the ticks.
     assert_eq!(steps(&log), arm(2_000, None, [RESET_RTC, OFF], 0));
 }
@@ -247,22 +230,18 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
             arm(1_365_795 >> 1, None, [RESET_RTC, OFF], u32::MAX),
         ),
     ] {
-        let (log, memories) = journal(fill);
-        let mut group0 = TimerGroup0Clock::new(HpSysClkrstTimg0::new(
-            Block::hooked(&log, memories.clkrst).expect("the words"),
-        ));
-        let group1 = TimerGroup1Clock::new(HpSysClkrstTimg1::new(
-            Block::hooked(&log, memories.clkrst).expect("the words"),
-        ));
-        let mut main0 = MainWatchdog::new(Watchdog::new(
-            Block::hooked(&log, memories.timg0).expect("the words"),
-        ));
-        let mut main1 = MainWatchdog::new(Watchdog::new(
-            Block::hooked(&log, memories.timg1).expect("the words"),
-        ));
-        let rtc = RtcWatchdog::new(LpWdt::new(
-            Block::hooked(&log, memories.lp_wdt).expect("the words"),
-        ));
+        let log = journal(fill);
+        let mut group0 = TimerGroup0Clock::new(HpSysClkrstTimg0::new(Block::hooked_at(
+            &log,
+            instances::HpSysClkrst,
+        )));
+        let group1 = TimerGroup1Clock::new(HpSysClkrstTimg1::new(Block::hooked_at(
+            &log,
+            instances::HpSysClkrst,
+        )));
+        let mut main0 = MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg0)));
+        let mut main1 = MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, instances::Timg1)));
+        let rtc = RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt)));
         let (_running, _armed) = arm_runtime(
             &mut group0,
             group1,
@@ -288,12 +267,10 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
         pin::pin,
         task::{Context, Poll, Waker},
     };
-    let (log, memories) = journal(0);
+    let log = journal(0);
     let clock = oer_portable_time_model::VirtualClock::<1>::new();
     let armed = super::arm(
-        RtcWatchdog::new(LpWdt::new(
-            Block::hooked(&log, memories.lp_wdt).expect("the words"),
-        )),
+        RtcWatchdog::new(LpWdt::new(Block::hooked_at(&log, instances::LpWdt))),
         holds(),
         HangReset::Rtc,
     );

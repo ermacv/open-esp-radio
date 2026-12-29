@@ -11,7 +11,6 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
     radio::phy::registers::journal::with_sensed_hardware,
 };
 
@@ -49,15 +48,13 @@ fn on<A: Answers, T>(
     log: &mut JournalLog<A>,
     run: impl FnOnce(&JournalLog<A>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(log, memories, |hardware| {
+    let result = with_sensed_hardware(log, |hardware| {
         // TSENS is held from the cold RF-init's acquisition on, as the
         // leaves run under it.
         run(log, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    });
     (result, record)
 }
 

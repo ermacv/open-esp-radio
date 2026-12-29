@@ -13,10 +13,12 @@
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
-use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{
+    Block, Instance,
+    hook::{Hook, Hooked},
+};
 use oer_portable_machine_model::{
-    Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, ReadTime, Region, Width,
-    Write, offset,
+    Access as Entry, Answers, Direction, JournalLog, Read, ReadTime, Region, Width, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
@@ -314,13 +316,9 @@ impl Answers for Stand {
 /// The journal with its four blocks placed.
 struct Board {
     log: JournalLog<Stand>,
-    spi0: JournalBlock,
-    spi1: JournalBlock,
-    keeper: JournalBlock,
-    cache: JournalBlock,
 }
 
-type Placed<'a> = Hooked<'a, JournalLog<Stand>>;
+type Placed<'a, I> = Hooked<'a, JournalLog<Stand>, I>;
 
 /// The flash clock the vendor's loader leaves: the CPU PLL divided by
 /// four.
@@ -382,20 +380,10 @@ impl Board {
     /// The words as the vendor's loader leaves them, with `clock` the
     /// flash clock.
     fn after_the_loader(clock: FlashClock) -> Self {
-        let mut log = JournalLog::new(Stand::new());
-        let spi0 = log.block(SPI0, 0);
-        let spi1 = log.block(SPI1, 0);
-        let keeper = log.block(KEEPER, 0);
-        let cache = log.block(CACHE, 0);
-        let board = Self {
-            log,
-            spi0,
-            spi1,
-            keeper,
-            cache,
-        };
+        let log = JournalLog::new(Stand::new());
+        let board = Self { log };
         for (offset, word) in SET_UP_WORDS {
-            board.write(board.spi0, offset, word);
+            board.write::<instances::Spi0>(offset, word);
         }
         board.spi0_view().modify_spi_mem_timing_cali(|w| {
             w.set_spi_mem_timing_clk_ena();
@@ -408,7 +396,7 @@ impl Board {
             (spi1_words::user2::OFFSET, 0x7000_0000),
             (spi1_words::timing_cali::OFFSET, 0),
         ] {
-            board.write(board.spi1, offset, word);
+            board.write::<instances::Spi1>(offset, word);
         }
         board.clock().set(clock);
         board
@@ -417,44 +405,51 @@ impl Board {
     /// The words a tuning leaves, as the probe's record of this board
     /// reads them after the bootstrap's.
     fn tuned(&self) {
-        self.write(self.spi0, spi_mem_din_mode::OFFSET, 0x0249_2492);
-        self.write(self.spi0, spi_mem_din_num::OFFSET, 0x0001_5555);
+        self.write::<instances::Spi0>(spi_mem_din_mode::OFFSET, 0x0249_2492);
+        self.write::<instances::Spi0>(spi_mem_din_num::OFFSET, 0x0001_5555);
         self.spi0_view().modify_spi_mem_timing_cali(|w| {
             w.set_spi_mem_timing_cali()
                 .set_spi_mem_extra_dummy_cyclelen(U32::constant::<2>());
         });
-        self.write(self.spi1, spi1_words::timing_cali::OFFSET, 0x0000_000a);
+        self.write::<instances::Spi1>(spi1_words::timing_cali::OFFSET, 0x0000_000a);
     }
 
-    fn write(&self, memory: JournalBlock, offset: usize, word: u32) {
+    fn write<I: Instance>(&self, offset: usize, word: u32) {
         let offset = Offset::of_usize(offset).expect("a block's offset");
-        self.log.write_at(memory, offset, Width::Word, word);
+        self.log
+            .write_at(self.log.memory::<I>(), offset, Width::Word, word);
     }
 
     /// The word at `offset` of `memory` as a read finds it now, unrecorded.
-    fn word(&self, memory: JournalBlock, offset: usize) -> u32 {
+    fn word<I: Instance>(&self, offset: usize) -> u32 {
         let offset = Offset::of_usize(offset).expect("a block's offset");
-        self.log.sample_at(memory, offset, Width::Word)
+        self.log
+            .sample_at(self.log.memory::<I>(), offset, Width::Word)
     }
 
-    fn spi0_view(&self) -> Spi0Flash<Placed<'_>> {
-        Spi0Flash::new(Block::hooked(&self.log, self.spi0).expect("the words"))
+    fn spi0_view(&self) -> Spi0Flash<Placed<'_, instances::Spi0>> {
+        Spi0Flash::new(Block::hooked_at(&self.log, instances::Spi0))
     }
 
-    fn flash(&self) -> Flash<Placed<'_>, Placed<'_>, Placed<'_>> {
+    fn flash(
+        &self,
+    ) -> Flash<
+        Placed<'_, instances::Spi0>,
+        Placed<'_, instances::Spi1>,
+        Placed<'_, instances::HpSysClkrst>,
+    > {
         Flash::new(
             FlashController::new(self.spi0_view()),
-            FlashCommandPort::new(Spi1Flash::new(
-                Block::hooked(&self.log, self.spi1).expect("the words"),
-            )),
+            FlashCommandPort::new(Spi1Flash::new(Block::hooked_at(&self.log, instances::Spi1))),
             self.clock(),
         )
     }
 
-    fn clock(&self) -> FlashControllerClock<Placed<'_>> {
-        FlashControllerClock::new(HpSysClkrstFlashClock::new(
-            Block::hooked(&self.log, self.keeper).expect("the words"),
-        ))
+    fn clock(&self) -> FlashControllerClock<Placed<'_, instances::HpSysClkrst>> {
+        FlashControllerClock::new(HpSysClkrstFlashClock::new(Block::hooked_at(
+            &self.log,
+            instances::HpSysClkrst,
+        )))
     }
 
     /// The writes made from the journal's entry `from` on: each one's
@@ -513,13 +508,13 @@ impl Board {
     fn assert_set_up(&self) {
         for (offset, word) in SET_UP_WORDS {
             assert_eq!(
-                self.word(self.spi0, offset),
+                self.word::<instances::Spi0>(offset),
                 word,
                 "SPI0's word at {offset:#x}"
             );
         }
         assert_eq!(
-            self.word(self.spi1, spi1_words::clock::OFFSET),
+            self.word::<instances::Spi1>(spi1_words::clock::OFFSET),
             0x8000_0000,
             "SPI1's clock"
         );
@@ -527,7 +522,7 @@ impl Board {
         assert!(timing.spi_mem_timing_clk_ena() && !timing.spi_mem_timing_cali());
         assert_eq!(timing.spi_mem_extra_dummy_cyclelen().get(), 0);
         assert_eq!(
-            self.word(self.spi1, spi1_words::timing_cali::OFFSET),
+            self.word::<instances::Spi1>(spi1_words::timing_cali::OFFSET),
             0,
             "SPI1's timing"
         );
@@ -545,10 +540,11 @@ const OPEN: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0x4000_0005);
 const CLOSED: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0xc000_0005);
 
 impl Board {
-    fn cache(&self) -> L1Cache<Placed<'_>> {
-        L1Cache::new(CacheBoot::new(
-            Block::hooked(&self.log, self.cache).expect("the words"),
-        ))
+    fn cache(&self) -> L1Cache<Placed<'_, instances::Cache>> {
+        L1Cache::new(CacheBoot::new(Block::hooked_at(
+            &self.log,
+            instances::Cache,
+        )))
     }
 
     /// Core 0's instruction fetch now.
@@ -560,7 +556,11 @@ impl Board {
     fn drive<T>(
         &self,
         operation: impl FnOnce(
-            &mut Flash<Placed<'_>, Placed<'_>, Placed<'_>>,
+            &mut Flash<
+                Placed<'_, instances::Spi0>,
+                Placed<'_, instances::Spi1>,
+                Placed<'_, instances::HpSysClkrst>,
+            >,
             &BootDeadline<'_, ReadTime<'_, Stand>>,
         ) -> T,
     ) -> T {
@@ -592,7 +592,7 @@ impl Board {
         let spi0 = self.spi0_view();
         let mode = spi0.read_spi_mem_din_mode();
         let num = spi0.read_spi_mem_din_num();
-        let spi1 = Spi1Flash::new(Block::hooked(&self.log, self.spi1).expect("the words"));
+        let spi1 = Spi1Flash::new(Block::hooked_at(&self.log, instances::Spi1));
         (
             InputTiming {
                 din_mode: mode.spi_mem_din0_mode(),
@@ -606,7 +606,9 @@ impl Board {
 }
 
 /// Core 0's fetch suspended over a cache whose every flag comes.
-fn suspend<'a, 'b>(cache: &'a mut L1Cache<Placed<'b>>) -> Suspended<'a, CORE_0, Placed<'b>> {
+fn suspend<'a, 'b>(
+    cache: &'a mut L1Cache<Placed<'b, instances::Cache>>,
+) -> Suspended<'a, CORE_0, Placed<'b, instances::Cache>> {
     cache
         .instruction_cache::<CORE_0>()
         .shut()
@@ -668,20 +670,20 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
             }) as fn(&Board),
         ),
         ("a divided clock on SPI1", |board| {
-            board.write(board.spi1, spi1_words::clock::OFFSET, 0x0003_0103);
+            board.write::<instances::Spi1>(spi1_words::clock::OFFSET, 0x0003_0103);
         }),
         ("the timing of a tuning before", Board::tuned),
         ("an input's delay on SPI0 alone", |board| {
-            board.write(board.spi0, spi_mem_din_mode::OFFSET, 0x0249_2492);
+            board.write::<instances::Spi0>(spi_mem_din_mode::OFFSET, 0x0249_2492);
         }),
         ("the extra dummy on SPI1 alone", |board| {
-            board.write(board.spi1, spi1_words::timing_cali::OFFSET, 0x0000_000a);
+            board.write::<instances::Spi1>(spi1_words::timing_cali::OFFSET, 0x0000_000a);
         }),
         ("the MMU's pages of the reset", |board| {
-            board.write(board.spi0, spi_mem_mmu_power_ctrl::OFFSET, 0x1320_0000);
+            board.write::<instances::Spi0>(spi_mem_mmu_power_ctrl::OFFSET, 0x1320_0000);
         }),
         ("the interface closed", |board| {
-            board.write(board.spi0, spi_mem_cache_fctrl::OFFSET, 0xc000_0005);
+            board.write::<instances::Spi0>(spi_mem_cache_fctrl::OFFSET, 0xc000_0005);
         }),
     ] {
         let board = Board::after_the_loader(START_CLOCK);
@@ -822,7 +824,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
         w.set_spi_mem_cs_setup_time(U32::constant::<1>());
     });
     board.log.answers().transfers.set(NEVER);
-    let found = board.word(board.spi0, spi_mem_ctrl2::OFFSET);
+    let found = board.word::<instances::Spi0>(spi_mem_ctrl2::OFFSET);
     let from = board.entries();
     assert_eq!(board.take(), Err(NOT_AT_REST));
     assert_eq!(
@@ -831,7 +833,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
         "closed, and opened as it was; nothing else, the clock neither"
     );
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
-    assert_eq!(board.word(board.spi0, spi_mem_ctrl2::OFFSET), found);
+    assert_eq!(board.word::<instances::Spi0>(spi_mem_ctrl2::OFFSET), found);
     assert_eq!(board.clock().read(), LOADER_CLOCK);
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     // Once its transfers end, the same take sets it up.

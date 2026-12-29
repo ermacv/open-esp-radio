@@ -3,17 +3,15 @@
 //! while its write-protect word holds the key.
 
 use core::cell::Cell;
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{
-    Answers, Direction, JournalBlock, JournalLog, Read, Unmarked, Write, offset,
-};
+use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
     LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
 };
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
@@ -101,14 +99,14 @@ impl Answers for Protection {
 
 type Log = JournalLog<Protection, Unmarked>;
 
-fn journal(fill: u32) -> (Log, JournalBlock) {
-    let mut log = JournalLog::new(Protection::new(fill));
-    let memory = log.block(regions::lp_wdt::REGION, fill);
-    (log, memory)
+fn journal(fill: u32) -> Log {
+    let log = JournalLog::new(Protection::new(fill));
+    log.fill(fill);
+    log
 }
 
-fn rtc(log: &Log, memory: JournalBlock) -> LpWdt<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
-    LpWdt::new(Block::hooked(log, memory).expect("the words"))
+fn rtc(log: &Log) -> LpWdt<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::LpWdt>> {
+    LpWdt::new(Block::hooked_at(log, instances::LpWdt))
 }
 
 /// What a store did, word by word.
@@ -197,8 +195,8 @@ const NEXT: Stage1 = Stage1 {
 
 #[test]
 fn a_second_stage_has_its_hold_as_it_is_and_one_that_was_on_goes_off_without_it() {
-    let (log, memory) = journal(0);
-    let armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, Some(NEXT));
+    let log = journal(0);
+    let armed = RtcWatchdog::new(rtc(&log)).arm(ONE, Some(NEXT));
     assert_eq!(
         steps(&log)[1..4],
         [
@@ -213,13 +211,13 @@ fn a_second_stage_has_its_hold_as_it_is_and_one_that_was_on_goes_off_without_it(
         ]
     );
     let _again = armed.disarm().arm(ONE, None);
-    assert_eq!(rtc(&log, memory).read_config0().wdt_stg1().get(), 0);
+    assert_eq!(rtc(&log).read_config0().wdt_stg1().get(), 0);
 }
 
 #[test]
 fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
-    let (log, memory) = journal(0);
-    let _armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, None);
+    let log = journal(0);
+    let _armed = RtcWatchdog::new(rtc(&log)).arm(ONE, None);
     assert_eq!(
         steps(&log),
         [
@@ -245,8 +243,8 @@ fn an_arm_writes_the_hold_and_the_action_before_the_feed_and_the_enable_last() {
 
 #[test]
 fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
-    let (log, memory) = journal(u32::MAX);
-    let armed = RtcWatchdog::new(rtc(&log, memory)).arm(
+    let log = journal(u32::MAX);
+    let armed = RtcWatchdog::new(rtc(&log)).arm(
         Stage0 {
             hold: HOLD,
             action: StageAction::ResetSystem,
@@ -254,7 +252,7 @@ fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
         Some(NEXT),
     );
     let _disarmed = armed.disarm();
-    let words = rtc(&log, memory);
+    let words = rtc(&log);
     let config = words.read_config0();
     assert!(!config.wdt_en());
     assert!(!config.wdt_flashboot_mod_en());
@@ -265,8 +263,8 @@ fn a_disarm_clears_the_enable_and_the_protection_and_keeps_the_action() {
 
 #[test]
 fn a_feed_lies_between_the_key_and_the_lock() {
-    let (log, memory) = journal(0);
-    let mut armed = RtcWatchdog::new(rtc(&log, memory)).arm(ONE, None);
+    let log = journal(0);
+    let mut armed = RtcWatchdog::new(rtc(&log)).arm(ONE, None);
     let armed_steps = steps(&log).len();
     armed.feed();
     assert_eq!(
@@ -277,11 +275,9 @@ fn a_feed_lies_between_the_key_and_the_lock() {
 
 #[test]
 fn the_super_watchdog_s_automatic_feed_is_set_inside_its_own_key() {
-    let (log, memory) = journal(0);
-    SuperWatchdog::new(LpWdtSwd::new(
-        Block::hooked(&log, memory).expect("the words"),
-    ))
-    .feed_automatically();
+    let log = journal(0);
+    SuperWatchdog::new(LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt)))
+        .feed_automatically();
     assert_eq!(
         steps(&log),
         [
@@ -290,7 +286,7 @@ fn the_super_watchdog_s_automatic_feed_is_set_inside_its_own_key() {
             Step::SuperKey(0)
         ]
     );
-    let words = LpWdtSwd::new(Block::hooked(&log, memory).expect("the words"));
+    let words = LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt));
     assert!(words.read_swd_config().swd_auto_feed_en());
 }
 
@@ -298,12 +294,12 @@ fn the_super_watchdog_s_automatic_feed_is_set_inside_its_own_key() {
 fn a_store_without_the_key_is_lost() {
     // The model's own check: the RTC watchdog's key does not open the
     // super watchdog's word, and a locked word keeps what it held.
-    let (log, memory) = journal(0);
-    let mut words = rtc(&log, memory);
+    let log = journal(0);
+    let mut words = rtc(&log);
     words.modify_wprotect(|w| {
         w.set_wdt_wkey(WdtWkey::Unlock);
     });
-    let mut swd = LpWdtSwd::new(Block::hooked(&log, memory).expect("the words"));
+    let mut swd = LpWdtSwd::new(Block::hooked_at(&log, instances::LpWdt));
     swd.modify_swd_config(|w| {
         w.set_swd_auto_feed_en();
     });

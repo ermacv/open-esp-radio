@@ -76,6 +76,7 @@
 //! struct Unbound;
 //! impl Instance for Unbound {
 //!     const BASE: usize = 0x1000;
+//!     const BYTES: usize = 0x1000;
 //! }
 //! fn serves(_: impl InterruptSources) {}
 //! fn bind(part: InterruptEvents<At<Unbound>>) {

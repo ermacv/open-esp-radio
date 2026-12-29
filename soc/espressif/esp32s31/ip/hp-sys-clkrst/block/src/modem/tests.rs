@@ -2,7 +2,7 @@
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
-use oer_soc_espressif_esp32s31_testing_models::regions::hp_sys_clkrst::REGION;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::*;
 
@@ -10,13 +10,19 @@ use super::*;
 fn stores(
     found: u32,
     change: impl for<'l> FnOnce(
-        &mut ModemClocks<oer_portable_machine_mmio::hook::Hooked<'l, JournalLog<AsWritten>>>,
+        &mut ModemClocks<
+            oer_portable_machine_mmio::hook::Hooked<
+                'l,
+                JournalLog<AsWritten>,
+                instances::HpSysClkrst,
+            >,
+        >,
     ),
 ) -> std::vec::Vec<(u32, u32)> {
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(REGION, found);
+    let log = JournalLog::new(AsWritten);
+    log.fill(found);
     change(&mut ModemClocks::new(HpSysClkrstRadio::new(
-        Block::hooked(&log, memory).expect("the memory holds the part"),
+        Block::hooked_at(&log, instances::HpSysClkrst),
     )));
     let written = log.accesses().into_iter();
     written
@@ -66,11 +72,12 @@ fn a_change_of_the_source_keeps_the_word_s_other_bits() {
 #[test]
 fn the_register_bus_is_one_bit() {
     for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(AsWritten);
-        let memory = log.block(REGION, fill);
-        let mut clocks = ModemClocks::new(HpSysClkrstRadio::new(
-            Block::hooked(&log, memory).expect("the memory holds the part"),
-        ));
+        let log = JournalLog::new(AsWritten);
+        log.fill(fill);
+        let mut clocks = ModemClocks::new(HpSysClkrstRadio::new(Block::hooked_at(
+            &log,
+            instances::HpSysClkrst,
+        )));
         clocks.open_register_bus();
         clocks.close_register_bus();
         let written: std::vec::Vec<(u32, u32)> = log

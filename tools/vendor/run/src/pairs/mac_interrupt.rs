@@ -15,7 +15,6 @@ use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{HandlerRaise, mac_entry};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -108,14 +107,12 @@ fn run_ours<'c>(
     _: Causes,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_mac_parts(log, memories, |mut parts| {
+    with_mac_parts(log, |mut parts| {
         let _leaves = mac_entry(&mut parts.events, &mut Hears);
         // Before the MAC is let go, which stops its timers.
-        Made::accesses(log)
+        Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))
 }
 
 /// How ours differs from the vendor's `wDev_ProcessFiq`, computed from the vendor's steps:

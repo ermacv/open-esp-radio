@@ -17,7 +17,6 @@ use oer_protocols_ieee80211_wire::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
@@ -93,7 +92,6 @@ fn run_ours<'c>(
     Entry(entry): Entry,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let agreement = SupportedBlockAck::<Minted>::new(
         IndividualAddress::new(Eui48::new(PEER)).ok_or("the peer is a station")?,
@@ -102,10 +100,9 @@ fn run_ours<'c>(
         WindowWithin::<64>::WHOLE,
     );
     let at = Index::<8>::try_from_byte(entry).ok_or("the bank has the entry")?;
-    with_mac(log, memories, |registers| {
+    with_mac(log, |registers| {
         writes::add_agreement(registers, VifRole::Station, AgreementAt::at(at), &agreement);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    });
     Ok(Made::accesses(log))
 }
 

@@ -64,14 +64,14 @@ pub trait ClocksGroup<P> {}
 impl<Q: Placement> ClocksGroup<At<instances::Timg0>> for TimerGroup0Clock<Q> {}
 impl<Q: Placement> ClocksGroup<At<instances::Timg1>> for TimerGroup1Clock<Q> {}
 
-/// A test's memory stands in for either group.
+/// A test's memory of a group stands in for that one.
 #[cfg(any(test, feature = "test-support"))]
 mod modelled {
-    use super::{ClocksGroup, Placement, TimerGroup0Clock, TimerGroup1Clock};
+    use super::{ClocksGroup, Placement, TimerGroup0Clock, TimerGroup1Clock, instances};
     use oer_portable_machine_mmio::hook::{Hook, Hooked};
 
-    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H>> for TimerGroup0Clock<Q> {}
-    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H>> for TimerGroup1Clock<Q> {}
+    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H, instances::Timg0>> for TimerGroup0Clock<Q> {}
+    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H, instances::Timg1>> for TimerGroup1Clock<Q> {}
 }
 
 /// Timer group one's clock and reset word, as the split gives it.

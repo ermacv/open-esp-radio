@@ -25,7 +25,6 @@ use oer_ip_espressif_fe_model::power_detector::SarScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -251,7 +250,6 @@ fn over<A: Answers, T>(
         &mut PhyState,
     ) -> T,
 ) -> Ran<T> {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
@@ -259,10 +257,9 @@ fn over<A: Answers, T>(
         log,
         edges: std::vec::Vec::new(),
     };
-    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+    let answer = with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(log, hardware, &mut grant, &mut state))
-    })
-    .expect("each memory holds its block's window");
+    });
     Ran {
         answer,
         state,
@@ -625,15 +622,14 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
     let first = program(&mut log, transmit_due, THRESHOLD);
     assert!(first.answer.is_ok(), "{:?}", first.answer);
     let after = first.state;
-    let mut log = JournalLog::new(ready());
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(ready());
     let mut state = after;
     let decided = vendor_decided(&state, Measured::new(temperature_of(&state)), THRESHOLD);
     let mut grant = Grant {
         log: &log,
         edges: std::vec::Vec::new(),
     };
-    let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+    let answer = with_sensed_hardware(&log, |hardware: &mut Hardware<'_, '_, _>| {
         calibration::<_, _, _, _>(
             &log,
             hardware,
@@ -643,8 +639,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
             TUNED,
             decided.calibration(),
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(answer, Ok(CalibrationProgress::default()));
     assert!(grant.edges.is_empty());
     assert!(log.accesses().is_empty());
@@ -1842,18 +1837,17 @@ fn passed(
     prepare: impl FnOnce(&mut PhyState),
     how: Decide,
 ) -> crate::tracking::parameters::PhyParamTrackingOutcome {
-    let mut log = JournalLog::new(models(|devices| {
+    let log = JournalLog::new(models(|devices| {
         devices.fe.frequency = FrequencySynthesizer::with_readiness(
             0,
             FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
         );
     }));
-    let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
     let decided = decided(&state, Measured::new(temperature_of(&state)), how);
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         crate::target_port::pass::pass::<_, _, _, _>(
             &crate::journal_runs::RunCounter::new(log),
             hardware,
@@ -1864,7 +1858,6 @@ fn passed(
             decided,
         )
     })
-    .expect("each memory holds its block's window")
     .expect("the pass ends")
 }
 

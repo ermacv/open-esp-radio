@@ -413,7 +413,7 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             "/// The `{0}` instance as a type: `oer_portable_machine_mmio::At<{1}>` is the\n\
              /// place of its device registers.\npub struct {1};\n\n\
              impl oer_portable_machine_mmio::Instance for {1} {{\n\
-             const BASE: usize = {2}::BASE;\n}}\n",
+             const BASE: usize = {2}::BASE;\n    const BYTES: usize = {2}::SIZE;\n}}\n",
             instance.name,
             names::camel(&instance.name),
             names::ident(&names::snake(&instance.name)),

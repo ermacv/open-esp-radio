@@ -16,7 +16,6 @@ use oer_portable_memory_dma::{arena::Arena, placed::SharedPlaced};
 use oer_portable_memory_placement::{OfOneTest as _, Own, own_series};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptor;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::{Devices, Made, Pair, Pointee, Start, Step};
 
@@ -66,7 +65,6 @@ fn run_ours<'c>(
     _case: Cold,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
     let (arena, fresh) = Arena::<Rx, PLACE>::claim(Own::right());
     let ring: Vec<_> = fresh.into_iter().collect();
@@ -74,8 +72,7 @@ fn run_ours<'c>(
         [const { WifiRxDmaDescriptor::zeroed() }; DESCRIPTORS],
     ));
     let (table, _device) = SharedPlaced::host_beside(table, HEAD);
-    let walker = ReceiveWalker::hooked(log, memories.wifi_mac(), Limits::round(MEMORY))
-        .map_err(|error| format!("{error:?}"))?;
+    let walker = ReceiveWalker::hooked(log, Limits::round(MEMORY));
     let parts = RxRingParts {
         table: RxTable::new(table),
         walker,
@@ -83,10 +80,13 @@ fn run_ours<'c>(
         ring: ring.try_into().map_err(|_| "a buffer a descriptor")?,
     };
     let mut place = MaybeUninit::uninit();
-    with_open(log, memories.wifi_mac(), |mac| {
-        let _published = RxRing::publish_cold::<SIZE>(&mut place, parts, mac);
-    })
-    .map_err(|error| format!("{error:?}"))?;
+    with_open(
+        log,
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
+        |mac| {
+            let _published = RxRing::publish_cold::<SIZE>(&mut place, parts, mac);
+        },
+    );
     Ok(Made::accesses(log))
 }
 

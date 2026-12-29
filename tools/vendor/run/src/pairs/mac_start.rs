@@ -28,7 +28,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -266,9 +265,8 @@ fn run_ours<'c>(
     _case: Cold,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_mac_parts(log, memories, |mut parts| {
+    with_mac_parts(log, |mut parts| {
         let config = MacColdStartConfig {
             addresses: oer_ip_espressif_wifi_mac_block::Addresses {
                 station: MacAddress::new(STATION),
@@ -291,7 +289,6 @@ fn run_ours<'c>(
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))?
 }
 
 /// The words of the MAC's block the expectation names, by their offsets.

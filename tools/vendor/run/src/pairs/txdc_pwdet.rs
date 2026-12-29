@@ -13,7 +13,6 @@ use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
 use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -111,24 +110,21 @@ fn run_ours<'c>(
     _case: Use,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         within(TxDcPwdetFields::new(hardware), |level| {
             front_end_baseband(level.registers()).configure_txdc_power_detector_sar();
             Ok::<(), oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault>(())
         })
         .map_err(|fault| format!("{fault:?}"))
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|()| super::Made::accesses(log))
 }
 
 /// Whether `step` accesses `fe` at `offset` in `direction`.
 fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
     matches!(step, Step::Access(access)
-        if access.region.name() == "fe" && access.offset == offset && access.direction == direction)
+        if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION && access.offset == offset && access.direction == direction)
 }
 
 /// How ours differs from the vendor's `phy_txdc_cal_pwdet_init`, computed

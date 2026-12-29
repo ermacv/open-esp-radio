@@ -49,10 +49,10 @@ fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
             [
                 // The front end's reset pulsed (`phy_fe_txrx_reset`), which a registration does not
                 // do: it ends with its two bits set, and nothing of ours clears them.
-                "fe+0x440 0x00000000 -> 0x06000000",
+                "Fe+0x440 0x00000000 -> 0x06000000",
                 // The 11b receiver's window: `phy_bb_agc_reg_update` stores the whole word behind
                 // `phy_reg_update_new` here, and before it in a registration.
-                "wifi_bb+0x104 0x06acc7c0 -> 0x06acc7c8",
+                "WifiBb+0x104 0x06acc7c0 -> 0x06acc7c8",
                 // The TX capacitance: a tuning leaves its first image, under 0xc0, and the wake the
                 // two nibbles of the channel's group (`phy_set_txcap_reset`).
                 "ByteAddress { block: 107, index: 2 } Some(199) -> 0xd7",

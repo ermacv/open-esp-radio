@@ -1,12 +1,12 @@
 use super::*;
 use crate::ours::Counting;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 
 fn of(case: Case) -> Vec<Step> {
-    let mut log = JournalLog::marked(models(case));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::marked(models(case));
+    stand(&log, 0);
     let counter = Counting::new(&log);
-    let made = run_ours(case, &counter, &log, memories).expect("our side runs");
+    let made = run_ours(case, &counter, &log).expect("our side runs");
     made.left
 }
 

@@ -10,7 +10,6 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, AsWritten, Entry, JournalLog, RunInstant};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -308,15 +307,13 @@ pub(crate) const LONGEST: Synthesizer = Synthesizer {
 pub(crate) const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
 
 fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
-    let mut log = JournalLog::new(devices);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(devices);
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             set_frequency::<_>(&log, hardware, REQUEST, &mut record, SITE)
         })
-        .expect("each memory holds its block's window")
     };
     Direct {
         result,
@@ -601,11 +598,10 @@ fn table(
     frequency: TableFrequency,
     ready: FrequencyReadiness,
 ) -> (Result<(), PhyFault>, PhyRecord, RunInstant, Vec<Access>) {
-    let mut log = JournalLog::new(ready_as(idle(), ready));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(ready_as(idle(), ready));
     let counter = &log;
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(&log, memories, |hardware| {
+    let result = with_sensed_hardware(&log, |hardware| {
         set_table_frequency::<_>(
             counter,
             hardware,
@@ -613,8 +609,7 @@ fn table(
             &mut record,
             WaitSite::RxGainFrequency,
         )
-    })
-    .expect("each memory holds its block's window");
+    });
     (result, record, counter.time().now(), log.accesses())
 }
 
@@ -659,11 +654,10 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
 fn nrx_write(mhz: Option<u16>) -> Access {
     use oer_ip_espressif_wifi_bb_block::channel::ReceiverMhz;
     use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel;
-    let mut log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
     let counter = &log;
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(&log, memories, |hardware| {
+    let result = with_sensed_hardware(&log, |hardware| {
         baseband_channel(hardware).initialize_receiver_frequency();
         match mhz {
             None => set_table_frequency::<_>(
@@ -678,8 +672,7 @@ fn nrx_write(mhz: Option<u16>) -> Access {
                 Ok(())
             }
         }
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(result, Ok(()));
     log.accesses()
         .last()
@@ -905,11 +898,9 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
         log: &mut JournalLog<Devices<S>>,
         body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>),
     ) {
-        let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let counter = RunCounter::new(log);
-        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-            .expect("each memory holds its block's window");
+        with_sensed_hardware(log, |hardware| body(&counter, hardware));
     }
     let difference = compare_runs_by(
         || Synthesizer::SHORT.models(AT_ONCE),
@@ -1019,22 +1010,18 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
         make,
         bus_view,
         |log: &mut Log| {
-            let memories = RadioMemories::new(log, 0);
             let log = &*log;
             let counter = RunCounter::new(log);
             let mut record = PhyRecord::CLEAN;
-            let search = with_sensed_hardware(log, memories, |hardware| {
+            let search = with_sensed_hardware(log, |hardware| {
                 track_cap::<_>(&counter, hardware, &mut record, SITE)
-            })
-            .expect("each memory holds its block's window");
+            });
             searched.set(Some((search, record)));
         },
         |log: &mut Log| {
-            let memories = RadioMemories::new(log, 0);
             let log = &*log;
             let counter = RunCounter::new(log);
-            with_sensed_hardware(log, memories, |hardware| vendor_track(&counter, hardware))
-                .expect("each memory holds its block's window");
+            with_sensed_hardware(log, |hardware| vendor_track(&counter, hardware));
         },
     );
     assert_eq!(difference, None);
@@ -1054,7 +1041,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
 /// distance from the initial one.
 #[test]
 fn the_tracking_search_selects_the_mean_of_the_accepted() {
-    let mut log = JournalLog::new(
+    let log = JournalLog::new(
         Synthesizer {
             lock: Lock::SeenAt(0),
             calibrated: 100,
@@ -1063,14 +1050,12 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
         }
         .models(AT_ONCE),
     );
-    let memories = RadioMemories::new(&mut log, 0);
     let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             track_cap::<_>(&log, hardware, &mut record, SITE)
         })
-        .expect("each memory holds its block's window")
     }
     .expect("done");
     let mut codes = programmed(&bus_commands(&log.accesses()));
@@ -1089,15 +1074,13 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
 /// bus's fault, its byte and the site given in the record.
 #[test]
 fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
-    let mut log = JournalLog::new(Synthesizer::SHORT.models(HostScript::StuckFrom(0)));
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = JournalLog::new(Synthesizer::SHORT.models(HostScript::StuckFrom(0)));
     let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             track_cap::<_>(&log, hardware, &mut record, WaitSite::TrackingRfpll)
         })
-        .expect("each memory holds its block's window")
     };
     assert_eq!(search, Err(PhyFault));
     assert_eq!(

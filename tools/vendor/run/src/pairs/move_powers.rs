@@ -11,7 +11,6 @@ use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -51,16 +50,14 @@ fn run_ours<'c>(
     _case: Quiet,
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_mac_parts(log, memories, |parts| {
+    with_mac_parts(log, |parts| {
         let mut open = OpenMac::for_journal(parts.access);
         open.set_powers(&super::mac_start::powers());
         open.resume();
         // Before the MAC is let go, which stops its timers.
-        Made::accesses(log)
+        Ok(Made::accesses(log))
     })
-    .map_err(|error| format!("{error:?}"))
 }
 
 /// How ours differs from the vendor's `hal_init_tx_pwr`, computed from the vendor's steps:

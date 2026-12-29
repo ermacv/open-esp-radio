@@ -9,12 +9,9 @@ use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::SkipClock;
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_hal::radio::{
-    ieee80211::{
-        init::MacDelayEntropy,
-        registers::journal::{MacParts, with_mac_parts},
-    },
-    phy::registers::journal::RadioMemories,
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
+    init::MacDelayEntropy,
+    registers::journal::{MacParts, with_mac_parts},
 };
 
 use super::*;
@@ -66,13 +63,12 @@ fn preparing(
     clock: &SkipClock,
     deadline: Duration,
 ) -> (Result<(), NotReady>, u32, Duration) {
-    let mut log: JournalLog<Edge, Unmarked> = JournalLog::new(Edge {
+    let log: JournalLog<Edge, Unmarked> = JournalLog::new(Edge {
         at,
         looks: Cell::new(0),
     });
-    let memories = RadioMemories::new(&mut log, 0);
     let began = clock.now();
-    let answer = with_mac_parts(&log, memories, |parts| {
+    let answer = with_mac_parts(&log, |parts| {
         let MacParts {
             access, mut walker, ..
         } = parts;
@@ -95,8 +91,7 @@ fn preparing(
             Poll::Ready(answer) => answer.map(|_| ()).map_err(|(_halted, why)| why),
             Poll::Pending => panic!("a clock that skips its waits is waited for"),
         }
-    })
-    .expect("each memory holds its block's window");
+    });
     let looks = log.answers().looks.get() - 1;
     let took = clock.now().saturating_duration_since(began);
     (answer, looks, took)

@@ -12,9 +12,8 @@ use std::vec::Vec;
 
 use oer_ip_espressif_tsens_block::registers::{Control, SIZE, clk_conf, ctrl};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Region, Write};
+use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
 use oer_portable_time_values::Duration;
-use oer_portable_values_address_space::Address;
 
 use super::*;
 
@@ -78,7 +77,7 @@ type Log = JournalLog<Chip>;
 struct Wired<'l>(&'l Log);
 
 impl<'l> Supply for Wired<'l> {
-    type Place = Hooked<'l, Log>;
+    type Place = Hooked<'l, Log, Unit>;
 
     fn power_side_on(&mut self, settle: impl FnOnce()) {
         self.0.answers().step(Step::SideHeld);
@@ -112,15 +111,18 @@ fn end<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+/// The tests' instance of the block.
+pub(crate) struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = SIZE;
+}
+
 /// `body` with the sensor, untouched, what it stands on, and the time.
-fn with(body: impl for<'l> FnOnce(&'l Log, &mut Sensor<Hooked<'l, Log>>, &mut Wired<'l>)) {
-    let mut log = Log::new(Chip::default());
-    let region = Region::new("TSENS", Address::new(0x1000), SIZE).expect("the block's region");
-    let memory = log.block(region, 0);
+fn with(body: impl for<'l> FnOnce(&'l Log, &mut Sensor<Hooked<'l, Log, Unit>>, &mut Wired<'l>)) {
+    let log = Log::new(Chip::default());
     let log = &log;
-    let mut sensor = Sensor::new(Control::new(
-        Block::hooked(log, memory).expect("the block's memory"),
-    ));
+    let mut sensor = Sensor::new(Control::new(Block::hooked_at(log, Unit)));
     body(log, &mut sensor, &mut Wired(log));
 }
 
@@ -230,7 +232,9 @@ fn waited(log: &Log, powered: &mut Powered<'_, Wired<'_>>) -> Duration {
 
 fn passed(log: &Log, time: Duration) {
     log.time()
-        .advance(u32::try_from(time.as_micros()).expect("a test's time"));
+        .advance(oer_portable_machine_model::RunDuration::from_micros(
+            time.as_micros(),
+        ));
 }
 
 const NOTHING: Duration = Duration::from_micros(0);

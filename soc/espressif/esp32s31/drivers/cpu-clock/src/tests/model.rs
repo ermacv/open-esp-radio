@@ -20,7 +20,7 @@ use std::{vec, vec::Vec};
 
 use oer_portable_machine_model::{Answers, Read, Region, RunInstant, Write};
 use oer_portable_time_values::Duration;
-use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
@@ -32,33 +32,10 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::{PmuActiveCkPower, imm_hp_ck_power_1},
 };
 
-/// A region of the image's address space: an instance's base and bytes.
-const fn region(name: &'static str, base: usize, bytes: usize) -> Region {
-    match Address::of_usize(base) {
-        Some(base) => match Region::new(name, base, bytes) {
-            Some(region) => region,
-            None => panic!("an instance ends inside the 32-bit space"),
-        },
-        None => panic!("an instance's base fits 32 bits"),
-    }
-}
-
-pub const HP_SYS_CLKRST: Region = region(
-    "hp_sys_clkrst",
-    instances::hp_sys_clkrst::BASE,
-    instances::hp_sys_clkrst::SIZE,
-);
-pub const LP_AON_CLKRST: Region = region(
-    "lp_aon_clkrst",
-    instances::lp_aon_clkrst::BASE,
-    instances::lp_aon_clkrst::SIZE,
-);
-pub const HP_ALIVE_SYS: Region = region(
-    "hp_alive_sys",
-    instances::hp_alive_sys::BASE,
-    instances::hp_alive_sys::SIZE,
-);
-pub const PMU: Region = region("pmu", instances::pmu::BASE, instances::pmu::SIZE);
+pub const HP_SYS_CLKRST: Region = Region::of::<instances::HpSysClkrst>();
+pub const LP_AON_CLKRST: Region = Region::of::<instances::LpAonClkrst>();
+pub const HP_ALIVE_SYS: Region = Region::of::<instances::HpAliveSys>();
+pub const PMU: Region = Region::of::<instances::Pmu>();
 
 const fn offset(bytes: usize) -> Offset {
     match Offset::of_usize(bytes) {

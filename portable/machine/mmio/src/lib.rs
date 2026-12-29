@@ -250,6 +250,8 @@ pub trait Placement: sealed::Sealed {}
 pub trait Instance {
     /// The address of the block's first word.
     const BASE: usize;
+    /// The bytes of the block's window from there.
+    const BYTES: usize;
 }
 
 /// An instance whose registers take addresses: `Memory` names the memory it
@@ -267,7 +269,7 @@ pub trait Addresses: Instance {
 /// use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
 /// struct Engine;
 /// struct Window;
-/// impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// impl Addresses for Engine { type Memory = Window; }
 /// fn takes<M, P: Reaches<M>>() {}
 /// takes::<Window, At<Engine>>();
@@ -279,7 +281,7 @@ pub trait Addresses: Instance {
 /// # use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
 /// # struct Engine;
 /// # struct Window;
-/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// # impl Addresses for Engine { type Memory = Window; }
 /// # fn takes<M, P: Reaches<M>>() {}
 /// struct Mine;
@@ -292,7 +294,7 @@ pub trait Addresses: Instance {
 /// # use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
 /// # struct Engine;
 /// # struct Window;
-/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
 /// # impl Addresses for Engine { type Memory = Window; }
 /// struct Mine;
 /// impl Reaches<Mine> for At<Engine> {}
@@ -309,7 +311,7 @@ mod reached {
     impl<I: Addresses> Reached<I::Memory> for At<I> {}
     impl<M> Reached<M> for Host<'_> {}
     #[cfg(any(test, feature = "test-support"))]
-    impl<M, H: super::hook::Hook> Reached<M> for super::hook::Hooked<'_, H> {}
+    impl<M, H: super::hook::Hook, I: super::Instance> Reached<M> for super::hook::Hooked<'_, H, I> {}
 }
 
 /// The device registers of the instance `I`.
@@ -559,6 +561,7 @@ pub mod sharing {
 /// struct Block0;
 /// impl oer_portable_machine_mmio::Instance for Block0 {
 ///     const BASE: usize = 0x1000;
+///     const BYTES: usize = 0x1000;
 /// }
 /// fn sync<T: Sync>() {}
 /// sync::<oer_portable_machine_mmio::Block<oer_portable_machine_mmio::At<Block0>, Words>>();
@@ -582,6 +585,7 @@ impl<R: Registers<Sharing = sharing::Shared>> SharedRegisters for R {}
 /// # struct Block0;
 /// # impl oer_portable_machine_mmio::Instance for Block0 {
 /// #     const BASE: usize = 0x1000;
+/// #     const BYTES: usize = 0x1000;
 /// # }
 /// fn send<T: Send>() {}
 /// send::<&oer_portable_machine_mmio::Block<oer_portable_machine_mmio::At<Block0>, Words>>();
@@ -707,6 +711,7 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 /// struct Block0;
 /// impl oer_portable_machine_mmio::Instance for Block0 {
 ///     const BASE: usize = 0x1000;
+///     const BYTES: usize = 0x1000;
 /// }
 /// let block: oer_portable_machine_mmio::Block<oer_portable_machine_mmio::At<Block0>, Control> = oer_portable_machine_mmio::assume_owned();
 /// ```
@@ -1745,6 +1750,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
 /// struct Block0;
 /// impl oer_portable_machine_mmio::Instance for Block0 {
 ///     const BASE: usize = 0x1000;
+///     const BYTES: usize = 0x1000;
 /// }
 /// fn give_up(block: oer_portable_machine_mmio::Block<oer_portable_machine_mmio::At<Block0>, Words>) {
 ///     let mut reader = block.into_reader::<Words>();

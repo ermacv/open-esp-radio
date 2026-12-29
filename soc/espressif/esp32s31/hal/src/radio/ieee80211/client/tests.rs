@@ -4,9 +4,7 @@
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::phy::registers::journal::{
-    JournalPlacement, RadioMemories, with_domain, with_phy_module,
-};
+use crate::radio::phy::registers::journal::{JournalPlacement, with_domain, with_phy_module};
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
@@ -26,11 +24,9 @@ const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 
 /// `body` over the domain and Wi-Fi, off, both over `log`'s memories.
 fn over<T>(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Domain<'l>, Off<'l>) -> T) -> T {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let wifi = wifi_off(log, memories).expect("each memory holds its block's window");
-    with_domain(log, memories, |domain| body(log, domain, wifi))
-        .expect("each memory holds its block's window")
+    let wifi = wifi_off(log);
+    with_domain(log, |domain| body(log, domain, wifi))
 }
 
 /// The answer of a future that waits for nothing.
@@ -176,12 +172,12 @@ fn each_coming_up_closes_the_power_bank() {
         log.word(regions::modem_pwr::REGION, offset)
             .expect("the block's word")
     };
-    let mut log = Log::new(AsWritten);
+    let log = Log::new(AsWritten);
     // Every cause open, as a chip's word may be found.
-    let memories = RadioMemories::new(&mut log, u32::MAX);
+    log.fill(u32::MAX);
     let log = &log;
-    let mut wifi = wifi_off(log, memories).expect("each memory holds its block's window");
-    with_domain(log, memories, |mut domain| {
+    let mut wifi = wifi_off(log);
+    with_domain(log, |mut domain| {
         for _ in 0..2 {
             assert_ne!(enable(log), 0, "a cause stands open");
             (wifi, ()) = at_once(wifi.on(&mut domain, async |_, mut mac| {
@@ -190,8 +186,7 @@ fn each_coming_up_closes_the_power_bank() {
                 (mac.into(), ())
             }));
         }
-    })
-    .expect("each memory holds its block's window");
+    });
 }
 
 /// The second life writes what the first did, and nothing of Wi-Fi is on
@@ -246,11 +241,10 @@ fn is_open(opens: Access, made: &[Access]) -> bool {
 /// own registers finds the bus open: a write into a closed bus is lost.
 #[test]
 fn a_start_with_rf_closed_writes_into_an_open_bus() {
-    let mut log = Log::new(AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
+    let log = Log::new(AsWritten);
     let log = &log;
-    let mut wifi = wifi_off(log, memories).expect("each memory holds its block's window");
-    with_phy_module(log, memories, |mut module, _sensor| {
+    let mut wifi = wifi_off(log);
+    with_phy_module(log, |mut module, _sensor| {
         // The PHY's registration holds its module over the first start.
         let _registered = module.clocked();
         for _ in 0..2 {
@@ -260,8 +254,7 @@ fn a_start_with_rf_closed_writes_into_an_open_bus() {
             // RF closes behind the stop.
             module.clocked().release();
         }
-    })
-    .expect("each memory holds its block's window");
+    });
     let (made, opens) = (log.accesses(), bus_opens());
     // Its own clock, the code of the modem's clocks and the slow clock's choice lie before it.
     let before = [
@@ -298,11 +291,11 @@ fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
 /// entry invalid.
 #[test]
 fn a_stop_s_reset_ends_with_the_keys_erased() {
-    let mut log = Log::new(AsWritten);
+    let log = Log::new(AsWritten);
     // Every bit a field names: an entry's control word keeps the two others.
-    let memories = RadioMemories::new(&mut log, 0xcfff_ffff);
+    log.fill(0xcfff_ffff);
     let log = &log;
-    with_mac_parts(log, memories, |parts: MacParts<'_, AsWritten, Unmarked>| {
+    with_mac_parts(log, |parts: MacParts<'_, AsWritten, Unmarked>| {
         let MacParts {
             mut radio,
             access,
@@ -320,8 +313,7 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
         assert_eq!(key_words(&made), erased);
         let last = made.split_at(made.len() - erased.len()).1;
         assert_eq!(key_words(last), erased, "nothing is written after them");
-    })
-    .expect("each memory holds its block's window");
+    });
 }
 
 /// The first reset has no key to erase.

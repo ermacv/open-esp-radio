@@ -4,7 +4,7 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalBlock, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
@@ -40,19 +40,17 @@ impl Answers for Stand {
 }
 
 /// The caches over a journal, their commands ending as `completion` says.
-fn journal(completion: Completion) -> (JournalLog<Stand>, JournalBlock) {
-    let mut log = JournalLog::new(Stand {
+fn journal(completion: Completion) -> JournalLog<Stand> {
+    JournalLog::new(Stand {
         caches: Model::new(regions::cache::REGION, completion),
         started: RefCell::new(Vec::new()),
         endless: Cell::new(0),
-    });
-    let block = log.block(regions::cache::REGION, 0);
-    (log, block)
+    })
 }
 
 /// The part of the caches the bootstrap owns.
-fn part(log: &JournalLog<Stand>, block: JournalBlock) -> CacheBoot<Hooked<'_, JournalLog<Stand>>> {
-    CacheBoot::new(Block::hooked(log, block).expect("the journal holds the block"))
+fn part(log: &JournalLog<Stand>) -> CacheBoot<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
+    CacheBoot::new(Block::hooked_at(log, instances::Cache))
 }
 
 const BUDGET: BootBudget = match BootBudget::below(Duration::from_secs(1), Duration::from_secs(9)) {
@@ -73,12 +71,11 @@ const fn flags(core: Core) -> [(Flag, BootWait); 6] {
     ]
 }
 
-/// The keeper of the caches' clocks over `block`.
+/// The keeper of the caches' clocks over `log`.
 fn clocks_of<A: Answers>(
     log: &JournalLog<A>,
-    block: JournalBlock,
-) -> HpSysClkrstCacheClock<Hooked<'_, JournalLog<A>>> {
-    HpSysClkrstCacheClock::new(Block::hooked(log, block).expect("the journal holds the block"))
+) -> HpSysClkrstCacheClock<Hooked<'_, JournalLog<A>, instances::HpSysClkrst>> {
+    HpSysClkrstCacheClock::new(Block::hooked_at(log, instances::HpSysClkrst))
 }
 
 /// The clocks held open first, then each arbitration in its own field alone,
@@ -98,11 +95,9 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
         ByTheRom,
         ByTheLoader,
     }
-    let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log, JournalBlock, JournalBlock)| {
-        let caches = log.block(regions::cache::REGION, 0);
-        let clocks = log.block(regions::hp_sys_clkrst::REGION, 0);
+    let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log)| {
         let log = &*log;
-        let mut words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
+        let mut words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
         words.modify_l1_dcache_ctrl(|w| {
             w.set_l1_dcache_shut_dbus1();
         });
@@ -114,28 +109,28 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
                 w.set_l1_dcache_arbitration(CacheArbitration::Random);
             });
         }
-        run(log, caches, clocks);
+        run(log);
     };
     for left in [Left::ByTheRom, Left::ByTheLoader] {
         let parted = compare_runs(
             || AsWritten,
             |log| {
-                over(log, left, &|log, caches, clocks| {
-                    let words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
-                    let mut clock_word = CacheClock::new(clocks_of(log, clocks));
+                over(log, left, &|log| {
+                    let words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
+                    let mut clock_word = CacheClock::new(clocks_of(log));
                     let start = take(&mut L1Cache::new(words), &mut clock_word);
                     assert_eq!(start, CachesStart::Kept);
                 });
             },
             |log| {
-                over(log, left, &|log, caches, clocks| {
-                    clocks_of(log, clocks).modify_cache_ctrl0(|w| {
+                over(log, left, &|log| {
+                    clocks_of(log).modify_cache_ctrl0(|w| {
                         w.set_reg_cpu_acache_cpu_clk_force_on()
                             .set_reg_rom_acache_mem_clk_force_on()
                             .set_reg_cpu_cache_cpu_clk_force_on()
                             .set_reg_mspi_cache_sys_clk_force_on();
                     });
-                    let mut words = CacheBoot::new(Block::hooked(log, caches).expect("held"));
+                    let mut words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
                     words.modify_l1_icache_ctrl(|w| {
                         w.set_l1_icache_arbitration(CacheArbitration::Random);
                     });
@@ -154,15 +149,15 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
 
 #[test]
 fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
-    let (log, block) = journal(Completion::Never);
-    let mut found = part(&log, block);
+    let log = journal(Completion::Never);
+    let mut found = part(&log);
     found.modify_l1_dcache_autoload_ctrl(|w| {
         w.set_l1_dcache_autoload_ena();
     });
     found.modify_l1_icache0_autoload_ctrl(|w| {
         w.set_l1_icache0_autoload_ena();
     });
-    let mut cache = L1Cache::new(part(&log, block));
+    let mut cache = L1Cache::new(part(&log));
     let mut memory = std::vec![0; instances::hp_sys_clkrst::SIZE / 4];
     let mut clock_word = CacheClock::new(HpSysClkrstCacheClock::host(&mut memory).expect("held"));
     let clock = log.read_time();
@@ -182,9 +177,9 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
 
 #[test]
 fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
-    let (log, block) = journal(Completion::Never);
+    let log = journal(Completion::Never);
     let caches = &log.answers().caches;
-    let mut cache = L1Cache::new(part(&log, block));
+    let mut cache = L1Cache::new(part(&log));
     let clock = log.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
@@ -202,10 +197,10 @@ fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
 #[test]
 fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
     for (flag, wait) in flags(Core::Zero) {
-        let (log, block) = journal(Completion::Never);
+        let log = journal(Completion::Never);
         let caches = &log.answers().caches;
         caches.silence(flag);
-        let mut cache = L1Cache::new(part(&log, block));
+        let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
@@ -229,8 +224,8 @@ fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
 #[test]
 fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
     for completion in [Completion::AfterBusyReads(0), Completion::AfterBusyReads(3)] {
-        let (log, block) = journal(completion);
-        let mut cache = L1Cache::new(part(&log, block));
+        let log = journal(completion);
+        let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
@@ -259,9 +254,9 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
 #[test]
 fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
     for endless in 1..=3 {
-        let (log, block) = journal(Completion::AfterBusyReads(0));
+        let log = journal(Completion::AfterBusyReads(0));
         log.answers().endless.set(endless);
-        let mut cache = L1Cache::new(part(&log, block));
+        let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
@@ -276,14 +271,14 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
 
 #[test]
 fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
-    let (log, block) = journal(Completion::Never);
+    let log = journal(Completion::Never);
     // Shut, as the chip's start leaves it.
-    part(&log, block).modify_l1_icache_ctrl(|w| {
+    part(&log).modify_l1_icache_ctrl(|w| {
         w.set_l1_icache_shut_ibus1(oer_soc_espressif_esp32s31_ip_cache_block::IbusAccess::Disabled);
     });
     let caches = &log.answers().caches;
     assert_eq!(caches.fetch(Core::One), Fetch::Shut);
-    let mut cache = L1Cache::new(part(&log, block));
+    let mut cache = L1Cache::new(part(&log));
     let clock = log.read_time();
     let deadline =
         BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
@@ -296,10 +291,10 @@ fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
 #[test]
 fn the_second_core_s_failed_wait_is_named_and_leaves_its_bus_open() {
     for (flag, wait) in flags(Core::One) {
-        let (log, block) = journal(Completion::Never);
+        let log = journal(Completion::Never);
         let caches = &log.answers().caches;
         caches.silence(flag);
-        let mut cache = L1Cache::new(part(&log, block));
+        let mut cache = L1Cache::new(part(&log));
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);

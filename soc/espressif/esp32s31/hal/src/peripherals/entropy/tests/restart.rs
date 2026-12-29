@@ -1,6 +1,7 @@
 //! The generator's stop at a failed health test and its start by the next draw, over the
 //! journal of its registers and a model of its tests.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::cell::Cell;
 use std::vec::Vec;
 
@@ -92,20 +93,21 @@ fn over<T>(
     body: impl for<'a> FnOnce(
         &'a Log,
         &VirtualCounter,
-        Entropy<&VirtualCounter, Hooked<'a, Log>, Hooked<'a, Log>>,
+        Entropy<
+            &VirtualCounter,
+            Hooked<'a, Log, instances::Trng>,
+            Hooked<'a, Log, instances::LpPericlkrst>,
+        >,
     ) -> T,
 ) -> T {
-    let mut log = JournalLog::new(chip);
-    let words = log.block(regions::trng::REGION, 0);
-    let clock = log.block(regions::lp_periclkrst::REGION, 0);
-    let (init, output) =
-        trng::trng_divide(Block::hooked(&log, words).expect("the memory holds it"));
+    let log = JournalLog::new(chip);
+    let (init, output) = trng::trng_divide(Block::hooked_at(&log, instances::Trng));
     let counter = VirtualCounter::new(0, 1);
     let registers = EntropyRegisters {
         trng: output,
         generator: Generator::new(
             init,
-            LpPericlkrstRngInit::new(Block::hooked(&log, clock).expect("the memory holds it")),
+            LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
         ),
     };
     body(&log, &counter, Entropy::new(registers, &counter))

@@ -2,10 +2,11 @@
 //! answer: what a start takes from the words, what the command word and
 //! the data words read, and what the controller's reset leaves.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::U32;
 
@@ -45,24 +46,18 @@ impl Answers for Fixture {
     }
 }
 
-fn journal(
-    completion: Completion,
-    input: Option<[u32; DATA_WORDS]>,
-) -> (JournalLog<Fixture>, JournalBlock) {
-    let mut log = JournalLog::new(Fixture {
+fn journal(completion: Completion, input: Option<[u32; DATA_WORDS]>) -> JournalLog<Fixture> {
+    JournalLog::new(Fixture {
         port: CommandPort::new(REGION, completion),
         input,
         started: Cell::new(Vec::new()),
-    });
-    let memory = log.block(REGION, 0);
-    (log, memory)
+    })
 }
 
 fn words(
     log: &JournalLog<Fixture>,
-    memory: JournalBlock,
-) -> Spi1Flash<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
-    Spi1Flash::new(Block::hooked(log, memory).expect("the words"))
+) -> Spi1Flash<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>, instances::Spi1>> {
+    Spi1Flash::new(Block::hooked_at(log, instances::Spi1))
 }
 
 fn started(log: &JournalLog<Fixture>) -> Vec<Started> {
@@ -78,8 +73,8 @@ fn answer() -> [u32; DATA_WORDS] {
 
 #[test]
 fn a_start_takes_the_command_address_dummy_and_input_from_the_words() {
-    let (log, memory) = journal(Completion::AfterBusyReads(1), Some(answer()));
-    let mut words = words(&log, memory);
+    let log = journal(Completion::AfterBusyReads(1), Some(answer()));
+    let mut words = words(&log);
     words.modify_user2(|w| {
         w.set_usr_command_value(0xbb);
     });
@@ -117,8 +112,8 @@ fn a_start_takes_the_command_address_dummy_and_input_from_the_words() {
 
 #[test]
 fn a_start_without_a_dummy_or_an_input_phase_has_none_and_an_unanswered_one_reads_as_written() {
-    let (log, memory) = journal(Completion::AfterBusyReads(0), None);
-    let mut words = words(&log, memory);
+    let log = journal(Completion::AfterBusyReads(0), None);
+    let mut words = words(&log);
     words.modify_user1(|w| {
         w.set_usr_dummy_cyclelen(U32::constant::<15>());
     });
@@ -135,8 +130,8 @@ fn a_start_without_a_dummy_or_an_input_phase_has_none_and_an_unanswered_one_read
 
 #[test]
 fn a_transaction_that_never_ends_reads_running_and_another_word_starts_nothing() {
-    let (log, memory) = journal(Completion::Never, None);
-    let mut words = words(&log, memory);
+    let log = journal(Completion::Never, None);
+    let mut words = words(&log);
     words.modify_user2(|w| {
         w.set_usr_command_value(0xbb);
     });
@@ -153,8 +148,8 @@ fn a_transaction_that_never_ends_reads_running_and_another_word_starts_nothing()
 
 #[test]
 fn a_reset_ends_the_transaction_and_gives_each_word_its_reset_value_until_it_is_written() {
-    let (log, memory) = journal(Completion::Never, Some(answer()));
-    let mut words = words(&log, memory);
+    let log = journal(Completion::Never, Some(answer()));
+    let mut words = words(&log);
     words.modify_clock(|w| {
         w.set_clk_equ_sysclk();
     });

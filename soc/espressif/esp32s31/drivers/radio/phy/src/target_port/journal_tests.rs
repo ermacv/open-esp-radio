@@ -16,7 +16,6 @@ use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -53,11 +52,10 @@ struct Outcomes {
 /// sensor's release) and wake (`phy_wakeup_init`) in the order the owner's
 /// guards run them, over the chip's blocks added to `log`.
 fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
-    with_sensed_hardware(log, memories, |hardware| {
+    with_sensed_hardware(log, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
             .and_then(|()| {
                 radio_lifecycle::execute_rf_close_with_hal::<_>(
@@ -74,24 +72,21 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
         ));
         Outcomes { closed, woken }
     })
-    .expect("each memory holds its block's window")
 }
 
 /// Today's wake alone, over the chip's blocks added to `log`.
 fn wake<A: Answers>(log: &mut JournalLog<A>) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
-    let woken = with_sensed_hardware(log, memories, |hardware| {
+    let woken = with_sensed_hardware(log, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
         ))
-    })
-    .expect("each memory holds its block's window");
+    });
     assert_eq!(woken, Ok(()));
 }
 
@@ -213,11 +208,9 @@ fn on<A: Answers, R>(
         >,
     ) -> R,
 ) -> R {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = RunCounter::new(log);
-    with_sensed_hardware(log, memories, |hardware| body(&timer, hardware))
-        .expect("each memory holds its block's window")
+    with_sensed_hardware(log, |hardware| body(&timer, hardware))
 }
 
 /// The close's observation is the temperature procedure's, at its own
@@ -537,7 +530,7 @@ impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
 #[test]
 fn the_wake_s_second_i2c_stage_reads_no_timer() {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
-    let mut log = JournalLog::new(with_frequency(
+    let log = JournalLog::new(with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
@@ -553,11 +546,10 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
     ));
     let mut state = PhyState::new(PhyConfig::production());
     let parameters = state.rf_init_parameter_snapshot();
-    let memories = RadioMemories::new(&mut log, 0);
     let woken = {
         let log = &log;
         let timer = AtEnd(RunCounter::new(log));
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             run(radio_lifecycle::execute_rf_wake_with_hal(
                 &timer,
                 hardware,
@@ -565,7 +557,6 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
                 crate::channel::REGISTRATION_CHANNEL,
             ))
         })
-        .expect("each memory holds its block's window")
     };
     assert_eq!(woken, Err(super::PhyFault));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
@@ -654,10 +645,9 @@ fn wake_to_its_ends(
     log: &mut JournalLog<Devices>,
 ) -> (Result<(), super::PhyFault>, crate::record::PhyRecord) {
     let mut state = PhyState::new(PhyConfig::production());
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = RunCounter::new(log);
-    let answer = with_sensed_hardware(log, memories, |hardware| {
+    let answer = with_sensed_hardware(log, |hardware| {
         let answer = run(radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
@@ -670,8 +660,7 @@ fn wake_to_its_ends(
         );
         state::leaves(log, || write_wake_take_downs(&timer, hardware));
         answer
-    })
-    .expect("each memory holds its block's window");
+    });
     (answer, *state.record())
 }
 
@@ -790,7 +779,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         places(log)
             .into_iter()
             .filter(|(region, _, direction)| {
-                region.name() != "i2c_ana_mst"
+                *region != oer_soc_espressif_esp32s31_testing_models::regions::i2c_ana_mst::REGION
                     && *direction == oer_portable_machine_model::Direction::Write
             })
             .collect()
@@ -992,7 +981,6 @@ mod analog_bus {
     use oer_portable_time_contracts_settle::Unsettled;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Field;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
@@ -1087,13 +1075,11 @@ mod analog_bus {
 
     /// A byte read on the bus over the PHY's master, in the PHY's observation settle.
     fn read_a_byte<A: Answers>(log: &mut JournalLog<A>) -> Result<u8, Fault<Unsettled>> {
-        let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let timer = RunCounter::new(log);
-        with_sensed_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, |hardware| {
             read_byte(analog_master(hardware), BYTE, observation_settle(&timer))
         })
-        .expect("each memory holds its block's window")
     }
 
     /// A read publishes its command at once, so it ends behind one: done, or in its fault with the
@@ -1135,11 +1121,10 @@ mod analog_bus {
         for idle in [17, 22].map(|micros| {
             HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(micros))
         }) {
-            let mut log = JournalLog::new(answers(idle));
-            let memories = RadioMemories::new(&mut log, 0);
+            let log = JournalLog::new(answers(idle));
             let timer = RunCounter::new(&log);
             let mut record = PhyRecord::CLEAN;
-            let written = with_sensed_hardware(&log, memories, |hardware| {
+            let written = with_sensed_hardware(&log, |hardware| {
                 crate::analog::i2c::write_field(
                     &timer,
                     hardware,
@@ -1147,8 +1132,7 @@ mod analog_bus {
                     &mut record,
                     WaitSite::TrackingField,
                 )
-            })
-            .expect("each memory holds its block's window");
+            });
             if idle
                 == HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(17))
             {

@@ -14,7 +14,6 @@ use oer_portable_machine_model::{AsWritten, JournalLog, RunInstant, Unmarked, co
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -72,10 +71,8 @@ fn timed<T>(
         &mut Hardware<'_, '_, oer_portable_machine_model::Unmarked>,
     ) -> T,
 ) -> (T, RunInstant) {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let result = with_sensed_hardware(log, memories, |hardware| body(log, hardware))
-        .expect("each memory holds its block's window");
+    let result = with_sensed_hardware(log, |hardware| body(log, hardware));
     (result, log.time().now())
 }
 
@@ -88,11 +85,9 @@ fn journalled<T>(
         &mut Hardware<'_, '_, Unmarked>,
     ) -> T,
 ) -> T {
-    let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = RunCounter::new(log);
-    with_sensed_hardware(log, memories, |hardware| body(&counter, log, hardware))
-        .expect("each memory holds its block's window")
+    with_sensed_hardware(log, |hardware| body(&counter, log, hardware))
 }
 
 /// What a run of the clear ended in: its result, its record, its journal

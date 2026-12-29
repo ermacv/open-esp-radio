@@ -2,10 +2,11 @@
 //! answer: what a start takes from the words, what the busy bit and the
 //! first data word read.
 
+use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::spi1_mem_s::Memspi3Psram;
@@ -53,21 +54,20 @@ fn first(word: u32) -> [u32; DATA_WORDS] {
     words
 }
 
-fn journal(completion: Completion, input: Option<u32>) -> (JournalLog<Fixture>, JournalBlock) {
-    let mut log = JournalLog::new(Fixture {
+fn journal(completion: Completion, input: Option<u32>) -> JournalLog<Fixture> {
+    JournalLog::new(Fixture {
         port: CommandPort::new(REGION, completion),
         input,
         started: Cell::new(Vec::new()),
-    });
-    let memory = log.block(REGION, 0);
-    (log, memory)
+    })
 }
 
 fn words(
     log: &JournalLog<Fixture>,
-    memory: JournalBlock,
-) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
-    Memspi3Psram::new(Block::hooked(log, memory).expect("the words"))
+) -> Memspi3Psram<
+    oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>, instances::Memspi3>,
+> {
+    Memspi3Psram::new(Block::hooked_at(log, instances::Memspi3))
 }
 
 fn started(log: &JournalLog<Fixture>) -> Vec<Started> {
@@ -78,8 +78,8 @@ fn started(log: &JournalLog<Fixture>) -> Vec<Started> {
 
 #[test]
 fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
-    let (log, memory) = journal(Completion::AfterBusyReads(1), Some(0x0d05));
-    let mut words = words(&log, memory);
+    let log = journal(Completion::AfterBusyReads(1), Some(0x0d05));
+    let mut words = words(&log);
     words.modify_user2(|w| {
         w.set_usr_command_value(0x4040);
     });
@@ -113,8 +113,8 @@ fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
 
 #[test]
 fn a_start_without_a_dummy_phase_has_none_and_an_unanswered_one_reads_as_written() {
-    let (log, memory) = journal(Completion::AfterBusyReads(0), None);
-    let mut words = words(&log, memory);
+    let log = journal(Completion::AfterBusyReads(0), None);
+    let mut words = words(&log);
     words.modify_user1(|w| {
         w.set_usr_dummy_cyclelen(U32::constant::<15>());
     });
@@ -128,8 +128,8 @@ fn a_start_without_a_dummy_phase_has_none_and_an_unanswered_one_reads_as_written
 
 #[test]
 fn a_transaction_that_never_ends_reads_busy_and_another_word_starts_nothing() {
-    let (log, memory) = journal(Completion::Never, None);
-    let mut words = words(&log, memory);
+    let log = journal(Completion::Never, None);
+    let mut words = words(&log);
     words.modify_user2(|w| {
         w.set_usr_command_value(0x4040);
     });
@@ -143,8 +143,8 @@ fn a_transaction_that_never_ends_reads_busy_and_another_word_starts_nothing() {
 
 #[test]
 fn every_data_word_goes_out_and_an_answer_covers_them_all() {
-    let (log, memory) = journal(Completion::AfterBusyReads(0), Some(7));
-    let mut words = words(&log, memory);
+    let log = journal(Completion::AfterBusyReads(0), Some(7));
+    let mut words = words(&log);
     for index in Index::<DATA_WORDS>::every() {
         words.write_w(index, 100 + index.to_u32());
     }

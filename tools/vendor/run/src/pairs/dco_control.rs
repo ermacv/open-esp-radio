@@ -14,7 +14,6 @@ use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{ControlCleared, fault::PhyFault, within};
 use oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -162,9 +161,8 @@ fn held_alone<'c>(
     _case: Stack,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    held(log, memories, Limits::Kept)
+    held(log, Limits::Kept)
 }
 
 /// Ours of `phy_set_rx_gain_table`, which writes the AGC's two limits behind the hold.
@@ -172,9 +170,8 @@ fn held_and_limited<'c>(
     _case: Stack,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: RadioMemories,
 ) -> Result<super::Made, String> {
-    held(log, memories, Limits::Written)
+    held(log, Limits::Written)
 }
 
 /// Whether the AGC's gain limits are written behind the hold.
@@ -184,12 +181,8 @@ enum Limits {
     Written,
 }
 
-fn held(
-    log: &JournalLog<Devices, Mark>,
-    memories: RadioMemories,
-    limits: Limits,
-) -> Result<super::Made, String> {
-    with_sensed_hardware(log, memories, |hardware| {
+fn held(log: &JournalLog<Devices, Mark>, limits: Limits) -> Result<super::Made, String> {
+    with_sensed_hardware(log, |hardware| {
         let held = within(ControlCleared::new(&mut *hardware), |_| {
             Ok::<(), PhyFault>(())
         });
@@ -199,8 +192,6 @@ fn held(
         }
         held.map_err(|fault| format!("{fault:?}"))
     })
-    .map_err(|error| format!("{error:?}"))
-    .and_then(|ended| ended)
     .map(|()| super::Made::accesses(log))
 }
 
@@ -211,7 +202,10 @@ const FIELD: u32 = 0b11 << 22;
 /// The access `step` makes of the control word.
 fn of_control(step: &Step) -> Option<Access> {
     match step {
-        Step::Access(access) if access.region.name() == "fe" && access.offset == CONTROL => {
+        Step::Access(access)
+            if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION
+                && access.offset == CONTROL =>
+        {
             Some(*access)
         }
         _ => None,
