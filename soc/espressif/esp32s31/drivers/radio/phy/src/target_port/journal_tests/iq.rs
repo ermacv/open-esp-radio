@@ -39,7 +39,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_portable_machine_model::{Answers, AsWritten};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use std::vec::Vec;
 

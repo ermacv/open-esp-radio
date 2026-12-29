@@ -45,6 +45,10 @@ pub use oer_soc_espressif_esp32s31_pac::layouts;
 /// may not depend on it reads them here.
 pub use oer_soc_espressif_esp32s31_pac::clock_sources;
 
+/// The names of the analog registers behind the I2C master, from the PAC: their addresses, their
+/// fields and the fields' values, for the drivers that write them over the bus.
+pub use oer_soc_espressif_esp32s31_pac::analog_i2c;
+
 #[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_layout::section;
 

@@ -9,8 +9,6 @@ use registers::RadioPlacement;
 
 use crate::system::owner::{CalibrationAccess, SharedPhyAccess, SharedPhyContext};
 
-pub mod i2c;
-
 /// The PHY's own power, enable and reset fields, written off by the
 /// take-down.
 pub mod own_fields;

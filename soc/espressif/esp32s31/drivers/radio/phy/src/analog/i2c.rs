@@ -15,19 +15,19 @@
 
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_phy_i2c;
-pub(crate) use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{Address, Field, analog_i2c};
+pub(crate) use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
 
 #[cfg(test)]
 mod journal_tests;
 mod procedure;
-mod profile;
-pub(crate) use profile::StageTwoPair;
+mod settings;
+pub(crate) use settings::{RF_CLOSED, StageTwoPair};
 
 pub use procedure::{RcCalibration, RcResult, SdmStability, open_i2c_power, open_i2c_xpd};
 pub(crate) use procedure::{
-    adc_rate, filter_dcap, i2c_configuration, i2c_init1, rc_calibration, read_charge_pump,
-    read_sar2_initial_code, rfpll_charge_pump,
+    Sar2InitialCode, adc_rate, bias_registers, enable_bbpll_calibration, filter_dcap, i2c_init1,
+    rc_calibration, rc_calibration_settings, read_charge_pump, read_sar2_initial_code,
+    rfpll_charge_pump, sar2_initialization,
 };
 
 /// The SDM sample's value once the analog supply has settled.
@@ -49,7 +49,8 @@ pub fn configure_i2c_master_command_memory(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
 ) {
-    hal_phy_i2c::configure_command_memory(registers, parameter.pac_command_memory_inputs());
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
+        .load_command_memory(|slot| parameter.command_memory_entry(slot));
 }
 
 /// The retained wake's 22 parallel pairs (`phy_i2c_init2`), one transaction
@@ -291,17 +292,21 @@ impl FilterCodes {
             auxiliary_32: FilterCode(e),
         }
     }
+}
 
-    pub(crate) const fn pac_inputs(
-        self,
-    ) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs::new(
-            self.primary_20.get(),
-            self.primary_40.get(),
-            self.auxiliary_36.get(),
-            self.auxiliary_40.get(),
-            self.auxiliary_32.get(),
-        )
+/// The byte of the transmit capacitance's low register as read back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TxCapacitorByte(u8);
+
+impl TxCapacitorByte {
+    /// The byte as read.
+    pub(crate) const fn read(byte: u8) -> Self {
+        Self(byte)
+    }
+
+    /// The byte.
+    pub(crate) const fn get(self) -> u8 {
+        self.0
     }
 }
 
@@ -356,26 +361,6 @@ impl PhyRfInitParameterSnapshot {
             rc: self.rc,
             charge_pump,
         }
-    }
-
-    pub(crate) const fn pac_initialization_stage_one_inputs(
-        self,
-    ) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs::new(
-            self.charge_pump.get(),
-            self.rc.filter_dcap().auxiliary_40.get(),
-        )
-    }
-
-    const fn pac_command_memory_inputs(self) -> hal_phy_i2c::PhyI2cCommandMemoryInputs {
-        hal_phy_i2c::PhyI2cCommandMemoryInputs::new(
-            self.charge_pump.get(),
-            self.rc.filter_dcap().primary_20.get(),
-            self.rc.filter_dcap().primary_40.get(),
-            self.rc.filter_dcap().auxiliary_36.get(),
-            self.rc.filter_dcap().auxiliary_40.get(),
-            self.rc.filter_dcap().auxiliary_32.get(),
-        )
     }
 }
 

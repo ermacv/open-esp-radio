@@ -32,16 +32,14 @@
 //! which writes the state whole. The failed pass's trace ends
 //! with the take-downs above (`journal_tests::tracking`).
 
+use super::bbpll::BbpllCalibration;
 use core::convert::Infallible;
 
 use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::PhyBbpllCalibration,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
@@ -70,32 +68,6 @@ impl<R: SharedPhyContext> Level for Compensated<'_, R> {
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(self.registers)
             .restore_tx_gain_compensation();
-        Ok(())
-    }
-}
-
-/// The BBPLL's calibration enabled, disabled at its take-down.
-struct BbpllCalibration<'r, R> {
-    registers: &'r mut R,
-}
-
-impl<R: SharedPhyContext> Level for BbpllCalibration<'_, R> {
-    type SetUpFault = Infallible;
-    type TakeDownFault = Infallible;
-
-    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Enabled,
-        );
-        Ok(())
-    }
-
-    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Disabled,
-        );
         Ok(())
     }
 }

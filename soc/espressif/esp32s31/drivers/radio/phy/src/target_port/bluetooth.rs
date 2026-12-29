@@ -11,12 +11,7 @@
 //! the machine's it replaces, block for block against the vendor
 //! (`cargo vendor-run registration`).
 
-use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::i2c::{
-        BluetoothTxPowerControlOperation as Control, run_bluetooth_tx_power_control,
-    },
-    system::owner::SharedPhyContext,
-};
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext;
 
 use super::Timer;
 use crate::{
@@ -38,12 +33,14 @@ use crate::{
         },
         sar::Unwatched,
     },
-    wait::{Polled, poll::observed},
 };
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
+
+pub(crate) mod control;
+use control::{Control, control};
 
 /// The path the TX power calibration reads and forces again.
 const FORCED_PATH: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::First);
@@ -202,23 +199,9 @@ where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    /// One operation of the analog control, whole. Its polls, an observation
-    /// settle each: the calibration's configuration and the write-back
-    /// write two bytes and read and write two more (10 polls, 200 µs). A bus
-    /// wait that ran out is the fault, the record keeping which byte.
+    /// One operation of the analog control, whole.
     fn control(&mut self, operation: Control) -> Result<(), PhyFault> {
-        run_bluetooth_tx_power_control(
-            self.registers,
-            operation,
-            observed(self.timer, Polled::BusCommand),
-        )
-        .map_err(|fault| {
-            self.record.exhausted(
-                WaitSite::BluetoothTxPowerControl,
-                crate::record::Transaction::AnalogBus(fault.address),
-            );
-            PhyFault
-        })
+        control(self.timer, self.registers, operation, self.record)
     }
 
     /// One force test of the body, at the TX power's site.
@@ -286,7 +269,7 @@ where
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let control = self.control(Control::Restore {
-            registration: self.registration.get(),
+            registration: self.registration,
         });
         let environment = exit_tx_calibration::<_>(
             self.timer,

@@ -8,6 +8,7 @@ use crate::wait::{Kind, delay};
 use oer_portable_time_contracts_clock::Timer;
 
 mod baseband;
+mod bbpll;
 pub(crate) mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;

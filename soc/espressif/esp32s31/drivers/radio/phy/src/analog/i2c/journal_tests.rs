@@ -13,10 +13,6 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Asked, Entry, JournalLog, Unmarked, compare_runs_by};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::RoutedCommand;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -32,9 +28,10 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::{
-    Address, FilterCodes, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, SdmStability,
-    adc_rate, analog_i2c, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd,
-    rc_calibration, read_charge_pump, read_sar2_initial_code, rfpll_charge_pump,
+    Address, FilterCodes, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, Sar2InitialCode,
+    SdmStability, adc_rate, analog_i2c, bias_registers, enable_bbpll_calibration, filter_dcap,
+    i2c_init1, open_i2c_power, open_i2c_xpd, rc_calibration, rc_calibration_settings,
+    read_charge_pump, read_sar2_initial_code, rfpll_charge_pump, sar2_initialization,
 };
 use crate::{
     fault::PhyFault,
@@ -249,73 +246,277 @@ const SNAPSHOT: PhyRfInitParameterSnapshot = PhyRfInitParameterSnapshot::new(
     crate::analog::i2c::ChargePumpByte::read(0x55),
 );
 
-fn operations() -> [PhyI2cConfigurationOperation; 8] {
+/// The configuration's operations.
+#[derive(Clone, Copy, Debug)]
+enum Operation {
+    /// The rate's field alone: what [`adc_rate`] writes behind it is
+    /// `the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault`'s.
+    ConfigureAdcRate(PhyAdcRate),
+    BiasRegisters,
+    EnableBbpllCalibration,
+    FilterDcap(FilterCodes),
+    InitializationStageOne(PhyRfInitParameterSnapshot),
+    RcCalibrationSettings,
+    Sar2Initialization,
+}
+
+/// The parameters of the first stage: the vendor's 0x18e and 0xee.
+fn stage_one(p_18e: u8, ee: u8) -> PhyRfInitParameterSnapshot {
+    PhyRfInitParameterSnapshot::new(
+        crate::analog::i2c::RcCalibration::with_filter_dcap(FilterCodes::of([0, 0, 0, ee, 0])),
+        crate::analog::i2c::ChargePumpByte::read(p_18e),
+    )
+}
+
+fn operations() -> [Operation; 8] {
     [
-        PhyI2cConfigurationOperation::BiasRegisters,
-        PhyI2cConfigurationOperation::EnableBbpllCalibration,
-        PhyI2cConfigurationOperation::RcCalibrationSettings,
-        PhyI2cConfigurationOperation::Sar2Initialization,
-        PhyI2cConfigurationOperation::ConfigureAdcRate(PhyAdcRate::High),
-        PhyI2cConfigurationOperation::ConfigureAdcRate(PhyAdcRate::Low),
-        PhyI2cConfigurationOperation::FilterDcap(FILTER.pac_inputs()),
-        PhyI2cConfigurationOperation::InitializationStageOne(
-            SNAPSHOT.pac_initialization_stage_one_inputs(),
-        ),
+        Operation::BiasRegisters,
+        Operation::EnableBbpllCalibration,
+        Operation::RcCalibrationSettings,
+        Operation::Sar2Initialization,
+        Operation::ConfigureAdcRate(PhyAdcRate::High),
+        Operation::ConfigureAdcRate(PhyAdcRate::Low),
+        Operation::FilterDcap(FILTER),
+        Operation::InitializationStageOne(SNAPSHOT),
     ]
 }
 
-/// The HAL's table of `operation`, walked as the vendor's leaves walk it:
-/// each step one bus transaction, a read's byte dropped. The table's
-/// entries are the HAL's commands (`radio/phy/i2c/commands.rs`); the
-/// subject here is the walk, each step a whole transaction with its waits.
-fn the_table<S: AnalogSpace>(
-    counter: &RunCounter<'_, Devices<S>>,
-    hardware: &mut Hardware<'_, '_, S, Unmarked>,
-    operation: PhyI2cConfigurationOperation,
-) {
-    for index in 0..=u8::MAX {
-        let Some(step) = operation.command(index) else {
-            break;
-        };
-        let poll = poll(counter, OBSERVATION);
-        let master = analog_master(hardware);
-        match step {
-            RoutedCommand::Read(byte) => analog_bus::read_byte(master, byte, poll).map(|_| ()),
-            RoutedCommand::Write(byte, value) => analog_bus::write_byte(master, byte, value, poll),
-            RoutedCommand::Modify(value) => analog_bus::write_field(master, value, poll),
+/// `operation` by its procedure.
+fn run_operation<K>(
+    counter: &K,
+    hardware: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    operation: Operation,
+    record: &mut PhyRecord,
+) -> Result<(), PhyFault>
+where
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+{
+    match operation {
+        Operation::ConfigureAdcRate(rate) => adc_rate(counter, hardware, rate, record, SITE),
+        Operation::BiasRegisters => bias_registers(counter, hardware, record, SITE),
+        Operation::EnableBbpllCalibration => {
+            enable_bbpll_calibration(counter, hardware, record, SITE)
         }
-        .expect("the host idles");
+        Operation::FilterDcap(codes) => filter_dcap(counter, hardware, codes, record, SITE),
+        Operation::InitializationStageOne(parameters) => {
+            i2c_init1(counter, hardware, parameters, record, SITE)
+        }
+        Operation::RcCalibrationSettings => {
+            rc_calibration_settings(counter, hardware, record, SITE)
+        }
+        Operation::Sar2Initialization => sar2_initialization(counter, hardware, record, SITE),
     }
 }
 
-fn configuration<S: AnalogSpace>(
-    devices: Devices<S>,
-    operation: PhyI2cConfigurationOperation,
-) -> Run<(), S> {
+/// One expected step of a configuration operation: a byte read, a byte
+/// written whole, or a field written with its value.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Read(Address),
+    Write(Address, u8),
+    Modify(super::Field, u8),
+    Placed(analog_i2c::Placed),
+}
+
+/// `operation`'s bus commands against `expected`, each step one whole
+/// transaction with its waits: over registers that read zero and that read
+/// every bit set, so that a field's write shows its lanes, and over hosts
+/// idle at once and after each command.
+fn same_steps(operation: Operation, expected: &[Step]) {
+    for host in [
+        HostIdle::AtFirstRead,
+        HostIdle::AfterEachCommand(Duration::from_micros(5)),
+    ] {
+        for fill in [0, u8::MAX, ANSWERED] {
+            same_order(
+                || devices(HostScript::Idle(host), AnalogAsWritten::new(fill)),
+                |counter, hardware| {
+                    let mut record = PhyRecord::CLEAN;
+                    run_operation(counter, hardware, operation, &mut record)
+                        .expect("the hosts idle");
+                    assert_eq!(record, PhyRecord::CLEAN);
+                },
+                |counter, hardware| {
+                    for step in expected {
+                        vendor_step(counter, hardware, *step);
+                    }
+                    if let Operation::ConfigureAdcRate(rate) = operation {
+                        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                            .configure_adc_rate(rate);
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// `step` by the bus's transaction.
+fn vendor_step<S: AnalogSpace>(
+    counter: &RunCounter<'_, Devices<S>>,
+    hardware: &mut Hardware<'_, '_, S, Unmarked>,
+    step: Step,
+) {
+    match step {
+        Step::Read(address) => {
+            read_byte(counter, hardware, address);
+        }
+        Step::Write(address, value) => analog_bus::write_byte(
+            analog_master(hardware),
+            routed(address).expect("a host serves the block"),
+            value,
+            poll(counter, OBSERVATION),
+        )
+        .expect("the host idles"),
+        Step::Modify(field, value) => write_field(counter, hardware, field, value),
+        Step::Placed(placed) => {
+            write_field(counter, hardware, placed.field(), placed.value());
+        }
+    }
+}
+
+fn configuration<S: AnalogSpace>(devices: Devices<S>, operation: Operation) -> Run<(), S> {
     on(devices, |timer, hardware, record| {
-        i2c_configuration(timer, hardware, operation, record, SITE)
+        run_operation(timer, hardware, operation, record)
     })
 }
 
 #[test]
-fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction() {
+fn each_configuration_operation_makes_the_vendor_s_steps() {
+    // SOURCE: ROM_REV0_PHY_I2C and BLOB_LIBPHY_PHY_I2C: the leaves of
+    // `phy_i2c_init1`, the ADC rate, the bias, the BBPLL calibration, the
+    // filter DCAP, the RC calibration settings and the SAR2 start.
+    use Step::{Modify, Placed, Read, Write};
+    use analog_i2c::{bbpll, bbtop, bias, rfpll, saradc, sdm, txrf};
+    use bbpll::rstb_div_adc::AdcRateConfiguration;
+    let rate = bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION;
+    same_steps(
+        Operation::ConfigureAdcRate(PhyAdcRate::Low),
+        &[Placed(rate.place(AdcRateConfiguration::Low.code()))],
+    );
+    same_steps(
+        Operation::ConfigureAdcRate(PhyAdcRate::High),
+        &[Placed(rate.place(AdcRateConfiguration::High.code()))],
+    );
+    same_steps(
+        Operation::BiasRegisters,
+        &[
+            Write(bias::i2c_bias_dreg_1p6::ADDRESS, 0xaf),
+            Write(bias::i2c_bias_dreg_1p1_pvt::ADDRESS, 0x7f),
+        ],
+    );
+    same_steps(
+        Operation::EnableBbpllCalibration,
+        &[
+            Placed(rate.place(AdcRateConfiguration::High.code())),
+            Read(bbpll::rstb_div_adc::ADDRESS),
+        ],
+    );
+    // The high filter is ED + 6, the low ED - 2; EE is written as given;
+    // the first Bluetooth high byte is F0 with bit 6 set.
+    same_steps(
+        Operation::FilterDcap(FilterCodes::of([0x21, 0x43, 0x10, 0x30, 0x26])),
+        &[
+            Write(bbtop::byte_14_opaque::ADDRESS, 0x16),
+            Write(bbtop::byte_15_opaque::ADDRESS, 0x16),
+            Write(bbtop::byte_16_opaque::ADDRESS, 0x0e),
+            Write(bbtop::byte_17_opaque::ADDRESS, 0x10),
+            Write(bbtop::byte_18_opaque::ADDRESS, 0x30),
+            Write(bbtop::byte_19_opaque::ADDRESS, 0x30),
+            Write(bbtop::byte_1c_opaque::ADDRESS, 0x26),
+            Write(bbtop::byte_1d_opaque::ADDRESS, 0x26),
+            Write(bbtop::bluetooth_tx_power_high_0::ADDRESS, 0x66),
+            Write(bbtop::bluetooth_tx_power_high_1::ADDRESS, 0x26),
+            Write(bbtop::byte_04_opaque::ADDRESS, 0x21),
+            Write(bbtop::byte_05_opaque::ADDRESS, 0x21),
+            Write(bbtop::byte_06_opaque::ADDRESS, 0x43),
+            Write(bbtop::byte_07_opaque::ADDRESS, 0x43),
+            Write(bbtop::byte_0c_opaque::ADDRESS, 0x21),
+            Write(bbtop::byte_0d_opaque::ADDRESS, 0x21),
+            Write(bbtop::byte_0e_opaque::ADDRESS, 0x43),
+            Write(bbtop::byte_0f_opaque::ADDRESS, 0x43),
+        ],
+    );
+    // EE is written plus two here.
+    same_steps(
+        Operation::InitializationStageOne(stage_one(0x5a, 0x30)),
+        &[
+            Write(txrf::byte_01_opaque::ADDRESS, 0x01),
+            Write(txrf::tx_capacitor_low::ADDRESS, 0x73),
+            Write(txrf::wifi_tx_temperature_tracking_0::ADDRESS, 0xba),
+            Write(txrf::byte_04_opaque::ADDRESS, 0x88),
+            Write(txrf::byte_0e_opaque::ADDRESS, 0xf4),
+            Write(txrf::byte_09_opaque::ADDRESS, 0x02),
+            Write(txrf::wifi_tx_temperature_tracking_1::ADDRESS, 0xfd),
+            Write(txrf::byte_08_opaque::ADDRESS, 0xbf),
+            Write(txrf::byte_05_opaque::ADDRESS, 0x01),
+            Write(txrf::byte_06_opaque::ADDRESS, 0x11),
+            Write(txrf::byte_0c_opaque::ADDRESS, 0xa7),
+            Write(txrf::byte_0d_opaque::ADDRESS, 0x77),
+            Write(txrf::byte_0a_opaque::ADDRESS, 0x08),
+            Write(txrf::byte_0b_opaque::ADDRESS, 0x04),
+            Write(txrf::rc_configuration_1::ADDRESS, 0x81),
+            Write(rfpll::restart_high::ADDRESS, 0x68),
+            Write(rfpll::dcode_ckgen_reset::ADDRESS, 0xa8),
+            Write(rfpll::charge_pump_calibration_enable::ADDRESS, 0x5a),
+            Write(rfpll::capacitor_search_enable::ADDRESS, 0x44),
+            Write(rfpll::byte_15_opaque::ADDRESS, 0x08),
+            Write(sdm::low::ADDRESS, 0x00),
+            Write(rfpll::byte_0d_opaque::ADDRESS, 0x0a),
+            Write(bbtop::rf_close_control::ADDRESS, 0x27),
+            Write(bbpll::oc_ref_div::ADDRESS, 0x70),
+            Write(bbtop::byte_18_opaque::ADDRESS, 0x32),
+            Write(bbtop::byte_19_opaque::ADDRESS, 0x32),
+        ],
+    );
+    same_steps(
+        Operation::RcCalibrationSettings,
+        &[
+            Modify(txrf::rc_configuration_0::RC_CONFIGURATION_0, 3),
+            Modify(txrf::rc_configuration_1::RC_CONFIGURATION_1, 1),
+            Modify(txrf::rc_calibration_enable::RC_CONFIGURATION_2, 9),
+        ],
+    );
+    same_steps(
+        Operation::Sar2Initialization,
+        &[
+            Modify(
+                saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
+                0x05,
+            ),
+            Write(saradc::adc_sar2_initial_code_low_addr::ADDRESS, 0x78),
+        ],
+    );
+}
+
+#[test]
+fn the_filter_bytes_of_the_dcap_operation_are_held_within_2_and_0x3c() {
+    // SOURCE: BLOB_LIBPHY_PHY_I2C: high ED + 6, low ED - 2, each within
+    // 2..=0x3c; ED 0 holds the low at 2, ED 0x40 both at 0x3c.
+    use analog_i2c::bbtop;
+    for (ed, high, low) in [(0x00, 0x06, 0x02), (0x40, 0x3c, 0x3c)] {
+        let codes = FilterCodes::of([0x21, 0x43, ed, 0x30, 0x26]);
+        let first: Vec<_> = super::settings::FILTERS[..4]
+            .iter()
+            .map(|setting| {
+                let (byte, value) = setting.held(codes);
+                Some((byte.address(), value))
+            })
+            .collect();
+        assert_eq!(
+            first,
+            [
+                Some((bbtop::byte_14_opaque::ADDRESS, high)),
+                Some((bbtop::byte_15_opaque::ADDRESS, high)),
+                Some((bbtop::byte_16_opaque::ADDRESS, low)),
+                Some((bbtop::byte_17_opaque::ADDRESS, ed)),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_configuration_s_commands_are_its_bytes_one_each_and_its_fields_two() {
     for (operation, commands) in operations().into_iter().zip([2, 3, 6, 3, 2, 2, 18, 26]) {
-        for host in [
-            HostIdle::AtFirstRead,
-            HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(5)),
-        ] {
-            same_order(
-                || idle(host),
-                |counter, hardware| {
-                    let mut record = PhyRecord::CLEAN;
-                    i2c_configuration(counter, hardware, operation, &mut record, SITE)
-                        .expect("the hosts idle");
-                    assert_eq!(record, PhyRecord::CLEAN);
-                },
-                |counter, hardware| the_table(counter, hardware, operation),
-            );
-        }
-        // Each byte's command one, each field's two: the table's length.
         let run = configuration(idle(HostIdle::AtFirstRead), operation);
         assert_eq!(run.result, Ok(()), "{operation:?}");
         assert_eq!(run.commands(), commands, "{operation:?}");
@@ -330,6 +531,22 @@ fn a_configuration_stops_at_each_command_and_records_it() {
             configuration(stuck(command), operation).ends_at_the_bus(command + 1, SITE);
         }
     }
+}
+
+/// The command memory's load is one store a slot, each slot its entry.
+#[test]
+fn the_command_memory_is_loaded_with_the_entries_of_the_parameters() {
+    same_order(
+        || idle(HostIdle::AtFirstRead),
+        |_, hardware| super::configure_i2c_master_command_memory(hardware, SNAPSHOT),
+        |_, hardware| {
+            for slot in oer_portable_values_bounded::Index::every() {
+                let (address, value) = SNAPSHOT.command_memory_entry(slot);
+                oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+                    .write_command_slot(slot, address, value);
+            }
+        },
+    );
 }
 
 #[test]
@@ -390,46 +607,6 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
     }
 }
 
-#[test]
-fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
-    // The parameters as the HAL's inputs take them, written out: the
-    // filter's five, and the first stage's 0x18e and 0xee.
-    let filter = PhyI2cConfigurationOperation::FilterDcap(PhyFilterDcapInputs::new(
-        0x12, 0x34, 0x3a, 0x56, 0x87,
-    ));
-    let init1 = PhyI2cConfigurationOperation::InitializationStageOne(
-        PhyI2cInitializationStageOneInputs::new(0x55, 0x56),
-    );
-    same_order(
-        || idle(HostIdle::AtFirstRead),
-        |counter, hardware| {
-            let mut record = PhyRecord::CLEAN;
-            filter_dcap(counter, hardware, FILTER, &mut record, SITE).expect("the hosts idle");
-        },
-        |counter, hardware| the_table(counter, hardware, filter),
-    );
-    same_order(
-        || idle(HostIdle::AtFirstRead),
-        |counter, hardware| {
-            let mut record = PhyRecord::CLEAN;
-            i2c_init1(counter, hardware, SNAPSHOT, &mut record, SITE).expect("the hosts idle");
-        },
-        |counter, hardware| the_table(counter, hardware, init1),
-    );
-    for command in [0, 8, 17] {
-        on(stuck(command), |timer, hardware, record| {
-            filter_dcap(timer, hardware, FILTER, record, SITE)
-        })
-        .ends_at_the_bus(command + 1, SITE);
-    }
-    for command in [0, 12, 25] {
-        on(stuck(command), |timer, hardware, record| {
-            i2c_init1(timer, hardware, SNAPSHOT, record, SITE)
-        })
-        .ends_at_the_bus(command + 1, SITE);
-    }
-}
-
 /// The charge pump's value byte is read whole; the SAR2's initial code is
 /// a field of its byte. Each ends at its bus's stuck command.
 #[test]
@@ -476,7 +653,17 @@ fn the_prefix_s_reads_read_their_byte_and_their_field() {
             read_field(counter, hardware, field);
         },
     );
-    assert_eq!(found.get(), Some(Ok(field.extract(ANSWERED))));
+    assert_ne!(field.extract(ANSWERED), 0);
+    assert_eq!(found.get(), Some(Ok(Sar2InitialCode::Set)));
+    // Only the other lanes of the byte set: the field reads zero.
+    let unset = on(
+        devices(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            AnalogAsWritten::new(!field.insert_truncated(0, u8::MAX)),
+        ),
+        |timer, hardware, record| read_sar2_initial_code(timer, hardware, record, SITE),
+    );
+    assert_eq!(unset.result, Ok(Sar2InitialCode::Unset));
     on(stuck(0), |timer, hardware, record| {
         read_sar2_initial_code(timer, hardware, record, SITE)
     })

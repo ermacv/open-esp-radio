@@ -15,13 +15,6 @@ pub(crate) mod sealed {
         fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         fn pac_mut(&mut self) -> &mut RadioPhyRegisters<Self::Placement>;
         /// The analog bus the PHY is lent with its registers.
-        fn bus(
-            &self,
-        ) -> &oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
-            <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2c,
-            <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2cRam,
-        >;
-        /// The analog bus the PHY is lent with its registers.
         fn bus_mut(
             &mut self,
         ) -> &mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
@@ -84,12 +77,6 @@ impl<P: RadioPlacement, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
         self.registers
     }
 
-    fn bus(
-        &self,
-    ) -> &oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
-        self.bus
-    }
-
     fn bus_mut(
         &mut self,
     ) -> &mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
@@ -137,12 +124,6 @@ impl<P: RadioPlacement, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> 
 
     fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         sealed::SharedPhyAccess::pac_mut(&mut self.hardware)
-    }
-
-    fn bus(
-        &self,
-    ) -> &oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
-        sealed::SharedPhyAccess::bus(&self.hardware)
     }
 
     fn bus_mut(
@@ -242,16 +223,6 @@ pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut RadioPhyParts<PlacementOf<A>> {
     &mut phy_pac_mut(access).peripherals
-}
-
-/// The analog bus the access is lent.
-pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
-    access: &A,
-) -> &oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
-    <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2c,
-    <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2cRam,
-> {
-    sealed::SharedPhyAccess::bus(access)
 }
 
 /// The analog bus the access is lent.
