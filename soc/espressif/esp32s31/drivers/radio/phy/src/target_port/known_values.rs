@@ -29,7 +29,8 @@ use crate::{
 /// - the TX IQ's loopback off: with it on, the next registration calibrates the transmit power through it, and every
 ///   frame has another gain. Each of 27 registrations of a board behind a loopback left on
 ///   had it, none of 53 behind one that was off
-///   (SOURCE: HW_S31_TX_IQ_LOOPBACK_LEFT_ON_20261229);
+///   (SOURCE: HW_S31_TX_IQ_LOOPBACK_LEFT_ON_20261229); behind this write none of 17 had
+///   it (SOURCE: HW_S31_KNOWN_VALUES_BEFORE_A_CALIBRATION_20261229);
 /// - the RC calibration's output path and enable off: its start writes them on, which is no edge over a field that is on;
 /// - the low byte of the SAR2's initial code: the registration writes the code where its high field
 ///   reads zero, so a wait that runs out between the two would leave the low byte out for good.

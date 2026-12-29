@@ -19,8 +19,8 @@ use oer_ip_espressif_fe_model::{
 };
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::{
-    Access, Answers, BlockFacts, BlockWords, Direction, JournalLog, Read, Region, RunInstant, Write,
-    host_idle::HostIdle,
+    Access, Answers, BlockFacts, BlockWords, Direction, JournalLog, Read, Region, RunInstant,
+    Write, host_idle::HostIdle,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
@@ -30,7 +30,8 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
 };
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of},
-    facts, phy::modem::resets_the_baseband,
+    facts,
+    phy::{devices::pbus_of, modem::resets_the_baseband},
     regions,
 };
 
@@ -85,7 +86,7 @@ fn devices(late: Late) -> Devices {
     };
     devices.analog = AnalogMaster::new(hosts, super::settled());
     if let Late::Force(command) = late {
-        devices.fe.pbus = Pbus::new(PbusScript::BusyAfter {
+        devices.fe.pbus = pbus_of(PbusScript::BusyAfter {
             command,
             busy: LATE_BY,
         });
@@ -117,6 +118,7 @@ fn devices(late: Late) -> Devices {
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
         signal: Signal::Constant([0x10; 4]),
+        beside: 0,
     });
     devices
 }
