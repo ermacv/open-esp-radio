@@ -11,4 +11,5 @@
 //! level's: the radio's installs its port anew and lends the first block, which the controller waits for.
 
 pub mod application;
+pub mod chains;
 pub mod level;

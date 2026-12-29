@@ -249,7 +249,8 @@ wakes (`IDLE`, one `idle::IdleAccount` a hart, under `chip`). The wait reads
 the counter's time at its two edges, with interrupts
 masked, and adds the span: two clock reads and three stores a wake, nothing a
 poll or a frame. The hart's thread mode is the one writer, and an account is read on
-its own hart, so that a read never overlaps a write; no image reads one. The total is a 64-bit span of
+its own hart (`idle_of`, which any build has and which gives `None` without the class), so that a read never
+overlaps a write. The total is a 64-bit span of
 microseconds and a wait is added whole, however long; a reader takes differences between two reads. The
 trace's idle boundaries below take the same two readings; a build of
 neither class reads no clock in the wait.

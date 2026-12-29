@@ -1973,6 +1973,7 @@ dependencies = [
  "embassy-futures",
  "oer",
  "oer-hil-agent",
+ "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",

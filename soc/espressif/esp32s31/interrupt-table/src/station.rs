@@ -75,6 +75,12 @@ pub(crate) fn ecc(done: &mut EccPart) -> Leaves {
     Leaves::Over
 }
 
+/// What an image hears of the engine's decisions: one of the `trace` class its chains, and any other nothing.
+#[cfg(oer_trace)]
+pub type Heard = radio::Chains;
+#[cfg(not(oer_trace))]
+pub type Heard = ();
+
 /// The rows of this table that the radio is over.
 pub struct Table;
 
@@ -82,6 +88,7 @@ impl radio::Table for Table {
     type Notify = LevelNotify<Esp32s31, RadioTask, RadioAlarmToken, WakeToken, RadioLinePend>;
     type Line<'h> = Closed<'h, WifiToken, 0>;
     type Copied = Away<'static, NetworkBrand, BLOCK>;
+    type Heard = Heard;
 }
 
 const ENGINE: usize = radio::engine_octets::<Table>();
@@ -189,8 +196,8 @@ pub struct Station {
     pub asks: radio::Asks,
     /// The application's end for the secret of a network.
     pub secrets: radio::Asker<'static>,
-    /// The application's end for what the engine refused of what it received.
-    pub refused: radio::RefusedAsks<Table>,
+    /// The application's end for what the radio's level counted.
+    pub counted: radio::CountedAsks<Table>,
     /// The right to make the network behind the station.
     pub network: NetworkClaim<NetworkBrand>,
     /// The port that it has.
@@ -314,7 +321,7 @@ pub fn start(
         curve,
         asks,
         secrets,
-        refused,
+        counted,
         net,
     } = made;
 
@@ -350,7 +357,7 @@ pub fn start(
         },
         asks,
         secrets,
-        refused,
+        counted,
         network: NetworkClaim::of(of_network),
         net,
     };

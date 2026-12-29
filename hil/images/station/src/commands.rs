@@ -1,13 +1,14 @@
 //! The host's commands, carried out by the application's ends of the station.
 
 use oer::station::{
-    self, Asker, ConnectEnd, Named as Taken, Network, NetworkName, Passphrase, Password,
-    RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
+    self, Asker, ConnectEnd, Counted, Hears, Named as Taken, Network, NetworkName, Passphrase,
+    Password, RxRefusals, SaePassword, StaPhyRequest, StaProfile, StationRefusal,
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
-    Commander, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, NameNetwork, Named,
-    RadioEnded, ReadRefused, Refused, Security,
+    ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
+    Disconnected, EndRadio, MoveDatagrams, NameNetwork, Named, RadioEnded, ReadChains, ReadRefused,
+    Refused, Security,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
@@ -36,27 +37,31 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> End<'_, Q, A, N, M> {
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The station's ends that the host's commands need. `N` tells the radio's level.
-pub struct Commands<'d, K, N, C> {
+pub struct Commands<'d, K, H: Hears, N, C> {
     network: End<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
     connect: End<'d, (), ConnectEnd, Wakes, Wakes>,
     disconnect: End<'d, (), (), Wakes, Wakes>,
     stop: End<'d, (), (), Wakes, Wakes>,
-    refused: End<'d, (), Option<RxRefusals>, N, Wakes>,
+    counted: End<'d, (), Counted<H>, N, Wakes>,
+    speed: End<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
     secrets: Asker<'d>,
     phy: StaPhyRequest<K>,
     clock: C,
 }
 
+/// The end that asks the owner of the network's socket for datagrams.
+pub type AsksSpeed<'d> = Asking<'d, MoveDatagrams, DatagramsMoved>;
+
 /// The end that asks where the station stands.
 pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
 
-impl<'d, K, N, C> Commands<'d, K, N, C> {
+impl<'d, K, H: Hears, N, C> Commands<'d, K, H, N, C> {
     /// They, over the ends of a station whose links are asked for as `phy` says, and the end for its
     /// standing.
     pub fn over(
         asks: station::Asks<'d, K>,
         secrets: Asker<'d>,
-        refused: Asking<'d, (), Option<RxRefusals>, N>,
+        (counted, speed): (Asking<'d, (), Counted<H>, N>, AsksSpeed<'d>),
         phy: StaPhyRequest<K>,
         clock: C,
     ) -> (Self, AsksStanding<'d>) {
@@ -65,7 +70,8 @@ impl<'d, K, N, C> Commands<'d, K, N, C> {
             connect: End::Here(asks.connect),
             disconnect: End::Here(asks.disconnect),
             stop: End::Here(asks.stop),
-            refused: End::Here(refused),
+            counted: End::Here(counted),
+            speed: End::Here(speed),
             secrets,
             phy,
             clock,
@@ -85,7 +91,7 @@ fn network(asked: &NameNetwork) -> Option<Network> {
     })
 }
 
-impl<K, N: QueueNotify, C: Clock> Commander for Commands<'_, K, N, C> {
+impl<K, H: Hears, N: QueueNotify, C: Clock> Commander for Commands<'_, K, H, N, C> {
     async fn name_network(&mut self, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
@@ -135,11 +141,38 @@ impl<K, N: QueueNotify, C: Clock> Commander for Commands<'_, K, N, C> {
     }
 
     async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
-        match self.refused.ask(()).await {
+        match self.counted.ask(()).await.map(|counted| counted.refused) {
             Some(Some(refused)) => Refused::Counted(counts(&refused)),
             Some(None) => Refused::NoData,
             None => Refused::Unserved,
         }
+    }
+
+    async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
+        self.speed
+            .ask(asked)
+            .await
+            .unwrap_or(DatagramsMoved::Unserved)
+    }
+
+    async fn read_chains(&mut self, ReadChains: ReadChains) -> Chains {
+        match self.counted.ask(()).await {
+            Some(counted) => H::chains(counted.heard)
+                .map_or(Chains::NotCounted, |sent| Chains::Counted(chains(&sent))),
+            None => Chains::Unserved,
+        }
+    }
+}
+
+const fn chains(sent: &station::Chains) -> ChainCounts {
+    ChainCounts {
+        answered: sent.answered,
+        unanswered: sent.unanswered,
+        acknowledged: sent.acknowledged,
+        retried: sent.retried,
+        dropped: sent.dropped,
+        lengths: sent.lengths,
+        alone: sent.alone,
     }
 }
 

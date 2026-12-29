@@ -17,6 +17,8 @@ pub use oer_soc_espressif_esp32s31_composition::{
 };
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts, Runner};
+/// How long a hart waited for an interrupt, in an image of the `cpu-load` class.
+pub use oer_soc_espressif_family_platform_executor::{IdleReading, idle_of};
 /// One of the futures the executor runs, and the place of its tasks' deadlines.
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The name of an end that a program or its start comes to, known where it compiles.
@@ -61,6 +63,17 @@ pub mod aes {
     };
 }
 
+/// The sampler of the program counter, in an image of the `profile` class.
+#[cfg(oer_profile)]
+pub mod sampler {
+    pub use oer_soc_espressif_esp32s31_interrupt_table::{
+        SampleToken,
+        sampler::{Memory, Opened, SAMPLES, sampler},
+    };
+    /// Where its memory lies: a static in the SRAM.
+    pub use oer_soc_espressif_family_platform_runtime::placed_static;
+}
+
 /// The brownout detector, on from the program's start (`Hardware::brownout`): its switch off, for a
 /// program that sinks its own supply, and on again. Let go, it watches on.
 pub mod brownout {
@@ -82,18 +95,18 @@ pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
     pub use oer_soc_espressif_esp32s31_ieee80211::{
-        Asks, COPIES, Caps, Identity, On, Random, Settings, scanned,
+        Asks, COPIES, Caps, Identity, On, Random, Settings, scanned, wide,
     };
     pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
-        BLOCK, Curve, Devices, NetworkBrand, OfProgram, Rows, Station, Table, start,
+        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, Rows, Station, Table, start,
     };
     /// The radio's session and its controller, each for its task.
     pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
     pub type Controller = oer_soc_espressif_esp32s31_ieee80211::Controller<Table>;
     /// How its question tells the radio's level.
     pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
-    /// The end that asks what the engine refused of what it received.
-    pub type RefusedAsks = oer_soc_espressif_esp32s31_ieee80211::RefusedAsks<Table>;
+    /// The end that asks what the radio's level counted.
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the station has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::NetPort<Table>;
 }

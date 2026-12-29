@@ -221,7 +221,7 @@ struct Bound<
     /// The right to each accepted command's result and the socket's tag of
     /// it, at the command's place in the core: an end the core tells is
     /// matched here by place and generation.
-    commands: [Option<(CommandId<B>, Index<CREDITS>)>; CREDITS],
+    commands: [Commanded<B, CREDITS>; CREDITS],
     /// Whether its received datagrams flow to its lane.
     delivery: Delivery<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     /// What this socket's reserved blocks count toward.
@@ -1388,7 +1388,7 @@ impl<
                     match self.owner.send(now, socket, remote, block) {
                         Ok(command) => {
                             if let Some(place) = command.work().place() {
-                                *place.slot(&mut bound.commands) = Some((command, tag));
+                                *place.slot(&mut bound.commands) = Commanded::Runs(command, tag);
                             }
                         }
                         Err(refused) => {
@@ -1710,6 +1710,16 @@ impl<
     }
 }
 
+/// What runs in a command's place, and the tag of its credit.
+///
+/// Nothing is told by a zero octet, so an empty table is one stretch of zeroes and is written where the service
+/// stays: a table that is not is built on the stack and moved, whatever its length.
+#[repr(u8)]
+enum Commanded<B, const CREDITS: usize> {
+    Nothing,
+    Runs(CommandId<B>, Index<CREDITS>),
+}
+
 /// Whether a socket got a block it is owed.
 enum Granted {
     Block,
@@ -1732,7 +1742,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             group,
             ends: id.ends(),
             stands: Standing::Open(Open { id, reserving: 0 }),
-            commands: [const { None }; CREDITS],
+            commands: [const { Commanded::Nothing }; CREDITS],
             delivery: Delivery::Flowing,
         }
     }
@@ -1776,7 +1786,10 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     fn rests(&self) -> bool {
         matches!(self.delivery, Delivery::Abandoned(_))
             && matches!(self.stands, Standing::Closed)
-            && self.commands.iter().all(Option::is_none)
+            && self
+                .commands
+                .iter()
+                .all(|place| matches!(place, Commanded::Nothing))
             && self.ending.0.credits.all_free()
     }
 
@@ -1861,21 +1874,20 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             let Some(slot) = work
                 .place()
                 .map(|place| place.slot(&mut self.commands))
-                .filter(|slot| {
-                    slot.as_ref()
-                        .is_some_and(|(command, _)| command.work() == work)
-                })
+                .filter(
+                    |slot| matches!(slot, Commanded::Runs(command, _) if command.work() == work),
+                )
             else {
                 continue;
             };
-            let Some((command, tag)) = slot.take() else {
+            let Commanded::Runs(command, tag) = core::mem::replace(slot, Commanded::Nothing) else {
                 continue;
             };
             let sent = match owner.take_result(command) {
                 CommandState::Finished(outcome) => Sent::Ended(outcome),
                 // An end is told once it is a result, so this keeps its right.
                 CommandState::Running(command) => {
-                    *slot = Some((command, tag));
+                    *slot = Commanded::Runs(command, tag);
                     continue;
                 }
                 CommandState::Gone => Sent::Ended(Outcome::Unknown),

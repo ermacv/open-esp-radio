@@ -6,7 +6,7 @@ depends on [`oer`](../../../oer/README.md) with the features `console` and `stat
 | Future of hart 0 | What runs |
 | --- | --- |
 | the radio's session, its controller, the curve's engine | the station's, as [`oer`](../../../oer/README.md) gives them |
-| the network | its service over the station's port: a lease by DHCP, an echo over UDP and one over TCP, both on port 7 |
+| the network | its service over the station's port: a lease by DHCP, an echo over UDP and one over TCP, both on port 7. The socket of UDP has 64 datagrams, two chains |
 | the standing | what the station and the network say of themselves, kept for the console |
 | the console | the [station service](../../services/station/README.md): the host names the network, connects, disconnects, ends the radio and reads |
 
@@ -14,6 +14,12 @@ The radio's level runs beside them, below the interrupt handlers.
 
 `start.rs` alone names the chip. It has three functions: `start` makes everything and places it; `runs` and
 `users` hold the futures in their frames for good, the radio's and its users'.
+
+It joins at 40 MHz where the network has them, and asks for a window of 32 frames.
+
+With the feature `speed` the image counts the chains that the station sent, keeps the account of hart 0's idle time
+and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
+the image.
 
 No number of the radio is tuned: they are in `settings.rs`, as an application has them. A connect that comes to
 nothing three times is told; the host asks again.

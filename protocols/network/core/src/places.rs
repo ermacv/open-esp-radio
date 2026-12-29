@@ -257,8 +257,11 @@ impl<const CREDITS: usize> Line<CREDITS> {
     }
 }
 
-/// Where a place stands among the chains.
+/// Where a place stands among the chains. `Off` is a zero octet, as `Free` is of a [`PlaceState`]: an empty
+/// table is one stretch of zeroes then, and is written where the core stays. One that is not is built on the
+/// stack and moved, whatever its length.
 #[derive(Clone, Copy, Debug)]
+#[repr(u8)]
 enum Link<const CREDITS: usize> {
     Off,
     /// On `chain`, between these; none at its end.
@@ -288,7 +291,9 @@ pub(crate) enum Taken {
 
 /// What a place holds: nothing, or one command with its number, whether
 /// someone holds the right to its result, and its work or result.
+/// Nothing is a zero octet ([`Link`]).
 #[derive(Debug)]
+#[repr(u8)]
 pub(crate) enum PlaceState<'m, B, const SIZE: usize, T> {
     Free,
     Occupied(Occupied<'m, B, SIZE, T>),

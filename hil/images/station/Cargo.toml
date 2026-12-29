@@ -8,6 +8,11 @@ repository.workspace = true
 publish.workspace = true
 description = "The HIL image of a Wi-Fi station: it joins the network that the host names, leases an address and echoes over UDP and over TCP"
 
+[features]
+## For the figures of speed: the chains that the station sent are counted, and the time that hart 0 waits, and a
+## run may ask for the hart's profile.
+speed = []
+
 [dependencies]
 oer = { path = "../../../oer", features = ["station"] }
 oer-hil-services-station = { path = "../../services/station" }
@@ -18,10 +23,12 @@ oer-portable-time-values = { path = "../../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 embassy-futures = "0.1.2"
 
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "station"] }
 oer-hil-agent = { path = "../../agent" }
-oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+oer-hil-services-profile = { path = "../../services/profile" }
 
 [dev-dependencies]
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
@@ -32,6 +39,9 @@ workspace = true
 [package.metadata.open-radio]
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
+
+[package.metadata.open-radio.features.speed]
+instrumentation = ["trace", "cpu-load", "profile"]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

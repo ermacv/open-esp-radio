@@ -8,4 +8,5 @@ pub mod echo;
 pub mod place;
 pub mod services;
 pub mod settings;
+pub mod speed;
 pub mod stands;

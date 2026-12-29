@@ -34,6 +34,15 @@ pub use idle::{IdleAccount, IdleReading};
 pub static IDLE: [IdleAccount; oer_soc_espressif_family_contracts_platform::HARTS] =
     [const { IdleAccount::new() }; oer_soc_espressif_family_contracts_platform::HARTS];
 
+/// The idle account of the hart `H`, on which the caller runs; `None` in a build without the `cpu-load` class.
+#[cfg(feature = "chip")]
+pub fn idle_of<const H: u8>(_: &oer_portable_machine_riscv::OnHart<H>) -> Option<IdleReading> {
+    #[cfg(oer_cpu_load)]
+    return IDLE.get(usize::from(H)).map(IdleAccount::read);
+    #[cfg(not(oer_cpu_load))]
+    None
+}
+
 #[doc(hidden)]
 pub use oer_portable_records_contracts_observer as __observer;
 

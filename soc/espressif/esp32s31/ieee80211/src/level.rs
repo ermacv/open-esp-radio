@@ -21,6 +21,7 @@ use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears as _};
 use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Reads, Up};
 use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_radio_contracts_installation::branded;
@@ -36,9 +37,9 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::block_ack::RX_REORDER_GAP_TIMEOUT;
 
 use crate::memory::{
-    Air, BUFFERS, Buffers, Caps, Engine, Fragments, Layout, Meta, OfRadio, OfStation, OfUnits,
-    OwnFrame, PEERS, PLACE, Parts, PortOn, RECEIVE_AGREEMENTS, RefusedAnswers, RingAtRest, RxParts,
-    ServerAtRest, StationPort, Table, TxBook, UNITS, Unit,
+    Air, BUFFERS, Buffers, Caps, CountedAnswers, Engine, Fragments, Layout, Meta, OfRadio,
+    OfStation, OfUnits, OwnFrame, PEERS, PLACE, Parts, PortOn, RECEIVE_AGREEMENTS, RingAtRest,
+    RxParts, ServerAtRest, StationPort, Table, TxBook, UNITS, Unit,
 };
 use crate::network::{Draws, Net};
 use crate::parts::{self, Identity};
@@ -71,15 +72,23 @@ pub(crate) struct Lanes {
     pub(crate) told: &'static AtomicWaker,
 }
 
-/// The end by which the level says what its engine refused.
-pub(crate) struct Refused<T: Table>(pub(crate) RefusedAnswers<T>);
+/// The end by which the level says what was counted in it.
+pub(crate) struct Counts<T: Table>(pub(crate) CountedAnswers<T>);
 
-impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>> for Refused<T> {
-    fn read(&mut self, engine: &mut Engine<'_, '_, '_, '_, T>, cx: &mut Context<'_>) {
+impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>, T::Heard> for Counts<T> {
+    fn read(
+        &mut self,
+        engine: &mut Engine<'_, '_, '_, '_, T>,
+        heard: &mut T::Heard,
+        cx: &mut Context<'_>,
+    ) {
         if self.0.poll_arrived(cx).is_ready()
             && let Some(reply) = self.0.try_next()
         {
-            reply.give(engine.interface().map(|flowing| flowing.refusals()));
+            reply.give(Counted {
+                refused: engine.interface().map(|flowing| flowing.refusals()),
+                heard: heard.word(),
+            });
         }
     }
 }
@@ -100,7 +109,7 @@ pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
     pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: Net<T>,
     pub(crate) lanes: Lanes,
-    pub(crate) refused: Refused<T>,
+    pub(crate) counts: Counts<T>,
     /// This task is pended by it: of the controller's commands, and of a frame that it read.
     pub(crate) notify: T::Notify,
     pub(crate) identity: Identity,
@@ -137,7 +146,7 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
         fragments,
         mut net,
         lanes,
-        mut refused,
+        mut counts,
         notify,
         identity,
         cap,
@@ -178,7 +187,8 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
             let (engine, air, fragments) = (&mut *engine, &mut *air, &mut *fragments);
             let (radio, station, up) = (&mut radio, &mut station, &mut up);
             let (net, draws) = (&mut net, &mut draws);
-            let (identity, notify, refused) = (&identity, &notify, &mut refused);
+            let (identity, notify) = (&identity, &notify);
+            let counts = &mut counts;
             pinned!(
                 installed = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
                     let Install {
@@ -224,7 +234,7 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                         machine,
                         lane: radio,
                     };
-                    let nobody = &mut ();
+                    let mut heard = T::Heard::NEW;
                     pinned!(
                         served = level::serve(
                             &mut level,
@@ -233,9 +243,9 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                             Around {
                                 port: &mut port,
                                 network: net,
-                                events: nobody,
+                                events: &mut heard,
                                 draws,
-                                reads: refused,
+                                reads: counts,
                             },
                             up,
                             (notify, told),
