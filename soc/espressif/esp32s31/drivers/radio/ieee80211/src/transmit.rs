@@ -73,17 +73,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
 };
+use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
+    AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
 };
 
 use bound::Bound;
 pub use bound::TxTime;
-use program::Ampdu;
+use program::{Ampdu, Burst, Vector};
 
 mod bound;
 pub mod entries;
@@ -279,10 +280,10 @@ enum TakenBack {
 }
 
 /// Who ends the chain a view of an end names.
-enum EndedBy<'d, 'm, M: RadioPlaces> {
+enum EndedBy<'d, 'a, 'm, M: RadioPlaces> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
-    Mac(MacTxEnd, &'d mut TxQueues<'m, M::WifiMac, DmaWindow>),
+    Mac(MacTxEnd, Starts<'d, 'a, 'm, M>),
     /// Nobody: its bound came without an end.
     Bound(&'d mut TxQueues<'m, M::WifiMac, DmaWindow>),
     /// The MAC's reset: the end lies in the queue's state.
@@ -291,7 +292,7 @@ enum EndedBy<'d, 'm, M: RadioPlaces> {
 
 /// A queue's air: the chain value `C` the last start put on it, with what went
 /// of its publication.
-enum Air<C> {
+enum Air<C, const N: usize> {
     /// No chain.
     Free,
     /// The chain is on the queue. Its end is awaited, or the MAC holds it
@@ -300,6 +301,9 @@ enum Air<C> {
         chain: C,
         ppdu: OnQueue,
         bound: Bound,
+        /// The chain that is ready behind it. What it is made of lies in descriptors that the MAC does
+        /// not read before its start.
+        next: Option<Ready<C, N>>,
     },
     /// The MAC's reset ended the chain, not yet settled: its queue is
     /// disabled.
@@ -309,14 +313,27 @@ enum Air<C> {
     UntilReset { chain: C, sent: TxSent },
 }
 
-impl<C: Copy> Copy for Air<C> {}
-impl<C: Copy> Clone for Air<C> {
+/// A chain linked behind one that is out, as plain values: what its start needs besides the
+/// contention and the time its frames have left.
+#[derive(Clone, Copy)]
+struct Ready<C, const N: usize> {
+    chain: C,
+    head: Index<N>,
+    ppdu: OnQueue,
+    protection: Protection,
+    vector: Vector,
+    role: VifRole,
+    key: MacKeyEntryIndex,
+}
+
+impl<C: Copy, const N: usize> Copy for Air<C, N> {}
+impl<C: Copy, const N: usize> Clone for Air<C, N> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C> Air<C> {
+impl<C, const N: usize> Air<C, N> {
     /// The instant of its chain's bound.
     const fn until(&self) -> Option<Instant> {
         match self {
@@ -337,8 +354,8 @@ pub struct TxLaid<const BYTES: usize> {
 /// The device's place for the MAC's opening: each queue's air and the
 /// diagnostic of the last anomaly. The right to the queues is the open MAC's,
 /// which lends them to the device for each call ([`TxQueues`]).
-pub struct TxAir<C> {
-    queues: [Air<C>; TX_QUEUES],
+pub struct TxAir<C, const N: usize> {
+    queues: [Air<C, N>; TX_QUEUES],
     /// The last anomaly: a record for [`Self::anomaly`], which no
     /// transition reads.
     anomaly: Option<TxAnomalyRecord>,
@@ -360,7 +377,7 @@ pub struct TxCounts {
     pub rts_unnamed: u32,
 }
 
-impl<C: Copy> TxAir<C> {
+impl<C: Copy, const N: usize> TxAir<C, N> {
     /// The place, built in `place` for an opening: every queue free.
     pub fn build(place: &mut MaybeUninit<Self>) -> Occupied<'_, Self> {
         Occupied::fill(
@@ -379,6 +396,14 @@ impl<C: Copy> TxAir<C> {
             Air::Free => AirIs::Free,
             Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
             Air::Ended { chain, .. } => AirIs::Ended(chain),
+        }
+    }
+
+    /// The value of the chain that is ready on `hardware` ([`Device::ready_is`]).
+    pub fn ready(&self, hardware: Index<TX_QUEUES>) -> Option<C> {
+        match hardware.entry(&self.queues) {
+            Air::Sending { next, .. } => next.map(|ready| ready.chain),
+            Air::Free | Air::Ended { .. } | Air::UntilReset { .. } => None,
         }
     }
 
@@ -405,8 +430,8 @@ impl<C: Copy> TxAir<C> {
 
     /// What of the port is on the air. A chain that ended and is not settled is not.
     pub fn out(&self) -> AirOut<'_> {
-        let held = |air: &Air<C>| matches!(air, Air::UntilReset { .. });
-        let sending = |air: &Air<C>| matches!(air, Air::Sending { .. });
+        let held = |air: &Air<C, N>| matches!(air, Air::UntilReset { .. });
+        let sending = |air: &Air<C, N>| matches!(air, Air::Sending { .. });
         if self.queues.iter().any(held) {
             AirOut::UntilReset
         } else if self.queues.iter().any(sending) {
@@ -512,7 +537,7 @@ where
     /// The installation.
     pub installation: &'a mut TxInstallation<B, PLACE, N, BYTES>,
     /// The device's place.
-    pub air: &'a mut TxAir<C>,
+    pub air: &'a mut TxAir<C, N>,
     /// The counter the abort's settle is held on, and the clock of the chains' bounds ([`TxTime`]).
     pub counter: &'a K,
     /// The one told of an anomaly.
@@ -541,7 +566,7 @@ where
     }
 
     /// The queue's air is `air` from now on.
-    fn becomes(&mut self, air: Air<C>) {
+    fn becomes(&mut self, air: Air<C, N>) {
         *self.queue.slot(&mut self.parts.air.queues) = air;
     }
 
@@ -550,10 +575,9 @@ where
     fn stopped(
         &mut self,
         (stopped, by): (MacTxAbortOutcome<()>, TakenBack),
-        chain: C,
-        ppdu: OnQueue,
+        (chain, ppdu, next): (C, OnQueue, Option<Ready<C, N>>),
         bound: Bound,
-    ) -> Option<Settled<C, TxSent>>
+    ) -> Option<(C, TxSent)>
     where
         K: Clock,
         C: Copy,
@@ -568,14 +592,16 @@ where
                 };
                 *count = count.wrapping_add(1);
                 self.becomes(Air::Free);
-                Some(Settled {
-                    chain,
-                    sent: withdrawn(ppdu),
-                })
+                Some((chain, withdrawn(ppdu)))
             }
             MacTxAbortOutcome::OnAir => {
                 let bound = bound.found_on_air(self.parts.counter.now());
-                self.becomes(Air::Sending { chain, ppdu, bound });
+                self.becomes(Air::Sending {
+                    chain,
+                    ppdu,
+                    bound,
+                    next,
+                });
                 None
             }
         }
@@ -597,26 +623,21 @@ where
     }
 }
 
-/// The view of a free queue, with the MAC that starts its next chain.
-pub struct TxFree<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
-where
-    M: RadioPlaces,
-    K: SettleCounter + ?Sized,
-    B: Brand<Window = DmaWindow>,
-{
+/// What starts a chain: the MAC of a free queue, with the powers of its channel.
+pub struct Starts<'d, 'a, 'm, M: RadioPlaces> {
     mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
     powers: &'a TxPowerTable,
-    view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
 }
 
-/// A chain linked from `head` with its publication, not yet started; its
-/// frames go as `role`.
-pub struct TxLinked<
+/// The chain does not start: it rests behind the one that is out.
+pub struct AtRest;
+
+/// The view of a queue that links a chain, at rates of the capabilities `Caps`; what becomes of the chain
+/// `S` says: it starts ([`Starts`]) or is ready ([`AtRest`]).
+pub struct TxLinks<
     'd,
     'a,
-    'm,
-    'c,
-    M,
+    S,
     Caps,
     K,
     R,
@@ -626,16 +647,38 @@ pub struct TxLinked<
     const N: usize,
     const BYTES: usize,
 > where
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    goes: S,
+    view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
+    sends: PhantomData<fn() -> Caps>,
+}
+
+/// A chain linked from `head`, neither started nor ready; its frames go as `role`.
+pub struct TxLinked<'d, 'a, S, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+where
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    goes: S,
+    view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
+    head: Index<N>,
+    role: VifRole,
+    ppdu: Ppdu<Single<LegacyRate, PhyRate>, (PhyRate, SubframeDistance)>,
+    vector: Vector,
+}
+
+/// A chain that was ready, its queue free: with the MAC that starts it.
+pub struct TxNext<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+where
     M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
-    powers: &'a TxPowerTable,
+    starts: Starts<'d, 'a, 'm, M>,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
-    head: Index<N>,
-    role: VifRole,
-    linked: Ppdu<(SinglePpdu<'c, Caps>, TxPsdu<BYTES>), (AggregatePpdu<'c, Caps>, Ampdu)>,
+    ready: Ready<C, N>,
 }
 
 /// The view of an ended chain, and who ended it. Its value and its plan lie
@@ -659,7 +702,7 @@ pub struct TxEnded<
     B: Brand<Window = DmaWindow>,
 {
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
-    by: EndedBy<'d, 'm, M>,
+    by: EndedBy<'d, 'a, 'm, M>,
 }
 
 impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> DeviceTypes
@@ -766,7 +809,11 @@ where
     C: Copy,
 {
     type Free<'d>
-        = TxFree<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
+        = TxLinks<'d, 'a, Starts<'d, 'a, 'm, M>, Caps, K, R, C, B, PLACE, N, BYTES>
+    where
+        Self: 'd;
+    type Behind<'d>
+        = TxLinks<'d, 'a, AtRest, Caps, K, R, C, B, PLACE, N, BYTES>
     where
         Self: 'd;
     type Ended<'d>
@@ -781,16 +828,38 @@ where
     fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
         let Self { mac, parts, .. } = self;
         match (hardware.entry(&parts.air.queues), mac) {
-            (Air::Free, TxMac::Runs(mac, powers)) => Some(TxFree {
-                mac,
-                powers,
+            (Air::Free, TxMac::Runs(mac, powers)) => Some(TxLinks {
+                goes: Starts { mac, powers },
                 view: TxView {
                     parts,
                     queue: hardware,
                 },
+                sends: PhantomData,
             }),
             (Air::Free, TxMac::Stopped)
             | (Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. }, _) => None,
+        }
+    }
+
+    fn ready_is(&self, hardware: Index<TX_QUEUES>) -> Option<C> {
+        self.parts.air.ready(hardware)
+    }
+
+    fn behind(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Behind<'_>> {
+        self.unready(hardware);
+        matches!(hardware.entry(&self.parts.air.queues), Air::Sending { .. }).then_some(TxLinks {
+            goes: AtRest,
+            view: TxView {
+                parts: &mut self.parts,
+                queue: hardware,
+            },
+            sends: PhantomData,
+        })
+    }
+
+    fn unready(&mut self, hardware: Index<TX_QUEUES>) {
+        if let Air::Sending { next, .. } = hardware.slot(&mut self.parts.air.queues) {
+            *next = None;
         }
     }
 
@@ -798,10 +867,10 @@ where
         let Self { mac, parts, .. } = self;
         let (queue, by) = match (parts.ended_by_reset(), mac) {
             (Some(queue), _) => (queue, EndedBy::Reset),
-            (None, TxMac::Runs(mac, _)) => {
+            (None, TxMac::Runs(mac, powers)) => {
                 let (queue, came) = parts.ended_by_mac::<M>(mac)?;
                 let by = match came {
-                    Look::Ended(end) => EndedBy::Mac(end, mac),
+                    Look::Ended(end) => EndedBy::Mac(end, Starts { mac, powers }),
                     Look::BoundCame => EndedBy::Bound(mac),
                 };
                 (queue, by)
@@ -850,18 +919,15 @@ const fn interface(role: VifRole) -> MacInterface {
     }
 }
 
-impl<'d, 'a, 'm, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
-    Free<N, C, Caps> for TxFree<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
+impl<'d, 'a, S, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    Links<N, Caps> for TxLinks<'d, 'a, S, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
     Caps: Ieee80211Capabilities,
-    K: SettleCounter + Clock + ?Sized,
+    K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
-    R: TxIndication,
-    C: Copy,
 {
-    type Linked<'c> = TxLinked<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>;
-    type Linking<'c> = TxLinking<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>;
+    type Linked = TxLinked<'d, 'a, S, K, R, C, B, PLACE, N, BYTES>;
+    type Linking = TxLinking<'d, 'a, S, Caps, K, R, C, B, PLACE, N, BYTES>;
     type Laid = TxLaid<BYTES>;
     type Memory = TxRoom<B, PLACE, BYTES>;
 
@@ -869,8 +935,8 @@ where
         self,
         frame: Laid<'_, Self::Memory, Self::Laid, N>,
         plan: &SinglePpdu<'c, Caps>,
-    ) -> Self::Linked<'c> {
-        let Self { mac, powers, view } = self;
+    ) -> Self::Linked {
+        let Self { goes, view, .. } = self;
         let Laid { at, laid, memory } = frame;
         // The format's container, and no delimiters.
         memory.publish(TxPublication {
@@ -879,12 +945,12 @@ where
         });
         view.parts.installation.link(at, None);
         TxLinked {
-            mac,
-            powers,
+            goes,
             view,
             head: at,
             role: laid.role,
-            linked: Ppdu::Single((*plan, laid.psdu)),
+            ppdu: Ppdu::Single(plan.map(|rate| rate.get(), |rate| rate.get())),
+            vector: program::single(*plan, laid.psdu),
         }
     }
 
@@ -893,15 +959,16 @@ where
         first: Laid<'_, Self::Memory, Self::Laid, N>,
         next: Option<Index<N>>,
         plan: &AggregatePpdu<'c, Caps>,
-    ) -> Self::Linking<'c> {
-        let Self { mac, powers, view } = self;
+    ) -> Self::Linking {
+        let Self { goes, view, sends } = self;
         let mut linking = TxLinking {
-            mac,
-            powers,
+            goes,
             view,
+            sends,
             head: first.at,
             role: first.laid.role,
-            plan: *plan,
+            went: (plan.rate.get(), plan.minimum.distance()),
+            burst: program::burst(plan),
             minimum: SubframeDistance::new(program::minimum(plan).get()),
             length: AmpduLength::of_head(octets(first.laid.psdu)),
             after_head: Length::ZERO,
@@ -916,9 +983,7 @@ where
 pub struct TxLinking<
     'd,
     'a,
-    'm,
-    'c,
-    M,
+    S,
     Caps,
     K,
     R,
@@ -928,16 +993,17 @@ pub struct TxLinking<
     const N: usize,
     const BYTES: usize,
 > where
-    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut TxQueues<'m, M::WifiMac, DmaWindow>,
-    powers: &'a TxPowerTable,
+    goes: S,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
+    sends: PhantomData<fn() -> Caps>,
     head: Index<N>,
     role: VifRole,
-    plan: AggregatePpdu<'c, Caps>,
+    /// The rate it goes at, and the least distance as its publication counts it.
+    went: (PhyRate, SubframeDistance),
+    burst: Burst,
     /// The least distance of two subframes' starts.
     minimum: SubframeDistance,
     /// The aggregate up to the frame linked last.
@@ -947,10 +1013,9 @@ pub struct TxLinking<
     gap: EmptyDelimiters,
 }
 
-impl<M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
-    TxLinking<'_, '_, '_, '_, M, Caps, K, R, C, B, PLACE, N, BYTES>
+impl<S, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxLinking<'_, '_, S, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
@@ -973,14 +1038,13 @@ where
     }
 }
 
-impl<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
-    Linking<N> for TxLinking<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>
+impl<'d, 'a, S, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Linking<N>
+    for TxLinking<'d, 'a, S, Caps, K, R, C, B, PLACE, N, BYTES>
 where
-    M: RadioPlaces,
-    K: SettleCounter + Clock + ?Sized,
+    K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    type Linked = TxLinked<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>;
+    type Linked = TxLinked<'d, 'a, S, K, R, C, B, PLACE, N, BYTES>;
     type Laid = TxLaid<BYTES>;
     type Memory = TxRoom<B, PLACE, BYTES>;
 
@@ -992,18 +1056,15 @@ where
 
     fn linked(self) -> Self::Linked {
         TxLinked {
-            mac: self.mac,
-            powers: self.powers,
+            goes: self.goes,
             view: self.view,
             head: self.head,
             role: self.role,
-            linked: Ppdu::Aggregate((
-                self.plan,
-                Ampdu {
-                    octets: self.length.octets(),
-                    count: MacTxDescriptorCount::of_head_and(self.after_head),
-                },
-            )),
+            ppdu: Ppdu::Aggregate(self.went),
+            vector: self.burst.of(Ampdu {
+                octets: self.length.octets(),
+                count: MacTxDescriptorCount::of_head_and(self.after_head),
+            }),
         }
     }
 }
@@ -1068,14 +1129,48 @@ fn settings<K: Ieee80211Capabilities>(
     }
 }
 
-impl<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
-    Linked<C> for TxLinked<'d, 'a, 'm, 'c, M, Caps, K, R, C, B, PLACE, N, BYTES>
+impl<'d, 'a, S, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize>
+    TxLinked<'d, 'a, S, K, R, C, B, PLACE, N, BYTES>
+where
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    /// The chain as plain values, with what linked it.
+    fn ready(
+        self,
+        chain: C,
+        protection: Protection,
+        key: Option<ChainKey>,
+    ) -> (S, TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>, Ready<C, N>) {
+        let ppdu = match self.ppdu {
+            Ppdu::Single(single) => Ppdu::Single(SingleWent { single, protection }),
+            Ppdu::Aggregate((rate, minimum)) => Ppdu::Aggregate(AggregateWent {
+                rate,
+                minimum,
+                protection,
+            }),
+        };
+        let ready = Ready {
+            chain,
+            head: self.head,
+            ppdu,
+            protection,
+            vector: self.vector,
+            role: self.role,
+            key: key.map_or(MacKeyEntryIndex::FIRST, |key| {
+                entries::entry(self.role, key)
+            }),
+        };
+        (self.goes, self.view, ready)
+    }
+}
+
+impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Linked<C>
+    for TxLinked<'d, 'a, Starts<'d, 'a, 'm, M>, K, R, C, B, PLACE, N, BYTES>
 where
     M: RadioPlaces,
-    Caps: Ieee80211Capabilities,
     K: SettleCounter + Clock + ?Sized,
     B: Brand<Window = DmaWindow>,
-    R: TxIndication,
     C: Copy,
 {
     fn start<Edca: Ieee80211Capabilities>(
@@ -1086,29 +1181,57 @@ where
         contention: Contention<Edca>,
         lifetime: RemainingLifetime,
     ) {
+        let (starts, view, ready) = self.ready(chain, protection, key);
+        TxNext {
+            starts,
+            view,
+            ready,
+        }
+        .start(contention, lifetime);
+    }
+}
+
+impl<K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Rests<C>
+    for TxLinked<'_, '_, AtRest, K, R, C, B, PLACE, N, BYTES>
+where
+    K: SettleCounter + ?Sized,
+    B: Brand<Window = DmaWindow>,
+{
+    fn rest(self, chain: C, protection: Protection, key: Option<ChainKey>) {
+        let (AtRest, view, ready) = self.ready(chain, protection, key);
+        if let Air::Sending { next, .. } = view.queue.slot(&mut view.parts.air.queues) {
+            // COPY: what the start needs, kept from here to the end of the chain ahead.
+            *next = Some(ready);
+        }
+    }
+}
+
+impl<'d, 'a, 'm, M, K, R, C, B, const PLACE: usize, const N: usize, const BYTES: usize> Next<C>
+    for TxNext<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>
+where
+    M: RadioPlaces,
+    K: SettleCounter + Clock + ?Sized,
+    B: Brand<Window = DmaWindow>,
+    C: Copy,
+{
+    fn chain(&self) -> C {
+        self.ready.chain
+    }
+
+    fn start<Edca: Ieee80211Capabilities>(
+        self,
+        contention: Contention<Edca>,
+        lifetime: RemainingLifetime,
+    ) {
         let Self {
-            mac,
-            powers,
+            starts: Starts { mac, powers },
             mut view,
-            head,
-            role,
-            linked,
+            ready,
         } = self;
         let queue = view.mac_queue();
-        let parts = &mut *view.parts;
-        let key = key.map_or(MacKeyEntryIndex::FIRST, |key| entries::entry(role, key));
-        let settings = settings(contention, lifetime, interface(role), key);
-        let (program, ppdu) = match linked {
-            Ppdu::Single((plan, psdu)) => (
-                program::single(plan, psdu, protection, settings, powers),
-                Ppdu::Single(plan.went(protection)),
-            ),
-            Ppdu::Aggregate((plan, ampdu)) => (
-                program::aggregate(&plan, ampdu, protection, settings, powers),
-                Ppdu::Aggregate(plan.went(protection)),
-            ),
-        };
-        mac.start_chain_tx(queue, parts.installation, head, program);
+        let settings = settings(contention, lifetime, interface(ready.role), ready.key);
+        let program = ready.vector.program(ready.protection, settings, powers);
+        mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
             if !bound::fits(octets(longest)) {
@@ -1116,7 +1239,12 @@ where
             }
         }
         let bound = Bound::of_started(view.parts.counter.now(), lifetime);
-        view.becomes(Air::Sending { chain, ppdu, bound });
+        view.becomes(Air::Sending {
+            chain: ready.chain,
+            ppdu: ready.ppdu,
+            bound,
+            next: None,
+        });
     }
 }
 
@@ -1249,15 +1377,24 @@ where
     C: Copy,
 {
     type Sent = TxSent;
+    type Next = TxNext<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>;
 
-    fn settle(self) -> Option<Settled<C, TxSent>> {
+    fn settle(self) -> Option<Settled<C, TxSent, Self::Next>> {
+        let alone = |(chain, sent)| Settled {
+            chain,
+            next: None,
+            sent,
+        };
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
         match (view.queue.entry(&view.parts.air.queues), by) {
             (
-                &Air::Sending { chain, ppdu, .. },
-                EndedBy::Mac(MacTxEnd::Completed(completed), mac),
+                &Air::Sending {
+                    chain, ppdu, next, ..
+                },
+                EndedBy::Mac(MacTxEnd::Completed(completed), starts),
             ) => {
+                let mac = &mut *starts.mac;
                 let (tx, sent) = match ppdu {
                     Ppdu::Single(went) => {
                         let (tx, response) = match went.single {
@@ -1305,27 +1442,48 @@ where
                     return None;
                 };
                 view.becomes(Air::Free);
-                Some(Settled { chain, sent })
-            }
-            (
-                &Air::Sending { chain, ppdu, .. },
-                EndedBy::Mac(MacTxEnd::Collided(collided), mac),
-            ) => {
-                mac.take_collided_tx(collided);
-                view.becomes(Air::Free);
+                // What the completion and its BlockAck say lies in `sent` by now: the next start writes
+                // over the queue's words of them.
                 Some(Settled {
                     chain,
-                    sent: kept_by_contention(ppdu),
+                    next: next.map(|ready| TxNext {
+                        starts,
+                        view,
+                        ready,
+                    }),
+                    sent,
                 })
             }
             (
-                &Air::Sending { chain, ppdu, bound },
-                EndedBy::Mac(MacTxEnd::TimedOut(timed_out), mac),
+                &Air::Sending { chain, ppdu, .. },
+                EndedBy::Mac(MacTxEnd::Collided(collided), Starts { mac, .. }),
+            ) => {
+                mac.take_collided_tx(collided);
+                view.becomes(Air::Free);
+                Some(alone((chain, kept_by_contention(ppdu))))
+            }
+            (
+                &Air::Sending {
+                    chain,
+                    ppdu,
+                    bound,
+                    next,
+                },
+                EndedBy::Mac(MacTxEnd::TimedOut(timed_out), Starts { mac, .. }),
             ) => {
                 let stopped = mac.abort_tx_queue(timed_out, view.parts.counter, |_aborted| ());
-                view.stopped((stopped, TakenBack::TimedOut), chain, ppdu, bound)
+                view.stopped((stopped, TakenBack::TimedOut), (chain, ppdu, next), bound)
+                    .map(alone)
             }
-            (&Air::Sending { chain, ppdu, bound }, EndedBy::Bound(mac)) => {
+            (
+                &Air::Sending {
+                    chain,
+                    ppdu,
+                    bound,
+                    next,
+                },
+                EndedBy::Bound(mac),
+            ) => {
                 let by = match bound {
                     Bound::GateCloses => TakenBack::GateCloses,
                     Bound::Waits(_) => TakenBack::NoEdge,
@@ -1336,11 +1494,12 @@ where
                     }
                 };
                 let stopped = mac.take_back_tx(queue, view.parts.counter);
-                view.stopped((stopped, by), chain, ppdu, bound)
+                view.stopped((stopped, by), (chain, ppdu, next), bound)
+                    .map(alone)
             }
             (&Air::Ended { chain, sent }, EndedBy::Reset) => {
                 view.becomes(Air::Free);
-                Some(Settled { chain, sent })
+                Some(alone((chain, sent)))
             }
             // The view is made of these alone.
             _ => None,

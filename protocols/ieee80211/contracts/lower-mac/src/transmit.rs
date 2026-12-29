@@ -278,6 +278,53 @@ pub enum Published {
     Busy,
 }
 
+/// What making a chain ready did ([`TxPort::prepare`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Prepared {
+    /// It is ready behind the chain that its hardware queue has out.
+    Ready,
+    /// None is: nothing of the queue waits, or the publication chose none for its head.
+    Nothing,
+    /// Its hardware queue has no chain out: there is nothing to be ready behind, and a publication
+    /// may go.
+    Free,
+}
+
+/// A chain as its records tell of it: the oldest frame of it and the youngest, which is the same of
+/// a chain of one.
+#[derive(Debug)]
+pub struct Frames<'f, Q, R> {
+    /// The queue it is of.
+    pub queue: Q,
+    /// The record of its first frame.
+    pub head: &'f R,
+    /// The record of its last.
+    pub last: &'f R,
+    /// How many it has.
+    pub count: ChainLength,
+}
+
+/// A ready chain and the one ahead of it, which was delivered: what the engine decides by whether
+/// the ready one goes ([`TxPort::settle`]).
+#[derive(Debug)]
+pub struct Behind<'f, Q, R, S> {
+    /// The chain that ended, none of its records settled yet.
+    pub ended: Frames<'f, Q, R>,
+    /// What went of it and how it ended.
+    pub sent: &'f S,
+    /// The chain that is ready.
+    pub ready: Frames<'f, Q, R>,
+}
+
+/// What a ready chain starts with: of the moment it goes, and not of the one it was made ready at.
+#[derive(Debug)]
+pub struct Start<K> {
+    /// Its category's AIFSN and the backoff drawn for this start.
+    pub contention: crate::Contention<K>,
+    /// The time its frames have left to live, as of [`Publish::lifetime`].
+    pub lifetime: crate::RemainingLifetime,
+}
+
 /// The engine's publication of one queue's head, asked of the records in
 /// their order: the head's chooses the PPDU, each next one of an aggregate
 /// whether it joins, and the queue's category its contention, of a port
@@ -287,6 +334,9 @@ pub enum Published {
 /// **A chain is of one seal.** The port compares the seals its frames were laid with
 /// ([`Laying::seal`]) and offers only those of the head's: a frame of another ends the chain
 /// before it, and the publication is not asked about it.
+///
+/// Of a chain that is made ready ([`TxPort::prepare`]) the port asks neither the contention nor the
+/// lifetime: they are of its start ([`Start`]).
 pub trait Publish<'c, R, K> {
     /// The PPDU the frame of `head` begins, `next` the record of the frame
     /// after it in its queue, if one is laid with the same seal; `None`: nothing goes.
@@ -361,6 +411,26 @@ pub enum Sent<K, B, D> {
     },
 }
 
+impl<K, B, D> Sent<K, B, D> {
+    /// Whether the receiver answered for it: a single's acknowledgement, or a BlockAck, whatever that
+    /// says of the frames.
+    #[must_use]
+    pub const fn answered(&self) -> bool {
+        match self {
+            Self::Single { outcome, .. } => {
+                matches!(
+                    outcome,
+                    crate::TxOutcome::Ended(crate::SingleEnd::Delivered(_))
+                )
+            }
+            Self::Aggregate { outcome, .. } => matches!(
+                outcome,
+                crate::TxOutcome::Ended(crate::AggregateEnd::Delivered { .. })
+            ),
+        }
+    }
+}
+
 /// The engine's settlement of one ended chain, made from the chain's
 /// logical queue, its publication and the hardware's observation before any
 /// frame is asked about.
@@ -369,6 +439,10 @@ pub trait Settlement<R> {
     /// frame [`Delivery::Kept`] rests in its queue with what the settlement
     /// wrote in it (its attempts).
     fn frame(&mut self, record: &mut R) -> Delivery;
+    /// The next frame of a chain that was delivered whole and behind which a ready one went: it
+    /// leaves its queue. Nothing is asked, since a frame that stayed would lie before frames on the
+    /// air.
+    fn left(&mut self, record: &mut R);
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
     /// Retry bit set (IEEE Std 802.11-2024, 9.2.4.1.6), in `mpdu`, its
     /// bytes, of the length it was laid with, which stays.
@@ -519,13 +593,39 @@ pub trait TxPort<
     /// once as it starts.
     fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published;
 
+    /// Make the next chain of `queue` ready behind the one that its hardware queue has out, whichever
+    /// queue that one is of: the publication is asked as in [`Self::publish`], of the frames that
+    /// wait. It goes in [`Self::settle`] or not at all. A chain that was ready there before is none.
+    ///
+    /// **Nothing has left, and no record changes.** Its frames wait as they did: they are counted
+    /// ([`QueueNow::waiting`]), and what withdraws or rewrites one of them takes the ready chain back
+    /// first, by itself.
+    fn prepare<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Prepared;
+
+    /// The queue whose chain is ready on the hardware queue of `contender`.
+    fn ready(&self, contender: TxContender) -> Option<Q>;
+
+    /// The chain that is ready on the hardware queue of `contender` is none: its frames wait, and are
+    /// published anew. It is never refused, and nothing is lost by it.
+    fn unprepare(&mut self, contender: TxContender);
+
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the
     /// settlement; each frame of the chain is asked of it in order, one
     /// that leaves goes with its record, one kept stays at
     /// its queue's front, marked Retry. The settlement comes back; `None`
     /// while no chain ended, and `ended` is not called.
-    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T>;
+    ///
+    /// **A chain that is ready behind it goes first, where `next` says how.** `next` is asked once, of a
+    /// chain that was delivered with a ready one behind it, when all that the hardware says of the end
+    /// is read: the start writes over it. `next` answers for this, that **each frame of the ended chain
+    /// was acknowledged**: they all leave ([`Settlement::left`]). Where it answers none, and behind any
+    /// other end, the ready chain is none.
+    fn settle<T: Settlement<R>>(
+        &mut self,
+        next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<K>>,
+        ended: impl FnOnce(Q, SentOf<Self>) -> T,
+    ) -> Option<T>;
 
     /// The queues that hold something: a frame, laid or in the chain out, or a buffer lent for one.
     /// Of any other [`Self::queue`] answers zeros. It is what the port's lists say of themselves, so that

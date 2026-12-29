@@ -19,7 +19,9 @@ use core::num::NonZeroU16;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Single, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, BlockAckSnr, CHAIN_FRAMES, Single, TxTypes,
+};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
@@ -585,6 +587,24 @@ where
         self.settled(record)
     }
 
+    fn left(&mut self, record: &mut Frame) {
+        // The one who let the ready chain go found the link current and the frame acknowledged.
+        let _ = self.goes(record);
+        let tries = match &self.sent {
+            Sent::Single { .. } => record.tries().single(Tried::Sent, 1),
+            Sent::Aggregate { .. } => record.tries().aggregate(Tried::Sent, 1),
+        };
+        let tally = &mut self.tally;
+        if record.reached_air() {
+            tally.transmission = Transmission::Retried;
+        }
+        record.what = What::Msdu(tries);
+        tally.miss = Miss::Counts;
+        tally.sent = tries.sent();
+        tally.delivered = tally.delivered.saturating_add(1);
+        tally.moves = tally.moves.left(record.sequence);
+    }
+
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // A transmission of the frame went without its ACK: its next send
         // is a retransmission (IEEE Std 802.11-2024, 9.2.4.1.6). A frame
@@ -610,8 +630,8 @@ where
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
-    /// The chain's next frame: whether it leaves.
-    fn settled(&mut self, record: &mut Frame) -> Delivery {
+    /// The chain's next frame is counted, and its octets: its position in the chain.
+    fn goes(&mut self, record: &Frame) -> Index<CHAIN_FRAMES> {
         let tally = &mut self.tally;
         // A chain has no more.
         let position = Index::residue(usize::from(tally.went));
@@ -627,6 +647,13 @@ where
                 Psdu::Aggregate(AmpduLength::of_head(record.psdu))
             }
         };
+        position
+    }
+
+    /// The chain's next frame: whether it leaves.
+    fn settled(&mut self, record: &mut Frame) -> Delivery {
+        let position = self.goes(record);
+        let tally = &mut self.tally;
         let (now, edca) = match self.settling {
             Settling::Running { now, edca } => (now, edca),
             Settling::Resting => {
@@ -951,6 +978,13 @@ enum End<A, B> {
 }
 
 impl<A: Settlement<Frame>, B: Settlement<Frame>> Settlement<Frame> for End<A, B> {
+    fn left(&mut self, record: &mut Frame) {
+        match self {
+            Self::Data(end) => end.left(record),
+            Self::Own(end) => end.left(record),
+        }
+    }
+
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         match self {
             Self::Data(end) => end.frame(record),
@@ -1024,22 +1058,26 @@ where
         settling: own_settling,
         manner,
     } = own;
-    let end = port.settle(|list, sent: SentOf<P>| match list {
-        TxList::Data(queue) => End::Data(ChainEnd::new(
-            queue,
-            sent,
-            settling(queue),
-            current,
-            budget,
-            events,
-        )),
-        TxList::Own(role, list) => End::Own(OwnEnd::new(
-            (role, list.contender()),
-            sent,
-            own_settling(role),
-            move |record: &Frame| manner(role, record),
-        )),
-    })?;
+    // No chain is ever made ready.
+    let end = port.settle(
+        |_| None,
+        |list, sent: SentOf<P>| match list {
+            TxList::Data(queue) => End::Data(ChainEnd::new(
+                queue,
+                sent,
+                settling(queue),
+                current,
+                budget,
+                events,
+            )),
+            TxList::Own(role, list) => End::Own(OwnEnd::new(
+                (role, list.contender()),
+                sent,
+                own_settling(role),
+                move |record: &Frame| manner(role, record),
+            )),
+        },
+    )?;
     Some(match end {
         End::Data(end) => Settled::Data(end.ended()),
         End::Own(end) => Settled::Own(end.ended()),

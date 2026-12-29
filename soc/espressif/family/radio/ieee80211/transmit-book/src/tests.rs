@@ -193,6 +193,17 @@ struct Out<const N: usize, C, const B: usize> {
     /// The publication it was linked with.
     ppdu: WentAs,
     frames: Vec<(Index<N>, Seen<B>)>,
+    /// The chain that is ready behind it.
+    next: Option<Resting<N, C, B>>,
+}
+
+/// A chain that is ready: it was linked and has not gone.
+struct Resting<const N: usize, C, const B: usize> {
+    carried: C,
+    ppdu: WentAs,
+    key: Option<ChainKey>,
+    /// Its frames as they were linked.
+    frames: Vec<(Index<N>, Seen<B>)>,
 }
 
 enum ModelAir<const N: usize, C, const B: usize> {
@@ -394,10 +405,11 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
         })
     }
 
-    /// [`Self::going`] of a frame the book gives: with its own lay's
+    /// The frame that the book gives, as it lies: with its own lay's
     /// answer, and its own buffer's memory.
     fn given(&mut self, frame: &Given<'_, N, B>) -> (Index<N>, Seen<B>) {
-        let going = self.going(frame.at);
+        assert!(!self.out(frame.at), "a frame is in one chain at a time");
+        let going = (frame.at, frame.at.read(&self.buffers));
         assert_eq!(
             frame.laid, going.1.laid,
             "a frame goes with its own lay's answer"
@@ -434,9 +446,14 @@ fn msdu<const B: usize>(buffer: &Seen<B>) -> u16 {
     u16::from_le_bytes([buffer.bytes[0], buffer.bytes[1]])
 }
 
-struct FreeView<'d, const N: usize, const H: usize, C, const B: usize>(
+/// What a chain linked in the model does.
+struct Starts;
+struct Waits;
+
+struct FreeView<'d, const N: usize, const H: usize, C, const B: usize, W>(
     &'d mut Model<N, H, C, B>,
     Index<H>,
+    W,
 );
 struct EndedView<'d, const N: usize, const H: usize, C, const B: usize>(
     &'d mut Model<N, H, C, B>,
@@ -455,7 +472,11 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
     for Model<N, H, C, B>
 {
     type Free<'d>
-        = FreeView<'d, N, H, C, B>
+        = FreeView<'d, N, H, C, B, Starts>
+    where
+        C: 'd;
+    type Behind<'d>
+        = FreeView<'d, N, H, C, B, Waits>
     where
         C: 'd;
     type Ended<'d>
@@ -471,8 +492,33 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
         }
     }
 
-    fn free(&mut self, hardware: Index<H>) -> Option<FreeView<'_, N, H, C, B>> {
-        matches!(hardware.entry(&self.airs), ModelAir::Free).then(|| FreeView(self, hardware))
+    fn free(&mut self, hardware: Index<H>) -> Option<FreeView<'_, N, H, C, B, Starts>> {
+        matches!(hardware.entry(&self.airs), ModelAir::Free)
+            .then(|| FreeView(self, hardware, Starts))
+    }
+
+    fn ready_is(&self, hardware: Index<H>) -> Option<C> {
+        match hardware.entry(&self.airs) {
+            ModelAir::OnAir(out) | ModelAir::Ended(out) => {
+                out.next.as_ref().map(|next| next.carried)
+            }
+            ModelAir::Free | ModelAir::Held(_) | ModelAir::Aborted(_) => None,
+        }
+    }
+
+    fn behind(&mut self, hardware: Index<H>) -> Option<FreeView<'_, N, H, C, B, Waits>> {
+        self.unready(hardware);
+        matches!(
+            hardware.entry(&self.airs),
+            ModelAir::OnAir(_) | ModelAir::Ended(_)
+        )
+        .then(|| FreeView(self, hardware, Waits))
+    }
+
+    fn unready(&mut self, hardware: Index<H>) {
+        if let ModelAir::OnAir(out) | ModelAir::Ended(out) = hardware.slot(&mut self.airs) {
+            out.next = None;
+        }
     }
 
     /// The model's hardware reports an end only after [`Model::finish`].
@@ -519,11 +565,11 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
     }
 }
 
-impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
-    for FreeView<'d, N, H, C, B>
+impl<'d, const N: usize, const H: usize, C, const B: usize, W> Links<N, Caps>
+    for FreeView<'d, N, H, C, B, W>
 {
-    type Linked<'c> = LinkedView<'d, N, H, C, B>;
-    type Linking<'c> = LinkingView<'d, N, H, C, B>;
+    type Linked = LinkedView<'d, N, H, C, B, W>;
+    type Linking = LinkingView<'d, N, H, C, B, W>;
     type Laid = Stamp;
     type Memory = Memory<B>;
 
@@ -531,13 +577,14 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
         self,
         frame: Given<'_, N, B>,
         plan: &SinglePpdu<'c, Caps>,
-    ) -> LinkedView<'d, N, H, C, B> {
+    ) -> LinkedView<'d, N, H, C, B, W> {
         let going = self.0.given(&frame);
         LinkedView(
             self.0,
             self.1,
             Ppdu::Single(plan.went(Protection::None)),
             std::vec![going],
+            self.2,
         )
     }
 
@@ -546,7 +593,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
         first: Given<'_, N, B>,
         next: Option<Index<N>>,
         plan: &AggregatePpdu<'c, Caps>,
-    ) -> LinkingView<'d, N, H, C, B> {
+    ) -> LinkingView<'d, N, H, C, B, W> {
         let going = self.0.given(&first);
         LinkingView {
             chain: LinkedView(
@@ -554,6 +601,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
                 self.1,
                 Ppdu::Aggregate(plan.went(Protection::None)),
                 std::vec![going],
+                self.2,
             ),
             next,
         }
@@ -564,26 +612,26 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, Caps>
 type Given<'m, const N: usize, const B: usize> = Laid<'m, Memory<B>, Stamp, N>;
 
 /// An aggregate being linked in the model, and which frame comes next.
-struct LinkingView<'d, const N: usize, const H: usize, C, const B: usize> {
-    chain: LinkedView<'d, N, H, C, B>,
+struct LinkingView<'d, const N: usize, const H: usize, C, const B: usize, W> {
+    chain: LinkedView<'d, N, H, C, B, W>,
     next: Option<Index<N>>,
 }
 
-impl<'d, const N: usize, const H: usize, C, const B: usize> Linking<N>
-    for LinkingView<'d, N, H, C, B>
+impl<'d, const N: usize, const H: usize, C, const B: usize, W> Linking<N>
+    for LinkingView<'d, N, H, C, B, W>
 {
-    type Linked = LinkedView<'d, N, H, C, B>;
+    type Linked = LinkedView<'d, N, H, C, B, W>;
     type Laid = Stamp;
     type Memory = Memory<B>;
 
     fn frame(&mut self, frame: Given<'_, N, B>, next: Option<Index<N>>) {
         assert_eq!(Some(frame.at), self.next, "the one that was named");
-        let LinkedView(model, .., frames) = &mut self.chain;
+        let LinkedView(model, _, _, frames, _) = &mut self.chain;
         frames.push(model.given(&frame));
         self.next = next;
     }
 
-    fn linked(self) -> LinkedView<'d, N, H, C, B> {
+    fn linked(self) -> LinkedView<'d, N, H, C, B, W> {
         assert_eq!(self.next, None, "none was named that did not come");
         self.chain
     }
@@ -591,15 +639,68 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linking<N>
 
 /// A linked chain in the model: its plan and its frames as they were
 /// linked.
-struct LinkedView<'d, const N: usize, const H: usize, C, const B: usize>(
+struct LinkedView<'d, const N: usize, const H: usize, C, const B: usize, W>(
     &'d mut Model<N, H, C, B>,
     Index<H>,
     WentAs,
     Vec<(Index<N>, Seen<B>)>,
+    W,
 );
 
+impl<const N: usize, const H: usize, C, const B: usize> Rests<C>
+    for LinkedView<'_, N, H, C, B, Waits>
+{
+    fn rest(self, chain: C, protection: Protection, key: Option<ChainKey>) {
+        let Self(model, hardware, ppdu, frames, Waits) = self;
+        let (ModelAir::OnAir(out) | ModelAir::Ended(out)) = hardware.slot(&mut model.airs) else {
+            panic!("the view is of a chain out");
+        };
+        out.next = Some(Resting {
+            carried: chain,
+            ppdu: behind(ppdu, protection),
+            key,
+            frames,
+        });
+    }
+}
+
+/// A chain that was ready in the model, its queue free.
+struct NextView<'d, const N: usize, const H: usize, C, const B: usize>(
+    &'d mut Model<N, H, C, B>,
+    Index<H>,
+    Resting<N, C, B>,
+);
+
+impl<const N: usize, const H: usize, C: Copy, const B: usize> Next<C> for NextView<'_, N, H, C, B> {
+    fn chain(&self) -> C {
+        self.2.carried
+    }
+
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    ) {
+        let Self(model, hardware, resting) = self;
+        for (at, linked) in &resting.frames {
+            assert_eq!(at.read(&model.buffers), *linked, "it goes as it was linked");
+        }
+        let protection = match resting.ppdu {
+            Ppdu::Single(went) => went.protection,
+            Ppdu::Aggregate(went) => went.protection,
+        };
+        LinkedView(model, hardware, resting.ppdu, resting.frames, Starts).start(
+            resting.carried,
+            protection,
+            resting.key,
+            contention,
+            lifetime,
+        );
+    }
+}
+
 impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
-    for LinkedView<'d, N, H, C, B>
+    for LinkedView<'d, N, H, C, B, Starts>
 {
     fn start<K: Ieee80211Capabilities>(
         self,
@@ -609,7 +710,9 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
-        let Self(model, hardware, ppdu, frames) = self;
+        let Self(model, hardware, ppdu, frames, Starts) = self;
+        // A frame goes on the air as its chain starts, and not as it is linked.
+        let frames: Vec<_> = frames.iter().map(|(at, _)| model.going(*at)).collect();
         let ppdu = behind(ppdu, protection);
         let seal = key.map_or(Seal::Open, |_| Seal::Ccmp128);
         assert!(
@@ -635,35 +738,41 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
             carried: chain,
             ppdu,
             frames,
+            next: None,
         });
     }
 }
 
-impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedView<'d, N, H, C, B> {
+impl<'d, const N: usize, const H: usize, C: Copy, const B: usize> Ended<C>
+    for EndedView<'d, N, H, C, B>
+{
     type Sent = Sent<(), (), ()>;
+    type Next = NextView<'d, N, H, C, B>;
 
-    fn settle(self) -> Option<Settled<C, Self::Sent>> {
-        let (chain, sent) = match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free)
-        {
-            ModelAir::Ended(chain) if self.1.read(&self.0.detach) == Detach::Holds => {
-                *self.1.slot(&mut self.0.airs) = ModelAir::Held(chain);
-                return None;
-            }
-            ModelAir::Ended(chain) => {
-                let sent = answered(chain.ppdu, self.1.read(&self.0.acked));
-                (chain, sent)
-            }
-            ModelAir::Aborted(chain) => {
-                let sent = cut(chain.ppdu);
-                (chain, sent)
-            }
-            ModelAir::Free | ModelAir::OnAir(_) | ModelAir::Held(_) => {
-                panic!("the view is of an ended chain")
-            }
-        };
+    fn settle(self) -> Option<Settled<C, Self::Sent, Self::Next>> {
+        let (mut chain, sent) =
+            match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free) {
+                ModelAir::Ended(chain) if self.1.read(&self.0.detach) == Detach::Holds => {
+                    *self.1.slot(&mut self.0.airs) = ModelAir::Held(chain);
+                    return None;
+                }
+                ModelAir::Ended(chain) => {
+                    let sent = answered(chain.ppdu, self.1.read(&self.0.acked));
+                    (chain, sent)
+                }
+                ModelAir::Aborted(chain) => {
+                    let sent = cut(chain.ppdu);
+                    (chain, sent)
+                }
+                ModelAir::Free | ModelAir::OnAir(_) | ModelAir::Held(_) => {
+                    panic!("the view is of an ended chain")
+                }
+            };
         self.0.unchanged(&chain);
+        let next = chain.next.take();
         Some(Settled {
             chain: chain.carried,
+            next: next.map(|resting| NextView(self.0, self.1, resting)),
             sent,
         })
     }
@@ -877,6 +986,10 @@ impl Settlement<Rec> for ByPosition {
         }
     }
 
+    fn left(&mut self, record: &mut Rec) {
+        let _ = self.frame(record);
+    }
+
     fn retry(&mut self, _: &Rec, mpdu: &mut [u8]) {
         if let Some(byte) = mpdu.get_mut(RETRY) {
             *byte |= 1;
@@ -898,8 +1011,18 @@ fn settle_with<const N: usize, const H: usize>(
     port: &mut Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>,
     acked: u64,
 ) -> Option<(Queue, Vec<u16>)> {
+    settle_next(port, acked, |_| None)
+}
+
+/// The same, `next` saying whether a ready chain goes.
+fn settle_next<const N: usize, const H: usize>(
+    port: &mut Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>,
+    acked: u64,
+    next: impl FnOnce(Behind<'_, Queue, Rec, Sent<(), (), ()>>) -> Option<Start<Caps>>,
+) -> Option<(Queue, Vec<u16>)> {
     port.device.acked = [Acked::positions(acked); H];
     let settled = port.settle(
+        next,
         |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, H>, N, H, QUEUES>>| {
             let acked = match sent {
                 Sent::Single { outcome, .. } => u64::from(outcome.is_delivered()),
@@ -1600,6 +1723,10 @@ enum Step {
     Aggregate(Queue),
     Finish(usize),
     Settle(Peer),
+    /// Make an aggregate ready.
+    Prepare(Queue),
+    /// Settle a chain that was acknowledged whole, a ready one going behind it.
+    SettleAndGo,
     Withdraw(Queue),
     Hold(usize),
     /// Lend a buffer.
@@ -1653,6 +1780,19 @@ const STEPS_ONE: [Step; 13] = [
     Step::Hold(0),
 ];
 
+/// The steps with a chain ready behind the one that is out, of its own queue or of another.
+const STEPS_READY: [Step; 9] = [
+    Step::Lay(A),
+    Step::Lay(C),
+    Step::Aggregate(A),
+    Step::Prepare(A),
+    Step::Prepare(C),
+    Step::Finish(0),
+    Step::SettleAndGo,
+    Step::Settle(Peer::AllButFirst),
+    Step::Withdraw(A),
+];
+
 /// The steps over two hardware queues, a category on each.
 const STEPS_TWO: [Step; 15] = [
     Step::Lay(A),
@@ -1700,6 +1840,8 @@ struct World<'b, const H: usize> {
     expected: ByQueue<VecDeque<u16>>,
     out: [Option<Expected>; H],
     held: [bool; H],
+    /// The frames that are ready on the first hardware queue.
+    ready: Option<(Queue, Vec<u16>)>,
     left: ByQueue<Vec<u16>>,
     /// The buffers out, oldest first, and for whom each is.
     rooms: VecDeque<(Room<Memory, E>, Option<Queue>)>,
@@ -1718,6 +1860,7 @@ impl<'b, const H: usize> World<'b, H> {
             expected: ByQueue::default(),
             out: [None; H],
             held: [false; H],
+            ready: None,
             left: ByQueue::default(),
             rooms: VecDeque::new(),
         }
@@ -1770,6 +1913,81 @@ impl<'b, const H: usize> World<'b, H> {
             (chain.ended && !hardware.read(&self.held)).then_some((hardware, chain))
         });
         let settled = settle_with(&mut self.port(), peer.acked());
+        self.settled(due, settled, peer);
+    }
+
+    fn settle_and_go(&mut self) {
+        let due = self.out.first().copied().flatten();
+        let due = due
+            .filter(|chain| chain.ended)
+            .map(|chain| (Index::FIRST, chain));
+        let went = self.model.went.len();
+        let ready = self.ready.clone();
+        let settled = settle_next(&mut self.port(), u64::MAX, |behind| {
+            let (queue, frames) = ready.as_ref().expect("asked of a ready chain alone");
+            let Frames { head, last, .. } = behind.ready;
+            assert_eq!(behind.ready.queue, *queue);
+            assert_eq!(behind.ready.count.get(), frames.len());
+            assert_eq!(Some(&head.msdu), frames.first());
+            assert_eq!(Some(&last.msdu), frames.last());
+            Some(Start {
+                contention: a_contention(),
+                lifetime: a_lifetime(),
+            })
+        });
+        self.settled(due, settled, Peer::All);
+        let Some((queue, frames)) = due.and_then(|_| self.ready.take()) else {
+            assert_eq!(self.model.went.len(), went, "nothing was ready");
+            return;
+        };
+        let Some((_, Went::Aggregate(_, chain))) = self.model.went.last() else {
+            panic!("the ready chain went")
+        };
+        let gone: Vec<u16> = chain.iter().map(|(msdu, _)| *msdu).collect();
+        assert_eq!(gone, frames);
+        self.out[0] = Some(Expected {
+            queue,
+            count: frames.len(),
+            ended: false,
+        });
+    }
+
+    fn prepare(&mut self, queue: Queue) {
+        let mut publication = Publication::aggregate(2);
+        let went = self.model.went.len();
+        let prepared = on_channel(|on| {
+            self.port()
+                .prepare(queue, &mut Minting(&mut publication, on))
+        });
+        assert_eq!(self.model.went.len(), went, "nothing goes");
+        let Some(out) = self.out.first().copied().flatten() else {
+            assert_eq!(prepared, Prepared::Free);
+            return;
+        };
+        let ahead = if out.queue == queue { out.count } else { 0 };
+        let waits: Vec<u16> = self
+            .expected
+            .at(queue)
+            .iter()
+            .skip(ahead)
+            .take(3)
+            .copied()
+            .collect();
+        let is = match waits.is_empty() {
+            true => Prepared::Nothing,
+            false => Prepared::Ready,
+        };
+        assert_eq!(prepared, is);
+        self.ready = (!waits.is_empty()).then_some((queue, waits));
+    }
+
+    /// The chain `due` was settled as `settled` says, the peer answering it as `peer`.
+    fn settled(
+        &mut self,
+        due: Option<(Index<H>, Expected)>,
+        settled: Option<(Queue, Vec<u16>)>,
+        peer: Peer,
+    ) {
         let Some((hardware, Expected { queue, count, .. })) = due else {
             assert_eq!(settled, None);
             return;
@@ -1820,9 +2038,18 @@ impl<'b, const H: usize> World<'b, H> {
                     chain.ended = true;
                 }
             }
-            Step::Settle(peer) => self.settle(peer),
+            Step::Settle(peer) => {
+                let due = self.out.iter().flatten().any(|chain| chain.ended);
+                self.settle(peer);
+                if due {
+                    self.ready = None;
+                }
+            }
+            Step::Prepare(queue) => self.prepare(queue),
+            Step::SettleAndGo => self.settle_and_go(),
             Step::Withdraw(queue) => {
                 let taken = self.port().withdraw(queue);
+                self.ready.take_if(|(of, _)| *of == queue);
                 let out = match self.hardware.at(queue.contender()).read(&self.out) {
                     Some(chain) if chain.queue == queue => chain.count,
                     _ => 0,
@@ -1883,7 +2110,12 @@ impl<'b, const H: usize> World<'b, H> {
 
     /// No frame lost or doubled, each category's order kept, every buffer
     /// in exactly one list.
-    fn check(&self) {
+    fn check(&mut self) {
+        let contender = A.contender();
+        let ready = self.port().ready(contender);
+        if H == 1 {
+            assert_eq!(ready, self.ready.as_ref().map(|(queue, _)| *queue));
+        }
         let lengths = each_in_one_list(self.book);
         let out = self.book.buffers.iter();
         let out = out.filter(|buffer| !matches!(buffer, Buffer::Free(_) | Buffer::Lies(_)));
@@ -1939,6 +2171,15 @@ fn every_order_over_two_hardware_queues_keeps_every_frame_and_each_order() {
     *hardware.at_mut(TxContender::Category(B.category)) = Index::constant::<1>();
     let orders = every_order::<2>(hardware, &STEPS_TWO, 6);
     assert_eq!(orders, 11_390_625);
+}
+
+/// Every order of the steps with a chain made ready, let go behind a whole end, and taken back by
+/// another end or by a withdrawal: each frame goes once and in its queue's order, none is lost, and a
+/// frame that was ready goes as any other where its chain did not.
+#[test]
+fn every_order_with_a_ready_chain_keeps_every_frame_and_each_order() {
+    let orders = every_order::<1>(all_on(ONE), &STEPS_READY, 7);
+    assert_eq!(orders, 4_782_969);
 }
 
 /// Every order of the steps with buffers out while the queue's frames are laid, sent,
@@ -2115,6 +2356,7 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     assert_eq!(laid(&port, B), (2, HardwareIs::Out), "B shares the queue");
     let mut outcome = None;
     let settled = port.settle(
+        |_| None,
         |queue, sent: SentOf<Port<'_, Queue, Rec, M<N, 1>, N, 1, QUEUES>>| {
             if let Sent::Aggregate { outcome: ended, .. } = sent {
                 outcome = Some(ended);

@@ -62,20 +62,21 @@ use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
-    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
-    ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, ControlCommands, Delivery, Facts,
-    FrameRoom, FrameSet, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs, HeSu,
-    Ieee80211Capabilities, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceCounts,
-    InterfaceLayout, InterfaceProtection, InterfaceRole, Joins, Laying, LayingBlock, Layout,
-    LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt,
-    PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu, Protection, Publish,
-    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
-    Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits,
-    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd,
-    SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces, StartFailed,
-    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
-    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, Behind, BlockAckReport,
+    ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel, Contention,
+    ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames, FrontLength, GatePort, GroupAt,
+    GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
+    InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
+    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities,
+    NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortRates, PortWake,
+    Ppdu, Prepared, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport,
+    ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired, RetuneCause, RetuneFailure,
+    RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf,
+    Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy, SingleResponse, SingleWent,
+    Staged, StagedPlaces, Start, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
+    TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -887,6 +888,21 @@ struct Chain<Q> {
     again: bool,
 }
 
+/// A chain as a publication linked it: the frames of `from` behind the first `behind` of it.
+#[derive(Clone)]
+struct Linked<Q> {
+    from: Q,
+    behind: usize,
+    count: ChainLength,
+    went: WentAs,
+    color: Option<BssColor>,
+    protection: Protection,
+    /// The interface and the key of a sealed one.
+    key: Option<(VifRole, ChainKey)>,
+    /// Its frames as they were linked.
+    frames: Vec<Vec<u8>>,
+}
+
 /// A fault of the modelled hardware a test switches on, to show a case of
 /// the suite fails on it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1228,6 +1244,8 @@ pub struct ModelPort<
     lent: Lent<Q>,
     /// The chains on the hardware queues, in the order they went.
     chains: Vec<Chain<Q>>,
+    /// The chain that is ready behind the one on each hardware queue, where one is.
+    ready: Vec<(TxContender, Linked<Q>)>,
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByContender<Air>,
@@ -1348,6 +1366,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
                 earlier: 0,
             },
             chains: Vec::new(),
+            ready: Vec::new(),
             fault: None,
             airs: ByContender {
                 categories: ByCategory::from_fn(|_| Air::Ack),
@@ -2035,6 +2054,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
         if self.has(Fault::StopLeavesChains) {
             return;
         }
+        self.ready.clear();
         for chain in &mut self.chains {
             let ChainIs::OnAir(ppdu) = chain.is else {
                 continue;
@@ -2552,6 +2572,236 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> T
     type Denial = ();
 }
 
+/// Where the chain is that was ready behind one that ended.
+#[derive(Clone, Copy)]
+enum NextIs {
+    OnTheAir,
+    None,
+}
+
+/// What a publication links and starts, and what is ready behind a chain out.
+impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: usize>
+    ModelPort<'id, L, PLACES, R, Q, BUFFERS>
+{
+    /// Link the frames of `queue` behind the first `behind` of it, as `publication` chooses.
+    fn links<'c>(
+        &mut self,
+        queue: Q,
+        behind: usize,
+        publication: &mut impl Publish<'c, R, ModelCaps>,
+    ) -> Option<Linked<Q>> {
+        let any_seal = self.has(Fault::JoinsAnySeal);
+        let asks_on = self.has(Fault::AsksPastTheFirstNo);
+        let under_the_first = self.has(Fault::ChainUnderTheFirstKey);
+        let mut waiting = self.lists.of(queue).skip(behind);
+        let head = waiting.next()?;
+        // A frame of another seal ends the chain before it.
+        let mut frames = waiting
+            .take_while(|frame| any_seal || frame.seal == head.seal)
+            .peekable();
+        let next = frames.peek().map(|frame| &frame.record);
+        let ppdu = publication.first(&head.record, next)?;
+        // A chain holds at most `CHAIN_FRAMES`, as the book's: the count is
+        // exact.
+        let count = match ppdu {
+            Ppdu::Single(_) => ChainLength::constant::<1>(),
+            Ppdu::Aggregate(_) => {
+                let count = frames
+                    .by_ref()
+                    .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
+                    .take(CHAIN_FRAMES.saturating_sub(1))
+                    .fold(ChainLength::constant::<1>(), |count, _| count.increment());
+                if asks_on && let Some(behind) = frames.next() {
+                    let _: Joins = publication.joins(&behind.record);
+                }
+                count
+            }
+        };
+        let protection = publication.protection();
+        let went = match &ppdu {
+            Ppdu::Single(plan) => Ppdu::Single(plan.went(protection)),
+            Ppdu::Aggregate(plan) => Ppdu::Aggregate(plan.went(protection)),
+        };
+        let color = match ppdu {
+            Ppdu::Single(Single::Acked(rate)) => match rate.phy() {
+                SinglePhy::He(HeSu { color, .. }) => Some(color),
+                SinglePhy::Legacy(_) | SinglePhy::Ht(_) => None,
+            },
+            Ppdu::Single(Single::Unanswered(_) | Single::BlockAckReq(_)) => None,
+            Ppdu::Aggregate(aggregate) => match aggregate.rate.phy() {
+                AmpduPhy::He(HeSu { color, .. }) => Some(color),
+                AmpduPhy::Ht(_) => None,
+            },
+        };
+        // An open chain is linked without a question.
+        let key = (head.seal != Seal::Open).then(|| {
+            let key = publication.key(&head.record);
+            let key = match under_the_first {
+                true => ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+                false => key,
+            };
+            (head.role, key)
+        });
+        Some(Linked {
+            from: queue,
+            behind,
+            count,
+            went,
+            color,
+            protection,
+            key,
+            frames: self
+                .lists
+                .of(queue)
+                .skip(behind)
+                .take(count.get())
+                .map(|frame| frame.mpdu.clone())
+                .collect(),
+        })
+    }
+
+    /// `linked` starts, its first frame the one behind `behind` others of its queue.
+    fn starts(
+        &mut self,
+        linked: Linked<Q>,
+        behind: usize,
+        contention: Contention<ModelCaps>,
+        lifetime: RemainingLifetime,
+    ) {
+        let Linked {
+            from,
+            behind: linked_behind,
+            count,
+            went,
+            color,
+            protection,
+            key,
+            frames,
+        } = linked;
+        assert_eq!(
+            behind, linked_behind,
+            "the frames before it are as they were"
+        );
+        let now = self.lists.of(from).skip(behind).take(count.get());
+        assert!(
+            now.map(|frame| &frame.mpdu).eq(frames.iter()),
+            "a chain goes as it was linked: what writes a frame that waits takes it back first"
+        );
+        let (single, rate, _) = going(&went);
+        let sealed = key.map(|(role, key)| {
+            let of = |kept: &&Installation| kept.is(role, key);
+            SealedUnder {
+                role,
+                key,
+                stamp: self.installed.iter().find(of).map(|kept| kept.stamp),
+            }
+        });
+        if sealed.is_some_and(|sealed| sealed.stamp.is_none()) {
+            self.counts.sealed_by_nothing = self.counts.sealed_by_nothing.saturating_add(1);
+        }
+        if let Some(stamp) = sealed.and_then(|sealed| sealed.stamp) {
+            for mpdu in &frames {
+                let Some((number, frame)) = under_a_number(mpdu) else {
+                    continue;
+                };
+                let first = self
+                    .numbers
+                    .entry((stamp, number))
+                    .or_insert_with(|| frame.clone());
+                if *first != frame {
+                    self.counts.numbers_twice = self.counts.numbers_twice.saturating_add(1);
+                }
+            }
+        }
+        for mpdu in &frames {
+            assert!(
+                says_what_is_awaited(mpdu, &went),
+                "a QoS frame says another Ack Policy than its publication awaits: {went:?}, {mpdu:x?}"
+            );
+        }
+        self.published.push(Publication {
+            single,
+            sealed,
+            rate,
+            color,
+            protection,
+            aifsn: contention.aifsn,
+            backoff: contention.backoff.field(),
+            lifetime,
+            frames,
+        });
+        if self.has(Fault::LastPlanForAll) {
+            for chain in &mut self.chains {
+                if let ChainIs::OnAir(plan) = &mut chain.is {
+                    *plan = went;
+                }
+            }
+        }
+        self.chains.push(Chain {
+            from,
+            on: self.on(from.contender()),
+            count,
+            sealed,
+            is: ChainIs::OnAir(went),
+            again: false,
+        });
+    }
+
+    /// The chain that is ready behind the one that ended goes where `next` says how, and is none
+    /// otherwise.
+    fn next_goes(
+        &mut self,
+        (ended, sent): (&Chain<Q>, &SentOf<Self>),
+        next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<ModelCaps>>,
+    ) -> NextIs {
+        let Some(at) = self.ready.iter().position(|(on, _)| *on == ended.on) else {
+            return NextIs::None;
+        };
+        let (_, linked) = self.ready.remove(at);
+        if !sent.answered() {
+            return NextIs::None;
+        }
+        let first = self.frames_of(ended.from, 0, ended.count);
+        let ready = self.frames_of(linked.from, linked.behind, linked.count);
+        let start = first
+            .zip(ready)
+            .and_then(|(ended, ready)| next(Behind { ended, sent, ready }));
+        let Some(Start {
+            contention,
+            lifetime,
+        }) = start
+        else {
+            return NextIs::None;
+        };
+        let behind = linked.behind;
+        self.starts(linked, behind, contention, lifetime);
+        NextIs::OnTheAir
+    }
+
+    /// The `count` frames of `queue` behind the first `behind`, by their records.
+    fn frames_of(&self, queue: Q, behind: usize, count: ChainLength) -> Option<Frames<'_, Q, R>> {
+        let mut records = self
+            .lists
+            .of(queue)
+            .skip(behind)
+            .take(count.get())
+            .map(|frame| &frame.record);
+        let head = records.next()?;
+        Some(Frames {
+            queue,
+            head,
+            last: records.last().unwrap_or(head),
+            count,
+        })
+    }
+
+    /// A frame of `queue` that waits is withdrawn or written: a chain that is ready of it is none
+    /// first.
+    fn touches_what_waits(&mut self, queue: Q) {
+        self.ready.retain(|(_, linked)| linked.from != queue);
+    }
+}
+
 impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: usize>
     TxPort<Q, R, ModelCaps, MODEL_TX_BYTES, BUFFERS> for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
@@ -2655,145 +2905,67 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
-        let contender = queue.contender();
-        if self.out_of(contender).is_some() {
+        if self.out_of(queue.contender()).is_some() {
             return Published::Busy;
         }
-        let any_seal = self.has(Fault::JoinsAnySeal);
-        let asks_on = self.has(Fault::AsksPastTheFirstNo);
-        let Some(list) = self.lists.list(queue) else {
+        let Some(linked) = self.links(queue, 0, publication) else {
             return Published::Nothing;
-        };
-        let Some(head) = list.front() else {
-            return Published::Nothing;
-        };
-        // A frame of another seal ends the chain before it.
-        let mut frames = list
-            .iter()
-            .skip(1)
-            .take_while(|frame| any_seal || frame.seal == head.seal)
-            .peekable();
-        let next = frames.peek().map(|frame| &frame.record);
-        let Some(ppdu) = publication.first(&head.record, next) else {
-            return Published::Nothing;
-        };
-        // A chain holds at most `CHAIN_FRAMES`, as the book's: the count is
-        // exact.
-        let count = match ppdu {
-            Ppdu::Single(_) => ChainLength::constant::<1>(),
-            Ppdu::Aggregate(_) => {
-                let count = frames
-                    .by_ref()
-                    .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
-                    .take(CHAIN_FRAMES.saturating_sub(1))
-                    .fold(ChainLength::constant::<1>(), |count, _| count.increment());
-                if asks_on && let Some(behind) = frames.next() {
-                    let _: Joins = publication.joins(&behind.record);
-                }
-                count
-            }
-        };
-        let protection = publication.protection();
-        let went = match &ppdu {
-            Ppdu::Single(plan) => Ppdu::Single(plan.went(protection)),
-            Ppdu::Aggregate(plan) => Ppdu::Aggregate(plan.went(protection)),
-        };
-        let (single, rate, _) = going(&went);
-        let color = match ppdu {
-            Ppdu::Single(Single::Acked(rate)) => match rate.phy() {
-                SinglePhy::He(HeSu { color, .. }) => Some(color),
-                SinglePhy::Legacy(_) | SinglePhy::Ht(_) => None,
-            },
-            Ppdu::Single(Single::Unanswered(_) | Single::BlockAckReq(_)) => None,
-            Ppdu::Aggregate(aggregate) => match aggregate.rate.phy() {
-                AmpduPhy::He(HeSu { color, .. }) => Some(color),
-                AmpduPhy::Ht(_) => None,
-            },
         };
         // The contention and the lifetime are asked once, as the chain
         // starts; the lifetime of the frames that went.
         let contention = publication.contention();
-        let lifetime = publication.lifetime(
-            &head.record,
-            list.iter()
-                .skip(1)
-                .take(count.get().saturating_sub(1))
-                .map(|frame| &frame.record),
-        );
-        // An open chain is started without a question.
-        let sealed = (head.seal != Seal::Open).then(|| {
-            let key = match (publication.key(&head.record), self.fault) {
-                (_, Some(Fault::ChainUnderTheFirstKey)) => {
-                    ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST))
-                }
-                (key, _) => key,
-            };
-            let role = head.role;
-            let of = |kept: &&Installation| kept.is(role, key);
-            SealedUnder {
-                role,
-                key,
-                stamp: self.installed.iter().find(of).map(|kept| kept.stamp),
-            }
-        });
-        if sealed.is_some_and(|sealed| sealed.stamp.is_none()) {
-            self.counts.sealed_by_nothing = self.counts.sealed_by_nothing.saturating_add(1);
-        }
-        if let Some(stamp) = sealed.and_then(|sealed| sealed.stamp) {
-            for frame in list.iter().take(count.get()) {
-                let Some((number, frame)) = under_a_number(&frame.mpdu) else {
-                    continue;
-                };
-                let first = self
-                    .numbers
-                    .entry((stamp, number))
-                    .or_insert_with(|| frame.clone());
-                if *first != frame {
-                    self.counts.numbers_twice = self.counts.numbers_twice.saturating_add(1);
-                }
-            }
-        }
-        for frame in list.iter().take(count.get()) {
-            assert!(
-                says_what_is_awaited(&frame.mpdu, &went),
-                "a QoS frame says another Ack Policy than its publication awaits: {went:?}, {:x?}",
-                frame.mpdu
-            );
-        }
-        self.published.push(Publication {
-            single,
-            sealed,
-            rate,
-            color,
-            protection,
-            aifsn: contention.aifsn,
-            backoff: contention.backoff.field(),
-            lifetime,
-            frames: list
-                .iter()
-                .take(count.get())
-                .map(|frame| frame.mpdu.clone())
-                .collect(),
-        });
-        if self.has(Fault::LastPlanForAll) {
-            for chain in &mut self.chains {
-                if let ChainIs::OnAir(plan) = &mut chain.is {
-                    *plan = went;
-                }
-            }
-        }
-        self.chains.push(Chain {
-            from: queue,
-            on: self.on(contender),
-            count,
-            sealed,
-            is: ChainIs::OnAir(went),
-            again: false,
-        });
+        let mut records = self.lists.of(queue).map(|frame| &frame.record);
+        let Some(head) = records.next() else {
+            return Published::Nothing;
+        };
+        let rest = records.take(linked.count.get().saturating_sub(1));
+        let lifetime = publication.lifetime(head, rest);
+        self.starts(linked, 0, contention, lifetime);
         Published::Sent
     }
 
-    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T> {
+    fn prepare<'c>(
+        &mut self,
+        queue: Q,
+        publication: &mut impl Publish<'c, R, ModelCaps>,
+    ) -> Prepared {
+        self.call();
+        let contender = queue.contender();
+        self.unprepare(contender);
+        let Some(chain) = self.out_of(contender) else {
+            return Prepared::Free;
+        };
+        let behind = if chain.from == queue {
+            chain.count.get()
+        } else {
+            0
+        };
+        let on = self.on(contender);
+        match self.links(queue, behind, publication) {
+            Some(linked) => {
+                self.ready.push((on, linked));
+                Prepared::Ready
+            }
+            None => Prepared::Nothing,
+        }
+    }
+
+    fn ready(&self, contender: TxContender) -> Option<Q> {
+        let on = self.on(contender);
+        let (_, linked) = self.ready.iter().find(|(at, _)| *at == on)?;
+        Some(linked.from)
+    }
+
+    fn unprepare(&mut self, contender: TxContender) {
+        let on = self.on(contender);
+        self.ready.retain(|(at, _)| *at != on);
+    }
+
+    fn settle<T: Settlement<R>>(
+        &mut self,
+        next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<ModelCaps>>,
+        ended: impl FnOnce(Q, SentOf<Self>) -> T,
+    ) -> Option<T> {
         self.call();
         self.answer();
         let (at, sent) = self
@@ -2825,6 +2997,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
                 ..chain
             });
         }
+        let went = self.next_goes((&chain, &sent), next);
         let mut settlement = ended(chain.from, sent);
         let fault = self.fault;
         let mut left = 0_usize;
@@ -2835,7 +3008,13 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             .collect::<Vec<_>>()
         {
             let mut written = frame.record;
-            let delivery = settlement.frame(&mut written);
+            let delivery = match went {
+                NextIs::None => settlement.frame(&mut written),
+                NextIs::OnTheAir => {
+                    settlement.left(&mut written);
+                    Delivery::Leaves
+                }
+            };
             if fault != Some(Fault::RecordUnwritten) {
                 frame.record = written;
             }
@@ -2908,6 +3087,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {
         self.call();
+        self.touches_what_waits(queue);
         let out = self
             .chains
             .iter()
@@ -2924,6 +3104,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
 
     fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, &mut [u8])) {
         self.call();
+        self.touches_what_waits(queue);
         let out = self
             .chains
             .iter()

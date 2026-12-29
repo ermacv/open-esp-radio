@@ -14,9 +14,9 @@ use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BlockAckReport, ChainKey, Contention, Delivery, EdcaParameterSet,
     FrameRoom, FrameSet, FrontLength, GroupAt, HardwareIs, Ieee80211Capabilities,
-    IndeterminateCause, Joins, Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Publish,
-    Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd, SingleResponse,
-    Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
+    IndeterminateCause, Joins, Laying, LayingBlock, NoBuffer, NotLaid, PairwiseAt, Ppdu, Prepared,
+    Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, Settlement, SingleEnd,
+    SingleResponse, Start, Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, OnChannel, PhyRate, Protection, Single, SingleAt, SinglePpdu,
@@ -437,6 +437,41 @@ fn publish<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>
     published
 }
 
+/// Make the chain that `choice` says ready behind the one out of `queue`'s hardware queue. The port
+/// asks neither a contention nor a lifetime for it: they are of its start.
+fn prepare<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    queue: WmmAccessCategory,
+    choice: &mut Choice<H::Caps>,
+) -> Prepared {
+    let aggregate = harness.aggregate_rate();
+    choice.protected.clear();
+    let prepared = harness.on_channel(|port, on| {
+        let mut minting = Minting {
+            choice,
+            on,
+            aggregate,
+        };
+        port.prepare(queue, &mut minting)
+    });
+    assert_eq!(
+        (choice.contended, choice.lived.len()),
+        (0, 0),
+        "nothing starts yet"
+    );
+    match prepared {
+        Prepared::Ready => assert_eq!(
+            choice.protected,
+            [choice.joined.as_slice()],
+            "its protection is asked once, of all that joined"
+        ),
+        Prepared::Nothing | Prepared::Free => {
+            assert!(choice.protected.is_empty(), "there is no chain");
+        }
+    }
+    prepared
+}
+
 impl<'c, K: Ieee80211Capabilities> Publish<'c, Record, K> for Minting<'_, 'c, K> {
     fn contention(&mut self) -> Contention<K> {
         self.choice.contended = self.choice.contended.saturating_add(1);
@@ -633,6 +668,10 @@ impl Settlement<Record> for Settle {
         }
     }
 
+    fn left(&mut self, record: &mut Record) {
+        let _ = self.frame(record);
+    }
+
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
         if let Some(octet) = mpdu.get_mut(1) {
             *octet = REWRITTEN;
@@ -647,7 +686,7 @@ fn settle_all<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAME
     keep: &[u8],
 ) -> Vec<Settle> {
     let mut settled = Vec::new();
-    while let Some(settle) = harness.port().settle(Settle::of(keep)) {
+    while let Some(settle) = harness.port().settle(|_| None, Settle::of(keep)) {
         settled.push(settle);
         assert!(settled.len() <= 8, "a settlement is given once");
     }
@@ -983,7 +1022,7 @@ pub fn a_busy_queue_gives_nothing<
         "the chain's frame stays"
     );
     assert!(
-        harness.port().settle(Settle::of(&[])).is_none(),
+        harness.port().settle(|_| None, Settle::of(&[])).is_none(),
         "a chain on the air does not settle"
     );
     let other = [Ac::Background, Ac::BestEffort, Ac::Video]
@@ -1052,7 +1091,7 @@ pub fn each_ended_chain_settles_once<
         "each chain settles once, under its queue and of its frame"
     );
     assert!(
-        harness.port().settle(Settle::of(&[])).is_none(),
+        harness.port().settle(|_| None, Settle::of(&[])).is_none(),
         "nothing ended is left"
     );
     drop(harness.went());
@@ -1069,6 +1108,10 @@ impl Settlement<Record> for Back {
         Delivery::Leaves
     }
 
+    fn left(&mut self, record: &mut Record) {
+        let _ = self.frame(record);
+    }
+
     fn retry(&mut self, _record: &Record, _mpdu: &mut [u8]) {}
 }
 
@@ -1078,13 +1121,16 @@ fn settle_back<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAM
 ) -> Option<(WmmAccessCategory, (Goes, PhyRate))> {
     harness
         .port()
-        .settle(|category, sent| Back {
-            category,
-            went: match sent {
-                Sent::Single { went, .. } => (Goes::Single, went.single.rate()),
-                Sent::Aggregate { went, .. } => (Goes::Aggregate, went.rate),
+        .settle(
+            |_| None,
+            |category, sent| Back {
+                category,
+                went: match sent {
+                    Sent::Single { went, .. } => (Goes::Single, went.single.rate()),
+                    Sent::Aggregate { went, .. } => (Goes::Aggregate, went.rate),
+                },
             },
-        })
+        )
         .map(|back| (back.category, back.went))
 }
 
@@ -1702,6 +1748,205 @@ pub fn a_single_that_asks_for_a_block_ack_is_told_it<
     drop(harness.went());
 }
 
+/// The aggregate of tags 1 and 2 is on the air of best effort, and that of 3 and 4 is ready behind it.
+fn one_out_and_one_ready<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    harness.hold(Ac::BestEffort);
+    for tag in 1..=4 {
+        lay(harness, Ac::BestEffort, tag, 50).expect("a buffer is free");
+    }
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[2], harness.contention());
+    assert_eq!(
+        publish(harness, Ac::BestEffort, &mut choice),
+        Published::Sent
+    );
+    drop((harness.went(), harness.contended()));
+    let mut choice = Choice::new(Some(Goes::Aggregate), &[4], harness.contention());
+    assert_eq!(
+        prepare(harness, Ac::BestEffort, &mut choice),
+        Prepared::Ready
+    );
+    assert_eq!(choice.asked, [3, 4], "of the frames behind the chain out");
+    assert!(harness.went().is_empty(), "nothing left");
+    let port = harness.port();
+    assert_eq!(
+        port.ready(TxContender::Category(Ac::BestEffort)),
+        Some(Ac::BestEffort)
+    );
+    assert_eq!(
+        now(harness, Ac::BestEffort),
+        (4, 2, HardwareIs::Out),
+        "its frames wait"
+    );
+}
+
+/// What `next` was asked: the tags of the chain that ended and of the one that is ready, each its
+/// first and its last, and their counts.
+type Asked = [(u8, u8, usize); 2];
+
+/// Settle one ended chain with a ready one behind it, which goes where `goes` gives it a start: what the
+/// port asked before the settlement began, and the settlement.
+fn settle_behind<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    goes: Option<Contention<H::Caps>>,
+) -> (Vec<Asked>, Option<Settle>) {
+    let asked = core::cell::RefCell::new(Vec::new());
+    let before = core::cell::Cell::new(0);
+    let settled = harness.port().settle(
+        |behind| {
+            let of = |chain: port::Frames<'_, _, Record>| {
+                (chain.head.tag, chain.last.tag, chain.count.get())
+            };
+            asked
+                .borrow_mut()
+                .push([of(behind.ended), of(behind.ready)]);
+            goes.map(|contention| Start {
+                contention,
+                lifetime: a_lifetime(),
+            })
+        },
+        |category, sent| {
+            before.set(asked.borrow().len());
+            Settle::of(&[])(category, sent)
+        },
+    );
+    let mut asked = asked.into_inner();
+    asked.truncate(before.get());
+    (asked, settled)
+}
+
+/// **A ready chain goes behind a chain that was acknowledged whole, before its settlement**: as it was
+/// linked, with the contention and the lifetime of its start. The frames of the first leave, and
+/// those of the second are the chain out, settled as any.
+pub fn a_ready_chain_goes_behind_a_whole_end<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    one_out_and_one_ready(harness);
+    harness.answer(Ac::BestEffort, Answer::Ack);
+    let start = harness.contention();
+    let (asked, settled) = settle_behind(harness, Some(start));
+    assert_eq!(asked, [[(1, 2, 2), (3, 4, 2)]], "asked once, of both");
+    let settled = settled.expect("the first ended");
+    assert_eq!(settled.asked, [1, 2], "its frames alone are settled");
+    assert_eq!(settled.acknowledged(), [1, 2]);
+    assert_eq!(
+        harness.contended(),
+        [Contended::of(harness.contention(), a_lifetime())]
+    );
+    assert_eq!(harness.went(), [[mpdu(3, 50), mpdu(4, 50)]]);
+    let contender = TxContender::Category(Ac::BestEffort);
+    assert_eq!(harness.port().ready(contender), None, "it is out");
+    let settled = settle_all(harness, &[4]);
+    assert_eq!(settled.len(), 1, "and ends as any chain");
+    assert_eq!(settled[0].asked, [3, 4]);
+    assert_eq!(now(harness, Ac::BestEffort), (1, 0, HardwareIs::Free));
+    drain(harness, Ac::BestEffort);
+}
+
+/// **Behind any other end a ready chain is none**: one that nothing answered, of which the port asks
+/// nothing, and one that the engine lets nothing go behind. Its frames wait in their order, those
+/// that stay of the first before them, and go with the next publication.
+pub fn a_ready_chain_is_none_behind_another_end<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    for answer in [Answer::Nothing, Answer::Ack] {
+        one_out_and_one_ready(harness);
+        harness.answer(Ac::BestEffort, answer);
+        let start = harness.contention();
+        let goes = (answer == Answer::Nothing).then_some(start);
+        let asked = core::cell::Cell::new(0);
+        let settled = harness.port().settle(
+            |_| {
+                asked.set(asked.get() + 1);
+                goes.map(|contention| Start {
+                    contention,
+                    lifetime: a_lifetime(),
+                })
+            },
+            Settle::of(&[2]),
+        );
+        assert_eq!(asked.get(), usize::from(answer == Answer::Ack));
+        assert_eq!(settled.expect("it ended").asked, [1, 2]);
+        assert!(harness.went().is_empty(), "none went");
+        let contender = TxContender::Category(Ac::BestEffort);
+        assert_eq!(harness.port().ready(contender), None);
+        assert_eq!(now(harness, Ac::BestEffort), (3, 0, HardwareIs::Free));
+        let mut choice = Choice::new(Some(Goes::Aggregate), &[3, 4], harness.contention());
+        assert_eq!(
+            publish(harness, Ac::BestEffort, &mut choice),
+            Published::Sent
+        );
+        assert_eq!(choice.asked, [2, 3, 4], "in their order");
+        harness.answer(Ac::BestEffort, Answer::Ack);
+        assert_eq!(settle_all(harness, &[]).len(), 1);
+        drop((harness.went(), harness.contended()));
+    }
+}
+
+/// **What touches a frame that waits takes the ready chain back first**, and so does who asks for it,
+/// a publication that chooses none, and the stop: the first chain ends and nothing goes behind it.
+pub fn a_ready_chain_is_taken_back<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let contender = TxContender::Category(Ac::BestEffort);
+    let mut choice = Choice::new(None, &[], harness.contention());
+    assert_eq!(
+        prepare(harness, Ac::BestEffort, &mut choice),
+        Prepared::Free,
+        "there is no chain to be ready behind"
+    );
+    let takes: [fn(&mut H); 5] = [
+        |harness| assert!(harness.port().withdraw(Ac::BestEffort).is_some()),
+        |harness| {
+            harness
+                .port()
+                .rewrite(Ac::BestEffort, |_, mpdu| mpdu[1] = 0)
+        },
+        |harness| {
+            harness
+                .port()
+                .unprepare(TxContender::Category(Ac::BestEffort));
+        },
+        |harness| {
+            let mut choice = Choice::new(None, &[], harness.contention());
+            assert_eq!(
+                prepare(harness, Ac::BestEffort, &mut choice),
+                Prepared::Nothing
+            );
+        },
+        |harness| harness.stop(),
+    ];
+    for take in takes {
+        one_out_and_one_ready(harness);
+        take(harness);
+        assert_eq!(harness.port().ready(contender), None);
+        harness.answer(Ac::BestEffort, Answer::Ack);
+        let start = harness.contention();
+        let (asked, settled) = settle_behind(harness, Some(start));
+        assert!(asked.is_empty(), "nothing is ready");
+        assert_eq!(settled.expect("it ended").asked, [1, 2]);
+        drain(harness, Ac::BestEffort);
+        drop((harness.went(), harness.contended()));
+    }
+}
+
 /// Every case of the transmit side, each on the port as the last left it.
 pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
@@ -1722,6 +1967,9 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     a_single_that_asks_for_a_block_ack_is_told_it(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
     a_frame_that_solicits_nothing_ends_as_delivered(harness);
+    a_ready_chain_goes_behind_a_whole_end(harness);
+    a_ready_chain_is_none_behind_another_end(harness);
+    a_ready_chain_is_taken_back(harness);
     a_read_counts_the_frames_and_names_the_air(harness);
     a_stop_ends_the_air_and_drops_nothing(harness);
 }

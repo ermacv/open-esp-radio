@@ -50,11 +50,12 @@ mod tests;
 use oer_portable_memory_dma::arena::{Home, Keeps, Loan};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregatePpdu, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Contention,
-    Delivery, Elsewhere, Exchange, FrameRoom, FrontLength, HardwareIs, Ieee80211Capabilities,
-    InterfaceRole, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu, Protection, Publish,
-    Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf, Settlement, SinglePpdu,
-    TxContender, TxPort, TxQueue, TxQueuePlace, TxQueueSet, TxTypes, UnitOffset,
+    AggregatePpdu, Behind, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength,
+    Contention, Delivery, Elsewhere, Exchange, FrameRoom, Frames, FrontLength, HardwareIs,
+    Ieee80211Capabilities, InterfaceRole, Joins, Laying, LayingBlock, NoBuffer, NotLaid, Ppdu,
+    Prepared, Protection, Publish, Published, QueueNow, RemainingLifetime, Seal, Sent, SentOf,
+    Settlement, SinglePpdu, Start, TxContender, TxPort, TxQueue, TxQueuePlace, TxQueueSet, TxTypes,
+    UnitOffset,
 };
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 
@@ -82,9 +83,11 @@ pub struct Chain<Q> {
 /// What a settlement answers, its hardware queue free from then on: the chain's
 /// value `C` the device was given at the send, and the chain as it went, `W`
 /// ([`SentBy`]).
-pub struct Settled<C, W> {
+pub struct Settled<C, W, N> {
     /// The chain's value, given back.
     pub chain: C,
+    /// The chain that was ready behind it, which goes now or is none.
+    pub next: Option<N>,
     /// What went of the publication the chain was linked with, and how it
     /// ended: of one kind, by type.
     pub sent: W,
@@ -100,7 +103,11 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, K>
     DeviceTypes
 {
     /// A hardware queue's free view.
-    type Free<'d>: Free<N, C, K, Laid = Self::Laid, Memory = Self::Memory>
+    type Free<'d>: Links<N, K, Laid = Self::Laid, Memory = Self::Memory, Linked: Linked<C>>
+    where
+        Self: 'd;
+    /// The view of a hardware queue with a chain out, behind which one may be ready.
+    type Behind<'d>: Links<N, K, Laid = Self::Laid, Memory = Self::Memory, Linked: Rests<C>>
     where
         Self: 'd;
     /// An ended chain.
@@ -114,6 +121,16 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, K>
 
     /// The free view of `hardware`; `None`: a chain is out.
     fn free(&mut self, hardware: Index<H>) -> Option<Self::Free<'_>>;
+
+    /// The value of the chain that is ready on `hardware`, read and changing nothing.
+    fn ready_is(&self, hardware: Index<H>) -> Option<C>;
+
+    /// The view of `hardware` with a chain out that has not ended as the device knows; what was
+    /// ready there is none. `None`: no such chain is.
+    fn behind(&mut self, hardware: Index<H>) -> Option<Self::Behind<'_>>;
+
+    /// What is ready on `hardware` is none.
+    fn unready(&mut self, hardware: Index<H>);
 
     /// A chain that ended and is not settled, one the stop ended among
     /// them. Which hardware queue ended is the hardware's to say: it is
@@ -158,12 +175,14 @@ pub struct Laid<'m, M, L, const N: usize> {
     pub memory: &'m mut M,
 }
 
-/// A hardware queue's free view: it alone links a chain.
-pub trait Free<const N: usize, C, K>: Sized {
-    /// The chain linked and not yet started, its publication of the call `'c`.
-    type Linked<'c>: Linked<C>;
+/// The view of a hardware queue that links a chain: the free queue's, whose chain starts
+/// ([`Linked`]), or that of one with a chain out, whose chain rests behind it ([`Rests`]). What it
+/// links holds the publication's plain values, and nothing of the call that made them.
+pub trait Links<const N: usize, K>: Sized {
+    /// The chain linked, and neither started nor at rest.
+    type Linked;
     /// An aggregate whose frames are being linked.
-    type Linking<'c>: Linking<N, Laid = Self::Laid, Memory = Self::Memory, Linked = Self::Linked<'c>>;
+    type Linking: Linking<N, Laid = Self::Laid, Memory = Self::Memory, Linked = Self::Linked>;
     /// What a lay answered of its frame.
     type Laid;
     /// The memory of a buffer.
@@ -174,7 +193,7 @@ pub trait Free<const N: usize, C, K>: Sized {
         self,
         frame: Laid<'_, Self::Memory, Self::Laid, N>,
         plan: &SinglePpdu<'c, K>,
-    ) -> Self::Linked<'c>;
+    ) -> Self::Linked;
 
     /// Link the first frame of one aggregate sent as `plan` says; behind it comes the one at
     /// `next`, or none.
@@ -183,7 +202,7 @@ pub trait Free<const N: usize, C, K>: Sized {
         first: Laid<'_, Self::Memory, Self::Laid, N>,
         next: Option<Index<N>>,
         plan: &AggregatePpdu<'c, K>,
-    ) -> Self::Linking<'c>;
+    ) -> Self::Linking;
 }
 
 /// An aggregate whose frames are being linked, in their order.
@@ -220,10 +239,32 @@ pub trait Linked<C>: Sized {
     );
 }
 
+/// A chain linked behind one that is out: it alone becomes ready.
+pub trait Rests<C>: Sized {
+    /// The chain is ready, to go behind the exchange `protection`, sealed by `key`, carrying `chain`.
+    /// It is started at the settlement of the one before it ([`Settled::next`]), or never.
+    fn rest(self, chain: C, protection: Protection, key: Option<ChainKey>);
+}
+
+/// A ready chain whose hardware queue is free, the one before it settled there. Let go, it is none.
+pub trait Next<C>: Sized {
+    /// The chain's value.
+    fn chain(&self) -> C;
+
+    /// Start it, as [`Linked::start`] does.
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    );
+}
+
 /// An ended chain.
 pub trait Ended<C>: Sized {
     /// The chain as it went.
     type Sent;
+    /// The chain that was ready behind it.
+    type Next: Next<C>;
     /// The chain detached under the hardware's proof, its value and its
     /// publication given back with its end. `None`: nothing to
     /// settle yet. Either its frames are on the air after all, and the
@@ -231,7 +272,10 @@ pub trait Ended<C>: Sized {
     /// not do: the device raised the port's indication, and its hardware
     /// queue gives nothing until the stop, so no later [`Device::ended`]
     /// gives this chain before it.
-    fn settle(self) -> Option<Settled<C, Self::Sent>>;
+    ///
+    /// All that the hardware says of the end is read by then: the start of [`Settled::next`] writes the
+    /// same words over.
+    fn settle(self) -> Option<Settled<C, Self::Sent, Self::Next>>;
 }
 
 /// A buffer as a list keeps it: an octet, since an engine has a list a peer
@@ -657,6 +701,152 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     }
 }
 
+/// A chain linked, with what its start needs of its publication.
+struct Joined<L, Q> {
+    linked: L,
+    chain: Chain<Q>,
+    protection: Protection,
+    key: Option<ChainKey>,
+}
+
+/// Where the chain is that was ready behind one that ended.
+#[derive(Clone, Copy)]
+enum NextIs {
+    OnTheAir,
+    None,
+}
+
+impl<
+    Q: TxQueuePlace<QUEUES>,
+    R: Copy,
+    M,
+    L: Copy,
+    const N: usize,
+    const H: usize,
+    const QUEUES: usize,
+> Book<Q, R, M, L, N, H, QUEUES>
+{
+    /// Link the frames of `queue` behind the first `ahead` of it, which a chain out has, by `links`, as
+    /// many as `publication` takes. `None`: nothing waits there, or it chose none for the first.
+    fn link<'c, K, F: Links<N, K, Laid = L, Memory = M>>(
+        &mut self,
+        links: F,
+        queue: Q,
+        ahead: ChainLength,
+        publication: &mut impl Publish<'c, R, K>,
+    ) -> Option<Joined<F::Linked, Q>> {
+        let list = queue.place().read(&self.queues).list;
+        let laid = list.length();
+        if laid.get() <= ahead.get() {
+            return None;
+        }
+        let mut first = list.head.at();
+        for _ in 0..ahead.get() {
+            first = first.read(&self.links).at();
+        }
+        // A frame of another seal than the head's ends the chain before it: a chain names one key,
+        // or none.
+        let seal = first.entry(&self.buffers).lies()?.seal;
+        // The frame behind the one at `at`, the `count`th that waits, and its record.
+        let waiting = laid.get().saturating_sub(ahead.get());
+        let behind = |book: &Self, at: Index<N>, count: usize| {
+            let next = (count < waiting).then(|| at.read(&book.links).at())?;
+            (next.entry(&book.buffers).lies()?.seal == seal).then_some(next)
+        };
+        let next = behind(self, first, 1);
+        let record = |at: Index<N>| Some(&at.entry(&self.buffers).lies()?.record);
+        let ppdu = publication.first(record(first)?, next.and_then(record))?;
+        // The book counts the frames as it gives them: the first, then each that joins it, at most
+        // a chain's `CHAIN_FRAMES` in all, so that the count is exact.
+        let mut count = ChainLength::constant::<1>();
+        let linked = match &ppdu {
+            Ppdu::Single(plan) => links.link_single(self.frame(first)?, plan),
+            Ppdu::Aggregate(plan) => {
+                let mut joining = |book: &Self, at, count: ChainLength| {
+                    if count.get() >= CHAIN_FRAMES {
+                        return None;
+                    }
+                    let next = behind(book, at, count.get())?;
+                    let record = &next.entry(&book.buffers).lies()?.record;
+                    (publication.joins(record) == Joins::Yes).then_some(next)
+                };
+                let mut next = joining(self, first, count);
+                let mut linking = links.link_aggregate(self.frame(first)?, next, plan);
+                while let Some(at) = next {
+                    count = count.increment();
+                    next = joining(self, at, count);
+                    if let Some(frame) = self.frame(at) {
+                        linking.frame(frame, next);
+                    }
+                }
+                linking.linked()
+            }
+        };
+        let protection = publication.protection();
+        let key = match seal {
+            Seal::Open => None,
+            Seal::Ccmp128 => Some(publication.key(&first.entry(&self.buffers).lies()?.record)),
+        };
+        Some(Joined {
+            linked,
+            chain: Chain { queue, count },
+            protection,
+            key,
+        })
+    }
+
+    /// The frame at `at` with its buffer's memory. `None` is not a case: a frame is given that was
+    /// seen to lie there, and nothing takes it meanwhile.
+    fn frame(&mut self, at: Index<N>) -> Option<Laid<'_, M, L, N>> {
+        let lies = at.slot(&mut self.buffers).lies_mut()?;
+        Some(Laid {
+            at,
+            laid: lies.laid,
+            memory: &mut lies.memory,
+        })
+    }
+
+    /// The chain `ended`, which was `sent` so, and the one that is `ready` behind it, by their records:
+    /// of one queue the second begins where the first ends.
+    fn behind<'b, S>(
+        &'b self,
+        ended: Chain<Q>,
+        ready: Chain<Q>,
+        sent: &'b S,
+    ) -> Option<Behind<'b, Q, R, S>> {
+        let first = self.chain(ended, 0)?;
+        let skip = if ready.queue == ended.queue {
+            ended.count.get()
+        } else {
+            0
+        };
+        Some(Behind {
+            ended: first,
+            sent,
+            ready: self.chain(ready, skip)?,
+        })
+    }
+
+    /// `chain` by its records, `skip` frames of its queue before it.
+    fn chain(&self, Chain { queue, count }: Chain<Q>, skip: usize) -> Option<Frames<'_, Q, R>> {
+        let mut frames = self
+            .frames(queue.place())
+            .skip(skip)
+            .map(|(_, record)| record);
+        let head = frames.next()?;
+        let last = match count.get().checked_sub(2) {
+            Some(between) => frames.nth(between)?,
+            None => head,
+        };
+        Some(Frames {
+            queue,
+            head,
+            last,
+            count,
+        })
+    }
+}
+
 /// The reads of a port's queues, which ask the device nothing but what the air of a hardware queue
 /// is: a port that lends its device to its writes alone answers them by these.
 impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUEUES: usize>
@@ -685,6 +875,15 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
             AirIs::Free | AirIs::Sending(_) | AirIs::Ended(_) => ChainLength::ZERO,
         };
         QueueNow { laid, lent, out }
+    }
+
+    /// [`TxPort::ready`], `ready` what [`Device::ready_is`] answers.
+    pub fn ready(
+        &self,
+        contender: TxContender,
+        ready: impl FnOnce(Index<H>) -> Option<Chain<Q>>,
+    ) -> Option<Q> {
+        ready(*self.hardware.at(contender)).map(|chain| chain.queue)
     }
 
     /// [`TxPort::air`], `air` what [`Device::air_is`] answers.
@@ -756,6 +955,24 @@ impl<Q: TxQueue, R, D: DeviceTypes, const N: usize, const H: usize, const QUEUES
     type Ack = D::Ack;
     type BlockAck = D::BlockAck;
     type Denial = D::Denial;
+}
+
+impl<Q, R, D, const N: usize, const H: usize, const QUEUES: usize> Port<'_, Q, R, D, N, H, QUEUES>
+where
+    Q: TxQueuePlace<QUEUES>,
+    D: DeviceTypes,
+{
+    /// A frame of `queue` that waits is withdrawn or written: a chain that is ready of it is none first,
+    /// since its frames are linked as they lie.
+    fn touches_what_waits<K, const BYTES: usize>(&mut self, queue: Q)
+    where
+        D: Device<N, BYTES, H, Chain<Q>, K>,
+    {
+        let hardware = *self.book.hardware.at(queue.contender());
+        if matches!(self.device.ready_is(hardware), Some(chain) if chain.queue == queue) {
+            self.device.unready(hardware);
+        }
+    }
 }
 
 impl<Q, R, D, K, const N: usize, const BYTES: usize, const H: usize, const QUEUES: usize>
@@ -867,125 +1084,96 @@ where
 
     fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published {
         let book = &mut *self.book;
-        let place = queue.place();
         let Some(free) = self.device.free(*book.hardware.at(queue.contender())) else {
             return Published::Busy;
         };
-        let Line { list, .. } = place.read(&book.queues);
-        if list.length == 0 {
-            return Published::Nothing;
-        }
-        let first = list.head.at();
-        let laid = list.length();
-        let Some(head) = first.entry(&book.buffers).lies() else {
-            return Published::Nothing;
-        };
-        // A frame of another seal than the head's ends the chain before it: a chain names one key,
-        // or none.
-        let seal = head.seal;
-        // The frame behind the one at `at`, the `count`th of the queue, and its record.
-        fn behind<Q: TxQueue, R, M, L, const N: usize, const H: usize, const QUEUES: usize>(
-            book: &Book<Q, R, M, L, N, H, QUEUES>,
-            at: Index<N>,
-            count: usize,
-            (laid, seal): (Length<N>, Seal),
-        ) -> Option<(Index<N>, &R)> {
-            let next = (count < laid.get()).then(|| at.read(&book.links).at())?;
-            let lies = next.entry(&book.buffers).lies()?;
-            (lies.seal == seal).then_some((next, &lies.record))
-        }
-        let next = behind(book, first, 1, (laid, seal)).map(|(_, record)| record);
-        let head = &head.record;
-        let Some(ppdu) = publication.first(head, next) else {
+        let Some(Joined {
+            linked,
+            chain,
+            protection,
+            key,
+        }) = book.link(free, queue, ChainLength::ZERO, publication)
+        else {
             return Published::Nothing;
         };
-        // The book counts the frames as it gives them: the first, then each that joins it, at most
-        // a chain's `CHAIN_FRAMES` in all, so that the count is exact.
-        let mut count = ChainLength::constant::<1>();
-        // The frame at `at` with its buffer's memory. `None` is not a case: a frame is given that was
-        // seen to lie there, and nothing takes it meanwhile.
-        fn frame<Q: TxQueue, R, M, L: Copy, const N: usize, const H: usize, const QUEUES: usize>(
-            book: &mut Book<Q, R, M, L, N, H, QUEUES>,
-            at: Index<N>,
-        ) -> Option<Laid<'_, M, L, N>> {
-            let lies = at.slot(&mut book.buffers).lies_mut()?;
-            Some(Laid {
-                at,
-                laid: lies.laid,
-                memory: &mut lies.memory,
-            })
-        }
-        let linked = match &ppdu {
-            Ppdu::Single(plan) => {
-                let Some(frame) = frame(book, first) else {
-                    return Published::Nothing;
-                };
-                free.link_single(frame, plan)
-            }
-            Ppdu::Aggregate(plan) => {
-                let mut joining =
-                    |book: &Book<_, R, _, _, N, H, QUEUES>, at, count: ChainLength| {
-                        if count.get() >= CHAIN_FRAMES {
-                            return None;
-                        }
-                        behind(book, at, count.get(), (laid, seal))
-                            .filter(|(_, record)| publication.joins(record) == Joins::Yes)
-                            .map(|(next, _)| next)
-                    };
-                let mut next = joining(book, first, count);
-                let Some(head) = frame(book, first) else {
-                    return Published::Nothing;
-                };
-                let mut linking = free.link_aggregate(head, next, plan);
-                while let Some(at) = next {
-                    count = count.increment();
-                    next = joining(book, at, count);
-                    if let Some(frame) = frame(book, at) {
-                        linking.frame(frame, next);
-                    }
-                }
-                linking.linked()
-            }
-        };
-        let book = &*book;
-        let Some((_, head)) = book.frames(place).next() else {
+        let mut frames = book.frames(queue.place()).map(|(_, record)| record);
+        let Some(head) = frames.next() else {
             return Published::Nothing;
         };
-        let protection = publication.protection();
         // The contention and the lifetime are asked once, here, as the chain
         // starts: one draw a start; the lifetime of the frames it linked.
         let contention = publication.contention();
-        let rest = book
-            .frames(place)
-            .skip(1)
-            .take(count.get().saturating_sub(1))
-            .map(|(_, record)| record);
+        let rest = frames.take(chain.count.get().saturating_sub(1));
         let lifetime = publication.lifetime(head, rest);
-        let key = match seal {
-            Seal::Open => None,
-            Seal::Ccmp128 => Some(publication.key(head)),
-        };
-        linked.start(
-            Chain { queue, count },
-            protection,
-            key,
-            contention,
-            lifetime,
-        );
+        linked.start(chain, protection, key, contention, lifetime);
         Published::Sent
     }
 
-    fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T> {
+    fn prepare<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Prepared {
         let book = &mut *self.book;
-        let Settled {
-            chain: Chain { queue, count },
-            sent,
-        } = 'settled: {
+        let hardware = *book.hardware.at(queue.contender());
+        let ahead = match self.device.air_is(hardware) {
+            AirIs::Free => return Prepared::Free,
+            AirIs::Sending(chain) | AirIs::Ended(chain) if chain.queue == queue => chain.count,
+            AirIs::Sending(_) | AirIs::Ended(_) => ChainLength::ZERO,
+        };
+        let Some(behind) = self.device.behind(hardware) else {
+            return Prepared::Nothing;
+        };
+        let Some(Joined {
+            linked,
+            chain,
+            protection,
+            key,
+        }) = book.link(behind, queue, ahead, publication)
+        else {
+            return Prepared::Nothing;
+        };
+        linked.rest(chain, protection, key);
+        Prepared::Ready
+    }
+
+    fn ready(&self, contender: TxContender) -> Option<Q> {
+        self.book
+            .ready(contender, |hardware| self.device.ready_is(hardware))
+    }
+
+    fn unprepare(&mut self, contender: TxContender) {
+        self.device.unready(*self.book.hardware.at(contender));
+    }
+
+    fn settle<T: Settlement<R>>(
+        &mut self,
+        next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<K>>,
+        ended: impl FnOnce(Q, SentOf<Self>) -> T,
+    ) -> Option<T> {
+        let book = &mut *self.book;
+        let (Chain { queue, count }, sent, went) = 'settled: {
             // A chain with nothing to settle yet hides no other: the others
             // are asked, one a hardware queue at most.
             for _ in 0..H {
-                if let Some(settled) = self.device.ended()?.settle() {
-                    break 'settled settled;
+                if let Some(Settled {
+                    chain,
+                    next: ready,
+                    sent,
+                }) = self.device.ended()?.settle()
+                {
+                    let went = match ready {
+                        Some(ready) if sent.answered() => {
+                            match book.behind(chain, ready.chain(), &sent).and_then(next) {
+                                Some(Start {
+                                    contention,
+                                    lifetime,
+                                }) => {
+                                    ready.start(contention, lifetime);
+                                    NextIs::OnTheAir
+                                }
+                                None => NextIs::None,
+                            }
+                        }
+                        Some(_) | None => NextIs::None,
+                    };
+                    break 'settled (chain, sent, went);
                 }
             }
             return None;
@@ -1000,7 +1188,14 @@ where
             let Some(lies) = at.slot(&mut book.buffers).lies_mut() else {
                 break;
             };
-            match settlement.frame(&mut lies.record) {
+            let delivery = match went {
+                NextIs::None => settlement.frame(&mut lies.record),
+                NextIs::OnTheAir => {
+                    settlement.left(&mut lies.record);
+                    Delivery::Leaves
+                }
+            };
+            match delivery {
                 Delivery::Leaves => {
                     book.leaves(queue, before, at);
                 }
@@ -1032,6 +1227,7 @@ where
     }
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {
+        self.touches_what_waits::<K, BYTES>(queue);
         let now = TxPort::<Q, R, K, BYTES, N>::queue(self, queue);
         if now.waiting().get() == 0 {
             return None;
@@ -1050,6 +1246,7 @@ where
     }
 
     fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, &mut [u8])) {
+        self.touches_what_waits::<K, BYTES>(queue);
         let now = TxPort::<Q, R, K, BYTES, N>::queue(self, queue);
         let book = &mut *self.book;
         let Line { list, .. } = queue.place().read(&book.queues);
