@@ -19,7 +19,9 @@ use oer_portable_crypto_contracts_engine::curve::{
 };
 use oer_portable_machine_mmio::{Block, Shut, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, JournalLog, Read, Region, RunDuration, RunInstant, Write, offset,
+    Answers, BlockWords, JournalLog, Read, Region, RunDuration, RunInstant, Unmarked, Write,
+    offset,
+    preempted::{Preempted, Preempts, every_moment},
 };
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
@@ -96,7 +98,7 @@ struct Wired<'a> {
 }
 
 impl<'a> Supply for Wired<'a> {
-    type Place = Hooked<'a, Log, Unit>;
+    type Place = Hooked<'a, Door<'a>, Unit>;
     type Reset = Reset<'a>;
     type Clocked = ();
     type On = Running<'a>;
@@ -170,6 +172,8 @@ impl Answers for Chip {
 }
 
 type Log = JournalLog<Chip>;
+/// The journal as the engine stands over it: behind each access the handler may come.
+type Door<'a> = Preempted<'a, Chip, Unmarked, Executor<'a>>;
 
 /// Whether the interrupt's handler runs when its line is raised.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -185,8 +189,11 @@ enum Line {
     Closed,
 }
 
-/// The right to the handler: the switch of its line.
-struct Switch<'e>(&'e Cell<Line>);
+/// The right to the handler: the switch of its line, which lies in the interrupt controller.
+struct Switch<'e, 'a> {
+    executor: &'e Executor<'a>,
+    door: &'e Door<'a>,
+}
 
 struct Opened<'e>(&'e Cell<Line>);
 
@@ -196,15 +203,17 @@ impl Drop for Opened<'_> {
     }
 }
 
-impl Right for Switch<'_> {
+impl Right for Switch<'_, '_> {
     type Open<'l>
         = Opened<'l>
     where
         Self: 'l;
 
     fn open(&mut self) -> Opened<'_> {
-        self.0.set(Line::Open);
-        Opened(self.0)
+        self.executor.line.set(Line::Open);
+        // A cause that stands enters as the line opens.
+        self.door.step();
+        Opened(&self.executor.line)
     }
 }
 
@@ -218,6 +227,8 @@ struct Executor<'a> {
     told: Cell<bool>,
     /// How often the engine gave way.
     ways: Cell<usize>,
+    /// The moment at which others take the hart, and for how long.
+    taken: Cell<Option<(usize, RunDuration)>>,
 }
 
 fn now(log: &Log) -> RunInstant {
@@ -228,6 +239,11 @@ impl Executor<'_> {
     /// A microsecond passes; the handler runs if its line is raised.
     fn tick(&self) {
         self.log.time().advance(RunDuration::from_micros(1));
+        self.enters();
+    }
+
+    /// The handler runs if its line is raised.
+    fn enters(&self) {
         if self.handler.get() == Handler::Runs
             && self.line.get() == Line::Open
             && self.log.answers().ecc.raises(now(self.log))
@@ -248,6 +264,15 @@ impl Executor<'_> {
             self.tick();
         }
         panic!("the engine ends within 300 ms");
+    }
+}
+
+impl Preempts for Executor<'_> {
+    fn comes(&self, moment: usize) {
+        if let Some((_, length)) = self.taken.get().filter(|(at, _)| *at == moment) {
+            self.log.time().advance(length);
+        }
+        self.enters();
     }
 }
 
@@ -293,15 +318,16 @@ impl Waits for Lent<'_, '_> {
     }
 }
 
-type Curve<'h, 's, 'a> = EccCurve<'h, Wired<'a>, Switch<'s>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
+type Curve<'h, 's, 'a> =
+    EccCurve<'h, Wired<'a>, Switch<'s, 'a>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
 
 /// `body` with what the engine is made of, from a clock of `rate`. The words
-/// are ones where nothing was written.
+/// are ones where nothing was written. How many steps its engines made.
 fn with(
     rate: Hertz,
     pace: Pace,
     body: impl for<'a> FnOnce(&Executor<'a>, &mut dyn FnMut(&mut dyn FnMut(&mut Curve<'_, '_, 'a>))),
-) {
+) -> usize {
     let log = JournalLog::new(Chip {
         ecc: Model::new(region(), pace),
         fed: Cell::new(Fed::Off),
@@ -311,10 +337,12 @@ fn with(
     });
     log.fill(u32::MAX);
     let log = &log;
-    let status = StatusWords::new(Block::hooked_at(log, Unit));
-    let engine = Shut::new(Engine::new(Block::hooked_at(log, Unit)));
-    let operands = Shut::new(Operands::new(Block::hooked_at(log, Unit)));
-    let (accelerator, done) = split(engine, operands, status);
+    // The handler's part, over the journal itself: nothing comes into the handler.
+    let (_, done) = split(
+        Shut::new(Engine::new(Block::hooked_at(log, Unit))),
+        Shut::new(Operands::new(Block::hooked_at(log, Unit))),
+        StatusWords::new(Block::hooked_at(log, Unit)),
+    );
     let executor = Executor {
         log,
         done: RefCell::new(done),
@@ -322,8 +350,18 @@ fn with(
         line: Cell::new(Line::Closed),
         told: Cell::new(false),
         ways: Cell::new(0),
+        taken: Cell::new(None),
     };
-    let mut accelerator = accelerator.served(Switch(&executor.line));
+    let door = &Door::new(log, &executor);
+    let (accelerator, _) = split(
+        Shut::new(Engine::new(Block::hooked_at(door, Unit))),
+        Shut::new(Operands::new(Block::hooked_at(door, Unit))),
+        StatusWords::new(Block::hooked_at(door, Unit)),
+    );
+    let mut accelerator = accelerator.served(Switch {
+        executor: &executor,
+        door,
+    });
     body(&executor, &mut |run| {
         let mut curve: Curve<'_, '_, '_> = EccCurve::new(
             &mut accelerator,
@@ -342,13 +380,18 @@ fn with(
         !chip.loose.get(),
         "a start without the hold or the constant time"
     );
+    door.made()
 }
 
 /// `body` with the engine once.
-fn on(rate: Hertz, pace: Pace, body: impl for<'a> Fn(&Executor<'a>, &mut Curve<'_, '_, 'a>)) {
+fn on(
+    rate: Hertz,
+    pace: Pace,
+    body: impl for<'a> Fn(&Executor<'a>, &mut Curve<'_, '_, 'a>),
+) -> usize {
     with(rate, pace, |executor, engine| {
         engine(&mut |curve| body(executor, curve));
-    });
+    })
 }
 
 /// Nothing runs, nothing is in the memories, and the interrupt is off, its line
@@ -663,6 +706,47 @@ fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_en
         executor.told.set(true);
         answers(executor, curve);
     });
+}
+
+/// Others take the hart between any two steps of the engine, for longer than its calculation lasts: the end is told as
+/// the line opens or behind whatever step stands then, and the operation answers. What an end told before, which
+/// nobody waited for, tells nothing.
+#[test]
+fn an_end_between_any_two_steps_is_told() {
+    let length = RunDuration::from_micros(20);
+    let pace = Pace {
+        product: RunDuration::from_micros(16),
+        ..Pace::REFERENCE_240
+    };
+    let g = Point::GENERATOR;
+    let check = IsPoint {
+        x: element(g.x().octets()),
+        y: element(g.y().octets()),
+    };
+    let product = times(LONG, Point::GENERATOR);
+    let right = octets(&software(&product));
+    let checks = every_moment(|moment| {
+        on(REFERENCE, pace, |executor, curve| {
+            executor.taken.set(Some((moment, length)));
+            executor.told.set(true);
+            let point = ask(executor, curve, &check).flatten();
+            assert!(point.is_some(), "taken behind step {moment}");
+        })
+    });
+    let products = every_moment(|moment| {
+        on(REFERENCE, pace, |executor, curve| {
+            executor.taken.set(Some((moment, length)));
+            executor.told.set(true);
+            let answer = ask(executor, curve, &product);
+            assert_eq!(
+                answer.as_ref().map(octets),
+                Some(right),
+                "taken behind step {moment}"
+            );
+        })
+    });
+    // A product loads its scalar and reads its point beside.
+    assert!(products > checks);
 }
 
 #[test]

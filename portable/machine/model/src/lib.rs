@@ -83,6 +83,7 @@ extern crate alloc;
 
 pub mod host_idle;
 mod named;
+pub mod preempted;
 
 pub use named::{Place, Probe};
 

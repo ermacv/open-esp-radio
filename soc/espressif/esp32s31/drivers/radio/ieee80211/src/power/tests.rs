@@ -13,7 +13,7 @@ use crate::Masked;
 type Log = JournalLog<FromFacts, Unmarked>;
 
 /// `body` over the parts of a MAC on a fresh journal whose words are `fill`.
-fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, FromFacts, Unmarked>)) {
+fn over(fill: u32, body: impl for<'l> FnOnce(&'l Log, MacParts<'l, Log>)) {
     let log = Log::new(FromFacts);
     log.fill(fill);
     let log = &log;

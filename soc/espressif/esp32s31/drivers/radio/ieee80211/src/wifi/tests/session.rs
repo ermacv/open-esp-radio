@@ -178,7 +178,7 @@ impl Session {
         self.parts().events
     }
 
-    fn parts(&self) -> MacParts<'static, Model, Unmarked> {
+    fn parts(&self) -> MacParts<'static, JournalLog<Model>> {
         with_mac_parts(self.log(), |parts| parts)
     }
 
