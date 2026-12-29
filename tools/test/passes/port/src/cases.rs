@@ -2,7 +2,6 @@
 //! the air and the MAC do is said to the evaluator, each by a call of an empty function by its name.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::mem::MaybeUninit;
 use core::task::{Context, Waker};
@@ -22,7 +21,6 @@ use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::{
     BssData, ClientLink, HtLimits, LinkRates, PeerLink,
 };
-use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
@@ -40,11 +38,12 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::port::{AGREEMENTS, BUFFERS, ChipPort, GROUPS, MPDU, PortLent, PortRoom, STAGING};
 
+#[allow(dead_code, reason = "each of the two programs has cases of its own")]
 #[path = "../../program/src/cases/around.rs"]
 mod around;
 use around::{
-    BEHIND, CLIENTS, Controller, Does, Network, NoDraw, PAYLOAD, SHORT, TOGETHER, TYPE, address,
-    client_address,
+    BEHIND, CLIENTS, Controller, Does, Network, NoDraw, PAYLOAD, SHORT, TOGETHER, Takes,
+    addba_of_first, address, client_address, from_client,
 };
 pub(crate) use around::{OWN, PEERS};
 
@@ -92,7 +91,7 @@ type OfAccessPoint<'r, 'p, 'id> =
     Part<'r, 'id, ChipPort<'p, 'id>, AccessPoint, OneRate, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
 type Section<'t, 'p, 'id> = Turn<'t, ChipPort<'p, 'id>, (Network, (), Controller, NoDraw)>;
 
-/// The count begins and ends here: 1 a frame's begin, 2 its end. The evaluator reads the number.
+/// The count begins and ends here: 1 a go's begin, 2 its end, and 3 a round of the level. The evaluator reads the number.
 #[inline(never)]
 pub(crate) fn mark(of: u32) {
     core::hint::black_box(of);
@@ -112,29 +111,19 @@ pub(crate) fn over() -> ! {
     }
 }
 
-/// `frame` lands: the evaluator has the MAC write it behind its receive header, and enters the MAC's handler.
+/// `frame` lands: the evaluator has the MAC write it behind its receive header.
 #[inline(never)]
 fn lands(frame: &[u8]) {
     core::hint::black_box(frame);
 }
 
-/// A frame of `client`'s to `to`, numbered `sequence`.
-fn from_client(client: u8, to: [u8; 6], sequence: u16, payload: usize) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(34 + payload);
-    // QoS Data to the distribution system.
-    frame.extend([0x88, 0x01, 0, 0]);
-    for address in [OWN, client_address(client), to] {
-        frame.extend(address);
-    }
-    frame.extend((sequence << 4).to_le_bytes());
-    frame.extend([0, 0]);
-    frame.extend(TYPE);
-    frame.resize(34 + payload, 5);
-    frame
+/// The MAC interrupts for what landed or ended: the evaluator enters its handler.
+#[inline(never)]
+fn interrupts() {
+    core::hint::black_box(());
 }
 
-/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it, and enters its
-/// handler.
+/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it.
 #[inline(never)]
 fn airs() {
     core::hint::black_box(());
@@ -145,7 +134,14 @@ fn airs() {
 enum Way {
     /// A pass that finds nothing.
     Nothing,
-    Received,
+    /// So many frames of the first client's agreement, which one interrupt tells of.
+    Received(u16),
+    /// A frame whose unit the network lets go behind the next one's landing.
+    HomeLate,
+    /// A frame that finds the network without room, which it has behind it.
+    Behind,
+    /// From the first client to the second, through the network.
+    Relayed,
     Sent,
     /// [`TOGETHER`] frames of the network's in one aggregate.
     SentTogether,
@@ -159,14 +155,11 @@ pub(crate) fn run<'id>(
     ),
     running: Running<'id>,
 ) -> ! {
-    let (way, linked) = match chosen() {
-        0 => (Way::Nothing, 1),
-        1 => (Way::Received, 1),
-        2 => (Way::Received, 15),
-        3 => (Way::Sent, 2),
-        4 => (Way::Sent, 15),
-        5 => (Way::SentTogether, 2),
-        _ => (Way::SentTogether, 15),
+    let Some((way, linked)) = usize::try_from(chosen())
+        .ok()
+        .and_then(|at| WAYS.get(at).copied())
+    else {
+        panic!("the evaluator names a case");
     };
     let mut now = Instant::from_micros(1);
     let mut cx = Context::from_waker(Waker::noop());
@@ -198,20 +191,20 @@ pub(crate) fn run<'id>(
         gate,
         &mut fragments,
     );
-    let mut network = Network {
-        does: Does::Reads,
-        peers: [None; CLIENTS],
-        raised: QueueSet::EMPTY,
-        own: 0,
-        octets: if way == Way::SentTogether {
+    let mut network = Network::new(
+        match way {
+            Way::Relayed => Does::Relays,
+            Way::HomeLate => Does::Keeps,
+            Way::Nothing | Way::Received(_) | Way::Behind | Way::Sent | Way::SentTogether => {
+                Does::Reads
+            }
+        },
+        if way == Way::SentTogether {
             SHORT
         } else {
             PAYLOAD
         },
-        held: VecDeque::new(),
-        answers: VecDeque::new(),
-        heard: 0,
-    };
+    );
     let mut told = Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>()));
     macro_rules! turn {
         () => {
@@ -237,6 +230,7 @@ pub(crate) fn run<'id>(
                 if came.port.needs_stop.is_raised() {
                     panic!("the port asks for its stop");
                 }
+                mark(3);
                 owed = data::turn(&mut engine, owed, came, &mut turn!());
             }
         };
@@ -322,9 +316,31 @@ pub(crate) fn run<'id>(
         };
         let _ = tid.tx_agreement(BlockAckWindow::constant::<32>(), &mut turn!());
     }
+    if matches!(way, Way::Received(_)) {
+        lands(&addba_of_first());
+        interrupts();
+        passes!();
+        airs();
+        interrupts();
+        passes!();
+    }
+    let together = match way {
+        Way::Received(together) => together,
+        _ => 1,
+    };
     for number in 1..=WARM + COUNTED {
         now = now.saturating_add(Duration::from_millis(1));
-        let frame = from_client(0, BEHIND, number, PAYLOAD);
+        let to = if way == Way::Relayed {
+            client_address(1)
+        } else {
+            BEHIND
+        };
+        let frames: Vec<_> = (1..=together)
+            .map(|at| from_client(0, to, (number - 1) * together + at, PAYLOAD))
+            .collect();
+        if way == Way::Behind {
+            network.takes = Takes::Nothing;
+        }
         if number > WARM {
             mark(1);
         }
@@ -332,8 +348,36 @@ pub(crate) fn run<'id>(
             Way::Nothing => {
                 let _ = engine.round(&mut turn!());
             }
-            Way::Received => {
-                lands(&frame);
+            Way::Received(_) => {
+                for frame in &frames {
+                    lands(frame);
+                }
+                interrupts();
+                passes!();
+            }
+            Way::HomeLate => {
+                lands(&frames[0]);
+                interrupts();
+                passes!();
+                // The one before it comes home, which wakes the port.
+                if network.kept.len() > 1 {
+                    drop(network.kept.pop_front());
+                }
+                passes!();
+            }
+            Way::Behind => {
+                lands(&frames[0]);
+                interrupts();
+                passes!();
+                network.takes = Takes::Again;
+                passes!();
+            }
+            Way::Relayed => {
+                lands(&frames[0]);
+                interrupts();
+                passes!();
+                airs();
+                interrupts();
                 passes!();
             }
             Way::Sent | Way::SentTogether => {
@@ -341,6 +385,7 @@ pub(crate) fn run<'id>(
                 network.raises(1);
                 passes!();
                 airs();
+                interrupts();
                 passes!();
             }
         }
@@ -349,40 +394,49 @@ pub(crate) fn run<'id>(
         }
     }
     let received = match way {
-        Way::Received => u32::from(WARM + COUNTED),
+        Way::Received(_) | Way::HomeLate | Way::Behind | Way::Relayed => {
+            u32::from(WARM + COUNTED) * u32::from(together)
+        }
         Way::Nothing | Way::Sent | Way::SentTogether => 0,
     };
-    if network.heard != received || network.own != 0 {
+    if network.heard != received || network.own != 0 || !network.held.is_empty() {
         panic!("a frame went another way");
     }
     over()
 }
 
-/// The cases' names, by functions that nobody calls, in the order of [`run`]'s; `$together` frames of each lie between
-/// two marks.
+/// The cases by the names of functions that nobody calls, each with its way and the clients that are linked;
+/// `$together` frames of each lie between two marks.
 macro_rules! cases {
-    ($($number:literal $name:ident: $together:expr;)*) => {
+    ($($name:ident: $way:expr, $linked:literal, $together:expr;)*) => {
         $(#[inline(never)]
         fn $name() {
-            core::hint::black_box($number);
+            core::hint::black_box(stringify!($name));
         })*
 
+        const WAYS: [(Way, u8); [$($linked),*].len()] = [$(($way, $linked)),*];
         // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
         #[used]
-        static CASES: [fn(); [$($number),*].len()] = [$($name),*];
+        static CASES: [fn(); WAYS.len()] = [$($name),*];
         /// The frames of each case between two marks.
         // USED-BY: `oer-tools-test-passes-count`, as the table above.
         #[used]
-        static FRAMES: [u32; [$($number),*].len()] = [$($together as u32),*];
+        static FRAMES: [u32; WAYS.len()] = [$($together as u32),*];
     };
 }
 
 cases! {
-    0 nothing_with_1_client: 1_u16;
-    1 received_with_1_client: 1_u16;
-    2 received_with_15_clients: 1_u16;
-    3 sent_with_2_clients: 1_u16;
-    4 sent_with_15_clients: 1_u16;
-    5 sent_together_with_2_clients: TOGETHER;
-    6 sent_together_with_15_clients: TOGETHER;
+    port_nothing: Way::Nothing, 1, 1_u16;
+    port_received_1: Way::Received(1), 1, 1_u16;
+    port_received_4_at_once: Way::Received(4), 1, 4_u16;
+    port_received_8_at_once: Way::Received(8), 1, 8_u16;
+    port_received_12_at_once: Way::Received(12), 1, 12_u16;
+    port_received_16_at_once: Way::Received(16), 1, 16_u16;
+    port_received_8_with_15_clients: Way::Received(8), 15, 8_u16;
+    port_received_and_home_late: Way::HomeLate, 1, 1_u16;
+    port_received_by_a_network_behind: Way::Behind, 1, 1_u16;
+    port_relayed: Way::Relayed, 2, 1_u16;
+    port_sent_1: Way::Sent, 2, 1_u16;
+    port_sent_32_at_once: Way::SentTogether, 2, TOGETHER;
+    port_sent_32_with_15_clients: Way::SentTogether, 15, TOGETHER;
 }

@@ -215,9 +215,14 @@ impl<'a> Chip<'a> {
 }
 
 impl Chip<'_> {
+    /// Whether the MAC's line is up: a cause stands that its handler is to see.
+    pub(crate) fn interrupts(&self) -> bool {
+        self.log.answers().interrupts().is_up()
+    }
+
     /// `frame` comes to the MAC, which writes it behind its header in the ring and raises what it raises of a
-    /// PPDU's end. Whether it was stored, and the MAC's line is up for it.
-    pub(crate) fn lands(&self, frame: &[u8]) -> Result<bool, String> {
+    /// PPDU's end.
+    pub(crate) fn lands(&self, frame: &[u8]) -> Result<(), String> {
         let mac = self.log.answers();
         let length = |more: usize| {
             u16::try_from(frame.len().saturating_add(more))
@@ -243,40 +248,33 @@ impl Chip<'_> {
         for causes in bank.begins().lands_last() {
             bank.raise(causes);
         }
-        Ok(bank.is_up())
+        Ok(())
     }
 
-    /// The air takes every chain that is published, and each is acknowledged whole. Whether the MAC's line is up
-    /// for their ends.
-    pub(crate) fn airs(&self) -> Result<bool, String> {
+    /// The air takes every chain that is published, and each is acknowledged whole.
+    pub(crate) fn airs(&self) -> Result<(), String> {
         let mac = self.log.answers();
         let started = mac.started();
         for chain in &started {
-            let first = self
-                .first_number(chain.head)
-                .ok_or("a chain's head is a frame")?;
-            mac.capture(
-                chain.queue,
-                Captured {
-                    start: first,
-                    bitmap: u64::from(u32::MAX),
-                },
-            );
+            if let Some(start) = self.first_number(chain.head) {
+                let bitmap = u64::from(u32::MAX);
+                mac.capture(chain.queue, Captured { start, bitmap });
+            }
             mac.take_on_air(chain.queue);
             mac.end(chain.queue);
         }
-        let bank = mac.interrupts();
         if !started.is_empty() {
-            bank.raise(status::TX_COMPLETE_MASK);
+            mac.interrupts().raise(status::TX_COMPLETE_MASK);
         }
-        Ok(bank.is_up())
+        Ok(())
     }
 
-    /// The sequence number of the frame whose descriptor's address has the low bits `head`.
+    /// The sequence number of the frame whose descriptor's address has the low bits `head`; none where it is no data
+    /// with a number of its TID.
     fn first_number(&self, head: u32) -> Option<u16> {
         let window = self.dma.base & !0xf_ffff;
         let buffer = self.dma.load((window | head).checked_add(4)?, 4)?;
-        // A QoS Data frame, as each one of the cases is.
+        // QoS Data.
         let first = self.dma.load(buffer.checked_add(MPDU_AT)?, 1)?;
         if first != 0x88 {
             return None;

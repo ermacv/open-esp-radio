@@ -5,6 +5,7 @@
 //! `Room` and `Lent`, and the `MSDU` of its buffers.
 
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 use core::task::Context;
 
 use oer_portable_time_values::Duration;
@@ -19,8 +20,13 @@ use oer_protocols_ieee80211_core_datapath::network::{
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
+};
 use oer_protocols_ieee80211_wire::data::MsduParts;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::{MSDU, PortLent, PortRoom};
 
@@ -50,12 +56,60 @@ pub(crate) fn address(octets: [u8; 6]) -> IndividualAddress {
     }
 }
 
+/// A frame of `client`'s to `to`, numbered `sequence`.
+pub(crate) fn from_client(client: u8, to: [u8; 6], sequence: u16, payload: usize) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(34 + payload);
+    // QoS Data to the distribution system.
+    frame.extend([0x88, 0x01, 0, 0]);
+    for address in [OWN, client_address(client), to] {
+        frame.extend(address);
+    }
+    frame.extend((sequence << 4).to_le_bytes());
+    frame.extend([0, 0]);
+    frame.extend(TYPE);
+    frame.resize(34 + payload, 5);
+    frame
+}
+
+/// The first client's request for an agreement of TID 0 from the number 1 on.
+pub(crate) fn addba_of_first() -> Vec<u8> {
+    let mut frame = Vec::from([0xd0, 0x00, 0, 0]);
+    for address in [OWN, client_address(0), OWN] {
+        frame.extend(address);
+    }
+    frame.extend([0, 0]);
+    let Some(first) = SequenceNumber::new(1) else {
+        panic!("a sequence number");
+    };
+    frame.extend(encode_addba_request(
+        DialogToken::new(5),
+        Tid::constant::<0>(),
+        BlockAckWindow::constant::<32>(),
+        BlockAckTimeout::NEVER,
+        AmsduSupport::NotSupported,
+        first,
+    ));
+    frame
+}
+
 /// What the network does with a frame it hears.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Does {
     Reads,
     /// It goes to the client it is for.
     Relays,
+    /// The unit stays here until the case lets the oldest go.
+    Keeps,
+}
+
+/// Whether the network takes what comes.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Takes {
+    Now,
+    /// It is behind, and has no room.
+    Nothing,
+    /// It has room again and says so, once.
+    Again,
 }
 
 /// The network behind the access point.
@@ -72,9 +126,27 @@ pub(crate) struct Network {
     pub(crate) held: VecDeque<(Peer<PEERS>, LentData<PortLent, PEERS>)>,
     pub(crate) answers: VecDeque<Answer<PortRoom, PEERS, MSDU>>,
     pub(crate) heard: u32,
+    pub(crate) takes: Takes,
+    /// The units that it keeps.
+    pub(crate) kept: VecDeque<LentData<PortLent, PEERS>>,
 }
 
 impl Network {
+    pub(crate) fn new(does: Does, octets: usize) -> Self {
+        Self {
+            does,
+            peers: [None; CLIENTS],
+            raised: QueueSet::EMPTY,
+            own: 0,
+            octets,
+            held: VecDeque::new(),
+            answers: VecDeque::new(),
+            heard: 0,
+            takes: Takes::Now,
+            kept: VecDeque::new(),
+        }
+    }
+
     pub(crate) fn raises(&mut self, client: usize) -> Peer<PEERS> {
         let Some(Some(peer)) = self.peers.get(client).copied() else {
             panic!("the client is linked");
@@ -85,13 +157,22 @@ impl Network {
 }
 
 impl Receives<PortLent, PEERS> for Network {
-    fn round_begins(&mut self) {}
+    fn round_begins(&mut self) {
+        if self.takes == Takes::Again {
+            self.takes = Takes::Now;
+        }
+    }
     fn room(&self, _: Peer<PEERS>) -> Room {
-        Room::new(TOGETHER as u8, 4)
+        match self.takes {
+            Takes::Now | Takes::Again => Room::new(TOGETHER as u8, 4),
+            Takes::Nothing => Room::new(0, 0),
+        }
     }
     fn lent(&mut self, _: LendPermit, data: LentData<PortLent, PEERS>) {
         self.heard += 1;
-        if self.does == Does::Relays {
+        if self.does == Does::Keeps {
+            self.kept.push_back(data);
+        } else if self.does == Does::Relays {
             let Some(destination) = data.msdus().next().map(|msdu| msdu.destination) else {
                 panic!("one MSDU a unit");
             };
@@ -100,8 +181,9 @@ impl Receives<PortLent, PEERS> for Network {
             self.held.push_back((peer, data));
         }
     }
+    /// Its copy into a place of the network's is the bridge's, which is not here.
     fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {
-        panic!("every unit here is lent");
+        self.heard += 1;
     }
 }
 
@@ -168,7 +250,11 @@ impl NetworkWake for Network {
             } else {
                 Signal::Raised
             },
-            receives: Signal::Quiet,
+            receives: if self.takes == Takes::Again {
+                Signal::Raised
+            } else {
+                Signal::Quiet
+            },
         }
     }
 }

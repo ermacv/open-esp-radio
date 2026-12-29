@@ -54,6 +54,8 @@ pub(crate) struct Enters {
     pub(crate) lands: u32,
     /// The function that is called as the air takes what is published and ends it.
     pub(crate) airs: u32,
+    /// The function that is called as the MAC interrupts.
+    pub(crate) interrupts: u32,
     /// The entry of the MAC's interrupt, as the program's table has it.
     pub(crate) interrupt: At,
 }
@@ -108,6 +110,7 @@ impl Image {
                 over: begins("::cases::over")?,
                 lands: begins("::cases::lands")?,
                 airs: begins("::cases::airs")?,
+                interrupts: begins("::cases::interrupts")?,
                 interrupt: At::new(begins(MAC_INTERRUPT)?),
             }),
         };

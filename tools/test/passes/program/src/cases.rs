@@ -2,8 +2,6 @@
 //! hand, and frames of the model's air.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::vec::Vec;
 use core::cell::Cell;
 use core::convert::Infallible;
 use core::future::{Future, pending};
@@ -27,7 +25,7 @@ use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::{
     BssData, ClientLink, HtLimits, LinkRates, PeerLink,
 };
-use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
@@ -38,19 +36,15 @@ use oer_protocols_ieee80211_testing_model::{
     ModelPort, ModelRoom,
 };
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
-use oer_protocols_ieee80211_wire::block_ack::frame::{
-    AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
-};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::power::Dbm;
-use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory, WmmUserPriority};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 use crate::network;
@@ -98,6 +92,7 @@ type OfAccessPoint<'r, 'id> =
 type PortLent = ModelLent;
 type PortRoom = ModelRoom;
 
+#[allow(dead_code, reason = "each of the two programs has cases of its own")]
 mod around;
 use around::*;
 
@@ -107,42 +102,6 @@ type Section<'t, 'id> = Turn<'t, Model<'id>, (Network, (), Controller, NoDraw)>;
 #[inline(never)]
 pub(crate) fn mark(of: u32) {
     core::hint::black_box(of);
-}
-
-/// A frame of `client`'s to `to`, numbered `sequence`.
-fn from_client(client: u8, to: [u8; 6], sequence: u16, payload: usize) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(34 + payload);
-    // QoS Data to the distribution system.
-    frame.extend([0x88, 0x01, 0, 0]);
-    for address in [OWN, client_address(client), to] {
-        frame.extend(address);
-    }
-    frame.extend((sequence << 4).to_le_bytes());
-    frame.extend([0, 0]);
-    frame.extend(TYPE);
-    frame.resize(34 + payload, 5);
-    frame
-}
-
-/// The first client's request for an agreement of TID 0 from the number 1 on.
-fn addba_of_first() -> Vec<u8> {
-    let mut frame = Vec::from([0xd0, 0x00, 0, 0]);
-    for address in [OWN, client_address(0), OWN] {
-        frame.extend(address);
-    }
-    frame.extend([0, 0]);
-    let Some(first) = SequenceNumber::new(1) else {
-        panic!("a sequence number");
-    };
-    frame.extend(encode_addba_request(
-        DialogToken::new(5),
-        Tid::constant::<0>(),
-        BlockAckWindow::constant::<32>(),
-        BlockAckTimeout::NEVER,
-        AmsduSupport::NotSupported,
-        first,
-    ));
-    frame
 }
 
 /// What one frame of a case is.
@@ -234,24 +193,18 @@ fn on(mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>, way: Way, linked: u8
         install.gate,
         &mut fragments,
     );
-    let mut network = Network {
-        does: if matches!(way, Way::Relayed | Way::Streamed) {
+    let mut network = Network::new(
+        if matches!(way, Way::Relayed | Way::Streamed) {
             Does::Relays
         } else {
             Does::Reads
         },
-        peers: [None; CLIENTS],
-        raised: QueueSet::EMPTY,
-        own: 0,
-        octets: if way == Way::SentTogether {
+        if way == Way::SentTogether {
             SHORT
         } else {
             PAYLOAD
         },
-        held: VecDeque::new(),
-        answers: VecDeque::new(),
-        heard: 0,
-    };
+    );
     let mut told = Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>()));
     macro_rules! turn {
         () => {

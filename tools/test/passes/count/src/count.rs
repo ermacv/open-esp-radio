@@ -91,6 +91,8 @@ pub(crate) struct Case {
     /// Over the chip's port: how many of [`Self::engine`] are the driver's, and the loads and stores of registers.
     pub(crate) driver: u64,
     pub(crate) accesses: [u64; 2],
+    /// The rounds of the level.
+    pub(crate) rounds: u64,
     pub(crate) steps: [u64; STEPS.len()],
     /// The engine's functions as the image has them, with what is inlined in each.
     pub(crate) placed: BTreeMap<String, Of>,
@@ -464,16 +466,17 @@ pub(crate) fn count(
                 .memory()
                 .read(At::new(at), Offset::new(octets))
                 .ok_or("a frame that lands lies in the program's memory")?;
-            // The handler returns to where the frame landed.
-            if chip.lands(&frame)? {
+            chip.lands(&frame)?;
+        }
+        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port) {
+            let at = machine.pc().get();
+            if at == enters.airs {
+                chip.airs()?;
+            }
+            // The handler returns to who said that the MAC interrupts.
+            if at == enters.interrupts && chip.interrupts() {
                 machine.go_on_at(enters.interrupt);
             }
-        }
-        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
-            && machine.pc().get() == enters.airs
-            && chip.airs()?
-        {
-            machine.go_on_at(enters.interrupt);
         }
         if Some(machine.pc().get()) == image.fails {
             return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
@@ -485,6 +488,11 @@ pub(crate) fn count(
                     for count in &chip.accesses {
                         count.set(0);
                     }
+                }
+            }
+            Some(3) => {
+                if counting.counts {
+                    counting.case.rounds = counting.case.rounds.saturating_add(1);
                 }
             }
             Some(_) => {
