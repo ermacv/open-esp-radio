@@ -693,6 +693,9 @@ fn check_register(
     }
 
     check_store_without_read(context, entity, register, width)?;
+    if let Some(stands) = &register.stands_through_reset {
+        context.sources(entity, &stands.sources)?;
+    }
     check_stored_whole(context, entity, register, width)?;
     check_ports(context, entity, register)?;
 

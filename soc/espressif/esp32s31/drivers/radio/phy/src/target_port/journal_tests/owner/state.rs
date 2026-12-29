@@ -35,7 +35,7 @@ fn devices() -> Devices {
 #[test]
 fn a_close_and_a_wake_leave_every_word_as_the_tuning_did() {
     over(devices(), |log, place, sensor| {
-        let mut phy = registered(place, sensor);
+        let mut phy = registered_under_wifi(place, sensor);
         let tuned = tuned(open(&mut phy), sensor, FOURTEEN).expect("the tuning ends");
         let before = every(log);
         let closed = tuned.close(sensor.settled()).expect("the close ends");

@@ -2345,6 +2345,7 @@ fn word_of(fixture: &Fixture, name: &str) -> TestResult<String> {
         .next()
         .ok_or_else(|| format!("no {name} in {table}"))?;
     let (_, bits) = line.split_once(&named).ok_or("the name is there")?;
+    let (bits, _) = bits.split_once(", stands").ok_or("the row goes on")?;
     Ok(bits.trim_matches([',', ' ', '}']).to_owned())
 }
 

@@ -88,6 +88,18 @@ the journal records, answers and compares.
 - **What stood there before.** A test says by `JournalLog::lend` what an earlier
   stage left in a block. It is no entry of the record, and no model takes it for
   a write.
+- **What is off.** The facts of a block (`BlockFacts`) name the gate behind which its registers stand and the
+  reset lines that erase them, where a source shows either. An access behind a shut gate, or to a block held in its
+  reset, is the failure of the test, with the block, the control and the step in its words; so is one that the chip
+  would lose in silence. An order that reaches such a word and is known to lose it is said by the device's model
+  (`Answers::lost_with_the_clock_shut`), with its `SOURCE:`: the store is recorded and holds nothing. As all lines of a
+  block come to be held, its words go to their reset, a bit that the hardware alone writes is unknown again, a word
+  that stands through the reset stays, and the model is told (`Answers::reset`). A line of which the facts say
+  nothing is a test's own (`Answers::resets`). A test's fill says every bit of its blocks, a gate's too, and nothing
+  is judged by them.
+- **Where a run begins.** The chip of a journal runs, and every gate is open: an operation stands inside a level that
+  somebody else set up. A run that has a start says `JournalLog::begins_at_the_reset` before its first block, and
+  opens what it reaches.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a
   journal of its own over answers `make` builds fresh, and returns the
   first entry where the records part with the label in force there
@@ -108,7 +120,7 @@ asks of time, and its ways out of a failure. It proves none of these:
 | That the expectation reads the vendor or the document rightly: its author wrote both sides | the vendor's own function run over the same models (`analysis/journal-run`) |
 | That the hardware does what a model says. A model's rule has a source, or says that it is made up | a run on a board, and its record |
 | That a word nobody models answers so. It reads as it was written, also where the hardware changes it, ignores the write or answers zero | a reading on a board |
-| That a block's clock runs and its reset is over: a block that is off answers here. On a chip the access is lost, or the hart stops at it | a run on a board |
+| That a block's clock runs and its reset is over, where the facts name no gate or line of it: such a block answers here. On a chip the access is lost, or the hart stops at it | a run on a board, and its record in the facts |
 | A bus fault, a cache, the order in which a device sees memory. A fence is an entry; that it suffices is not | the argument at its site, and a run on a board |
 | A handler or another hart that comes between two accesses | a run on a board |
 | How long the code runs. It takes no time here but in its waits | a measurement on a board |

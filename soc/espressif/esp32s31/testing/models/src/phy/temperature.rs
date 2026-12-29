@@ -3,8 +3,9 @@
 //! of its block, and its output where no code is scripted, reads as
 //! written.
 
-use oer_ip_espressif_tsens_block::registers::ctrl;
-use oer_portable_machine_model::{BlockWords, Read, offset};
+use oer_ip_espressif_tsens_block::registers::{clk_conf, ctrl};
+use oer_portable_machine_model::{BlockWords, Read, Region, offset};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 
 /// What the sensor's output reads (made up for a test: the code is the
@@ -53,4 +54,12 @@ impl TemperatureSensor {
             block.set(read.offset, word);
         }
     }
+}
+
+/// The sensor's readout word, which a registration's power-on writes once before the sensor's clock is open, in the
+/// vendor's order: the store is lost, and the word reads 0 behind the registration whatever it was.
+///
+/// SOURCE: HW_S31_TSENS_CLK_CONF_LOST_20261218, BLOB_S31_TSENS_CLK_CONF_WRITES_20261027.
+pub fn lost_with_the_clock_shut(region: Region, offset: Offset) -> bool {
+    region == crate::regions::lp_tsens::REGION && offset == offset!(clk_conf::OFFSET)
 }

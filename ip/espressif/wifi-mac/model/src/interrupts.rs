@@ -15,6 +15,7 @@ use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::{clear, enable, raw, rx_csi_control, status};
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
+use oer_portable_values_address_space::Offset;
 
 /// The bank's own words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,6 +162,10 @@ impl Ppdu {
 impl<A: Answers> Answers for MacInterruptBank<A> {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
         self.rest.facts(region)
+    }
+
+    fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+        self.rest.lost_with_the_clock_shut(region, offset)
     }
 
     fn resets(&self, write: &Write) -> &'static [Region] {

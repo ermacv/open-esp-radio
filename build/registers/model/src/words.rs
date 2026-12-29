@@ -3,13 +3,61 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use oer_build_registers_shape::words::{Bits, Words};
+use oer_build_registers_shape::words::{Around, Bits, Control, Words};
 
-use crate::chip_model::{ChipModel, Location};
+use crate::chip_model::{ChipModel, ControlKind, Location};
+
+/// What is around each instance, by its name: the gate that keeps its registers and the lines that erase
+/// them, where the root's rows say so.
+fn around(model: &ChipModel) -> BTreeMap<&str, Around> {
+    let mut around: BTreeMap<&str, Around> = BTreeMap::new();
+    for instance in model.instances() {
+        let of = around.entry(&instance.name).or_default();
+        for link in model.controls() {
+            let rows = match link.kind {
+                ControlKind::Clock => &instance.clocks,
+                ControlKind::Reset => &instance.resets,
+                ControlKind::Mux => continue,
+            };
+            let Some(registers) = rows
+                .iter()
+                .find(|row| link.instance == instance.name && row.role == link.role)
+                .and_then(|row| row.registers.as_ref())
+            else {
+                continue;
+            };
+            let Some(base) = keeper(model, &link.field.identity) else {
+                continue;
+            };
+            let control = Control {
+                name: link.field.identity.clone(),
+                base,
+                offset: link.field.address.saturating_sub(base),
+                mask: 1_u32.wrapping_shl(link.field.low.to_u32()),
+            };
+            match link.kind {
+                ControlKind::Clock => of.gate = Some((control, registers.from)),
+                ControlKind::Reset | ControlKind::Mux => of.lines.push(control),
+            }
+        }
+    }
+    around
+}
+
+/// The base of the instance that has `field`, `INSTANCE.REGISTER.FIELD`.
+fn keeper(model: &ChipModel, field: &str) -> Option<u64> {
+    let (name, _) = field.split_once('.')?;
+    let instance = model
+        .instances()
+        .iter()
+        .find(|instance| instance.name == name)?;
+    Some(instance.base)
+}
 
 /// The table of `model`'s blocks: one `BlockFacts` an MMIO instance, by its base, its words by their
 /// offset.
 pub fn render(model: &ChipModel) -> String {
+    let around = around(model);
     let mut blocks = BTreeMap::new();
     for instance in model.instances() {
         let mut words = Words::default();
@@ -31,6 +79,7 @@ pub fn render(model: &ChipModel) -> String {
                 address.saturating_sub(instance.base),
                 register.width,
                 register.reset,
+                register.stands_through_reset,
                 register.fields.iter().map(|field| Bits {
                     low: field.low,
                     width: field.width,
@@ -39,7 +88,22 @@ pub fn render(model: &ChipModel) -> String {
                 }),
             );
         }
-        blocks.insert(instance.base, words.render(&instance.name));
+        for of in model.instances() {
+            let Some(Around { gate, lines }) = around.get(of.name.as_str()) else {
+                continue;
+            };
+            if let Some((gate, _)) = gate.as_ref().filter(|(gate, _)| gate.base == instance.base) {
+                words.opens(gate.offset, gate.mask);
+            }
+            for line in lines.iter().filter(|line| line.base == instance.base) {
+                words.erases(line.offset, of.base);
+            }
+        }
+        let around = around
+            .get(instance.name.as_str())
+            .cloned()
+            .unwrap_or_default();
+        blocks.insert(instance.base, words.render(&instance.name, &around));
     }
     let mut out = String::from(
         "/// What the chip's facts say of each block, by its base.\n\

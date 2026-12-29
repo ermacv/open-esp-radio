@@ -640,7 +640,8 @@ fn check_shared(
     Ok(())
 }
 
-/// One clock at most of `instance` keeps its registers, from a word inside its window on, and no reset does.
+/// One clock at most of `instance` keeps its registers, from a word inside its window on; a reset line has them
+/// whole.
 fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> Result<(), Error> {
     let fail = |role: &str, reason: &str| {
         refused(
@@ -649,35 +650,36 @@ fn check_registers_behind(context: Context<'_>, instance: &super::Instance) -> R
             ErrorKind::Control(reason.to_owned()),
         )
     };
-    if let Some(reset) = instance
-        .resets
-        .iter()
-        .find(|reset| reset.registers.is_some())
-    {
-        return Err(fail(
-            &reset.role,
-            "`registers` is of a clock: what a reset does is its line's",
-        ));
-    }
     let mut keeper: Option<&str> = None;
-    for clock in &instance.clocks {
-        let Some(behind) = &clock.registers else {
+    for (control, is_clock) in instance
+        .clocks
+        .iter()
+        .map(|clock| (clock, true))
+        .chain(instance.resets.iter().map(|reset| (reset, false)))
+    {
+        let Some(behind) = &control.registers else {
             continue;
         };
-        if keeper.replace(&clock.role).is_some() {
+        if is_clock && keeper.replace(&control.role).is_some() {
             return Err(fail(
-                &clock.role,
+                &control.role,
                 "one gate alone keeps the registers of an instance",
+            ));
+        }
+        if !is_clock && behind.from != 0 {
+            return Err(fail(
+                &control.role,
+                "a reset line has the registers of an instance whole",
             ));
         }
         if !behind.from.is_multiple_of(4) || u64::from(behind.from) >= instance.extent.size {
             return Err(fail(
-                &clock.role,
+                &control.role,
                 "`registers` begin at a word inside the instance",
             ));
         }
         context.sources(
-            &format!("{}.{}.registers", instance.name, clock.role),
+            &format!("{}.{}.registers", instance.name, control.role),
             &behind.sources,
         )?;
     }

@@ -13,6 +13,7 @@
 //! enables are a model of their own region.
 
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
@@ -222,6 +223,11 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
 
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
         crate::facts::of(region)
+    }
+
+    fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+        crate::phy::temperature::lost_with_the_clock_shut(region, offset)
+            || self.rest.lost_with_the_clock_shut(region, offset)
     }
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {

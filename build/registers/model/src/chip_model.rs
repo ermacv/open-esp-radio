@@ -99,6 +99,8 @@ pub struct ExpandedRegister {
     pub location: Location,
     pub width: Length<32>,
     pub reset: Option<Reset>,
+    /// It stands through its block's reset, as a record showed.
+    pub stands_through_reset: bool,
     /// Reserved bits, zero when none.
     pub reserved: u32,
     pub fields: Vec<ExpandedField>,
@@ -1339,6 +1341,7 @@ fn expand(
                 location,
                 width: element.width,
                 reset,
+                stands_through_reset: register.stands_through_reset.is_some(),
                 reserved: register
                     .reserved
                     .as_ref()

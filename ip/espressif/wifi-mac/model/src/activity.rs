@@ -12,6 +12,7 @@ use oer_ip_espressif_wifi_mac_block::registers::control;
 use oer_portable_machine_model::{
     Answers, BlockFacts, BlockWords, Read, Region, RunDuration, RunInstant, Write, offset,
 };
+use oer_portable_values_address_space::Offset;
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,6 +79,10 @@ impl<A> MacActivityModel<A> {
 impl<A: Answers> Answers for MacActivityModel<A> {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
         self.rest.facts(region)
+    }
+
+    fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+        self.rest.lost_with_the_clock_shut(region, offset)
     }
 
     fn resets(&self, write: &Write) -> &'static [Region] {

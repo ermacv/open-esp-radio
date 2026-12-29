@@ -957,15 +957,15 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             .map(|access| (access.offset.get(), access.value))
             .collect()
     }
-    /// The words that do not hold what their reset leaves: a memory comes to be with the first block over
-    /// it, and its words at their reset are nothing that a run left.
+    /// The words that do not hold what a running chip begins with, Wi-Fi's level being the session's: a memory comes to be with the first block over
+    /// it, and its words as they began are nothing that a run left.
     fn state(&self) -> Words {
         let mut words = self.words();
         words.retain(|((region, offset), word)| {
             let facts = oer_soc_espressif_esp32s31_testing_models::facts::of(*region);
             *word
                 != facts.map_or(0, |facts| {
-                    facts.at_reset(oer_portable_values_address_space::Offset::new(*offset))
+                    facts.of_a_running_chip(oer_portable_values_address_space::Offset::new(*offset))
                 })
         });
         named(words)
