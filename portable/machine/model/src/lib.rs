@@ -378,7 +378,7 @@ const UNHELD: Region = Region {
 
 /// One access, in the order it was made. Its place and its value are no numbers to a test, which reads them by a
 /// register's name ([`Access::by`], [`Access::place`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Access {
     /// The region of the memory it reached.
     pub region: Region,
@@ -406,6 +406,29 @@ pub struct RawAccess {
     pub direction: Direction,
     /// The value read or written; a byte's is zero-extended.
     pub value: u32,
+}
+
+/// The access as a message gives it, its place and its value in hexadecimal: `Write WIFI_MAC+0x0c4 0x10000000`.
+impl Debug for Access {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let Self {
+            region,
+            offset,
+            width,
+            direction,
+            value,
+        } = self;
+        write!(
+            formatter,
+            "{direction:?} {}+{:#05x} {value:#010x}",
+            region.name(),
+            offset.get()
+        )?;
+        match width {
+            Width::Word => Ok(()),
+            Width::Byte => formatter.write_str(" (a byte)"),
+        }
+    }
 }
 
 impl Access {
@@ -1306,6 +1329,15 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
+    /// The longer of two records that are compared has `entries`: with none of them nothing was compared.
+    fn compares(&self, entries: usize) {
+        if entries == 0 {
+            self.fails(format_args!(
+                "the two runs made nothing: nothing was compared"
+            ));
+        }
+    }
+
     /// A read of `width` at `offset` of `memory` finds no bit that nobody has said: one that only the hardware
     /// writes, whose value at the reset the facts do not give. Its model says it ([`BlockWords::put`]), or asks its
     /// test for it.
@@ -1515,6 +1547,11 @@ fn word_at(memory: &Memory, offset: Offset) -> Option<&Word> {
     memory.words.get(index)
 }
 
+/// The offset of the word that holds byte `offset`.
+const fn word_offset(offset: Offset) -> Offset {
+    Offset::new(offset.get() & !3)
+}
+
 /// The shift of byte `offset` within its word.
 fn byte_shift(offset: Offset) -> u32 {
     (offset.get() % 4).wrapping_mul(8)
@@ -1531,8 +1568,28 @@ pub struct Difference<M> {
     pub first: Option<Entry<M>>,
     /// The second record's entry there.
     pub second: Option<Entry<M>>,
+    /// The register of the first's access there and of the second's, by the facts of their models: none where the entry
+    /// is no access or the facts do not know the word.
+    pub registers: [Option<&'static str>; 2],
     /// The label in force there: the second run's, else the first's.
     pub label: Option<&'static str>,
+}
+
+impl<M> Difference<M> {
+    /// The same with its registers named by the facts of `answers`.
+    fn named(self, answers: &impl Answers) -> Self {
+        let register = |entry: &Option<Entry<M>>| match entry {
+            Some(Entry::Access(access)) => answers
+                .facts(access.region)?
+                .word(word_offset(access.offset))
+                .map(|word| word.name),
+            _ => None,
+        };
+        Self {
+            registers: [register(&self.first), register(&self.second)],
+            ..self
+        }
+    }
 }
 
 fn is_unheld<M>(entry: &Entry<M>) -> bool {
@@ -1555,6 +1612,7 @@ pub fn first_difference<M: Copy + Eq>(
         index: EntryIndex(index),
         first: first.get(index).copied(),
         second: second.get(index).copied(),
+        registers: [None; 2],
         label: None,
     };
     match difference {
@@ -1572,6 +1630,9 @@ pub fn first_difference<M: Copy + Eq>(
 /// they part with the step it lies in, none where they made the same
 /// entries in the same order. Each run adds its memories to the
 /// journal it is given.
+///
+/// Two runs that made no entry are no agreement but the test's failure: nothing was compared. A test that means it asks
+/// a record whether it is empty ([`JournalLog::entries`]).
 pub fn compare_runs<A: Answers, M: Copy + Eq + Debug>(
     make: impl Fn() -> A,
     first: impl FnOnce(&mut JournalLog<A, M>),
@@ -1581,18 +1642,24 @@ pub fn compare_runs<A: Answers, M: Copy + Eq + Debug>(
     first(&mut one);
     let mut other = JournalLog::marked(make());
     second(&mut other);
-    first_difference(&one.entries(), &other.entries()).map(|difference| Difference {
-        label: other
-            .label_at(difference.index.0)
-            .or_else(|| one.label_at(difference.index.0)),
-        ..difference
+    let (first, second) = (one.entries(), other.entries());
+    one.compares(first.len().max(second.len()));
+    first_difference(&first, &second).map(|difference| {
+        Difference {
+            label: other
+                .label_at(difference.index.0)
+                .or_else(|| one.label_at(difference.index.0)),
+            ..difference
+        }
+        .named(one.answers())
     })
 }
 
 /// Run `first` and `second` as [`compare_runs`] does and compare `view` of
 /// each record: the first entry of the views at which they part, with the
 /// step it lies in. `view` gives each entry it keeps with the index of the
-/// record's entry it stands for, in order; the label is that entry's.
+/// record's entry it stands for, in order; the label is that entry's. Two views that kept nothing are the test's
+/// failure, as two empty runs are there.
 pub fn compare_runs_by<A: Answers, M: Copy + Eq + Debug, V: Copy + Eq>(
     make: impl Fn() -> A,
     view: impl Fn(&[Entry<M>]) -> Vec<(EntryIndex, Entry<V>)>,
@@ -1604,6 +1671,7 @@ pub fn compare_runs_by<A: Answers, M: Copy + Eq + Debug, V: Copy + Eq>(
     let mut other = JournalLog::marked(make());
     second(&mut other);
     let (one_view, other_view) = (view(&one.entries()), view(&other.entries()));
+    one.compares(one_view.len().max(other_view.len()));
     let entries = |view: &[(EntryIndex, Entry<V>)]| -> Vec<Entry<V>> {
         view.iter().map(|(_, entry)| *entry).collect()
     };
@@ -1612,10 +1680,13 @@ pub fn compare_runs_by<A: Answers, M: Copy + Eq + Debug, V: Copy + Eq>(
     let label = source(&other_view)
         .and_then(|at| other.label_at(at.0))
         .or_else(|| source(&one_view).and_then(|at| one.label_at(at.0)));
-    Some(Difference {
-        label,
-        ..difference
-    })
+    Some(
+        Difference {
+            label,
+            ..difference
+        }
+        .named(one.answers()),
+    )
 }
 
 #[cfg(test)]

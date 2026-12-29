@@ -118,8 +118,9 @@ the journal records, answers and compares.
   tested: that a word is forgotten before the calculation that tells it anew.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a
   journal of its own over answers `make` builds fresh, and returns the
-  first entry where the records part with the label in force there
-  (`Difference`); `first_difference` compares two records.
+  first entry where the records part with the label in force there and the
+  registers of both sides by the facts of their models
+  (`Difference`); two runs that made nothing fail the test, for nothing was compared; `first_difference` compares two records.
   `compare_runs_by(make, view, first, second)` compares a view of each
   record instead: the caller's function of the entries, giving each entry
   it keeps with the place of the record's entry it stands for (an
