@@ -29,6 +29,7 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
+use core::ops::Deref;
 use core::task::{Context, Poll};
 
 use crate::transmit::ResponseSnr;
@@ -1178,7 +1179,7 @@ where
         self.transmit(|port| port.settle(next, ended))
     }
 
-    fn held(&self) -> Q::Set {
+    fn held(&self) -> impl Deref<Target = Q::Set> {
         self.tx.book.held()
     }
 
