@@ -306,3 +306,182 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// tasks/757: when a chain began and ended, and what is written as its backoff.
+#[cfg(target_arch = "riscv32")]
+pub mod measure {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// The bins of a histogram.
+    pub const BINS: usize = 64;
+
+    /// The words, all of them.
+    pub struct Words {
+        /// The backoff's field, or its own at `u32::MAX`.
+        pub field: AtomicU32,
+        /// The cycles of a bin.
+        pub width: AtomicU32,
+        /// The octets of a frame's payload, or its own at nought.
+        pub octets: AtomicU32,
+        started: AtomicU32,
+        ended: AtomicU32,
+        /// Behind an end: when a section began last, when the chain was settled, when a publication asked
+        /// for its rate.
+        pub marks: [AtomicU32; 3],
+        /// The cycles of the four parts between, and of how many pauses.
+        pub parts: [AtomicU32; 5],
+        /// Of the hart, the idle time and the time as the count began anew, in microseconds.
+        pub load: [AtomicU32; 2],
+        /// The attempts of a frame, or its own at nought.
+        pub attempts: AtomicU32,
+        /// The frames that left, by their attempts: those acknowledged, then the others.
+        pub tries: [AtomicU32; 16],
+        /// How many numbers the engine drew, and the first of them since the count began anew.
+        pub drawn: AtomicU32,
+        /// They.
+        pub drew: [[AtomicU32; 32]; 5],
+        /// The grants and the answers of the section that runs, and when a buffer was granted last.
+        pub now: [AtomicU32; 3],
+        /// From a start to its end.
+        pub spans: [AtomicU32; BINS],
+        /// From an end to the next start.
+        pub gaps: [AtomicU32; BINS],
+        /// The least span, in cycles.
+        pub least: AtomicU32,
+        /// The longest.
+        pub most: AtomicU32,
+    }
+
+    #[expect(unsafe_code, reason = "a measure: the handler of the MAC reaches it")]
+    #[unsafe(link_section = ".critical.data.measure")]
+    pub static WORDS: Words = Words {
+        field: AtomicU32::new(u32::MAX),
+        width: AtomicU32::new(2_880),
+        octets: AtomicU32::new(0),
+        started: AtomicU32::new(0),
+        marks: [const { AtomicU32::new(0) }; 3],
+        parts: [const { AtomicU32::new(0) }; 5],
+        load: [const { AtomicU32::new(0) }; 2],
+        attempts: AtomicU32::new(0),
+        tries: [const { AtomicU32::new(0) }; 16],
+        drawn: AtomicU32::new(0),
+        drew: [const { [const { AtomicU32::new(0) }; 32] }; 5],
+        now: [const { AtomicU32::new(0) }; 3],
+        ended: AtomicU32::new(0),
+        spans: [const { AtomicU32::new(0) }; BINS],
+        gaps: [const { AtomicU32::new(0) }; BINS],
+        least: AtomicU32::new(u32::MAX),
+        most: AtomicU32::new(0),
+    };
+
+    #[inline(always)]
+    fn now() -> u32 {
+        crate::cycle64().low().count()
+    }
+
+    #[inline(always)]
+    fn into(bins: &[AtomicU32; BINS], cycles: u32) {
+        let bin = cycles.checked_div(WORDS.width.load(Relaxed)).unwrap_or(0) as usize;
+        if let Some(bin) = bins.get(if bin < BINS { bin } else { BINS - 1 }) {
+            bin.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The time by the cycle counter, in microseconds, wrapping.
+    pub fn micros() -> u32 {
+        (crate::cycle64().count() / 320) as u32
+    }
+
+    /// The engine drew `number`.
+    #[inline(always)]
+    pub fn draws(number: u32) {
+        let _ = number;
+    }
+
+    /// One more of `count` in the row `at`: of nought none.
+    #[inline(always)]
+    pub fn row(at: usize, count: u32) {
+        if let Some(count) = count.checked_sub(1)
+            && let Some(row) = WORDS.drew.get(at)
+            && let Some(bin) = row.get(if count < 32 { count as usize } else { 31 })
+        {
+            bin.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The engine granted a buffer.
+    #[inline(always)]
+    pub fn grants() {
+        WORDS.now[0].fetch_add(1, Relaxed);
+        WORDS.now[2].store(now() | 1, Relaxed);
+    }
+
+    /// The engine took an answer.
+    #[inline(always)]
+    pub fn answered() {
+        WORDS.now[1].fetch_add(1, Relaxed);
+        let granted = WORDS.now[2].load(Relaxed);
+        if granted != 0 {
+            // Bins of 16 us.
+            row(4, now().wrapping_sub(granted) / 5_120 + 1);
+        }
+    }
+
+    /// A section of the engine begins: what the last one did is counted.
+    #[inline(always)]
+    pub fn section() {
+        row(0, WORDS.now[0].swap(0, Relaxed));
+        row(1, WORDS.now[1].swap(0, Relaxed));
+        if WORDS.marks[1].load(Relaxed) == 0 {
+            WORDS.marks[0].store(now() | 1, Relaxed);
+        }
+    }
+
+    /// A chain was given to the hardware.
+    #[inline(always)]
+    pub fn starts() {
+        let now = now();
+        let ended = WORDS.ended.swap(0, Relaxed);
+        if ended != 0 {
+            into(&WORDS.gaps, now.wrapping_sub(ended));
+            let [a, b, c] = [0, 1, 2].map(|at: usize| WORDS.marks[at].swap(0, Relaxed));
+            if a != 0 && b != 0 && c != 0 && now.wrapping_sub(ended) < 322_560 {
+                let of = [ended, a, b, c, now];
+                for at in 0..4 {
+                    WORDS.parts[at].fetch_add(of[at + 1].wrapping_sub(of[at]), Relaxed);
+                }
+                WORDS.parts[4].fetch_add(1, Relaxed);
+            }
+        }
+        WORDS.started.store(now | 1, Relaxed);
+    }
+
+    /// The handler saw a chain's end.
+    #[inline(always)]
+    pub fn ends() {
+        let now = now();
+        let started = WORDS.started.swap(0, Relaxed);
+        if started != 0 {
+            let span = now.wrapping_sub(started);
+            into(&WORDS.spans, span);
+            WORDS.least.fetch_min(span, Relaxed);
+            WORDS.most.fetch_max(span, Relaxed);
+        }
+        for mark in &WORDS.marks {
+            mark.store(0, Relaxed);
+        }
+        WORDS.ended.store(now | 1, Relaxed);
+    }
+
+    /// The chain that ended is settled.
+    #[inline(always)]
+    pub fn settled() {
+        WORDS.marks[1].store(now() | 1, Relaxed);
+    }
+
+    /// A publication asks for its rate.
+    #[inline(always)]
+    pub fn publishes() {
+        WORDS.marks[2].store(now() | 1, Relaxed);
+    }
+}
