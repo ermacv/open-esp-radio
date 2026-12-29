@@ -798,11 +798,12 @@ fn state(
             let last = found.iter().rev().find(|found| {
                 found.region == *region && found.offset.get() as usize == index.saturating_mul(4)
             });
-            if ours_end != vendor_end
-                && last.is_some_and(|found| {
-                    (ours_end, vendor_end) == (Some(found.ours), Some(found.vendor))
-                })
-            {
+            if ours_end == vendor_end {
+                continue;
+            }
+            if last.is_some_and(|found| {
+                (ours_end, vendor_end) == (Some(found.ours), Some(found.vendor))
+            }) {
                 out.push_str(&format!(
                     "  state    {}+{:#05x} holds each side's last read of it, as its pair says: ours {:#010x}, vendor {:#010x}\n",
                     region.name(),
@@ -810,7 +811,7 @@ fn state(
                     ours_end.unwrap_or(0),
                     vendor_end.unwrap_or(0)
                 ));
-            } else if ours_end != vendor_end {
+            } else {
                 words.push((region.name(), index.saturating_mul(4), ours_end, vendor_end));
             }
         }

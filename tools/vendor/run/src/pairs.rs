@@ -197,6 +197,15 @@ pub fn found_at(step: &Step, region: Region, offset: Offset) -> Option<u32> {
     }
 }
 
+/// The last read of `offset` in `region` among `steps`.
+fn last_read(steps: &[Step], region: Region, offset: Offset) -> Option<Step> {
+    steps
+        .iter()
+        .rev()
+        .find(|step| found_at(step, region, offset).is_some())
+        .copied()
+}
+
 impl End {
     /// What `step` leaves the place it writes; none for a step that writes none.
     fn of(step: &Step) -> Option<Self> {
@@ -230,9 +239,9 @@ impl End {
         }
     }
 
-    /// Where the last read of `steps` found the word otherwise than a [`Self::Found`] says: what it found, as a step of
-    /// its own, or that none read it.
-    fn misfound(&self, steps: &[Step]) -> Option<Option<Step>> {
+    /// Whether the last read of `steps` found the word as a [`Self::Found`] says; what a stretch writes is no matter
+    /// of this.
+    fn is_found_by(&self, steps: &[Step]) -> bool {
         let Self::Found {
             region,
             offset,
@@ -242,18 +251,13 @@ impl End {
             rest,
         } = *self
         else {
-            return None;
+            return true;
         };
-        let last = steps
-            .iter()
-            .rev()
-            .find(|step| found_at(step, region, offset).is_some());
-        let holds = last
-            .and_then(|step| found_at(step, region, offset))
+        last_read(steps, region, offset)
+            .and_then(|step| found_at(&step, region, offset))
             .is_some_and(|word| {
                 (least..=greatest).contains(&(word & lanes)) && word & !lanes == rest
-            });
-        (!holds).then(|| last.copied())
+            })
     }
 
     fn text(&self) -> String {
@@ -514,7 +518,9 @@ fn own_matched(
         }
         let made = ours.get(at..end).unwrap_or_default();
         let misfound = left.iter().find_map(|step| match step {
-            Step::Ends(end) => end.misfound(made).map(|ours| (ours, Some(*step))),
+            Step::Ends(end @ End::Found { region, offset, .. }) if !end.is_found_by(made) => {
+                Some((last_read(made, *region, *offset), Some(*step)))
+            }
             _ => None,
         });
         let parted = misfound.or_else(|| parted_end(&self::left(made, next), left, &again));
