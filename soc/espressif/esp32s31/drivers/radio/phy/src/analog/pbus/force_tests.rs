@@ -6,7 +6,9 @@ use oer_ip_espressif_fe_block::registers::{
     mode::WorkModeEnable, pbus_command::DebugModeEnable, status_clock_force,
 };
 use oer_ip_espressif_fe_model::pbus::{PbusScript, Published};
-use oer_portable_machine_model::{JournalLog, Unmarked, compare_runs, host_idle::HostIdle, offset};
+use oer_portable_machine_model::{
+    JournalLog, Place, Unmarked, compare_runs, host_idle::HostIdle, offset,
+};
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -225,8 +227,8 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
             .accesses()
             .iter()
             .filter(|access| {
-                access.region == regions::fe::REGION
-                    && access.offset == offset!(status_clock_force::OFFSET)
+                access.place()
+                    == Place::at(regions::fe::REGION, offset!(status_clock_force::OFFSET))
             })
             .count();
         (forced.is_ok(), reads)
@@ -259,8 +261,8 @@ fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
         log.accesses()
             .iter()
             .filter(|access| {
-                access.region == regions::fe::REGION
-                    && access.offset == offset!(status_clock_force::OFFSET)
+                access.place()
+                    == Place::at(regions::fe::REGION, offset!(status_clock_force::OFFSET))
             })
             .count()
     };
@@ -414,33 +416,4 @@ fn a_mode_is_entered_behind_the_one_it_leaves() {
             },
         );
     }
-}
-
-#[test]
-fn the_boundaries_restore_stores_six_whole_words_in_order_without_a_read() {
-    // SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
-    let mut log = JournalLog::new(devices(
-        PbusScript::Idle(HostIdle::AtFirstRead),
-        WifiBaseband::Enabled,
-    ));
-    on_journal(&mut log, |hardware, _| {
-        super::memory::restore_group_boundaries(hardware)
-    });
-    let stores: std::vec::Vec<_> = log
-        .accesses()
-        .iter()
-        .map(|access| (access.offset.get(), access.direction, access.value))
-        .collect();
-    let write = oer_portable_machine_model::Direction::Write;
-    assert_eq!(
-        stores,
-        [
-            (0x854, write, 0x0c08_0700),
-            (0x858, write, 0x1915_140d),
-            (0x85c, write, 0x1d1d_1c1a),
-            (0x860, write, 0x2a26_251e),
-            (0x864, write, 0x3733_322b),
-            (0x868, write, 0x3b3b_3a38),
-        ]
-    );
 }

@@ -591,8 +591,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
 
 /// Where an access went, and which way.
 type Place = (
-    oer_portable_machine_model::Region,
-    usize,
+    oer_portable_machine_model::Place,
     oer_portable_machine_model::Direction,
 );
 
@@ -600,13 +599,7 @@ type Place = (
 fn places<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<Place> {
     log.accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect()
 }
 
@@ -783,8 +776,9 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
     let off_the_bus = |log: &JournalLog<Devices>| -> std::vec::Vec<Place> {
         places(log)
             .into_iter()
-            .filter(|(region, _, direction)| {
-                *region != oer_soc_espressif_esp32s31_testing_models::regions::i2c_ana_mst::REGION
+            .filter(|(place, direction)| {
+                place.region()
+                    != oer_soc_espressif_esp32s31_testing_models::regions::i2c_ana_mst::REGION
                     && *direction == oer_portable_machine_model::Direction::Write
             })
             .collect()

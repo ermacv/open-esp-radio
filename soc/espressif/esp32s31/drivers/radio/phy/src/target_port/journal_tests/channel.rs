@@ -508,13 +508,6 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
     }
 }
 
-/// The places a run's accesses went to.
-type Place = (
-    oer_portable_machine_model::Region,
-    usize,
-    oer_portable_machine_model::Direction,
-);
-
 /// With channel 14's option off, channel 14 runs the channel's whole
 /// program as any channel, the vendor's trace without the branch, and puts
 /// no cap on the power.
@@ -705,26 +698,16 @@ fn the_command_memory_takes_the_byte_read_back() {
             )
         });
         assert!(answer.is_ok());
-        places_and_values(&log)
+        writes_of(&log)
     };
     assert_ne!(run(0x11), run(0x22));
 }
 
-/// The places and the values of a run's writes.
-fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u32)> {
+/// A run's writes.
+fn writes_of<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<oer_portable_machine_model::Access> {
     log.accesses()
-        .iter()
+        .into_iter()
         .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
-        .map(|access| {
-            (
-                (
-                    access.region,
-                    usize::try_from(access.offset.get()).unwrap(),
-                    access.direction,
-                ),
-                access.value,
-            )
-        })
         .collect()
 }
 
@@ -746,7 +729,7 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
                 REQUEST,
             )
         });
-        let count = places_and_values(&log).len();
+        let count = writes_of(&log).len();
         (answer, state.record().last(), count)
     };
     let (at_write, write_last, write_count) = writes(stuck_at_the_tx_capacitance);

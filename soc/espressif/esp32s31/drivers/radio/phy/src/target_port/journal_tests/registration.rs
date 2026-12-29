@@ -21,7 +21,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog, Region, RunDuration};
+use oer_portable_machine_model::{Access, Direction, JournalLog, RunDuration};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
@@ -113,7 +113,7 @@ pub(super) fn models_of(hosts: HostScript) -> Devices {
 }
 
 /// Where an access went, and which way.
-type Place = (Region, usize, Direction);
+type Place = (oer_portable_machine_model::Place, Direction);
 
 /// The registration over `log`'s models, from a new state: its answer and
 /// the places of its accesses.
@@ -121,13 +121,7 @@ fn registered(devices: Devices) -> (Result<(), PhyFault>, Vec<Place>, crate::rec
     let (answer, accesses, record) = registered_accesses(devices);
     let places = accesses
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect();
     (answer, places, record)
 }
@@ -185,13 +179,7 @@ fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> 
     with_sensed_hardware(log, writes);
     log.accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect()
 }
 
@@ -207,13 +195,7 @@ fn force_down() -> Vec<Place> {
     });
     log.accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect()
 }
 
@@ -492,15 +474,25 @@ fn a_busy_master_is_sampled_a_thousand_times_each_after_a_microsecond() {
 }
 
 /// The value each write of one BBPLL calibration mode leaves, by place.
-fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_portable_machine_model::Access> {
+fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<Access> {
+    bbpll_writes_behind(None, mode)
+}
+
+/// The same behind the store `found`.
+fn bbpll_writes_behind(found: Option<&Access>, mode: PhyBbpllCalibration) -> Vec<Access> {
     let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
+    if let Some(store) = found {
+        log.repeat(store);
+    }
+    let from = log.accesses().len();
     with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
         oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
             .set_bbpll_calibration(mode);
     });
     log.accesses()
         .into_iter()
+        .skip(from)
         .filter(|access| access.direction == Direction::Write)
         .collect()
 }
@@ -517,21 +509,23 @@ fn the_bbpll_calibration_is_left_disabled() {
     assert_eq!(disabled.len(), enabled.len());
     let mut compared = 0;
     for (off, on) in disabled.iter().zip(&enabled) {
-        let mode = off.value ^ on.value;
-        if mode == 0 {
+        if off.has_the_word_of(on) {
             continue;
         }
         compared += 1;
-        let last = accesses.iter().rev().find(|access| {
-            access.direction == Direction::Write
-                && access.region == off.region
-                && access.offset == off.offset
-        });
-        assert_eq!(
-            last.map(|access| access.value & mode),
-            Some(off.value & mode),
-            "{off:?}"
-        );
+        let last = accesses
+            .iter()
+            .rfind(|access| access.direction == Direction::Write && access.place() == off.place())
+            .expect("the registration writes it");
+        // The disabled mode written over what stands there changes nothing, and the enabled one does.
+        for (mode, stands) in [
+            (PhyBbpllCalibration::Disabled, true),
+            (PhyBbpllCalibration::Enabled, false),
+        ] {
+            let left = bbpll_writes_behind(Some(last), mode);
+            let again = left.iter().rfind(|write| write.place() == last.place());
+            assert_eq!(again == Some(last), stands, "{mode:?} over {last:?}");
+        }
     }
     assert!(compared > 0, "the two modes differ in some bit");
 }

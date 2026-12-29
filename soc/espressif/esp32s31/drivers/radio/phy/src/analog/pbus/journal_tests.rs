@@ -10,8 +10,9 @@ use oer_ip_espressif_fe_block::registers::status_clock_force::Bits8_11Opaque as 
 use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{JournalLog, RunInstant, Unmarked, compare_runs};
+use oer_portable_machine_model::{JournalLog, Place, RunInstant, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
@@ -19,6 +20,7 @@ use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;
 
 use super::{CLEAR, ForceTxRx, force, force_txrx, pbus_clear};
@@ -617,19 +619,6 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
     journalled(&mut log, |_, _, hardware| {
         super::memory::restore_group_boundaries(hardware);
     });
-    // Where the first of them lies `force_tests` says; here, that they follow one another.
-    let accesses = log.accesses();
-    assert!(
-        accesses
-            .iter()
-            .all(|access| access.direction == oer_portable_machine_model::Direction::Write)
-    );
-    assert!(
-        accesses
-            .windows(2)
-            .all(|pair| pair[1].offset.get() == pair[0].offset.get() + 4)
-    );
-    let stored: Vec<u32> = accesses.iter().map(|access| access.value).collect();
     let packed: Vec<u32> = GROUPS
         .chunks(2)
         .map(|pair| {
@@ -637,7 +626,17 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
             u32::from_le_bytes([even_first, even_last, odd_first, odd_last])
         })
         .collect();
-    assert_eq!(stored, packed);
+    use oer_ip_espressif_fe_block::registers::group_boundary::{OFFSET, STRIDE};
+    let boundary = |index| {
+        let offset = Offset::of_usize(OFFSET + index * STRIDE).expect("a word of the block");
+        Place::at(regions::fe::REGION, offset)
+    };
+    let expected: Vec<_> = packed
+        .into_iter()
+        .enumerate()
+        .map(|(index, word)| boundary(index).stores(word))
+        .collect();
+    assert_eq!(log.accesses(), expected);
 }
 
 #[test]

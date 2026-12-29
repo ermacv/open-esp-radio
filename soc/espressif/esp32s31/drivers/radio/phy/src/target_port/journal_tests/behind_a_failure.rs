@@ -13,11 +13,12 @@ use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::{
     estimator::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
     frequency::{FrequencyReadiness, FrequencySynthesizer},
-    pbus::{Pbus, PbusScript, Published},
+    pbus::{PbusScript, Published},
     power_detector::{Conversion, Samples, Sar, SarScript},
     transmit_dc_offset::{Comparator, Measurement, TxDcMeasurement, TxDcScript},
 };
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
+use oer_portable_machine_model::Place as WordPlace;
 use oer_portable_machine_model::{
     Access, Answers, BlockFacts, BlockWords, Direction, JournalLog, Read, Region, RunInstant,
     Write, host_idle::HostIdle,
@@ -33,7 +34,10 @@ use oer_soc_espressif_esp32s31_testing_models::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, ReadWrite, command_of,
     },
     facts,
-    phy::{devices::pbus_of, modem::resets_the_baseband},
+    phy::{
+        devices::pbus_of,
+        modem::{is_a_reset_of_the_baseband, resets_the_baseband},
+    },
     regions,
 };
 
@@ -131,12 +135,12 @@ pub(super) struct Chip {
     first: Devices,
     next: Devices,
     runs: Cell<Runs>,
-    /// The bits to turn over in each block as the second registration first reaches it, by the word's offset.
+    /// The bits to turn over in each block as the second registration first reaches it, by the word's place.
     turned: RefCell<Turned>,
 }
 
-/// Bits of words, by the block's name and the word's offset.
-pub(super) type Turned = BTreeMap<&'static str, BTreeMap<Offset, u32>>;
+/// Bits of words.
+pub(super) type Turned = BTreeMap<WordPlace, u32>;
 
 impl Chip {
     /// The first registration's waits as `late` has them, and the second's good.
@@ -171,9 +175,13 @@ impl Chip {
     /// The bits of `region` turned over, if it is reached for the first time; `written` is the word that a
     /// store has just made.
     fn turn_over(&self, block: &mut BlockWords<'_>, region: Region, written: Option<Offset>) {
-        let words = self.turned.borrow_mut().remove(region.name());
-        for (offset, bits) in words.into_iter().flatten() {
-            if written != Some(offset) {
+        let mut turned = self.turned.borrow_mut();
+        if !turned.keys().any(|place| place.region() == region) {
+            return;
+        }
+        for offset in (0..region.bytes()).step_by(4).filter_map(Offset::of_usize) {
+            let bits = turned.remove(&WordPlace::at(region, offset));
+            if let Some(bits) = bits.filter(|_| written != Some(offset)) {
                 let word = block.word(offset);
                 block.put(offset, bits, !word);
             }
@@ -227,11 +235,10 @@ impl Answers for Chip {
     }
 }
 
-/// A place of the chip: a word of a block, by the block's name and the byte offset, or an analog
-/// register.
+/// A place of the chip: a word of a block, or an analog register.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Place {
-    Word(&'static str, u32),
+    Word(WordPlace),
     Analog(Address),
 }
 
@@ -245,16 +252,11 @@ pub(super) type State = BTreeMap<Place, u32>;
 
 /// What the chip holds.
 pub(super) fn state(log: &JournalLog<Chip>) -> State {
-    let blocks = log
-        .memories()
+    let words = log
+        .words()
         .into_iter()
-        .filter(|(region, _)| !BUS.contains(region));
-    let words = blocks.flat_map(|(region, words)| {
-        words
-            .into_iter()
-            .enumerate()
-            .filter_map(move |(at, word)| Some((word_at(region, Offset::of_usize(at * 4)?), word)))
-    });
+        .filter(|(place, _)| !BUS.contains(&place.region()))
+        .map(|(place, word)| (Place::Word(place), word));
     let analog = log.answers().next.analog.space();
     words
         .chain(
@@ -324,7 +326,7 @@ pub(super) fn front_end(offset: usize) -> Place {
 
 /// The place of the word at `offset` of `region`.
 pub(super) fn word_at(region: Region, offset: Offset) -> Place {
-    Place::Word(region.name(), offset.get())
+    Place::Word(WordPlace::at(region, offset))
 }
 
 /// The steps of `accesses`: each transaction of the analog bus is its register's, and a read
@@ -332,6 +334,9 @@ pub(super) fn word_at(region: Region, offset: Offset) -> Place {
 fn steps(accesses: &[Access]) -> Vec<Step> {
     let mut made = Vec::with_capacity(accesses.len());
     let mut resets = Vec::new();
+    // The stores made once more, whose memory says what each left.
+    let again = JournalLog::<facts::FromFacts>::new(facts::FromFacts);
+    again.fill(0);
     for access in accesses {
         let is_write = access.direction == Direction::Write;
         if let Some(Command {
@@ -351,9 +356,16 @@ fn steps(accesses: &[Access]) -> Vec<Step> {
             continue;
         }
         if !BUS.contains(&access.region) {
-            let at = word_at(access.region, access.offset);
-            made.push((is_write, at, access.value));
-            if is_write && resets_the_baseband(access.region, access.offset, access.value) {
+            if is_write {
+                again.repeat(access);
+            }
+            let place = access.place();
+            made.push((
+                is_write,
+                Place::Word(place),
+                again.stands_at(place).unwrap_or(0),
+            ));
+            if is_a_reset_of_the_baseband(access) {
                 resets.push(made.len());
             }
         }
@@ -377,6 +389,15 @@ fn steps(accesses: &[Access]) -> Vec<Step> {
         }
     }
     steps
+}
+
+/// The baseband's words as its reset leaves them.
+fn baseband_at_reset() -> BTreeMap<WordPlace, u32> {
+    let region = regions::wifi_bb::REGION;
+    let words = facts::at_reset(region).into_iter().enumerate();
+    words
+        .filter_map(|(at, word)| Some((WordPlace::at(region, Offset::of_usize(at * 4)?), word)))
+        .collect()
 }
 
 /// A registration followed from result to result, the chip's places beside it.
@@ -418,12 +439,12 @@ impl Walk {
                     touched.insert(place);
                 }
                 Step::BasebandReset => {
-                    let words = facts::at_reset(regions::wifi_bb::REGION);
+                    let baseband = baseband_at_reset();
                     for (place, word) in &mut self.state {
-                        if let Place::Word(block, offset) = *place
-                            && block == regions::wifi_bb::REGION.name()
+                        if let Place::Word(at) = *place
+                            && at.region() == regions::wifi_bb::REGION
                         {
-                            *word = words[offset as usize / 4];
+                            *word = baseband.get(&at).copied().unwrap_or(0);
                             touched.insert(*place);
                         }
                     }
@@ -598,22 +619,14 @@ fn commands() -> Vec<Command> {
 
 /// Its force tests of PBUS.
 fn forces() -> Vec<Published> {
-    let pbus = Pbus::new(PbusScript::Idle(HostIdle::AtFirstRead));
     let (first, ..) = behind(Late::None);
+    let again = JournalLog::<Devices>::new(devices(Late::None));
     for access in first.accesses {
         if access.region == regions::fe::REGION && access.direction == Direction::Write {
-            pbus.written(&Write {
-                region: access.region,
-                offset: access.offset,
-                width: access.width,
-                value: access.value,
-                word: access.value,
-                before: 0,
-                now: RunInstant::from_micros(0),
-            });
+            again.repeat(&access);
         }
     }
-    pbus.published()
+    again.answers().fe.pbus.published()
 }
 
 /// Each of `failures` leaves the next registration one state, and they are of the stages `of`: every one that
