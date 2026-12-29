@@ -1338,7 +1338,11 @@ fn a_gate_that_keeps_the_registers_is_said_once_and_where_they_begin() -> TestRe
             "at a word",
         ),
         (gate, behind("{ sources = [\"SRC_NOBODY\"] }"), "SRC_NOBODY"),
-        (reset, format!("{reset}, {registers}"), "is of a clock"),
+        (
+            reset,
+            format!("{reset}, registers = {{ from = 4, sources = [\"SRC_USE\"] }}"),
+            "whole",
+        ),
         (
             gate,
             format!(
@@ -1353,5 +1357,48 @@ fn a_gate_that_keeps_the_registers_is_said_once_and_where_they_begin() -> TestRe
         let error = fixture.rejection()?;
         assert!(error.to_string().contains(says), "{says}: {error}");
     }
+    Ok(())
+}
+
+/// The table has a gate and the lines at the block that they keep and erase, and at the word that has them; a word
+/// that stands through the reset says so.
+#[test]
+fn the_journal_s_table_says_what_is_around_a_block() -> TestResult {
+    let fixture = fixture()?;
+    for (field, from) in [("GATE", "from = 0x10, "), ("RESET", "")] {
+        let link = format!("field = \"CR.CONTROL_1.{field}\", sources = [\"SRC_HEADER\"]");
+        let said = format!("{link}, registers = {{ {from}sources = [\"SRC_USE\"] }}");
+        fixture.edit("root.toml", &link, &said)?;
+    }
+    let command = "name = \"CMD\"\noffset = 0xa0\n";
+    let stands = format!("{command}stands-through-reset = {{ sources = [\"SRC_USE\"] }}\n");
+    fixture.edit("types/timg.toml", command, &stands)?;
+    let table = oer_build_registers_model::words::render(&fixture.load()?);
+    let block = |name: &str| {
+        let start = table.find(&format!("BlockFacts {{ name: {name:?}"))?;
+        table[start..].split("] }),").next()
+    };
+    let control = |field: &str, mask: &str| {
+        format!(
+            "Control {{ name: \"CR.CONTROL_1.{field}\", base: \
+             ::oer_portable_values_address_space::Address::new(0x6000b000), offset: \
+             ::oer_portable_values_address_space::Offset::new(0x14), mask: {mask} }}"
+        )
+    };
+    let gated = block("TIMG0").ok_or("the block is there")?;
+    assert!(gated.contains(&control("GATE", "0x1")), "{gated}");
+    assert!(gated.contains("from: ::oer_portable_values_address_space::Offset::new(0x10)"));
+    assert!(gated.contains(&control("RESET", "0x2")), "{gated}");
+    assert_eq!(gated.matches("stands: true").count(), 1);
+    // The other instance shares the gate and the line, and says nothing of its registers.
+    let beside = block("TIMG1").ok_or("the block is there")?;
+    assert!(beside.contains("gate: None, lines: &[]"), "{beside}");
+    let keeper = block("CR").ok_or("the block is there")?;
+    assert!(
+        keeper.contains(
+            "opens: 0x1, erases: &[::oer_portable_values_address_space::Address::new(0x60008000)]"
+        ),
+        "{keeper}"
+    );
     Ok(())
 }

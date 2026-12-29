@@ -25,6 +25,7 @@ oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 
 [dev-dependencies]
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }

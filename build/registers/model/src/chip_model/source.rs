@@ -78,17 +78,19 @@ pub struct Control {
     pub role: String,
     pub field: String,
     pub sources: Vec<String>,
-    /// Of a clock: the instance's registers stand behind this gate, by these sources.
+    /// The instance's registers are this control's, by these sources: a clock keeps them behind its gate, a
+    /// reset puts them at their reset values.
     #[serde(default)]
     pub registers: Option<RegistersBehind>,
 }
 
-/// The registers of an instance that a shut gate keeps from the CPU: a store into them is lost, or a load
-/// has no answer. An instance without one says nothing of what a shut gate does.
+/// The registers of an instance that a shut gate keeps from the CPU, so that a store into them is lost or a load
+/// has no answer, or that a held reset line does and puts at their reset values. An instance without one says
+/// nothing of what a gate or a line does to them.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RegistersBehind {
-    /// The byte offset from which on they lie behind it, where that is not the whole instance.
+    /// Of a clock alone: the byte offset from which on they lie behind it, where that is not the whole instance.
     #[serde(default)]
     pub from: u32,
     pub sources: Vec<String>,

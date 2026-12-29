@@ -188,6 +188,7 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
     use oer_soc_espressif_esp32s31_pac::modem_syscon::{ModemSysconClocks, ModemSysconResets};
     let log = JournalLog::new(FromFacts);
+    log.begins_at_the_reset();
     let (answer, first) = with_hardware(&log, |hardware| {
         let registers = &mut *hardware.registers;
         let parts = &mut registers.peripherals;

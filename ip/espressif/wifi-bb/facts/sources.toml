@@ -825,3 +825,8 @@ description = "esp32s31 pinned vendor word0x2010807c. Reviewed source-use facts:
 [[sources]]
 id = "VENDOR_NRX_QUOTIENT_SHIFT"
 description = "esp-rom-elfs 20260528 esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, phy_nrx_freq_set at 0x2f8280ec: loads NRX+0x848 at +0x4/+0x8, forms 80 shifted by the first high byte, signed-divides by frequency, masks low 24 bits and stores at +0x2c preserving the second high byte. RV32 variable shifts consume only bits 28:24; bits 31:29 have no established quotient role."
+
+[[sources]]
+id = "HW_S31_WIFI_BB_KEEPS_STORES_WITHOUT_WIFI_APB_20261229"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, the probe esp32s31-rx-ring at 392f05865 (branch measure/743-the-baseband-s-stores, not merged), three boots, 2026-12-29, run radio-pair-1798555177065326051, results SHA-256 8a79178b3f672480518a6893084c826b156817643ccd5a855c1029fea0c826cc. Behind a registration, the PHY's module held and the calibration's released (CLK_CONF1 read 0x0038e080, CLK_WIFI_APB_EN 0), two words of WIFI_BB got the value that the close of RF stores: +0x30 with bit 29 set, 0xc3c5a6f5 to 0xe3c5a6f5, and +0xc80 zero, over 0x3fffffff. Read with the gate still shut, and again with it opened, both give what was stored, as the same store with the gate open does; alike in the three boots. So these words keep a store with CLK_WIFI_APB_EN shut. Not shown: the block's other words, which clock opens them, and a store with the PHY's module let go."

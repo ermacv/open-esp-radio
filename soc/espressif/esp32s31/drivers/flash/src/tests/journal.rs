@@ -116,8 +116,6 @@ struct Stand {
     /// open.
     draining: Cell<Option<u32>>,
     port: PortModel,
-    /// Whether the keeper's word holds the resets asserted.
-    asserted: Cell<bool>,
     /// The resets pulsed so far.
     pulses: Cell<u32>,
     /// The interface's closes so far.
@@ -139,7 +137,6 @@ impl Stand {
             transfers: Cell::new(Transfers::EndAfterReads(2)),
             draining: Cell::new(None),
             port: PortModel::new(SPI1, Completion::AfterBusyReads(1)),
-            asserted: Cell::new(false),
             pulses: Cell::new(0),
             closes: Cell::new(0),
             caches: Caches::new(CACHE, CommandEnd::Never),
@@ -238,43 +235,15 @@ impl Answers for Stand {
         }
     }
 
-    fn resets(&self, write: &Write) -> &'static [Region] {
-        if write.region != KEEPER || write.offset != offset!(flash_ctrl0::OFFSET) {
-            return &[];
-        }
-        let now = asserted(write.word);
-        if self.asserted.replace(now) && !now {
-            // The release: both controllers hold their reset values,
-            // SPI0's interface closed among them.
-            self.draining.set(Some(0));
-            self.pulses.set(self.pulses.get() + 1);
-            return &[SPI0, SPI1];
-        }
-        &[]
-    }
-
-    /// The words go to their reset, but the two of the MMU, whose entries stand through it.
-    ///
-    /// SOURCE: HW_S31_FLASH_RESET_WORDS_20261221.
-    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
-        let mut words = oer_soc_espressif_esp32s31_testing_models::facts::at_reset(region);
+    /// Both controllers go through their reset with the two lines together: SPI0 is told of once a reset, its
+    /// interface closed among what it leaves.
+    fn reset(&self, region: Region, _: &mut BlockWords<'_>) {
         if region == SPI1 {
             self.port.reset();
         } else {
-            for (index, kept) in [
-                (
-                    mmu_item_content::OFFSET / 4,
-                    offset!(mmu_item_content::OFFSET),
-                ),
-                (
-                    spi_mem_mmu_item_index::OFFSET / 4,
-                    offset!(spi_mem_mmu_item_index::OFFSET),
-                ),
-            ] {
-                words[index] = block.word(kept);
-            }
+            self.draining.set(Some(0));
+            self.pulses.set(self.pulses.get() + 1);
         }
-        block.replace(&words);
     }
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
@@ -729,7 +698,15 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         );
         the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
         assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
-        assert!(!board.log.answers().asserted.get(), "the resets released");
+        assert!(
+            !asserted(
+                board
+                    .log
+                    .word(KEEPER, offset!(flash_ctrl0::OFFSET))
+                    .unwrap()
+            ),
+            "the resets released"
+        );
         assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
         board.assert_set_up();
         // The MMU's entry is as it was mapped.

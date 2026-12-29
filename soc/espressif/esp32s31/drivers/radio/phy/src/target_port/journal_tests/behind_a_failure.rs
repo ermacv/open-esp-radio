@@ -138,6 +138,14 @@ enum Runs {
 }
 
 impl Answers for Chip {
+    fn lost_with_the_clock_shut(
+        &self,
+        region: oer_portable_machine_model::Region,
+        offset: oer_portable_values_address_space::Offset,
+    ) -> bool {
+        self.next.lost_with_the_clock_shut(region, offset)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         match self.runs.get() {
             Runs::First => self.first.read(block, read),

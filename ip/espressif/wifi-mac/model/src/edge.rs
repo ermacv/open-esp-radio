@@ -10,6 +10,7 @@ use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::cold_handshake_control;
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
+use oer_portable_values_address_space::Offset;
 
 /// The ready edge over `rest`.
 #[derive(Debug)]
@@ -40,6 +41,10 @@ impl<A> MacReadyEdge<A> {
 impl<A: Answers> Answers for MacReadyEdge<A> {
     fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
         self.rest.facts(region)
+    }
+
+    fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+        self.rest.lost_with_the_clock_shut(region, offset)
     }
 
     fn resets(&self, write: &Write) -> &'static [Region] {

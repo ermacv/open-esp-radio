@@ -55,6 +55,9 @@ bits no store gives are kept; here nothing is kept, so the type is refused when
 a bit is no field or a field is not a plain one. A bit without named values is
 a `U32<1>` of the struct. A shared word has no such store.
 
+A word that a board's record showed to stand through its block's reset states
+`stands-through-reset`, with its sources: the tests' journal keeps it there.
+
 ## A unit's directory
 
 A unit (`unit`) is a block inside a SoC that names no chip. Its directory,

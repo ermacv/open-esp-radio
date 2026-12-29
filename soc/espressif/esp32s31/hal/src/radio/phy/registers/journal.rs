@@ -124,6 +124,14 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     answer
 }
 
+/// Wi-Fi's module held beside the PHY's, as its level holds it from its start on: the words of the MAC that the PHY
+/// writes in a tuning lie behind its clocks.
+pub fn hold_wifi<P: crate::radio::places::RadioPlaces>(
+    module: &mut crate::radio::domain::PhyModule<'_, P>,
+) {
+    let _held = module.radio().hold_wifi();
+}
+
 /// The radio's domain over `log`, its modem clocks free: what a
 /// test of its operations on another part of the same journal runs on.
 pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(

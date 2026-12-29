@@ -257,6 +257,9 @@ pub struct Register {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub element_resets: Vec<Reset>,
+    /// The word stands through its block's reset, as a record showed.
+    #[serde(default)]
+    pub stands_through_reset: Option<Sourced>,
     #[serde(default)]
     pub views: Vec<View>,
 }

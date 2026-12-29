@@ -159,9 +159,11 @@ fn a_refused_draw_stops_the_generator() {
     over(Chip::new(true, 0, 0), |log, _, mut entropy| {
         assert_eq!(entropy.random(), Err(EntropyError::HealthTest));
         let refused = stores(log);
-        entropy::stop(&mut entropy.registers.generator);
-        let stop = stores(log).split_off(refused.len());
-        assert_eq!(refused, stop, "the stop, whole, and nothing else");
+        // The stop alone, of a generator that runs.
+        over(Chip::new(false, 0, 0), |log, _, mut entropy| {
+            entropy::stop(&mut entropy.registers.generator);
+            assert_eq!(refused, stores(log), "the stop, whole, and nothing else");
+        });
     });
 }
 

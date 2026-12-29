@@ -683,57 +683,238 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
     assert_eq!(log.entries(), []);
 }
 
-/// A block that a line in the first word of another puts through its reset.
-struct Neighbours;
+/// The keeper of the gate and of the two reset lines of [`Other`], which has a word that stands through them.
+struct Keeper;
+impl Instance for Keeper {
+    const BASE: usize = 0x6000_3000;
+    const BYTES: usize = 8;
+}
 
-/// The other block, which is reset.
+/// The other block, which is gated and reset.
 struct Other;
 impl Instance for Other {
     const BASE: usize = 0x6000_2000;
-    const BYTES: usize = 8;
+    const BYTES: usize = 16;
 }
-const RESET: [Region; 1] = [Region::of::<Other>()];
 
-impl Answers for Neighbours {
-    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+const fn control(name: &'static str, offset: u32, mask: u32) -> Control {
+    Control {
+        name,
+        base: Region::of::<Keeper>().base(),
+        offset: at(offset),
+        mask,
+    }
+}
 
-    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        // The third word takes no write.
-        if write.offset == at(8) {
-            block.set(at(8), write.before);
+const fn word(offset: u32, name: &'static str) -> WordFacts {
+    WordFacts {
+        offset: at(offset),
+        name,
+        hardware: 0,
+        triggers: 0,
+        reset: 0,
+        known: 0,
+        stands: false,
+        opens: 0,
+        erases: &[],
+    }
+}
+
+const BESIDE: BlockFacts = BlockFacts {
+    name: "OTHER",
+    gate: Some(Gate {
+        control: control("KEEPER.CLOCKS.OTHER_EN", 0, 1),
+        from: at(4),
+    }),
+    lines: &[
+        control("KEEPER.RESETS.OTHER_A", 4, 1),
+        control("KEEPER.RESETS.OTHER_B", 4, 2),
+    ],
+    words: &[
+        word(0, "FREE"),
+        WordFacts {
+            reset: 0x30,
+            known: u32::MAX,
+            ..word(4, "RESETS")
+        },
+        WordFacts {
+            hardware: 1,
+            ..word(8, "MIXED")
+        },
+        WordFacts {
+            stands: true,
+            ..word(12, "STANDS")
+        },
+    ],
+};
+static OTHER: BlockFacts = BESIDE;
+static KEEPER: BlockFacts = BlockFacts {
+    name: "KEEPER",
+    gate: None,
+    lines: &[],
+    words: &[
+        WordFacts {
+            opens: 1,
+            ..word(0, "CLOCKS")
+        },
+        WordFacts {
+            erases: &[Region::of::<Other>().base()],
+            ..word(4, "RESETS")
+        },
+    ],
+};
+
+/// A chip of the two, whose model counts the resets that it is told of.
+#[derive(Default)]
+struct Chip {
+    resets: Cell<usize>,
+}
+
+impl Answers for Chip {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        // The bit that only the hardware writes, once a reset was told.
+        if read.region == Region::of::<Other>() && read.offset == at(8) && self.resets.get() == 0 {
+            block.put(at(8), 1, 1);
         }
     }
 
-    fn resets(&self, write: &Write) -> &'static [Region] {
-        match write.region == REGION && write.offset == at(0) && write.word == 1 {
-            true => &RESET,
-            false => &[],
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
+
+    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+        if region.base() == Region::of::<Other>().base() {
+            Some(&OTHER)
+        } else {
+            (region.base() == Region::of::<Keeper>().base()).then_some(&KEEPER)
         }
     }
 
     fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
         assert_eq!(region, Region::of::<Other>());
-        block.fill(0);
-        block.set(at(4), 0x30);
+        assert_eq!(block.word(at(4)), 0x30, "the words are at their reset");
+        self.resets.set(self.resets.get() + 1);
+    }
+}
+
+type OfChip = JournalLog<Chip>;
+
+fn stores<I: Instance>(log: &OfChip, offset: u32, word: u32) {
+    log.write_at(Hook::memory::<I>(log), at(offset), Width::Word, word);
+}
+
+fn loads<I: Instance>(log: &OfChip, offset: u32) -> u32 {
+    log.read_at(Hook::memory::<I>(log), at(offset), Width::Word)
+}
+
+/// A chip runs until its test says otherwise: a block is reached whether its keeper has a memory or not, and the gate
+/// reads open.
+#[test]
+fn a_block_of_a_running_chip_answers() {
+    let log = OfChip::new(Chip::default());
+    stores::<Other>(&log, 4, 1);
+    assert_eq!(loads::<Keeper>(&log, 0), 1);
+    assert_eq!(loads::<Other>(&log, 4), 1);
+}
+
+/// Behind the chip's reset the run opens what it reaches; what lies before the gate's registers it reaches at once.
+#[test]
+fn a_run_behind_the_chip_s_reset_opens_its_gates() {
+    let log = OfChip::new(Chip::default());
+    log.begins_at_the_reset();
+    assert_eq!(loads::<Other>(&log, 0), 0);
+    assert_eq!(loads::<Keeper>(&log, 0), 0);
+    stores::<Keeper>(&log, 0, 1);
+    assert_eq!(loads::<Other>(&log, 4), 0x30);
+}
+
+#[test]
+#[should_panic(
+    expected = "OTHER is reached at 0x4 with its clock shut: KEEPER.CLOCKS.OTHER_EN is 0 (in the step: a start)"
+)]
+fn a_store_behind_a_gate_that_nobody_opened_fails() {
+    let log = OfChip::new(Chip::default());
+    log.begins_at_the_reset();
+    log.label("a start");
+    stores::<Other>(&log, 4, 1);
+}
+
+#[test]
+#[should_panic(expected = "OTHER is reached at 0x8 with its clock shut")]
+fn a_load_behind_a_gate_that_the_run_shut_fails() {
+    let log = OfChip::new(Chip::default());
+    stores::<Keeper>(&log, 0, 0);
+    loads::<Other>(&log, 8);
+}
+
+#[test]
+#[should_panic(expected = "OTHER is reached at 0x0 in its reset: KEEPER.RESETS.OTHER_A is 1")]
+fn an_access_of_a_block_held_in_its_reset_fails() {
+    let log = OfChip::new(Chip::default());
+    stores::<Keeper>(&log, 4, 3);
+    loads::<Other>(&log, 0);
+}
+
+/// All its lines together erase a block, once as they rise: a word goes to its reset, one without a value to where it
+/// began, one that stands stays. A line alone does nothing.
+#[test]
+fn the_lines_of_a_block_erase_it_together() {
+    let log = OfChip::new(Chip::default());
+    for offset in [0, 4, 12] {
+        stores::<Other>(&log, offset, 7);
+    }
+    let words = || log.lend(Other, |block| block.image());
+    stores::<Keeper>(&log, 4, 1);
+    assert_eq!(words(), [7, 7, 0, 7]);
+    stores::<Keeper>(&log, 4, 3);
+    assert_eq!(words(), [0, 0x30, 0, 7]);
+    assert_eq!(log.answers().resets.get(), 1);
+    // Held, it is not erased again.
+    log.lend(Other, |block| block.set(at(0), 5));
+    stores::<Keeper>(&log, 4, 3);
+    assert_eq!((words()[0], log.answers().resets.get()), (5, 1));
+    stores::<Keeper>(&log, 4, 0);
+    assert_eq!(loads::<Other>(&log, 4), 0x30);
+}
+
+/// What the hardware wrote before the reset is nobody's word behind it.
+#[test]
+#[should_panic(expected = "OTHER.MIXED is read, and nobody has said its bits 0x00000001")]
+fn a_bit_of_the_hardware_s_is_unknown_again_behind_a_reset() {
+    let log = OfChip::new(Chip::default());
+    assert_eq!(loads::<Other>(&log, 8), 1);
+    stores::<Keeper>(&log, 4, 3);
+    stores::<Keeper>(&log, 4, 0);
+    loads::<Other>(&log, 8);
+}
+
+/// A fill that a test says is every bit of every word, a gate's and a line's too: nothing is judged by them.
+#[test]
+fn a_filled_journal_says_nothing_of_its_gates() {
+    for fill in [0, u32::MAX] {
+        let log = OfChip::new(Chip::default());
+        log.fill(fill);
+        loads::<Keeper>(&log, 0);
+        assert_eq!(loads::<Other>(&log, 4), fill);
+    }
+    // So with a keeper alone that the test filled.
+    let log = OfChip::new(Chip::default());
+    assert!(log.block(Region::of::<Keeper>(), 0).is_some());
+    assert_eq!(loads::<Other>(&log, 4), 0x30);
+}
+
+/// Its own words, a store of which holds nothing.
+struct Holds;
+
+impl Answers for Holds {
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
+        block.set(write.offset, write.before);
     }
 }
 
 #[test]
-fn a_line_of_one_block_puts_the_words_of_another_through_their_reset() {
-    let log = log(Neighbours, 0x55);
-    let mut unit = placed(&log);
-    log.lend(Other, |block| block.set(at(4), 7));
-    let other = || log.lend(Other, |block| block.image());
-    unit.write::<0>(2);
-    assert_eq!(other(), [0x55, 7]);
-    unit.write::<0>(1);
-    assert_eq!(other(), [0, 0x30]);
-    assert_eq!(log.word(REGION, at(4)), Some(0x55), "its own words stand");
-}
-
-#[test]
 fn a_model_sees_the_word_that_a_write_found() {
-    let log = log(Neighbours, 0x55);
+    let log = log(Holds, 0x55);
     log.write_at(log.memory::<Unit>(), at(8), Width::Word, 9);
     assert_eq!(log.word(REGION, at(8)), Some(0x55));
     assert_eq!(log.accesses().len(), 1);
@@ -1018,6 +1199,8 @@ fn an_entry_between_two_readings_ends_their_row() {
 /// The facts of [`Unit`]'s first three words; its fourth is in none.
 static FACTS: BlockFacts = BlockFacts {
     name: "UNIT",
+    gate: None,
+    lines: &[],
     words: &[
         // A mixed word: the hardware's low byte has no value at the reset, its next one has.
         WordFacts {
@@ -1027,6 +1210,9 @@ static FACTS: BlockFacts = BlockFacts {
             triggers: 0,
             reset: 0x1234_5600,
             known: 0xffff_ff00,
+            stands: false,
+            opens: 0,
+            erases: &[],
         },
         WordFacts {
             offset: at(4),
@@ -1035,6 +1221,9 @@ static FACTS: BlockFacts = BlockFacts {
             triggers: 0x1,
             reset: 0x10,
             known: u32::MAX,
+            stands: false,
+            opens: 0,
+            erases: &[],
         },
         WordFacts {
             offset: at(8),
@@ -1043,6 +1232,9 @@ static FACTS: BlockFacts = BlockFacts {
             triggers: 0,
             reset: 0,
             known: 0,
+            stands: false,
+            opens: 0,
+            erases: &[],
         },
     ],
 };
@@ -1249,4 +1441,29 @@ fn a_question_that_writes_is_refused() {
         block.write::<4>(1);
         block.read::<4>()
     });
+}
+
+/// A store that a record says is lost behind a shut gate is recorded, holds nothing and reaches no model; its load
+/// gives the word as it stood.
+#[test]
+fn a_store_that_a_model_knows_to_be_lost_holds_nothing() {
+    struct Knows(Chip);
+    impl Answers for Knows {
+        fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+        fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
+            assert_eq!(write.region, Region::of::<Keeper>());
+        }
+        fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
+            self.0.facts(region)
+        }
+        fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+            region == Region::of::<Other>() && offset == at(4)
+        }
+    }
+    let log = JournalLog::<_, Unmarked>::new(Knows(Chip::default()));
+    let (keeper, other) = (Hook::memory::<Keeper>(&log), Hook::memory::<Other>(&log));
+    log.write_at(keeper, at(0), Width::Word, 0);
+    log.write_at(other, at(4), Width::Word, 1);
+    assert_eq!(log.read_at(other, at(4), Width::Word), 0x30);
+    assert_eq!(log.accesses().len(), 3);
 }

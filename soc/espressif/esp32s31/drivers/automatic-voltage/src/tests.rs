@@ -136,6 +136,7 @@ fn run(budget: u64) -> (Log, Result<(), WaitFailure>) {
 /// The same, `end` ending the loop.
 fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<(), WaitFailure>) {
     let log = Log::new(FromFacts);
+    log.begins_at_the_reset();
     let answered = {
         let log = &log;
         let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
@@ -283,6 +284,7 @@ fn the_register_s_code_is_given_to_the_loop_before_the_loop_drives() {
         stores.collect::<Vec<_>>()
     };
     let expected = Log::new(FromFacts);
+    expected.begins_at_the_reset();
     let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(
         &expected,
         instances::Pmu,
@@ -349,6 +351,7 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
 fn the_baseband_pll_is_held_before_its_reference_opens_and_before_who_runs_from_it() {
     let (log, _) = run(10_000);
     let expected = Log::new(FromFacts);
+    expected.begins_at_the_reset();
     let mut ties = PmuBootClock::new(Block::hooked_at(&expected, instances::Pmu));
     let baseband = U32::constant::<0b0010>();
     ties.trigger_imm_hp_ck_power_1_tie_high_xpd_pll(baseband);

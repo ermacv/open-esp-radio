@@ -473,6 +473,10 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
         self.rest.facts(region)
     }
 
+    fn lost_with_the_clock_shut(&self, region: Region, offset: Offset) -> bool {
+        self.rest.lost_with_the_clock_shut(region, offset)
+    }
+
     fn resets(&self, write: &Write) -> &'static [Region] {
         self.rest.resets(write)
     }

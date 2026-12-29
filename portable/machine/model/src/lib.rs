@@ -436,8 +436,34 @@ pub enum Unmarked {}
 pub struct BlockFacts {
     /// The instance, for a message.
     pub name: &'static str,
+    /// The gate that keeps its registers from the CPU; none where nothing shows one.
+    pub gate: Option<Gate>,
+    /// The reset lines that put its registers at their reset values, all of them held together; none where
+    /// nothing shows one.
+    pub lines: &'static [Control],
     /// Its words, by their offset.
     pub words: &'static [WordFacts],
+}
+
+/// One bit of another block that this one depends on: its clock's gate, or its reset's line.
+#[derive(Clone, Copy, Debug)]
+pub struct Control {
+    /// Its field, for a message.
+    pub name: &'static str,
+    /// The block that has it.
+    pub base: Address<Image>,
+    /// Its word there.
+    pub offset: Offset,
+    /// Its bit.
+    pub mask: u32,
+}
+
+/// The gate behind which a block's registers lie.
+#[derive(Clone, Copy, Debug)]
+pub struct Gate {
+    pub control: Control,
+    /// The registers from this offset on.
+    pub from: Offset,
 }
 
 impl BlockFacts {
@@ -448,6 +474,12 @@ impl BlockFacts {
             .binary_search_by_key(&offset, |word| word.offset)
             .ok()?;
         self.words.get(at)
+    }
+
+    /// What the word at `offset` holds as a run over a running chip begins: its reset, and the gates of other blocks'
+    /// registers open.
+    pub fn of_a_running_chip(&self, offset: Offset) -> u32 {
+        self.word(offset).map_or(0, |word| word.reset | word.opens)
     }
 
     /// What the word at `offset` holds at the reset, zero in the bits whose value the facts do not give.
@@ -472,13 +504,30 @@ pub struct WordFacts {
     pub reset: u32,
     /// The bits whose value at the reset the facts give.
     pub known: u32,
+    /// The word stands through its block's reset.
+    pub stands: bool,
+    /// The bits that are the gates of other blocks' registers.
+    pub opens: u32,
+    /// The blocks that a reset line in this word erases.
+    pub erases: &'static [Address<Image>],
+}
+
+/// How the chip stands as a run begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ChipIs {
+    /// It runs: the gates of its blocks' registers are open.
+    Running,
+    /// Its reset is all that happened: every gate is as the reset leaves it.
+    BehindItsReset,
 }
 
 /// The memory of one block: the words its device holds.
 struct Memory {
     region: Region,
-    /// The block's name in the facts, where they know it.
-    name: Option<&'static str>,
+    /// What the facts say of the block, where they know it.
+    facts: Option<&'static BlockFacts>,
+    /// What the test said that every bit of it holds: then nothing of it is judged by the facts.
+    said: Option<u32>,
     words: Box<[Word]>,
 }
 
@@ -490,11 +539,18 @@ struct Word {
 }
 
 impl Word {
-    /// A word that begins at `fill`, or by its `facts` where the test says no fill.
-    fn begins(fill: Option<u32>, facts: Option<&'static WordFacts>) -> Self {
+    /// A word that begins at `fill`, or by its `facts` where the test says no fill, on a chip that stands as
+    /// `chip` says.
+    fn begins(fill: Option<u32>, facts: Option<&'static WordFacts>, chip: ChipIs) -> Self {
         let (value, unknown) = match (fill, facts) {
             (Some(fill), _) => (fill, 0),
-            (None, Some(facts)) => (facts.reset, facts.hardware & !facts.known),
+            (None, Some(facts)) => {
+                let open = match chip {
+                    ChipIs::Running => facts.opens,
+                    ChipIs::BehindItsReset => 0,
+                };
+                (facts.reset | open, facts.hardware & !facts.known)
+            }
             (None, None) => (0, 0),
         };
         Self {
@@ -502,6 +558,13 @@ impl Word {
             unknown: Cell::new(unknown),
             facts,
         }
+    }
+
+    /// Its block's reset: the word goes to where it begins, and what the hardware alone writes is unknown again.
+    fn erase(&self) {
+        let begins = Self::begins(None, self.facts, ChipIs::BehindItsReset);
+        self.value.set(begins.value.get());
+        self.unknown.set(begins.unknown.get());
     }
 
     /// The bits of `mask` are those of `bits`, and are known from here on.
@@ -632,13 +695,19 @@ pub trait Answers {
     fn facts(&self, _region: Region) -> Option<&'static BlockFacts> {
         None
     }
-    /// The blocks that `write`, made and told, puts through their reset: a line that lies in the words of
-    /// another block. None unless a model says so.
+    /// Whether the code reaches the word at `offset` of `region` with its clock shut by an order that a record
+    /// allows: its load gives the word as it stood, and its store is lost. A model says it with its `SOURCE:`; else
+    /// such an access is the test's failure.
+    fn lost_with_the_clock_shut(&self, _region: Region, _offset: Offset) -> bool {
+        false
+    }
+    /// The blocks that `write`, made and told, puts through their reset by a line of which the facts say nothing
+    /// ([`BlockFacts::lines`]): the test that says so has its reason. None unless a model says so.
     fn resets(&self, _write: &Write) -> &'static [Region] {
         &[]
     }
-    /// The block at `region` goes through its reset ([`Self::resets`]): `block`, its words, is put at the
-    /// values that the reset leaves.
+    /// The registers of the block at `region` have gone to their reset: `block` holds what they are by the facts, and
+    /// the model lets go of what it keeps beside them. By a line of [`Self::resets`] the model puts them there.
     fn reset(&self, _region: Region, _block: &mut BlockWords<'_>) {}
 }
 
@@ -687,6 +756,7 @@ pub struct JournalLog<A: Answers, M = Unmarked> {
     /// The run read a bit that nobody has said: its test fails once, and what a scope's end still
     /// reads is no second failure.
     failed: Cell<bool>,
+    chip: Cell<ChipIs>,
     /// The run's time.
     time: RunTime,
     /// The last readings of its clock ([`Self::read_time`]).
@@ -715,6 +785,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             fill: Cell::new(None),
             answers,
             failed: Cell::new(false),
+            chip: Cell::new(ChipIs::Running),
             time: RunTime::default(),
             readings: Cell::new(None),
             accesses: Cell::new(Vec::new()),
@@ -727,6 +798,13 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// say. Until it is said, a memory begins from the facts ([`Answers::facts`]) and at zero where there are none.
     pub fn fill(&self, fill: u32) {
         self.fill.set(Some(fill));
+    }
+
+    /// The run begins behind the chip's reset: the gates of its blocks' registers are as the reset leaves them, and
+    /// the run opens what it reaches. Until it is said the chip runs, and each of these gates is open: an operation
+    /// stands inside a level that somebody else set up. For a run that has a start, before its first block.
+    pub fn begins_at_the_reset(&self) {
+        self.chip.set(ChipIs::BehindItsReset);
     }
 
     /// Make the memory of `region`, every word `fill`: before a block of its instance stands over it, where it is
@@ -747,12 +825,13 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                 .map(|index| {
                     let offset = Offset::of_usize(index.saturating_mul(4));
                     let facts = facts.zip(offset).and_then(|(block, at)| block.word(at));
-                    Word::begins(fill, facts)
+                    Word::begins(fill, facts, self.chip.get())
                 })
                 .collect();
             memories.push(Rc::new(Memory {
                 region,
-                name: facts.map(|facts| facts.name),
+                facts,
+                said: fill,
                 words,
             }));
         }
@@ -1012,7 +1091,12 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             word: block.word(offset),
             now: self.time.now(),
         };
-        self.answers.read(&mut block, &read);
+        if held
+            .as_deref()
+            .is_none_or(|memory| self.answers_the_cpu(memory, offset))
+        {
+            self.answers.read(&mut block, &read);
+        }
         if let Some(memory) = held.as_deref() {
             self.said(memory, offset, width);
         }
@@ -1023,13 +1107,121 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
+    /// The bit `control` as it stands: of the memory that has it, or where no block was placed over that yet as the
+    /// chip has it, `running` where it runs. None where the test said every bit of that memory.
+    fn stands(&self, control: &Control, running: bool) -> Option<bool> {
+        let keeper = self
+            .standing()
+            .into_iter()
+            .find(|memory| memory.region.base() == control.base);
+        if let Some(keeper) = keeper {
+            let word = word_at(&keeper, control.offset)?.value.get();
+            return keeper.said.is_none().then_some(word & control.mask != 0);
+        }
+        if self.fill.get().is_some() {
+            return None;
+        }
+        match self.chip.get() {
+            ChipIs::Running => Some(running),
+            ChipIs::BehindItsReset => {
+                let keeper = Region::new("a keeper", control.base, 4)?;
+                let word = self.answers.facts(keeper)?.at_reset(control.offset);
+                Some(word & control.mask != 0)
+            }
+        }
+    }
+
+    /// An access at `offset` of `memory` reaches registers that answer the CPU: their gate is open, and their block is
+    /// not held in its reset. What the facts do not say, and a memory that the test filled, is not judged. False where
+    /// a model knows of the access and it is lost.
+    fn answers_the_cpu(&self, memory: &Memory, offset: Offset) -> bool {
+        let (Some(facts), None) = (memory.facts, memory.said) else {
+            return true;
+        };
+        if let Some(Gate { control, from }) = &facts.gate
+            && offset >= *from
+            && self.stands(control, true) == Some(false)
+        {
+            if self.answers.lost_with_the_clock_shut(memory.region, offset) {
+                return false;
+            }
+            self.fails(format_args!(
+                "{} is reached at {:#x} with its clock shut: {} is 0",
+                facts.name,
+                offset.get(),
+                control.name
+            ));
+        }
+        if let [first, ..] = facts.lines
+            && facts
+                .lines
+                .iter()
+                .all(|line| self.stands(line, false) == Some(true))
+        {
+            self.fails(format_args!(
+                "{} is reached at {:#x} in its reset: {} is 1",
+                facts.name,
+                offset.get(),
+                first.name
+            ));
+        }
+        true
+    }
+
+    /// The blocks that `told` put into their reset, a write of `word` of `keeper`: their registers go to where they
+    /// begin, but those that stand through it, and their models are told.
+    fn erase_behind(&self, keeper: &Memory, word: &Word, told: &Write) {
+        let (Some(facts), None) = (word.facts, keeper.said) else {
+            return;
+        };
+        for base in facts.erases {
+            let Some(erased) = self
+                .standing()
+                .into_iter()
+                .find(|memory| memory.region.base() == *base)
+            else {
+                continue;
+            };
+            let lines = erased.facts.map_or(&[][..], |facts| facts.lines);
+            let rose = lines.iter().any(|line| {
+                line.base == keeper.region.base()
+                    && line.offset.get() / 4 == told.offset.get() / 4
+                    && line.mask & !told.before & word.value.get() != 0
+            });
+            let held = lines
+                .iter()
+                .all(|line| self.stands(line, false) == Some(true));
+            if !rose || !held || erased.said.is_some() {
+                continue;
+            }
+            for word in &erased.words {
+                if !word.facts.is_some_and(|facts| facts.stands) {
+                    word.erase();
+                }
+            }
+            self.answers.reset(
+                erased.region,
+                &mut BlockWords {
+                    memory: Some(&erased),
+                },
+            );
+        }
+    }
+
+    /// The failure of the test whose journal it is, once: what a scope's end still does is no second one.
+    #[expect(
+        clippy::panic,
+        reason = "the failure of the test whose journal it is: no value stands for the answer"
+    )]
+    fn fails(&self, what: core::fmt::Arguments<'_>) {
+        if !self.failed.replace(true) {
+            panic!("{what}{}", Step(self.label_at(self.count_entries())));
+        }
+    }
+
     /// A read of `width` at `offset` of `memory` finds no bit that nobody has said: one that only the hardware
     /// writes, whose value at the reset the facts do not give. Its model says it ([`BlockWords::put`]), or asks its
     /// test for it.
-    #[expect(
-        clippy::panic,
-        reason = "the failure of the test whose journal it is: no value stands for the bit"
-    )]
     fn said(&self, memory: &Memory, offset: Offset, width: Width) {
         let Some(word) = word_at(memory, offset) else {
             return;
@@ -1039,17 +1231,14 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             Width::Byte => 0xff << byte_shift(offset),
         };
         let unknown = word.unknown.get() & read;
-        if let (Some(facts), 1..) = (word.facts, unknown)
-            && !self.failed.replace(true)
-        {
-            panic!(
-                "{block}.{register} is read, and nobody has said its bits {unknown:#010x}, which only the \
-                 hardware writes: the model of {block} in `{models}` has to{step}",
-                block = memory.name.unwrap_or("a block"),
-                register = facts.name,
-                models = core::any::type_name::<A>(),
-                step = Step(self.label_at(self.count_entries())),
-            );
+        if let (Some(facts), 1..) = (word.facts, unknown) {
+            let block = memory.facts.map_or("a block", |facts| facts.name);
+            self.fails(format_args!(
+                "{block}.{} is read, and nobody has said its bits {unknown:#010x}, which only the hardware writes: \
+                 the model of {block} in `{}` has to",
+                facts.name,
+                core::any::type_name::<A>(),
+            ));
         }
     }
 
@@ -1082,6 +1271,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         let held = self.memory_of(memory);
         let word = held.as_deref().and_then(|memory| word_at(memory, offset));
         let region = self.region(memory);
+        let reaches = held
+            .as_deref()
+            .is_none_or(|memory| self.answers_the_cpu(memory, offset));
         let mut told = Write {
             region,
             offset,
@@ -1099,7 +1291,9 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
                     (told.before & !(0xff << shift)) | (value << shift)
                 }
             };
-            word.store(told.word);
+            if reaches {
+                word.store(told.word);
+            }
         }
         let mut accesses = self.accesses.take();
         accesses.push(Access {
@@ -1110,12 +1304,18 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             value,
         });
         self.accesses.set(accesses);
+        if !reaches {
+            return;
+        }
         self.answers.written(
             &mut BlockWords {
                 memory: held.as_deref(),
             },
             &told,
         );
+        if let (Some(keeper), Some(word)) = (held.as_deref(), word) {
+            self.erase_behind(keeper, word, &told);
+        }
         for &region in self.answers.resets(&told) {
             let held = self
                 .standing()

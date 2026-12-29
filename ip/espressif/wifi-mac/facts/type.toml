@@ -14320,6 +14320,7 @@ description = "Observed as zero in the vendor's store of the whole word (libpp[h
 name = "ENTRY_PEER_LOW%s"
 offset = 0x1800
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Word zero of an entry: the first four peer address bytes, little endian."
 
@@ -14411,6 +14412,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "ENTRY_KEY_WORD_0%s"
 offset = 0x1808
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 0 to 3 of an entry, little endian."
 
@@ -14425,6 +14427,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_1%s"
 offset = 0x180c
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 4 to 7 of an entry, little endian."
 
@@ -14439,6 +14442,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_2%s"
 offset = 0x1810
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 8 to 11 of an entry, little endian."
 
@@ -14453,6 +14457,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_3%s"
 offset = 0x1814
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Temporal key bytes 12 to 15 of an entry, little endian."
 
@@ -14467,6 +14472,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_4%s"
 offset = 0x1818
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 4. Inspected 32-byte GCMP and TKIP publications copy key bytes 16..19 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
@@ -14481,6 +14487,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_5%s"
 offset = 0x181c
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 5. Inspected 32-byte GCMP and TKIP publications copy key bytes 20..23 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
@@ -14495,6 +14502,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_6%s"
 offset = 0x1820
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 6. Inspected 32-byte GCMP and TKIP publications copy key bytes 24..27 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 
@@ -14509,6 +14517,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "ENTRY_KEY_WORD_7%s"
 offset = 0x1824
 dim = { count = 25, stride = 0x28 }
+stands-through-reset = { sources = ["HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220"] }
 store-without-read = { sources = ["BLOB_KEY_ENTRY_WHOLE_STORES_20261224"] }
 description = "Project-assigned key-material word 7. Inspected 32-byte GCMP and TKIP publications copy key bytes 28..31 here; the TKIP tail contains Michael MIC-key material. A 16-byte CCMP or GCMP setter leaves this word unchanged. The separate entry-clear operation zeros it. Storage does not establish hardware MIC computation or arbitrary key-length support."
 

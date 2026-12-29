@@ -29,6 +29,41 @@ struct Word {
     /// The value at the reset, or what every read gives, in the bits of `known`.
     reset: u32,
     known: u32,
+    /// It stands through its block's reset.
+    stands: bool,
+    /// The bits that are the gates of other blocks' registers.
+    opens: u32,
+    /// The blocks, by their bases, that a reset line in this word erases.
+    erases: Vec<u64>,
+}
+
+/// One bit of a word of a chip: a gate or a reset line, in the block at `base`.
+#[derive(Clone, Debug)]
+pub struct Control {
+    pub name: String,
+    pub base: u64,
+    pub offset: u64,
+    pub mask: u32,
+}
+
+impl Control {
+    fn render(&self) -> String {
+        format!(
+            "::oer_portable_machine_model::Control {{ name: {:?}, base: \
+             ::oer_portable_values_address_space::Address::new({:#x}), offset: \
+             ::oer_portable_values_address_space::Offset::new({:#x}), mask: {:#x} }}",
+            self.name, self.base, self.offset, self.mask
+        )
+    }
+}
+
+/// What of the chip around it a block's registers depend on.
+#[derive(Clone, Debug, Default)]
+pub struct Around {
+    /// The gate that keeps them, from this offset on.
+    pub gate: Option<(Control, u32)>,
+    /// The lines that erase them, all together.
+    pub lines: Vec<Control>,
 }
 
 /// One field of a register, as the table takes it.
@@ -61,6 +96,7 @@ impl Words {
         offset: u64,
         width: Length<32>,
         reset: Option<Reset>,
+        stands: bool,
         fields: impl IntoIterator<Item = Bits>,
     ) {
         let lane = offset % 4;
@@ -68,6 +104,7 @@ impl Words {
         let place = |bits: u32| bits.wrapping_shl(shift);
         let word = self.0.entry(offset.saturating_sub(lane)).or_default();
         word.names.push(name.to_owned());
+        word.stands |= stands;
         if let Some(reset) = reset {
             let whole = bits(Index::constant::<0>(), width);
             let known = reset.mask.unwrap_or(whole) & whole;
@@ -104,10 +141,36 @@ impl Words {
         }
     }
 
-    /// The value of the block `name`: a `BlockFacts` of the journal's.
-    pub fn render(&self, name: &str) -> String {
-        let mut out =
-            format!("::oer_portable_machine_model::BlockFacts {{ name: {name:?}, words: &[\n");
+    /// The bits of `mask` in the word at `offset` are the gate of a block's registers.
+    pub fn opens(&mut self, offset: u64, mask: u32) {
+        self.0.entry(offset).or_default().opens |= mask;
+    }
+
+    /// A reset line in the word at `offset` erases the block at `base`.
+    pub fn erases(&mut self, offset: u64, base: u64) {
+        let erases = &mut self.0.entry(offset).or_default().erases;
+        if !erases.contains(&base) {
+            erases.push(base);
+        }
+    }
+
+    /// The value of the block `name` in what is `around` it: a `BlockFacts` of the journal's.
+    pub fn render(&self, name: &str, around: &Around) -> String {
+        let gate = around.gate.as_ref().map_or_else(
+            || "None".to_owned(),
+            |(control, from)| {
+                format!(
+                    "Some(::oer_portable_machine_model::Gate {{ control: {}, from: \
+                     ::oer_portable_values_address_space::Offset::new({from:#x}) }})",
+                    control.render()
+                )
+            },
+        );
+        let lines: Vec<_> = around.lines.iter().map(Control::render).collect();
+        let mut out = format!(
+            "::oer_portable_machine_model::BlockFacts {{ name: {name:?}, gate: {gate}, lines: &[{}], words: &[\n",
+            lines.join(", ")
+        );
         for (offset, word) in &self.0 {
             let Word {
                 names,
@@ -115,13 +178,22 @@ impl Words {
                 triggers,
                 reset,
                 known,
+                stands,
+                opens,
+                erases,
             } = word;
+            let erases: Vec<_> = erases
+                .iter()
+                .map(|base| format!("::oer_portable_values_address_space::Address::new({base:#x})"))
+                .collect();
+            let erases = erases.join(", ");
             let names = names.join("/");
             let _infallible = writeln!(
                 out,
                 "        ::oer_portable_machine_model::WordFacts {{ offset: \
                  ::oer_portable_values_address_space::Offset::new({offset:#x}), name: {names:?}, \
-                 hardware: {hardware:#x}, triggers: {triggers:#x}, reset: {reset:#x}, known: {known:#x} }},"
+                 hardware: {hardware:#x}, triggers: {triggers:#x}, reset: {reset:#x}, known: {known:#x}, \
+                 stands: {stands}, opens: {opens:#x}, erases: &[{erases}] }},"
             );
         }
         out.push_str("    ] }");
@@ -173,13 +245,14 @@ pub fn of_block(block: &BlockType) -> Result<String, Error> {
             u64::from(element.offset.get()),
             element.width,
             reset_of(register, element),
+            register.stands_through_reset.is_some(),
             fields,
         );
     }
     Ok(format!(
         "/// The words of `{name}` by the unit's facts.\n\
          pub static {name}: ::oer_portable_machine_model::BlockFacts = {};\n",
-        words.render(block.name()),
+        words.render(block.name(), &Around::default()),
         name = block.name(),
     ))
 }

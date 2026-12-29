@@ -148,6 +148,14 @@ impl Devices {
 }
 
 impl Answers for Devices {
+    fn lost_with_the_clock_shut(
+        &self,
+        region: oer_portable_machine_model::Region,
+        offset: oer_portable_values_address_space::Offset,
+    ) -> bool {
+        self.ready.lost_with_the_clock_shut(region, offset)
+    }
+
     fn facts(
         &self,
         region: oer_portable_machine_model::Region,

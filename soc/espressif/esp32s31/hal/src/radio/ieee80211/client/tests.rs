@@ -25,6 +25,8 @@ const WIDTH: PhyChannelWidth = PhyChannelWidth::Mhz20;
 /// `body` over the domain and Wi-Fi, off, both over `log`'s memories.
 fn over<T>(log: &mut Log, body: impl for<'l> FnOnce(&'l Log, Domain<'l>, Off<'l>) -> T) -> T {
     let log = &*log;
+    // The level opens what it reaches.
+    log.begins_at_the_reset();
     let wifi = wifi_off(log);
     with_domain(log, |domain| body(log, domain, wifi))
 }
