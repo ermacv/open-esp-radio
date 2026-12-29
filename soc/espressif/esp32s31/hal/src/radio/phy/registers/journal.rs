@@ -390,6 +390,11 @@ pub mod words {
         region: regions::lp_tsens::REGION,
         offset: offset!(oer_ip_espressif_tsens_block::registers::ctrl::OFFSET),
     };
+    /// `LP_TSENS.CLK_CONF`: the word of the readout path, which the vendor opens and nobody here.
+    pub const SENSOR_READOUT: Word = Word {
+        region: regions::lp_tsens::REGION,
+        offset: offset!(oer_ip_espressif_tsens_block::registers::clk_conf::OFFSET),
+    };
     /// The sensor powered (`POWER_UP`).
     pub const SENSOR_POWER: u32 = oer_ip_espressif_tsens_block::registers::ctrl::POWER_UP_MASK;
 

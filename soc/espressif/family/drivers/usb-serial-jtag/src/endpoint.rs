@@ -24,9 +24,8 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_host_link_wire::Before;
 
 use oer_ip_espressif_usb_serial_jtag_block::{
-    Bus, Event, Fifo, PACKET, Placement, ShutEndpoint, registers::clocks,
+    Bus, Event, Fifo, On, PACKET, Placement, ShutEndpoint, StandsOn, registers::clocks,
 };
-use oer_portable_machine_mmio::{On, StandsOn};
 
 use crate::device::KeepsOpen;
 
@@ -38,14 +37,14 @@ mod tests;
 /// it. It stays on the hart of its executor:
 ///
 /// ```compile_fail,E0277
-/// use oer_ip_espressif_usb_serial_jtag_block::{Event, Placement};
+/// use oer_ip_espressif_usb_serial_jtag_block::{Event, Placement, StandsOn};
 /// use oer_ip_espressif_usb_serial_jtag_block::registers::clocks::Bus;
 /// use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, device::KeepsOpen};
 /// use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 /// fn other_hart<T: Send>(_: T) {}
 /// fn moves<E: SignalExecutor, P: Placement + Send, G>(endpoint: Endpoint<'_, E, P, G>)
 /// where
-///     P: oer_portable_machine_mmio::StandsOn<Bus, G::Open>,
+///     P: StandsOn<Bus, G::Open>,
 ///     G: KeepsOpen + Send,
 ///     IrqSignal<E, Event>: Sync,
 /// {

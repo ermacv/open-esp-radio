@@ -287,7 +287,7 @@ pub(super) fn behind(late: Late) -> (Registration, Registration, Option<WaitSite
         let mut register = || {
             let before = state(log);
             let made = log.accesses().len();
-            let mut powered = sensor.power_on_for_registration(|| (), log);
+            let mut powered = sensor.power_on(|| (), log);
             let ended = run(register(place, run(powered.settled(log)), NoopPhyObserver)).map(drop);
             let last = place.state.record().last().map(|last| last.site);
             let accesses = log.accesses().split_off(made);

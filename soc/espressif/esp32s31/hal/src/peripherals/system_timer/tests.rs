@@ -70,7 +70,9 @@ fn a_timer_found_shut_is_set_up_as_the_bootstrap_does_and_told() {
     ] {
         let (gate, taken, _) = over(found, |clock| clock.taken().1);
         assert_eq!(gate, Gate::Shut, "{found:?}");
-        let ((), opened, _) = over(found, |clock| drop(clock.open()));
+        let ((), opened, _) = over(found, |clock| {
+            clock.open();
+        });
         assert_eq!(taken, opened, "{found:?}");
         let (_, reset, function) = found;
         assert_eq!(

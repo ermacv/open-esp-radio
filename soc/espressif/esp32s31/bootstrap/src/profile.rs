@@ -589,7 +589,7 @@ pub fn measure_slow_clock<
 }
 
 /// Timer group zero, open for the bootstrap: for its watchdog's stop and for the counter's one count.
-pub type Group0 = oer_soc_espressif_esp32s31_drivers_watchdog::TimerGroup0Kept;
+pub type Group0 = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Kept;
 
 /// The two devices RC_SLOW is measured with: the counter, whose group is shut without its guard, and its target word.
 pub type SlowClockDevices = (

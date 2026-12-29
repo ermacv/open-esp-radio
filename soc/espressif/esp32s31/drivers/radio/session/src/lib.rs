@@ -487,7 +487,7 @@ where
         };
         // Made before the PHY's guard, so that it is switched off after it on
         // every way out.
-        let mut powered = sensor.power_on_for_registration(settle, timer);
+        let mut powered = sensor.power_on(settle, timer);
         let settled = powered.settled(timer).await;
         let registered = {
             pinned!(registered = register(&mut *place, settled, observer));

@@ -12,7 +12,6 @@ description = "ESP32-S31 IP block: the boot clock words of HP_SYS_CLKRST: the CP
 test-support = ["oer-portable-machine-mmio/test-support"]
 
 [dependencies]
-oer-ip-espressif-timg-block = { path = "../../../../../../ip/espressif/timg/block" }
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }

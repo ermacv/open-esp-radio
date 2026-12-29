@@ -6,9 +6,8 @@
 //! that the host still uses, and gives a deaf console.
 
 use oer_ip_espressif_usb_serial_jtag_block::{
-    LEAVE, Placement, ShutPads, Standing, Wiring, registers::clocks,
+    LEAVE, On as Opened, Placement, ShutPads, Standing, StandsOn, Wiring, registers::clocks,
 };
-use oer_portable_machine_mmio::{On as Opened, StandsOn};
 use oer_portable_time_contracts_clock::Timer;
 
 #[cfg(test)]

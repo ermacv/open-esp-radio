@@ -85,11 +85,14 @@ impl<P: RadioPlaces> Supply for SensorSupply<P> {
     }
 
     fn on(&mut self, settle: impl FnOnce()) -> SensorOn<'_, P> {
-        let mut on = SensorOn {
+        let on = SensorOn {
             supply: self,
             clocked: SensorClocked(()),
         };
-        on.power_on(settle);
+        let SensorSupply { clock, side } = &mut *on.supply;
+        side.power_on(settle);
+        clock.open();
+        clock.pulse_reset();
         on
     }
 }
@@ -111,13 +114,6 @@ pub struct SensorOn<'s, P: RadioPlaces = ChipPlaces> {
 impl<P: RadioPlaces> Supplied for SensorOn<'_, P> {
     type Supply = SensorSupply<P>;
     type Clocked = SensorClocked;
-
-    fn power_on(&mut self, settle: impl FnOnce()) {
-        let SensorSupply { clock, side } = &mut *self.supply;
-        side.power_on(settle);
-        clock.open();
-        clock.pulse_reset();
-    }
 
     fn clocked(&self) -> &SensorClocked {
         &self.clocked

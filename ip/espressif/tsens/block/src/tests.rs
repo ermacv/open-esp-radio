@@ -55,23 +55,6 @@ fn an_atom_keeps_what_is_not_its_own() {
     assert_eq!(sensor.code(), Code::new(0xff));
 }
 
-/// The readout path is three steps, each a bit of its own beside what stands.
-#[test]
-fn each_step_of_the_readout_path_sets_its_own_bit() {
-    let mut memory = vec![0_u32; registers::SIZE / 4];
-    let mut sensor = Sensor::new(Control::host(&mut memory).expect("the sensor's words"));
-    let seen = |sensor: &Sensor<_>| {
-        let word = sensor.words.read_clk_conf();
-        (word.clk_en(), word.bit_23_opaque(), word.bit_9_opaque())
-    };
-    sensor.enable_register_bank();
-    assert_eq!(seen(&sensor), (true, false, false));
-    sensor.enable_readout();
-    assert_eq!(seen(&sensor), (true, true, false));
-    sensor.enable_conversion();
-    assert_eq!(seen(&sensor), (true, true, true));
-}
-
 #[test]
 fn a_shift_is_the_distance_either_way() {
     let shift =

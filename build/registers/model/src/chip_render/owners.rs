@@ -461,6 +461,17 @@ fn shut_behind_gates(
     }
 }
 
+/// The type of the gate's role that a shut part stands behind: its unit's, or beside the type of a chip's own block,
+/// whose module `module` gives.
+fn gate_role(owner: &Owner<'_>, module: &impl Fn(&str) -> String) -> Option<String> {
+    let role = names::camel(&owner.shut.as_ref()?.role);
+    let module = owner.unit.as_ref().map_or_else(
+        || format!("super::{}", module(&owner.type_name)),
+        |(module, _)| module.clone(),
+    );
+    Some(format!("{module}::clocks::{role}"))
+}
+
 /// The owner items of the parts on instances of `plan`'s type, inside its
 /// type module.
 pub(super) fn render_type_owners(
@@ -741,17 +752,11 @@ pub(super) fn render_root(
                      pub {field}: [{path}; super::HARTS],",
                     owner.name(),
                 );
-            } else if let Some(gate) = &owner.shut {
-                // The role's type is its unit's, or lies beside the type of a chip's own block.
-                let module = owner.unit.as_ref().map_or_else(
-                    || format!("super::{}", module(&owner.type_name)),
-                    |(module, _)| module.clone(),
-                );
-                let role = names::camel(&gate.role);
+            } else if let Some(role) = gate_role(owner, &module) {
                 let _ = writeln!(
                     output,
                     "/// The `{}` part, whose registers its clock's proof opens.\n\
-                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {module}::clocks::{role}>,",
+                     pub {field}: oer_portable_machine_mmio::Shut<{path}, {role}>,",
                     owner.name()
                 );
             } else {
@@ -761,6 +766,28 @@ pub(super) fn render_root(
                     owner.name()
                 );
             }
+        }
+        output.push_str("}\n\n");
+    }
+    // An instance's gate by the instance, for the gate's owner: he knows the instance and no unit.
+    let gates = ownership
+        .owners
+        .iter()
+        .filter_map(|owner| Some((owner.part.instance.as_str(), gate_role(owner, &module)?)))
+        .collect::<BTreeMap<_, _>>();
+    if !gates.is_empty() {
+        output.push_str(
+            "/// The clock's role behind whose gate the registers of each instance stand, by the instance: the owner of\n\
+             /// the gate says by it which value is the proof (`oer_portable_machine_mmio::StandsOn`).\n\
+             pub mod gates {\n",
+        );
+        for (instance, role) in gates {
+            let _ = writeln!(
+                output,
+                "/// `{instance}`'s.\npub type {} = {};",
+                names::camel(instance),
+                role.replacen("super::", "super::super::", 1)
+            );
         }
         output.push_str("}\n\n");
     }

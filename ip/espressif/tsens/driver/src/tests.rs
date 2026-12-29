@@ -10,7 +10,7 @@ use core::{
 };
 use std::vec::Vec;
 
-use oer_ip_espressif_tsens_block::registers::{Control, SIZE, clk_conf, ctrl};
+use oer_ip_espressif_tsens_block::registers::{Control, SIZE, ctrl};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, BlockWords, JournalLog, Read, Write};
 use oer_portable_time_values::Duration;
@@ -28,16 +28,13 @@ enum Step {
     ClockOpen,
     ClockClosed,
     Reset,
-    /// A store of the readout's word, by the bits that it set.
-    Readout(u32),
     Power(PowerUp),
 }
 
-/// The sensor's chip: the steps, in their order, and the readout's word before the last store.
+/// The sensor's chip: the steps, in their order.
 #[derive(Default)]
 struct Chip {
     steps: RefCell<Vec<Step>>,
-    readout: core::cell::Cell<u32>,
 }
 
 impl Chip {
@@ -60,10 +57,6 @@ impl Answers for Chip {
 
     fn written(&self, _: &mut BlockWords<'_>, write: &Write) {
         match usize::try_from(write.offset.get()).unwrap() {
-            clk_conf::OFFSET => {
-                let was = self.readout.replace(write.word);
-                self.step(Step::Readout(write.word & !was));
-            }
             ctrl::OFFSET => self.step(Step::Power(if write.word & ctrl::POWER_UP_MASK == 0 {
                 PowerUp::Disabled
             } else {
@@ -95,8 +88,13 @@ impl<'l> Supply for Wired<'l> {
     }
 
     fn on(&mut self, settle: impl FnOnce()) -> Fed<'_, 'l> {
-        let mut on = Fed(self);
-        on.power_on(settle);
+        let on = Fed(self);
+        let chip = on.0.0.answers();
+        chip.step(Step::SideHeld);
+        settle();
+        for step in [Step::SideOn, Step::ClockOpen, Step::Reset] {
+            chip.step(step);
+        }
         on
     }
 }
@@ -107,16 +105,6 @@ struct Fed<'s, 'l>(&'s mut Wired<'l>);
 impl<'l> Supplied for Fed<'_, 'l> {
     type Supply = Wired<'l>;
     type Clocked = ();
-
-    fn power_on(&mut self, settle: impl FnOnce()) {
-        let chip = self.0.0.answers();
-        chip.step(Step::SideHeld);
-        settle();
-        for step in [Step::SideOn, Step::ClockOpen, Step::Reset] {
-            chip.step(step);
-        }
-        chip.readout.set(0);
-    }
 
     fn clocked(&self) -> &() {
         &()
@@ -205,58 +193,21 @@ fn a_power_on_and_its_end_are_the_override_s_and_the_second_is_as_the_first() {
     });
 }
 
-/// The registration's power-on opens the PHY's readout first: the register bank, the clock, the
-/// readout, the conversion.
-#[test]
-fn the_registration_s_power_on_opens_the_phy_s_readout_first() {
-    over(|log, mut sensor| {
-        drop(sensor.power_on_for_registration(settle(log), log));
-        let steps = log.answers().take_steps();
-        let [bank, clock, readout, conversion, rest @ ..] = steps.as_slice() else {
-            panic!("{steps:?}");
-        };
-        assert_eq!(
-            [*bank, *clock, *readout, *conversion],
-            [
-                Step::Readout(clk_conf::CLK_EN_MASK),
-                Step::ClockOpen,
-                Step::Readout(clk_conf::BIT_23_OPAQUE_MASK),
-                Step::Readout(clk_conf::BIT_9_OPAQUE_MASK),
-            ]
-        );
-        assert_eq!(rest, [&ON[..], &OFF[..]].concat());
-    });
-}
-
 /// The guard is there from the first write: a settle that does not return leaves the clock and the
-/// analog side off, of either power-on. The sensor's own power is written only where its clock was
-/// open: a registration's.
+/// analog side off. The sensor's own power is not written, for its clock was never open.
 #[test]
-fn a_power_on_that_is_cut_short_leaves_the_sensor_off() {
-    for for_registration in [false, true] {
-        over(|log, mut sensor| {
-            let cut = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-                let never = || std::panic::resume_unwind(std::boxed::Box::new(()));
-                drop(if for_registration {
-                    sensor.power_on_for_registration(never, log)
-                } else {
-                    sensor.power_on(never, log)
-                });
-            }));
-            assert!(cut.is_err());
-            let steps = log.answers().take_steps();
-            let held = steps
-                .iter()
-                .position(|step| *step == Step::SideHeld)
-                .expect("the side's reset was held");
-            let behind = &steps[held + 1..];
-            if for_registration {
-                assert_eq!(behind, OFF);
-            } else {
-                assert_eq!(behind, [Step::ClockClosed, Step::SideOff]);
-            }
-        });
-    }
+fn a_power_on_that_is_cut_short_leaves_the_supply_off() {
+    over(|log, mut sensor| {
+        let cut = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+            let never = || std::panic::resume_unwind(std::boxed::Box::new(()));
+            drop(sensor.power_on(never, log));
+        }));
+        assert!(cut.is_err());
+        assert_eq!(
+            log.answers().take_steps(),
+            [Step::SideHeld, Step::ClockClosed, Step::SideOff]
+        );
+    });
 }
 
 /// How long the sensor is waited for from here.
@@ -278,7 +229,7 @@ const NOTHING: Duration = Duration::from_micros(0);
 #[test]
 fn behind_a_power_on_what_is_left_of_its_time_is_waited_once() {
     over(|log, mut sensor| {
-        let mut powered = sensor.power_on_for_registration(|| {}, log);
+        let mut powered = sensor.power_on(|| {}, log);
         passed(log, Duration::from_micros(150));
         assert_eq!(waited(log, &mut powered), Duration::from_micros(50));
         assert_eq!(waited(log, &mut powered), NOTHING);
@@ -287,7 +238,7 @@ fn behind_a_power_on_what_is_left_of_its_time_is_waited_once() {
         let mut powered = sensor.power_on(|| {}, log);
         assert_eq!(waited(log, &mut powered), BEHIND_POWER_ON);
         drop(powered);
-        let mut powered = sensor.power_on_for_registration(|| {}, log);
+        let mut powered = sensor.power_on(|| {}, log);
         passed(log, BEHIND_POWER_ON);
         assert_eq!(waited(log, &mut powered), NOTHING);
     });
@@ -298,7 +249,7 @@ fn behind_a_power_on_what_is_left_of_its_time_is_waited_once() {
 #[test]
 fn a_range_written_is_waited_for_from_the_sensor_s_return() {
     over(|log, mut sensor| {
-        let mut powered = sensor.power_on_for_registration(|| {}, log);
+        let mut powered = sensor.power_on(|| {}, log);
         let mut settled = end(powered.settled(log));
         settled.reader().range_is_written();
         // The operation goes on, and gives the sensor back.
@@ -317,7 +268,7 @@ fn a_range_written_is_waited_for_from_the_sensor_s_return() {
 #[test]
 fn a_reading_moves_nothing() {
     over(|log, mut sensor| {
-        let mut powered = sensor.power_on_for_registration(|| {}, log);
+        let mut powered = sensor.power_on(|| {}, log);
         let mut settled = end(powered.settled(log));
         let _code = settled.reader().code();
         drop(settled);

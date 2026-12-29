@@ -397,7 +397,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
             // block, the sensor after the PHY.
             let taken = {
                 // Off after the PHY's guard, on every way out.
-                let mut powered = sensor.power_on_for_registration(|| settle(&timer), &timer);
+                let mut powered = sensor.power_on(|| settle(&timer), &timer);
                 kept.stored.fields.before_registration(place);
                 let _before = book.take();
                 let began = timer.now();
@@ -533,8 +533,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     let (ended, taken, began) = {
                         // Powered for the registration as a bring-up's, switched off
                         // at this scope's end, after the registration's future.
-                        let mut powered =
-                            sensor.power_on_for_registration(|| settle(&timer), &timer);
+                        let mut powered = sensor.power_on(|| settle(&timer), &timer);
                         let settled = powered.settled(&timer).await;
                         pinned!(register = register(&mut *place, settled, NoopPhyObserver));
                         let (ended, taken) = polled_at_most(register, polls).await;

@@ -14,9 +14,9 @@
 #[cfg(test)]
 extern crate std;
 
-/// Where a block lies: who is generic over it names it, and needs no access of its own.
-pub use oer_portable_machine_mmio::Placement;
 use oer_portable_machine_mmio::{At, InterruptSource, SourceNumber};
+/// Where a block lies: who is generic over it names it, and needs no access of its own.
+pub use oer_portable_machine_mmio::{On, Placement, StandsOn};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Set;
 

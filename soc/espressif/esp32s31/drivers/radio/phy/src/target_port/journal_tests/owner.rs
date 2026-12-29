@@ -125,7 +125,7 @@ fn over<R>(
     with_phy_module(log, |module, (mut sensor, mut supply)| {
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
         let mut powered = Sensor {
-            powered: sensor.power_on_for_registration(|| (), &timer),
+            powered: sensor.power_on(|| (), &timer),
             timer: &timer,
         };
         let mut slot = core::mem::MaybeUninit::uninit();

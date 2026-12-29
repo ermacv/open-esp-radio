@@ -30,7 +30,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
                 ),
                 LpPericlkrstRngInit::new(Block::hooked_at(&log, instances::LpPericlkrst)),
             );
-            drop(entropy::start(
+            entropy::start(
                 &mut generator,
                 &entropy::Profile {
                     noise_source: U32::constant::<1>(),
@@ -39,7 +39,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
                     adaptive_cutoff: U32::constant::<4>(),
                     startup_samples: 5,
                 },
-            ));
+            );
         }
         let resets: Vec<Reset> = log
             .writes_of(|at| {

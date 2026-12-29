@@ -552,10 +552,7 @@ impl Hand<'_, '_> {
             rig,
             off: self.wifi.take(),
         };
-        let mut sensor = Sensor::of(
-            self.sensor
-                .power_on_for_registration(|| Self::settle(rig), &rig.time),
-        );
+        let mut sensor = Sensor::of(self.sensor.power_on(|| Self::settle(rig), &rig.time));
         let mut phy = sensor
             .settled(rig, |settled| {
                 rig.alone(register(&mut *self.place, settled, NoopPhyObserver))
@@ -576,10 +573,7 @@ impl Hand<'_, '_> {
     /// A registration over a bus that is stuck.
     fn refused_registration(&mut self) {
         let rig = self.rig;
-        let sensor = Sensor::of(
-            self.sensor
-                .power_on_for_registration(|| Self::settle(rig), &rig.time),
-        );
+        let sensor = Sensor::of(self.sensor.power_on(|| Self::settle(rig), &rig.time));
         assert!(
             sensor
                 .settled(rig, |settled| rig.alone(register(
@@ -791,7 +785,7 @@ fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
         let life = pin!(async {
             let asked = link.mac.next().await;
             let settle = || Hand::settle(rig);
-            let mut powered = sensor.power_on_for_registration(settle, &rig.time);
+            let mut powered = sensor.power_on(settle, &rig.time);
             let settled = powered.settled(&rig.time).await;
             let mut phy = register(place, settled, NoopPhyObserver)
                 .await
@@ -1288,7 +1282,7 @@ fn a_branch_runs_from_its_threshold_on() {
         let rig = Rig::new();
         let mut made = None;
         rig.over(|place, mut sensor| {
-            let mut powered = sensor.power_on_for_registration(|| Hand::settle(rig), &rig.time);
+            let mut powered = sensor.power_on(|| Hand::settle(rig), &rig.time);
             let settled = rig.alone(powered.settled(&rig.time));
             let mut phy = rig
                 .alone(register(place, settled, NoopPhyObserver))

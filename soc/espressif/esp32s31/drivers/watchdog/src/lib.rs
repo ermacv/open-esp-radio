@@ -190,14 +190,14 @@ pub fn reset_all<P: Placement>(rtc: RtcWatchdog<P>) -> ArmedRtcWatchdog<P> {
 /// Take the watchdogs over at the bootstrap's start: the super watchdog fed
 /// by the hardware, then timer group zero opened, before the first word of the group, and its
 /// main watchdog stopped; the RTC watchdog left as found.
-pub fn take_over<G: Placement, P: Placement, Q: Placement, R: Placement>(
+pub fn take_over<G: Placement, P, Q: Placement, R: Placement>(
     group0: TimerGroup0Clock<G>,
     mut main0: ShutWatchdog<P>,
     rtc: RtcWatchdog<Q>,
     mut super_watchdog: SuperWatchdog<R>,
 ) -> BootWatchdogs<TimerGroup0Kept<G>, ShutWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>>
 where
-    P: StandsOn<clocks::Bus, TimerGroup0Kept<G>>,
+    P: Placement + StandsOn<clocks::Bus, TimerGroup0Kept<G>>,
 {
     super_watchdog.feed_automatically();
     let group0 = group0.into_open();
@@ -273,7 +273,7 @@ impl<M, Q: Placement, S> BootWatchdogs<GroupShut, M, ArmedRtcWatchdog<Q>, S> {
 ///     let _ = arm_runtime(group0, group1, main1, main0, rtc, holds, HangReset::Rtc);
 /// }
 /// ```
-pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Placement>(
+pub fn arm_runtime<A: Placement, B: Placement, C, D, E: Placement>(
     group0: &mut TimerGroup0Clock<A>,
     group1: TimerGroup1Found<B>,
     main0: &mut ShutWatchdog<C>,
@@ -283,8 +283,8 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
     hang: HangReset,
 ) -> (TimerGroup1Clock<B>, ArmedRtcWatchdog<E>)
 where
-    C: for<'g> StandsOn<clocks::Bus, TimerGroup0Lent<'g, A>>,
-    D: for<'g> StandsOn<clocks::Bus, TimerGroup1Open<'g, B>>,
+    C: Placement + for<'g> StandsOn<clocks::Bus, TimerGroup0Lent<'g, A>>,
+    D: Placement + for<'g> StandsOn<clocks::Bus, TimerGroup1Open<'g, B>>,
 {
     MainWatchdog::new(main0.opened(&group0.open())).stop();
     let group1 = group1.from_reset(|open| MainWatchdog::new(main1.opened(open)).stop());

@@ -7,8 +7,7 @@
 //!
 //! SOURCE(esp32s31): pinned IDF `phy_override.c::phy_set_tsens_power`,
 //! `sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31
-//! `regi2c_ctrl_ll.h` (the power and reset edges), complete
-//! `phy_tsens_read_init` (the readout path).
+//! `regi2c_ctrl_ll.h` (the power and reset edges).
 
 #[cfg(test)]
 extern crate std;
@@ -88,38 +87,6 @@ impl<'d, S: Supply> TemperatureSensor<'d, S> {
             on: self.supply.on(settle),
             sensor: self.sensor,
         };
-        core.sensor().power(PowerUp::Enabled);
-        Powered::behind(core, clock)
-    }
-
-    /// Power it on for a registration of the PHY: the readout path first
-    /// (complete `phy_tsens_read_init`'s four read-modify-writes: the
-    /// register bank, the clock, the readout and the conversion), then the
-    /// power-on of [`Self::power_on`].
-    pub fn power_on_for_registration<D: Deadlines>(
-        &mut self,
-        settle: impl FnOnce(),
-        clock: &(impl Clock<D> + ?Sized),
-    ) -> Powered<'_, S, D> {
-        // REDUNDANT: the register bank's enable, and with it the readout's and
-        // the conversion's below: three bits of LP_TSENS.CLK_CONF, which the
-        // power-on's reset of the sensor clears. The word read 0 after six of
-        // six registrations of ours and two of two of the vendor's, whose order
-        // is this one, and the sensor was read in each
-        // (esp32s31: HW_S31_TSENS_CLK_CONF_LOST_20261218). Not known: whether the reset
-        // needs one of them set before it; they stay until a stand run.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "tasks/743, 3i: the vendor's order stores the bank's enable before the clock is open, and the store is lost; it goes with the stand run that the mark above waits for"
-        )]
-        Sensor::new(self.sensor.behind_a_shut_gate()).enable_register_bank();
-        let mut core = Core::<S> {
-            on: self.supply.with_clock(),
-            sensor: self.sensor,
-        };
-        core.sensor().enable_readout();
-        core.sensor().enable_conversion();
-        core.on.power_on(settle);
         core.sensor().power(PowerUp::Enabled);
         Powered::behind(core, clock)
     }

@@ -28,7 +28,6 @@
 
 use core::{borrow::BorrowMut, marker::PhantomData};
 
-use oer_ip_espressif_timg_block::registers::clocks;
 use oer_portable_machine_mmio::{At, Placement, StandsForGood, StandsOn};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
@@ -38,6 +37,7 @@ use oer_soc_espressif_esp32s31_pac::{
         timergrp1_ctrl0::{RegTimergrp1T0SrcSel, RegTimergrp1WdtSrcSel},
     },
     instances,
+    ownership::gates,
 };
 
 #[cfg(test)]
@@ -229,15 +229,15 @@ impl<P: Placement> TimerGroup1Clock<P> {
 }
 
 // Each group's word shows its own group's bus clock open, and no other's.
-impl<P: Placement, W: BorrowMut<HpSysClkrstTimg0<P>>> StandsOn<clocks::Bus, TimerGroup0Open<P, W>>
+impl<P: Placement, W: BorrowMut<HpSysClkrstTimg0<P>>> StandsOn<gates::Timg0, TimerGroup0Open<P, W>>
     for At<instances::Timg0>
 {
 }
-impl<P: Placement> StandsOn<clocks::Bus, TimerGroup1Open<'_, P>> for At<instances::Timg1> {}
+impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Open<'_, P>> for At<instances::Timg1> {}
 // With its timer 0 taken a group is open for the image's life: the running group has no operation. The
 // timer lies in an interrupt's entry and with a level's task, where no proof can be lent. A sleep that shuts
 // the nodes of the clock tree would end this, and these two with it.
-impl<P: Placement> StandsOn<clocks::Bus, TimerGroup0Running<P>> for At<instances::Timg0> {}
-impl<P: Placement> StandsForGood<clocks::Bus, TimerGroup0Running<P>> for At<instances::Timg0> {}
-impl<P: Placement> StandsOn<clocks::Bus, TimerGroup1Running<P>> for At<instances::Timg1> {}
-impl<P: Placement> StandsForGood<clocks::Bus, TimerGroup1Running<P>> for At<instances::Timg1> {}
+impl<P: Placement> StandsOn<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
+impl<P: Placement> StandsForGood<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
+impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}
+impl<P: Placement> StandsForGood<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}

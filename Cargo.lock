@@ -4534,7 +4534,6 @@ name = "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-ecc-block",
- "oer-ip-espressif-timg-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",

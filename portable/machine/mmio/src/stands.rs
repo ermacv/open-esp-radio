@@ -297,11 +297,4 @@ impl<D: RegisterOwner, R> Shut<D, R> {
     {
         self.owner
     }
-
-    /// The registers behind a gate that may be shut, for a store that a record shows to be lost there and a vendor's order
-    /// makes all the same. The root `clippy.toml` bans it: its site says the record.
-    #[inline(always)]
-    pub fn behind_a_shut_gate(&mut self) -> D::At<On<'_, D::Place>> {
-        self.owner.lent()
-    }
 }

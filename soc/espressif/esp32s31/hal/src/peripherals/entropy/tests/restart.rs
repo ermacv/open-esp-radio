@@ -207,7 +207,7 @@ fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
         let drawn = stores(log).split_off(before);
         entropy::stop(&mut entropy.generator, RngOpen(()));
         let before = stores(log).len();
-        drop(entropy::start(&mut entropy.generator, &PROFILE));
+        entropy::start(&mut entropy.generator, &PROFILE);
         assert_eq!(drawn, stores(log).split_off(before));
     });
 }

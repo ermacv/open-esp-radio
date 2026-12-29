@@ -87,7 +87,7 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
         let mut slot = core::mem::MaybeUninit::uninit();
         let place = PhyPlace::over(&mut slot, module, log);
         let (began, used) = {
-            let mut powered = sensor.power_on_for_registration(|| (), log);
+            let mut powered = sensor.power_on(|| (), log);
             let mut phy = run(register(place, run(powered.settled(log)), NoopPhyObserver))
                 .expect("the use's registration is good");
             // What tunes RF writes a word of the MAC, so the use stands under Wi-Fi.
@@ -131,7 +131,7 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
         }
         log.answers().begins_the_next(turned);
         let made = log.accesses().len();
-        let mut powered = sensor.power_on_for_registration(|| (), log);
+        let mut powered = sensor.power_on(|| (), log);
         run(register(place, run(powered.settled(log)), NoopPhyObserver))
             .map(drop)
             .expect("the next registration is good");

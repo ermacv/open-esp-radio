@@ -17,9 +17,8 @@
 use core::marker::PhantomData;
 
 use oer_ip_espressif_usb_serial_jtag_block::{
-    Fifo, Handler, Placement, ShutEndpoint, registers::clocks,
+    Fifo, Handler, On, Placement, ShutEndpoint, StandsOn, registers::clocks,
 };
-use oer_portable_machine_mmio::{On, StandsOn};
 use oer_portable_values_counter::Reading;
 use oer_protocols_host_link_line::{EARLY_VALUES, EarlyLine};
 use oer_protocols_host_link_wire::{
