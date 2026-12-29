@@ -99,7 +99,7 @@ fn a_start_takes_the_command_address_output_and_dummy_from_the_words() {
             opcode: 0x4040,
             address: 8,
             output: [0; DATA_WORDS],
-            dummy_cycles: 16,
+            dummy: Dummy::constant::<16>(),
         }]
     );
     assert!(words.cmd_usr_busy(), "one busy read");
@@ -120,7 +120,7 @@ fn a_start_without_a_dummy_phase_has_none_and_an_unanswered_one_reads_as_written
     });
     words.write_w(Index::constant::<0>(), 0x1234);
     assert!(words.start_cmd_usr().is_ok());
-    assert_eq!(started(&log)[0].dummy_cycles, 0, "the phase is off");
+    assert_eq!(started(&log)[0].dummy, Dummy::None, "the phase is off");
     assert_eq!(started(&log)[0].output, first(0x1234));
     assert!(!words.cmd_usr_busy());
     assert_eq!(words.read_w(Index::constant::<0>()).buf(), 0x1234);

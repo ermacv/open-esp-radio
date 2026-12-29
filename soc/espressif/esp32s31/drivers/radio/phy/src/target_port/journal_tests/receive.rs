@@ -7,6 +7,7 @@
 
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
@@ -126,7 +127,7 @@ pub(super) fn vendor_enable<A: Answers>(
         .configure(oer_portable_values_bounded::bits::U16::new(control).expect("fifteen bits"));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
         .set_start_enabled(PhyEstimatorStart::Enabled);
-    settle(counter, 1);
+    settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
         .set_measurement_enabled(PhyEstimatorMeasurement::Enabled);
 }
@@ -145,7 +146,7 @@ pub(super) fn vendor_poll<A: Answers>(
 ) {
     for _ in 0..not_ready {
         let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).sample_readiness();
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
     }
     if ready == crate::wait::Seen::Ready {
         let _ = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).sample_readiness();
@@ -164,7 +165,7 @@ pub(super) fn vendor_disable<A: Answers>(
     use oer_ip_espressif_fe_block::registers::estimator_control::StartEnable as PhyEstimatorStart;
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
         .set_measurement_enabled(PhyEstimatorMeasurement::Disabled);
-    settle(counter, 1);
+    settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
         .set_start_enabled(PhyEstimatorStart::Disabled);
 }
@@ -333,7 +334,7 @@ fn vendor_rx_dco<A: Answers>(
             {
                 break 'run false;
             }
-            settle(counter, 10);
+            settle(counter, Duration::from_micros(10));
             if first == crate::wait::Seen::NotReady {
                 vendor_estimate(
                     counter,
@@ -740,7 +741,7 @@ mod rx_saturation {
                     |counter, hardware| {
                         crate::analog::pbus::debug_mode(hardware);
                         if vendor_forces(counter, hardware, &forces(), stuck) {
-                            settle(counter, 5);
+                            settle(counter, Duration::from_micros(5));
                             for _ in 0..100 {
                                 let _ =
                                     oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
@@ -754,10 +755,10 @@ mod rx_saturation {
                             crate::analog::pbus::leave_debug_mode(hardware),
                             oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
                         );
-                        settle(counter, 1);
+                        settle(counter, Duration::from_micros(1));
                         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
                             .configure_pbus_work_mode_pulse();
-                        settle(counter, 2);
+                        settle(counter, Duration::from_micros(2));
                         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
                             .clear_pbus_work_mode_pulse();
                     },
@@ -1004,7 +1005,7 @@ mod crystal_duty {
 
     /// The analog bus's observation of a command, as the vendor's busy
     /// poll: 20 µs, ours.
-    const OBSERVATION: u64 = 20;
+    const OBSERVATION: Duration = Duration::from_micros(20);
 
     fn duty_write<A: Answers>(
         counter: &runs::RunCounter<'_, A>,
@@ -1115,10 +1116,10 @@ mod crystal_duty {
             crate::analog::pbus::leave_debug_mode(hardware),
             oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
         );
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .configure_pbus_work_mode_pulse();
-        settle(counter, 2);
+        settle(counter, Duration::from_micros(2));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .clear_pbus_work_mode_pulse();
     }
@@ -1205,7 +1206,7 @@ mod crystal_duty {
             counter.label("the candidates");
             for offset in 0..24 {
                 duty_write(counter, hardware, first(initial) + offset);
-                settle(counter, 20);
+                settle(counter, Duration::from_micros(20));
                 for _ in 0..measurements {
                     vendor_power(counter, hardware, not_ready);
                 }

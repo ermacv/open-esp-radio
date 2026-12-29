@@ -2,7 +2,7 @@
 
 use super::*;
 use oer_portable_machine_model::{
-    Access, AsWritten, Asked, Direction, Entry, EntryIndex, Region, RunDuration,
+    Access, AsWritten, Asked, Direction, Entry, EntryIndex, Region, RunDuration, RunInstant,
 };
 use oer_portable_values_address_space::Offset;
 
@@ -102,16 +102,20 @@ fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
         bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Changed),
         Loaded::Value(0x55)
     );
-    assert_eq!(log.time().now(), 0, "a first read moves no time");
     assert_eq!(
-        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged),
-        Loaded::Value(0x55)
+        log.time().now(),
+        RunInstant::from_micros(0),
+        "a first read moves no time"
     );
     assert_eq!(
         bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged),
         Loaded::Value(0x55)
     );
-    assert_eq!(log.time().now(), 2);
+    assert_eq!(
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged),
+        Loaded::Value(0x55)
+    );
+    assert_eq!(log.time().now(), RunInstant::from_micros(2));
     // The samples are not recorded: their count is, before the next entry.
     assert_eq!(log.entries(), [read(8)]);
     assert_eq!(
@@ -138,7 +142,11 @@ fn a_repeat_of_another_word_than_the_last_read_is_recorded_as_a_read() {
         Loaded::Value(0x55)
     );
     assert_eq!(log.entries(), [read(8), read(12)]);
-    assert_eq!(log.time().now(), 0, "no sample moved the time");
+    assert_eq!(
+        log.time().now(),
+        RunInstant::from_micros(0),
+        "no sample moved the time"
+    );
     // After a store, no read waits: a repeat is recorded.
     bus.store(at(0x6000_0004), Width::Word, 1, at(CODE));
     bus.load(at(0x6000_000c), Width::Word, at(CODE), Repeat::Unchanged);
@@ -193,7 +201,7 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     // address two bytes before the link.
     registers.set(Reg::RA, CODE.wrapping_add(6));
     assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
-    assert_eq!(log.time().now(), 7);
+    assert_eq!(log.time().now(), RunInstant::from_micros(7));
     assert_eq!(
         log.entries(),
         [Entry::Asked(Asked::Hold(RunDuration::from_micros(7)))]
@@ -228,7 +236,7 @@ fn a_hold_whose_argument_is_unset_and_another_call_are_not_taken() {
     // A run without a held function takes no call.
     let mut without = JournalBus::new(&log, NOTHING);
     assert_eq!(without.call(at(HOLD), &mut registers), Called::NotTaken);
-    assert_eq!(log.time().now(), 0);
+    assert_eq!(log.time().now(), RunInstant::from_micros(0));
     assert_eq!(log.entries(), []);
 }
 
@@ -249,7 +257,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
     registers.set(Reg::RA, CODE);
     assert_eq!(bus.call(at(ANSWERED.0), &mut registers), Called::Taken);
     assert_eq!(registers.get(Reg::A0), Some(ANSWERED.1));
-    assert_eq!(log.time().now(), 0);
+    assert_eq!(log.time().now(), RunInstant::from_micros(0));
     assert_eq!(log.entries(), []);
     assert_eq!(bus.labels, []);
     // Another address is not answered, and the hold is still a hold.

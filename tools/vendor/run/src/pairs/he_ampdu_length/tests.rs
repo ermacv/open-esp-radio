@@ -38,12 +38,12 @@ fn ours_is_what_is_expected_of_each_entry() {
 #[test]
 fn the_expectation_fills_the_time_to_the_limit() {
     assert_eq!(
-        expected(case(0), &[Step::Answer(3_700)]),
+        expected(CASES[0], &[Step::Answer(3_700)]),
         [Step::Answer(5_818)]
     );
     // MCS 9's time holds more than the queue's length does.
     assert_eq!(
-        expected(case(9), &[Step::Answer(50_000)]),
+        expected(CASES[9], &[Step::Answer(50_000)]),
         [Step::Answer(65_535)]
     );
 }
@@ -53,6 +53,6 @@ fn the_expectation_fills_the_time_to_the_limit() {
 fn an_answer_of_another_length_stays() {
     for octets in [0, 1_500, 5_000] {
         let vendor = [Step::Answer(octets)];
-        assert_eq!(expected(case(0), &vendor), vendor);
+        assert_eq!(expected(CASES[0], &vendor), vendor);
     }
 }

@@ -18,6 +18,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -119,10 +120,10 @@ fn vendor_conversion<A: Answers>(
 
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .set_power_detector_tone(PhyTone::Armed);
-    settle(counter, 1);
+    settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .trigger_power_detector_sar();
-    settle(counter, 2);
+    settle(counter, Duration::from_micros(2));
     let ready = match poll {
         crate::tx::sar::ReadyPoll::Tone => {
             let mut ready = false;
@@ -134,19 +135,20 @@ fn vendor_conversion<A: Answers>(
                     break;
                 }
                 if read < 40 {
-                    settle(counter, 1);
+                    settle(counter, Duration::from_micros(1));
                 }
             }
             ready
         }
-        crate::tx::sar::ReadyPoll::Reference => {
-            oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
+        crate::tx::sar::ReadyPoll::Reference => oer_portable_time_contracts_settle::settle(
+            runs::poll(counter, Duration::from_micros(20)),
+            || {
                 oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
                     .power_detector_ready()
                     .then_some(())
-            })
-            .is_ok()
-        }
+            },
+        )
+        .is_ok(),
     };
     if !ready {
         return None;
@@ -283,7 +285,7 @@ fn vendor_field<A: Answers>(
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
         oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(hardware),
         value,
-        runs::poll(counter, 20),
+        runs::poll(counter, Duration::from_micros(20)),
     )
     .is_ok()
 }
@@ -301,7 +303,7 @@ pub(super) fn vendor_byte<A: Answers>(
         analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS)
             .expect("a host serves the block"),
         value,
-        runs::poll(counter, 20),
+        runs::poll(counter, Duration::from_micros(20)),
     )
     .is_ok()
 }
@@ -443,7 +445,7 @@ fn a_conversion_never_ready_ends_after_its_poll() {
             .iter()
             .filter(|entry| matches!(entry, oer_portable_machine_model::Entry::Asked(_)))
             .count() as u64;
-        assert_eq!(u64::from(log.time().now()) - asked, longest, "{site:?}");
+        assert_eq!(log.time().now().as_micros() - asked, longest, "{site:?}");
     }
 }
 

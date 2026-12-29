@@ -4608,6 +4608,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-memspi3-model"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -4689,6 +4690,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -4758,6 +4760,7 @@ dependencies = [
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-block",
+ "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-settle",

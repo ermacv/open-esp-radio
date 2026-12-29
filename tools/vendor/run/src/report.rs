@@ -79,8 +79,8 @@ fn vendor_end<'n>(
             );
             if let Some(address) = stopped_at(*stop) {
                 let what = match registration::owner(address) {
-                    Owner::InitData(offset) => format!("init_data + {offset:#x}"),
-                    Owner::CalData(offset) => format!("cal_data + {offset:#x}"),
+                    Owner::InitData(offset) => format!("init_data + {:#x}", offset.get()),
+                    Owner::CalData(offset) => format!("cal_data + {:#x}", offset.get()),
                     Owner::Outside(outside) => {
                         format!("`{outside}`, outside the library and the ROM")
                     }

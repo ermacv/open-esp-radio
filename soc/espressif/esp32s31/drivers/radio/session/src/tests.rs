@@ -319,10 +319,12 @@ impl Rig {
                 continue;
             }
             let next = self.time.next.get().expect("both sides wait for the other");
-            let ahead = next.saturating_duration_since(self.time.now()).as_micros();
+            let ahead = next.saturating_duration_since(self.time.now());
             self.log
                 .time()
-                .advance(u32::try_from(ahead).expect("a test's wait fits"));
+                .advance(oer_portable_machine_model::RunDuration::from_micros(
+                    ahead.as_micros(),
+                ));
         }
         panic!("the port's script does not end");
     }

@@ -5,7 +5,9 @@
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, Direction, Entry, JournalLog, Unmarked};
+use oer_portable_machine_model::{
+    Access, Direction, Entry, JournalLog, RunDuration, RunInstant, Unmarked,
+};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
@@ -81,8 +83,8 @@ fn run_profile(
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, budget());
-        let spent = u32::try_from(spent.as_micros()).expect("the time spent fits the counter");
-        log.time().advance(spent);
+        log.time()
+            .advance(RunDuration::from_micros(spent.as_micros()));
         apply(&mut detector, bus.master(), profile, &deadline)
     };
     (log, outcome)
@@ -224,7 +226,7 @@ fn each_wait_of_the_threshold_has_its_own_bound() {
         Duration::ZERO,
     );
     assert_eq!(outcome, Ok(()));
-    assert!(log.time().now() > 1_000);
+    assert!(log.time().now() > RunInstant::from_micros(1_000));
     assert!(armed(&log));
     // A command that keeps its host busy past the bound ends its wait
     // there, by name, and the event is not armed.

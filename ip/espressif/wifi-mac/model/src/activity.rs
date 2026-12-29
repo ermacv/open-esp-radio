@@ -9,14 +9,13 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::control;
-use oer_portable_machine_model::{Answers, Read, Region, RunInstant, Write, offset};
-use oer_portable_time_values::Duration;
+use oer_portable_machine_model::{Answers, Read, Region, RunDuration, RunInstant, Write, offset};
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BusyFor {
     /// Until this long after the request.
-    Time(Duration),
+    Time(RunDuration),
     /// For good.
     Ever,
 }
@@ -69,7 +68,7 @@ impl<A> MacActivityModel<A> {
                 BusyFor::Ever => true,
                 BusyFor::Time(span) => now
                     .checked_duration_since(at)
-                    .is_some_and(|passed| passed.as_micros() < span.as_micros()),
+                    .is_some_and(|passed| passed < span),
             })
     }
 }

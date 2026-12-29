@@ -101,8 +101,8 @@ fn a_start_takes_the_command_address_dummy_and_input_from_the_words() {
         [Started {
             opcode: 0xbb,
             address: 0x2000,
-            dummy_cycles: 2,
-            input_bits: 128,
+            dummy: Dummy::constant::<2>(),
+            input: Some(Index::constant::<127>()),
         }]
     );
     assert!(words.read_cmd().usr(), "one read finds it running");
@@ -127,8 +127,8 @@ fn a_start_without_a_dummy_or_an_input_phase_has_none_and_an_unanswered_one_read
     });
     words.write_w(Index::constant::<0>(), 0x1234);
     assert!(words.start_cmd_usr().is_ok());
-    assert_eq!(started(&log)[0].dummy_cycles, 0, "the phase is off");
-    assert_eq!(started(&log)[0].input_bits, 0, "the phase is off");
+    assert_eq!(started(&log)[0].dummy, Dummy::None, "the phase is off");
+    assert_eq!(started(&log)[0].input, None, "the phase is off");
     assert!(!words.read_cmd().usr());
     assert_eq!(words.read_w(Index::constant::<0>()).buf(), 0x1234);
 }
@@ -193,8 +193,8 @@ fn a_reset_ends_the_transaction_and_gives_each_word_its_reset_value_until_it_is_
         Some(&Started {
             opcode: 0xbb,
             address: 0,
-            dummy_cycles: 0,
-            input_bits: 0,
+            dummy: Dummy::None,
+            input: None,
         })
     );
 }

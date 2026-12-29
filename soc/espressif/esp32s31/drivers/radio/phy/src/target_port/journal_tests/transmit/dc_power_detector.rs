@@ -11,6 +11,7 @@ use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::pbus::{ForceTest, PbusPoint};
 use oer_ip_espressif_fe_model::pbus::Pbus;
+use oer_portable_time_values::Duration;
 use std::{vec, vec::Vec};
 
 const INITIAL: [u16; 4] = [0x100; 4];
@@ -102,7 +103,7 @@ fn measured_search<A: Answers>(
             if !forced_word(counter, hardware, word) {
                 return false;
             }
-            settle(counter, 10);
+            settle(counter, Duration::from_micros(10));
             for _ in 0..2 {
                 if vendor_conversion(
                     counter,
@@ -327,7 +328,7 @@ fn vendor_tx_dc_pwdet<A: Answers>(
                 crate::journal_runs::selector(0x200),
                 crate::journal_runs::attenuation(120),
             );
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
         if !forced(counter, hardware, &TX_ON) {
             return;
         }

@@ -4,6 +4,7 @@
 //! leaves, read from the analog model; the fault at each command, the DAC
 //! outside the table and the bound, read from the models and the record.
 
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
@@ -130,7 +131,7 @@ enum Step {
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
-const OBSERVATION: u64 = 20;
+const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// `steps` as the HAL's operations, to the first that the bus refuses.
 fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps: &[Step]) {

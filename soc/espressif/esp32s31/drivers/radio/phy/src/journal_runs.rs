@@ -9,6 +9,7 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
+use oer_portable_time_values::Duration;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     RadioMemories, with_sensed_hardware,
@@ -104,28 +105,24 @@ impl<A: Answers, M: Copy> WaitTally for JournalLog<A, M> {
     fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: crate::wait::PollSpan) {}
 }
 
-/// A settle of `micros` on `counter`, as an expectation writes the
+/// A settle of `length` on `counter`, as an expectation writes the
 /// vendor's delay.
-pub(crate) fn settle<K: SettleCounter>(counter: &K, micros: u64) {
-    let limit = oer_portable_time_contracts_settle::SettleLimit::new(
-        oer_portable_time_values::Duration::from_micros(micros),
-    )
-    .expect("the settle is within the settle bound");
+pub(crate) fn settle<K: SettleCounter>(counter: &K, length: oer_portable_time_values::Duration) {
+    let limit = oer_portable_time_contracts_settle::SettleLimit::new(length)
+        .expect("the settle is within the settle bound");
     oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
         limit, counter,
     ));
 }
 
-/// A poll of up to `micros` on `counter`, as an expectation writes the
+/// A poll of up to `longest` on `counter`, as an expectation writes the
 /// vendor's wait for a device.
 pub(crate) fn poll<K: SettleCounter>(
     counter: &K,
-    micros: u64,
+    longest: oer_portable_time_values::Duration,
 ) -> oer_portable_time_contracts_settle::Settle<'_, K> {
-    let limit = oer_portable_time_contracts_settle::SettleLimit::new(
-        oer_portable_time_values::Duration::from_micros(micros),
-    )
-    .expect("the poll is within the settle bound");
+    let limit = oer_portable_time_contracts_settle::SettleLimit::new(longest)
+        .expect("the poll is within the settle bound");
     oer_portable_time_contracts_settle::Settle::new(limit, counter)
 }
 
@@ -259,7 +256,7 @@ pub(crate) fn vendor_force<A: Answers>(
     crate::analog::pbus::force_test(
         hardware,
         ForceTest::new(PbusPoint::new(selector, path), value),
-        poll(counter, 20),
+        poll(counter, Duration::from_micros(20)),
     )
     .map_err(|_| counter.ran_out())
 }
@@ -274,10 +271,10 @@ pub(crate) fn work_mode<A: Answers>(
     if crate::analog::pbus::leave_debug_mode(hardware)
         == oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Enabled
     {
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .configure_pbus_work_mode_pulse();
-        settle(counter, 2);
+        settle(counter, Duration::from_micros(2));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .clear_pbus_work_mode_pulse();
     }

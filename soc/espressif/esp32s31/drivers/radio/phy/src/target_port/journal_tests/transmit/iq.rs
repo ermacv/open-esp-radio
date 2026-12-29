@@ -25,6 +25,7 @@ use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
@@ -126,13 +127,13 @@ fn vendor_mis_power<A: Answers>(
             crate::journal_runs::attenuation(attenuation),
             crate::journal_runs::selector(u32::from(selector)),
         );
-    settle(counter, 2);
+    settle(counter, Duration::from_micros(2));
     if !vendor_linear_power(counter, hardware, cleared) {
         return false;
     }
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
         .configure_txiq_mismatch_power_second(polarity);
-    settle(counter, 2);
+    settle(counter, Duration::from_micros(2));
     vendor_linear_power(counter, hardware, cleared)
 }
 
@@ -277,7 +278,7 @@ fn vendor_calibration<A: Answers>(
                     crate::journal_runs::attenuation(step),
                 );
             // `phy_get_power_atten`: the tone step, then 2 µs.
-            settle(counter, 2);
+            settle(counter, Duration::from_micros(2));
             vendor_average(
                 counter,
                 hardware,
@@ -885,7 +886,7 @@ fn vendor_read<A: Answers, V>(
     analog_bus::read_field(
         analog_master(hardware),
         analog_bus::routed_field(field).expect("a host serves the block"),
-        runs::poll(counter, 20),
+        runs::poll(counter, Duration::from_micros(20)),
     )
     .ok()
 }
@@ -902,7 +903,7 @@ pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
         analog_master(hardware),
         analog_bus::routed(address).expect("a host serves the block"),
         value,
-        runs::poll(counter, 20),
+        runs::poll(counter, Duration::from_micros(20)),
     )
     .is_ok()
 }

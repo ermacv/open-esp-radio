@@ -530,13 +530,13 @@ impl Answers for Clocked {
 #[test]
 fn a_run_s_time_starts_at_zero_and_moves_only_when_moved() {
     let (log, memory) = log(AsWritten, 0);
-    assert_eq!(log.time().now(), 0);
+    assert_eq!(log.time().now(), RunInstant::from_micros(0));
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
     block.write::<0>(1);
     block.read::<0>();
-    assert_eq!(log.time().now(), 0);
-    log.time().advance(10);
-    assert_eq!(log.time().now(), 10);
+    assert_eq!(log.time().now(), RunInstant::from_micros(0));
+    log.time().advance(RunDuration::from_micros(10));
+    assert_eq!(log.time().now(), RunInstant::from_micros(10));
 }
 
 #[test]
@@ -544,18 +544,18 @@ fn each_access_carries_the_run_s_time() {
     let (log, memory) = log(Clocked::default(), 0);
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
     block.read::<4>();
-    log.time().advance(3);
+    log.time().advance(RunDuration::from_micros(3));
     block.write::<0>(1);
-    log.time().advance(4);
+    log.time().advance(RunDuration::from_micros(4));
     block.read::<4>();
     block.read::<0>();
-    log.time().advance(2);
+    log.time().advance(RunDuration::from_micros(2));
     block.write_byte::<9>(5);
     block.read_byte::<9>();
     // No access moves the run's time.
     block.write::<0>(2);
     block.read::<4>();
-    log.time().advance(1);
+    log.time().advance(RunDuration::from_micros(1));
     block.write::<4>(6);
     block.read::<0>();
     assert_eq!(
@@ -578,7 +578,30 @@ fn each_access_carries_the_run_s_time() {
             (at(0), us(10))
         ]
     );
-    assert_eq!(log.time().now(), 10);
+    assert_eq!(log.time().now(), RunInstant::from_micros(10));
+}
+
+/// A run goes on past the 32 bits of its counter: its clock does not begin anew, and a settle over the counter's wrap
+/// is as long as any other.
+#[test]
+fn a_run_goes_on_past_the_wrap_of_its_counter() {
+    let (log, _) = log(AsWritten, 0);
+    let wrap = RunDuration::from_micros(1 << 32);
+    log.held(wrap);
+    log.held(RunDuration::from_micros(7));
+    let now = RunInstant::from_micros((1 << 32) + 7);
+    assert_eq!(log.time().now(), now);
+    let reading = Clock::<oer_portable_time_values::Monotonic>::now(&log.read_time());
+    assert_eq!(reading.as_micros(), now.as_micros());
+    let (log, _) = self::log(AsWritten, 0);
+    log.time().advance(RunDuration::from_micros((1 << 32) - 3));
+    let begun = log.time().now();
+    let limit = SettleLimit::new(oer_portable_time_values::Duration::from_micros(10)).unwrap();
+    oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
+        limit, &log,
+    ));
+    let took = log.time().now().saturating_duration_since(begun);
+    assert!((10..=12).contains(&took.as_micros()), "{took:?}");
 }
 
 #[test]
@@ -587,13 +610,13 @@ fn each_run_compared_has_a_time_of_its_own() {
     let difference = compare_runs(
         AsWritten::default,
         |log: &mut JournalLog<AsWritten>| {
-            log.time().advance(5);
+            log.time().advance(RunDuration::from_micros(5));
             seen.borrow_mut().push(log.time().now());
         },
         |log| seen.borrow_mut().push(log.time().now()),
     );
     assert_eq!(difference, None);
-    assert_eq!(*seen.borrow(), [5, 0]);
+    assert_eq!(*seen.borrow(), [5, 0].map(RunInstant::from_micros));
 }
 
 #[test]
@@ -624,7 +647,7 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
         }
     }
     let (log, memory) = log(Clocked, 0x10);
-    log.time().advance(3);
+    log.time().advance(RunDuration::from_micros(3));
     assert_eq!(log.sample_at(memory, at(4), Width::Word), 0x13);
     assert_eq!(log.sample_at(memory, at(4), Width::Byte), 0x13);
     assert_eq!(log.entries(), []);
@@ -848,7 +871,7 @@ fn readings_in_a_row_are_one_entry_of_the_time_they_lasted() {
     assert_eq!(readings(&log, 2), [0, 1]);
     assert_eq!(log.entries(), [Entry::Spun(micros(1))]);
     // What passes between two of them is of the same row.
-    log.time().advance(5);
+    log.time().advance(RunDuration::from_micros(5));
     assert_eq!(readings(&log, 1), [7]);
     assert_eq!(log.entries(), [Entry::Spun(micros(7))]);
 }
@@ -857,7 +880,10 @@ fn readings_in_a_row_are_one_entry_of_the_time_they_lasted() {
 fn one_reading_leaves_no_entry() {
     let (log, _) = log(AsWritten, 0);
     assert_eq!(readings(&log, 1), [0]);
-    assert_eq!((log.entries(), log.time().now()), (Vec::new(), 1));
+    assert_eq!(
+        (log.entries(), log.time().now()),
+        (Vec::new(), RunInstant::from_micros(1))
+    );
 }
 
 /// An entry between two readings ends their row, of whatever kind it is; the next row is its own,

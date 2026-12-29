@@ -97,6 +97,8 @@ macro_rules! offset {
 #[derive(Clone, Copy, Debug)]
 pub enum RunClock {}
 
+impl Deadlines for RunClock {}
+
 /// An instant of a journal's time: the microseconds its counter stood at.
 pub type RunInstant = DomainInstant<RunClock>;
 
@@ -123,23 +125,45 @@ pub enum Asked {
 /// The time of a run, which its test reads and moves ([`JournalLog::time`]).
 /// The code under test is lent the journal and not this: what it asks stands
 /// in the record.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct RunTime {
-    now: Cell<u32>,
+    now: Cell<RunInstant>,
+}
+
+impl Default for RunTime {
+    fn default() -> Self {
+        Self {
+            now: Cell::new(RunInstant::EPOCH),
+        }
+    }
 }
 
 impl RunTime {
-    /// The microseconds since the journal was made.
-    pub fn now(&self) -> u32 {
+    /// The time since the journal was made.
+    pub fn now(&self) -> RunInstant {
         self.now.get()
     }
 
-    /// Move the time on by `micros`, as the hardware's own or a preemption
-    /// would; it wraps.
-    pub fn advance(&self, micros: u32) {
-        self.now.set(self.now.get().wrapping_add(micros));
+    /// Move the time on by `length`, as the hardware's own or a preemption
+    /// would, no further than its range's end.
+    pub fn advance(&self, length: RunDuration) {
+        self.now.set(self.now.get().saturating_add(length));
     }
 }
+
+/// The run's instant `now` as code reads it in the domain it is written in: the run has one time, whose microseconds
+/// each of them counts.
+fn read_as<D: Deadlines>(now: RunInstant) -> DomainInstant<D> {
+    DomainInstant::from_micros(now.as_micros())
+}
+
+/// The length `asked` of code's own domain as the run's.
+const fn of_the_run<D>(asked: DomainDuration<D>) -> RunDuration {
+    RunDuration::from_micros(asked.as_micros())
+}
+
+/// How far one reading moves the time.
+const A_READING: RunDuration = RunDuration::from_micros(1);
 
 /// The run's time as a clock that moves a microsecond at each reading, and
 /// whose readings in a row stand in the record ([`JournalLog::read_time`]).
@@ -151,7 +175,7 @@ pub struct ReadTime<'log, A: Answers, M = Unmarked> {
 /// keeps, and the run has one time.
 impl<D: Deadlines, A: Answers, M: Copy> Clock<D> for ReadTime<'_, A, M> {
     fn now(&self) -> DomainInstant<D> {
-        DomainInstant::from_micros(u64::from(self.log.reading()))
+        read_as(self.log.reading())
     }
 }
 
@@ -159,7 +183,7 @@ impl<D: Deadlines, A: Answers, M: Copy> Clock<D> for ReadTime<'_, A, M> {
 #[derive(Clone, Copy)]
 struct Readings {
     /// The first one's time.
-    from: u32,
+    from: RunInstant,
     /// The entries of the record behind the last one: while there are no more, the next
     /// reading is of this row, and the record's last entry is its own where it has one.
     entries: usize,
@@ -492,14 +516,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// and the time moves past it.
     pub fn held(&self, length: RunDuration) {
         self.stand(Between::Asked(Asked::Hold(length)));
-        self.pass(length.as_micros());
-    }
-
-    /// Move the time on by `micros`, no further than its range's end.
-    fn pass(&self, micros: u64) {
-        let left = u32::MAX.wrapping_sub(self.time.now());
-        self.time
-            .advance(u32::try_from(micros).map_or(left, |micros| micros.min(left)));
+        self.time.advance(length);
     }
 
     /// The run's time for code that reads its clock until an instant has come
@@ -514,17 +531,16 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 
     /// The time of a reading of [`ReadTime`], which moves the time on and
     /// stands in the record with those before it.
-    fn reading(&self) -> u32 {
+    fn reading(&self) -> RunInstant {
         let now = self.time.now();
-        self.time.advance(1);
+        self.time.advance(A_READING);
         let entries = self.count_entries();
         let from = match self.readings.get() {
             Some(row) if row.entries == entries => row.from,
             _ => now,
         };
         if from != now {
-            let length = RunDuration::from_micros(u64::from(now.wrapping_sub(from)));
-            self.spun(length);
+            self.spun(now.saturating_duration_since(from));
         }
         self.readings.set(Some(Readings {
             from,
@@ -663,14 +679,14 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// recorded as a placement's is: for a reader that reaches the
     /// memories by address ([`Self::block_at`]).
     pub fn read_at(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
-        self.read(memory.index, offset, width)
+        self.read(memory, offset, width)
     }
 
     /// A write of `value` of `width` at byte `offset` of `memory`, kept and
     /// recorded as a placement's is: for a reader that reaches the memories
     /// by address ([`Self::block_at`]).
     pub fn write_at(&self, memory: JournalBlock, offset: Offset, width: Width, value: u32) {
-        self.write(memory.index, offset, width, value);
+        self.write(memory, offset, width, value);
     }
 
     fn count_accesses(&self) -> usize {
@@ -687,21 +703,23 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         self.count_accesses().saturating_add(count)
     }
 
-    fn region(&self, index: usize) -> Region {
-        self.memories
-            .get(index)
-            .map_or(UNHELD, |memory| memory.region)
+    fn memory(&self, block: JournalBlock) -> Option<&Memory> {
+        self.memories.get(block.index)
     }
 
-    /// The models' answer to a read of `width` at `offset` of the memory
-    /// `index`, at the run's time.
-    fn answer(&self, index: usize, offset: Offset, width: Width) -> u32 {
+    fn region(&self, block: JournalBlock) -> Region {
+        self.memory(block).map_or(UNHELD, |memory| memory.region)
+    }
+
+    /// The models' answer to a read of `width` at `offset` of `memory`,
+    /// at the run's time.
+    fn answer(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
         let read = Read {
-            region: self.region(index),
+            region: self.region(memory),
             offset,
             width,
-            now: self.instant(),
-            written: value_at(self.memories.get(index), offset, width),
+            now: self.time.now(),
+            written: value_at(self.memory(memory), offset, width),
         };
         match width {
             Width::Word => self.answers.answer(&read),
@@ -712,17 +730,12 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// A read of a wait's sample: answered by the models as every read is,
     /// and not recorded. Its reader counts it.
     pub fn sample_at(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
-        self.answer(memory.index, offset, width)
+        self.answer(memory, offset, width)
     }
 
-    /// The run's time now, as a device model is told it.
-    fn instant(&self) -> RunInstant {
-        RunInstant::from_micros(u64::from(self.time.now()))
-    }
-
-    fn read(&self, index: usize, offset: Offset, width: Width) -> u32 {
-        let value = self.answer(index, offset, width);
-        let region = self.region(index);
+    fn read(&self, memory: JournalBlock, offset: Offset, width: Width) -> u32 {
+        let value = self.answer(memory, offset, width);
+        let region = self.region(memory);
         let mut accesses = self.accesses.take();
         accesses.push(Access {
             region,
@@ -735,23 +748,22 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         value
     }
 
-    fn write(&self, index: usize, offset: Offset, width: Width, value: u32) {
+    fn write(&self, memory: JournalBlock, offset: Offset, width: Width, value: u32) {
         let value = match width {
             Width::Word => value,
             Width::Byte => value & 0xff,
         };
         let word = self
-            .memories
-            .get(index)
+            .memory(memory)
             .and_then(|memory| word_at(memory, offset));
-        let region = self.region(index);
+        let region = self.region(memory);
         let mut told = Write {
             region,
             offset,
             width,
             value,
             word: 0,
-            now: self.instant(),
+            now: self.time.now(),
         };
         if let Some(word) = word {
             told.word = match width {
@@ -782,7 +794,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
     type Counter = RunSteps;
     fn begin(&self, ask: Ask) -> oer_portable_values_counter::Ticks<Self::Counter> {
-        let length = |limit: SettleLimit| RunDuration::from_micros(limit.limit().as_micros());
+        let length = |limit: SettleLimit| of_the_run(limit.limit());
         self.stand(Between::Asked(match ask {
             Ask::Hold(limit) => Asked::Hold(length(limit)),
             Ask::Poll(limit) => Asked::Poll(length(limit)),
@@ -795,16 +807,17 @@ impl<A: Answers, M: Copy> SettleCounter for JournalLog<A, M> {
     }
 
     fn sample(&self) -> oer_portable_values_counter::Reading<Self::Counter> {
-        let now = self.time.now();
-        self.time.advance(1);
-        oer_portable_values_counter::Reading::new(now)
+        let [b0, b1, b2, b3, ..] = self.time.now().as_micros().to_le_bytes();
+        self.time.advance(A_READING);
+        // The counter has 32 bits, as a hart's: its steps are counted over its wrap.
+        oer_portable_values_counter::Reading::new(u32::from_le_bytes([b0, b1, b2, b3]))
     }
 }
 
 /// The run's clock; a reading does not move it.
 impl<A: Answers, M: Copy> Clock for JournalLog<A, M> {
     fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.time.now()))
+        read_as(self.time.now())
     }
 }
 
@@ -814,12 +827,8 @@ impl<A: Answers, M: Copy> Clock for JournalLog<A, M> {
 impl<A: Answers, M: Copy> Timer for JournalLog<A, M> {
     async fn wait_until(&self, deadline: Instant) {
         let length = deadline.saturating_duration_since(Clock::now(self));
-        self.stand(Between::Asked(Asked::Wait(RunDuration::from_micros(
-            length.as_micros(),
-        ))));
-        // A wait past the time's range is a test's error, seen in the record;
-        // the time stops at the range's end.
-        self.pass(length.as_micros());
+        self.stand(Between::Asked(Asked::Wait(of_the_run(length))));
+        self.time.advance(of_the_run(length));
     }
 }
 
@@ -827,25 +836,24 @@ impl<A: Answers, M: Copy> Hook for JournalLog<A, M> {
     type Memory = JournalBlock;
 
     fn bytes(&self, memory: JournalBlock) -> usize {
-        self.memories
-            .get(memory.index)
+        self.memory(memory)
             .map_or(0, |memory| memory.words.len().saturating_mul(4))
     }
 
     fn load(&self, memory: JournalBlock, offset: usize) -> u32 {
-        self.read(memory.index, handed(offset), Width::Word)
+        self.read(memory, handed(offset), Width::Word)
     }
 
     fn store(&self, memory: JournalBlock, offset: usize, value: u32) {
-        self.write(memory.index, handed(offset), Width::Word, value);
+        self.write(memory, handed(offset), Width::Word, value);
     }
 
     fn load_byte(&self, memory: JournalBlock, offset: usize) -> u32 {
-        self.read(memory.index, handed(offset), Width::Byte)
+        self.read(memory, handed(offset), Width::Byte)
     }
 
     fn store_byte(&self, memory: JournalBlock, offset: usize, value: u32) {
-        self.write(memory.index, handed(offset), Width::Byte, value);
+        self.write(memory, handed(offset), Width::Byte, value);
     }
 
     fn fence(&self, fence: Fence) {

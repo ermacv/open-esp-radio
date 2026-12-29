@@ -1,6 +1,7 @@
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -172,7 +173,7 @@ fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
                                     .expect("a host serves TXRF")
                                     .place(value)
                                     .expect("the value fits its field"),
-                                poll(counter, 20),
+                                poll(counter, Duration::from_micros(20)),
                             )
                             .expect("the host idles");
                         }
