@@ -5,7 +5,7 @@
 //! `mepc`, `mtval`, `ra`, `sp` and `mscratch` as the trap left them, which
 //! the next boot reports as `fatal_exception`. After that stop the chip's port adds what the trap
 //! frame cannot hold ([`Observed`]): the hart's pending sources and its trap vector registers.
-//! The record states whether the other hart was stopped meanwhile.
+//! The record states whether the other hart confirmed its stop.
 //!
 //! They are the supplement of the exception's own record: written beside it and read with
 //! it, so they are never another trap's. A fault before they are whole leaves the record without

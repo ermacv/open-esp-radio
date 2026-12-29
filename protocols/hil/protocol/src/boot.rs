@@ -163,8 +163,9 @@ pub struct TrapState {
 /// The interrupt controller as an exception hook read it after the trap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub struct TrapObservation {
-    /// Whether the other hart was stopped for the reads.
-    pub stopped: bool,
+    /// Whether the other hart confirmed its stop before the reads. One that did not may stand all
+    /// the same.
+    pub stop_confirmed: bool,
     pub mtvec: u32,
     pub mtvt: u32,
     /// The sources pending on the trapping hart, one bit each.

@@ -5,7 +5,7 @@ use oer_protocols_host_link_line::Bare;
 use super::*;
 
 const OBSERVED: Observed = Observed {
-    stopped: true,
+    stop_confirmed: true,
     mtvec: 0x4000_0003,
     mtvt: 0x4000_0400,
     pending: [1, 0, 1 << 7, 0, 0, 1 << 31],
