@@ -393,7 +393,9 @@ fn parts<A: Answers, M: Copy>(
             modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
                 modem_lpcon_phy_tick,
             ),
-            lp_aon_radio_clock,
+            rtc_slow_clock: oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock::new(
+                lp_aon_radio_clock,
+            ),
             lp_aon_clkrst,
             phy_memory,
             phy_nrx_recovered_gaps,

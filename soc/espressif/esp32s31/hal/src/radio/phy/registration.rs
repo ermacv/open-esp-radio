@@ -6,6 +6,8 @@
 //! radio root and travels with each route, so epochs never repeat across
 //! route changes within one boot.
 
+use core::num::NonZeroU32;
+
 /// Identity of one PHY registration on the unique radio-PHY partition.
 ///
 /// A registration issues a new epoch before it touches hardware. The epoch
@@ -15,7 +17,7 @@
 /// The value is 32 bits wide so that the registered PHY owners carrying it
 /// keep their size; those owners live inside reviewed async stack frames.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRegistrationEpoch(core::num::NonZeroU32);
+pub struct PhyRegistrationEpoch(NonZeroU32);
 
 impl PhyRegistrationEpoch {
     /// Opaque epoch observation for retained fault diagnostics.
@@ -50,21 +52,61 @@ impl PhyRegistrationGrant {
 /// One word holds the last issued epoch in its low 31 bits and whether that
 /// epoch is current in its top bit.
 #[derive(Debug)]
-pub(crate) struct PhyRegistration(oer_soc_espressif_family_radio_power::epoch::Registration);
+pub(crate) struct PhyRegistration(u32);
+
 impl PhyRegistration {
+    const CURRENT: u32 = 1 << 31;
+    const COUNTER: u32 = Self::CURRENT - 1;
+
     pub(crate) const fn new() -> Self {
-        Self(oer_soc_espressif_family_radio_power::epoch::Registration::new())
+        Self(0)
     }
+
+    const fn issued(&self) -> u32 {
+        self.0 & Self::COUNTER
+    }
+
     pub(crate) fn begin(&mut self) -> PhyRegistrationEpoch {
-        PhyRegistrationEpoch(self.0.begin())
+        // Thirty-one bits: a full calibration a registration bounds how many a boot can have. The
+        // wrap skips zero.
+        let next = self.issued().wrapping_add(1) & Self::COUNTER;
+        let issued = NonZeroU32::new(next).unwrap_or(NonZeroU32::MIN);
+        self.0 = issued.get() | Self::CURRENT;
+        PhyRegistrationEpoch(issued)
     }
+
     pub(crate) const fn current(&self) -> Option<PhyRegistrationEpoch> {
-        match self.0.current() {
+        if self.0 & Self::CURRENT == 0 {
+            return None;
+        }
+        match NonZeroU32::new(self.issued()) {
             Some(epoch) => Some(PhyRegistrationEpoch(epoch)),
             None => None,
         }
     }
+
     pub(crate) const fn retired(self) -> Self {
-        Self(self.0.retired())
+        Self(self.issued())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retirement_preserves_the_counter_and_wrap_skips_zero() {
+        let mut registration = PhyRegistration::new();
+        assert_eq!(registration.current(), None);
+        let first = registration.begin();
+        assert_eq!(first.get(), 1);
+        assert_eq!(registration.current(), Some(first));
+        let mut retired = registration.retired();
+        assert_eq!(retired.current(), None);
+        assert_eq!(retired.begin().get(), 2);
+        let mut wrapping = PhyRegistration(PhyRegistration::CURRENT | PhyRegistration::COUNTER);
+        let wrapped = wrapping.begin();
+        assert_eq!(wrapped.get(), 1);
+        assert_eq!(wrapping.current(), Some(wrapped));
     }
 }

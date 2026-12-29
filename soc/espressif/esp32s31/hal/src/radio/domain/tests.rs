@@ -239,3 +239,33 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
         "the clock goes on and off where nobody else holds it"
     );
 }
+
+/// Wi-Fi's low-power clock follows the RTC's slow clock: the crystal where it runs from it, and the
+/// oscillator for every other source, one with no name among them. Bits 25:23 hold it.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_WIFI_LOW_POWER_CLOCK.
+#[test]
+fn wifi_s_low_power_clock_follows_the_rtc_s() {
+    use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
+    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
+
+    for (code, crystal) in [(0, false), (1, true), (2, false), (7, false)] {
+        let mut log = JournalLog::<AsWritten, Unmarked>::new(AsWritten);
+        let memories = RadioMemories::new(&mut log, code << 23);
+        let selected = with_domain(&log, memories, |mut radio| {
+            let _powered = radio.hold_wifi().power_up();
+            let word = radio
+                .registers()
+                .radio_phy
+                .peripherals
+                .modem_lpcon_power
+                .wifi();
+            (
+                word.clk_wifipwr_lp_sel_xtal32k(),
+                word.clk_wifipwr_lp_sel_osc_slow(),
+            )
+        })
+        .expect("each memory holds its block's window");
+        assert_eq!(selected, (crystal, !crystal), "code {code}");
+    }
+}
