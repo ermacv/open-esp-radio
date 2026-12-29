@@ -172,6 +172,38 @@ pub enum End {
     },
     /// An analog register behind the bus.
     Byte { address: Analog, byte: u8 },
+    /// In an expectation alone: a word that the hardware writes and no side does, as the last read of the stretch
+    /// found it. Its bits of `lanes` hold a value from `least` to `greatest`, the others are `rest`.
+    Found {
+        region: Region,
+        offset: Offset,
+        lanes: u32,
+        least: u32,
+        greatest: u32,
+        rest: u32,
+    },
+}
+
+/// The word that `step`, a read of `offset` in `region`, found.
+pub fn found_at(step: &Step, region: Region, offset: Offset) -> Option<u32> {
+    match step {
+        Step::Access(access)
+            if access.direction == Direction::Read
+                && (access.region, access.offset) == (region, offset) =>
+        {
+            Some(access.value)
+        }
+        _ => None,
+    }
+}
+
+/// The last read of `offset` in `region` among `steps`.
+fn last_read(steps: &[Step], region: Region, offset: Offset) -> Option<Step> {
+    steps
+        .iter()
+        .rev()
+        .find(|step| found_at(step, region, offset).is_some())
+        .copied()
 }
 
 impl End {
@@ -207,8 +239,39 @@ impl End {
         }
     }
 
+    /// Whether the last read of `steps` found the word as a [`Self::Found`] says; what a stretch writes is no matter
+    /// of this.
+    fn is_found_by(&self, steps: &[Step]) -> bool {
+        let Self::Found {
+            region,
+            offset,
+            lanes,
+            least,
+            greatest,
+            rest,
+        } = *self
+        else {
+            return true;
+        };
+        last_read(steps, region, offset)
+            .and_then(|step| found_at(&step, region, offset))
+            .is_some_and(|word| {
+                (least..=greatest).contains(&(word & lanes)) && word & !lanes == rest
+            })
+    }
+
     fn text(&self) -> String {
         match self {
+            Self::Found {
+                region,
+                offset,
+                least,
+                greatest,
+                ..
+            } => format!(
+                "the last read of {}+{offset:#05x} finds {least:#x} to {greatest:#x}",
+                region.name()
+            ),
             Self::Word {
                 region,
                 offset,
@@ -454,7 +517,14 @@ fn own_matched(
             continue;
         }
         let made = ours.get(at..end).unwrap_or_default();
-        let tried = match parted_end(&self::left(made, next), left, &again) {
+        let misfound = left.iter().find_map(|step| match step {
+            Step::Ends(end @ End::Found { region, offset, .. }) if !end.is_found_by(made) => {
+                Some((last_read(made, *region, *offset), Some(*step)))
+            }
+            _ => None,
+        });
+        let parted = misfound.or_else(|| parted_end(&self::left(made, next), left, &again));
+        let tried = match parted {
             Some((ours, expected)) => Err(Box::new(Departure {
                 at: end,
                 ours,
@@ -484,6 +554,7 @@ fn parted_end(
     let expected: Vec<End> = expected
         .iter()
         .filter_map(|step| match step {
+            Step::Ends(End::Found { .. }) => None,
             Step::Ends(end) if !again.iter().any(|one| one.of_one_place(end)) => Some(*end),
             _ => None,
         })
