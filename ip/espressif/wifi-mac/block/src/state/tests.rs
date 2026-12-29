@@ -2,14 +2,12 @@
 //! reset's line stands among the accesses as a mark.
 
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_portable_machine_mmio::{Block, Fence, Placement, ResetLine, hook::Hooked};
+use oer_portable_machine_mmio::{Block, Fence, Placement, ResetLine, Shut, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, OneBlock, Read, RunDuration, compare_runs};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
 use oer_portable_time_values::Duration;
 
-use super::{
-    Addresses, AtReset, Beside, BusClocked, Look, Open, Prepared, Ready, Starting, Unreset,
-};
+use super::{Addresses, AtReset, Beside, Look, Open, Prepared, Ready, Starting, Unreset};
 use crate::receive::tests::{Unit, region};
 use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
 use crate::registers::{
@@ -87,7 +85,10 @@ fn a_reset_is_a_pulse_of_the_line_and_a_start_switches_the_walker_off_first() {
     same(
         |log, mac, walker| {
             let reset = Unreset::of_modelled(mac).first_reset(&Reset(log));
-            let _starting = reset.start(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
+            let _starting = reset.start(&mut ReceiveWalker::new(
+                Shut::new(walker),
+                Limits::round(0..0),
+            ));
         },
         |log, mut mac, mut walker| {
             log.mark(Line::Held);
@@ -131,10 +132,10 @@ impl<P: Placement> Beside<P> for Asked<'_> {
         self.0.mark(Line::Delay);
         DELAY
     }
-    fn low_rate_off(&mut self, _bus: BusClocked<'_, P>) {
+    fn low_rate_off(&mut self, _mac: &Mac<P>) {
         self.0.mark(Line::LowRateOff);
     }
-    fn follow_slow_clock(&mut self) {
+    fn follow_slow_clock(&mut self, _mac: &Mac<P>) {
         self.0.mark(Line::SlowClock);
     }
 }
@@ -154,7 +155,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
                 station: STATION,
                 access_point: ACCESS_POINT,
             };
-            let mut walker = ReceiveWalker::new(walker, Limits::round(0..0));
+            let mut walker = ReceiveWalker::new(Shut::new(walker), Limits::round(0..0));
             let _prepared = Ready(mac).configure(
                 &mut walker,
                 &mut Asked(log),
@@ -227,8 +228,10 @@ fn an_opening_writes_the_powers_before_the_gates() {
 fn a_halted_mac_is_reset_behind_the_edge_the_banks_and_the_request() {
     same(
         |log, mac, walker| {
-            let edge =
-                WalkerEdge::of_modelled_ring(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
+            let edge = WalkerEdge::of_modelled_ring(&mut ReceiveWalker::new(
+                Shut::new(walker),
+                Limits::round(0..0),
+            ));
             let halted = Open::of_modelled(mac).halt(edge, log);
             let _reset: AtReset<_> = halted.reset(&Reset(log));
         },

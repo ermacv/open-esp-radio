@@ -3,7 +3,9 @@
 //! This module contains only semantic operations used before and around the
 //! RF initializer. Numeric MMIO identities stay in the generated PAC.
 
-use crate::{phy_pac_mut, system::owner::SharedPhyAccess};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick;
+
+use crate::system::owner::{SharedPhyAccess, clocked_blocks_mut};
 
 /// Configure the fixed ESP32-S31 40 MHz crystal-derived tick value.
 ///
@@ -12,8 +14,6 @@ use crate::{phy_pac_mut, system::owner::SharedPhyAccess};
 /// chip contract fixes the crystal at 40 MHz. The shared route-owned PAC
 /// performs one preserving generated transaction with no platform side door.
 pub fn configure_fixed_xtal_40mhz(registers: &mut impl SharedPhyAccess) {
-    phy_pac_mut(registers)
-        .peripherals
-        .modem_lpcon_phy_tick
-        .count_40mhz_crystal();
+    let (blocks, phy) = clocked_blocks_mut(registers);
+    PhyTick::new(blocks.modem_lpcon_phy_tick.opened(phy)).count_40mhz_crystal();
 }

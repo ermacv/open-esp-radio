@@ -7,7 +7,7 @@
 //!
 //! - [`WifiPowerWords`]: the four TSFs' words, the station's TBTT, the slow clock's calibration, the
 //!   register DMA's link and the beacon's priorities, with the life of the timers that run in them;
-//! - [`MacPowerInterruptRegisters`]: Wi-Fi's interrupt bank;
+//! - [`MacPowerInterruptRegisters`]: Wi-Fi's interrupt bank, [`ShutPowerInterrupts`] at rest;
 //! - [`MacLocalTime`]: the read of the free-running counter.
 //!
 //! No operation waits. When one may be called is its caller's: the words answer behind the block's
@@ -42,7 +42,7 @@ mod wifi;
 pub use beacon::{RxBeaconPriority, RxBeaconSpan};
 pub use interrupt::{
     MacPowerInterruptCause, MacPowerInterruptObservation, MacPowerInterruptRegisters,
-    MacPowerInterruptSnapshot,
+    MacPowerInterruptSnapshot, ShutPowerInterrupts,
 };
 pub use local_time::{MAC_TIME_RATE, MacLocalTime, MacTime};
 pub use slow_clock::SlowClockPeriod;
@@ -50,4 +50,4 @@ pub use tsf::{
     AccessPointTsf, AccessPointTsfInstant, StaTbttInterval, StaTbttLead, StaTbttLeads,
     StaTbttSchedule, StationTsf, StationTsfInstant,
 };
-pub use wifi::WifiPowerWords;
+pub use wifi::{TimersMayRun, WifiPowerWords};

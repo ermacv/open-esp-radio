@@ -16,9 +16,6 @@ impl oer_portable_machine_mmio::Instance for Unit {
 
 pub type Placed<'l, A> = Hooked<'l, JournalLog<A>, Unit>;
 
-/// The receive block's clock, which a journal's memory does not ask for.
-pub struct Clock;
-
 /// The divisions of the block, each over the words of one memory.
 pub struct Baseband<'l, A: Answers> {
     pub agc: Agc<Placed<'l, A>>,

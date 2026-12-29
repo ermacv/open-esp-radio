@@ -29,7 +29,7 @@ fn the_bank_opens_without_what_was_latched() {
     for fill in [0, 0x5a5a_5a5a] {
         let mut steps = Vec::new();
         over(fill, |log, MacParts { mut access, .. }| {
-            let power = access.power_interrupts();
+            let mut power = access.power_interrupts();
             power.mask_all_power_interrupts();
             power.clear_standing_power_interrupts();
             power.enable_station_tbtt_interrupt();

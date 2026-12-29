@@ -61,7 +61,7 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
 ) -> crate::radio::ieee80211::client::WifiOff<JournalPlaces<'l, A, M>> {
     crate::radio::ieee80211::client::WifiOff::of_registers(
         RadioAccess::hooked(log)
-            .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of(mac.into_modelled())),
+            .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of_modelled(mac.into_modelled())),
     )
 }
 

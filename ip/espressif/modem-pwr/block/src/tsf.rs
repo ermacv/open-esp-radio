@@ -7,7 +7,7 @@ use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_time_values::{DomainDuration, DomainInstant};
 use oer_portable_values_bounded::bits::U32;
 
-use crate::WifiPowerWords;
+use crate::registers::WifiWords;
 
 /// The clock of the station's TSF: microseconds, set from its access point's Timestamp.
 ///
@@ -90,7 +90,7 @@ const fn tsf_words(at: StationTsfInstant) -> (u32, u32) {
     )
 }
 
-impl<P: Placement> WifiPowerWords<P> {
+impl<P: Placement> WifiWords<P> {
     /// Return one coherent access-point TSF snapshot.
     ///
     /// The exclusive register owner covers select, both shared readback
@@ -103,7 +103,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// selector using a fresh control read. The reviewed field is published
     /// as SNAPSHOT_SOFTAP_TSF; the words are shared with the station snapshot.
     pub fn access_point_tsf(&mut self) -> AccessPointTsfInstant {
-        let registers = &mut self.words;
+        let registers = &mut *self;
         registers.modify_tsf_load_control(|w| {
             w.set_snapshot_softap_tsf(crate::registers::dictionaries::Snapshot::Selected);
         });
@@ -123,7 +123,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// pointers are present in this production specialization.
     pub fn station_tsf(&mut self) -> StationTsfInstant {
         use crate::registers::dictionaries::Snapshot;
-        let registers = &mut self.words;
+        let registers = &mut *self;
         registers.modify_tsf_load_control(|w| {
             w.set_snapshot_station_tsf(Snapshot::Selected);
         });
@@ -142,7 +142,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// `0x2010_d814` through a fresh-read RMW.
     pub fn set_station_tsf(&mut self, at: StationTsfInstant) {
         let (low, high) = tsf_words(at);
-        let load = &mut self.words;
+        let load = &mut *self;
         load.write_value_low(|w| {
             w.set_value(low);
         });
@@ -161,7 +161,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// performs two fresh-read RMWs at `0x2010_d858`: first it sets bits 27
     /// and 31, then it replaces bits 22:19 with one.
     pub fn enable_station_tsf(&mut self) {
-        let control = &mut self.words;
+        let control = &mut *self;
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tsf_enable_low().set_sta_tsf_enable_high();
         });
@@ -177,7 +177,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// fresh-read RMWs of [`Self::enable_station_tsf`] undone in its order:
     /// bits 31 and 27 at `0x2010_d858` cleared, then bits 22:19.
     pub fn stop_station_tsf(&mut self) {
-        let control = &mut self.words;
+        let control = &mut *self;
         control.modify_sta_tsf_control(|w| {
             w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
         });
@@ -201,29 +201,29 @@ impl<P: Placement> WifiPowerWords<P> {
     /// the event.
     pub fn start_station_tbtt(&mut self, schedule: StaTbttSchedule) {
         self.stop_station_tbtt();
-        self.words.modify_sta_tsf_control(|w| {
+        self.modify_sta_tsf_control(|w| {
             w.set_sta_tbtt_enable(crate::registers::dictionaries::Run::Running);
         });
 
         self.set_station_tbtt_interval(schedule.interval);
         // SOURCE(esp32s31): the masked `publish_station_tbtt_target` transaction keeps
         // bits 31:26 and replaces TSF bits 35:10 (BLOB_LIBPP_HAL_TSF).
-        self.words.modify_target(|w| {
+        self.modify_target(|w| {
             w.set_tsf_bits_35_10_window(schedule.first.as_micros());
         });
-        self.words.modify_tsf_load_control(|w| {
+        self.modify_tsf_load_control(|w| {
             w.set_load_station_tbtt_target();
         });
         self.set_station_tbtt_leads(schedule.leads);
 
-        let rtc = &mut self.words;
+        let rtc = &mut *self;
         rtc.modify_soc_wakeup_clear(|w| {
             w.set_clear_request();
         });
-        self.words.modify_wakeup_signal_clear(|w| {
+        self.modify_wakeup_signal_clear(|w| {
             w.set_clear();
         });
-        self.words.order(Fence::All);
+        self.order(Fence::All);
     }
 
     /// Stop the station TBTT.
@@ -231,7 +231,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// SOURCE(esp32s31): complete pinned `libpp[hal_tsf.o]::hal_disable_sta_tbtt`
     /// clears bit 26 at `0x2010_d858`.
     pub fn stop_station_tbtt(&mut self) {
-        let control = &mut self.words;
+        let control = &mut *self;
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tbtt_enable(crate::registers::dictionaries::Run::Stopped);
         });
@@ -245,7 +245,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// `0x2010_d858`, then `hal_set_sta_light_sleep_wake_ahead_time`, which
     /// replaces bits 31:16 at `0x2010_d840`.
     pub fn set_station_tbtt_leads(&mut self, StaTbttLeads { event, wake }: StaTbttLeads) {
-        let rtc = &mut self.words;
+        let rtc = &mut *self;
         rtc.modify_sta_tsf_control(|w| {
             w.set_sta_tbtt_ahead_time(event.0);
         });
@@ -261,7 +261,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// replaces bits 25:0 at `0x2010_d85c` with the interval in microseconds
     /// shifted right by ten: the interval in time units.
     pub fn set_station_tbtt_interval(&mut self, interval: StaTbttInterval) {
-        self.words.modify_sta_tbtt_interval(|w| {
+        self.modify_sta_tbtt_interval(|w| {
             w.set_interval_tsf_bits_35_10(interval.field());
         });
     }

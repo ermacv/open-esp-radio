@@ -43,21 +43,24 @@
 //! touches Wi-Fi registers only.
 
 use core::mem::MaybeUninit;
-use oer_ip_espressif_modem_pwr_block::WifiPowerWords;
+use oer_ip_espressif_modem_pwr_block::registers::WifiWords;
 use oer_ip_espressif_wifi_mac_block::{
     AtReset, Halted, Off, Open, Prepared, Ready, Starting, TxPowerTable, Unreset,
     receive::{RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled, WalkerStart},
     transmit::{Sends, Silent, TxQueues},
 };
+use oer_portable_machine_mmio::On;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::registers::{MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters};
+use crate::radio::domain::WifiBusHeld;
+use crate::radio::ieee80211::registers::{
+    MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters, WithMac,
+};
 use crate::radio::phy::PhyChannelWidth;
 use crate::radio::places::{ChipPlaces, RadioPlaces};
 use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
-use oer_soc_espressif_esp32s31_pac::instances;
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
 /// is on. The registered PHY's guard is one; a host test's is the domain
@@ -156,7 +159,11 @@ impl<M: RadioPlaces> WifiOff<M> {
     ) -> (Self, T) {
         let Self { mac } = self;
         let (level, mac) = Level::up(over, mac);
-        let (mac, out) = body(&mut WifiOn { over: level.over }, mac).await;
+        let mut on = WifiOn {
+            over: level.over,
+            bus: WifiBusHeld::by_a_module(),
+        };
+        let (mac, out) = body(&mut on, mac).await;
         (Self { mac }, out)
     }
 }
@@ -187,12 +194,28 @@ impl<R: LendsRadio> Drop for Level<'_, R> {
 #[must_use = "Wi-Fi is on for the length of its body"]
 pub struct WifiOn<'r, R: LendsRadio> {
     over: &'r mut R,
+    /// Its module is held for the length of its body.
+    bus: WifiBusHeld,
 }
 
 impl<R: LendsRadio> WifiOn<'_, R> {
     /// What Wi-Fi is on over: the registered PHY.
     pub fn over(&mut self) -> &mut R {
         self.over
+    }
+
+    /// The same, with the proof that Wi-Fi's register bus is open: a tuning for Wi-Fi asks for it, since it writes Wi-Fi's
+    /// own words. It is lent no longer than this borrow, so no longer than Wi-Fi is on.
+    ///
+    /// ```compile_fail,E0515
+    /// use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOn};
+    /// fn kept<R: LendsRadio>(mut on: WifiOn<'_, R>) -> &'static WifiBusHeld {
+    ///     on.over_and_bus().1
+    /// }
+    /// ```
+    pub const fn over_and_bus(&mut self) -> (&mut R, &WifiBusHeld) {
+        (self.over, &self.bus)
     }
 
     /// The first reset of the MAC's block since its clocks came on, and the
@@ -210,7 +233,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         mac.bring(|mac| {
             self.over
                 .radio()
-                .reset_wifi_mac_block(width, |line| mac.first_reset(line))
+                .reset_wifi_mac_block(width, &self.bus, |line| mac.first_reset(line))
         })
     }
 
@@ -239,7 +262,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         let mut mac = halted.bring(|mac| {
             self.over
                 .radio()
-                .reset_wifi_mac_block(width, |line| mac.reset(line))
+                .reset_wifi_mac_block(width, &self.bus, |line| mac.reset(line))
         });
         mac.erase_keys();
         mac
@@ -408,8 +431,8 @@ pub type OpenMac<M = ChipPlaces, Q = Sends> = RadioAccess<M, Open<<M as RadioPla
 
 impl<M: RadioPlaces> RadioAccess<M, Open<M::WifiMac>> {
     /// The core is open: the MAC's timers may run.
-    const fn timers_may_run(mut self) -> Self {
-        self.power.open_timers();
+    fn timers_may_run(mut self) -> Self {
+        self.power.open_timers(WithMac::of(&self.mac));
         self
     }
 
@@ -434,13 +457,13 @@ impl<M: RadioPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
 
     /// Wi-Fi's words of `MODEM_PWR`, lent: the two TSFs, the station's TBTT, the beacon's window and
     /// its priorities.
-    pub const fn power_words(&mut self) -> &mut WifiPowerWords<M::At<instances::ModemPwr>> {
-        &mut self.power
+    pub fn power_words(&mut self) -> WifiWords<On<'_, M::ModemPwr>> {
+        self.power.opened(WithMac::of(&self.mac))
     }
 
     /// The WDEVPWR interrupt bank, lent: closed since Wi-Fi came up, but for what a run opens.
-    pub const fn power_interrupts(&mut self) -> &mut MacPowerInterrupts<M> {
-        &mut self.power_interrupts
+    pub fn power_interrupts(&mut self) -> MacPowerInterrupts<'_, M> {
+        self.power_interrupts.opened(WithMac::of(&self.mac))
     }
 
     /// Publish a receive ring of `parts` over this MAC, in its `place`
@@ -485,7 +508,7 @@ impl<M: RadioPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
     /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
     pub fn resume(&mut self) {
         self.mac.release_stop_without_power_save();
-        self.power.select_wifi_no_power_save_regdma_link();
+        self.power_words().select_wifi_no_power_save_regdma_link();
     }
 
     /// Halt the MAC after the walker's `edge`: its timers stopped, which the block's reset does
@@ -556,7 +579,10 @@ impl<'r, R: LendsRadio> WifiOn<'r, R> {
     /// Wi-Fi taken as on over `over`, for a run over a journal: nothing is
     /// written for it.
     pub const fn for_journal(over: &'r mut R) -> Self {
-        Self { over }
+        Self {
+            over,
+            bus: WifiBusHeld::by_a_module(),
+        }
     }
 }
 
@@ -564,7 +590,7 @@ impl<'r, R: LendsRadio> WifiOn<'r, R> {
 impl<M: RadioPlaces> RadioAccess<M, Open<M::WifiMac>> {
     /// `access` taken as an open MAC, for a run over a journal: nothing is
     /// written for it.
-    pub const fn for_journal(access: Self) -> Self {
+    pub fn for_journal(access: Self) -> Self {
         access.timers_may_run()
     }
 }

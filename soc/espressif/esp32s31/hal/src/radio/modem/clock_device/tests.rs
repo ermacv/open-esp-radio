@@ -2,7 +2,8 @@
 //! vendor's order, written out.
 
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_family_radio_modem_clock::execution::{acquire, release};
+
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources;
 
 use super::*;
 use crate::{
@@ -21,12 +22,12 @@ fn published(parts: &mut Parts<'_>) {
     parts.modem_clocks.open_register_bus();
     parts.radio_supply.gate_as_active();
     parts.modem_syscon_clocks.publish_maps();
-    parts.modem_lpcon_power.publish_maps();
+    LowPowerSources::new(parts.modem_lpcon_power.opened(&())).publish_maps();
 }
 
 /// And withdrawn, the register bus last.
 fn withdrawn(parts: &mut Parts<'_>) {
-    parts.modem_lpcon_power.empty_maps();
+    LowPowerSources::new(parts.modem_lpcon_power.opened(&())).empty_maps();
     parts.modem_syscon_clocks.empty_maps();
     parts.radio_supply.gate_as_asleep();
     parts.modem_clocks.close_register_bus();
@@ -45,8 +46,8 @@ fn held_and_released(
             fill,
             |hardware| {
                 let mut clocks = ModemClocks::new();
-                acquire(&mut clocks, module, phy_pac_mut(hardware));
-                release(&mut clocks, module, phy_pac_mut(hardware));
+                clocks.acquire(module, phy_pac_mut(hardware));
+                clocks.release(module, phy_pac_mut(hardware));
             },
             |hardware| {
                 let parts = &mut phy_pac_mut(hardware).peripherals;
@@ -70,7 +71,7 @@ fn the_phy_s_module_opens_its_clocks_behind_the_power_state_and_closes_each() {
             parts.modem_syscon_clocks.set(Gates::FrontEndCommon, on);
             parts.modem_syscon_clocks.set(Gates::FrontEndPrivate, on);
             parts.modem_clocks.run_from_pll();
-            parts.modem_lpcon_gates.set_analog_master(on);
+            LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_analog_master(on);
             parts
                 .modem_syscon_clocks
                 .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
@@ -83,7 +84,7 @@ fn the_phy_s_module_opens_its_clocks_behind_the_power_state_and_closes_each() {
             parts
                 .modem_syscon_clocks
                 .select_analog_master_source(ClkI2cMstSel160m::Default);
-            parts.modem_lpcon_gates.set_analog_master(off);
+            LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_analog_master(off);
             parts.modem_syscon_clocks.set(Gates::WifiBaseband80x1, off);
         },
     );
@@ -98,7 +99,7 @@ fn wifi_s_module_opens_the_coexistence_and_pulses_the_baseband_once() {
         ModemClockModule::Wifi,
         |parts| {
             parts.modem_clocks.run_from_pll();
-            parts.modem_lpcon_gates.set_coexistence(on);
+            LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_coexistence(on);
             parts.modem_syscon_clocks.set(Gates::WifiApb, on);
             parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, on);
             parts.modem_syscon_clocks.set(Gates::WifiMac, on);
@@ -109,7 +110,7 @@ fn wifi_s_module_opens_the_coexistence_and_pulses_the_baseband_once() {
         },
         |parts| {
             parts.modem_clocks.run_from_crystal();
-            parts.modem_lpcon_gates.set_coexistence(off);
+            LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(&())).set_coexistence(off);
             parts.modem_syscon_clocks.set(Gates::WifiApb, off);
             parts.modem_syscon_clocks.set(Gates::WifiBaseband44m, off);
             parts.modem_syscon_clocks.set(Gates::WifiMac, off);

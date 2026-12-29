@@ -34,6 +34,7 @@ pub mod radio;
 pub mod system;
 pub mod types;
 
+#[cfg(test)]
 pub(crate) use system::owner::phy_pac_mut;
 pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 

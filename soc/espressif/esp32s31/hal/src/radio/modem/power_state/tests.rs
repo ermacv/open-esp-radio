@@ -16,7 +16,10 @@ fn read<P: crate::radio::places::RadioPlaces>(
 ) {
     let parts = &registers.peripherals;
     let syscon = parts.modem_syscon_clocks.maps();
-    let lpcon = parts.modem_lpcon_power.maps();
+    let lpcon = parts
+        .modem_lpcon_power
+        .read(&ModemBusHeld(()))
+        .read_clk_conf_power_st();
     (
         parts.modem_clocks.register_bus().reg_modem_clk_en(),
         parts
@@ -48,11 +51,11 @@ fn the_last_release_writes_the_idle_values_whatever_was_there_before() {
         log.fill(fill);
         with_hardware(&log, |hardware| {
             let registers = &mut *hardware.registers;
-            registers.publish_modem_power_state();
+            let held = registers.publish_modem_power_state();
             let (bus, code, _) = read(registers);
             assert_eq!(bus, RegModemClkEn::Enabled);
             assert_eq!(code, HpActiveDigIcgModemCode::Active.into());
-            registers.withdraw_modem_power_state();
+            registers.withdraw_modem_power_state(held);
             assert_eq!(
                 read(registers),
                 (

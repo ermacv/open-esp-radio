@@ -28,7 +28,7 @@
 //! Each chip supplies its device order and module dependency sets, from its
 //! `modem/port/<chip>/modem_clock_impl.c` and the device order of
 //! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockTable`]
-//! table, and performs each edge through [`execution`].
+//! table, and performs each edge as a [`RegisterPort`].
 //!
 //! The modem's power state (the chip's ICG code and maps) is the edge of
 //! "any holder": the set leaving empty publishes it, and the set reaching
@@ -43,9 +43,6 @@
 
 #[cfg(test)]
 extern crate std;
-
-/// Physical execution over a chip register port.
-pub mod execution;
 
 use core::fmt;
 use oer_portable_values_bounded::{Member, Set};
@@ -63,77 +60,64 @@ pub trait ModemClockTable: 'static {
     fn dependencies(module: Self::Module) -> Set<Self::Dependency>;
 }
 
-/// The modules a chip's table holds, and the edge of "any holder": the set
-/// empty when none is held.
-pub struct ModemClocks<T: ModemClockTable> {
-    modules: Set<T::Module>,
+/// A chip's register atoms for the modem's edges. None can refuse.
+pub trait RegisterPort<D: Member> {
+    /// The proof that the modem's register bus is open, which the publication gives and the withdrawal takes.
+    type Bus;
+    /// Publish the active modem state and its clock maps before the first
+    /// gate of anything opens.
+    fn publish_power_state(&mut self) -> Self::Bus;
+    /// Withdraw it after the last gate of everything closed: known idle
+    /// values, nothing kept from before the publication.
+    fn withdraw_power_state(&mut self, bus: Self::Bus);
+    /// Open `dependency`'s clock.
+    fn open(&mut self, dependency: D, bus: &Self::Bus);
+    /// Close it.
+    fn close(&mut self, dependency: D, bus: &Self::Bus);
 }
 
-/// What a release did.
-#[derive(Eq, PartialEq)]
-pub enum Released<D> {
-    /// Released, other modules still held: the dependencies whose release
-    /// edge is due.
-    Held { edges: Set<D> },
-    /// Released, the last held module: its due edges, then the withdrawal
-    /// of the modem's power state.
-    Last { edges: Set<D> },
+/// The modules a chip's table holds, and beside them what the publication of the modem's power state gave: `B`, the
+/// chip's proof that the modem's register bus is open.
+pub enum ModemClocks<T: ModemClockTable, B> {
+    /// No module is held, and the modem's power state is withdrawn.
+    Idle,
+    /// These modules are held.
+    Held {
+        /// The modules, one at least.
+        modules: Set<T::Module>,
+        /// The register bus is open.
+        bus: B,
+    },
 }
 
-impl<D> Clone for Released<D> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<D> Copy for Released<D> {}
-
-impl<D: Member + fmt::Debug> fmt::Debug for Released<D> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Held { edges } => formatter
-                .debug_struct("Held")
-                .field("edges", edges)
-                .finish(),
-            Self::Last { edges } => formatter
-                .debug_struct("Last")
-                .field("edges", edges)
-                .finish(),
-        }
-    }
-}
-
-impl<T: ModemClockTable> fmt::Debug for ModemClocks<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ModemClocks")
-            .field("modules", &self.modules)
-            .finish()
-    }
-}
-
-impl<T: ModemClockTable> Default for ModemClocks<T> {
+impl<T: ModemClockTable, B> Default for ModemClocks<T, B> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: ModemClockTable> ModemClocks<T> {
+impl<T: ModemClockTable, B> ModemClocks<T, B> {
     /// No module held.
     pub const fn new() -> Self {
-        Self {
-            modules: Set::EMPTY,
+        Self::Idle
+    }
+
+    /// The modules held.
+    const fn modules(&self) -> Set<T::Module> {
+        match self {
+            Self::Idle => Set::EMPTY,
+            Self::Held { modules, .. } => *modules,
         }
     }
 
     /// Whether `module` is held.
     pub fn holds(&self, module: T::Module) -> bool {
-        self.modules.contains(module)
+        self.modules().contains(module)
     }
 
     /// Whether a held module lists `dependency`: whether its edge is on.
     pub fn on(&self, dependency: T::Dependency) -> bool {
-        Self::listed_by(self.modules).contains(dependency)
+        Self::listed_by(self.modules()).contains(dependency)
     }
 
     /// The dependencies the modules of `modules` list.
@@ -143,30 +127,58 @@ impl<T: ModemClockTable> ModemClocks<T> {
         })
     }
 
-    /// Hold `module`: the dependencies whose acquire edge is due, those it
-    /// lists that no other held module lists. The first hold of anything
-    /// publishes the modem's power state first (`publish`). The module is a guard's
-    /// that is being made, so nobody holds it.
-    pub fn acquire(&mut self, module: T::Module, publish: impl FnOnce()) -> Set<T::Dependency> {
-        if self.modules.is_empty() {
-            publish();
+    /// Hold `module` over `port`: the first hold of anything publishes the modem's power state, then
+    /// each due edge is performed, lowest device first: those of the dependencies that it lists and no other held
+    /// module does. The module is a guard's that is being made, so nobody holds it.
+    pub fn acquire<P: RegisterPort<T::Dependency, Bus = B>>(
+        &mut self,
+        module: T::Module,
+        port: &mut P,
+    ) {
+        let edges = T::dependencies(module).without(Self::listed_by(self.modules()));
+        match self {
+            Self::Idle => {
+                let bus = port.publish_power_state();
+                for dependency in edges.members() {
+                    port.open(dependency, &bus);
+                }
+                *self = Self::Held {
+                    modules: Set::of(module),
+                    bus,
+                };
+            }
+            Self::Held { modules, bus } => {
+                for dependency in edges.members() {
+                    port.open(dependency, bus);
+                }
+                *modules = modules.union(Set::of(module));
+            }
         }
-        let edges = T::dependencies(module).without(Self::listed_by(self.modules));
-        self.modules = self.modules.union(Set::of(module));
-        edges
     }
 
-    /// Release `module`: the dependencies whose release edge is due, those
-    /// it lists that no module still held lists, and whether it was the
-    /// last held module. The module is a guard's that ends, so it is held.
-    pub fn release(&mut self, module: T::Module) -> Released<T::Dependency> {
-        let rest = self.modules.without(Set::of(module));
+    /// Release `module` over `port`: each due edge is performed, lowest device first: those of the
+    /// dependencies that it lists and no module still held does. The last release of
+    /// everything then withdraws the power state. The module is a guard's that ends, so it is held; with nothing
+    /// held no edge is due.
+    pub fn release<P: RegisterPort<T::Dependency, Bus = B>>(
+        &mut self,
+        module: T::Module,
+        port: &mut P,
+    ) {
+        let rest = self.modules().without(Set::of(module));
         let edges = T::dependencies(module).without(Self::listed_by(rest));
-        self.modules = rest;
-        if rest.is_empty() {
-            Released::Last { edges }
-        } else {
-            Released::Held { edges }
+        match core::mem::replace(self, Self::Idle) {
+            Self::Idle => {}
+            Self::Held { bus, .. } => {
+                for dependency in edges.members() {
+                    port.close(dependency, &bus);
+                }
+                if rest.is_empty() {
+                    port.withdraw_power_state(bus);
+                } else {
+                    *self = Self::Held { modules: rest, bus };
+                }
+            }
         }
     }
 }

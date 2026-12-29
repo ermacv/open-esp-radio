@@ -14,7 +14,9 @@ mod clock;
 mod clock_tree;
 mod soc;
 
-pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
+pub use analog_clock::{
+    AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn, LoadersBus,
+};
 pub use clock::{
     CPU_RATES, FASTEST_CPU, MEMORY_PLL_DHREF, MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
     MEMORY_PLL_IR_CAL_ENX_CAP_SET, MEMORY_PLL_IR_CAL_EXT_CAP, SLOWEST_CPU,

@@ -5,7 +5,7 @@ use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::Host;
 
-use super::{Limits, ReceiveWalker};
+use super::{Limits, Walking};
 use crate::receive::tests::Memory;
 use crate::registers::{self, RxDma};
 
@@ -17,8 +17,8 @@ impl Words {
         Self(vec![fill; registers::SIZE.div_ceil(4)])
     }
 
-    fn walker(&mut self) -> ReceiveWalker<Host<'_>> {
-        ReceiveWalker::new(
+    fn walker(&mut self) -> Walking<Host<'_>> {
+        Walking(
             RxDma::host(&mut self.0).expect("the block's words"),
             Limits::round(0x2f00_70d4..0x2f00_9194),
         )

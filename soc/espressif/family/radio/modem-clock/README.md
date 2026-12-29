@@ -20,8 +20,9 @@ those dependencies, so the rule changes no edge.
 The accounting cannot refuse, and keeps no count, lease, slot or identity:
 the set has a place for every module. The modem's power state is the edge of
 "any holder": the set leaving empty publishes it, and the set reaching empty
-withdraws it to known idle values; a release says whether it was the last.
-Nothing found before a publication is kept.
+withdraws it to known idle values. The publication opens the modem's register bus and gives the
+chip's proof of it, which lies beside the set for as long as anything is held: each edge is lent
+it, and the withdrawal takes it. Nothing found before a publication is kept.
 
 A chip binding supplies:
 
@@ -29,7 +30,7 @@ A chip binding supplies:
   set members by `oer_portable_values_bounded::members!` (the dependencies in the
   vendor device order; each place proven its position at build time), and
   each module's dependency `Set`;
-- the physical action of each edge, through `execution`'s `RegisterPort`: the modem maps are
+- the physical action of each edge, as a `RegisterPort`: the modem maps are
   published before an acquire's first gate. None can refuse.
 
 The crate performs no MMIO. The ESP32-S31 table is in

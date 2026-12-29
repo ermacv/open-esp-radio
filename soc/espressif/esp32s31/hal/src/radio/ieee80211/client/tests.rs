@@ -2,6 +2,7 @@
 //! out, and a second life as the first.
 
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
+use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{with_domain, with_phy_module};
@@ -104,8 +105,11 @@ fn the_level_is_clocks_then_power_and_back() {
             over(log, |_, mut domain, mut wifi| {
                 let _powered = domain.hold_wifi().power_up();
                 // Its bank, the last of the way up.
-                wifi.mac.power_interrupts.mask_all_power_interrupts();
-                domain.reset_wifi_mac_block(WIDTH, |line| pulse(line));
+                wifi.mac
+                    .power_interrupts
+                    .opened(&())
+                    .mask_all_power_interrupts();
+                domain.reset_wifi_mac_block(WIDTH, &WifiBusHeld::by_a_module(), |line| pulse(line));
                 let mut clocked = domain.wifi_held();
                 clocked.power_down();
                 clocked.release();
@@ -188,7 +192,9 @@ fn each_coming_up_closes_the_power_bank() {
             assert_ne!(enable(log), 0, "a cause stands open");
             (wifi, ()) = at_once(wifi.on(&mut domain, async |_, mut mac| {
                 assert_eq!(enable(log), 0);
-                mac.power_interrupts.enable_station_tbtt_interrupt();
+                mac.power_interrupts
+                    .opened(&())
+                    .enable_station_tbtt_interrupt();
                 (mac.into(), ())
             }));
         }

@@ -3,12 +3,12 @@
 //! it asks beside the MAC.
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
-use crate::radio::ieee80211::registers::{RadioAccess, WifiBus, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::{RadioAccess, WifiRxDmaRegisters, WithMac};
 use crate::radio::places::RadioPlaces;
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, Ready,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Mac, Pti, Ready,
     RxUnitsPerInterrupt, Starting,
 };
 
@@ -109,15 +109,16 @@ impl<M: RadioPlaces, S: MacDelayEntropy> Beside<M::WifiMac> for Around<'_, M, S>
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(self.platform.mac_delay_random())
     }
-    fn low_rate_off(&mut self, bus: BusClocked<'_, M::WifiMac>) {
+    fn low_rate_off(&mut self, mac: &Mac<M::WifiMac>) {
         self.beside
             .baseband_rx
-            .clocked(&WifiBus::of(bus))
+            .opened(WithMac::of(mac))
             .set_low_rate(LowRate::Disabled);
     }
-    fn follow_slow_clock(&mut self) {
+    fn follow_slow_clock(&mut self, mac: &Mac<M::WifiMac>) {
         self.beside
             .power
+            .opened(WithMac::of(mac))
             .start_timer_update_by_slow_clock(self.slow_clock);
     }
 }

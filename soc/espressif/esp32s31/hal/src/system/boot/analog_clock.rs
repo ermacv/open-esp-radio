@@ -31,30 +31,48 @@
 //! (`_regi2c_ctrl_ll_master_enable_clock`,
 //! `regi2c_ctrl_ll_master_configure_clock`).
 
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement, Shut, StandsOn};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
 use oer_soc_espressif_esp32s31_pac::{
-    dictionaries::ClockGate, instances, modem_syscon::clk_conf::ClkI2cMstSel160m,
+    dictionaries::ClockGate,
+    instances,
+    modem_lpcon::{ModemLpconChipClocks, clocks as low_power},
+    modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
 
 #[cfg(test)]
 mod tests;
 
+/// The modem's register bus as the vendor's loader leaves it, open: it runs before the bootstrap in every boot, and the
+/// first to close the bus is the radio's last release, in stage two. No code of the bootstrap reads or writes its gate.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:53`;
+/// HW_S31_RADIO_POWER_ON_WORDS_20261128 (the gate read open at stage two's start).
+pub struct LoadersBus(());
+
+/// The one of a boot.
+const LOADERS_BUS: LoadersBus = LoadersBus(());
+
+impl StandsOn<low_power::Bus, LoadersBus> for At<instances::ModemLpcon> {}
+
 /// The analog bus master's clock, off: its gate's and its select's words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogMasterClock<
-    P: Placement = At<instances::ModemLpcon>,
+    P: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     Q: Placement = At<instances::ModemSyscon>,
 > {
-    gate: LowPowerGates<P>,
+    gate: Shut<ModemLpconChipClocks<P>, low_power::Bus>,
     select: ModemGates<Q>,
 }
 
-impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
+impl<P: StandsOn<low_power::Bus, LoadersBus>, Q: Placement> AnalogMasterClock<P, Q> {
     /// Own the gate's and the select's words.
-    pub(crate) const fn new(gate: LowPowerGates<P>, select: ModemGates<Q>) -> Self {
+    pub(crate) const fn new(
+        gate: Shut<ModemLpconChipClocks<P>, low_power::Bus>,
+        select: ModemGates<Q>,
+    ) -> Self {
         Self { gate, select }
     }
 
@@ -62,7 +80,7 @@ impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
     /// selected, as the vendor's loader does. Each write takes effect with
     /// it; no wait.
     pub fn on(&mut self) -> AnalogMasterClockOn<'_, P, Q> {
-        self.gate.set_analog_master(ClockGate::Enabled);
+        LowPowerGates::new(self.gate.opened(&LOADERS_BUS)).set_analog_master(ClockGate::Enabled);
         self.select
             .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
         AnalogMasterClockOn(self)
@@ -71,21 +89,27 @@ impl<P: Placement, Q: Placement> AnalogMasterClock<P, Q> {
 
 /// The analog bus master's clock, on; its end switches it off.
 #[must_use = "the clock switches off when this is dropped"]
-pub struct AnalogMasterClockOn<'a, P: Placement, Q: Placement>(&'a mut AnalogMasterClock<P, Q>);
+pub struct AnalogMasterClockOn<'a, P: StandsOn<low_power::Bus, LoadersBus>, Q: Placement>(
+    &'a mut AnalogMasterClock<P, Q>,
+);
 
-impl<P: Placement, Q: Placement> AnalogMasterClockOn<'_, P, Q> {
+impl<P: StandsOn<low_power::Bus, LoadersBus>, Q: Placement> AnalogMasterClockOn<'_, P, Q> {
     /// The gate and the select as the hardware has them: a test's reading;
     /// nothing decides by it.
     #[cfg(test)]
     fn fields(&self) -> (ClockGate, ClkI2cMstSel160m) {
         (
-            self.0.gate.read().clk_i2c_mst_en(),
+            self.0
+                .gate
+                .read(&LOADERS_BUS)
+                .read_clk_conf()
+                .clk_i2c_mst_en(),
             self.0.select.conf().clk_i2c_mst_sel_160m(),
         )
     }
 }
 
-impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
+impl<P: StandsOn<low_power::Bus, LoadersBus>, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
     /// The clock's stop: the select's reset value, then the gate closed, in
     /// the reverse of [`AnalogMasterClock::on`]. Two writes, no wait.
     fn drop(&mut self) {
@@ -94,7 +118,7 @@ impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
         self.0
             .select
             .select_analog_master_source(ClkI2cMstSel160m::Default);
-        self.0.gate.set_analog_master(ClockGate::Disabled);
+        LowPowerGates::new(self.0.gate.opened(&LOADERS_BUS)).set_analog_master(ClockGate::Disabled);
     }
 }
 
@@ -105,14 +129,16 @@ impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
 pub struct AnalogBus<
     P: Placement = At<instances::I2cAnaMst>,
     R: Placement = At<instances::I2cAnaMstMem>,
-    L: Placement = At<instances::ModemLpcon>,
+    L: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     S: Placement = At<instances::ModemSyscon>,
 > {
     bus: analog_bus::AnalogBus<P, R>,
     clock: AnalogMasterClock<L, S>,
 }
 
-impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, S> {
+impl<P: Placement, R: Placement, L: StandsOn<low_power::Bus, LoadersBus>, S: Placement>
+    AnalogBus<P, R, L, S>
+{
     /// Own the bus's device and the master's clock for the bootstrap.
     pub(crate) const fn new(
         bus: analog_bus::AnalogBus<P, R>,
@@ -127,14 +153,16 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, 
 pub struct AnalogBusOn<
     'a,
     P: Placement = At<instances::I2cAnaMst>,
-    L: Placement = At<instances::ModemLpcon>,
+    L: StandsOn<low_power::Bus, LoadersBus> = At<instances::ModemLpcon>,
     S: Placement = At<instances::ModemSyscon>,
 > {
     master: Master<'a, P>,
     _clock: AnalogMasterClockOn<'a, L, S>,
 }
 
-impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, S> {
+impl<P: Placement, R: Placement, L: StandsOn<low_power::Bus, LoadersBus>, S: Placement>
+    AnalogBus<P, R, L, S>
+{
     /// Switch the bus on: its clock, then the master lent. It switches off
     /// when the result ends.
     pub fn on(&mut self) -> AnalogBusOn<'_, P, L, S> {
@@ -146,7 +174,7 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, 
     }
 }
 
-impl<P: Placement, L: Placement, S: Placement> AnalogBusOn<'_, P, L, S> {
+impl<P: Placement, L: StandsOn<low_power::Bus, LoadersBus>, S: Placement> AnalogBusOn<'_, P, L, S> {
     /// Lend the master, its clock on, to one transaction of a driver's.
     pub const fn master(&mut self) -> Master<'_, P> {
         self.master.renew()

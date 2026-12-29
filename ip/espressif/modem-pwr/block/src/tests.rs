@@ -7,10 +7,10 @@ use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, OneBlock, Unmarked};
 use oer_portable_values_address_space::Offset;
 
+use crate::MacPowerInterruptRegisters;
 use crate::registers::{
     InterruptEnable, InterruptEvents, LowPowerTimer, WifiWords, word_0058_opaque as mode,
 };
-use crate::{MacPowerInterruptRegisters, WifiPowerWords};
 
 /// The words up to the block's last.
 const WORDS: usize = 0x8d4 / 4;
@@ -27,14 +27,14 @@ type Placed<'l> = Hooked<'l, Log, Unit>;
 
 /// The block's two owners.
 pub(crate) struct Owners<'l> {
-    pub(crate) power: WifiPowerWords<Placed<'l>>,
+    pub(crate) power: WifiWords<Placed<'l>>,
     pub(crate) power_interrupts: MacPowerInterruptRegisters<Placed<'l>>,
 }
 
 /// The owners over `log`.
 pub(crate) fn owners(log: &Log) -> Owners<'_> {
     Owners {
-        power: WifiPowerWords::new(WifiWords::new(Block::hooked_at(log, Unit))),
+        power: WifiWords::new(Block::hooked_at(log, Unit)),
         power_interrupts: MacPowerInterruptRegisters::new(
             InterruptEnable::new(Block::hooked_at(log, Unit)),
             InterruptEvents::new(Block::hooked_at(log, Unit)),
@@ -71,10 +71,9 @@ impl Registers {
     }
 
     fn words(&self) -> Vec<u32> {
-        let block = self.owners();
-        let words = self.log.memories().pop().expect("the one memory").1;
-        drop(block);
-        words
+        // The block has its memory from its first placement on.
+        let _block = self.owners();
+        self.log.memories().pop().expect("the one memory").1
     }
 
     /// Every changed word as its offset and what it holds now, in the order of the memory.

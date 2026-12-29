@@ -58,6 +58,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     let pulsed = with_domain(log, |mut domain| {
         domain.reset_wifi_mac_block(
             crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+            &super::WifiBusHeld::by_a_module(),
             |line| {
                 assert!(log.accesses().is_empty());
                 ResetLine::<resets::Mac>::assert(line);
@@ -240,7 +241,8 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
                 .radio_phy
                 .peripherals
                 .modem_lpcon_power
-                .wifi();
+                .read(&())
+                .read_wifi_lp_clk_conf();
             (
                 word.clk_wifipwr_lp_sel_xtal32k(),
                 word.clk_wifipwr_lp_sel_osc_slow(),

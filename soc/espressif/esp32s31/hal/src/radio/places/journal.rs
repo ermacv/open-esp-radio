@@ -23,5 +23,8 @@ impl<'a, A: Answers, M: Copy> RadioPlaces for JournalPlaces<'a, A, M> {
     type WifiMac = InJournal<'a, A, M, instances::WifiMac>;
     type Coex = InJournal<'a, A, M, instances::Coex>;
     type Sensor = InJournal<'a, A, M, instances::LpTsens>;
+    type ModemPwr = InJournal<'a, A, M, instances::ModemPwr>;
+    type FrontEnd = InJournal<'a, A, M, instances::Fe>;
+    type LowPower = InJournal<'a, A, M, instances::ModemLpcon>;
     type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Self::Coex>;
 }

@@ -68,6 +68,22 @@ impl<R, C, H: crate::hook::Hook, I: crate::Instance> StandsForGood<R, C>
 {
 }
 
+/// A placement whose block goes by value through states of its own, each of which has its clock on: the role `R` is
+/// there from the value of `C` that the first of them was made by until the block is back in its [`Shut`]. The owner of
+/// the switch says it here, of a block whose states cannot hold a borrow of the proof.
+///
+/// The proof is asked once and holds nothing behind that. What keeps the states inside the clock is said beside each
+/// implementation: who has to give the block back before the switch closes, and what becomes of the states where that
+/// is let go.
+pub trait StandsByStates<R, C>: StandsOn<R, C> {}
+
+impl<R, C> StandsByStates<R, C> for crate::Host<'_> {}
+#[cfg(any(test, feature = "test-support"))]
+impl<R, C, H: crate::hook::Hook, I: crate::Instance> StandsByStates<R, C>
+    for crate::hook::Hooked<'_, H, I>
+{
+}
+
 /// The place `P` for as long as a proof is borrowed. [`Shut::opened`] alone gives an owner of registers there.
 pub struct On<'c, P> {
     place: P,
@@ -268,6 +284,15 @@ impl<D, R> Shut<D, R> {
 }
 
 impl<D: RegisterOwner, R> Shut<D, R> {
+    /// The part to be read alone, for as long as `proof` is borrowed: a store asks for the part by `&mut`.
+    #[inline(always)]
+    pub const fn read<'c, C>(&'c self, _proof: &'c C) -> &'c D
+    where
+        D::Place: StandsOn<R, C>,
+    {
+        &self.owner
+    }
+
     /// The registers, as long as `proof` stands. Nothing is written.
     #[inline(always)]
     pub fn opened<'c, C>(&'c mut self, _proof: &'c C) -> D::At<On<'c, D::Place>>
@@ -275,6 +300,28 @@ impl<D: RegisterOwner, R> Shut<D, R> {
         D::Place: StandsOn<R, C>,
     {
         self.owner.lent()
+    }
+
+    /// The owner itself, for the states of its block. Nothing is written. The way back is [`Shut::new`], where the block
+    /// comes to rest.
+    ///
+    /// A block that no owner of a switch says it of does not go so:
+    ///
+    /// ```compile_fail,E0277
+    /// use oer_portable_machine_mmio::{RegisterOwner, Shut, StandsOn};
+    /// fn work<D: RegisterOwner, C>(owner: Shut<D, ()>, clock: &C) -> D
+    /// where
+    ///     D::Place: StandsOn<(), C>,
+    /// {
+    ///     owner.by_states(clock)
+    /// }
+    /// ```
+    #[inline(always)]
+    pub fn by_states<C>(self, _proof: &C) -> D
+    where
+        D::Place: StandsByStates<R, C>,
+    {
+        self.owner
     }
 
     /// The owner itself, whose gate nobody shuts any more. Nothing is written.

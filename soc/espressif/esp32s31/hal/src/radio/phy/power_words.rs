@@ -142,22 +142,37 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
         let open = ctrl0.reg_modem_clk_en() == RegModemClkEn::Enabled
             && conf.modem_apb_clk_en()
             && !conf.modem_rst_en();
+        let proof = ModemBusOpen(PhantomData);
+        let low_power = parts.modem_lpcon_power.read(&proof);
         let modem = open.then(|| ModemWords {
             syscon_clk_conf: parts.modem_syscon_clocks.conf().record_word(),
             syscon_clk_conf1: parts.modem_syscon_clocks.conf1().record_word(),
             syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
             syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
             syscon_wifi_bb_cfg: parts.modem_syscon_radio.read().record_word(),
-            lpcon_clk_conf: parts.modem_lpcon_gates.read().record_word(),
+            lpcon_clk_conf: parts
+                .modem_lpcon_chip_clocks
+                .read(&proof)
+                .read_clk_conf()
+                .record_word(),
             lpcon_lp_timer_conf: parts
                 .bluetooth_lp_timer_clock
+                .read(&proof)
                 .read_lp_timer_conf()
                 .record_word(),
-            lpcon_coex_lp_clk_conf: parts.coex_lp_clock.read_coex_lp_clk_conf().record_word(),
-            lpcon_wifi_lp_clk_conf: parts.modem_lpcon_power.wifi().record_word(),
-            lpcon_modem_32k_clk_conf: parts.modem_lpcon_power.modem_32khz().record_word(),
-            lpcon_clk_conf_power_st: parts.modem_lpcon_power.maps().record_word(),
-            lpcon_tick_conf: parts.modem_lpcon_phy_tick.read().record_word(),
+            lpcon_coex_lp_clk_conf: parts
+                .coex_lp_clock
+                .read(&proof)
+                .read_coex_lp_clk_conf()
+                .record_word(),
+            lpcon_wifi_lp_clk_conf: low_power.read_wifi_lp_clk_conf().record_word(),
+            lpcon_modem_32k_clk_conf: low_power.read_modem_32k_clk_conf().record_word(),
+            lpcon_clk_conf_power_st: low_power.read_clk_conf_power_st().record_word(),
+            lpcon_tick_conf: parts
+                .modem_lpcon_phy_tick
+                .read(&proof)
+                .read_tick_conf()
+                .record_word(),
         });
         let words = RadioPowerWords {
             pmu_hp_active_icg_modem: parts.radio_supply.modem_code().record_word(),

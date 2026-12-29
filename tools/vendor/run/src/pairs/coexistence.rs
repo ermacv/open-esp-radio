@@ -5,9 +5,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_ip_espressif_modem_pwr_block::{
-    RxBeaconPriority, RxBeaconSpan, WifiPowerWords, registers::WifiWords,
-};
+use oer_ip_espressif_modem_pwr_block::{RxBeaconPriority, RxBeaconSpan, registers::WifiWords};
 use oer_ip_espressif_wifi_mac_block::{
     MacTxPtiCount, MacTxPtiProgram, MacTxQueueIndex, Pti, with_open,
 };
@@ -112,14 +110,14 @@ fn queue<'c>(
 /// Wi-Fi's words of the power block over the run's journal.
 fn power(
     log: &JournalLog<Devices, Mark>,
-) -> WifiPowerWords<
+) -> WifiWords<
     oer_portable_machine_mmio::hook::Hooked<
         '_,
         JournalLog<Devices, Mark>,
         regions::modem_pwr::Instance,
     >,
 > {
-    WifiPowerWords::new(WifiWords::new(Block::hooked(log)))
+    WifiWords::new(Block::hooked(log))
 }
 
 /// A received beacon's two priorities.
@@ -130,7 +128,7 @@ pub struct Beacon(u8, u8);
 pub const BEACON: Pair<Beacon> = exact(
     "beacon-priorities",
     "hal_set_rx_beacon_pti",
-    "oer_ip_espressif_modem_pwr_block::WifiPowerWords::set_rx_beacon_pti",
+    "oer_ip_espressif_modem_pwr_block::registers::WifiWords::set_rx_beacon_pti",
     &[Beacon(0x5, 0xa), Beacon(0xa, 0x5)],
     |Beacon(first, second)| vec![(Reg::A0, u32::from(first)), (Reg::A1, u32::from(second))],
     |Beacon(first, second), _, log| {
@@ -148,7 +146,7 @@ pub struct Spans(u16, u16);
 pub const TIME: Pair<Spans> = exact(
     "beacon-time",
     "hal_set_rx_beacon_time",
-    "oer_ip_espressif_modem_pwr_block::WifiPowerWords::set_rx_beacon_time",
+    "oer_ip_espressif_modem_pwr_block::registers::WifiWords::set_rx_beacon_time",
     &[Spans(0x1234, 0x5aff), Spans(0xedcb, 0xa500)],
     |Spans(window, time)| vec![(Reg::A0, u32::from(window)), (Reg::A1, u32::from(time))],
     |Spans(window, time), _, log| {
@@ -171,7 +169,7 @@ pub const CLEARED: Pair<Taken> = Pair {
     ..exact(
         "beacon-priorities-cleared",
         "hal_clear_rx_beacon_pti",
-        "oer_ip_espressif_modem_pwr_block::WifiPowerWords::clear_rx_beacon_pti",
+        "oer_ip_espressif_modem_pwr_block::registers::WifiWords::clear_rx_beacon_pti",
         &[Taken],
         |Taken| Vec::new(),
         |Taken, _, log| {

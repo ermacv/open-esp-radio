@@ -133,14 +133,16 @@ fn low(address: u32) -> AddressLow {
     AddressLow::field::<0>(address)
 }
 
-impl Walker<Memory> for ModelWalker {
-    type Placement = Placed;
-}
+impl Walker<Memory> for ModelWalker {}
 
 impl Held<Memory> for ModelWalker {
+    type Placement = Placed;
     type Operations = Self;
-    fn operations(&mut self, Key { _private: () }: Key) -> &mut Self {
+    fn walking(self, Key { _private: () }: Key, _: &Mac<Placed>) -> Self {
         self
+    }
+    fn rest(operations: Self, Key { _private: () }: Key) -> Self {
+        operations
     }
 }
 
