@@ -108,7 +108,12 @@ impl TrialBook {
     };
 
     /// With RF open.
-    pub(crate) fn up(&mut self, ask: TrialAsk, phy: &mut Phy<'_, '_, '_>) -> Tried {
+    pub(crate) fn up(
+        &mut self,
+        ask: TrialAsk,
+        phy: &mut Phy<'_, '_, '_>,
+        timer: &SessionTimer<'_>,
+    ) -> Tried {
         match ask {
             TrialAsk::Page { table, page } => match table {
                 TrialTable::Now => {
@@ -132,6 +137,17 @@ impl TrialBook {
                 }
                 _ => self.kept(table, page),
             },
+            TrialAsk::Pulse(TrialLines::Modem) => {
+                let conf = read(MODEM_CONF);
+                write(MODEM_CONF, conf | MODEM_RST_EN);
+                let held = read(MODEM_CONF);
+                settle(timer);
+                write(MODEM_CONF, conf & !MODEM_RST_EN);
+                Tried::Pulsed {
+                    first: held,
+                    second: read(MODEM_CONF),
+                }
+            }
             _ => Tried::Refused(Refusal::AlreadyUp),
         }
     }

@@ -230,7 +230,11 @@ const HT40: [Case; 1] = [Case {
 }];
 
 /// The streams that the stand's router hears, each for the build of its like without an ear.
-const TRIAL: [Case; 2] = [
+const TRIAL: [Case; 3] = [
+    Case {
+        name: "trial-up",
+        run: trial::up,
+    },
     Case {
         name: "trial-modem",
         run: trial::modem,

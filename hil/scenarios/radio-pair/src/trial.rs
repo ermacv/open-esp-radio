@@ -96,21 +96,12 @@ fn looked(cx: &mut Cx<'_>, into: TrialTable, group: TrialGroup, name: &str) -> R
     ask(cx, TrialAsk::Look { into, group }).map(drop)
 }
 
-const GROUPS: [TrialGroup; 4] = [
+/// Not the baseband's: their reading hangs with nothing registered.
+const GROUPS: [TrialGroup; 3] = [
     TrialGroup::Shared,
     TrialGroup::Outside,
     TrialGroup::FrontEnd,
-    TrialGroup::Baseband,
 ];
-
-/// The baseband's words, whose reading may hang, in a last round alone.
-fn groups(last: bool) -> &'static [TrialGroup] {
-    if last {
-        &GROUPS
-    } else {
-        GROUPS.split_last().map_or(&GROUPS, |(_, rest)| rest)
-    }
-}
 
 /// The receiver registered again, the sender's frames in a window, then its words.
 fn next(
@@ -161,7 +152,7 @@ pub(crate) fn modem(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("modem-{round}");
         down(cx, &name)?;
-        pulse(cx, TrialLines::Modem, groups(round == 2), &name)?;
+        pulse(cx, TrialLines::Modem, &GROUPS, &name)?;
         next(cx, sender, &name, &mut failed)?;
     }
     verdict(&failed)
@@ -177,8 +168,36 @@ pub(crate) fn front_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("lines-{round}");
         down(cx, &name)?;
-        pulse(cx, TrialLines::FrontEndAndMaster, groups(round == 4), &name)?;
+        pulse(cx, TrialLines::FrontEndAndMaster, &GROUPS, &name)?;
         next(cx, sender, &name, &mut failed)?;
+    }
+    verdict(&failed)
+}
+
+/// The whole modem's line with RF open, by turns with the same round without it.
+pub(crate) fn up(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    for round in 0..3 {
+        for (kind, pulses) in [("still", false), ("up", true)] {
+            let name = format!("{kind}-{round}");
+            for at in ["one", "two"] {
+                registered(cx, &format!("{name}/{at}"))?;
+                crate::counters(cx, RECEIVER, &format!("trial/{name}/{at}/counters"))?;
+            }
+            if pulses {
+                let pulsed = ask(cx, TrialAsk::Pulse(TrialLines::Modem))?;
+                keep(cx, RECEIVER, &format!("trial/{name}/pulsed"), &pulsed);
+            }
+            registered(cx, &format!("{name}/behind"))?;
+            crate::counters(cx, RECEIVER, &format!("trial/{name}/behind/counters"))?;
+            if let Err(reason) = traffic(cx)? {
+                failed.push(format!("{name}: the window behind: {reason}"));
+            }
+            crate::counters(cx, RECEIVER, &format!("trial/{name}/window/counters"))?;
+            down(cx, &name)?;
+            next(cx, sender, &name, &mut failed)?;
+        }
     }
     verdict(&failed)
 }

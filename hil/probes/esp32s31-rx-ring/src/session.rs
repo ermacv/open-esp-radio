@@ -694,7 +694,7 @@ async fn run<'t, N: QueueNotify>(
             Came::Other(()) => {
                 let (ask, reply) = lent::next(inbox).await;
                 if let Ask::Host(ReceiverCommand::Trial(trial)) = &ask {
-                    let tried = kept.stored.trial.up(trial.ask, on.over());
+                    let tried = kept.stored.trial.up(trial.ask, on.over(), timer);
                     reply.answer(Told::Answer(tried.into()));
                     continue;
                 }
