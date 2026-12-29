@@ -13,11 +13,9 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
 use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot::{self, XTAL},
-    root::ProgramRight,
-};
+use oer_soc_espressif_esp32s31_hal::system::{boot, root::ProgramRight};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
 use oer_soc_espressif_esp32s31_knowledge::{
     devices::PSRAM_SUPPLY,

@@ -493,12 +493,103 @@ rejects_control!(
     ErrorKind::ClockSource(_)
 );
 rejects_control!(
+    clock_frequency_past_a_word,
+    "root.toml",
+    "frequency-hz = 32000",
+    "frequency-hz = 4294967296",
+    ErrorKind::ClockSource(_)
+);
+rejects_control!(
     clock_zero_frequency,
     "root.toml",
     "frequency-hz = 32000",
     "frequency-hz = 0",
     ErrorKind::ClockSource(_)
 );
+/// `OSC`, at 96 kHz, and `DIVIDED` behind a gate and a divider of the synthetic block, whose reset
+/// value divides by three.
+fn divided(hz: u32) -> String {
+    format!(
+        "[[clock-sources]]\nname = \"OSC\"\nfrequency-hz = 96000\nsources = [\"SRC_HEADER\"]\n\
+         [[clock-sources]]\nname = \"DIVIDED\"\nparent = \"OSC\"\nfrequency-hz = {hz}\n\
+         gate = \"CR.TREE.OPEN\"\ndivider = \"CR.TREE.DIVISOR\"\nsources = [\"SRC_HEADER\"]\n"
+    )
+}
+
+/// The fixture with a word of the tree, and `sources` in place of its two clock sources.
+fn tree(sources: &str) -> TestResult<Fixture> {
+    let fixture = fixture()?;
+    let clock = fixture.read("types/clock.toml")?;
+    fixture.write(
+        "types/clock.toml",
+        &format!(
+            "{clock}\n[[registers]]\nname = \"TREE\"\noffset = 0x18\ndescription = \"The tree.\"\n\
+             reset = {{ value = 0x102 }}\n\
+             [[registers.fields]]\nname = \"DIVISOR\"\nbits = \"7:0\"\nclass = \"plain\"\ndescription = \"The divisor less one.\"\n\
+             [[registers.fields]]\nname = \"OPEN\"\nbits = \"8\"\nclass = \"plain\"\ndescription = \"The gate.\"\n\
+             values = [{{ name = \"CLOSED\", value = 0 }}, {{ name = \"OPENED\", value = 1 }}]\n\
+             [[registers.fields]]\nname = \"READY\"\nbits = \"9\"\nclass = \"read-only\"\ndescription = \"It runs.\"\n"
+        ),
+    )?;
+    let root = fixture.read("root.toml")?;
+    let at = root.find("[[clock-sources]]").ok_or("no clock sources")?;
+    let kept = root.get(..at).ok_or("a boundary")?;
+    fixture.write("root.toml", &format!("{kept}{sources}"))?;
+    Ok(fixture)
+}
+
+/// 96 kHz divided by three.
+#[test]
+fn a_source_has_its_gate_and_its_divider_and_the_rates_agree() -> TestResult {
+    let model = tree(&divided(32_000))?.load()?;
+    let clock = &model.clock_sources()[1];
+    assert_eq!(clock.gate.as_deref(), Some("CR.TREE.OPEN"));
+    assert_eq!(clock.divider.as_deref(), Some("CR.TREE.DIVISOR"));
+    Ok(())
+}
+
+#[test]
+fn a_source_s_gate_and_divider_are_refused_where_they_say_what_is_not() -> TestResult {
+    let good = divided(32_000);
+    let second = good
+        .split_once("[[clock-sources]]\nname = \"DIVIDED\"")
+        .map(|(_, rest)| format!("[[clock-sources]]\nname = \"AGAIN\"{rest}"))
+        .ok_or("the second source")?;
+    let twice = "is linked already";
+    for (sources, says) in [
+        (divided(48_000), "divided by 3"),
+        (good.replace("= 96000", "= 64000"), "divided by 3"),
+        (good.replace("parent = \"OSC\"\n", ""), "needs the parent"),
+        (
+            good.replace("CR.TREE.DIVISOR", "CR.TREE.READY"),
+            "is a plain one",
+        ),
+        (
+            good.replace("CR.TREE.DIVISOR", "CR.CONTROL_1.SELECT"),
+            "is linked as a mux",
+        ),
+        (
+            good.replace("CR.TREE.DIVISOR", "CR.TREE.OPEN"),
+            "is linked as a clock gate",
+        ),
+        (good.replace("CR.TREE.OPEN", "CR.CONTROL_1.GATE"), twice),
+        (format!("{good}{second}"), twice),
+        (
+            format!("{good}{}", second.replace("gate = \"CR.TREE.OPEN\"\n", "")),
+            "divides another source",
+        ),
+    ] {
+        let error = tree(&sources)?.rejection()?;
+        assert!(matches!(error.kind, ErrorKind::ClockSource(_)), "{error}");
+        assert!(error.to_string().contains(says), "{says}: {error}");
+    }
+    for field in ["CR.TREE.NONE", "CR.NONE.DIVISOR"] {
+        let error = tree(&good.replace("CR.TREE.DIVISOR", field))?.rejection()?;
+        assert!(matches!(error.kind, ErrorKind::UnknownField(_)), "{error}");
+    }
+    Ok(())
+}
+
 rejects_control!(
     group_empty,
     "root.toml",
@@ -1106,7 +1197,7 @@ fn clock_parent_chains_share_checked_ancestors_and_reject_disconnected_cycles() 
 }
 
 /// The fixture whose type says by its dictionaries which fields are gates and which are
-/// resets, every one that no instance and no group has named as unbound.
+/// resets, every one that no instance, no group and no clock source has named as unbound.
 fn marked() -> TestResult<Fixture> {
     let fixture = fixture()?;
     let values = "values = [{ name = \"OFF\", value = 0 }, { name = \"ON\", value = 1 }]\n";
@@ -1157,7 +1248,10 @@ fn refused_marked(edits: &[(&str, &str)], says: &str) -> TestResult {
 fn every_marked_gate_and_reset_is_bound_or_named_as_unbound() -> TestResult {
     marked()?.load()?;
     let row = "[[unbound-controls]]\nfield = \"CR.CONTROL_0.RESET\"\nreason = \"Nobody has it.\"\nsources = [\"SRC_HEADER\"]\n";
-    refused_marked(&[(row, "")], "no instance and no group binds")?;
+    refused_marked(
+        &[(row, "")],
+        "no instance, no group and no clock source binds",
+    )?;
     refused_marked(
         &[(row, &row.replace("Nobody has it.", " "))],
         "a nonblank reason",
@@ -1168,7 +1262,7 @@ fn every_marked_gate_and_reset_is_bound_or_named_as_unbound() -> TestResult {
             row,
             &(row.to_owned() + &row.replace("CONTROL_0.RESET", "CONTROL_1.RESET")),
         )],
-        "an instance or a group has it",
+        "an instance, a group or a clock source has it",
     )?;
     refused_marked(
         &[(

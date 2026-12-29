@@ -188,12 +188,11 @@ impl RfpllSdmImage {
 
 /// The crystal's frequency in megahertz, the SDM's divisor.
 ///
-/// SOURCE: the HAL's `XTAL` (ESP-IDF 4d80c1b2
-/// `soc/esp32s31/include/soc/clk_tree_defs.h:125-127`); rev0 ROM
+/// SOURCE: the register model's `XTAL`; rev0 ROM
 /// `phy_rfpll_set_freq` divides by 0x28 for it, the selector byte
 /// `phy_param[0x4f]` being 0 (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223).
 const CRYSTAL_MHZ: u64 = {
-    use oer_soc_espressif_esp32s31_hal::system::boot::XTAL;
+    use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
     if !XTAL.get().is_multiple_of(1_000_000) || XTAL.get() / 1_000_000 != 0x28 {
         panic!("the ROM's SDM divisor for its selector 0 is the 40 MHz crystal");
     }

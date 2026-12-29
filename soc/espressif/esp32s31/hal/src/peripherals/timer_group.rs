@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_pac::{
     ownership::{TimerGroup0Peripherals, TimerGroup1Peripherals},
 };
 
-use crate::system::boot::XTAL;
+use oer_soc_espressif_esp32s31_pac::clock_sources::XTAL;
 
 /// Where timer group zero lies.
 pub type Group0 = At<instances::Timg0>;

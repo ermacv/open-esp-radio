@@ -56,3 +56,11 @@ fn a_shared_field_or_a_mux_has_no_control_named_after_one_user() {
         assert!(!rendered.contains(method), "{method} is not generated");
     }
 }
+
+#[test]
+fn a_clock_source_of_a_known_rate_is_a_constant_of_it() {
+    assert_eq!(
+        pac::clock_sources::XTAL,
+        oer_portable_values_counter::Hertz::constant::<40_000_000>()
+    );
+}

@@ -59,7 +59,13 @@ mod tests;
 mod unique;
 
 /// Top-level module names the renderer itself uses.
-const RESERVED_MODULES: &[&str] = &["instances", "ownership", "layouts", "analog_i2c"];
+const RESERVED_MODULES: &[&str] = &[
+    "instances",
+    "ownership",
+    "layouts",
+    "analog_i2c",
+    "clock_sources",
+];
 
 /// Render the PAC of `model` under `policy`. The output is deterministic:
 /// it follows the root's, the types' and the policy's order.
@@ -190,6 +196,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     }
     render_interrupts(&mut output, model);
     render_instances(&mut output, model, &plans);
+    render_clock_sources(&mut output, model);
     render_chip_definitions(&mut output, model.definitions())?;
     for plan in plans.values() {
         let _ = writeln!(output, "/// The `{}` block type.", plan.name);
@@ -326,6 +333,38 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
         let _ = writeln!(output, "{source} => Some(Self::{name}),");
     }
     output.push_str("_ => None,\n}\n}\n}\n\n");
+}
+
+/// The rate of every clock source that the chip fixes, or nothing where it fixes none.
+fn render_clock_sources(output: &mut String, model: &ChipModel) {
+    let known = model
+        .clock_sources()
+        .iter()
+        .filter_map(|clock| Some((clock, clock.frequency_hz?)))
+        .collect::<Vec<_>>();
+    if known.is_empty() {
+        return;
+    }
+    output.push_str(
+        "/// The clock sources whose rate the chip fixes. A source that a program sets up, a PLL of a\n\
+         /// chosen rate, is not among them.\npub mod clock_sources {\n\
+         use oer_portable_values_counter::Hertz;\n\n",
+    );
+    for (clock, hz) in known {
+        let from = clock
+            .parent
+            .as_ref()
+            .map(|parent| format!(", from `{parent}`"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            output,
+            "/// `{0}`{from}.\n///\n/// SOURCE: {1}.\n\
+             pub const {0}: Hertz = Hertz::constant::<{hz}>();\n",
+            clock.name,
+            clock.sources.join(", "),
+        );
+    }
+    output.push_str("}\n\n");
 }
 
 fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&str, TypePlan<'_>>) {
