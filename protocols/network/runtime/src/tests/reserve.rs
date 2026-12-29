@@ -598,3 +598,53 @@ fn a_reservation_reports_the_blocks_it_asks_for() {
         assert_eq!(asked.0, [5, 3, u8::MAX]);
     });
 }
+
+/// A sender is done and looks ahead no more: what it held ready beyond one is another's, whether it came before
+/// or comes behind that.
+#[test]
+fn fewer_ahead_gives_back_what_is_ready_beyond_them() {
+    #[derive(Clone, Copy)]
+    enum Came {
+        Before,
+        Behind,
+    }
+    for came in [Came::Before, Came::Behind] {
+        with_local_network(|right| {
+            let Three {
+                mut service,
+                mut first,
+                mut second,
+                groups,
+                clock,
+                ..
+            } = three(right, [POOL, POOL]);
+            let mut asked = Asked::default();
+            let held;
+            {
+                let mut run = pin!(service.run(clock, &mut asked));
+                first.reserve_ahead(4);
+                assert!(first.try_reserve().unwrap().is_none());
+                match came {
+                    Came::Before => {
+                        pass(&mut run);
+                        first.reserve_ahead(1);
+                    }
+                    Came::Behind => {
+                        first.reserve_ahead(1);
+                        pass(&mut run);
+                        assert!(first.try_receive().is_none());
+                    }
+                }
+                held = hold(&mut second, &mut run, POOL - 1);
+            }
+            let mut ended = service.ended();
+            assert_eq!(
+                ended.pool().held(groups[0]),
+                1,
+                "the one that it looks ahead for"
+            );
+            assert_eq!(let_go(&mut ended, first), 1);
+            whole(&mut ended, groups, [held, Vec::new(), Vec::new()]);
+        });
+    }
+}

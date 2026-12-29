@@ -79,7 +79,8 @@ comes after its command ended `Accepted`, which says that the port took the fram
 `LendingSocket` gives it as `Received::Undelivered`, and a producer hears `Produce::undelivered`.
 
 A block comes from the service, which takes a turn. `reserve_ahead` lets a socket hold
-as many ready as it says, so a sender runs a batch on one turn. A socket asks for
+as many ready as it says, so a sender runs a batch on one turn. One that says fewer than before
+gives back what is ready beyond them, and what comes yet as it is read next. A socket asks for
 what it lacks in one request. Taking a block
 asks again once half the look-ahead is out, ready or asked for, so the next request
 goes while the rest still cover the sender. With a look-ahead of sixteen, a sender
