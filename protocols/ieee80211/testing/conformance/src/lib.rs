@@ -2617,24 +2617,22 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
 
 /// **A buffer being written keeps the memory out**: a transmit buffer lent in a run is
 /// its writer's past the radio's stop, which waits for none; the memory is home once it
-/// came back. So of a buffer lent for a queue, and of a block, which counts among no rooms.
+/// came back. A block keeps nothing out: it is its holder's, in the next installation too.
 pub fn a_buffer_being_written_keeps_the_memory_out<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    for (what, out) in [
-        (Lent::Room, "a buffer lent keeps the memory out"),
-        (Lent::Block, "a block lent keeps the memory out"),
+    for (what, waits, why) in [
+        (Lent::Room, true, "a buffer lent keeps the memory out"),
+        (Lent::Block, false, "a block is its holder's"),
     ] {
         let running = run(harness, &mut rights);
         harness.lend(what);
         stop(harness, &mut rights, running);
-        assert!(
-            harness.port().poll_units_home(&mut cx()).is_pending(),
-            "{out}"
-        );
+        let home = harness.port().poll_units_home(&mut cx());
+        assert_eq!(home.is_pending(), waits, "{why}");
         harness.written();
     }
     let _released = retire_whole(harness, rights);

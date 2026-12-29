@@ -372,8 +372,6 @@ impl Sending {
         }
     }
 
-    /// What may go now, if anything, with `beside` octets of options in its
-    /// header (RFC 9293, 3.7.1: they come out of the segment's text).
     /// How many segments of new text could go one behind another now, one at the least: a hint, by
     /// what [`Self::piece`] goes by, and of a repeat no more is said.
     pub(crate) fn segments(&self, finds: &Finds, stream: Stream<'_>, beside: OptionsLength) -> u8 {
@@ -396,6 +394,8 @@ impl Sending {
         u8::try_from(whole).unwrap_or(u8::MAX).max(1)
     }
 
+    /// What may go now, if anything, with `beside` octets of options in its
+    /// header (RFC 9293, 3.7.1: they come out of the segment's text).
     pub(crate) fn piece(
         &self,
         finds: &Finds,

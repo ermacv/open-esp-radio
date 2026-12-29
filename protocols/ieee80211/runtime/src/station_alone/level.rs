@@ -185,7 +185,7 @@ where
         network_stopped: between.network,
     };
     let owed = take_commands(engine, station, between.data, turn);
-    // A controller that gave the port its block back has every ticket and every room: a release finds
+    // A controller asks for a release with every ticket and every room of its own at home: a release finds
     // nothing of its commands in the engine.
     let mut others = Others {
         parties: EndsWithItsLinks(Signal::Quiet),

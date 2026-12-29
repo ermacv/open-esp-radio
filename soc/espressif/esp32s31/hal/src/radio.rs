@@ -6,3 +6,4 @@ pub mod domain;
 pub mod ieee80211;
 pub mod modem;
 pub mod phy;
+pub mod places;

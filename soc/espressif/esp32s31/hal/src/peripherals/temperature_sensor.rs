@@ -19,7 +19,8 @@ use oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock;
 use oer_soc_espressif_esp32s31_ip_pmu_block::SarSide;
 use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
-use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::radio::places::{ChipPlaces, Places, RadioPlaces};
+use oer_soc_espressif_esp32s31_pac::instances;
 
 pub use oer_ip_espressif_tsens_block::{
     Code, Range, Reader, Sensor, Supply, Temperature, TemperatureShift,
@@ -30,12 +31,12 @@ pub use oer_soc_espressif_esp32s31_ip_pmu_block::SAR_I2C_RESET_SETTLE;
 mod tests;
 
 /// Where the chip's sensor lies.
-pub type SensorPlacement = <ChipPlacement as RadioPlacement>::Tsens;
+pub type SensorPlacement = <ChipPlaces as Places>::At<instances::LpTsens>;
 
 /// What the sensor stands on here: its clock and reset, and the analog side.
-pub struct SensorSupply<P: RadioPlacement = ChipPlacement> {
-    clock: SensorClock<P::LpPeri>,
-    side: SarSide<P::Pmu>,
+pub struct SensorSupply<P: RadioPlaces = ChipPlaces> {
+    clock: SensorClock<P::At<instances::LpPericlkrst>>,
+    side: SarSide<P::At<instances::Pmu>>,
 }
 
 /// The sensor of the generated ownership partition and what it stands on. No MMIO.
@@ -51,9 +52,12 @@ pub(crate) fn parts(
     )
 }
 
-impl<P: RadioPlacement> SensorSupply<P> {
+impl<P: RadioPlaces> SensorSupply<P> {
     /// Over its two devices.
-    pub(crate) const fn new(clock: SensorClock<P::LpPeri>, side: SarSide<P::Pmu>) -> Self {
+    pub(crate) const fn new(
+        clock: SensorClock<P::At<instances::LpPericlkrst>>,
+        side: SarSide<P::At<instances::Pmu>>,
+    ) -> Self {
         Self { clock, side }
     }
 
@@ -64,8 +68,8 @@ impl<P: RadioPlacement> SensorSupply<P> {
     }
 }
 
-impl<P: RadioPlacement> Supply for SensorSupply<P> {
-    type Place = P::Tsens;
+impl<P: RadioPlaces> Supply for SensorSupply<P> {
+    type Place = P::At<instances::LpTsens>;
 
     fn power_side_on(&mut self, settle: impl FnOnce()) {
         self.side.power_on(settle);

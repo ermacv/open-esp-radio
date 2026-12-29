@@ -183,14 +183,24 @@ REQUEST, is already over is dropped (`LeaseFault::Expired`), and no send
 or frame uses an address past its lease's end, before any tick too. A NAK starts
 discovery over. A link that comes back at a new epoch runs INIT-REBOOT with a
 lease: its broadcast REQUEST names the held address with no server
-identifier at once, and repeats on the DISCOVER's schedule, as a rejoin's
-first message meets the same race with the access point's key as a first
-join's, until an ACK, a NAK or the lease's end. The address stays in use
-meanwhile (RFC 2131, 3.7), for configuration and data, but the client stays
-REBOOTING (`DhcpState::Rebooting`) until an ACK confirms the lease; the
-repeats never extend it. A NAK takes the address away and starts discovery
-over; at the lease's end the address goes. Without a lease, a new link
+identifier at once, and three times in all on the DISCOVER's schedule, as a
+rejoin's first message meets the same race with the access point's key as a
+first join's. Unanswered for 1.3 to 1.75 s, the client discovers anew
+(`DhcpState::Reselecting`): the link may be another network's, whose server
+has no record of this client and stays silent (RFC 2131, 4.3.2), or its own
+server is away. Its DISCOVER names the held address as the wanted one, and
+**the address stays in use, for configuration and data, until another is
+granted**, a NAK or the lease's end (3.7): a server that comes back gives the
+same one, and no connection ends for its silence. No repeat extends the lease.
+A NAK takes the address away and starts discovery over;
+at the lease's end the address goes. Without a lease, a new link
 starts discovery over at once.
+
+A link at a new epoch may be another network's, where the same address is
+another station's, the router's first of all. So every known neighbor is past
+its life there, and an ARP reply owed to the link before is dropped. A datagram
+or a connection that needs a neighbor asks once more, from the first request
+on, and ends as ever if nobody answers: one exchange a link is the price.
 
 The client has no address conflict detection: an offered address is bound
 on its ACK without an ARP probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no

@@ -39,7 +39,6 @@ pub(super) enum End {
     Protected(Done),
     Switches(Switches),
     Stopped,
-    Returned(usize),
     Linked(u8, Done),
     Released(u8, Done),
     Unlinked(u8),
@@ -181,7 +180,6 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
             BssEndWord::Protected(done) => End::Protected(done),
             BssEndWord::Switches(switches) => End::Switches(switches),
             BssEndWord::Stopped(_) => End::Stopped,
-            BssEndWord::Returned(at) => End::Returned(at.get()),
         });
     }
     ends
@@ -200,27 +198,6 @@ fn sent(around: &Beside<'_>) -> Vec<u8> {
         .flat_map(|went| went.frames.iter())
         .map(|mpdu| *mpdu.last().unwrap())
         .collect()
-}
-
-/// Each block of an access point's frames is the port's again at once, whether the data flows or not, and its
-/// ticket is told.
-#[test]
-fn the_blocks_go_back_to_the_port_that_lent_them() {
-    for flows in [true, false] {
-        on_clients(|engine, mut around| {
-            if !flows {
-                let _ = stop_data!(engine, &mut around.turn());
-            }
-            let free = around.port.buffers_free();
-            let BssTickets { frames, .. } = tickets();
-            for ticket in frames {
-                let block = around.port.lend_block().unwrap();
-                let _ = engine.bss(BssCommand::Return(ticket, block), &mut around.turn());
-            }
-            assert_eq!(around.port.buffers_free(), free);
-            assert_eq!(ends(engine, &mut around), [0, 1, 2, 3].map(End::Returned));
-        });
-    }
 }
 
 /// The facts of a protected BSS.
@@ -277,6 +254,23 @@ pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'i
     assert_eq!(key_ends(around).last(), Some(&KeyWritten::Installed));
     answers(engine, around, Air::Ack);
     assert_eq!(ends(engine, around), [End::Frame(0, FrameEnd::Delivered)]);
+}
+
+/// Of an access point too: the end of a frame that finds no buffer free is told as one is free again.
+#[test]
+fn an_end_without_a_block_is_told_as_one_is_free_again() {
+    on_clients(|engine, mut around| {
+        let probe = frame(&mut around, order(FrameClass::Management, OPEN), 7);
+        give(engine, &mut around, (2, FrameTo::Client(A)), probe);
+        answers(engine, &mut around, Air::Ack);
+        let mut taken: Vec<_> = core::iter::from_fn(|| around.port.lend_block().ok()).collect();
+        assert_eq!(ends(engine, &mut around), []);
+        around.port.block_unused(taken.pop().unwrap());
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Frame(2, FrameEnd::Delivered)]
+        );
+    });
 }
 
 /// A BSS from its start to its stop by its lanes: a key goes before the Message 3 that brings it,

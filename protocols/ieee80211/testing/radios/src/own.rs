@@ -266,10 +266,11 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                             split!(watch_lane, for_watches);
                                         let install = port_mint.into_pools();
                                         let mut port = Port::new(install.key, port_on(1));
-                                        let free = port.buffers_free();
                                         let mut lent =
                                             || port.lend_block().expect("so many are free");
                                         let blocks = core::array::from_fn(|_| lent());
+                                        // The access point keeps its own.
+                                        let free = port.buffers_free();
 
                                         let mut fragments = [const { FragmentContext::new() }; 3];
                                         let interface = || InterfacePolicy {

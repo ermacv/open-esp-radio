@@ -12,13 +12,11 @@ use oer_portable_machine_model::{
 use oer_portable_time_contracts_settle::{Ask, Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     radio::{
         domain::{PhyHardware, WithCalibration},
-        phy::{
-            pbus,
-            registers::journal::{JournalPlacement, with_hardware},
-        },
+        phy::{pbus, registers::journal::with_hardware},
     },
     types::PhyWifiEnable,
 };
@@ -57,7 +55,7 @@ fn settle<K: SettleCounter>(counter: &K) -> Settle<'_, K> {
 }
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>, WithCalibration>;
+type Hardware<'h, 'a> = PhyHardware<'h, JournalPlaces<'a, Devices, Unmarked>, WithCalibration>;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {

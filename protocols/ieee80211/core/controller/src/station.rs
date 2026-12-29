@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     ScanCommand, StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome,
     StaCommandPermission, StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput,
     StaLent, StaNotice, StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station,
-    StationLeft, StationPermits, StationReturns,
+    StationPermits,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
@@ -37,7 +37,7 @@ use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
-    Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
+    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
     stays,
 };
 
@@ -193,12 +193,8 @@ enum Life<T: StaTypes, K: 'static> {
     Lives,
     /// Its run is over, and what it owes of it is told.
     Ends,
-    /// Nothing of that run is left, and its permits are here: it begins anew by them.
+    /// Nothing of that run is left, and its permits are here: it begins anew by them, or never again.
     Rests(StationPermits<T, K>),
-    /// It begins no more, and its block goes back to the port.
-    Returns(StationReturns<T, K>),
-    /// The port has the block.
-    Gone(StationLeft<T, K>),
 }
 
 /// What failed.
@@ -599,7 +595,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         Self: 'a;
     type Completion = (Completion<StationAsker>, T::Curve);
     type Event = StaEvent;
-    type Permits = StationLeft<T, C::Caps>;
+    type Permits = StationPermits<T, C::Caps>;
 
     fn of(parts: Self::Parts) -> Self {
         let StationParts {
@@ -668,15 +664,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     }
 
     fn ended(&mut self, now: Instant, ended: Self::Ended, events: &mut impl EventSink<StaEvent>) {
-        match (core::mem::replace(&mut self.side.life, Life::Ends), ended) {
-            (Life::Returns(rest), StationEnd::Returned(ticket)) => {
-                self.side.life = Life::Gone(rest.returned(ticket));
-            }
-            (life, ended) => {
-                self.side.life = life;
-                self.machine.input(now, StaInput::Ended(ended), events);
-            }
-        }
+        self.machine.input(now, StaInput::Ended(ended), events);
     }
 
     fn arbitrated(
@@ -770,6 +758,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         by: ArbiterEnd,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
     ) {
+        // Its last run is over, and it serves no other: an access point beside it has yet to end.
+        if let Life::Rests(_) = self.side.life {
+            return;
+        }
         let why = StaDisconnectReason::Arbiter(match by {
             ArbiterEnd::Stopped => LeaveReason::Stopped,
             ArbiterEnd::PortFailed => LeaveReason::PortFailed,
@@ -790,7 +782,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 Wants::Run(self.machine.begins_on())
             }
             (Stands::Idle(_), Wish::Down, Life::Lives) if home => Wants::Nothing,
-            (Stands::Idle(_), Wish::Down, Life::Gone(_)) => Wants::Gone(BlocksHome(())),
+            (Stands::Idle(_), Wish::Down, Life::Rests(_)) => Wants::Gone(AllHome(())),
             // It pauses, or the present run serves it.
             (
                 Stands::Idle(_),
@@ -812,7 +804,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 | Stands::Leaves(_)
                 | Stands::Out,
                 Wish::Down | Wish::Up { .. },
-                Life::Lives | Life::Ends | Life::Rests(_) | Life::Returns(_) | Life::Gone(_),
+                Life::Lives | Life::Ends | Life::Rests(_),
             ) => Wants::Out,
         }
     }
@@ -838,7 +830,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         if self.asks(now, on) {
             return Step::Again;
         }
-        if let Life::Rests(_) | Life::Returns(_) | Life::Gone(_) = self.side.life {
+        if let Life::Rests(_) = self.side.life {
             return Step::Rests;
         }
         let Lent { engines, random } = lent;
@@ -873,31 +865,17 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 // A place of the arbiter's comes home yet, with its notice.
                 Err(_) => Life::Rests(permits),
             },
-            other @ (Life::Lives | Life::Ends | Life::Returns(_) | Life::Gone(_)) => other,
+            other @ (Life::Lives | Life::Ends) => other,
         };
     }
 
-    fn returns(&mut self) -> Option<Self::Order> {
-        if !matches!(self.side.stands, Stands::Idle(_)) {
-            return None;
-        }
-        match core::mem::replace(&mut self.side.life, Life::Ends) {
-            Life::Rests(permits) => {
-                let (order, rest) = permits.returns();
-                self.side.life = Life::Returns(rest);
-                Some(order)
-            }
-            other @ (Life::Lives | Life::Ends | Life::Returns(_) | Life::Gone(_)) => {
-                self.side.life = other;
-                None
-            }
-        }
-    }
+    /// Its permits are here as its last run is over.
+    fn begins_no_more(&mut self) {}
 
     fn gives(&mut self) -> Option<Self::Permits> {
         match core::mem::replace(&mut self.side.life, Life::Ends) {
-            Life::Gone(left) => Some(left),
-            other @ (Life::Lives | Life::Ends | Life::Rests(_) | Life::Returns(_)) => {
+            Life::Rests(permits) => Some(permits),
+            other @ (Life::Lives | Life::Ends) => {
                 self.side.life = other;
                 None
             }

@@ -26,7 +26,7 @@ use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;

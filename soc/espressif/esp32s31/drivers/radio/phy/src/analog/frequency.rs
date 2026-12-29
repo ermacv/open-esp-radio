@@ -30,19 +30,21 @@ use oer_ip_espressif_fe_block::registers::layouts::{
 use oer_portable_values_bounded::bits::U32;
 
 mod procedure;
+pub use procedure::channel_frequency_init;
 #[cfg(test)]
 pub(crate) use procedure::frequency_table;
-pub(crate) use procedure::{cap_memory, channel_frequency_init, frequency_i2c};
+pub(crate) use procedure::{cap_memory, frequency_i2c};
 
 pub const PHY_FREQUENCY_TABLE_ENTRY_COUNT: u8 = 85;
 // `phy_get_freq_mem_param(2)` packs three distinct values: the low byte is
 // the kind-2 I2C-memory base (0x12), the middle byte is the stride (7), and
 // the high byte is the RF-record base (0x20 = 0x12 + 2 * 7). The vendor
-// reads FE +0x028 (or +0x024 for kind 0) before each of its 95
-// frequency-memory writes and takes these fields from the word it wrote
+// reads FE +0x028 (or +0x024 for kind 0) 95 times in
+// `phy_set_chan_freq_hw_init`, before a record of the table and before a command,
+// and takes these fields from the word it wrote
 // itself (`phy_freq_reg_init`); ours takes them from these constants and
 // does not read the word back ("a register the code wrote is not read
-// again"). The 95 writes are the vendor's values.
+// again"). Every write is the vendor's.
 const PHY_FREQUENCY_I2C_MEMORY_BASE: u8 = 0x12;
 const PHY_RF_FREQUENCY_MEMORY_BASE: u8 = 0x20;
 const PHY_FREQUENCY_MEMORY_ENTRY_STRIDE: u16 = 7;

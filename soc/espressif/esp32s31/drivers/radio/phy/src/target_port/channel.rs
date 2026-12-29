@@ -32,7 +32,8 @@
 
 use core::convert::Infallible;
 
-use oer_soc_espressif_esp32s31_hal::{system::owner::SharedPhyAccess, types::PhyBbpllCalibration};
+use super::bbpll::BbpllCalibration;
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::PhyObserver;
 use crate::{
@@ -67,33 +68,6 @@ impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(self.registers).clear_dc_memory();
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(self.registers).enable();
-        Ok(())
-    }
-}
-
-/// The BBPLL's calibration: enabled at its set-up, disabled at its
-/// take-down.
-struct BbpllCalibration<'r, R> {
-    registers: &'r mut R,
-}
-
-impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
-    type SetUpFault = Infallible;
-    type TakeDownFault = Infallible;
-
-    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Enabled,
-        );
-        Ok(())
-    }
-
-    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Disabled,
-        );
         Ok(())
     }
 }
@@ -223,7 +197,10 @@ where
         state.record_mut(),
         WaitSite::ChannelTxCap,
     )?;
-    crate::hardware::publish_phy_tx_cap(registers, captured);
+    crate::hardware::publish_phy_tx_cap(
+        registers,
+        crate::analog::i2c::TxCapacitorByte::read(captured),
+    );
     crate::hardware::configure_phy_channel_bandwidth(registers, width);
     if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
         channel_14_branch::<_, _>(counter, registers, state, tuned, depth);

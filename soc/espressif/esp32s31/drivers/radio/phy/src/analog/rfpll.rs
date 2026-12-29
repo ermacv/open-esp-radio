@@ -148,7 +148,7 @@ impl RfpllCapacitorCode {
 
     /// Bit 8 in `RFPLL_CAPACITOR_HIGH`: one of the one-bit field's two
     /// values.
-    pub const fn high_field(self) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Placed {
+    pub const fn high_field(self) -> oer_soc_espressif_esp32s31_hal::analog_i2c::Placed {
         if self.high_bit() == 0 {
             placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0)
         } else {
@@ -173,7 +173,7 @@ impl RfpllSdmImage {
     /// The low three SDM bits as `SDM.LOW` holds them: the layout's `LOW`
     /// is bits 2:0 of the code and the analog field bits 2:0 of its byte, so
     /// the byte is the field's value in place (checked below).
-    pub const fn low(self) -> oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Placed {
+    pub const fn low(self) -> oer_soc_espressif_esp32s31_hal::analog_i2c::Placed {
         const {
             if analog_i2c::sdm::low::LOW.bit_range().1 != 0
                 || analog_i2c::sdm::low::LOW.bit_range().0 as u32 + 1 != PhyRfpllSdmCode::LOW_WIDTH

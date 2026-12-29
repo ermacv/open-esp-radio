@@ -58,7 +58,7 @@ pub fn power_off_rf<
         counter,
         registers,
         routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
-        0x07,
+        crate::analog::i2c::RF_CLOSED,
         record,
         crate::record::WaitSite::CloseI2c,
     );
@@ -112,10 +112,8 @@ pub fn execute_rf_close_with_hal<
             crate::record::WaitSite::CloseI2c,
         )
     };
-    oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-        registers,
-        oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
+        .set_bbpll_calibration(oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration::Enabled);
     let first_bias = bus(
         registers,
         routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
@@ -144,17 +142,16 @@ pub(crate) fn reset_wake_i2c_master<
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{
-        Host, pulse_master_reset, sample_master_reset_busy,
-    };
+    use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 
     for host in [Host::Host0, Host::Host1] {
-        if !sample_master_reset_busy(registers, host) {
+        if !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host) {
             continue;
         }
-        pulse_master_reset(registers, host);
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).pulse_master_reset(host);
         let idle = crate::wait::poll::settled(clock, || {
-            (!sample_master_reset_busy(registers, host)).then_some(())
+            (!oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host))
+                .then_some(())
         });
         if idle.is_err() {
             record.exhausted(

@@ -7,7 +7,10 @@
 use oer_portable_machine_model::compare_runs;
 
 use super::*;
-use crate::{target_port::PhyFault, tx::power::PhyTxPowerParameters};
+use crate::{
+    target_port::{PhyFault, bluetooth::control::Control},
+    tx::power::PhyTxPowerParameters,
+};
 
 /// `run` over the chip's blocks of `log`, TSENS acquired: its result and
 /// its record.
@@ -30,14 +33,10 @@ fn on<A: Answers, R>(
 fn control(
     timer: &oer_portable_machine_model::JournalLog<Devices>,
     registers: &mut Hardware<'_, '_, Devices>,
-    operation: oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation,
+    operation: Control,
 ) -> Result<(), PhyFault> {
-    oer_soc_espressif_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
-        registers,
-        operation,
-        crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
-    )
-    .map_err(|_| PhyFault)
+    let mut record = PhyRecord::CLEAN;
+    crate::target_port::bluetooth::control::control(timer, registers, operation, &mut record)
 }
 
 /// `phy_bt_tx_pwctrl_init` as ours runs it, written out: the control's
@@ -56,7 +55,6 @@ fn vendor_power(
         pbus::{ForceTest, PbusPoint},
         registers::pbus_command::{Path as PbusPath, Selector},
     };
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
     control(timer, registers, Control::ConfigureCalibration)?;
     let mut body = || {
         crate::tx::calibration::enter_tx_calibration(
@@ -143,7 +141,7 @@ fn vendor_power(
         timer,
         registers,
         Control::Restore {
-            registration: REGISTRATION,
+            registration: crate::analog::i2c::FilterCode::new(REGISTRATION),
         },
     );
     let exited = crate::tx::calibration::exit_tx_calibration::<_>(

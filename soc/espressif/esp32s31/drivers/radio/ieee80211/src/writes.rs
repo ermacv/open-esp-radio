@@ -42,7 +42,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{client::OpenMac, registers::MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::{staged::Asked, transmit::entries};
 
@@ -299,7 +300,7 @@ impl LinkWrites {
     }
 
     /// Install `key`, a pairwise one of `peer`, at the empty place `at` of the interface of `role`.
-    pub fn install_pairwise<M: MacPlacement>(
+    pub fn install_pairwise<M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
@@ -312,7 +313,7 @@ impl LinkWrites {
 
     /// Install `key`, a group one under `key_id`, at the empty place `at` of the interface of
     /// `role`.
-    pub fn install_group<M: MacPlacement>(
+    pub fn install_group<M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
@@ -344,7 +345,7 @@ impl LinkWrites {
         self.install(mac, (role, at), identity, key);
     }
 
-    fn install<M: MacPlacement>(
+    fn install<M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
@@ -364,7 +365,7 @@ impl LinkWrites {
     }
 
     /// Remove the key at the place `at` of the interface of `role`.
-    pub fn remove_key<M: MacPlacement>(
+    pub fn remove_key<M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         role: VifRole,
@@ -381,7 +382,7 @@ impl LinkWrites {
     }
 
     /// The cipher of an interface whose rule is off ends with its last key.
-    fn end_cipher<M: MacPlacement>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
+    fn end_cipher<M: RadioPlaces>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
         let interface = self.interface(role);
         if interface.keys == Length::ZERO && interface.cipher != MacInterfaceCipher::Bypass {
             interface.cipher = MacInterfaceCipher::Bypass;
@@ -391,7 +392,7 @@ impl LinkWrites {
 
     /// Set the rule of the interface of `role`, which is off: its address, what it receives and
     /// its protection.
-    pub fn set_receive<K: Ieee80211Capabilities, M: MacPlacement>(
+    pub fn set_receive<K: Ieee80211Capabilities, M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         role: VifRole,
@@ -409,7 +410,7 @@ impl LinkWrites {
     }
 
     /// Change the rule of the interface of `role`, which is set, and its protection.
-    pub fn change_receive<K: Ieee80211Capabilities, M: MacPlacement>(
+    pub fn change_receive<K: Ieee80211Capabilities, M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         role: VifRole,
@@ -422,7 +423,7 @@ impl LinkWrites {
     }
 
     /// The interface receives by `rule`.
-    fn receive<K: Ieee80211Capabilities, M: MacPlacement>(
+    fn receive<K: Ieee80211Capabilities, M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         role: VifRole,
@@ -465,7 +466,7 @@ impl LinkWrites {
 
     /// The interface's protection is `protection` from now on: its word is written as it changes,
     /// while it has no key.
-    fn protect<M: MacPlacement>(
+    fn protect<M: RadioPlaces>(
         &mut self,
         mac: &mut OpenMac<M>,
         role: VifRole,
@@ -487,7 +488,7 @@ impl LinkWrites {
 
     /// End the rule of the interface of `role`: it receives nothing, and its address answers
     /// nobody. Its cipher goes with it, or with the last of its keys.
-    pub fn end_receive<M: MacPlacement>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
+    pub fn end_receive<M: RadioPlaces>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
         match role {
             VifRole::Station => mac
                 .mac_mut()
@@ -515,7 +516,7 @@ impl LinkWrites {
 ///
 /// SOURCE(esp32s31): HW_WIFIMAC_RX_AGREEMENT_MOVES_WITH_A_REQUEST_20261225;
 /// HW_WIFIMAC_TRIGGER_ANSWERS_20261224; HW_WIFIMAC_TRIGGER_TID_OF_HT_IS_SILENT_20261227.
-pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
+pub fn add_agreement<K: Ieee80211Capabilities, M: RadioPlaces>(
     mac: &mut OpenMac<M>,
     role: VifRole,
     at: AgreementAt,
@@ -548,7 +549,7 @@ fn counted(tid: Tid) -> MacHeTid {
 
 /// End the agreement of `tid` at the place `at` of the interface of `role`: a station's MAC counts the
 /// identifier no more, then the entry goes.
-pub fn end_agreement<M: MacPlacement>(
+pub fn end_agreement<M: RadioPlaces>(
     mac: &mut OpenMac<M>,
     role: VifRole,
     at: AgreementAt,

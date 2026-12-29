@@ -9,6 +9,7 @@ mod hal;
 mod images;
 mod lints;
 mod names;
+mod places;
 mod protocols;
 mod roles;
 mod sans_io;

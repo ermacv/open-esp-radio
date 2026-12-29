@@ -14,10 +14,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssColorScope, BssColorUse, HeAssociation, HeBssColor, StationHe,
 };
 use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{client::OpenMac, registers::MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 /// Write the HE state `he` of the station's interface.
-pub fn set<M: MacPlacement>(mac: &mut OpenMac<M>, he: StationHe) {
+pub fn set<M: RadioPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
     match he {
         StationHe::Off => mac.mac_mut().clear_he_association(),
         StationHe::Bss(color) => {

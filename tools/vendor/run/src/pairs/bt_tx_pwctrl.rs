@@ -13,7 +13,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     BluetoothTxPowerLevel, FilterCode, PhyTxCalibrationParameters, TransmitDcPoints,
     record::PhyRecord, within,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -122,10 +122,20 @@ fn run_ours<'c>(
     .map(|()| super::Made::accesses(log))
 }
 
+/// The control's two low bytes and its two high ones.
+const LOWS: [Address; 2] = [
+    bbtop::byte_1c_opaque::ADDRESS,
+    bbtop::byte_1d_opaque::ADDRESS,
+];
+const HIGHS: [Address; 2] = [
+    bbtop::bluetooth_tx_power_high_0::ADDRESS,
+    bbtop::bluetooth_tx_power_high_1::ADDRESS,
+];
+
 /// Whether `step` is a command of `direction` to `register`.
-fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
+fn command_to(step: &Step, direction: ReadWrite, register: Address) -> bool {
     matches!(step, Step::Command(command)
-        if command.direction == direction && command.address == register.address())
+        if command.direction == direction && command.address == register)
 }
 
 /// The byte the registration wrote, as the vendor's read of the low byte at
@@ -134,7 +144,7 @@ fn found(vendor: &[Step]) -> u8 {
     vendor
         .iter()
         .find_map(|step| match step {
-            Step::Command(command) if command_to(step, ReadWrite::Read, Register::Low0) => {
+            Step::Command(command) if command_to(step, ReadWrite::Read, LOWS[0]) => {
                 Some(command.byte)
             }
             _ => None,
@@ -164,7 +174,7 @@ fn found(vendor: &[Step]) -> u8 {
 /// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
 /// registers held `auxiliary_32` whenever the level was made.
 fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
+    use oer_soc_espressif_esp32s31_hal::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
     let first_write = vendor
         .iter()
         .position(
@@ -180,8 +190,8 @@ fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
             .iter()
             .rposition(|step| command_to(step, ReadWrite::Write, register))
     };
-    let lows = [last(Register::Low0), last(Register::Low1)];
-    let highs = [last(Register::High0), last(Register::High1)];
+    let lows = LOWS.map(last);
+    let highs = HIGHS.map(last);
     vendor
         .iter()
         .enumerate()

@@ -1,5 +1,6 @@
 use super::*;
-use crate::radio::phy::registers::host::with_registers_memory;
+use crate::radio::{phy::registers::journal::with_hardware, places::journal::JournalPlaces};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// What the two words of the modem register bus say: their fields' bits, the APB clock's the lowest
@@ -26,17 +27,20 @@ impl Bus {
     /// `run` over a memory whose words say this.
     fn over<T>(
         self,
-        run: impl FnOnce(&mut RadioPhyRegisters<crate::radio::phy::registers::HostPlacement<'_>>) -> T,
-    ) -> (
-        T,
-        std::vec::Vec<crate::radio::phy::registers::host::PartMemory>,
-    ) {
-        with_registers_memory(self.fill(), |registers| {
+        run: impl for<'l> FnOnce(
+            &JournalLog<AsWritten>,
+            &mut RadioPhyRegisters<JournalPlaces<'l, AsWritten, Unmarked>>,
+        ) -> T,
+    ) -> T {
+        let log = JournalLog::new(AsWritten);
+        log.fill(self.fill());
+        with_hardware(&log, |hardware| {
+            let registers = &mut *hardware.registers;
             match self.clock {
                 RegModemClkEn::Enabled => registers.peripherals.modem_clocks.open_register_bus(),
                 RegModemClkEn::Disabled => registers.peripherals.modem_clocks.close_register_bus(),
             }
-            run(registers)
+            run(&log, registers)
         })
     }
 }
@@ -67,7 +71,7 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
             false,
         ),
     ] {
-        let ((words, modem), _) = bus.over(|registers| {
+        let (words, modem) = bus.over(|_, registers| {
             let (words, bus) = registers.observe_power();
             let modem = match bus {
                 ModemBus::Open { words, .. } => Some(words),
@@ -95,11 +99,17 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
 
 #[test]
 fn a_snapshot_writes_nothing() {
-    let (_, before) = Bus::OPEN.over(|_| ());
-    let (_, after) = Bus::OPEN.over(|registers| {
+    let made = Bus::OPEN.over(|log, registers| {
+        let begins = log.accesses().len();
         let _ = registers.observe_power();
+        log.accesses().split_off(begins)
     });
-    assert_eq!(before, after, "every part's memory as the gate left it");
+    assert!(!made.is_empty(), "the snapshot reads");
+    assert!(
+        made.iter()
+            .all(|access| access.direction == Direction::Read),
+        "{made:?}"
+    );
 }
 
 use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
@@ -173,9 +183,7 @@ const OPEN: Baseband = Baseband {
 /// says, with the AGC's word read only behind its proof; and the journal's
 /// accesses to `WIFI_BB` and its writes from the observation on.
 fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
-    use crate::radio::phy::registers::journal::with_hardware;
     use oer_portable_machine_mmio::Block;
-    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
     use oer_soc_espressif_esp32s31_pac::modem_syscon::{ModemSysconClocks, ModemSysconResets};
     let log = JournalLog::new(AsWritten);

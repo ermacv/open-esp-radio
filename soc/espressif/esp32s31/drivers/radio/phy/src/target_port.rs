@@ -8,6 +8,7 @@ use crate::wait::{Kind, delay};
 use oer_portable_time_contracts_clock::Timer;
 
 mod baseband;
+mod bbpll;
 pub(crate) mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;
@@ -56,12 +57,11 @@ const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority =
 
 /// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
 /// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::domain::Protecting)).
-pub(crate) struct Arbiter<
-    'c,
-    P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
->(pub(crate) oer_ip_espressif_coex_block::grant_protect::Clocked<'c, P::Coex>);
+pub(crate) struct Arbiter<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
+    pub(crate) oer_ip_espressif_coex_block::grant_protect::Clocked<'c, P::Coex>,
+);
 
-impl<P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement> PhyGrantProtectPort
+impl<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces> PhyGrantProtectPort
     for Arbiter<'_, P>
 {
     type Protected<'a>

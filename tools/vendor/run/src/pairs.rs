@@ -27,7 +27,7 @@ use oer_portable_machine_model::{
     Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address as Analog;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
@@ -48,6 +48,7 @@ pub mod chain_taken_back;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
 pub mod foreign_words;
+pub mod frequency_table;
 pub mod he_ampdu_length;
 pub mod he_co_hosted;
 pub mod he_leave;
@@ -57,6 +58,7 @@ pub mod interface_edca;
 pub mod interface_end;
 pub mod key_end;
 mod key_installed;
+pub mod mac_address;
 pub mod mac_interrupt;
 pub mod mac_quiet;
 pub mod mac_start;
@@ -64,6 +66,7 @@ pub mod mac_stop;
 pub mod mac_tx_program;
 pub mod move_powers;
 pub mod open_i2c;
+pub mod pbus_memory;
 pub mod rate_evaluated;
 pub mod rate_good;
 pub mod rate_highest;
@@ -80,6 +83,7 @@ pub mod tsens;
 pub mod tsens_init;
 pub mod tx_ended;
 pub mod tx_errors;
+pub mod tx_iq;
 pub mod txdc_pwdet;
 pub mod txdc_search;
 pub mod xpd_rf;
@@ -900,6 +904,7 @@ impl<C: Copy> Pair<C> {
         let ours_log = JournalLog::marked((self.models)(case));
         stand(&ours_log, self.fill);
         ours_log.block(regions::systimer::REGION, self.fill);
+        ours_log.block(regions::efuse::REGION, self.fill);
         let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
@@ -922,6 +927,7 @@ impl<C: Copy> Pair<C> {
         let vendor_log = JournalLog::marked((self.models)(case));
         stand(&vendor_log, self.fill);
         vendor_log.block(regions::systimer::REGION, self.fill);
+        vendor_log.block(regions::efuse::REGION, self.fill);
         // A name of another library is at the address that the link gave it.
         let outside = |name: &str| {
             let mut names = mac_start::OUTSIDE.iter();
@@ -1029,6 +1035,16 @@ pub enum Paired {
     DisHwSetFreq,
     /// `phy_xpd_rf_new` against our power-off of the RF circuits.
     XpdRf,
+    /// `phy_set_chan_freq_hw_init`, the frequency's registers, its table and its commands, against ours.
+    FrequencyTable,
+    /// `phy_pbus_rx_dco_cal`, the RX DC offset's calibration, against the hold of its control field.
+    DcoWhole,
+    /// `phy_set_pbus_mem`, the PBUS memory's entries and bounds, against ours.
+    PbusMemory,
+    /// `phy_rfcal_txiq`, the TX IQ's calibration in its two forms, against ours.
+    TxIq,
+    /// `phy_get_mac_addr`, which ours has no counterpart of.
+    MacAddress,
     /// `phy_tsens_read_init` against the sensor's power-on for a
     /// registration.
     TsensReadInit,
@@ -1135,11 +1151,16 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 54] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
         Self::XpdRf,
+        Self::FrequencyTable,
+        Self::DcoWhole,
+        Self::PbusMemory,
+        Self::TxIq,
+        Self::MacAddress,
         Self::TsensReadInit,
         Self::TsensPower,
         Self::TxdcPwdet,
@@ -1194,6 +1215,11 @@ impl Paired {
             Self::OpenI2cXpd => open_i2c::PAIR.name,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.name,
             Self::XpdRf => xpd_rf::PAIR.name,
+            Self::FrequencyTable => frequency_table::PAIR.name,
+            Self::DcoWhole => dco_control::WHOLE.name,
+            Self::PbusMemory => pbus_memory::PAIR.name,
+            Self::TxIq => tx_iq::PAIR.name,
+            Self::MacAddress => mac_address::PAIR.name,
             Self::TsensReadInit => tsens_init::PAIR.name,
             Self::TsensPower => tsens_init::POWER.name,
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
@@ -1249,6 +1275,11 @@ impl Paired {
             Self::OpenI2cXpd => open_i2c::PAIR.vendor,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.vendor,
             Self::XpdRf => xpd_rf::PAIR.vendor,
+            Self::FrequencyTable => frequency_table::PAIR.vendor,
+            Self::DcoWhole => dco_control::WHOLE.vendor,
+            Self::PbusMemory => pbus_memory::PAIR.vendor,
+            Self::TxIq => tx_iq::PAIR.vendor,
+            Self::MacAddress => mac_address::PAIR.vendor,
             Self::TsensReadInit => tsens_init::PAIR.vendor,
             Self::TsensPower => tsens_init::POWER.vendor,
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
@@ -1304,6 +1335,11 @@ impl Paired {
             Self::OpenI2cXpd => open_i2c::PAIR.standing(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
             Self::XpdRf => xpd_rf::PAIR.standing(),
+            Self::FrequencyTable => frequency_table::PAIR.standing(),
+            Self::DcoWhole => dco_control::WHOLE.standing(),
+            Self::PbusMemory => pbus_memory::PAIR.standing(),
+            Self::TxIq => tx_iq::PAIR.standing(),
+            Self::MacAddress => mac_address::PAIR.standing(),
             Self::TsensReadInit => {
                 tsens_init::PAIR.standing_before(&tsens_init::BEFORE_A_REGISTRATION)
             }
@@ -1361,6 +1397,11 @@ impl Paired {
             Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.differences.len(),
             Self::XpdRf => xpd_rf::PAIR.differences.len(),
+            Self::FrequencyTable => frequency_table::PAIR.differences.len(),
+            Self::DcoWhole => dco_control::WHOLE.differences.len(),
+            Self::PbusMemory => pbus_memory::PAIR.differences.len(),
+            Self::TxIq => tx_iq::PAIR.differences.len(),
+            Self::MacAddress => mac_address::PAIR.differences.len(),
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
             Self::TsensPower => tsens_init::POWER.differences.len(),
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
@@ -1416,6 +1457,11 @@ impl Paired {
             Self::OpenI2cXpd => open_i2c::PAIR.start,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.start,
             Self::XpdRf => xpd_rf::PAIR.start,
+            Self::FrequencyTable => frequency_table::PAIR.start,
+            Self::DcoWhole => dco_control::WHOLE.start,
+            Self::PbusMemory => pbus_memory::PAIR.start,
+            Self::TxIq => tx_iq::PAIR.start,
+            Self::MacAddress => mac_address::PAIR.start,
             Self::TsensReadInit => tsens_init::PAIR.start,
             Self::TsensPower => tsens_init::POWER.start,
             Self::TxdcPwdet => txdc_pwdet::PAIR.start,
@@ -1487,6 +1533,23 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::XpdRf => report(&xpd_rf::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::FrequencyTable => {
+                report(&frequency_table::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::DcoWhole => report(&dco_control::WHOLE, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::PbusMemory => report(&pbus_memory::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TxIq => report(&tx_iq::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MacAddress => report(&mac_address::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::TsensReadInit => report(&tsens_init::PAIR, image, functions, hold, |case| {

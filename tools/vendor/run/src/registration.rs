@@ -22,14 +22,12 @@ use oer_portable_values_address_space::{Address as ImageAddress, Image as Space,
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
+use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::{
-        domain::WithCalibration,
-        phy::registers::journal::{JournalPlacement, with_hardware_and_sensor},
-    },
+    radio::{domain::WithCalibration, phy::registers::journal::with_hardware_and_sensor},
     system::owner::{CalibrationAccess, SensedHardware},
 };
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -377,7 +375,7 @@ pub fn settle_the_sensor<A: oer_portable_machine_model::Answers>(counter: &Count
 pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     settle: impl FnOnce(),
-    run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
+    run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlaces<'l, A, M>, WithCalibration>) -> R,
 ) -> R {
     with_hardware_and_sensor(log, |hardware, sensor, supply| {
         let mut sensor = TemperatureSensor::take(sensor, supply);
@@ -398,7 +396,7 @@ pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
 pub fn with_sensor_on_again<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     settle: impl FnOnce(),
-    run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
+    run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlaces<'l, A, M>, WithCalibration>) -> R,
 ) -> R {
     with_hardware_and_sensor(log, |hardware, sensor, supply| {
         // Its take writes the switch-off.

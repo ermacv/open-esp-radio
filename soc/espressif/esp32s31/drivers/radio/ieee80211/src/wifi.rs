@@ -64,8 +64,8 @@ use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
     init::{MacColdStartConfig, MacDelayEntropy},
-    registers::MacPlacement,
 };
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     Block, Book, BuffersHome, Chain, Port as BookPort, Room,
 };
@@ -549,7 +549,7 @@ pub trait PortTypes {
     /// when the access point's TSF was zero.
     type Clock: Clock;
     /// Where its registers lie.
-    type Mac: MacPlacement + 'static;
+    type Mac: RadioPlaces + 'static;
     /// What the session pends the port's task by.
     type Notify: QueueNotify + 'static;
     /// What a cold start of the MAC asks of the platform.
@@ -675,7 +675,7 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
 /// What the end of a run asks of a transmit side.
 pub trait TransmitSide {
     /// [`TxAir::ended_by_reset`].
-    fn ended_by_reset<M: MacPlacement>(&mut self, mac: &ResetMac<M>);
+    fn ended_by_reset<M: RadioPlaces>(&mut self, mac: &ResetMac<M>);
     /// [`Book::home`].
     fn home(&self) -> Result<BuffersHome<'_>, usize>;
     /// [`TxAir::gate_closes`].
@@ -697,7 +697,7 @@ where
     Q: TxQueuePlace<QUEUES>,
     R: Copy,
 {
-    fn ended_by_reset<M: MacPlacement>(&mut self, mac: &ResetMac<M>) {
+    fn ended_by_reset<M: RadioPlaces>(&mut self, mac: &ResetMac<M>) {
         self.air.ended_by_reset(mac);
     }
 
@@ -715,14 +715,14 @@ where
 }
 
 /// What the port says of its installation to its staging places.
-struct Heard<'p, M: MacPlacement> {
+struct Heard<'p, M: RadioPlaces> {
     writes: &'p LinkWrites,
     channel: Channel,
     noise: Dbm,
     mac: &'p OpenMac<M>,
 }
 
-impl<M: MacPlacement> Reception for Heard<'_, M> {
+impl<M: RadioPlaces> Reception for Heard<'_, M> {
     fn asks(&self, head: &RxHead) -> Asked {
         self.writes.asks(head)
     }

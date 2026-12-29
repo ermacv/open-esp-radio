@@ -7,11 +7,11 @@ use core::task::Context;
 use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxTable};
 use oer_portable_memory_dma::arena::Arena;
 use oer_portable_memory_dma::placed::Placed;
-use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender};
+use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_placement::{Ground, Uncached, pinned};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, NonZeroDuration};
-use oer_protocols_ieee80211_contracts_lower_mac::{Install, NoBuffer, PortPools, TxPort as _};
+use oer_protocols_ieee80211_contracts_lower_mac::{Install, PortPools};
 use oer_protocols_ieee80211_core_datapath::engine::{
     InterfacePolicy, Lending, ReceivePolicy, TwoShares,
 };
@@ -67,7 +67,6 @@ pub(crate) struct Lanes {
     pub(crate) radio: radio::RadioEnd<'static, OfRadio, PortOn>,
     pub(crate) station: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
     pub(crate) up: Up<'static, OfUnits, Unit, Meta, PEERS, UNITS>,
-    pub(crate) blocks: WakingSpscSender<'static, OwnFrame, 1>,
     /// Tells the controller's task.
     pub(crate) told: &'static AtomicWaker,
 }
@@ -172,15 +171,13 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
             mut radio,
             mut station,
             mut up,
-            blocks,
             told,
         } = lanes;
-        let mut blocks = blocks;
         loop {
             let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
             let (engine, air, fragments) = (&mut *engine, &mut *air, &mut *fragments);
             let (radio, station, up) = (&mut radio, &mut station, &mut up);
-            let (net, draws, blocks) = (&mut net, &mut draws, &mut blocks);
+            let (net, draws) = (&mut net, &mut draws);
             let (identity, notify, refused) = (&identity, &notify, &mut refused);
             pinned!(
                 installed = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
@@ -227,14 +224,6 @@ pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
                         machine,
                         lane: radio,
                     };
-                    // Every buffer is home behind the last release, so the first look finds one.
-                    let block = loop {
-                        match port.lend_block() {
-                            Ok(block) => break block,
-                            Err(NoBuffer) => timer.wait_until(timer.now()).await,
-                        }
-                    };
-                    blocks.ready().await.send(block);
                     let nobody = &mut ();
                     pinned!(
                         served = level::serve(

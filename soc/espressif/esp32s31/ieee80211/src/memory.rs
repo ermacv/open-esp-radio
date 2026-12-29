@@ -10,7 +10,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
-use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify, WakingSpscQueue};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify};
 use oer_portable_memory_placement::{Ground, Next, Rights, UncachedRef, zeroed::zeroed};
 use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Marks};
@@ -52,7 +52,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, WifiRxDmaRegisters};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
@@ -162,12 +163,12 @@ impl Home for Lent {
 
 /// The ring, where its order lies.
 pub type Ring = RxRing<Buffers, PLACE, RING, WifiRxDmaRegisters>;
-type Served = OwnRing<Buffers, PLACE, RING, Chip>;
+type Served = OwnRing<Buffers, PLACE, RING, ChipPlaces>;
 /// The port's own task serves the ring.
 type Server = TaskServer<Served, LONG_OCTETS>;
 pub(crate) type RxParts = RxSide<'static, Lent, Server, PLACE, LONG_OCTETS, DOWN, LONG, STAGING>;
 pub(crate) type RingParts = RxRingParts<Buffers, PLACE, RING, WifiRxDmaRegisters>;
-pub(crate) type RingAtRest = RingRest<Buffers, PLACE, RING, Chip>;
+pub(crate) type RingAtRest = RingRest<Buffers, PLACE, RING, ChipPlaces>;
 pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 /// Where staged units lie, and what lies between the ring's server and the port.
 pub type Stages = Staging<Lent, LONG_OCTETS, STAGING>;
@@ -216,7 +217,7 @@ impl<'h, T: Table> PortTypes for PortOf<'h, T> {
     type Layout = Layout;
     type Counter = CycleCounter;
     type Clock = SystemClock;
-    type Mac = Chip;
+    type Mac = ChipPlaces;
     type Line = T::Line<'h>;
     type Notify = T::Notify;
     type Platform = Sources;
@@ -370,7 +371,6 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) radio_lane: RadioLane,
     pub(crate) station_lane: StationLane,
     pub(crate) unit_lane: HeardLane,
-    pub(crate) blocks: WakingSpscQueue<OwnFrame, 1>,
     pub(crate) desk: Desk<Caps>,
     pub(crate) curve: Exchange<Question<StationAsker>, Completion<StationAsker>>,
     pub(crate) secret: secret::Desk,
@@ -407,7 +407,6 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             radio_lane: Circulation::new(),
             station_lane: Circulation::new(),
             unit_lane: Circulation::new(),
-            blocks: WakingSpscQueue::new(),
             desk: Desk::new(),
             curve: Exchange::new(),
             secret: secret::Desk::new(),

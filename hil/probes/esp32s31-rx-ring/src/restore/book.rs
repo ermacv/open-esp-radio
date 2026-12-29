@@ -11,6 +11,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::{FrontEndRead, front_end_read};
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
@@ -111,9 +112,7 @@ fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> FieldsRead {
 }
 
 /// The three observers' fields.
-fn values<F: oer_portable_machine_mmio::Placement>(
-    read: &FrontEndRead<'_, F>,
-) -> RestoreFieldValues {
+fn values<P: RadioPlaces>(read: &FrontEndRead<'_, P>) -> RestoreFieldValues {
     use oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm;
     let (pwdet_table_low, pwdet_calibration) = read.baseband.observe_txdc_power_detector();
     let tone = read.baseband.read_tone_path_0_control();

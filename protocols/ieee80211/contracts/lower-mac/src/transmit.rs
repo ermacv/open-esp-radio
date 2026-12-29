@@ -486,8 +486,8 @@ pub trait TxPort<
 
     /// Lend a free buffer for a frame that somebody encodes whole, for no queue yet: `lay_block`
     /// names it. It is nobody's from the first, so nothing disowns it, and it counts for no
-    /// queue and not among [`Self::rooms_out`]. The installation's retirement waits for it as for
-    /// every buffer.
+    /// queue and not among [`Self::rooms_out`]. The installation's retirement does not wait for it:
+    /// it is its holder's, in the next one too.
     ///
     /// # Errors
     ///
