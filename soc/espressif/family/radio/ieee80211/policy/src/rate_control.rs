@@ -21,6 +21,7 @@ use crate::rate_record::{
 use crate::rate_schedule::{schedule_attempts, schedule_state};
 use crate::retry_ladder::ordinary_retry_rate;
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Band, Ieee80211Capabilities, LinkMetric, RateSupport, RetryPlan, RetryStage, Width,
 };
@@ -1501,7 +1502,7 @@ pub const fn sounding_report(
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7), ht_short_guard: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20.set(),
 /// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
 /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
@@ -1534,7 +1535,7 @@ pub const fn sounding_report(
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7), ht_short_guard: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20.set(),
 /// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
 /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
@@ -1588,6 +1589,8 @@ struct RateDecode {
     /// The link's width.
     width: Width,
     ht: Option<HtPeerCapabilities>,
+    /// The widths at which the port has the short guard interval.
+    ht_short_guard: Set<Width>,
     he_800ns_gi_ltf: HeGiLtf,
     he_ldpc: bool,
     /// The highest HE MCS that the port sends.
@@ -1608,9 +1611,13 @@ impl RateDecode {
             (Width::Mhz40, Width::Mhz40) => (PpduBandwidth::Mhz40, ChannelWidth::Mhz40Above),
             (Width::Mhz20, _) | (_, Width::Mhz20) => (PpduBandwidth::Mhz20, ChannelWidth::Mhz20),
         };
-        let short = self
-            .ht
-            .is_some_and(|ht| ht.supports_short_guard_interval(channel));
+        // As the peer receives it and the port sends it.
+        let port =
+            Width::of_bandwidth(bandwidth).is_some_and(|width| self.ht_short_guard.contains(width));
+        let short = port
+            && self
+                .ht
+                .is_some_and(|ht| ht.supports_short_guard_interval(channel));
         HtForm {
             bandwidth,
             guard: if short {
@@ -1721,6 +1728,7 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
                 legacy_rates: peer.legacy_rates,
                 width: peer.format.mode().width(),
                 ht: peer.format.ht().copied(),
+                ht_short_guard: port.ht_short_guard,
                 he_800ns_gi_ltf: if he.is_some_and(|he| he.capabilities.supports_one_ltf_800ns_gi())
                 {
                     HeGiLtf::Ltf1xGi800Ns

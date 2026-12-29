@@ -3,7 +3,7 @@ use crate::management::DialogToken;
 use crate::qos::Tid;
 
 const TEST_HT_CAPABILITIES: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::new(
-    crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+    crate::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
     crate::ht::HtAmpduParameters::from_bytes([0x03]),
 );
 

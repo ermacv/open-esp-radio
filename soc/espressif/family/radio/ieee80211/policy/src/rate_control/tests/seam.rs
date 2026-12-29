@@ -50,6 +50,7 @@ impl Ieee80211Capabilities for Caps {
             dsss_cck: Support::Supported,
             ofdm: Support::Supported,
             ht_max_mcs: HtMcs::new(7),
+            ht_short_guard: Width::Mhz20.set().union(Width::Mhz40.set()),
             he_max_mcs: HeMcs::new(9),
             he_dcm: Support::Unsupported,
             he_ldpc: Support::Supported,
@@ -92,6 +93,19 @@ impl Ieee80211Capabilities for NoHe {
         rates: RateSupport {
             he_max_mcs: None,
             he_ldpc: Support::Unsupported,
+            ..Caps::CAPS.rates
+        },
+        ..Caps::CAPS
+    };
+}
+
+/// The same port with the short guard interval at 20 MHz alone.
+struct ShortAt20;
+
+impl Ieee80211Capabilities for ShortAt20 {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        rates: RateSupport {
+            ht_short_guard: Width::Mhz20.set(),
             ..Caps::CAPS.rates
         },
         ..Caps::CAPS
@@ -506,6 +520,16 @@ fn the_guard_interval_is_the_peer_s_word_for_each_width() {
     let control = control(&ht_peer_at_40_mhz(HtGuardInterval::Normal), metric(60));
     let first = |width| ht(control.alone(width).first().rate);
     assert_eq!(first(Width::Mhz40).mcs(), first(Width::Mhz20).mcs());
+    assert!(!first(Width::Mhz40).short_gi());
+    assert!(first(Width::Mhz20).short_gi());
+}
+
+/// A peer that receives the short guard interval at both widths gets it where the port sends it.
+#[test]
+fn the_guard_interval_is_the_port_s_word_too() {
+    let peer = ht_peer_at_40_mhz(HtGuardInterval::Short);
+    let control = control_on::<ShortAt20>(&peer, metric(60));
+    let first = |width| ht(control.alone(width).first().rate);
     assert!(!first(Width::Mhz40).short_gi());
     assert!(first(Width::Mhz20).short_gi());
 }

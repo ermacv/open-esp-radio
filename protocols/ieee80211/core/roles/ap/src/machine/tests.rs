@@ -67,7 +67,7 @@ mod wpa3;
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
     LegacyRates::DSSS_BASIC,
     HtLocalCapabilities::new(
-        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
     ),
     WmmParameterSet::new(

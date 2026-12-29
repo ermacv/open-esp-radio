@@ -696,7 +696,7 @@ const ADVERTISEMENT: Advertisement = {
         [access; 4],
     );
     let ht = HtLocalCapabilities::new(
-        HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        HtCapabilityInfo::from_bytes([0x6c, 0x10]),
         HtAmpduParameters::from_bytes([3]),
     );
     let rates = LegacyRates::DSSS_BASIC;
