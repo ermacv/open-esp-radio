@@ -73,6 +73,46 @@ const SPEED: [Case; 5] = [
     },
 ];
 
+/// Of the image with the least memory: that it joins, and that it loses none that it acknowledged.
+const SMALL: [Case; 3] = [
+    Case {
+        name: "small-wpa3",
+        run: wpa3,
+    },
+    Case {
+        name: "small-traffic",
+        run: traffic,
+    },
+    Case {
+        name: "small-again",
+        run: again,
+    },
+];
+
+/// Its figures of speed, which nothing bounds.
+const SMALL_SPEED: [Case; 5] = [
+    Case {
+        name: "small-ht20-light",
+        run: measured::ht20_light,
+    },
+    Case {
+        name: "small-ht20-sends",
+        run: measured::ht20_sends,
+    },
+    Case {
+        name: "small-ht20-receives",
+        run: measured::ht20_receives,
+    },
+    Case {
+        name: "small-ht40-sends",
+        run: measured::ht40_sends,
+    },
+    Case {
+        name: "small-ht40-receives",
+        run: measured::ht40_receives,
+    },
+];
+
 /// How long a link, an address and a network that is not to be come take at the most.
 const LINK: Duration = Duration::from_secs(20);
 const GIVES_UP: Duration = Duration::from_secs(60);
@@ -87,16 +127,27 @@ const ECHOES: u32 = 3_000;
 /// Of those, how many may be missing.
 const MISSING: usize = 30;
 
+const PLAIN: Group = Group::for_role("dut", &[], &CASES).leasing(&network::NEEDS);
+const FAST: Group = Group::for_role("dut", &["speed"], &SPEED).leasing(&network::WIDE_NEEDS);
+
+const fn scenario(name: &'static str, image: &'static str) -> Scenario {
+    Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively()
+}
+
 /// The program of scenario `name`, which puts `image` through the cases.
 pub fn main(name: &'static str, image: &'static str) -> Main {
-    let scenario = Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively();
-    oer_hil_host_harness::main(
-        &scenario,
-        &[
-            Group::for_role("dut", &[], &CASES).leasing(&network::NEEDS),
-            Group::for_role("dut", &["speed"], &SPEED).leasing(&network::WIDE_NEEDS),
-        ],
-    )
+    oer_hil_host_harness::main(&scenario(name, image), &[PLAIN, FAST])
+}
+
+/// The same for an image that has the feature `small`, with the cases of that build beside them.
+pub fn main_with_small(name: &'static str, image: &'static str) -> Main {
+    let groups = [
+        PLAIN,
+        FAST,
+        Group::for_role("dut", &["small"], &SMALL).leasing(&network::NEEDS),
+        Group::for_role("dut", &["small", "speed"], &SMALL_SPEED).leasing(&network::WIDE_NEEDS),
+    ];
+    oer_hil_host_harness::main(&scenario(name, image), &groups)
 }
 
 /// By WPA2: a wrong password first, which ends as one, then the right one.
