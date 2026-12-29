@@ -328,6 +328,8 @@ impl<
     }
 
     fn lent(&mut self, _: LendPermit, data: LentData<L, PEERS>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(false);
         self.lacked.set(Lacked::Nothing);
         // Given for a cell: without one it would go home here.
         if self.units.try_send_held(data).is_ok() {
@@ -342,6 +344,8 @@ impl<
     /// nobody. It is to be held against the time between two frames at 40 MHz of HT, 80 us for so
     /// many octets at 150 Mbit/s.
     fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::gives(true);
         self.lacked.set(Lacked::Nothing);
         let Some(place) = self.held.last_mut() else {
             return;
