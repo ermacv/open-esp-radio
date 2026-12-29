@@ -315,6 +315,8 @@ pub struct PhyRecord {
     waits: Waits,
     /// MEASURE (762/3, not for a merge): the first wait that ran out.
     pub trial_first: Option<ExhaustedWait>,
+    /// MEASURE: BBTOP 0 behind a registration that failed, its levels down.
+    pub trial_loopback: Option<u8>,
     vertices: Vertices,
     rx_dc: RxDcSearches,
 }
@@ -324,6 +326,7 @@ impl PhyRecord {
     pub const CLEAN: Self = Self {
         waits: Waits::Clean,
         trial_first: None,
+        trial_loopback: None,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
     };

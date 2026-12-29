@@ -88,7 +88,9 @@ impl Breaker {
 
     /// A poll ran out: the ones behind it have their time again.
     pub(crate) fn ran_out(&self) {
-        self.armed.set(None);
+        if let Some((TrialFailure::TimeHeld, _)) = self.armed.take() {
+            short_settle(&self.cycles, SettleLimit::constant::<20>());
+        }
     }
 
     /// Whether the poll that begins has no time.
@@ -96,7 +98,7 @@ impl Breaker {
         let this = self.begun.get();
         self.begun.set(this.saturating_add(1));
         match self.armed.get() {
-            Some((TrialFailure::Time, at)) => this >= at,
+            Some((TrialFailure::Time | TrialFailure::TimeHeld, at)) => this >= at,
             Some((TrialFailure::Gate, at)) if this >= at => {
                 let forced = read(LPCON_FORCE_ON);
                 self.forced.set(Some(forced));
