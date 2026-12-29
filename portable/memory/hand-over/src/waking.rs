@@ -2,7 +2,9 @@
 //! consumer endpoint, each with its own notify, by default an ordinary
 //! atomic waker. A freed cell tells the producer only while it waits; a
 //! producer that knows where its burst ends notifies the consumer once for
-//! it ([`WakingSpscSender::try_send_held`], [`WakingSpscSender::flush`]).
+//! it ([`WakingSpscSender::try_send_held`], [`WakingSpscSender::flush`]). A consumer
+//! that wants a value only now and then says so ([`WakingSpscReceiver::poll_asked`]),
+//! and a producer that sends by [`WakingSpscSendPermit::send_to_asker`] tells it then alone.
 
 use crate::queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
@@ -87,6 +89,8 @@ pub struct WakingSpscQueue<
     producer: P,
     /// The producer found no free cell after its registration.
     producer_waits: W,
+    /// The consumer asked for a value and found none after its registration.
+    consumer_waits: W,
 }
 
 type Endpoints<'a, T, const DEPTH: usize, C, P, W> = (
@@ -117,6 +121,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
             consumer,
             producer,
             producer_waits: W::ZERO,
+            consumer_waits: W::ZERO,
         }
     }
 
@@ -135,13 +140,14 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     pub fn split(&mut self) -> Endpoints<'_, T, DEPTH, C, P, W> {
         let (sender, receiver) = self.queue.split();
         let (consumer, producer) = (&self.consumer, &self.producer);
-        let producer_waits = &self.producer_waits;
+        let (producer_waits, consumer_waits) = (&self.producer_waits, &self.consumer_waits);
         (
             WakingSpscSender {
                 sender,
                 consumer,
                 producer,
                 producer_waits,
+                consumer_waits,
                 held: Cell::new(false),
             },
             WakingSpscReceiver {
@@ -149,6 +155,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
                 consumer,
                 producer,
                 producer_waits,
+                consumer_waits,
             },
         )
     }
@@ -172,6 +179,7 @@ pub struct WakingSpscSender<
     consumer: &'a C,
     producer: &'a P,
     producer_waits: &'a W,
+    consumer_waits: &'a W,
     /// A value waits for [`Self::flush`] to notify the consumer.
     held: Cell<bool>,
 }
@@ -216,6 +224,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         Some(WakingSpscSendPermit {
             permit,
             consumer: self.consumer,
+            consumer_waits: self.consumer_waits,
         })
     }
 
@@ -271,6 +280,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
             consumer: self.consumer,
             producer: self.producer,
             producer_waits: self.producer_waits,
+            consumer_waits: self.consumer_waits,
         }
         .await
     }
@@ -298,6 +308,7 @@ pub struct WakingSpscSendPermit<
 > {
     permit: AffineSpscSendPermit<'sender, T, DEPTH, W>,
     consumer: &'sender C,
+    consumer_waits: &'sender W,
 }
 
 impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
@@ -305,6 +316,16 @@ impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T,
     pub fn send(self, value: T) {
         self.permit.send(value);
         self.consumer.notify();
+    }
+
+    /// Publish once, and wake the consumer only if it asked for a value and found none
+    /// ([`WakingSpscReceiver::poll_asked`]): one that did not ask finds the value when it looks.
+    /// Across harts a wake is an interrupt.
+    pub fn send_to_asker(self, value: T) {
+        self.permit.send(value);
+        if self.consumer_waits.was_raised() {
+            self.consumer.notify();
+        }
     }
 }
 
@@ -314,6 +335,7 @@ struct SendReady<'sender, 'queue, T, const DEPTH: usize, C, P, W: Word> {
     consumer: &'sender C,
     producer: &'sender P,
     producer_waits: &'sender W,
+    consumer_waits: &'sender W,
 }
 
 impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Future
@@ -336,6 +358,7 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Fu
             Ok(permit) => Poll::Ready(WakingSpscSendPermit {
                 permit,
                 consumer: this.consumer,
+                consumer_waits: this.consumer_waits,
             }),
             Err(sender) => {
                 this.sender = Some(sender);
@@ -357,6 +380,7 @@ pub struct WakingSpscReceiver<
     consumer: &'a C,
     producer: &'a P,
     producer_waits: &'a W,
+    consumer_waits: &'a W,
 }
 
 impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
@@ -433,6 +457,23 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         } else {
             Poll::Ready(())
         }
+    }
+
+    /// [`Self::poll_ready`] of a consumer that a producer tells only where it asked
+    /// ([`WakingSpscSendPermit::send_to_asker`]). One that finds a value asks nothing; one that finds none
+    /// is woken by the next that is sent so, once.
+    pub fn poll_asked(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.receiver.is_empty() {
+            // As the producer's `poll_room`: a publication before the flag is found by the check below;
+            // one after it sees the flag and wakes this registration. What is said is not taken back
+            // where the check finds a value: the next one that is sent wakes once more than it had to.
+            self.consumer.register(cx);
+            self.consumer_waits.raise();
+            if self.receiver.is_empty() {
+                return Poll::Pending;
+            }
+        }
+        Poll::Ready(())
     }
 }
 

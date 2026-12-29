@@ -17,7 +17,8 @@ use std::boxed::Box;
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
 use crate::{
-    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, WakingSpscQueue, Wish,
+    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, WakingSpscQueue,
+    WakingSpscSender, Wish,
     exchange::{Answering, Asking, Exchange, LetGo},
 };
 
@@ -124,6 +125,36 @@ fn no_wait_of_a_queue_is_forgotten() {
         leave_none(receiver.ready());
         sender.try_send(3).unwrap();
         leave_none(sender.ready());
+    });
+}
+
+/// A receiver that asked for a value hears of the next one that is sent to who asked, and does not sleep on.
+#[test]
+fn no_ask_for_a_value_is_forgotten() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 2>::new());
+        let (mut sender, receiver) = queue.split();
+        let sent = |sender: &mut WakingSpscSender<'static, usize, 2>, value| {
+            sender.try_reserve().unwrap().send_to_asker(value);
+        };
+        for warm in 3..=4 {
+            sent(&mut sender, warm);
+            run(poll_fn(|cx| receiver.poll_asked(cx)));
+            assert_eq!(receiver.try_receive(), Some(warm));
+        }
+        let other = thread::spawn(move || {
+            for value in 1..=2 {
+                sent(&mut sender, value);
+            }
+            sender
+        });
+        for value in 1..=2 {
+            run(poll_fn(|cx| receiver.poll_asked(cx)));
+            assert_eq!(receiver.try_receive(), Some(value));
+        }
+        let mut sender = other.join().unwrap();
+        leave_none(poll_fn(|cx| receiver.poll_asked(cx)));
+        sent(&mut sender, 3);
     });
 }
 
