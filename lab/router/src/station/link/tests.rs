@@ -65,7 +65,12 @@ fn an_ht40_link_reads_every_counter_both_rates_the_width_and_the_survey() {
             .iter()
             .map(|(name, count)| (name.as_str(), *count))
             .collect::<Vec<_>>(),
-        [("dot11FCSErrorCount", 34), ("rx_fcs_errors", 12)]
+        [
+            ("ampdu 1", 7),
+            ("ampdu 11-19", 6259),
+            ("dot11FCSErrorCount", 34),
+            ("rx_fcs_errors", 12)
+        ]
     );
     let json = serde_json::to_value(&link).unwrap();
     assert_eq!(serde_json::from_value::<StationLink>(json).unwrap(), link);

@@ -62,11 +62,11 @@ use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
-use crate::level::{Lanes, Refused, Start};
+use crate::level::{Counts, Lanes, Start};
 use crate::memory::{
-    ARBITER, BUFFERS, Between, CONTROLLER, Caps, Dma, GROUPS, LONGEST_RECEIVED, MACHINE, NetPort,
-    OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places, RECEIVE_BUFFERS, RING, RefusedAsks,
-    Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
+    ARBITER, BUFFERS, Between, CONTROLLER, Caps, CountedAsks, Dma, GROUPS, LONGEST_RECEIVED,
+    MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places, RECEIVE_BUFFERS,
+    RING, Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
 };
 use crate::network::Net;
 use crate::parts::{self, Identity, SessionParts};
@@ -195,8 +195,8 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub asks: Asks,
     /// The application's end for the secret of a network.
     pub secrets: Asker<'static>,
-    /// The application's end for what the engine refused of what it received.
-    pub refused: RefusedAsks<T>,
+    /// The application's end for what the radio's level counted.
+    pub counted: CountedAsks<T>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
 }
@@ -334,9 +334,9 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     let (ask_down, release) = places.down.split();
     let told: &'static AtomicWaker = &places.told;
     let desk = places
-        .refused
+        .counted
         .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
-    let (refused, refused_answers) = desk.split();
+    let (counted, counts) = desk.split();
 
     Made {
         level: Start {
@@ -359,7 +359,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 up,
                 told,
             },
-            refused: Refused(refused_answers),
+            counts: Counts(counts),
             notify: notify(),
             identity,
             cap: settings.power_cap,
@@ -410,7 +410,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         curve: (curve, (token, ())),
         asks,
         secrets,
-        refused,
+        counted,
         net,
     }
 }

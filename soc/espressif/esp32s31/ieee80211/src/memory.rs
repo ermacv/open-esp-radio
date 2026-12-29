@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     MpduOctets, PhyFormat, RateSupport, StationChannel, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf, RxRefusals,
+    EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf,
     STATION_COMMANDS, StationLayout, StationWord,
 };
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
@@ -34,6 +34,7 @@ use oer_protocols_ieee80211_runtime::station::StationTicket;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     ArbiterOf, Composed, ControllerOf, Desk, MachineOf,
 };
+use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears};
 use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_soc_espressif_esp32s31_composition::start::{First, SystemClock};
@@ -68,6 +69,8 @@ pub trait Table: 'static {
     type Line<'h>: ClosedLine;
     /// Where the radio's level copies a frame for the network that it cannot lend.
     type Copied: CopyPlace + Send + 'static;
+    /// What the image hears of the engine's decisions; `()` nothing.
+    type Heard: Hears;
 }
 
 /// The ring's descriptors, the staging places and, with a reserve of three, the receive side's buffers,
@@ -326,14 +329,12 @@ impl Composed for Station {
     type OfUnits = OfUnits;
 }
 
-/// What the engine refused of what was received, by its reasons and since the installation began. `None` while
-/// no data flows.
-pub type Refusals = Option<RxRefusals>;
-type RefusedDesk<T> = Exchange<(), Refusals, <T as Table>::Notify, AtomicWaker>;
-pub(crate) type RefusedAnswers<T> =
-    Answering<'static, (), Refusals, <T as Table>::Notify, AtomicWaker>;
+type CountedOf<T> = Counted<<T as Table>::Heard>;
+type CountedDesk<T> = Exchange<(), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
+pub(crate) type CountedAnswers<T> =
+    Answering<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
 /// The application's end that asks it.
-pub type RefusedAsks<T> = Asking<'static, (), Refusals, <T as Table>::Notify, AtomicWaker>;
+pub type CountedAsks<T> = Asking<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
 
 pub(crate) type RadioLane = Circulation<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>;
 pub(crate) type StationLane =
@@ -365,7 +366,7 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) facts: MaybeUninit<LinkFacts<Caps>>,
     pub(crate) net: MaybeUninit<NetLanes<T>>,
     pub(crate) marks: Marks<PEERS>,
-    pub(crate) refused: MaybeUninit<RefusedDesk<T>>,
+    pub(crate) counted: MaybeUninit<CountedDesk<T>>,
     pub(crate) net_radio: MaybeUninit<NetRadio<T>>,
     pub(crate) net_port: MaybeUninit<NetPort<T>>,
     pub(crate) radio_lane: RadioLane,
@@ -401,7 +402,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             facts: MaybeUninit::uninit(),
             net: MaybeUninit::uninit(),
             marks: Marks::new(),
-            refused: MaybeUninit::uninit(),
+            counted: MaybeUninit::uninit(),
             net_radio: MaybeUninit::uninit(),
             net_port: MaybeUninit::uninit(),
             radio_lane: Circulation::new(),

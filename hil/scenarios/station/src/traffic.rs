@@ -10,7 +10,7 @@ use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::router::{EchoCount, RouterOperation};
 
 /// The echoes' port (RFC 862).
-const ECHO: u16 = 7;
+pub const ECHO: u16 = 7;
 /// How long one step of a stream, or one datagram, may take.
 const STEP: Duration = Duration::from_secs(10);
 /// What a series of pings takes beside its second an echo.

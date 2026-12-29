@@ -14,6 +14,7 @@ use oer_lab_records::{
         CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation,
         RouterSecurity,
     },
+    station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
@@ -29,6 +30,20 @@ pub const NEEDS: [Need; 3] = [
     Need::Exclusive(LAPTOP),
     Need::Air {
         channel: ON,
+        need: spectrum::Need::Strict,
+        emits: Emits::Normal,
+    },
+];
+
+/// The same with the second channel below, for the networks of 40 MHz.
+const WIDE_ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz40Below) {
+    Ok(channel) => channel,
+    Err(_) => panic!("channel 13 has one below it"),
+};
+pub const WIDE_NEEDS: [Need; 2] = [
+    Need::Exclusive(ROUTER),
+    Need::Air {
+        channel: WIDE_ON,
         need: spectrum::Need::Strict,
         emits: Emits::Normal,
     },
@@ -52,6 +67,15 @@ pub struct Network {
 impl Network {
     /// The router serves a fresh one, 20 MHz of HT, joined by `security`.
     pub fn served(cx: &mut Cx<'_>, security: RouterSecurity) -> Result<Self, Failure> {
+        Self::wide(cx, security, RouterChannelWidth::Mhz20)
+    }
+
+    /// The same, `width` wide.
+    pub fn wide(
+        cx: &mut Cx<'_>,
+        security: RouterSecurity,
+        width: RouterChannelWidth,
+    ) -> Result<Self, Failure> {
         let network = Self::drawn()?;
         cx.operate(
             "network",
@@ -60,7 +84,7 @@ impl Network {
                     ssid: network.name.clone(),
                     passphrase: network.passphrase.clone(),
                     channel: CHANNEL,
-                    format: RouterFormat::Ht(RouterChannelWidth::Mhz20),
+                    format: RouterFormat::Ht(width),
                     security,
                     coexistence: RouterCoexistence::Ignored,
                     forward_host: Some(this_host()?),
@@ -69,6 +93,24 @@ impl Network {
         )?
         .finished(SERVED)?;
         Ok(network)
+    }
+
+    /// What the router says of the link of `station`.
+    pub fn link(cx: &mut Cx<'_>, name: &str, station: Eui48) -> Result<StationLink, Failure> {
+        let mac = station
+            .octets()
+            .map(|octet| format!("{octet:02x}"))
+            .join(":");
+        let given = cx
+            .operate(
+                name,
+                Operation::Router {
+                    request: RouterOperation::StationLink { mac },
+                },
+            )?
+            .finished(READY)?;
+        serde_json::from_value(given.result)
+            .map_err(|error| Failure::Incomplete(format!("the router's word of a link: {error}")))
     }
 
     /// Every how many seconds the router renews its group key.

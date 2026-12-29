@@ -15,10 +15,11 @@ mod network;
 mod parts;
 mod station;
 
-pub use channels::scanned;
+pub use channels::{scanned, wide};
 pub use level::{Start, radio_level};
 pub use memory::*;
 pub use network::Net;
 pub use oer_protocols_ieee80211_runtime::secret::Asker;
+pub use oer_protocols_ieee80211_runtime::station_alone::chains::Chains;
 pub use parts::{Identity, Random, SessionParts, split};
 pub use station::*;

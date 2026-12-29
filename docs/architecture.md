@@ -170,7 +170,8 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 An image's interrupt table gives each entry its line, a level of this grid, its hart
 and its class, and the build refuses what the chip's facts do not allow
 ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). The
-images on `oer` have entries at P1 alone; the levels above it are probes'. Lines,
+images on `oer` have entries at P1, those with a station at P2 and P4 too, and one of the class
+`profile` its sampler at P5; the other levels are probes'. Lines,
 levels and timers are counted against every radio and both harts.
 
 - **A level's task alone holds its machine**, by `&mut`. What commands it is one object

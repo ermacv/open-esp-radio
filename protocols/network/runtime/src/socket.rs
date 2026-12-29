@@ -172,8 +172,9 @@ pub enum Sent {
     Ended(Outcome),
 }
 
-/// Whose a credit is.
+/// Whose a credit is. A free one is all zeroes, so that a new table is written where it stays and is not moved there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 enum Held {
     /// The next command's.
     Free,

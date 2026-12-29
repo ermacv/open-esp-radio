@@ -9,6 +9,8 @@ stands on its rows:
 | `console::open` (`console`) | the USB Serial/JTAG console, its interrupt bound on hart 0 |
 | `HartAlarm1` (`second-hart`) | the alarm of hart 1's executor, as it is lent; with the feature the table has hart 1's rows, its own line and that alarm |
 | `station::start` (`station`) | the [station](../ieee80211/README.md) on its rows: the radio's level and its timer, the MAC's handler, the curve's engine |
+| `sampler` (the class `profile`) | the [sampler](../composition/README.md) of the program counter on TIMG1 T0, above every other row, for an image that declares the class: any other has no row of it |
+| `station::Heard` | what the radio's level hears of the engine's decisions: in an image of the class `trace` the chains that the station sent, in any other nothing |
 | `Cycles` (`network`) | the hart's cycle counter as the clock of what a network counts |
 
 A table's symbols have fixed names, so an image has one. This crate lies apart from the

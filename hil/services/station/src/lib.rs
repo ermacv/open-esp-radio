@@ -26,6 +26,10 @@ oer_protocols_host_link_wire::messages! {
     topic Stands = "station/stands";
     endpoint ReadRefused = "station/read-refused" => Refused;
     topic Refused = "station/refused";
+    endpoint MoveDatagrams = "station/move-datagrams" => DatagramsMoved;
+    topic DatagramsMoved = "station/datagrams-moved";
+    endpoint ReadChains = "station/read-chains" => Chains;
+    topic Chains = "station/chains";
 }
 
 /// The network of the next [`Connect`]. Its secret is made of the password before the answer. The password
@@ -261,6 +265,76 @@ impl Counts {
     }
 }
 
+/// Move numbered datagrams one way over the UDP port of the echo, as fast as they go, which echoes nothing
+/// meanwhile. The first four octets of each are its number, the most significant first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MoveDatagrams {
+    pub way: Way,
+    /// The octets of each that the device sends.
+    pub octets: u16,
+    /// How long: from the command, or from the first of the host's.
+    pub ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Way {
+    ToTheHost { address: [u8; 4], port: u16 },
+    FromTheHost,
+}
+
+/// The answer to [`MoveDatagrams`], behind its time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum DatagramsMoved {
+    Moved(Moved),
+    /// None came of the host's.
+    NoneCame,
+    /// A datagram has a number and lies in one packet.
+    Unfit,
+    /// The network is gone.
+    Unserved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Moved {
+    pub datagrams: u32,
+    /// The octets of all their texts.
+    pub octets: u32,
+    /// The number behind the highest.
+    pub next: u32,
+    pub us: u32,
+    /// How long of it hart 0 waited for an interrupt; `None` in an image that keeps no account.
+    pub idle_us: Option<u32>,
+}
+
+/// Ask how the chains ended that the station sent, since the installation began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadChains;
+
+/// The answer to [`ReadChains`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Chains {
+    Counted(ChainCounts),
+    /// The image counts none.
+    NotCounted,
+    Unserved,
+}
+
+/// The chains and their frames; each count saturates.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ChainCounts {
+    /// Those that a BlockAck answered, and those that nothing did.
+    pub answered: u32,
+    pub unanswered: u32,
+    /// What became of their frames.
+    pub acknowledged: u32,
+    pub retried: u32,
+    pub dropped: u32,
+    /// The chains by their length: 1 to 4 frames, 5 to 8, and so on to 32.
+    pub lengths: [u32; 8],
+    /// The frames that went alone.
+    pub alone: u32,
+}
+
 oer_protocols_host_link_device::service! {
     /// The station service's requests.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -270,6 +344,8 @@ oer_protocols_host_link_device::service! {
         EndRadio(EndRadio) => command end_radio,
         Read(Read) => observe read,
         ReadRefused(ReadRefused) => command read_refused,
+        MoveDatagrams(MoveDatagrams) => command move_datagrams,
+        ReadChains(ReadChains) => command read_chains,
     }
 }
 

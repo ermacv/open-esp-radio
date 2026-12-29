@@ -1,7 +1,7 @@
 # HIL scenario: a station in the router's network
 
 One board runs [`hil-station`](../../images/station/README.md). The stand's router serves a network of 802.11n,
-20 MHz wide, whose name and passphrase are drawn for each case and are neither printed nor kept. The laptop
+20 MHz wide but where the case says 40, whose name and passphrase are drawn for each case and are neither printed nor kept. The laptop
 listens on the channel where a handshake is to be seen, and this host sends its stream and its datagrams by the
 router.
 
@@ -14,6 +14,15 @@ router.
 | `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
 | `protected-beacons` | The laptop serves a network of WPA3 that protects its beacons and renews their key every 30 s, and pings the device 100 times, once a second: 95 come back, the link never falls, and at the end the beacons verify by the network's key. The network has its name in Message 3, and the router hears that the station's request asks for it. Read out: how often that changed, for the laptop signs with a key that it gave nobody until its first renewal |
 
+| `ht20-sends`, `ht40-sends` | In a network of that width the device sends datagrams of 1 472 octets to this host for ten seconds. Its last frame went at MCS 7, as wide as the network, with the short guard interval |
+| `ht20-receives`, `ht40-receives` | This host sends a little more than the link carries for as long. The router's last frame went at MCS 7, as wide as the network; the guard interval is the router's choice |
+
+The last four are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
+the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
+says nothing. Read out with it: what was missing, the busy share of hart 0, the length of the chains (the device counts
+its own, the router's radio those that it sent), and what the radio refused. With `--profile=1000` the run names the
+functions that took the hart's time. A shorter period loses ticks, since the console is served behind the network.
+
 Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be
 lent (an A-MSDU over several buffers, an MSDU of fragments) is copied into one of the network's four places, and
@@ -24,4 +33,5 @@ incomplete.
 
 ```console
 cargo hil run station --board <id>
+cargo hil run station --board <id> --features dut=speed --profile=1000
 ```

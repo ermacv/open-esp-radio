@@ -1,0 +1,154 @@
+//! What a program hears of the engine's decisions: a type that its composition names, so a program that
+//! hears nothing has no code and no octet of it.
+
+use oer_portable_records_contracts_events::EventSink;
+use oer_protocols_ieee80211_core_datapath::engine::RxRefusals;
+use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+
+/// A sink of the engine's events, and what it answers when the application asks. The level makes one for each
+/// installation, as it does the engine whose refusals stand beside it.
+pub trait Hears: EventSink<DataEvent> + 'static {
+    /// What it answers.
+    type Word: Copy + Send + 'static;
+    /// It, before the first event.
+    const NEW: Self;
+    fn word(&self) -> Self::Word;
+    /// The chains that a word tells of.
+    fn chains(word: Self::Word) -> Option<Chains>;
+}
+
+/// Nobody hears.
+impl Hears for () {
+    type Word = ();
+    const NEW: Self = ();
+    fn word(&self) {}
+    fn chains((): ()) -> Option<Chains> {
+        None
+    }
+}
+
+/// What a level counted, as it is asked.
+#[derive(Clone, Copy, Debug)]
+pub struct Counted<H: Hears> {
+    /// What the engine refused of what was received, by its reasons and since the installation began. `None`
+    /// while no data flows.
+    pub refused: Option<RxRefusals>,
+    /// The word of the program's own sink.
+    pub heard: H::Word,
+}
+
+/// How many lengths of a chain are counted together, and the bins: up to 32 frames.
+pub const FRAMES_A_BIN: u8 = 4;
+pub const BINS: usize = 8;
+
+/// The chains that the station sent, since the installation began. Each count saturates.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Chains {
+    /// Those that a BlockAck answered, whatever it acknowledged, and those that nothing did.
+    pub answered: u32,
+    pub unanswered: u32,
+    /// What became of the frames of them: acknowledged, back in the queue, dropped.
+    pub acknowledged: u32,
+    pub retried: u32,
+    pub dropped: u32,
+    /// The chains by their length: 1 to 4 frames, 5 to 8, and so on to 32 and above.
+    pub lengths: [u32; BINS],
+    /// The frames that went alone.
+    pub alone: u32,
+}
+
+impl EventSink<DataEvent> for Chains {
+    fn event(&mut self, event: DataEvent) {
+        match event {
+            DataEvent::AggregateSettled(settled) => {
+                add(
+                    if settled.answered {
+                        &mut self.answered
+                    } else {
+                        &mut self.unanswered
+                    },
+                    1,
+                );
+                add(&mut self.acknowledged, settled.acknowledged);
+                add(&mut self.retried, settled.retried);
+                add(&mut self.dropped, settled.dropped);
+                let bin = usize::from(settled.members.saturating_sub(1) / FRAMES_A_BIN);
+                if let Some(length) = self.lengths.get_mut(bin.min(BINS - 1)) {
+                    add(length, 1);
+                }
+            }
+            DataEvent::AloneSettled { .. } => add(&mut self.alone, 1),
+            DataEvent::DataLost(_)
+            | DataEvent::MsduRefused(_)
+            | DataEvent::BlockAckStartsAhead { .. }
+            | DataEvent::BlockAckOverstated { .. } => {}
+        }
+    }
+}
+
+impl Hears for Chains {
+    type Word = Self;
+    const NEW: Self = Self {
+        answered: 0,
+        unanswered: 0,
+        acknowledged: 0,
+        retried: 0,
+        dropped: 0,
+        lengths: [0; BINS],
+        alone: 0,
+    };
+    fn word(&self) -> Self {
+        *self
+    }
+    fn chains(word: Self) -> Option<Chains> {
+        Some(word)
+    }
+}
+
+fn add(count: &mut u32, more: u8) {
+    *count = count.saturating_add(u32::from(more));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, AloneEnd};
+    use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+
+    fn chain(members: u8, answered: bool) -> DataEvent {
+        DataEvent::AggregateSettled(AggregateSettled {
+            answered,
+            members,
+            acknowledged: if answered { members } else { 0 },
+            retried: if answered { 0 } else { members },
+            ..AggregateSettled::default()
+        })
+    }
+
+    #[test]
+    fn chains_are_told_by_their_length_and_their_end() {
+        let mut heard = Chains::NEW;
+        for (members, answered) in [(1, true), (4, true), (5, true), (32, true), (64, false)] {
+            heard.event(chain(members, answered));
+        }
+        heard.event(DataEvent::AloneSettled {
+            tid: WmmUserPriority::default(),
+            end: AloneEnd::Acknowledged,
+        });
+        let word = Chains::chains(heard.word()).unwrap();
+        assert_eq!(word.lengths, [2, 1, 0, 0, 0, 0, 0, 2]);
+        assert_eq!((word.answered, word.unanswered, word.alone), (4, 1, 1));
+        assert_eq!((word.acknowledged, word.retried, word.dropped), (42, 64, 0));
+    }
+
+    /// Who hears nothing answers nothing, and takes no octet.
+    #[test]
+    fn nobody_costs_nothing() {
+        fn asked<H: Hears>(heard: &H) -> Option<Chains> {
+            H::chains(heard.word())
+        }
+        assert_eq!(asked(&()), None);
+        assert_eq!(size_of::<((), <() as Hears>::Word)>(), 0);
+        const { assert!(!<() as EventSink<DataEvent>>::ENABLED) }
+    }
+}

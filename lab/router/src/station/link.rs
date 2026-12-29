@@ -6,8 +6,8 @@
 //! the station's transmit queues per TID (mac80211's per-station `aqm`
 //! debugfs file) and the radio's own queue (the phy's `aqm` file), both
 //! verbatim and typed, and the radio's own counters
-//! (mac80211's `statistics` debugfs files and mt76's BlockAck misses, when
-//! the router has them). Directions are the AP's: `tx` is what the AP sent
+//! (mac80211's `statistics` debugfs files, and mt76's BlockAck misses and its A-MPDUs by their length, each an
+//! `ampdu <from>-<to>`, when the router has them). Directions are the AP's: `tx` is what the AP sent
 //! the station. Each read carries the router's boot clock just before it.
 //!
 //! The router filters before anything leaves it: the station line that
@@ -66,7 +66,11 @@ fn script(interface: &str, target: Mac) -> Result<String> {
          for counter in \"$phy\"/statistics/*; do\n\
          if test -r \"$counter\"; then echo \"${{counter##*/}}: $(cat \"$counter\")\"; fi\n\
          done\n\
-         awk -F': ' '/^BA miss count/ {{ print \"ba_miss: \" $2 }}' \"$phy\"/mt76/tx_stats 2>/dev/null || true\n",
+         awk -F': ' '/^BA miss count/ {{ print \"ba_miss: \" $2 }}' \"$phy\"/mt76/tx_stats 2>/dev/null || true\n\
+         awk '/^Length:/ {{ sub(/^Length:/, \"\"); bins = split($0, length_of, \"|\") - 1 }}\n\
+         /^Count:/ {{ sub(/^Count:/, \"\"); split($0, count, \"|\")\n\
+         for (at = 1; at <= bins; at++) {{ gsub(/ /, \"\", length_of[at]); gsub(/ /, \"\", count[at])\n\
+         print \"ampdu \" length_of[at] \": \" count[at] }} }}' \"$phy\"/mt76/tx_stats 2>/dev/null || true\n",
         quote(interface)?,
         quote(&mac_text(target))?
     ))

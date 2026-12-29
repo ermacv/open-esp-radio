@@ -227,8 +227,8 @@ struct Asked {
     answered: Cell<u32>,
 }
 
-impl<E> level::Reads<E> for &Asked {
-    fn read(&mut self, _: &mut E, cx: &mut Context<'_>) {
+impl<E, V> level::Reads<E, V> for &Asked {
+    fn read(&mut self, _: &mut E, _: &mut V, cx: &mut Context<'_>) {
         if self.lies.take() {
             self.answered.set(self.answered.get() + 1);
         }

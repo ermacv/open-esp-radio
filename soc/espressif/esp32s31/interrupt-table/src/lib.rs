@@ -23,6 +23,8 @@ mod cycles;
 #[cfg(feature = "network")]
 pub use cycles::Cycles;
 
+#[cfg(oer_profile)]
+pub mod sampler;
 #[cfg(feature = "station")]
 pub mod station;
 
@@ -44,7 +46,7 @@ pub type Runner<'w> = oer_soc_espressif_esp32s31_composition::start::Runner<
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_executor: 2; radio: 4; }
+    contexts { app: 1; radio_executor: 2; radio: 4; profile: 5; }
     /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     #[cfg(feature = "console")]
@@ -64,6 +66,9 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     #[cfg(feature = "station")]
     /// The MAC: its handler latches and pends the radio's task.
     wifi: WifiToken = station::WifiPart => station::wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
+    #[cfg(oer_profile)]
+    /// The sampler of the program counter (TIMG1 T0).
+    sample: SampleToken = sampler::SamplePart => sampler::SamplePart::enter, line 44, context profile, hart 0, Hardware;
     #[cfg(feature = "second-hart")]
     /// Hart 1's own line.
     wake1: Wake1Token = secondary::Wake1 => secondary::Wake1::enter, line 40, context app, hart 1, Rest;

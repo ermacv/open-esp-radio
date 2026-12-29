@@ -33,13 +33,15 @@ const BEST_EFFORT: Dscp = match Dscp::new(0) {
 pub const SIZE: usize = 1500;
 /// The blocks that the port has to copy into.
 pub const COPIES: usize = 4;
-const DATAGRAMS: usize = 6;
+/// Two chains of 32: one on the air and one that is written meanwhile.
+const DATAGRAMS: usize = 64;
 /// The seat's (4 + 4 + 2), one stranger who waits, the datagrams', and those that the port copies into.
-const POOL: usize = 17 + COPIES;
+const POOL: usize = 11 + DATAGRAMS + COPIES;
 const NEIGHBORS: usize = 4;
-const CREDITS: usize = 4;
-const RECEIVED: usize = 4;
-const REQUESTS: usize = 8;
+const CREDITS: usize = DATAGRAMS;
+const RECEIVED: usize = DATAGRAMS;
+/// A command for each credit, one that asks for blocks and the socket's end.
+const REQUESTS: usize = CREDITS + 2;
 const GIVEN: usize = 4;
 const WINDOW: usize = 4;
 const READ: usize = 2;

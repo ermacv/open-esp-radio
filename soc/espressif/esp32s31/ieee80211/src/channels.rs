@@ -1,4 +1,4 @@
-//! The channels of a station's scan.
+//! The channels of a station: those of its scan, and the wide ones of a join.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{Channel, ChannelRefused};
 use oer_protocols_ieee80211_core_roles_sta::machine::ScanChannel;
@@ -30,4 +30,24 @@ pub const fn scanned<const N: usize>(
         (places, rest) = (places_left, rest_left);
     }
     Ok(scan)
+}
+
+/// The 40 MHz `channels` that a join may tune, of those that `domain` and the chip have: made in a const item, as
+/// [`scanned`].
+///
+/// # Errors
+///
+/// Why the first that is refused is, or that there is none.
+pub const fn wide<const N: usize>(
+    domain: &RegulatoryDomain,
+    channels: [Channel; N],
+) -> Result<[On; N], ChannelRefused> {
+    let on = match On::all(domain, channels) {
+        Ok(on) => on,
+        Err(refused) => return Err(refused),
+    };
+    match on.as_slice().first_chunk() {
+        Some(all) => Ok(*all),
+        None => Err(ChannelRefused::Empty),
+    }
 }

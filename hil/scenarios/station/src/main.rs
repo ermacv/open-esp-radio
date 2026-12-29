@@ -1,6 +1,7 @@
 //! A Wi-Fi station of ours in a network of the stand's router. See the README.
 #![forbid(unsafe_code)]
 
+mod measured;
 mod network;
 mod station;
 mod traffic;
@@ -48,6 +49,26 @@ const CASES: [Case; 6] = [
     },
 ];
 
+/// Those of the figures of speed, each for an image that counts.
+const SPEED: [Case; 4] = [
+    Case {
+        name: "ht20-sends",
+        run: measured::ht20_sends,
+    },
+    Case {
+        name: "ht20-receives",
+        run: measured::ht20_receives,
+    },
+    Case {
+        name: "ht40-sends",
+        run: measured::ht40_sends,
+    },
+    Case {
+        name: "ht40-receives",
+        run: measured::ht40_receives,
+    },
+];
+
 /// How long a link, an address and a network that is not to be come take at the most.
 const LINK: Duration = Duration::from_secs(20);
 const GIVES_UP: Duration = Duration::from_secs(60);
@@ -65,7 +86,13 @@ const MISSING: usize = 30;
 fn main() -> Main {
     let scenario =
         Scenario::new("station", "hil-station", &[Request::KEYS]).using_air_exclusively();
-    oer_hil_host_harness::main(&scenario, &[Group::any(&CASES).leasing(&network::NEEDS)])
+    oer_hil_host_harness::main(
+        &scenario,
+        &[
+            Group::for_role("dut", &[], &CASES).leasing(&network::NEEDS),
+            Group::for_role("dut", &["speed"], &SPEED).leasing(&network::WIDE_NEEDS),
+        ],
+    )
 }
 
 /// By WPA2: a wrong password first, which ends as one, then the right one.

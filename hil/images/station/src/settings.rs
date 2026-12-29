@@ -49,6 +49,48 @@ pub const CHANNELS: [Channel; 13] = [
     channel::<13>(),
 ];
 
+/// Channel `NUMBER` of 2.4 GHz, 40 MHz wide with the second channel above.
+const fn above<const NUMBER: u8>() -> Channel {
+    const {
+        match Channel::ghz2_4(NUMBER, ChannelWidth::Mhz40Above) {
+            Ok(channel) => channel,
+            Err(_) => panic!("2.4 GHz has no such channel"),
+        }
+    }
+}
+
+/// Channel `NUMBER` of 2.4 GHz, 40 MHz wide with the second channel below.
+const fn below<const NUMBER: u8>() -> Channel {
+    const {
+        match Channel::ghz2_4(NUMBER, ChannelWidth::Mhz40Below) {
+            Ok(channel) => channel,
+            Err(_) => panic!("2.4 GHz has no such channel"),
+        }
+    }
+}
+
+/// Every channel of 40 MHz that the country has in 2.4 GHz: the primary, and the second above or below.
+pub const WIDE: [Channel; 18] = [
+    above::<1>(),
+    above::<2>(),
+    above::<3>(),
+    above::<4>(),
+    above::<5>(),
+    above::<6>(),
+    above::<7>(),
+    above::<8>(),
+    above::<9>(),
+    below::<5>(),
+    below::<6>(),
+    below::<7>(),
+    below::<8>(),
+    below::<9>(),
+    below::<10>(),
+    below::<11>(),
+    below::<12>(),
+    below::<13>(),
+];
+
 /// A connect that comes to nothing three times is told. The host asks again.
 static RETRY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
     attempts: Attempts::AtMost(NonZeroU16::new(3).unwrap()),
@@ -75,7 +117,7 @@ pub static FAILING: RadioPolicy = match RadioPolicy::new(RadioPolicyValues {
 };
 
 pub static BLOCK_ACK: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
-    window: BlockAckWindow::constant::<16>(),
+    window: BlockAckWindow::constant::<32>(),
     negotiation_timeout: NonZeroDuration::constant::<100_000>(),
     retry: TxBlockAckRetry {
         attempts: NonZeroU8::new(3).unwrap(),

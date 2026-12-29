@@ -1,18 +1,39 @@
-//! The network's users: an echo over UDP and one over TCP.
+//! The network's users: an echo over UDP and one over TCP. The first has the socket, so the host's measurement
+//! of the link ([`speed`]) is a question to it.
 
 use core::future::Future;
 
 use embassy_futures::select::{Either, select};
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::Said;
+use oer_hil_services_station::{DatagramsMoved, MoveDatagrams};
+use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 
 use crate::place::{Tcp, Udp};
+use crate::speed::{self, Idles};
 
-/// Send each datagram back to whom it came from, until the network ends.
-pub async fn datagrams<B: Brand>(udp: &mut Udp<B>) {
-    while let Ok(arrival) = udp.receive().await {
+/// Send each datagram back to whom it came from, until the network ends, and between them move those that
+/// `asked` asks for.
+pub async fn datagrams<B: Brand>(
+    udp: &mut Udp<B>,
+    asked: &mut Answering<'_, MoveDatagrams, DatagramsMoved>,
+    timer: &impl Timer,
+    idles: &impl Idles,
+) {
+    loop {
+        let arrival = match select(udp.receive(), asked.arrived()).await {
+            Either::First(Ok(arrival)) => arrival,
+            Either::First(Err(_)) => return,
+            Either::Second(()) => {
+                if let Some(reply) = asked.try_next() {
+                    let moved = speed::moves(udp, reply.question(), timer, idles).await;
+                    reply.give(moved);
+                }
+                continue;
+            }
+        };
         // What we sent and did not arrive is its peer's to miss.
         let Arrival::Datagram(asked) = arrival else {
             continue;

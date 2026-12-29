@@ -76,4 +76,6 @@ RW fq_quantum 300
 [radio]
 rx_fcs_errors: 12
 dot11FCSErrorCount: 34
+ampdu 1: 7
+ampdu 11-19: 6259
 tx_stats: not a number
