@@ -135,7 +135,8 @@ fn no_ask_for_a_value_is_forgotten() {
         let queue = placed(WakingSpscQueue::<usize, 2>::new());
         let (mut sender, receiver) = queue.split();
         let sent = |sender: &mut WakingSpscSender<'static, usize, 2>, value| {
-            sender.try_reserve().unwrap().send_to_asker(value);
+            let mut burst = sender.to_asker();
+            burst.try_reserve().unwrap().send(value);
         };
         for warm in 3..=4 {
             sent(&mut sender, warm);
@@ -155,6 +156,38 @@ fn no_ask_for_a_value_is_forgotten() {
         let mut sender = other.join().unwrap();
         leave_none(poll_fn(|cx| receiver.poll_asked(cx)));
         sent(&mut sender, 3);
+    });
+}
+
+/// The same where two values are one burst, told of once behind the second: an ask that falls between the two
+/// is answered.
+#[test]
+fn no_ask_within_a_burst_is_forgotten() {
+    check(|| {
+        let queue = placed(WakingSpscQueue::<usize, 2>::new());
+        let (mut sender, receiver) = queue.split();
+        let burst = |sender: &mut WakingSpscSender<'static, usize, 2>, values: [usize; 2]| {
+            let mut burst = sender.to_asker();
+            for value in values {
+                burst.try_reserve().unwrap().send(value);
+            }
+        };
+        let taken = |receiver: &crate::WakingSpscReceiver<'static, usize, 2>, value| {
+            run(poll_fn(|cx| receiver.poll_asked(cx)));
+            assert_eq!(receiver.try_receive(), Some(value));
+        };
+        burst(&mut sender, [1, 2]);
+        taken(&receiver, 1);
+        taken(&receiver, 2);
+        let other = thread::spawn(move || {
+            burst(&mut sender, [3, 4]);
+            sender
+        });
+        taken(&receiver, 3);
+        taken(&receiver, 4);
+        let mut sender = other.join().unwrap();
+        leave_none(poll_fn(|cx| receiver.poll_asked(cx)));
+        burst(&mut sender, [5, 6]);
     });
 }
 

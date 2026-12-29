@@ -265,28 +265,44 @@ fn a_queue_registers_and_tells_each_end_through_its_own_notify() {
     );
 }
 
-/// A value that is sent to who asked for one wakes nobody else, and one ask is answered by one wake.
+/// A burst wakes a consumer that asked and found none, and nobody else: once, as it is let go, also where it is
+/// left in its middle; and one that sent nothing leaves the ask to the next.
 #[test]
-fn a_value_sent_to_an_asker_wakes_a_consumer_that_asked_and_found_none() {
+fn a_burst_to_an_asker_wakes_it_once_at_its_end() {
     let (consumer, producer) = (Counted::default(), Counted::default());
     let mut queue = WakingSpscQueue::<u8, 3, _, _>::with_notifies(&consumer, &producer);
     let (mut sender, receiver) = queue.split();
     let mut cx = Context::from_waker(Waker::noop());
-    let send = |sender: &mut WakingSpscSender<'_, _, 3, _, _>, value| {
-        let permit = sender.try_reserve().expect("room");
-        permit.send_to_asker(value);
-        consumer.counts().1
+    // As many of `values` as find a cell, and how often the consumer was told until it is over.
+    let mut send = |values: &[u8]| {
+        let before = consumer.counts().1;
+        let ended = || {
+            let mut burst = sender.to_asker();
+            for value in values {
+                let Some(cell) = burst.try_reserve() else {
+                    return;
+                };
+                cell.send(*value);
+                assert_eq!(consumer.counts().1, before, "not in its middle");
+            }
+        };
+        let mut ended = ended;
+        ended();
+        consumer.counts().1 - before
     };
-    assert_eq!(send(&mut sender, 1), 0, "nobody asked");
+    assert_eq!(send(&[1]), 0, "nobody asked");
     assert!(receiver.poll_asked(&mut cx).is_ready());
-    assert_eq!(send(&mut sender, 2), 0, "who asked found one");
-    assert_eq!(
-        (receiver.try_receive(), receiver.try_receive()),
-        (Some(1), Some(2))
-    );
+    assert_eq!(send(&[2]), 0, "who asked found one");
+    while receiver.try_receive().is_some() {}
     assert!(receiver.poll_asked(&mut cx).is_pending());
-    assert_eq!(send(&mut sender, 3), 1, "who waits hears");
-    assert_eq!(send(&mut sender, 4), 1, "once");
+    assert_eq!(send(&[]), 0, "there is nothing to tell of");
+    assert_eq!(
+        send(&[3, 4, 5, 6]),
+        1,
+        "who waits hears, though the last found no cell"
+    );
+    assert_eq!(receiver.try_receive(), Some(3));
+    assert_eq!(send(&[7]), 0, "one ask, one wake");
 }
 
 #[test]
