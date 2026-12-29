@@ -2,17 +2,17 @@
 //! write protection: a store to a configuration word lands only while the
 //! write-protect word holds the key.
 
-use std::vec::Vec;
-
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{
-    Answers, BlockWords, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
+    Answers, BlockWords, JournalLog, Read, Region, Unmarked, Write, compare_runs, offset,
 };
 use oer_portable_values_address_space::Offset;
-use oer_portable_values_bounded::bits::U32;
 
 use super::MainWatchdog;
-use crate::registers::{SIZE, Watchdog, wdtconfig0, wdtconfig1, wdtconfig2, wdtwprotect};
+use crate::registers::{
+    SIZE, Watchdog, wdtconfig0, wdtconfig1, wdtconfig2,
+    wdtwprotect::{self, WdtWkey},
+};
 
 /// The tests' instance of the block.
 pub(crate) struct Unit;
@@ -32,11 +32,6 @@ const GUARDED: [Offset; 3] = [
     offset!(wdtconfig1::OFFSET),
     offset!(wdtconfig2::OFFSET),
 ];
-/// The key, as the vendor names it.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `mwdt_ll.h:243`.
-const UNLOCK: u32 = 0x50D8_3AA1;
-
 /// A model of one group's write protection.
 struct Protection(Region);
 
@@ -51,7 +46,7 @@ impl Answers for Protection {
     fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
 
     fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        let locked = block.word(KEY) != UNLOCK;
+        let locked = block.word(KEY) != WdtWkey::Unlock.bits().get();
         if write.region == self.0 && GUARDED.contains(&write.offset) && locked {
             // The hardware drops a store to a locked word.
             block.set(write.offset, write.before);
@@ -61,90 +56,48 @@ impl Answers for Protection {
 
 type Log = JournalLog<Protection, Unmarked>;
 
-/// The fields the stop writes in a stored configuration word.
-fn running(word: u32) -> (bool, bool) {
-    use wdtconfig0::{
-        WDT_EN_START, WDT_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START, WDT_FLASHBOOT_MOD_EN_WIDTH,
-    };
-    (
-        U32::<WDT_EN_WIDTH>::field::<WDT_EN_START>(word).get() != 0,
-        U32::<WDT_FLASHBOOT_MOD_EN_WIDTH>::field::<WDT_FLASHBOOT_MOD_EN_START>(word).get() != 0,
-    )
-}
-
-/// The latch's bit in a store of the configuration word.
-fn latches(word: u32) -> bool {
-    use wdtconfig0::{WDT_CONF_UPDATE_EN_START, WDT_CONF_UPDATE_EN_WIDTH};
-    U32::<WDT_CONF_UPDATE_EN_WIDTH>::field::<WDT_CONF_UPDATE_EN_START>(word).get() != 0
-}
-
-/// What a store did, word by word.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
-    Key(u32),
-    /// A store of the configuration word: its enable and flash boot
-    /// protection as stored, and whether it latches.
-    Config {
-        enabled: bool,
-        flash_boot: bool,
-        latch: bool,
-    },
-}
-
-fn steps(log: &Log) -> Vec<Step> {
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            if access.offset == KEY {
-                Step::Key(access.value)
-            } else if access.offset == CONFIG0 {
-                let (enabled, flash_boot) = running(access.value);
-                Step::Config {
-                    enabled,
-                    flash_boot,
-                    latch: latches(access.value),
-                }
-            } else {
-                panic!("a store of no word of the stop: {:?}", access.offset)
-            }
-        })
-        .collect()
-}
-
-/// The stop's stores: the key, the two fields cleared, the latch, the
-/// lock.
-const STOP: [Step; 4] = [
-    Step::Key(UNLOCK),
-    Step::Config {
-        enabled: false,
-        flash_boot: false,
-        latch: false,
-    },
-    Step::Config {
-        enabled: false,
-        flash_boot: false,
-        latch: true,
-    },
-    Step::Key(0),
-];
-
-/// Stop the watchdog over the group's words filled with `fill` under the
-/// protection's model: the stores, and the configuration word after them.
-fn stop(fill: u32) -> (Vec<Step>, wdtconfig0::R) {
+/// The configuration word behind the stop of the watchdog over the group's words filled with `fill`, under the
+/// protection's model.
+fn stopped(fill: u32) -> wdtconfig0::R {
     let log = JournalLog::new(Protection(GROUP));
     log.fill(fill);
     MainWatchdog::new(Watchdog::new(Block::hooked_at(&log, Unit))).stop();
-    let done = steps(&log);
-    let part = Watchdog::new(Block::hooked_at(&log, Unit));
-    (done, part.read_wdtconfig0())
+    Watchdog::new(Block::hooked_at(&log, Unit)).read_wdtconfig0()
+}
+
+/// The key, the two fields cleared, the latch, the lock.
+#[test]
+fn a_stop_is_the_vendor_s_steps() {
+    for fill in [0, u32::MAX] {
+        let parted = compare_runs(
+            || Protection(GROUP),
+            |log: &mut Log| {
+                log.fill(fill);
+                MainWatchdog::new(Watchdog::new(Block::hooked_at(&*log, Unit))).stop();
+            },
+            |log| {
+                log.fill(fill);
+                let mut words = Watchdog::new(Block::hooked_at(&*log, Unit));
+                words.modify_wdtwprotect(|w| {
+                    w.set_wdt_wkey(WdtWkey::Unlock);
+                });
+                words.modify_wdtconfig0(|w| {
+                    w.clear_wdt_en().clear_wdt_flashboot_mod_en();
+                });
+                words.trigger_wdtconfig0_wdt_conf_update_en();
+                words.modify_wdtwprotect(|w| {
+                    w.set_wdt_wkey(WdtWkey::Lock);
+                });
+            },
+        );
+        assert_eq!(parted, None, "over {fill:#x}");
+    }
 }
 
 #[test]
-fn a_stop_clears_the_enable_and_the_protection_inside_the_key() {
+fn a_stop_clears_the_enable_and_the_protection() {
     for fill in [0, u32::MAX] {
-        let (steps, config) = stop(fill);
-        assert_eq!(steps, STOP);
+        let config = stopped(fill);
         assert!(!config.wdt_en());
         assert!(!config.wdt_flashboot_mod_en());
     }
@@ -164,7 +117,7 @@ fn a_store_without_the_key_is_lost() {
 
 #[test]
 fn a_stop_keeps_the_stage_actions_and_reset_lengths() {
-    let (_, config) = stop(u32::MAX);
+    let config = stopped(u32::MAX);
     assert_eq!(config.wdt_stg0().get(), 3);
     assert_eq!(config.wdt_sys_reset_length().get(), 7);
 }

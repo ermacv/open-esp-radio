@@ -5,9 +5,10 @@ use oer_portable_machine_model::{Read, offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
-use crate::mac::tests::{Registers, same, same_answered, stored};
+use std::boxed::Box;
+
+use crate::mac::tests::{Registers, same, same_answered, stores, whole};
 use crate::registers::{
-    self,
     dictionaries::ErsuAckRate,
     ersu_and_vht_control::{AutoAckAllowErsu, BsrAciHighComparisonMethod},
     multi_bssid_control,
@@ -210,9 +211,11 @@ fn a_bit_that_stays_leaves_its_leaf_out() {
 /// Each link word is stored whole, the bits no field names with it.
 #[test]
 fn every_link_word_is_stored_as_zero() {
-    let links = registers::he_scratch::COUNT;
-    let stored = stored(u32::MAX, |mac| mac.words.clear_he_mpdu_length_links());
-    assert_eq!(stored, std::vec![0; links]);
+    stores(
+        u32::MAX,
+        |mac| mac.words.clear_he_mpdu_length_links(),
+        Index::every().map(|link| whole!(read_he_scratch(link), 0)),
+    );
 }
 
 #[test]

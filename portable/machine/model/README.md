@@ -69,6 +69,13 @@ the journal records, answers and compares.
   Between
   two waits the code takes no device time: what depends on how long the
   code runs against the hardware is the stand's.
+- **An access is named, not placed.** A test gives the typed access that it means, as the code under test would
+  make it, over a `Probe`, and the journal learns the register from it: a read names every write of its register,
+  by what it reads there; the store of a strobe, which nothing reads, names the stores of its value. So a test holds
+  no offset, mask or shift. `JournalLog::writes_of` gives the writes of one name, `JournalLog::changes_of` those
+  that changed what it reads, and `JournalLog::told` every write of the record, each by the one of the test's names
+  that is its own: a write that none names fails. The first choice for a write stays the typed writers on the other
+  side of `compare_runs`; a vendor's word that no field tells apart goes there by `JournalLog::store_whole`, cited.
 - **Labels.** `JournalLog::label` names the step that begins at the next
   entry; a label is for the message of a difference and takes no part in
   equality.

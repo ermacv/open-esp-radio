@@ -46,44 +46,8 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
     );
 }
 
-/// The update's twelve whole words by their numbers, in the ROM's order: each is stored without a
-/// read, and two fields are read and written between them (SOURCE(esp32s31): ROM_REV0_PHY_AGC).
-#[test]
-fn the_baseband_update_stores_its_twelve_words_whole() {
-    use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
-    let mut log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_BB));
-    on_journal(&mut log, 0, |bb| {
-        bb.receiver_agc.clocked(&Clock).update(&mut bb.agc);
-    });
-    let accesses = log.accesses();
-    let baseband = accesses.iter();
-    let touched: Vec<_> = baseband
-        .clone()
-        .filter(|access| ![0x1004, 0x1078].contains(&access.offset.get()))
-        .map(|access| (access.offset.get(), access.direction, access.value))
-        .collect();
-    let write = Direction::Write;
-    assert_eq!(
-        touched,
-        [
-            (0x1070, write, 0x0000_08c7),
-            (0x08a4, write, 0x0001_721f),
-            (0x1010, write, 0x0008_52a1),
-            (0x1018, write, 0x0060_0030),
-            (0x101c, write, 0x0100_00a0),
-            (0x1020, write, 0x0000_0180),
-            (0x1028, write, 0xc040_3020),
-            (0x102c, write, 0x0100_0080),
-            (0x0044, write, 0xfe3f_e1fe),
-            (0x0048, write, 0xff7d_a4f3),
-            (0x0104, write, 0x06ac_c7c8),
-            (0x0124, write, 0xb220_8553),
-        ]
-    );
-    // The two fields' words: a read and a write each.
-    assert_eq!(baseband.count(), 12 + 4);
-}
-
+/// The update's twelve whole words, each stored without a read, and the two fields between them, which are
+/// read and written.
 #[test]
 fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
     // SOURCE(esp32s31): ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update`).

@@ -38,6 +38,7 @@ fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
     let mut words = Words::filled(FILL);
     {
         let mut walker = words.walker();
+        let kept = walker.0.read_word_007c_opaque().bit_28_opaque();
         walker.initialize_mac_rx_buffer_prefix::<Memory>();
         let dma = &walker.0;
         assert_eq!(
@@ -49,7 +50,7 @@ fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
         assert_eq!(dma.read_word_007c_opaque().rx_control_buffer_offset(), 0);
         assert_eq!(
             dma.read_word_007c_opaque().bit_28_opaque(),
-            FILL & (1 << 28) != 0,
+            kept,
             "bit 28 kept"
         );
         assert_eq!(

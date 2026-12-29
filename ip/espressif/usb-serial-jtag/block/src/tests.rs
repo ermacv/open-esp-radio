@@ -15,32 +15,33 @@ fn every_lane_of_the_enables_gets_its_value() {
         let mut memory = words(left);
         let mut fifo = Fifo::new(Endpoint::host(&mut memory).expect("the block's words"));
         fifo.enable_events();
-        let enables = fifo.0.read_int_ena();
-        let ours = [
-            enables.serial_in_empty_int_ena(),
-            enables.serial_out_recv_pkt_int_ena(),
-            enables.usb_bus_reset_int_ena(),
-        ];
-        let others = [
-            enables.jtag_in_flush_int_ena(),
-            enables.sof_int_ena(),
-            enables.pid_err_int_ena(),
-            enables.crc5_err_int_ena(),
-            enables.crc16_err_int_ena(),
-            enables.stuff_err_int_ena(),
-            enables.in_token_rec_in_ep1_int_ena(),
-            enables.out_ep1_zero_payload_int_ena(),
-            enables.out_ep2_zero_payload_int_ena(),
-            enables.rts_chg_int_ena(),
-            enables.dtr_chg_int_ena(),
-            enables.get_line_code_int_ena(),
-            enables.set_line_code_int_ena(),
-        ];
-        assert_eq!((ours, others), ([true; 3], [false; 13]), "behind {left:#x}");
+        let lanes = |fifo: &Fifo<_>| {
+            let enables = fifo.0.read_int_ena();
+            let ours = [
+                enables.serial_in_empty_int_ena(),
+                enables.serial_out_recv_pkt_int_ena(),
+                enables.usb_bus_reset_int_ena(),
+            ];
+            let others = [
+                enables.jtag_in_flush_int_ena(),
+                enables.sof_int_ena(),
+                enables.pid_err_int_ena(),
+                enables.crc5_err_int_ena(),
+                enables.crc16_err_int_ena(),
+                enables.stuff_err_int_ena(),
+                enables.in_token_rec_in_ep1_int_ena(),
+                enables.out_ep1_zero_payload_int_ena(),
+                enables.out_ep2_zero_payload_int_ena(),
+                enables.rts_chg_int_ena(),
+                enables.dtr_chg_int_ena(),
+                enables.get_line_code_int_ena(),
+                enables.set_line_code_int_ena(),
+            ];
+            (ours, others)
+        };
+        assert_eq!(lanes(&fifo), ([true; 3], [false; 13]), "behind {left:#x}");
         fifo.mask_events();
-        drop(fifo);
-        // SOURCE: `usb_serial_jtag_reg.h` (`INT_ENA` at 0x10, sixteen lanes).
-        assert_eq!(memory[0x10 / 4] & 0xffff, 0, "behind {left:#x}");
+        assert_eq!(lanes(&fifo), ([false; 3], [false; 13]), "behind {left:#x}");
     }
 }
 

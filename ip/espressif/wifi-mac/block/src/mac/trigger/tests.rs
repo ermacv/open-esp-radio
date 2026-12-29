@@ -5,7 +5,7 @@ use oer_portable_machine_model::offset;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{MacHeTbStatistics, MacHeTid};
-use crate::mac::tests::{Registers, read_answered, same, stored};
+use crate::mac::tests::{Registers, read, read_answered, same};
 use crate::registers::{
     dictionaries::TriggerBasedTid,
     disable_bitmap,
@@ -34,24 +34,31 @@ fn the_uplink_s_two_flags_are_two_edges() {
     }
 }
 
-/// Bits 13 to 20 are the eight identifiers' in their order: over zeros, one
-/// store of the identifier's own bit; over ones, of every other.
+/// The eight identifiers' own bits: over zeros the identifier's own is set, over ones it is cleared, and no other
+/// changes.
 #[test]
 fn each_traffic_identifier_has_its_own_bit() {
+    use TriggerBasedTid::{Disabled, Enabled};
     for tid in MacHeTid::every() {
-        let bit = 1_u32 << 13 << tid.get();
-        assert_eq!(
-            stored(0, |mac| {
-                mac.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);
-            }),
-            [bit]
-        );
-        assert_eq!(
-            stored(u32::MAX, |mac| {
-                mac.set_he_trigger_based_tid(tid, TriggerBasedTid::Disabled);
-            }),
-            [!bit]
-        );
+        for (fill, to, beside) in [(0, Enabled, Disabled), (u32::MAX, Disabled, Enabled)] {
+            let bits = read(fill, |mac| {
+                mac.set_he_trigger_based_tid(tid, to);
+                let word = mac.words.read_he_buffer_status_control();
+                [
+                    word.trigger_based_tid_0_enabled(),
+                    word.trigger_based_tid_1_enabled(),
+                    word.trigger_based_tid_2_enabled(),
+                    word.trigger_based_tid_3_enabled(),
+                    word.trigger_based_tid_4_enabled(),
+                    word.trigger_based_tid_5_enabled(),
+                    word.trigger_based_tid_6_enabled(),
+                    word.trigger_based_tid_7_enabled(),
+                ]
+            });
+            let mut expected = [beside; 8];
+            expected[tid.get()] = to;
+            assert_eq!(bits, expected);
+        }
     }
 }
 

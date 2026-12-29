@@ -3,11 +3,15 @@
 
 use core::cell::Cell;
 
-use oer_ip_espressif_wifi_bb_block::channel::{PhyChannelWidth, ReceiverMhz};
-use oer_portable_machine_model::{JournalLog, OneBlock, Read};
+use oer_ip_espressif_wifi_bb_block::{
+    channel::{PhyChannelWidth, ReceiverMhz},
+    registers::Channel,
+};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{Answers, JournalLog, OneBlock, Probe, Read};
 use oer_portable_values_bounded::bits::U32;
 
-use super::on_journal::{on_journal, same};
+use super::on_journal::{Unit, on_journal, same};
 
 /// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL: `phy_bb_bss_cbw40` gives 2 for code 2, 1 for code 3
 /// and 0 otherwise; `phy_bb_cbw_chan_cfg` the code less two, saturating.
@@ -80,8 +84,26 @@ fn the_receiver_s_frequency_begins_with_the_rom_s_image() {
     );
 }
 
-/// The word that a run of 2 412 MHz stores, its two reads answered `first` and `second`.
-fn stored(first: u32, second: u32) -> u32 {
+/// The one store of the receiver's frequency in `log`, by its fields.
+fn frequency_stored<A: Answers>(log: &JournalLog<A>) -> (u32, u32, u32) {
+    let told = log.told(&[|at| {
+        let channel: Channel<Hooked<'_, Probe, Unit>> = Channel::new(Block::hooked_at(at, Unit));
+        let word = channel.read_nrx_frequency_control();
+        (
+            word.frequency_reciprocal().get(),
+            word.frequency_numerator_shift().get(),
+            word.bits_29_31_opaque().get(),
+        )
+    }]);
+    let [(_, stored)] = told[..] else {
+        panic!("one store")
+    };
+    stored
+}
+
+/// What a run of 2 412 MHz stores, its two reads answered `first` and `second`: the reciprocal, the shift and
+/// the bits above them.
+fn stored(first: u32, second: u32) -> (u32, u32, u32) {
     let reads = Cell::new(0);
     let answers = |read: &Read| {
         reads.set(reads.get() + 1);
@@ -96,9 +118,8 @@ fn stored(first: u32, second: u32) -> u32 {
         bb.channel
             .configure_receiver_frequency(ReceiverMhz::new(2_412));
     });
-    let accesses = log.accesses();
-    assert_eq!(accesses.len(), 3, "two reads, then one store");
-    accesses[2].value
+    assert_eq!(log.accesses().len(), 3, "two reads, then one store");
+    frequency_stored(&log)
 }
 
 /// The shift is of the first sample, its high three bits without effect, as the shift takes five; the
@@ -107,10 +128,10 @@ fn stored(first: u32, second: u32) -> u32 {
 /// 80 shifted by 23 over 2 412 is 278 229, by 3 it is 0.
 #[test]
 fn the_shift_comes_from_the_first_sample_and_the_high_fields_from_the_second() {
-    assert_eq!(stored(0x1700_0000, 0x1700_0000), 0x1700_0000 | 278_229);
-    assert_eq!(stored(0xf7ff_ffff, 0xf7ff_ffff), 0xf700_0000 | 278_229);
-    assert_eq!(stored(0x1700_0000, 0xe300_1234), 0xe300_0000 | 278_229);
-    assert_eq!(stored(0x0300_0000, 0x1700_0000), 0x1700_0000);
+    assert_eq!(stored(0x1700_0000, 0x1700_0000), (278_229, 0x17, 0));
+    assert_eq!(stored(0xf7ff_ffff, 0xf7ff_ffff), (278_229, 0x17, 7));
+    assert_eq!(stored(0x1700_0000, 0xe300_1234), (278_229, 3, 7));
+    assert_eq!(stored(0x0300_0000, 0x1700_0000), (0, 0x17, 0));
 }
 
 /// A frequency of zero, which no channel has, is the RV32 division's -1 in the field's 24 bits.
@@ -120,5 +141,5 @@ fn a_frequency_of_zero_fills_the_field() {
     on_journal(&mut log, 0, |bb| {
         bb.channel.configure_receiver_frequency(ReceiverMhz::new(0));
     });
-    assert_eq!(log.accesses()[2].value, 0x00ff_ffff);
+    assert_eq!(frequency_stored(&log), (0x00ff_ffff, 0, 0));
 }

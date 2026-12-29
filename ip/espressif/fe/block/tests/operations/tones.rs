@@ -7,7 +7,7 @@ use oer_ip_espressif_fe_block::{
 };
 use oer_portable_values_bounded::bits::U32;
 
-use super::on_journal::{Devices, Placed, on_journal, quiet, same};
+use super::on_journal::{Devices, Placed, quiet, same};
 
 /// The selector `code`, of ten bits.
 fn selector(code: u32) -> Selector {
@@ -336,17 +336,14 @@ fn the_tone_s_arm_is_one_read_modify_write_of_its_bit() {
 
 #[test]
 fn the_mismatch_powers_end_takes_back_the_arm_the_mode_and_the_polarity_alone() {
-    for fill in [0, u32::MAX, 0x9a5c_3e71] {
-        let mut log = oer_portable_machine_model::JournalLog::new(quiet());
-        on_journal(&mut log, fill, |hardware| {
-            hardware.baseband.end_txiq_mismatch_power();
-        });
-        let written: Vec<u32> = log
-            .accesses()
-            .iter()
-            .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
-            .map(|access| access.value)
-            .collect();
-        assert_eq!(written, [fill & 0xf0c3_ffff]);
-    }
+    same_on_baseband(
+        |baseband| baseband.end_txiq_mismatch_power(),
+        |baseband| {
+            baseband.modify_tone_path_0_control(|w| {
+                w.set_tone_enable_or_arm(ToneArm::Disarmed)
+                    .set_bits_19_21_opaque(U32::ZERO)
+                    .set_txiq_polarity_image(U32::ZERO);
+            });
+        },
+    );
 }

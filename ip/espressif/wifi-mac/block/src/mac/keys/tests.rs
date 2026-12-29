@@ -5,7 +5,7 @@ use crate::MacAddress;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher};
-use crate::mac::tests::{Registers, read, same, stored};
+use crate::mac::tests::{Registers, Whole, read, same, stores, whole};
 use crate::mac::values::MacKeyEntryIndex;
 use crate::registers::{
     dictionaries::{Interface, SppAmsdu},
@@ -13,6 +13,7 @@ use crate::registers::{
     entry_key_word_5, entry_key_word_6, entry_key_word_7, entry_peer_control, entry_peer_low,
 };
 use oer_portable_machine_mmio::Fence;
+use std::boxed::Box;
 
 const PEER: [u8; 6] = [0x02, 0x91, 0xa2, 0xb3, 0xc4, 0xd5];
 const KEY: [u8; 16] = [
@@ -125,25 +126,41 @@ fn an_entry_says_whose_key_it_is() {
         (AccessPoint, group(U32::constant::<2>()), 0x89cc_ffff),
         (AccessPoint, group(U32::constant::<3>()), 0xc1cc_ffff),
     ] {
-        let words = stored(0, |mac| {
-            mac.install_ccmp_entry(
-                interface,
-                Index::constant::<2>(),
-                identity,
-                &KEY,
-                MacInterfaceCipher::Bypass,
-            );
-        });
         let [k0, k1, k2, k3] = KEY_WORDS;
         let low = match identity {
             MacCcmpKeyIdentity::Pairwise { .. } => 0xb3a2_9102,
             MacCcmpKeyIdentity::Group { .. } => u32::MAX,
         };
-        // Ten zeros, the entry, its bit: a bypassed interface keeps its word.
-        let written = [low, control, k0, k1, k2, k3, 1 << 2];
-        assert_eq!(words[..10], [0; 10]);
-        assert_eq!(words[10..], written, "{interface:?} {identity:?}");
+        let at = Index::constant::<2>();
+        // A bypassed interface keeps its word.
+        same(
+            |mac| {
+                mac.install_ccmp_entry(interface, at, identity, &KEY, MacInterfaceCipher::Bypass);
+            },
+            |mac| {
+                zeroed(mac, at);
+                six(mac, at, [low, control, k0, k1, k2, k3]);
+                mac.words.modify_key_valid_bitmap(|w| {
+                    w.set_entry_2_valid();
+                });
+                mac.words.order(Fence::All);
+            },
+        );
     }
+}
+
+/// The three stores of an interface's CCMP: its word, the policy's, and its word again.
+fn ccmp(interface: MacCryptoInterface, word: u32) -> [Whole; 3] {
+    let own = || match interface {
+        MacCryptoInterface::Station => {
+            whole!(read_interface_control(Index::constant::<0>()), word)
+        }
+        MacCryptoInterface::AccessPoint => {
+            whole!(read_interface_control(Index::constant::<1>()), word)
+        }
+        MacCryptoInterface::Context2 => whole!(read_context2_crypto_control(), word),
+    };
+    [own(), whole!(read_policy_control(), 0xffc0_003f), own()]
 }
 
 /// The interface's word is stored whole, the policy's field of sixteen bits cleared, and two bits
@@ -156,11 +173,10 @@ fn a_cipher_s_words_are_the_vendor_s() {
         (AccessPoint, SppAmsdu::Authenticated, 0x0003_0303),
         (Context2, SppAmsdu::Authenticated, 0x0003_0303),
     ] {
-        assert_eq!(
-            stored(u32::MAX, |mac| mac
-                .configure_ccmp_association(interface, spp)),
-            [word, 0xffc0_003f, word],
-            "{interface:?}"
+        stores(
+            u32::MAX,
+            |mac| mac.configure_ccmp_association(interface, spp),
+            ccmp(interface, word),
         );
     }
 }
@@ -172,18 +188,44 @@ fn a_key_s_installation_writes_the_decision_it_is_given() {
         (SppAmsdu::Unauthenticated, 0x0003_0103),
         (SppAmsdu::Authenticated, 0x0003_0303),
     ] {
-        let words = stored(u32::MAX, |mac| {
-            mac.install_ccmp_entry(
-                MacCryptoInterface::AccessPoint,
-                Index::constant::<8>(),
-                MacCcmpKeyIdentity::Pairwise {
-                    peer: MacAddress::new(PEER),
-                },
-                &KEY,
-                MacInterfaceCipher::Ccmp(spp),
-            );
-        });
-        assert_eq!(words[words.len() - 3..], [word, 0xffc0_003f, word]);
+        let at = Index::constant::<8>();
+        let [k0, k1, k2, k3] = KEY_WORDS;
+        let entry = |[low, control, k0, k1, k2, k3]: [u32; 6]| {
+            [
+                whole!(read_entry_peer_low(at), low),
+                whole!(read_entry_peer_control(at), control),
+                whole!(read_entry_key_word_0(at), k0),
+                whole!(read_entry_key_word_1(at), k1),
+                whole!(read_entry_key_word_2(at), k2),
+                whole!(read_entry_key_word_3(at), k3),
+            ]
+        };
+        let rest = [
+            whole!(read_entry_key_word_4(at), 0),
+            whole!(read_entry_key_word_5(at), 0),
+            whole!(read_entry_key_word_6(at), 0),
+            whole!(read_entry_key_word_7(at), 0),
+        ];
+        stores(
+            u32::MAX,
+            |mac| {
+                mac.install_ccmp_entry(
+                    MacCryptoInterface::AccessPoint,
+                    at,
+                    MacCcmpKeyIdentity::Pairwise {
+                        peer: MacAddress::new(PEER),
+                    },
+                    &KEY,
+                    MacInterfaceCipher::Ccmp(spp),
+                );
+            },
+            entry([0; 6])
+                .into_iter()
+                .chain(rest)
+                .chain(entry([0xb3a2_9102, 0x096c_d5c4, k0, k1, k2, k3]))
+                .chain([whole!(read_key_valid_bitmap(), 0x01ff_ffff)])
+                .chain(ccmp(MacCryptoInterface::AccessPoint, word)),
+        );
     }
 }
 
@@ -232,9 +274,16 @@ fn each_interface_has_its_own_cipher_word() {
 /// management frames' decryption is zero.
 #[test]
 fn the_cold_bypass_leaves_no_unnamed_bit() {
-    assert_eq!(
-        stored(u32::MAX, |mac| mac.initialize_crypto_bypass()),
-        [0x0003_0000, 0x0003_0000, 0, 0, 0]
+    stores(
+        u32::MAX,
+        |mac| mac.initialize_crypto_bypass(),
+        [
+            whole!(read_interface_control(Index::constant::<0>()), 0x0003_0000),
+            whole!(read_interface_control(Index::constant::<1>()), 0x0003_0000),
+            whole!(read_context2_crypto_control(), 0),
+            whole!(read_word_080c_opaque(), 0),
+            whole!(read_policy_control(), 0),
+        ],
     );
     same(
         |mac| mac.initialize_crypto_bypass(),

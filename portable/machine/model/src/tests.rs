@@ -1423,7 +1423,7 @@ fn a_register_is_named_with_its_instance() {
 }
 
 #[test]
-#[should_panic(expected = "an access is named by one read of one register")]
+#[should_panic(expected = "an access is named by one read or one store of one register")]
 fn a_question_that_reads_two_registers_is_refused() {
     let log = log(AsWritten, 0);
     log.writes_of(|probe| {
@@ -1433,14 +1433,71 @@ fn a_question_that_reads_two_registers_is_refused() {
 }
 
 #[test]
-#[should_panic(expected = "an access is named by one read of one register")]
-fn a_question_that_writes_is_refused() {
+#[should_panic(expected = "an access is named by one read or one store of one register")]
+fn a_question_that_reads_and_writes_is_refused() {
     let log = log(AsWritten, 0);
     log.writes_of(|probe| {
         let mut block = Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe);
         block.write::<4>(1);
         block.read::<4>()
     });
+}
+
+/// The strobe of the first word, which nothing reads.
+fn strobe(probe: &Probe) -> u32 {
+    Block::<Hooked<'_, Probe, Unit>, Pair>::hooked(probe).write::<0>(1);
+    0x57
+}
+
+/// A strobe is named by its store: a store of another value there is another's.
+#[test]
+fn a_strobe_is_named_by_its_own_store() {
+    let log = log(AsWritten, 0);
+    let mut block = placed(&log);
+    block.write::<0>(1);
+    block.write::<0>(2);
+    block.read::<0>();
+    assert_eq!(log.writes_of(strobe), [(EntryIndex::new(0), 0x57)]);
+}
+
+/// What the code stored, whole and in its order, whichever name comes first.
+#[test]
+fn a_record_is_told_by_its_names() {
+    let log = log(AsWritten, 0);
+    let mut block = placed(&log);
+    block.write::<4>(5);
+    block.read::<0>();
+    block.write::<0>(1);
+    block.write::<4>(6);
+    assert_eq!(
+        log.told(&[strobe, low_half]),
+        [
+            (EntryIndex::new(0), 5),
+            (EntryIndex::new(2), 0x57),
+            (EntryIndex::new(3), 6)
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "a write is named by one of the test's accesses, and entry 1 by 0")]
+fn a_write_that_nothing_names_fails() {
+    let log = log(AsWritten, 0);
+    let mut block = placed(&log);
+    block.write::<4>(5);
+    block.write::<0>(2);
+    log.told(&[strobe, low_half]);
+}
+
+/// A vendor's word stands at the register that is named, as the code's own store of it would.
+#[test]
+fn a_whole_word_is_stored_by_its_register_s_name() {
+    let ours = log(AsWritten, 0x55);
+    placed(&ours).write::<4>(0x1234_5678);
+    let expected = log(AsWritten, 0x55);
+    expected.store_whole(low_half, 0x1234_5678);
+    assert_eq!(ours.entries(), expected.entries());
+    assert_eq!(expected.word(REGION, at(4)), Some(0x1234_5678));
 }
 
 /// A store that a record says is lost behind a shut gate is recorded, holds nothing and reaches no model; its load

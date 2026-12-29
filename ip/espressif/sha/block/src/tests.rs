@@ -6,11 +6,12 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
+use oer_portable_machine_model::{JournalLog, OneBlock, Probe, compare_runs};
+use oer_portable_values_bounded::Index;
 
 use super::{
     Accelerator, BlockWords, State, StateWords,
-    registers::{self, Engine, SIZE},
+    registers::{self, Engine, SIZE, free::Free, h, int_ena::IntEna, m},
 };
 
 /// An operation of the accelerator over a journal.
@@ -23,33 +24,32 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
-/// The words that `operation` stores over `fill`, each with its byte offset.
-fn stores(
-    fill: u32,
-    operation: impl FnOnce(&mut Accelerator<Hooked<'_, JournalLog<OneBlock>, Unit>>),
-) -> Vec<(usize, u32)> {
-    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::SHA));
-    log.fill(fill);
-    operation(&mut Accelerator::new(Engine::new(Block::hooked_at(
-        &log, Unit,
-    ))));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            let offset = usize::try_from(access.offset.get()).expect("a small block");
-            (offset, access.value)
-        })
-        .collect()
+type Log = JournalLog<OneBlock>;
+type Words<'l> = Engine<Hooked<'l, Log, Unit>>;
+
+fn words(log: &Log) -> Words<'_> {
+    Engine::new(Block::hooked_at(log, Unit))
 }
 
-/// `words` one behind the other from `from`.
-fn placed(from: usize, words: &[u32]) -> Vec<(usize, u32)> {
-    words
-        .iter()
-        .enumerate()
-        .map(|(index, word)| (from + 4 * index, *word))
-        .collect()
+/// `operation` makes the accesses of `expected`, over zeros and over ones.
+fn same(
+    operation: impl Fn(&mut Accelerator<Hooked<'_, Log, Unit>>),
+    expected: impl Fn(&mut Words<'_>),
+) {
+    for fill in [0, u32::MAX] {
+        let difference = compare_runs(
+            || OneBlock(&oer_ip_espressif_testing_words::SHA),
+            |log| {
+                log.fill(fill);
+                operation(&mut Accelerator::new(words(log)));
+            },
+            |log| {
+                log.fill(fill);
+                expected(&mut words(log));
+            },
+        );
+        assert_eq!(difference, None, "over {fill:#x}");
+    }
 }
 
 const BLOCK: BlockWords = [
@@ -85,61 +85,75 @@ const STATE: StateWords = [
 /// no function for: each by its field alone.
 #[test]
 fn what_the_typical_mode_does_without_is_off_by_a_field_each() {
-    let fields: [(usize, Operation); 2] = [
-        (registers::int_ena::OFFSET, |unit| unit.disable_interrupt()),
-        (registers::free::OFFSET, |unit| unit.hold()),
-    ];
-    for (offset, off) in fields {
-        assert_eq!(stores(0, off), [(offset, 0)]);
-        assert_eq!(stores(u32::MAX, off), [(offset, !1)]);
-    }
+    same(
+        |unit| unit.disable_interrupt(),
+        |words| {
+            words.modify_int_ena(|word| {
+                word.set_int_ena(IntEna::Disabled);
+            });
+        },
+    );
+    same(
+        |unit| unit.hold(),
+        |words| {
+            words.modify_free(|word| {
+                word.set_free(Free::Held);
+            });
+        },
+    );
 }
 
 /// `sha_ll_set_mode`: `esp_sha_type`'s number.
 #[test]
 fn a_hash_is_the_vendor_s_number() {
-    assert_eq!(
-        stores(0, |unit| unit.sha1()),
-        [(registers::mode::OFFSET, 0)]
-    );
-    assert_eq!(
-        stores(0, |unit| unit.sha256()),
-        [(registers::mode::OFFSET, 2)]
-    );
+    let hashes: [(Operation, u32); 2] = [(|unit| unit.sha1(), 0), (|unit| unit.sha256(), 2)];
+    for (hash, number) in hashes {
+        let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::SHA));
+        log.fill(0);
+        hash(&mut Accelerator::new(words(&log)));
+        let mode = |at: &Probe| {
+            let words: Engine<Hooked<'_, Probe, Unit>> = Engine::new(Block::hooked_at(at, Unit));
+            words.read_mode().mode().get()
+        };
+        let told: Vec<_> = log
+            .told(&[mode])
+            .into_iter()
+            .map(|(_, mode)| mode)
+            .collect();
+        assert_eq!(told, [number]);
+    }
 }
 
-/// `sha_ll_fill_text_block` and `sha_ll_write_digest`: a word at a time from the first.
+/// `sha_ll_fill_text_block` and `sha_ll_write_digest`: a word at a time from the first, none read for
+/// its own.
 #[test]
 fn a_block_and_a_state_are_stored_from_their_first_word() {
-    assert_eq!(
-        stores(0, |unit| unit.write_block(&BLOCK)),
-        placed(registers::m::OFFSET, &BLOCK)
+    same(
+        |unit| unit.write_block(&BLOCK),
+        |words| {
+            for (index, data) in Index::every().zip(BLOCK) {
+                words.store_m(index, m::Whole { data });
+            }
+        },
     );
-    assert_eq!(
-        stores(0, |unit| unit.write_state(&STATE)),
-        placed(registers::h::OFFSET, &STATE)
+    same(
+        |unit| unit.write_state(&STATE),
+        |words| {
+            for (index, data) in Index::every().zip(STATE) {
+                words.store_h(index, h::Whole { data });
+            }
+        },
     );
-    // The vendor's stores: no word is read for its own.
-    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::SHA));
-    let mut unit = Accelerator::new(Engine::new(Block::hooked_at(&log, Unit)));
-    unit.write_block(&BLOCK);
-    unit.write_state(&STATE);
-    assert_eq!(log.accesses().len(), 16 + 8);
 }
 
 /// `sha_ll_start_block` and `sha_ll_continue_block`: a store of 1, whatever the word reads.
 #[test]
 fn a_start_is_one_store_of_its_trigger() {
-    for fill in [0, u32::MAX] {
-        assert_eq!(
-            stores(fill, |unit| unit.start()),
-            [(registers::start::OFFSET, 1)]
-        );
-        assert_eq!(
-            stores(fill, |unit| unit.resume()),
-            [(registers::r#continue::OFFSET, 1)]
-        );
-    }
+    same(|unit| unit.start(), |words| words.trigger_start_start());
+    same(
+        |unit| unit.resume(),
+        |words| words.trigger_continue_continue(),
+    );
 }
 
 /// `sha_ll_busy` and `sha_ll_read_digest`: the word alone, and the state's words from the first.

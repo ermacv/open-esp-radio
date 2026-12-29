@@ -6,10 +6,11 @@ use oer_portable_machine_model::Read;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{MacInternalTxBlockAck, MacRxAgreement, MacRxAgreementIndex, MacRxAgreementWindow};
-use crate::mac::tests::{Registers, read_answered, same, same_answered, stored};
+use crate::mac::tests::{Registers, read_answered, same, same_answered, stores, whole};
 use crate::registers::{
     dictionaries::Interface, rx_block_ack_agreement_update::ExtraSoftapReadbackLatch,
 };
+use std::boxed::Box;
 
 const PEER: [u8; 6] = [0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6];
 
@@ -89,45 +90,76 @@ fn each_entry_is_written_in_its_own_place() {
 /// Over zeros and over ones, with numbers that reach each field's last bit.
 #[test]
 fn an_added_agreement_s_words_are_the_vendor_s() {
-    assert_eq!(
-        stored(0, |mac| mac.program_rx_block_ack_entry(
-            Index::constant::<6>(),
-            Interface::Station,
-            MacAddress::new(PEER),
-            U32::constant::<7>(),
-            U32::constant::<0xabc>(),
-            window::<0x55>(),
-        )),
-        [HEAD, 0x0154_d6c5, 0xabc, 0, 0, 0, 0x40, 0xc000_7001]
-    );
-    assert_eq!(
-        stored(u32::MAX, |mac| mac.program_rx_block_ack_entry(
-            Index::constant::<1>(),
-            Interface::AccessPoint,
-            MacAddress::new(PEER),
-            U32::constant::<8>(),
-            U32::constant::<0xfff>(),
-            window::<0x7f>(),
-        )),
+    // The bank lies in reverse.
+    let at = Index::constant::<1>();
+    stores(
+        0,
+        |mac| {
+            mac.program_rx_block_ack_entry(
+                Index::constant::<6>(),
+                Interface::Station,
+                MacAddress::new(PEER),
+                U32::constant::<7>(),
+                U32::constant::<0xabc>(),
+                window::<0x55>(),
+            );
+        },
         [
-            HEAD,
-            0x01fd_d6c5,
-            u32::MAX,
-            0x7fff_ffff,
-            0,
-            0,
-            u32::MAX,
-            0xc000_8001,
-        ]
+            whole!(read_rx_block_ack_entry_peer_head(at), HEAD),
+            whole!(
+                read_rx_block_ack_entry_peer_tail_and_policy(at),
+                0x0154_d6c5
+            ),
+            whole!(read_rx_block_ack_entry_start_sequence_load(at), 0xabc),
+            whole!(read_rx_block_ack_entry_control(at), 0),
+            whole!(read_rx_block_ack_entry_bitmap_low_load(at), 0),
+            whole!(read_rx_block_ack_entry_bitmap_high_load(at), 0),
+            whole!(read_rx_block_ack_agreement_update(), 0x40),
+            whole!(read_rx_block_ack_entry_control(at), 0xc000_7001),
+        ],
+    );
+    let at = Index::constant::<6>();
+    stores(
+        u32::MAX,
+        |mac| {
+            mac.program_rx_block_ack_entry(
+                Index::constant::<1>(),
+                Interface::AccessPoint,
+                MacAddress::new(PEER),
+                U32::constant::<8>(),
+                U32::constant::<0xfff>(),
+                window::<0x7f>(),
+            );
+        },
+        [
+            whole!(read_rx_block_ack_entry_peer_head(at), HEAD),
+            whole!(
+                read_rx_block_ack_entry_peer_tail_and_policy(at),
+                0x01fd_d6c5
+            ),
+            whole!(read_rx_block_ack_entry_start_sequence_load(at), u32::MAX),
+            whole!(read_rx_block_ack_entry_control(at), 0x7fff_ffff),
+            whole!(read_rx_block_ack_entry_bitmap_low_load(at), 0),
+            whole!(read_rx_block_ack_entry_bitmap_high_load(at), 0),
+            whole!(read_rx_block_ack_agreement_update(), u32::MAX),
+            whole!(read_rx_block_ack_entry_control(at), 0xc000_8001),
+        ],
     );
 }
 
 #[test]
 fn an_ended_agreement_leaves_its_control_word_zero() {
-    assert_eq!(
-        stored(u32::MAX, |mac| mac
-            .delete_rx_block_ack_entry(Index::constant::<1>())),
-        [0x7fff_ffff, 0, 0, u32::MAX, 0]
+    let at = Index::constant::<6>();
+    stores(
+        u32::MAX,
+        |mac| mac.delete_rx_block_ack_entry(Index::constant::<1>()),
+        [
+            whole!(read_rx_block_ack_entry_control(at), 0x7fff_ffff),
+            whole!(read_rx_block_ack_entry_bitmap_low_load(at), 0),
+            whole!(read_rx_block_ack_entry_bitmap_high_load(at), 0),
+            whole!(read_rx_block_ack_entry_control(at), u32::MAX),
+            whole!(read_rx_block_ack_entry_control(at), 0),
+        ],
     );
     for number in 0..8_usize {
         same(
@@ -260,28 +292,34 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
             },
         );
     }
-    assert_eq!(
-        stored(0, |mac| mac.program_extra_softap_rx_block_ack_entry(
-            Index::constant::<6>(),
-            Interface::AccessPoint,
-            MacAddress::new(PEER),
-            U32::constant::<7>(),
-            U32::constant::<0xabc>(),
-            window::<0x55>(),
-        )),
+    stores(
+        0,
+        |mac| {
+            mac.program_extra_softap_rx_block_ack_entry(
+                Index::constant::<6>(),
+                Interface::AccessPoint,
+                MacAddress::new(PEER),
+                U32::constant::<7>(),
+                U32::constant::<0xabc>(),
+                window::<0x55>(),
+            );
+        },
         [
-            0xc0,
-            HEAD,
-            0x0155_d6c5,
-            0xabc,
-            0,
-            0,
-            0xc000_70c1,
-            0x100,
-            0,
-            0x200,
-            0,
-        ]
+            whole!(read_extra_softap_rx_block_ack_control(), 0xc0),
+            whole!(read_extra_softap_rx_block_ack_peer_head(), HEAD),
+            whole!(
+                read_extra_softap_rx_block_ack_peer_tail_and_policy(),
+                0x0155_d6c5
+            ),
+            whole!(read_extra_softap_rx_block_ack_start_sequence(), 0xabc),
+            whole!(read_extra_softap_rx_block_ack_bitmap_low(), 0),
+            whole!(read_extra_softap_rx_block_ack_bitmap_high(), 0),
+            whole!(read_extra_softap_rx_block_ack_control(), 0xc000_70c1),
+            whole!(read_rx_block_ack_agreement_update(), 0x100),
+            whole!(read_rx_block_ack_agreement_update(), 0),
+            whole!(read_rx_block_ack_agreement_update(), 0x200),
+            whole!(read_rx_block_ack_agreement_update(), 0),
+        ],
     );
 }
 
@@ -303,19 +341,19 @@ fn an_agreement_of_the_second_bank_ends() {
             },
         );
     }
-    assert_eq!(
-        stored(u32::MAX, |mac| mac
-            .delete_extra_softap_rx_block_ack_entry(Index::constant::<1>())),
+    stores(
+        u32::MAX,
+        |mac| mac.delete_extra_softap_rx_block_ack_entry(Index::constant::<1>()),
         [
-            0xffff_fc3f,
-            u32::MAX,
-            0xffff_fdff,
-            0x7fff_fc3f,
-            0,
-            0,
-            0xffff_fdff,
-            0xffff_fcff,
-        ]
+            whole!(read_extra_softap_rx_block_ack_control(), 0xffff_fc3f),
+            whole!(read_rx_block_ack_agreement_update(), u32::MAX),
+            whole!(read_rx_block_ack_agreement_update(), 0xffff_fdff),
+            whole!(read_extra_softap_rx_block_ack_control(), 0x7fff_fc3f),
+            whole!(read_extra_softap_rx_block_ack_bitmap_low(), 0),
+            whole!(read_extra_softap_rx_block_ack_bitmap_high(), 0),
+            whole!(read_rx_block_ack_agreement_update(), 0xffff_fdff),
+            whole!(read_rx_block_ack_agreement_update(), 0xffff_fcff),
+        ],
     );
 }
 

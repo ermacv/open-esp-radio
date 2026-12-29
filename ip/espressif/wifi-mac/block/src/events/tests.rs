@@ -32,7 +32,7 @@ fn an_empty_sample_acknowledges_nothing() {
 /// What was sampled is stored into the clear word, no lane more.
 #[test]
 fn an_acknowledgement_stores_its_sample_alone() {
-    const SAMPLED: u32 = 1 << 7 | 1 << 14;
+    const SAMPLED: u32 = status::TX_COMPLETE_MASK | status::RX_SUCCESS_MASK;
     let mut memory = words(0);
     memory[status::OFFSET / WORD] = SAMPLED;
     let mut expected = memory.clone();

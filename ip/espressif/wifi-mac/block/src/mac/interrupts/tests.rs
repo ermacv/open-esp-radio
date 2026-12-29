@@ -1,17 +1,17 @@
 //! The two banks' constants and the order in which they close, clear and open.
 
 use oer_portable_machine_mmio::Fence;
-use oer_portable_machine_model::Read;
+use oer_portable_machine_model::{Read, offset};
 
-use crate::mac::tests::{Registers, same, same_answered, stored};
-use crate::registers::{enable, interrupt_1_clear};
+use crate::mac::tests::{Registers, same, same_answered};
+use crate::registers::enable;
 
 /// What stands in the first bank as it closes.
 const STANDING: u32 = 0x0020_401c;
 
 /// A word answers what was written, and RAW what stands.
 fn standing(read: &Read) -> u32 {
-    if read.offset.get() as usize == crate::registers::raw::OFFSET {
+    if read.offset == offset!(crate::registers::raw::OFFSET) {
         STANDING
     } else {
         read.word
@@ -80,17 +80,4 @@ fn an_opening_opens_the_served_causes_alone() {
         mac.words.order(Fence::All);
     };
     same(|mac| mac.open_interrupts(), served);
-    for fill in [0, u32::MAX] {
-        let stored = stored(fill, |mac| mac.open_interrupts());
-        let color = interrupt_1_clear::BSS_COLOR_MASK;
-        assert_eq!(
-            (
-                stored.first(),
-                stored.get(3),
-                stored.last().map(|w| w.count_ones())
-            ),
-            (Some(&0), Some(&color), Some(5)),
-            "over {fill:#x}"
-        );
-    }
 }
