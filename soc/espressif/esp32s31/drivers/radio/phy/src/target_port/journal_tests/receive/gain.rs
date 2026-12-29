@@ -640,7 +640,7 @@ fn vendor_behind<A: Answers>(
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
         .configure_rx_gain_limits(oer_portable_values_bounded::Index::constant::<0x47>());
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-        .enable_iq_correction_modes();
+        .enable_iq_corrections();
     Ok(())
 }
 

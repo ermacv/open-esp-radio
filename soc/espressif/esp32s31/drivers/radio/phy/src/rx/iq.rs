@@ -14,7 +14,7 @@
 use crate::calibration::estimator::BinaryWindow;
 use crate::{calibration::iq::IqStep, rx::dc_offset::SearchedReceiveDcPair};
 use oer_ip_espressif_fe_block::{
-    estimator::SignalPowerSnapshot,
+    estimator::Correlations,
     iq_correction::IqCorrection,
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
@@ -29,16 +29,16 @@ pub(crate) use procedure::{
 };
 
 /// Exact signed arithmetic from ROM `phy_rxiq_get_mis`.
-pub fn rxiq_mismatch(window: BinaryWindow, snapshot: SignalPowerSnapshot) -> IqStep {
-    let sum_i = window.scaled(snapshot.sum_i);
-    let difference_i = window.scaled(snapshot.difference_i);
-    let difference_q = window.scaled(snapshot.difference_q);
-    let sum_q = window.scaled(snapshot.sum_q);
+pub fn rxiq_mismatch(window: BinaryWindow, snapshot: Correlations) -> IqStep {
+    let first = window.scaled(snapshot.first);
+    let second = window.scaled(snapshot.second);
+    let third = window.scaled(snapshot.third);
+    let fourth = window.scaled(snapshot.fourth);
 
-    let real = sum_i.wrapping_add(sum_q);
-    let imaginary = difference_i.wrapping_sub(difference_q);
-    let conjugate_real = sum_i.wrapping_sub(sum_q);
-    let conjugate_imaginary = difference_q.wrapping_add(difference_i);
+    let real = first.wrapping_add(fourth);
+    let imaginary = second.wrapping_sub(third);
+    let conjugate_real = first.wrapping_sub(fourth);
+    let conjugate_imaginary = third.wrapping_add(second);
 
     let mut denominator = i64::from(real)
         .wrapping_mul(i64::from(real))

@@ -72,8 +72,8 @@ pub enum WaitSite {
     BluetoothTxPowerConversion,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
-    /// A bus transaction of the Bluetooth TX power's analog control.
-    BluetoothTxPowerControl,
+    /// A bus transaction of Bluetooth's transmit filter.
+    BluetoothTxFilter,
     /// A field write of the RX gain.
     RxGainField,
     /// A field write of tracking.

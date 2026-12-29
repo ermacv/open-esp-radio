@@ -251,7 +251,7 @@ fn published<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     // known: other boards and temperatures, and an effect of the write beyond
     // its value; so it stays.
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(registers)
-        .enable_iq_correction_modes();
+        .enable_iq_corrections();
     Ok(())
 }
 

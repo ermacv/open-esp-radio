@@ -50,7 +50,7 @@ pub const PAIR: Pair<Cold> = Pair {
     run_ours,
     answered: &BODY,
     differences: &[
-        "the control's two bytes are not read at the entry",
+        "the filter's two bytes are not read at the entry",
         "the exit writes the registration's byte in place of the read ones",
     ],
     expected: super::Expected::Start {
@@ -122,14 +122,14 @@ fn run_ours<'c>(
     .map(|()| super::Made::accesses(log))
 }
 
-/// The control's two low bytes and its two high ones.
+/// The transmit filter's first two bytes and its last two.
 const LOWS: [Address; 2] = [
-    bbtop::byte_1c_opaque::ADDRESS,
-    bbtop::byte_1d_opaque::ADDRESS,
+    bbtop::bluetooth_tx_filter_capacitor_0::ADDRESS,
+    bbtop::bluetooth_tx_filter_capacitor_1::ADDRESS,
 ];
 const HIGHS: [Address; 2] = [
-    bbtop::bluetooth_tx_power_high_0::ADDRESS,
-    bbtop::bluetooth_tx_power_high_1::ADDRESS,
+    bbtop::bluetooth_tx_filter_capacitor_2::ADDRESS,
+    bbtop::bluetooth_tx_filter_capacitor_3::ADDRESS,
 ];
 
 /// Whether `step` is a command of `direction` to `register`.
@@ -138,7 +138,7 @@ fn command_to(step: &Step, direction: ReadWrite, register: Address) -> bool {
         if command.direction == direction && command.address == register)
 }
 
-/// The byte the registration wrote, as the vendor's read of the low byte at
+/// The byte the registration wrote, as the vendor's read of the first byte at
 /// the entry finds it; zero where the vendor reads none.
 fn found(vendor: &[Step]) -> u8 {
     vendor
@@ -156,16 +156,16 @@ fn found(vendor: &[Step]) -> u8 {
 /// from the vendor's steps (its frame and the body's paths): the vendor's,
 /// but
 ///
-/// 1. **the control's two bytes are not read at the entry.** The vendor
-///    reads BBTOP `0x1c` (the low byte) and `0x1e` (the high byte's field)
-///    before it configures the control, to write them back; ours reads
+/// 1. **the filter's two bytes are not read at the entry.** The vendor
+///    reads BBTOP `0x1c` (the first byte) and `0x1e` (the third byte's field)
+///    before it configures the filter, to write them back; ours reads
 ///    nothing to keep. Its steps from its first host selection to the one
 ///    that selects the first write are dropped.
 /// 2. **the exit writes the registration's byte in place of the read
 ///    ones.** The vendor's last write of each of the four registers puts
 ///    back what it read; ours writes `auxiliary_32`, the byte the
-///    registration's analog configuration wrote there: the low bytes
-///    whole, the high bytes' field (`BLUETOOTH_TX_POWER_HIGH_0`) into the
+///    registration's analog configuration wrote there: the first two
+///    bytes whole, the last two's field (`BLUETOOTH_TX_FILTER_CAPACITOR_2`) into the
 ///    byte as the vendor writes it. That byte, `registration`, is the
 ///    pair's own in its runs, whose registers begin at zero; in a whole run
 ///    it is what the vendor's read at the entry finds ([`found`]).
@@ -174,7 +174,7 @@ fn found(vendor: &[Step]) -> u8 {
 /// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
 /// registers held `auxiliary_32` whenever the level was made.
 fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
+    use oer_soc_espressif_esp32s31_hal::analog_i2c::bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2 as HIGH;
     let first_write = vendor
         .iter()
         .position(

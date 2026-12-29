@@ -1,5 +1,6 @@
-//! The analog control of the Bluetooth TX power: four bytes of BBTOP, which a registration's analog
-//! configuration also writes, forced for the calibration and written back.
+//! Bluetooth's transmit filter under the calibration of its TX power: the filter's four capacitor codes
+//! in BBTOP, which a registration's analog configuration writes, forced for the calibration and written
+//! back.
 
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
@@ -14,38 +15,38 @@ use crate::{
     wait::WaitTally,
 };
 
-/// One complete operation of the control: the two edges of the Bluetooth TX power's level.
+/// One complete operation of the filter: the two edges of the Bluetooth TX power's level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Control {
     /// Force the four bytes for the calibration.
     ConfigureCalibration,
     /// Write the four bytes back to the registration's value: the byte that the analog I2C
-    /// configuration wrote there (the filter code `auxiliary_32`), to both low bytes whole and its
-    /// high field into both high bytes. Known values: nothing is read to be written back.
+    /// configuration wrote there (the filter code `auxiliary_32`), to the first two whole and its
+    /// low six bits into the field of the last two. Known values: nothing is read to be written back.
     Restore {
         /// The registration's value of the four bytes.
         registration: FilterCode,
     },
 }
 
-/// The two low bytes. They carry the parameter `0xf0` of the filters too.
+/// The first two of the transmit filter's four capacitor codes, whole bytes; the registration writes
+/// the parameter `0xf0` there.
 ///
-/// SOURCE(esp32s31): `librftest.a[phy_test.o]::phy_test_filter_band_set` writes parameter byte `0xef`
-/// or `0xf0` to both depending on its selector, so these two bytes also select a filter band; which
-/// band each value selects is not established.
+/// SOURCE(esp32s31): BLOB_S31_FILTER_CAPACITORS_20261227. Which band in megahertz a code makes is not
+/// established.
 pub(crate) const LOW: [Byte; 2] = [
-    routed_byte!(bbtop::byte_1c_opaque::ADDRESS),
-    routed_byte!(bbtop::byte_1d_opaque::ADDRESS),
+    routed_byte!(bbtop::bluetooth_tx_filter_capacitor_0::ADDRESS),
+    routed_byte!(bbtop::bluetooth_tx_filter_capacitor_1::ADDRESS),
 ];
 
-/// The six-bit field of each high byte.
+/// The six-bit field of each of the last two.
 pub(crate) const HIGH: [RoutedField; 2] = [
-    routed_field!(bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0),
-    routed_field!(bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1),
+    routed_field!(bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2),
+    routed_field!(bbtop::bluetooth_tx_filter_capacitor_3::BLUETOOTH_TX_FILTER_CAPACITOR_3),
 ];
 
 /// Where the record keeps a wait of the control that ran out.
-const SITE: WaitSite = WaitSite::BluetoothTxPowerControl;
+const SITE: WaitSite = WaitSite::BluetoothTxFilter;
 
 /// The low bytes' value the calibration writes.
 const CALIBRATION_LOW: u8 = 2;
@@ -53,11 +54,11 @@ const CALIBRATION_LOW: u8 = 2;
 /// The high fields' value the calibration writes.
 const CALIBRATION_HIGH: [FieldValue; 2] = [
     routed!(
-        analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0,
+        analog_i2c::bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2,
         2
     ),
     routed!(
-        analog_i2c::bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1,
+        analog_i2c::bbtop::bluetooth_tx_filter_capacitor_3::BLUETOOTH_TX_FILTER_CAPACITOR_3,
         2
     ),
 ];

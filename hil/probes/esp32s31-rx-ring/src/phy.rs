@@ -232,7 +232,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::TxCap => S::TxCap,
         WaitSite::TxPower => S::TxPower,
         WaitSite::BluetoothTxPower => S::BluetoothTxPower,
-        WaitSite::BluetoothTxPowerControl => S::BluetoothTxPowerControl,
+        WaitSite::BluetoothTxFilter => S::BluetoothTxFilter,
         WaitSite::RxGainField => S::RxGainField,
         WaitSite::TrackingField => S::TrackingField,
         WaitSite::TxCapField => S::TxCapField,

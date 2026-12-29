@@ -8,8 +8,9 @@ use oer_portable_values_bounded::bits::{U16, U32};
 
 use crate::registers::{
     Pbus,
+    dictionaries::SideForce,
     pbus_command::{Path as PbusPath, Selector},
-    status_clock_force::{self, Bits8_11Opaque},
+    status_clock_force,
 };
 
 /// A point of the PBUS debug bus: a group's selector and a path.
@@ -99,13 +100,20 @@ pub enum PhyClockPair {
     Disabled,
 }
 
+/// What holds each side of the front end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SidesForce {
+    pub transmit: SideForce,
+    pub receive: SideForce,
+}
+
 impl<P: Placement> Pbus<P> {
-    /// Publish one of the four reviewed force-TX/RX transition phases.
+    /// Force the front end's two sides by one replacement of both fields.
     ///
-    /// SOURCE(esp32s31): ROM_REV0_PHY_CLOCK_FORCE.
-    pub fn set_force_txrx_mode(&mut self, phase: Bits8_11Opaque) {
+    /// SOURCE(esp32s31): ROM_REV0_PHY_CLOCK_FORCE, BLOB_S31_TXRX_FORCE_20261227.
+    pub fn force_sides(&mut self, SidesForce { transmit, receive }: SidesForce) {
         self.modify_status_clock_force(|w| {
-            w.set_bits_8_11_opaque(phase);
+            w.set_tx_force(transmit).set_rx_force(receive);
         });
     }
 

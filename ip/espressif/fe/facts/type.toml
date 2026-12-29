@@ -390,11 +390,11 @@ sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_IQ_COEFFICIENTS
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."IQ_CORRECTION_CONTROL.RX_IQ_CORRECTION_MODE_LOW"]
-sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
+[review.entity."IQ_CORRECTION_CONTROL.RX_IQ_CORRECTION_ENABLE"]
+sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
 
-[review.entity."IQ_CORRECTION_CONTROL.RX_IQ_CORRECTION_MODE_HIGH"]
-sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
+[review.entity."IQ_CORRECTION_CONTROL.RX_IQ_COEFFICIENT_SOURCE"]
+sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
 
 [review.entity."IQ_CORRECTION_CONTROL.BIT_31_OPAQUE"]
 sources = ["ROM_REV0_PHY_FE_REG_INIT", "S31_MMIO_DECLARED_20100438"]
@@ -458,13 +458,25 @@ completeness = "unknown"
 [review.entity."ESTIMATOR_CONTROL"]
 completeness = "partial"
 
-[review.entity."ESTIMATOR_CONTROL.START_ENABLE"]
-accuracy = "unknown"
-completeness = "unknown"
+[review.entity."ESTIMATOR_CONTROL.ESTIMATOR_ENABLE"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
+completeness = "partial"
 
-[review.entity."ESTIMATOR_CONTROL.MEASUREMENT_ENABLE"]
-accuracy = "unknown"
-completeness = "unknown"
+[review.entity."ESTIMATOR_CONTROL.MEASUREMENT_START"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
+completeness = "partial"
+
+[review.entity."CORRELATION_0"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
+
+[review.entity."CORRELATION_1"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
+
+[review.entity."CORRELATION_2"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
+
+[review.entity."CORRELATION_3"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229"]
 
 [review.entity."ESTIMATOR_CONTROL.BITS_2_16_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20100450"]
@@ -908,9 +920,11 @@ sources = ["ROM_REV0_FE_FIELDS_20261228", "S31_MMIO_USE_2010088C", "S31_MMIO_DEC
 sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_CLOCK_FORCE"]
 completeness = "partial"
 
-[review.entity."STATUS_CLOCK_FORCE.BITS_8_11_OPAQUE"]
-sources = ["ROM_REV0_PHY_CLOCK_FORCE", "S31_MMIO_DECLARED_20100890"]
-completeness = "unknown"
+[review.entity."STATUS_CLOCK_FORCE.RX_FORCE"]
+sources = ["BLOB_S31_TXRX_FORCE_20261227", "ROM_REV0_PHY_CLOCK_FORCE", "S31_MMIO_DECLARED_20100890"]
+
+[review.entity."STATUS_CLOCK_FORCE.TX_FORCE"]
+sources = ["BLOB_S31_TXRX_FORCE_20261227", "ROM_REV0_PHY_CLOCK_FORCE", "S31_MMIO_DECLARED_20100890"]
 
 [review.entity."STATUS_CLOCK_FORCE.BIT_14_OPAQUE"]
 sources = ["ROM_REV0_PHY_CLOCK_FORCE", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT", "S31_MMIO_DECLARED_20100890"]
@@ -1131,11 +1145,11 @@ sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_IQ_COEFFICIENTS
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."IQ_CORRECTION_AUX.TX_IQ_CORRECTION_MODE_LOW"]
-sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
+[review.entity."IQ_CORRECTION_AUX.TX_IQ_CORRECTION_ENABLE"]
+sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
 
-[review.entity."IQ_CORRECTION_AUX.TX_IQ_CORRECTION_MODE_HIGH"]
-sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
+[review.entity."IQ_CORRECTION_AUX.TX_IQ_COEFFICIENT_SOURCE"]
+sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"]
 
 [review.entity."IQ_CORRECTION_AUX.BIT_15_OPAQUE"]
 sources = ["ROM_REV0_PHY_FE_REG_INIT", "S31_MMIO_DECLARED_20100C0C"]
@@ -1841,16 +1855,17 @@ class = "plain"
 description = "Signed RX-IQ phase coefficient, two's complement."
 
 [[registers.fields]]
-name = "RX_IQ_CORRECTION_MODE_LOW"
+name = "RX_IQ_CORRECTION_ENABLE"
 bits = "29"
 class = "plain"
-description = "Low bit of the correction-mode field updated through a distinct fresh-read edge by the RXIQ parent."
+description = "Enables the receive side's IQ correction."
 
 [[registers.fields]]
-name = "RX_IQ_CORRECTION_MODE_HIGH"
+name = "RX_IQ_COEFFICIENT_SOURCE"
 bits = "30"
 class = "plain"
-description = "High bit of the correction-mode field updated through a distinct fresh-read edge by the RXIQ parent."
+description = "Where the receive side's IQ correction takes its gain and phase coefficients from."
+values = { dictionary = "IQ_COEFFICIENT_SOURCE" }
 
 [[registers.fields]]
 name = "BIT_31_OPAQUE"
@@ -1940,21 +1955,23 @@ write-range = { min = 0x0, max = 0x3 }
 [[registers]]
 name = "ESTIMATOR_CONTROL"
 offset = 0x450
-description = "Complete phy_iq_est_enable publishes the caller control word and starts both measurement phases; complete phy_iq_est_disable clears them in reverse order around a one-microsecond delay."
+description = "Complete phy_iq_est_enable publishes the caller control word, switches the estimator on and, a microsecond later, starts the measurement; complete phy_iq_est_disable clears the two in reverse order around a one-microsecond delay."
 reset = { value = 0x0 }
 
 [[registers.fields]]
-name = "START_ENABLE"
+name = "ESTIMATOR_ENABLE"
 bits = "0"
 class = "plain"
-values = [{ name = "DISABLED", value = 0x0, description = "Disable the selected IQ-estimator phase.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "Enable the selected IQ-estimator phase.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }]
+description = "Switches the estimator on. No end of a measurement is looked for behind this bit alone."
+values = [{ name = "DISABLED", value = 0x0, description = "The estimator is off.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "The estimator is on.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }]
 write-values-only = true
 
 [[registers.fields]]
-name = "MEASUREMENT_ENABLE"
+name = "MEASUREMENT_START"
 bits = "1"
 class = "plain"
-values = [{ name = "DISABLED", value = 0x0, description = "Disable the selected IQ-estimator phase.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }, { name = "ENABLED", value = 0x1, description = "Enable the selected IQ-estimator phase.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }]
+description = "Starts the measurement: behind this bit the ROM polls the ready bit of ESTIMATOR_READY_STATUS."
+values = [{ name = "STOPPED", value = 0x0, description = "No measurement runs.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }, { name = "STARTED", value = 0x1, description = "The measurement runs.", sources = ["ROM_REV0_PHY_IQ_ESTIMATOR", "S31_ESP_PACS_SVD"] }]
 write-values-only = true
 
 [[registers.fields]]
@@ -1971,9 +1988,9 @@ description = "Complete phy_iq_est_enable replaces the field with encoding two."
 write-range = { min = 0x0, max = 0x3 }
 
 [[registers]]
-name = "SIGNAL_POWER_SUM_I"
+name = "CORRELATION_0"
 offset = 0x454
-description = "Signed result consumed by complete phy_rxiq_get_mis and phy_get_rx_sig_pwr."
+description = "One signed product of the four that the measurement accumulates. Complete phy_rxiq_get_mis makes its sum with CORRELATION_3 and its difference from it itself, in software; complete phy_get_rx_sig_pwr takes the sum of 0x454 and 0x460 and the difference of 0x458 and 0x45c. Which of I and Q and which reference it is the product of is not known."
 
 [[registers.fields]]
 name = "VALUE"
@@ -1982,9 +1999,9 @@ class = "read-only"
 description = "Complete signed estimator result."
 
 [[registers]]
-name = "SIGNAL_POWER_DIFFERENCE_I"
+name = "CORRELATION_1"
 offset = 0x458
-description = "Signed result consumed by complete phy_rxiq_get_mis and phy_get_rx_sig_pwr."
+description = "One signed product of the four that the measurement accumulates. Complete phy_rxiq_get_mis makes its sum with CORRELATION_2 and its difference from it itself, in software; complete phy_get_rx_sig_pwr takes the sum of 0x454 and 0x460 and the difference of 0x458 and 0x45c. Which of I and Q and which reference it is the product of is not known."
 
 [[registers.fields]]
 name = "VALUE"
@@ -1993,9 +2010,9 @@ class = "read-only"
 description = "Complete signed estimator result."
 
 [[registers]]
-name = "SIGNAL_POWER_DIFFERENCE_Q"
+name = "CORRELATION_2"
 offset = 0x45c
-description = "Signed result consumed by complete phy_rxiq_get_mis and phy_get_rx_sig_pwr."
+description = "One signed product of the four that the measurement accumulates. Complete phy_rxiq_get_mis makes the sum and the difference with CORRELATION_1 itself, in software; complete phy_get_rx_sig_pwr takes the sum of 0x454 and 0x460 and the difference of 0x458 and 0x45c. Which of I and Q and which reference it is the product of is not known."
 
 [[registers.fields]]
 name = "VALUE"
@@ -2004,9 +2021,9 @@ class = "read-only"
 description = "Complete signed estimator result."
 
 [[registers]]
-name = "SIGNAL_POWER_SUM_Q"
+name = "CORRELATION_3"
 offset = 0x460
-description = "Signed result consumed by complete phy_rxiq_get_mis and phy_get_rx_sig_pwr."
+description = "One signed product of the four that the measurement accumulates. Complete phy_rxiq_get_mis makes the sum and the difference with CORRELATION_0 itself, in software; complete phy_get_rx_sig_pwr takes the sum of 0x454 and 0x460 and the difference of 0x458 and 0x45c. Which of I and Q and which reference it is the product of is not known."
 
 [[registers.fields]]
 name = "VALUE"
@@ -2678,11 +2695,19 @@ description = "One physical multifunction word independently used for TX/RX forc
 reset = { value = 0x800050 }
 
 [[registers.fields]]
-name = "BITS_8_11_OPAQUE"
-bits = "11:8"
+name = "RX_FORCE"
+bits = "9:8"
 class = "plain"
-description = "phy_force_txrx_off replaces bits 11:8 with one of four evidenced encodings; the individual bit meanings remain unknown."
-values = [{ name = "ENABLE_INITIAL_PHASE", value = 8, description = "First force-TX/RX enable write in complete phy_force_txrx_off." }, { name = "ENABLE_FINAL_PHASE", value = 10, description = "Second force-TX/RX enable write in complete phy_force_txrx_off." }, { name = "DISABLE_INITIAL_PHASE", value = 2, description = "First force-TX/RX disable write in complete phy_force_txrx_off." }, { name = "DISABLE_FINAL_PHASE", value = 0, description = "Second force-TX/RX disable write in complete phy_force_txrx_off." }]
+description = "Forces the front end's receive side, its ADC, on or off."
+values = { dictionary = "SIDE_FORCE" }
+write-values-only = true
+
+[[registers.fields]]
+name = "TX_FORCE"
+bits = "11:10"
+class = "plain"
+description = "Forces the front end's transmit side on or off."
+values = { dictionary = "SIDE_FORCE" }
 write-values-only = true
 
 [[registers.fields]]
@@ -3017,16 +3042,17 @@ bits = "12:6"
 class = "plain"
 
 [[registers.fields]]
-name = "TX_IQ_CORRECTION_MODE_LOW"
+name = "TX_IQ_CORRECTION_ENABLE"
 bits = "13"
 class = "plain"
-description = "Low bit of the auxiliary correction-mode field updated through a distinct fresh-read edge by the RXIQ parent."
+description = "Enables the transmit side's IQ correction."
 
 [[registers.fields]]
-name = "TX_IQ_CORRECTION_MODE_HIGH"
+name = "TX_IQ_COEFFICIENT_SOURCE"
 bits = "14"
 class = "plain"
-description = "High bit of the auxiliary correction-mode field updated through a distinct fresh-read edge by the RXIQ parent."
+description = "Where the transmit side's IQ correction takes its gain and phase coefficients from."
+values = { dictionary = "IQ_COEFFICIENT_SOURCE" }
 
 [[registers.fields]]
 name = "BIT_15_OPAQUE"
@@ -3105,3 +3131,17 @@ name = "BITS_0_7_OPAQUE"
 bits = "7:0"
 class = "plain"
 write-range = { min = 0x0, max = 0xff }
+
+[[dictionaries]]
+name = "IQ_COEFFICIENT_SOURCE"
+description = "Where an IQ correction takes its gain and phase coefficients from."
+width = 1
+values = [{ name = "REGISTER", value = 0x0, description = "The coefficient fields of the correction's own word: force_iq_set's force_en of one.", sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227"] }, { name = "GAIN_MEMORY", value = 0x1, description = "The current gain-memory entry's thirteen bits: force_iq_set's force_en of zero, and the only place where the library puts the coefficients that a calibration found.", sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227"] }]
+sources = ["BLOB_S31_IQ_CORRECTION_FORCE_20261227"]
+
+[[dictionaries]]
+name = "SIDE_FORCE"
+description = "The force of one side of the front end: its high bit takes the side from the hardware's sequence, its low bit is the state it is then held in."
+width = 2
+values = [{ name = "RELEASED", value = 0x0, description = "The hardware's own sequence has the side.", sources = ["BLOB_S31_TXRX_FORCE_20261227"] }, { name = "OFF", value = 0x2, description = "The side is held off.", sources = ["BLOB_S31_TXRX_FORCE_20261227"] }, { name = "ON", value = 0x3, description = "The side is held on.", sources = ["BLOB_S31_TXRX_FORCE_20261227"] }]
+sources = ["BLOB_S31_TXRX_FORCE_20261227"]

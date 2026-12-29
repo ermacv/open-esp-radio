@@ -607,7 +607,7 @@ pub enum WaitSite {
     TxCap,
     TxPower,
     BluetoothTxPower,
-    BluetoothTxPowerControl,
+    BluetoothTxFilter,
     RxGainField,
     TrackingField,
     TxCapField,

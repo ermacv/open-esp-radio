@@ -1,6 +1,7 @@
 //! The correction of I and Q, each operation against the generated accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
+use oer_ip_espressif_fe_block::registers::dictionaries::IqCoefficientSource;
 use oer_ip_espressif_fe_block::{iq_correction::IqCorrection, registers::Baseband};
 
 use super::on_journal::{Devices, Placed, quiet, same};
@@ -64,13 +65,13 @@ fn the_tx_iq_correction_mode_is_entered_low_and_left_high() {
         },
         |bb| {
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low();
+                w.set_tx_iq_correction_enable();
             });
             bb.modify_iq_correction_aux(|w| {
-                w.clear_tx_iq_correction_mode_high();
+                w.set_tx_iq_coefficient_source(IqCoefficientSource::Register);
             });
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high();
+                w.set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
         },
     );
@@ -85,10 +86,10 @@ fn the_rx_iq_calibration_mode_sets_its_low_bit_and_clears_its_high_bit() {
         },
         |bb| {
             bb.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low();
+                w.set_rx_iq_correction_enable();
             });
             bb.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_high();
+                w.set_rx_iq_coefficient_source(IqCoefficientSource::Register);
             });
         },
     );
@@ -98,16 +99,16 @@ fn the_rx_iq_calibration_mode_sets_its_low_bit_and_clears_its_high_bit() {
 fn the_iq_correction_enables_both_modes_of_both_directions() {
     same_on_baseband(
         |bb| {
-            bb.enable_iq_correction_modes();
+            bb.enable_iq_corrections();
         },
         |bb| {
             bb.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low()
-                    .set_rx_iq_correction_mode_high();
+                w.set_rx_iq_correction_enable()
+                    .set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low()
-                    .set_tx_iq_correction_mode_high();
+                w.set_tx_iq_correction_enable()
+                    .set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
         },
     );
@@ -124,25 +125,25 @@ fn the_root_correction_s_begin_and_end_alternate_the_modes() {
         },
         |bb| {
             bb.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_low();
+                w.set_rx_iq_correction_enable();
             });
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_low();
+                w.set_tx_iq_correction_enable();
             });
             bb.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_high();
+                w.set_rx_iq_coefficient_source(IqCoefficientSource::Register);
             });
             bb.modify_iq_correction_aux(|w| {
-                w.clear_tx_iq_correction_mode_high();
+                w.set_tx_iq_coefficient_source(IqCoefficientSource::Register);
             });
             bb.modify_iq_correction_control(|w| {
-                w.set_rx_iq_correction_mode_high();
+                w.set_rx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             bb.modify_iq_correction_aux(|w| {
-                w.set_tx_iq_correction_mode_high();
+                w.set_tx_iq_coefficient_source(IqCoefficientSource::GainMemory);
             });
             bb.modify_iq_correction_control(|w| {
-                w.clear_rx_iq_correction_mode_low();
+                w.clear_rx_iq_correction_enable();
             });
         },
     );

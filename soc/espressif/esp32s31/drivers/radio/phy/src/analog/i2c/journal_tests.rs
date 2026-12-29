@@ -417,24 +417,24 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
     same_steps(
         Operation::FilterDcap(FilterCodes::of([0x21, 0x43, 0x10, 0x30, 0x26])),
         &[
-            Write(bbtop::byte_14_opaque::ADDRESS, 0x16),
-            Write(bbtop::byte_15_opaque::ADDRESS, 0x16),
-            Write(bbtop::byte_16_opaque::ADDRESS, 0x0e),
-            Write(bbtop::byte_17_opaque::ADDRESS, 0x10),
-            Write(bbtop::byte_18_opaque::ADDRESS, 0x30),
-            Write(bbtop::byte_19_opaque::ADDRESS, 0x30),
-            Write(bbtop::byte_1c_opaque::ADDRESS, 0x26),
-            Write(bbtop::byte_1d_opaque::ADDRESS, 0x26),
-            Write(bbtop::bluetooth_tx_power_high_0::ADDRESS, 0x66),
-            Write(bbtop::bluetooth_tx_power_high_1::ADDRESS, 0x26),
-            Write(bbtop::byte_04_opaque::ADDRESS, 0x21),
-            Write(bbtop::byte_05_opaque::ADDRESS, 0x21),
-            Write(bbtop::byte_06_opaque::ADDRESS, 0x43),
-            Write(bbtop::byte_07_opaque::ADDRESS, 0x43),
-            Write(bbtop::byte_0c_opaque::ADDRESS, 0x21),
-            Write(bbtop::byte_0d_opaque::ADDRESS, 0x21),
-            Write(bbtop::byte_0e_opaque::ADDRESS, 0x43),
-            Write(bbtop::byte_0f_opaque::ADDRESS, 0x43),
+            Write(bbtop::bluetooth_filter_capacitor_0::ADDRESS, 0x16),
+            Write(bbtop::bluetooth_filter_capacitor_1::ADDRESS, 0x16),
+            Write(bbtop::bluetooth_filter_capacitor_2::ADDRESS, 0x0e),
+            Write(bbtop::bluetooth_filter_capacitor_3::ADDRESS, 0x10),
+            Write(bbtop::bluetooth_filter_capacitor_4::ADDRESS, 0x30),
+            Write(bbtop::bluetooth_filter_capacitor_5::ADDRESS, 0x30),
+            Write(bbtop::bluetooth_tx_filter_capacitor_0::ADDRESS, 0x26),
+            Write(bbtop::bluetooth_tx_filter_capacitor_1::ADDRESS, 0x26),
+            Write(bbtop::bluetooth_tx_filter_capacitor_2::ADDRESS, 0x66),
+            Write(bbtop::bluetooth_tx_filter_capacitor_3::ADDRESS, 0x26),
+            Write(bbtop::wifi_filter_capacitor_0::ADDRESS, 0x21),
+            Write(bbtop::wifi_filter_capacitor_1::ADDRESS, 0x21),
+            Write(bbtop::wifi_filter_capacitor_2::ADDRESS, 0x43),
+            Write(bbtop::wifi_filter_capacitor_3::ADDRESS, 0x43),
+            Write(bbtop::wifi_tx_filter_capacitor_0::ADDRESS, 0x21),
+            Write(bbtop::wifi_tx_filter_capacitor_1::ADDRESS, 0x21),
+            Write(bbtop::wifi_tx_filter_capacitor_2::ADDRESS, 0x43),
+            Write(bbtop::wifi_tx_filter_capacitor_3::ADDRESS, 0x43),
         ],
     );
     // EE is written plus two here.
@@ -442,7 +442,7 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
         Operation::InitializationStageOne(stage_one(0x5a, 0x30)),
         &[
             Write(txrf::byte_01_opaque::ADDRESS, 0x01),
-            Write(txrf::tx_capacitor_low::ADDRESS, 0x73),
+            Write(txrf::tx_stage_capacitors::ADDRESS, 0x73),
             Write(txrf::wifi_tx_temperature_tracking_0::ADDRESS, 0xba),
             Write(txrf::byte_04_opaque::ADDRESS, 0x88),
             Write(txrf::byte_0e_opaque::ADDRESS, 0xf4),
@@ -465,8 +465,8 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
             Write(rfpll::byte_0d_opaque::ADDRESS, 0x0a),
             Write(bbtop::rf_close_control::ADDRESS, 0x27),
             Write(bbpll::oc_ref_div::ADDRESS, 0x70),
-            Write(bbtop::byte_18_opaque::ADDRESS, 0x32),
-            Write(bbtop::byte_19_opaque::ADDRESS, 0x32),
+            Write(bbtop::bluetooth_filter_capacitor_4::ADDRESS, 0x32),
+            Write(bbtop::bluetooth_filter_capacitor_5::ADDRESS, 0x32),
         ],
     );
     same_steps(
@@ -506,10 +506,10 @@ fn the_filter_bytes_of_the_dcap_operation_are_held_within_2_and_0x3c() {
         assert_eq!(
             first,
             [
-                Some((bbtop::byte_14_opaque::ADDRESS, high)),
-                Some((bbtop::byte_15_opaque::ADDRESS, high)),
-                Some((bbtop::byte_16_opaque::ADDRESS, low)),
-                Some((bbtop::byte_17_opaque::ADDRESS, ed)),
+                Some((bbtop::bluetooth_filter_capacitor_0::ADDRESS, high)),
+                Some((bbtop::bluetooth_filter_capacitor_1::ADDRESS, high)),
+                Some((bbtop::bluetooth_filter_capacitor_2::ADDRESS, low)),
+                Some((bbtop::bluetooth_filter_capacitor_3::ADDRESS, ed)),
             ]
         );
     }

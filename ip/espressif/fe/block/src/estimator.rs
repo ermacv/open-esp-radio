@@ -5,7 +5,7 @@ use oer_portable_values_bounded::bits::{U16, U32};
 
 use crate::registers::{
     Estimator,
-    estimator_control::{MeasurementEnable, StartEnable},
+    estimator_control::{EstimatorEnable, MeasurementStart},
 };
 
 /// Estimator readiness, and while READY is clear the separately sampled
@@ -51,13 +51,16 @@ pub struct DcIqAccumulatorSnapshot {
     pub power: Accumulated,
 }
 
-/// Four signed signal-power words consumed by IQ mismatch calculations.
+/// The four signed products that a measurement accumulates, by the order of their words: `first` is
+/// `CORRELATION_0`. The power and the mismatch are made of their sums and differences.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_IQ_ESTIMATOR_PARTS_20261229.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SignalPowerSnapshot {
-    pub sum_i: Accumulated,
-    pub difference_i: Accumulated,
-    pub difference_q: Accumulated,
-    pub sum_q: Accumulated,
+pub struct Correlations {
+    pub first: Accumulated,
+    pub second: Accumulated,
+    pub third: Accumulated,
+    pub fourth: Accumulated,
 }
 
 impl<P: Placement> Estimator<P> {
@@ -81,17 +84,17 @@ impl<P: Placement> Estimator<P> {
         });
     }
 
-    /// Set or clear the first estimator-enable phase through one fresh RMW.
-    pub fn set_start_enabled(&mut self, start: StartEnable) {
+    /// Switch the estimator on or off through one fresh RMW.
+    pub fn set_estimator_enabled(&mut self, enable: EstimatorEnable) {
         self.modify_estimator_control(|w| {
-            w.set_start_enable(start);
+            w.set_estimator_enable(enable);
         });
     }
 
-    /// Set or clear the second estimator-enable phase through one fresh RMW.
-    pub fn set_measurement_enabled(&mut self, measurement: MeasurementEnable) {
+    /// Start or stop the measurement through one fresh RMW; the estimator is on.
+    pub fn set_measurement_started(&mut self, measurement: MeasurementStart) {
         self.modify_estimator_control(|w| {
-            w.set_measurement_enable(measurement);
+            w.set_measurement_start(measurement);
         });
     }
 
@@ -122,39 +125,33 @@ impl<P: Placement> Estimator<P> {
         Accumulated::of(self.read_power_accumulator().value())
     }
 
-    /// Read signal words in complete `phy_rxiq_get_mis` physical order.
-    ///
-    /// The returned semantic order is sum-I, difference-I, difference-Q,
-    /// sum-Q. The hardware reads remain sum-I, sum-Q, difference-Q,
-    /// difference-I as proved by the complete rev0 ROM body.
-    pub fn read_rxiq_mismatch(&self) -> SignalPowerSnapshot {
-        let sum_i = Accumulated::of(self.read_signal_power_sum_i().value());
-        let sum_q = Accumulated::of(self.read_signal_power_sum_q().value());
-        let difference_q = Accumulated::of(self.read_signal_power_difference_q().value());
-        let difference_i = Accumulated::of(self.read_signal_power_difference_i().value());
-        SignalPowerSnapshot {
-            sum_i,
-            difference_i,
-            difference_q,
-            sum_q,
+    /// Read the four products in complete `phy_rxiq_get_mis`'s order: the first, the fourth, the third,
+    /// the second.
+    pub fn read_rxiq_mismatch(&self) -> Correlations {
+        let first = Accumulated::of(self.read_correlation_0().value());
+        let fourth = Accumulated::of(self.read_correlation_3().value());
+        let third = Accumulated::of(self.read_correlation_2().value());
+        let second = Accumulated::of(self.read_correlation_1().value());
+        Correlations {
+            first,
+            second,
+            third,
+            fourth,
         }
     }
 
-    /// Read signal words in complete `phy_get_rx_sig_pwr` physical order.
-    ///
-    /// Hardware reads remain sum-I, sum-Q, difference-I, difference-Q. The
-    /// returned common semantic order is sum-I, difference-I, difference-Q,
-    /// sum-Q.
-    pub fn read_signal_power(&self) -> SignalPowerSnapshot {
-        let sum_i = Accumulated::of(self.read_signal_power_sum_i().value());
-        let sum_q = Accumulated::of(self.read_signal_power_sum_q().value());
-        let difference_i = Accumulated::of(self.read_signal_power_difference_i().value());
-        let difference_q = Accumulated::of(self.read_signal_power_difference_q().value());
-        SignalPowerSnapshot {
-            sum_i,
-            difference_i,
-            difference_q,
-            sum_q,
+    /// Read the four products in complete `phy_get_rx_sig_pwr`'s order: the first, the fourth, the
+    /// second, the third.
+    pub fn read_signal_power(&self) -> Correlations {
+        let first = Accumulated::of(self.read_correlation_0().value());
+        let fourth = Accumulated::of(self.read_correlation_3().value());
+        let second = Accumulated::of(self.read_correlation_1().value());
+        let third = Accumulated::of(self.read_correlation_2().value());
+        Correlations {
+            first,
+            second,
+            third,
+            fourth,
         }
     }
 

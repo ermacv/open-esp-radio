@@ -8,9 +8,9 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_fe_block::registers::{
-    self as fe, dc_i_accumulator, dc_q_accumulator, estimator_control, estimator_ready_status,
-    power_accumulator, signal_power_difference_i, signal_power_difference_q, signal_power_sum_i,
-    signal_power_sum_q, word_08d0_opaque,
+    self as fe, correlation_0, correlation_1, correlation_2, correlation_3, dc_i_accumulator,
+    dc_q_accumulator, estimator_control, estimator_ready_status, power_accumulator,
+    word_08d0_opaque,
 };
 use oer_portable_machine_model::{BlockWords, Read, Write, offset};
 
@@ -189,10 +189,10 @@ struct AnsweredReads {
     dc_i: Cell<u32>,
     dc_q: Cell<u32>,
     power: Cell<u32>,
-    sum_i: Cell<u32>,
-    difference_i: Cell<u32>,
-    difference_q: Cell<u32>,
-    sum_q: Cell<u32>,
+    first: Cell<u32>,
+    second: Cell<u32>,
+    third: Cell<u32>,
+    fourth: Cell<u32>,
 }
 
 /// The words whose reads the estimator counts, each its own count.
@@ -201,10 +201,10 @@ enum Answered {
     DcI,
     DcQ,
     Power,
-    SumI,
-    DifferenceI,
-    DifferenceQ,
-    SumQ,
+    Correlation0,
+    Correlation1,
+    Correlation2,
+    Correlation3,
 }
 
 impl Estimator {
@@ -222,10 +222,10 @@ impl Estimator {
                 dc_i: Cell::new(0),
                 dc_q: Cell::new(0),
                 power: Cell::new(0),
-                sum_i: Cell::new(0),
-                difference_i: Cell::new(0),
-                difference_q: Cell::new(0),
-                sum_q: Cell::new(0),
+                first: Cell::new(0),
+                second: Cell::new(0),
+                third: Cell::new(0),
+                fourth: Cell::new(0),
             },
         }
     }
@@ -237,10 +237,10 @@ impl Estimator {
             Answered::DcI => &reads.dc_i,
             Answered::DcQ => &reads.dc_q,
             Answered::Power => &reads.power,
-            Answered::SumI => &reads.sum_i,
-            Answered::DifferenceI => &reads.difference_i,
-            Answered::DifferenceQ => &reads.difference_q,
-            Answered::SumQ => &reads.sum_q,
+            Answered::Correlation0 => &reads.first,
+            Answered::Correlation1 => &reads.second,
+            Answered::Correlation2 => &reads.third,
+            Answered::Correlation3 => &reads.fourth,
         };
         let earlier = count.get();
         count.set(earlier.saturating_add(1));
@@ -250,7 +250,7 @@ impl Estimator {
     /// The start's and the measurement's enables, as the control word was
     /// last written.
     pub fn enables(&self) -> (bool, bool) {
-        use estimator_control::{MeasurementEnable, StartEnable};
+        use estimator_control::{EstimatorEnable, MeasurementStart};
         let mut words = [0; FE_WORDS];
         let Some(word) = words.get_mut(estimator_control::OFFSET / 4) else {
             return (false, false);
@@ -261,8 +261,8 @@ impl Estimator {
         };
         let control = estimator.read_estimator_control();
         (
-            matches!(control.start_enable(), StartEnable::Enabled),
-            matches!(control.measurement_enable(), MeasurementEnable::Enabled),
+            matches!(control.estimator_enable(), EstimatorEnable::Enabled),
+            matches!(control.measurement_start(), MeasurementStart::Started),
         )
     }
 
@@ -352,20 +352,18 @@ impl Estimator {
             at if at == offset!(power_accumulator::OFFSET) => {
                 word(self.accumulators(self.earlier(Answered::Power), pbus)[2])
             }
-            at if at == offset!(signal_power_sum_i::OFFSET) => {
+            at if at == offset!(correlation_0::OFFSET) => {
                 bump(&self.measurements);
-                signal(Answered::SumI, |[sum_i, ..]| sum_i)
+                signal(Answered::Correlation0, |[first, ..]| first)
             }
-            at if at == offset!(signal_power_difference_i::OFFSET) => {
-                signal(Answered::DifferenceI, |[_, difference_i, ..]| difference_i)
+            at if at == offset!(correlation_1::OFFSET) => {
+                signal(Answered::Correlation1, |[_, second, ..]| second)
             }
-            at if at == offset!(signal_power_difference_q::OFFSET) => {
-                signal(Answered::DifferenceQ, |[_, _, difference_q, _]| {
-                    difference_q
-                })
+            at if at == offset!(correlation_2::OFFSET) => {
+                signal(Answered::Correlation2, |[_, _, third, _]| third)
             }
-            at if at == offset!(signal_power_sum_q::OFFSET) => {
-                signal(Answered::SumQ, |[.., sum_q]| sum_q)
+            at if at == offset!(correlation_3::OFFSET) => {
+                signal(Answered::Correlation3, |[.., fourth]| fourth)
             }
             _ => None,
         }

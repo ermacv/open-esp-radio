@@ -3180,6 +3180,12 @@ code = "8bd7ab16ceebb70314c3dad00f97e0b16508b7aa2ad67dfcf6e76c34ef53f0d2"
 [[function]]
 artifact = "libphy"
 member = "phy_debug.o"
+symbol = "phy_cal_print"
+code = "050438e4cf1a9603d7cf250c9d3eadfd147e906c9b328d86b125f8777320976f"
+
+[[function]]
+artifact = "libphy"
+member = "phy_debug.o"
 symbol = "phy_i2c_check"
 code = "a94b6f8881a1510e87eff3af2924605390efcabc158986f0ce98ac76fa74a178"
 
@@ -6786,6 +6792,12 @@ code = "70d2d64405395b6026c83e3b4be8689e7cbb8b36c4be86d3db2e52881b7b75ca"
 [[function]]
 artifact = "librftest"
 member = "phy_test.o"
+symbol = "bt_rx_force"
+code = "55ced2177ecd5d7002534c8d55bfea0467a9fde78dce5829bc5a95168873e315"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
 symbol = "check_noise_floor"
 code = "47326ef3dee63f8dcc74e9b1d51bd5e78991ae57600a94c9583581a1bc59061d"
 
@@ -6818,6 +6830,12 @@ artifact = "librftest"
 member = "phy_test.o"
 symbol = "get_rfrx_sat"
 code = "db096fd9ba28b9f70fa17e078f15e8a9c123b1b4b9a49fc263636bc5df7df73f"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "loop_mode_set"
+code = "0bf1c35a0917a6b3ae36121f1151786bd0afb62c17f8907a01990cdfadd2eaf3"
 
 [[function]]
 artifact = "librftest"
@@ -6902,6 +6920,18 @@ artifact = "librftest"
 member = "rf_test.o"
 symbol = "esp_tx_func_org"
 code = "b8d4aa272ee3562d1aaf5c0b3b7c93eb25a9d9fab859cfecda85b40fc8ec8d13"
+
+[[function]]
+artifact = "librftest"
+member = "rf_test.o"
+symbol = "tx_cont_cfg"
+code = "b7d064bcba7612d23b6062b88f51aed2afe18364e101d56d60dbe474117191fa"
+
+[[function]]
+artifact = "librftest"
+member = "rf_test.o"
+symbol = "wifitxout_func"
+code = "b59e1e7880b4c79337f7b5fc4d9c378a8234e6ba0fc25ad4a3e90fa227a21a30"
 
 [[function]]
 artifact = "librftest"
@@ -7458,6 +7488,12 @@ code = "80bc7ff8941d6f0a43777fdb2c72de04a49e13ed7f3bcd98e971a2aab904cc96"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_bt_txiq_cal"
+code = "2356c9e0f9dd539a4f50884c34e30280d72474752b953b7c250a8f8125fc2120"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_btbb_wifi_bb_cfg2"
 code = "ec49b87d2625222fd7cae1043e9b176ae4aa96f21cb9a43d721f3dde7937773f"
 
@@ -7602,6 +7638,12 @@ code = "9efee9c5ee3d5756c2fc69dc58a24fdda1040e5caaeee37f13a339ae944ae979"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_fe_adc_on"
+code = "69a71f0b8d2bd5734f43ac5a84564a9a299b051b99f099f1e379144f3fcca558"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_fe_reg_init"
 code = "77932b5a83da49eb46ca3fad1319f9c00beb8a9603f1e8ff42cc10828f5ea711"
 
@@ -7742,6 +7784,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_get_i2c_mst0_mask"
 code = "fa710d37ed11d4c839824e61974db4b869afb222eb3689107823ea19ec517b43"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_iq_value"
+code = "f92f5304ecdb6c83a309cf8446fc2f645af1a89baa350498677e684724fae79d"
 
 [[function]]
 artifact = "rom"
@@ -8160,6 +8208,12 @@ code = "aae85e7d8d0599b750c95eac14f3e778524d122c211661960bf4fce7bcaf41e5"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_rfcal_txcap"
+code = "5b23765d18ca46860102e6af229649903564de1aee69114654829052f3aaab98"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_rfcal_txiq"
 code = "17b7b5fe00795857fb0f44d61951cae7cbea96cbd374a1645573fc097e242926"
 
@@ -8534,6 +8588,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_wr_rf_freq_mem"
 code = "da25b42eabfa44eece09668bfca975563b5bb2791c34a177e63e47324a22f027"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_wr_rx_gain_mem"
+code = "ce9d315ab7419ea1e022c5cb36df5bb2b797e5ba059bc235806b113e67213d82"
 
 [[function]]
 artifact = "rom"

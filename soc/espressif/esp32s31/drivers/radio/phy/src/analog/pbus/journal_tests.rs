@@ -5,8 +5,9 @@
 //! its memory holds them.
 
 use crate::analog::pbus::force_test;
+use oer_ip_espressif_fe_block::pbus::SidesForce;
 use oer_ip_espressif_fe_block::pbus_memory::PbusMemoryGroupBoundary;
-use oer_ip_espressif_fe_block::registers::status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase;
+use oer_ip_espressif_fe_block::registers::dictionaries::SideForce;
 use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -322,23 +323,35 @@ fn a_force_test_waits_twenty_microseconds_at_most_and_records_its_command() {
 }
 
 #[test]
-fn a_force_and_its_release_write_two_phases_each_with_its_settle() {
+fn a_force_and_its_release_write_two_states_each_with_its_settle() {
     // Complete rev0 ROM `phy_force_txrx_off` (0x2f827bb0, size 0x66): two
     // replacements of bits 11:8, each followed by a 1 µs delay; the force
-    // writes the enable's phases, the release the disable's.
-    for (force, phases) in [
+    // holds the transmit side and then both, the release frees them in that order.
+    for (force, states) in [
         (
             ForceTxRx::Hold,
             [
-                PhyForceTxRxPhase::EnableInitialPhase,
-                PhyForceTxRxPhase::EnableFinalPhase,
+                SidesForce {
+                    transmit: SideForce::Off,
+                    receive: SideForce::Released,
+                },
+                SidesForce {
+                    transmit: SideForce::Off,
+                    receive: SideForce::Off,
+                },
             ],
         ),
         (
             ForceTxRx::Release,
             [
-                PhyForceTxRxPhase::DisableInitialPhase,
-                PhyForceTxRxPhase::DisableFinalPhase,
+                SidesForce {
+                    transmit: SideForce::Released,
+                    receive: SideForce::Off,
+                },
+                SidesForce {
+                    transmit: SideForce::Released,
+                    receive: SideForce::Released,
+                },
             ],
         ),
     ] {
@@ -352,9 +365,9 @@ fn a_force_and_its_release_write_two_phases_each_with_its_settle() {
             },
             |log| {
                 journalled(log, |counter, _, hardware| {
-                    for phase in phases {
+                    for state in states {
                         oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
-                            .set_force_txrx_mode(phase);
+                            .force_sides(state);
                         settle(counter, Duration::from_micros(1));
                     }
                 });
