@@ -377,7 +377,8 @@ pub enum Pace {
     /// As soon as the port takes the next.
     #[default]
     AtOnce,
-    /// The next is there so many microseconds behind the last.
+    /// The next is there so many microseconds behind the time of the last, however late that was
+    /// taken.
     Every {
         /// The microseconds.
         micros: u16,

@@ -149,8 +149,10 @@ const STREAMS: u16 = 6;
 /// The times that each station sends [`FRAMES`] frames through the access point.
 const RELAYS: u16 = 5;
 /// The pace of each. The access point sends as often as both together, and has one chain on the air:
-/// two stations that leave no pause take most of the air from it.
-const RELAY_PACE: Pace = Pace::Every { micros: 2_000 };
+/// two stations that leave no pause take most of the air from it. The two are not alike: stations of
+/// one step that began within a slot meet at each frame, for the MAC counts a backoff from when the
+/// medium fell idle, and behind so long a pause a frame goes at once.
+const RELAY_PACES: [Pace; 2] = [Pace::Every { micros: 2_000 }, Pace::Every { micros: 2_300 }];
 /// The most that others may use of the channel before a relay, in percent of the time. A calm one was
 /// busy for 3 to 8 in 34 looks; under one station that sends a frame in 2 ms 11, in 1 ms 16 and in
 /// 0.5 ms 28. A relay takes 24 to 32 itself. A pause of 17 ms alone is not seen so: the frames that
@@ -169,7 +171,7 @@ const BESIDE: u16 = 40;
 const BESIDE_PACE: Pace = Pace::Every { micros: 4_000 };
 /// The times that the access point ends in each way under a stream.
 const ENDS: u16 = 3;
-/// The frames that come before each end. Both stations send at [`RELAY_PACE`], 400 frames in 0.4 s,
+/// The frames that come before each end. Both stations send at [`RELAY_PACES`], 400 frames in 0.46 s,
 /// so the stream lasts over the next start's bootstrap.
 const ENDS_BEHIND: u16 = 60;
 /// What the software's reset of the harts' system reads as, and `mcause`'s exception code of an
@@ -685,12 +687,12 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
     let mut ended = [(0_u16, 0_u16); 2];
     for round in 0..RELAYS {
         let mut posted = Vec::new();
-        for (station, from) in STATIONS.into_iter().zip(RELAYED_FROM) {
+        for ((station, from), pace) in STATIONS.into_iter().zip(RELAYED_FROM).zip(RELAY_PACES) {
             let send = Send {
                 to: 0,
                 first: from.saturating_add(round.saturating_mul(FRAMES)),
                 frames: FRAMES,
-                pace: RELAY_PACE,
+                pace,
                 category: Category::BestEffort,
             };
             posted.push(cx.device(station)?.post(send)?);
@@ -2025,12 +2027,12 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
         behind: ENDS_BEHIND,
     })?;
     let mut posted = Vec::new();
-    for station in STATIONS {
+    for (station, pace) in STATIONS.into_iter().zip(RELAY_PACES) {
         posted.push(cx.device(station)?.post(Send {
             to: 0,
             first: 0,
             frames: FRAMES,
-            pace: RELAY_PACE,
+            pace,
             category: Category::BestEffort,
         })?);
     }
