@@ -748,3 +748,28 @@ mod tests {
         assert!((0..MOMENTS).all(|at| moment(0, at) == 1));
     }
 }
+
+/// MEASURE: six registrations of one boot, each with what its search of the crystal's duty saw.
+pub(crate) fn duty_window(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (receiver, _) = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    for round in 0..6 {
+        let readings = snapshot(cx, RECEIVER, Snapshot::Up)?;
+        let duty: Vec<_> = readings
+            .iter()
+            .filter(|reading| reading.item == Item::CalibrationXtalDuty)
+            .map(|reading| format!("{:?}", reading.value))
+            .collect();
+        keep(cx, RECEIVER, &format!("duty/{round}"), &duty);
+        traffic(cx)?.map_err(Failure::Fail)?;
+        cx.device(RECEIVER)?.call(
+            TakeDown {
+                kind: TakeDownKind::FromOpen,
+            },
+            STEP,
+        )?;
+        again(cx, sender)?.map_err(Failure::Fail)?;
+    }
+    Ok(())
+}

@@ -55,9 +55,15 @@ impl CrystalDuties {
         outer: CrystalDuty::ZERO,
     };
 
-    /// The two bytes: middle, outer.
-    pub const fn bytes(self) -> [u8; 2] {
-        [self.middle.0, self.outer.0]
+    /// MEASURE: middle, outer; the duty that stood there; then of each pass the least candidate searched, the
+    /// greatest and how many there were.
+    pub fn bytes(self) -> [u8; 9] {
+        let [stood, a, b, c, d, e, f] = [0, 1, 2, 3, 4, 5, 6].map(|at: usize| {
+            TRIAL.get(at).map_or(0, |word| {
+                word.load(core::sync::atomic::Ordering::SeqCst) as u8
+            })
+        });
+        [self.middle.0, self.outer.0, stood, a, b, c, d, e, f]
     }
 }
 
@@ -70,6 +76,14 @@ impl CrystalDuties {
 /// HW_S31_CRYSTAL_DUTY_POWERS_20261229). From here each registration searches as the vendor's
 /// first does: a stated difference of the pair `cargo vendor-run pair crystal-duty`.
 const SEARCH_FROM: CrystalDuty = CrystalDuty(63);
+/// MEASURE (762/3, not for a merge).
+static TRIAL: [core::sync::atomic::AtomicU32; 7] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 7];
+fn trial(at: usize, value: u8) {
+    if let Some(word) = TRIAL.get(at) {
+        word.store(value.into(), core::sync::atomic::Ordering::SeqCst);
+    }
+}
 /// The candidates a pass searches.
 const CANDIDATE_COUNT: u8 = 24;
 /// The first of them: a duty above 47 begins as many below itself.
@@ -84,6 +98,7 @@ const SIGNAL_POWER_WINDOW: crate::calibration::estimator::BinaryWindow =
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutySearchOutcome {
+    searched: (u8, u8, u8),
     pub best_candidate: CrystalDuty,
     pub best_filtered_power: SignalPower,
 }
@@ -189,6 +204,16 @@ pub fn crystal_duty<
     site: crate::record::WaitSite,
 ) -> Result<XtalDutyCalibrationOutcome, PhyFault> {
     let [low, high] = PASS_FREQUENCIES;
+    let stood = crate::analog::i2c::read_field(
+        counter,
+        registers,
+        routed_field!(
+            crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL
+        ),
+        record,
+        site,
+    )?;
+    trial(0, stood);
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
     let low_frequency = pass::<K>(counter, registers, low, parameter, record, site)?;
     let high_frequency = pass::<K>(
@@ -248,6 +273,15 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
             },
         )?;
         let search = search::<K>(counter, registers, record, site)?;
+        let (least, greatest, count) = search.searched;
+        let at = if frequency == PASS_FREQUENCIES[0] {
+            1
+        } else {
+            4
+        };
+        trial(at, least);
+        trial(at + 1, greatest);
+        trial(at + 2, count);
         crate::analog::i2c::write_byte(
             counter,
             registers,
@@ -277,14 +311,18 @@ fn search<
 ) -> Result<XtalDutySearchOutcome, PhyFault> {
     let first = FIRST_CANDIDATE;
     let mut best = XtalDutySearchOutcome {
+        searched: (first.0, first.0, 1),
         best_candidate: first,
         best_filtered_power: candidate_power::<K>(counter, registers, first, record, site)?,
     };
     for offset in 1..CANDIDATE_COUNT {
         let candidate = first.above(offset);
+        let (least, greatest, count) = best.searched;
+        best.searched = (least.min(candidate.0), greatest.max(candidate.0), count + 1);
         let power = candidate_power::<K>(counter, registers, candidate, record, site)?;
         if power < best.best_filtered_power {
             best = XtalDutySearchOutcome {
+                searched: best.searched,
                 best_candidate: candidate,
                 best_filtered_power: power,
             };
