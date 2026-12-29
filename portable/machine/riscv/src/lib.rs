@@ -306,3 +306,72 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// A measure: the passes of the radio's level by what woke them, and what each took.
+#[cfg(target_arch = "riscv32")]
+pub mod passes {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// A table a row.
+    type Row = [AtomicU32; 32];
+    const ROW: Row = [const { AtomicU32::new(0) }; 32];
+
+    /// The passes by their mask; their time, in 16 cycles; the passes that an answer or a raise woke, by
+    /// the answers they took; and the counts of single things.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    pub static WORDS: [Row; 4] = [ROW; 4];
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static NOW: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+    fn add(row: usize, at: usize, more: u32) {
+        if let Some(count) = WORDS.get(row).and_then(|row| row.get(at)) {
+            count.store(count.load(Relaxed).wrapping_add(more), Relaxed);
+        }
+    }
+
+    /// A thing happened.
+    pub fn count(at: usize) {
+        add(3, at, 1);
+    }
+
+    /// The network had this for the pass: 4 an answer, 8 a mark.
+    pub fn cause(bits: u32) {
+        NOW[0].store(NOW[0].load(Relaxed) | bits, Relaxed);
+    }
+
+    /// The next row to be told, and which it is.
+    pub fn next() -> (u8, [u32; 32]) {
+        #[expect(unsafe_code, reason = "a measure")]
+        #[unsafe(link_section = ".critical.data.passes")]
+        static ROWS: AtomicU32 = AtomicU32::new(0);
+        let at = ROWS.load(Relaxed) & 3;
+        ROWS.store(at.wrapping_add(1), Relaxed);
+        let row = WORDS.get(at as usize).unwrap_or(&WORDS[0]);
+        (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
+    }
+
+    /// The engine took an answer.
+    pub fn takes() {
+        NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);
+    }
+
+    /// A pass begins.
+    pub fn begins() {
+        NOW[0].store(0, Relaxed);
+        NOW[1].store(0, Relaxed);
+        NOW[2].store(crate::cycle64().count() as u32, Relaxed);
+    }
+
+    /// It ends, the port's facts and the air beside the network's causes.
+    pub fn ends(port: u32) {
+        let cause = (NOW[0].load(Relaxed) | port) & 31;
+        let took = (crate::cycle64().count() as u32).wrapping_sub(NOW[2].load(Relaxed));
+        add(0, cause as usize, 1);
+        add(1, cause as usize, took / 16);
+        if cause & 12 != 0 {
+            add(2, NOW[1].load(Relaxed).min(31) as usize, 1);
+        }
+    }
+}

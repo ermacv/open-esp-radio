@@ -80,6 +80,7 @@ impl EventSink<DataEvent> for Chains {
             DataEvent::AloneSettled { .. } => add(&mut self.alone, 1),
             DataEvent::DataLost(_)
             | DataEvent::MsduRefused(_)
+            | DataEvent::NextChain(_)
             | DataEvent::BlockAckStartsAhead { .. }
             | DataEvent::BlockAckOverstated { .. } => {}
         }

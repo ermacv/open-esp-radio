@@ -333,6 +333,10 @@ pub struct ChainCounts {
     pub lengths: [u32; 8],
     /// The frames that went alone.
     pub alone: u32,
+    /// A measure.
+    pub passes: [u32; 32],
+    /// Which of its four rows that is: each read tells the next.
+    pub row: u8,
 }
 
 oer_protocols_host_link_device::service! {
