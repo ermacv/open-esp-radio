@@ -352,6 +352,29 @@ pub mod passes {
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
     }
 
+    /// Best effort begins to wait, its air free: 8 on by 512 us, the last what is longer than 11 ms.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static HELD: AtomicU32 = AtomicU32::new(0);
+
+    pub fn holds() {
+        if HELD.load(Relaxed) == 0 {
+            HELD.store(crate::cycle64().count() as u32 | 1, Relaxed);
+        }
+    }
+
+    /// A chain went.
+    pub fn went() {
+        let since = HELD.swap(0, Relaxed);
+        if since != 0 {
+            let us = (crate::cycle64().count() as u32).wrapping_sub(since) / 320;
+            add(3, 8 + (us / 512).min(22) as usize, 1);
+            if let Some(longest) = WORDS[3].get(31) {
+                longest.store(longest.load(Relaxed).max(us), Relaxed);
+            }
+        }
+    }
+
     /// Answers written, told and taken, each counted for good.
     #[expect(unsafe_code, reason = "a measure")]
     #[unsafe(link_section = ".critical.data.passes")]

@@ -787,6 +787,8 @@ impl<X> Linked<X> {
         let head = publication.head;
         match published {
             Published::Sent => {
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::went();
                 if let Some(last) = head.last() {
                     *self.given.at_mut(category) = last;
                 }
