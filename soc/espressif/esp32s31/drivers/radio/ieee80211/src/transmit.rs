@@ -455,6 +455,15 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
         }
     }
 
+    /// Each chain that is ready behind another is none: what it was made of changes.
+    pub fn take_back(&mut self) {
+        for air in &mut self.queues {
+            if let Air::Sending { next, .. } = air {
+                *next = None;
+            }
+        }
+    }
+
     /// The nearest instant at which a chain is looked at though its MAC said nothing.
     pub fn deadline(&self) -> Option<Instant> {
         self.queues.iter().filter_map(Air::until).min()
