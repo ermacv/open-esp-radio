@@ -5,7 +5,8 @@ use oer_portable_machine_mmio::hook::Hooked;
 use std::boxed::Box;
 
 use oer_portable_machine_model::{
-    Direction, Entry, EntryIndex, JournalLog, Probe, Read, Unmarked, compare_runs, compare_runs_by,
+    Answers, BlockFacts, BlockWords, Direction, Entry, EntryIndex, JournalLog, Probe, Read, Region,
+    Unmarked, Write, compare_runs, compare_runs_by,
 };
 
 use super::Mac;
@@ -13,7 +14,22 @@ use crate::registers;
 
 /// What a word answers a read with.
 type Answer = fn(&Read) -> u32;
-type Log = JournalLog<Answer, Unmarked>;
+type Log = JournalLog<Answered, Unmarked>;
+
+/// The words of the block, each read answered by a test's own rule: a difference names its registers by the facts.
+struct Answered(Answer);
+
+impl Answers for Answered {
+    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
+        block.set(read.offset, (self.0)(read));
+    }
+
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
+
+    fn facts(&self, _: Region) -> Option<&'static BlockFacts> {
+        Some(&oer_ip_espressif_testing_words::WIFI_MAC)
+    }
+}
 
 /// The MAC over a test's journal.
 pub(super) type Registers<'l> = Mac<Hooked<'l, Log, Unit>>;
@@ -50,7 +66,7 @@ pub(super) fn same_answered(
 ) {
     for fill in [0, u32::MAX] {
         let parted = compare_runs(
-            || answer,
+            || Answered(answer),
             |log| over(log, fill, &operation),
             |log| over(log, fill, &expected),
         );
@@ -92,7 +108,7 @@ pub(super) fn stores(
             .collect()
     };
     let parted = compare_runs_by(
-        || as_written as Answer,
+        || Answered(as_written),
         stores,
         |log| over(log, fill, operation),
         |log| {
@@ -118,7 +134,7 @@ pub(super) fn read_answered<R>(
 }
 
 fn read_over<R>(answer: Answer, fill: u32, operation: impl FnOnce(&mut Registers<'_>) -> R) -> R {
-    let mut log = JournalLog::new(answer);
+    let mut log = JournalLog::new(Answered(answer));
     let mut value = None;
     over(&mut log, fill, |mac| value = Some(operation(mac)));
     value.expect("the operation ran")
