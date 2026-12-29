@@ -49,8 +49,8 @@ use oer_protocols_ieee80211_core_roles_sta::join::association::StaAssociationPol
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaePolicy;
 use oer_protocols_ieee80211_core_roles_sta::link_monitor::StaLinkPolicy;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile, StaRxError,
-    StaSecurity, StaTypes, Station, StationLeft, StationPermits, StationResources,
+    BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile,
+    StaRxError, StaSecurity, StaTypes, Station, StationLeft, StationPermits, StationResources,
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
@@ -262,6 +262,8 @@ pub enum Told {
     LinkedAgain,
     /// The network's transition to WPA3 is over.
     TransitionOver,
+    /// How the station reads the beacons of its link from now on.
+    Beacons(BeaconsStand),
     Interrupted {
         after: Duration,
     },
@@ -685,6 +687,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
                 }
             }
             StationTold::TransitionOver => Told::TransitionOver,
+            StationTold::Beacons(beacons) => Told::Beacons(beacons),
             StationTold::Linked(_) => Told::LinkedAgain,
             StationTold::Interrupted { again, .. } => Told::Interrupted {
                 after: again.saturating_duration_since(self.log.now),

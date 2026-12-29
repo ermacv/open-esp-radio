@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_wire::management::AidField;
 use oer_protocols_ieee80211_wire::station_beacon::{HtOperationSaid, parse_sta_beacon};
 
 use super::super::beacons::Beacons;
-use super::management::{associated, message3_of, rekey_of};
+use super::management::{associated, message3_of, opened, rekey_of};
 use super::*;
 use crate::link_monitor::tests::POLICY as WATCH;
 
@@ -156,20 +156,14 @@ fn a_beacon_is_proven_but_for_its_timestamp() {
     }
 }
 
-/// A Probe Response to everybody is dropped. One to the station says that the access point is there; it moves
-/// nobody.
+/// A Probe Response says nothing of the network, whomever it is to: anybody can send it.
 #[test]
-fn a_probe_response_says_no_more_than_that_somebody_is_there() {
+fn a_probe_response_says_nothing() {
     let mut answer = saying(&[37, 3, 1, 1, 0]);
     answer[0] = 0x50;
     does_nothing(&answer, None);
-    installed(|mint| {
-        let (mut world, _) = connected(mint);
-        answer[4..10].copy_from_slice(&LOCAL);
-        world.receive(at(2_000), &answer);
-        assert_eq!(world.take(), []);
-        assert_eq!(silent_until(&world), Some(at(2_000 + 6_000)));
-    });
+    answer[4..10].copy_from_slice(&LOCAL);
+    does_nothing(&answer, None);
 }
 
 /// An open announcement of a move is dropped where the beacons are protected, and followed where they are not.
@@ -186,41 +180,125 @@ fn an_open_announcement_moves_a_station_without_a_key_of_beacons_alone() {
     });
 }
 
-/// Forged beacons do not hold a link, and the application hears what came in the silence. The answers of the
-/// access point to its probes do not hold it either then: the key may be the station's fault.
+/// The words of how the beacons are read, of what was seen.
+fn news(seen: Vec<Seen>) -> Vec<BeaconsStand> {
+    let word = |seen| match seen {
+        Seen::Notify(StaNotice::Beacons(stand)) => Some(stand),
+        _ => None,
+    };
+    seen.into_iter().filter_map(word).collect()
+}
+
+/// The transaction of the SA Query Request that went last.
+fn asked(world: &World<'_>) -> [u8; 2] {
+    let request = world.frames.last().unwrap();
+    assert_eq!(request[..2], [0xd0, 0x40], "under the pairwise key");
+    assert_eq!(request[32..34], [8, 0]);
+    request[34..36].try_into().unwrap()
+}
+
+/// An access point whose beacons the station cannot prove is asked by an SA Query, and its answer holds the link,
+/// again and again. The application hears once that the beacons are not read, with their counts, and once that they
+/// are again. A Probe Response holds nothing.
 #[test]
-fn a_link_that_no_beacon_proves_ends_with_their_counts() {
+fn a_link_stands_by_the_protected_answers_of_its_access_point() {
     let refused = BeaconRefusals {
         unprotected: 1,
         forged: 2,
         ..BeaconRefusals::NONE
     };
-    let mut answer = beacon();
-    answer[0] = 0x50;
-    answer[4..10].copy_from_slice(&LOCAL);
-    for answer in [None, Some(&answer[..])] {
+    installed(|mint| {
+        let (mut world, _) = connected(mint);
+        let before = world.frames.len();
+        world.receive(at(900), &protected(&beacon(), WRONG, 11));
+        world.receive(at(1_000), &protected(&beacon(), OLD, 11));
+        assert_eq!(news(world.take()), [BeaconsStand::Proven]);
+        for number in [12, 13] {
+            world.receive(at(3_000), &protected(&beacon(), WRONG, number));
+        }
+        world.receive(at(3_000), &beacon());
+        let mut now = at(1_000 + 6_000);
+        for (round, number) in [(0, 40), (1, 41), (2, 42)] {
+            assert_eq!(world.advance(), now);
+            let told = news(world.take());
+            assert_eq!(
+                told,
+                [BeaconsStand::Refused(refused)][..usize::from(round == 0)]
+            );
+            let [low, high] = asked(&world);
+            let mut open = beacon();
+            open[0] = 0x50;
+            open[4..10].copy_from_slice(&LOCAL);
+            world.receive(now, &open);
+            let answered = now.saturating_add(Duration::from_millis(10));
+            world.receive_verified(answered, &opened(0xd0, number, &[8, 1, low, high]));
+            now = answered.saturating_add(WATCH.answered.get());
+            assert_eq!(silent_until(&world), Some(now), "round {round}");
+        }
+        world.receive(now, &protected(&beacon(), OLD, 14));
+        assert_eq!(news(world.take()), [BeaconsStand::Proven]);
+        assert_eq!(
+            silent_until(&world),
+            Some(now.saturating_add(WATCH.silence.get()))
+        );
+        let probes = world.frames[before..]
+            .iter()
+            .filter(|frame| frame[0] == 0x40);
+        assert_eq!(probes.count(), 0);
+    });
+}
+
+/// One that does not answer is lost, whatever answers a probe in its name; the reason has the counts of what came
+/// meanwhile, and is of any silent access point's where nothing did.
+#[test]
+fn an_access_point_that_does_not_answer_under_the_key_is_lost() {
+    let mut open = beacon();
+    open[0] = 0x50;
+    open[4..10].copy_from_slice(&LOCAL);
+    let over =
+        at(1_000 + 6_000).saturating_add(crate::policy::tests::VALUES.sa_query.timeout.get());
+    for forged in [0, 3] {
         installed(|mint| {
             let (mut world, _) = connected(mint);
-            world.receive(at(900), &protected(&beacon(), WRONG, 11));
             world.receive(at(1_000), &protected(&beacon(), OLD, 11));
-            for number in [12, 13] {
-                world.receive(at(3_000), &protected(&beacon(), WRONG, number));
+            for _ in 0..forged {
+                world.receive(at(3_000), &protected(&beacon(), NEW, 12));
             }
-            world.receive(at(3_000), &beacon());
-            assert_eq!(
-                ends(&mut world, answer),
-                (
-                    at(1_000 + 6_000 + 5 * 500),
-                    StaDisconnectReason::BeaconsRefused(refused)
-                )
-            );
+            let why = match forged {
+                0 => StaDisconnectReason::Lost,
+                unknown_key => StaDisconnectReason::BeaconsRefused(BeaconRefusals {
+                    unknown_key,
+                    ..BeaconRefusals::NONE
+                }),
+            };
+            assert_eq!(ends(&mut world, Some(&open)), (over, why));
+            assert!(world.deauthentications.contains(&ReasonCode::INACTIVITY));
         });
     }
-    // With none refused it is lost as any.
+}
+
+/// Behind the network's move the station is silent until it hears its access point there, and cannot ask: a query
+/// that was out is given up, and the watch counts the silence as without a key of beacons.
+#[test]
+fn a_station_that_may_not_ask_loses_a_silent_access_point_too() {
     installed(|mint| {
         let (mut world, _) = connected(mint);
         world.receive(at(1_000), &protected(&beacon(), OLD, 11));
-        assert_eq!(ends(&mut world, None).1, StaDisconnectReason::Lost);
+        assert_eq!(world.advance(), at(7_000));
+        asked(&world);
+        let State::Associated(Associated {
+            link: Link::Connected(connected),
+            ..
+        }) = &mut world.station.state
+        else {
+            panic!("it is connected");
+        };
+        connected.moves = Moves::Arrived;
+        world.run(at(7_010));
+        assert_eq!(
+            ends(&mut world, None),
+            (at(7_010 + 5 * 500), StaDisconnectReason::Lost)
+        );
     });
 }
 

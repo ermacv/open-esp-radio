@@ -4,7 +4,6 @@
 //! one drops each beacon of its network that the key does not prove (IEEE Std 802.11-2024, 11.52, 12.6.21).
 
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
-use oer_protocols_ieee802_wire::Eui48Kind;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::{BipReceiveError, BipReceiver},
     frames::RsnBigtk,
@@ -69,13 +68,24 @@ pub enum BeaconContradiction {
     Name,
 }
 
+/// Whether the station reads its network's beacons, and by what.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BeaconsStand {
+    /// As anybody's: the access point gave no key for them, or none came under its key yet.
+    Open,
+    /// By the access point's key, which proved the last ones.
+    Proven,
+    /// Not at all: a silence of [`StaLinkPolicy`](crate::link_monitor::StaLinkPolicy) went by in which so many
+    /// came and none was proven. The link goes on as the access point answers for it; the station follows no
+    /// move of the network meanwhile and hears of no traffic that waits for it.
+    Refused(BeaconRefusals),
+}
+
 /// How far a frame is believed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Believed {
     /// It is read as any.
     Whole,
-    /// It says that the access point is there, and nothing else: anybody can send it.
-    Presence,
     /// It is dropped.
     Not,
     /// It is a beacon that is not the access point's.
@@ -109,6 +119,9 @@ pub(super) struct ProtectedBeacons {
     next: Option<BipReceiver<BigtkKeyId>>,
     compared: Compared,
     refused: BeaconRefusals,
+    stands: BeaconsStand,
+    /// What the application was told of that last.
+    told: BeaconsStand,
 }
 
 impl Beacons {
@@ -122,6 +135,8 @@ impl Beacons {
                     next: None,
                     compared: Compared::NotYet,
                     refused: BeaconRefusals::NONE,
+                    stands: BeaconsStand::Open,
+                    told: BeaconsStand::Open,
                 });
             }
             Self::Protected(protected) => protected.install(bigtk),
@@ -154,6 +169,7 @@ impl Beacons {
                 match verified {
                     Ok(()) => {
                         protected.refused = BeaconRefusals::NONE;
+                        protected.stands = BeaconsStand::Proven;
                         Ok(Believed::Whole)
                     }
                     Err(why) => {
@@ -162,18 +178,35 @@ impl Beacons {
                     }
                 }
             }
-            // One to a group should be dropped (IEEE Std 802.11-2024, 12.6.21). One to the station answers its
-            // own question, and is as open.
-            ManagementSubtype::ProbeResponse if names => Ok(match header.receiver().kind() {
-                Eui48Kind::Individual(_) => Believed::Presence,
-                Eui48Kind::Group(_) => Believed::Not,
-            }),
+            // One to a group should be dropped (IEEE Std 802.11-2024, 12.6.21). No clause asks for that of one to
+            // the station: it is as open, and what it would tell is asked by an SA Query here.
+            ManagementSubtype::ProbeResponse if names => Ok(Believed::Not),
             _ => Ok(Believed::Whole),
         }
     }
 
     pub(super) const fn are_protected(&self) -> bool {
         matches!(self, Self::Protected(_))
+    }
+
+    /// A silence went by in which no beacon was proven.
+    pub(super) fn fell_silent(&mut self) {
+        if let Self::Protected(protected) = self
+            && protected.refused != BeaconRefusals::NONE
+            && !matches!(protected.stands, BeaconsStand::Refused(_))
+        {
+            protected.stands = BeaconsStand::Refused(protected.refused);
+        }
+    }
+
+    /// How they stand, where the application was told otherwise last.
+    pub(super) fn news(&mut self) -> Option<BeaconsStand> {
+        let Self::Protected(protected) = self else {
+            return None;
+        };
+        let news = protected.stands != protected.told;
+        protected.told = protected.stands;
+        news.then_some(protected.stands)
     }
 
     /// The beacons that were refused since the last one that verified.

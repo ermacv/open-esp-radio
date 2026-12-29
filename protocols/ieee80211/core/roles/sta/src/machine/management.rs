@@ -184,12 +184,14 @@ impl ManagementProtection {
         self.pending()
     }
 
-    pub(super) fn received_query(&mut self, query: SaQuery) {
+    /// Whether `query` is the access point's answer to the station's.
+    pub(super) fn received_query(&mut self, query: SaQuery) -> SaQueryMatch {
         match query {
             SaQuery::Request { transaction } => {
                 // One response place is reserved. Retransmissions coalesce;
                 // additional received requests wait for the peer's retry.
                 self.response.get_or_insert(transaction);
+                SaQueryMatch::Another
             }
             SaQuery::Response { transaction } => {
                 if let Query::Running(query) | Query::Rests(query, _) = &self.query
@@ -197,7 +199,9 @@ impl ManagementProtection {
                 {
                     self.query = Query::Idle;
                     self.request = None;
+                    return SaQueryMatch::Answered;
                 }
+                SaQueryMatch::Another
             }
         }
     }

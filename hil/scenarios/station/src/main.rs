@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_station::{
-    Akm, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands, Linked,
-    Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
+    Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
+    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
 };
 use oer_lab_records::router::{ManagementProtection, RouterSecurity};
 use oer_protocols_host_link_wire::Service as _;
@@ -250,10 +250,11 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The laptop's network, which protects its beacons and renews their key three times while the laptop pings the
-/// station a hundred times.
+/// station a hundred times: the station reads them by the network's key, and the link never falls.
 ///
-/// The station drops a beacon that its key does not prove, and a link without one that does ends behind a
-/// silence of 6 s and five probes. So one that stands has read the network's beacons under each of the keys.
+/// The laptop signs with every second key that it gives, and for the others goes on with the one before
+/// (hostapd 2.12 over an Intel radio, the stand, 2026-12-29), and at the beginning with one that it gave nobody. So the
+/// beacons may be refused until its first renewal, and are proven at the end.
 fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, serves) = Network::of_the_laptop(cx)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
@@ -267,7 +268,8 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
         json!({
             "protection": format!("{:?}", linked.protection),
             "answered": answered,
-            "link": format!("{:?}", now.link),
+            "beacons": format!("{:?}", now.beacons),
+            "news": now.beacon_news,
         }),
     );
     check(
@@ -275,6 +277,10 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("the link fell: {now:?}"),
     )?;
     check(answered >= 95, format!("{answered} of 100 pings came back"))?;
+    check(
+        now.beacons == Beacons::Proven,
+        format!("the beacons are read so: {:?}", now.beacons),
+    )?;
     leaves(cx)?;
     serves.end(ANSWER)?;
     Ok(())

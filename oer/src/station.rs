@@ -26,7 +26,7 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
     join::{association::StaAssociationPolicy, sae::StaSaePolicy},
     link_monitor::StaLinkPolicy,
     machine::{
-        BeaconContradiction, BeaconRefusals, ScanChannel, ScanChannels, ScanEnds,
+        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanChannel, ScanChannels, ScanEnds,
         StaDisconnectReason, StaProfile, StaSecurity,
     },
     policy::StaPolicy,

@@ -20,11 +20,11 @@ use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    BackgroundScanEnd, CommandRefusal, ConnectCommand, DisconnectCommand, PermitsAt, ScanCommand,
-    StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome, StaCommandPermission,
-    StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput, StaLent, StaNotice,
-    StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station, StationLeft,
-    StationPermits, StationReturns,
+    BackgroundScanEnd, BeaconsStand, CommandRefusal, ConnectCommand, DisconnectCommand, PermitsAt,
+    ScanCommand, StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome,
+    StaCommandPermission, StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput,
+    StaLent, StaNotice, StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station,
+    StationLeft, StationPermits, StationReturns,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
@@ -151,6 +151,8 @@ pub enum StationTold<'id> {
     /// pre-shared key there no more, for as long as it has this profile. Who keeps the profile keeps
     /// `StaSecurity::Wpa3` from now on, or gives the pre-shared key again with the next `set_profile`.
     TransitionOver,
+    /// The beacons of the link are read so from now on ([`BeaconsStand`]); a new link's are open until it is said.
+    Beacons(BeaconsStand),
     /// The station is given up, and no command waited for it.
     Down { why: StationFailure },
 }
@@ -279,6 +281,8 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
     scan: Asked<'id, kind::Scan, Option<BackgroundScanEnd>>,
     owes: Owes,
     transition: Transition,
+    /// How the link's beacons are read, yet to be told.
+    beacons: Option<BeaconsStand>,
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
@@ -512,6 +516,10 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                 self.transition = Transition::Owed;
                 return;
             }
+            StaNotice::Beacons(stand) => {
+                self.beacons = Some(stand);
+                return;
+            }
         };
         let was = match core::mem::replace(&mut self.stands, Stands::Out) {
             Stands::Linked(credit) | Stands::Leaves(credit) => {
@@ -527,6 +535,8 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                 return;
             }
         };
+        // What was not told yet of a link that is over is no news.
+        self.beacons = None;
         // What the application asked for is no failure, though it may want another link by now.
         if why != StaDisconnectReason::Requested {
             self.failed(now, on, StationFailure::Station(why), was);
@@ -548,7 +558,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             // Behind the link that it came by.
             Owes::Nothing => match core::mem::replace(&mut self.transition, Transition::Told) {
                 Transition::Owed => Some(StationTold::TransitionOver),
-                Transition::Told => None,
+                Transition::Told => self.beacons.take().map(StationTold::Beacons),
             },
             Owes::Tells(News::Linked(link)) => Some(StationTold::Linked(link)),
             Owes::Tells(News::Interrupted { why, again }) => {
@@ -601,6 +611,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 scan: Asked::Nothing,
                 owes: Owes::Nothing,
                 transition: Transition::Told,
+                beacons: None,
             },
         }
     }

@@ -3,16 +3,20 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::network::runtime::Watch;
-use oer::station::{self, BeaconRefusals, Link, LinkSecurity, StaDisconnectReason, StationFailure};
+use oer::station::{
+    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StationFailure,
+};
 use oer::time::{Clock, Instant};
 use oer_hil_services_station::{
-    Akm, LinkStands, Linked, Management, Observer, Protection, Read, Stands, Why,
+    Akm, Beacons, LinkStands, Linked, Management, Observer, Protection, Read, Refusals, Stands, Why,
 };
 use oer_portable_memory_hand_over::exchange::Asking;
 use oer_portable_memory_hand_over::one_context::Latest;
 
 /// Nothing came yet.
 pub const NOTHING: Stands = Stands {
+    beacons: Beacons::Open,
+    beacon_news: 0,
     own: [0; 6],
     link: LinkStands::None,
     interrupted: 0,
@@ -50,6 +54,15 @@ pub async fn follow(
                         }
                         station::LinkStands::GivenUp(reason) => LinkStands::GivenUp(why(reason)),
                     };
+                    let beacons = match said.beacons {
+                        BeaconsStand::Open => Beacons::Open,
+                        BeaconsStand::Proven => Beacons::Proven,
+                        BeaconsStand::Refused(refused) => Beacons::Refused(refusals(refused)),
+                    };
+                    if beacons != now.beacons {
+                        now.beacons = beacons;
+                        now.beacon_news = now.beacon_news.saturating_add(1);
+                    }
                     standing = asks.ask(());
                 }
                 // The controller is gone, and nothing more is said.
@@ -122,20 +135,19 @@ pub fn why(failure: StationFailure) -> Why {
                 reason: reason_code.value(),
             },
             StaDisconnectReason::Lost => Why::Lost,
-            StaDisconnectReason::BeaconsRefused(BeaconRefusals {
-                unprotected,
-                unknown_key,
-                replayed,
-                forged,
-            }) => Why::BeaconsRefused {
-                unprotected,
-                unknown_key,
-                replayed,
-                forged,
-            },
+            StaDisconnectReason::BeaconsRefused(refused) => Why::BeaconsRefused(refusals(refused)),
             StaDisconnectReason::BeaconContradicts(_) => Why::BeaconContradicts,
             StaDisconnectReason::Requested => Why::Requested,
             _ => Why::Other,
         },
+    }
+}
+
+const fn refusals(refused: BeaconRefusals) -> Refusals {
+    Refusals {
+        unprotected: refused.unprotected,
+        unknown_key: refused.unknown_key,
+        replayed: refused.replayed,
+        forged: refused.forged,
     }
 }

@@ -216,8 +216,7 @@ selected BSSID can disconnect that link. Reinstalling the same IGTK keeps its IP
 | --- | --- |
 | a beacon that verifies | it is read as any |
 | a beacon without a MIC, under an unknown key, with an old number or with another MIC | it is dropped before the scan and the search for overlapping networks, and told as `StaEvent::BeaconRefused` |
-| a Probe Response to everybody | it is dropped |
-| a Probe Response to the station | the access point is there, unless beacons were refused since the last one that verified; it says nothing else |
+| a Probe Response | it is dropped: anybody can answer in the access point's name |
 | a Public Extended Channel Switch Announcement | it is dropped: no clause asks for that, but it would do what a forged beacon can not |
 
 - **Two keys hold at a time**, by their numbers: a renewal brings the next while the beacons go by the one before,
@@ -226,9 +225,14 @@ selected BSSID can disconnect that link. Reinstalling the same IGTK keeps its IP
 - **The first beacon that verifies is held against what the station joined by**: another primary channel, the
   secondary one on the other side, or another name ends the link (`BeaconContradicts`). A network that narrowed to
   20 MHz is no other, and a hidden name says nothing.
-- **A link that no beacon proves ends** as one of a silent access point, whatever that answers to the probes, by
-  `BeaconsRefused` with the counts since the last beacon that verified. So a wrong key of the station's does not look
-  like a network that went away.
+- **A silent access point is asked by an SA Query** in place of the probes (11.13), with that procedure's times: it has
+  to answer while the station is associated, and its answer is under the pairwise key. So a link stands without a
+  beacon that verifies, and one that is not answered is lost. While the station itself is silent, behind a move of the
+  network, nothing can be asked: the probes' time runs as it does without a key.
+- **The application is told how the beacons are read** (`StaNotice::Beacons`): once as a silence has gone by in which
+  some came and none verified, with their counts by reason, and once as one verifies again. A link that is lost then
+  says the counts too (`BeaconsRefused`). An access point that signs by another key than it gave is seen so, and a wrong
+  key of ours, and neither ends a link that carries.
 - Whoever has the network's key can forge a beacon, and nothing covers its Timestamp.
 
 The owner and its software secrets end with the association.
