@@ -1,6 +1,7 @@
 //! What a station of ours says of itself: made of what its image's port does and of what its receive
 //! side holds, so that it says nothing that either has not. One that would does not build.
 
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, Width};
 use oer_protocols_ieee80211_wire::{
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities, MinimumMpduStartSpacing},
@@ -26,7 +27,7 @@ const FULL_FRAME: usize = 26 + 8 + 8 + 1_500 + 8 + 4;
 /// - Spatial multiplexing power save is disabled: one stream has nothing to save.
 /// - The guard interval may be short at the widths at which the port receives it so.
 /// - DSSS and CCK go in a 40 MHz network where the port sends them.
-/// - An A-MPDU is 65 535 octets at the most.
+/// - An A-MPDU is the longest of the four lengths of the element whose full frames have a buffer each.
 /// - **Nothing is asked between two MPDUs of one**, and the request says the larger of that and of what
 ///   the access point asks for itself. So it is the vendor's word: its station's own value is zero, and
 ///   an access point that asks for 4 us hears 4 us.
@@ -69,9 +70,6 @@ pub const fn ht_capabilities<
         if LONGEST < LONGEST_AMSDU + AROUND_AMSDU {
             panic!("an HT station receives an A-MSDU of 3 839 octets, for it can say no less");
         }
-        if AMPDU.max_ampdu_length().get() as usize / FULL_FRAME > BUFFERS {
-            panic!("the full frames of an A-MPDU that a station announces have a buffer each");
-        }
     }
     HtLocalCapabilities::new(
         HtCapabilityInfo::from_bytes([0; 2])
@@ -79,14 +77,40 @@ pub const fn ht_capabilities<
             .with_short_gi20(K::CAPS.rates.ht_short_guard.includes(Width::Mhz20.set()))
             .with_short_gi40(K::CAPS.rates.ht_short_guard.includes(Width::Mhz40.set()))
             .with_dsss_cck_40(K::CAPS.rates.dsss_cck.is_supported()),
-        AMPDU,
+        const {
+            match longest_ampdu(BUFFERS) {
+                Some(longest) => longest,
+                None => {
+                    panic!("the shortest A-MPDU that a station can announce has a buffer a frame")
+                }
+            }
+        },
     )
 }
 
-/// The longest A-MPDU, and nothing between two of its MPDUs.
-const AMPDU: HtAmpduParameters = HtAmpduParameters::from_bytes([0])
-    .with_exponent(HtAmpduParameters::EXPONENT_65535_OCTETS)
-    .with_spacing(MinimumMpduStartSpacing::NoRestriction);
+/// The longest A-MPDU whose full frames have a buffer each of `buffers`, and nothing between two of its MPDUs;
+/// none where the shortest has not.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3: the exponent is 0 to 3, of 8 191 to 65 535 octets.
+const fn longest_ampdu(buffers: usize) -> Option<HtAmpduParameters> {
+    let mut longest = None;
+    let mut exponents: &[U8<2>] = &[
+        U8::constant::<0>(),
+        U8::constant::<1>(),
+        U8::constant::<2>(),
+        HtAmpduParameters::EXPONENT_65535_OCTETS,
+    ];
+    while let [exponent, longer @ ..] = exponents {
+        let parameters = HtAmpduParameters::from_bytes([0])
+            .with_exponent(*exponent)
+            .with_spacing(MinimumMpduStartSpacing::NoRestriction);
+        if parameters.max_ampdu_length().get() as usize / FULL_FRAME <= buffers {
+            longest = Some(parameters);
+        }
+        exponents = longer;
+    }
+    longest
+}
 
 /// What the Association Request of a station over a port of `K` offers. Its WMM element names no
 /// category that delivers by a trigger, for the station asks for its frames by none. The two numbers are

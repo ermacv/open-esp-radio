@@ -68,9 +68,10 @@ use crate::level::{Counts, Lanes, Start};
 use crate::memory::{
     ARBITER, BUFFERS, Between, Bridge, CONTROLLER, Caps, CountedAsks, Dma, GROUPS,
     LONGEST_RECEIVED, MACHINE, NetPort, OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places,
-    RECEIVE_BUFFERS, RING, Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
+    RECEIVE_BUFFERS, Ring, STAGING, Stages, Station, Table, UNITS,
 };
 use crate::network::Net;
+use crate::numbers::{RING, WINDOW};
 use crate::parts::{self, Identity, SessionParts};
 
 /// What the station says of itself as it associates, of the image's set and of its receive side.

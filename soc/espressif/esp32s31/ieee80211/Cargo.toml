@@ -47,5 +47,8 @@ oer-soc-espressif-family-contracts-layout = { path = "../../family/contracts/lay
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../family/radio/ieee80211/policy" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../family/radio/ieee80211/transmit-book" }
 
+[build-dependencies]
+oer-build-image-radio = { path = "../../../../build/image/radio" }
+
 [lints]
 workspace = true

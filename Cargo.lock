@@ -1534,6 +1534,7 @@ dependencies = [
  "oer-build-image-bundle",
  "oer-build-image-checks",
  "oer-build-image-esp-idf",
+ "oer-build-image-radio",
  "oer-build-image-report",
  "oer-build-image-stack",
  "oer-build-image-taken",
@@ -1634,6 +1635,14 @@ dependencies = [
  "oer-build-image-checks",
  "oer-os-files",
  "oer-os-process",
+]
+
+[[package]]
+name = "oer-build-image-radio"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -4458,6 +4467,7 @@ name = "oer-soc-espressif-esp32s31-ieee80211"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-build-image-radio",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-crypto-contracts-engine",

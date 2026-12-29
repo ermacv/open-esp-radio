@@ -12,6 +12,7 @@ mod channels;
 mod level;
 mod memory;
 mod network;
+mod numbers;
 mod parts;
 mod station;
 
@@ -19,6 +20,7 @@ pub use channels::{scanned, wide};
 pub use level::{Start, radio_level};
 pub use memory::*;
 pub use network::Net;
+pub use numbers::*;
 /// Where the network runs, as the image's [`Table`] says it.
 pub use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwnHart};
 pub use oer_protocols_ieee80211_runtime::secret::Asker;
