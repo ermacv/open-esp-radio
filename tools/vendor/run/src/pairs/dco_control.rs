@@ -18,6 +18,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, RunOurs, Start, Step, Structures, Unwritten};
 
 /// What the vendor's stack holds where an answered call would have written it. Two octets show
@@ -177,7 +178,10 @@ const fn frame(
             "the field is not read before it is cleared",
             "the field is left at zero in place of the read value",
         ],
-        expected: super::Expected::Call(expected),
+        expected: super::Expected::Start {
+            pair: expected_alone,
+            in_run: expected,
+        },
     }
 }
 
@@ -229,8 +233,8 @@ fn held(log: &JournalLog<Devices, Mark>, limits: Limits) -> Result<super::Made, 
 }
 
 /// The RX DCO's control word, and its field, which the calibrations clear.
-const CONTROL: Offset = Offset::new(0x434);
-const FIELD: u32 = 0b11 << 22;
+pub(super) const CONTROL: Offset = Offset::new(0x434);
+pub(super) const FIELD: u32 = 0b11 << 22;
 
 /// The access `step` makes of the control word.
 fn of_control(step: &Step) -> Option<RawAccess> {
@@ -243,6 +247,23 @@ fn of_control(step: &Step) -> Option<RawAccess> {
         }
         _ => None,
     }
+}
+
+/// [`expected`] of a call alone: the vendor's first read of the word is there, and the last write puts back the field
+/// that it read. A run holds each of the calls by [`expected`], which cannot ask for the first, since a call that lies in
+/// another one may have been held already.
+fn expected_alone(vendor: &[Step]) -> Vec<Step> {
+    let place = (
+        oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION,
+        CONTROL,
+    );
+    let mut accesses = vendor.iter().filter_map(of_control);
+    let read = accesses.next().map(|read| read.value & FIELD);
+    let written = accesses.next_back().map(|written| written.value & FIELD);
+    if read != written {
+        return vendor.to_vec();
+    }
+    with_the_field_at_zero(left_out(vendor, &[Gone::Read(place)]))
 }
 
 /// How ours differs from each of the four, computed from the vendor's steps: the vendor's, but
@@ -273,16 +294,23 @@ pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
             _ => None,
         })
         .collect();
-    vendor
+    let kept = vendor
         .iter()
         .enumerate()
         .filter(|(at, _)| !dropped.contains(at))
-        .map(|(_, step)| match of_control(step) {
-            Some(access) if access.direction == Direction::Write => Step::Access(RawAccess {
-                value: access.value & !FIELD,
-                ..access
-            }),
-            _ => *step,
-        })
-        .collect()
+        .map(|(_, step)| *step)
+        .collect();
+    with_the_field_at_zero(kept)
+}
+
+/// `steps`, the field zero in each write of the control word (item 2 of [`expected`]).
+fn with_the_field_at_zero(mut steps: Vec<Step>) -> Vec<Step> {
+    for step in &mut steps {
+        if of_control(step).is_some_and(|access| access.direction == Direction::Write)
+            && let Step::Access(access) = step
+        {
+            access.value &= !FIELD;
+        }
+    }
+    steps
 }

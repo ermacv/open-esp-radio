@@ -7020,6 +7020,18 @@ code = "dba6126287ba23dd8957e620ac4042453cb083bbb2e99ac432b8a3e38dd3eb5f"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "Cache_Config_L1_CORE0_ICache_Autoload"
+code = "43ab9c7cfff43910dbf74b7f2deca84165e3995651d80d940fdd3b33d848c6c7"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "Cache_Enable_L1_CORE0_ICache_Autoload"
+code = "b79e1c9ad5c7dad67f7de442513cb6126ec34f827689efdb8e972bb9fee02bd3"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "Cache_FLASH_MMU_Init"
 code = "dda7bc02c7c6341cdf6d66310507c1cfd324a05ae1370116ca2f1628f186b291"
 

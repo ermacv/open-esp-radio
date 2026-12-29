@@ -45,8 +45,9 @@ use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
-    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
+    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, WifiBusHeld, Written,
 };
+use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::FrontEndRead;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
@@ -390,7 +391,10 @@ where
 
     /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the PHY's own
     /// registers. It touches no register of the MAC's but the PHY's own word in
-    /// its block: a MAC that runs is quiet around it, which is its port's.
+    /// its block, whose clock `wifi` shows: a MAC that runs is quiet around it, which is its port's.
+    ///
+    /// The word is Wi-Fi's own, and so is this operation: `wifi` is what its level lends. A channel for another radio
+    /// is another operation, with no such proof to ask.
     ///
     /// # Errors
     ///
@@ -400,15 +404,17 @@ where
         self,
         mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         request: ChannelRequest,
+        wifi: &WifiBusHeld,
         observer: &mut O,
     ) -> Result<Self, PhyFault> {
         let Self { place, .. } = self;
         place.rf = RfState::Out;
         {
             let mut clocked = place.module.clocked();
+            let mut hardware = clocked.hardware();
             super::channel::channel::<_, _, _>(
                 place.timer,
-                &mut clocked.sensed(sensor.reader()),
+                &mut SensedHardware::new(hardware.beside_wifi(wifi), sensor.reader()),
                 observer,
                 &mut place.state,
                 crate::analog::pbus::ForceTxRxDepth::Outermost,
@@ -458,7 +464,8 @@ where
     /// `decided` names it: the guard's domain serializes the radio, and the
     /// tracking graph brackets its RF-sensitive regions with the
     /// grant-protect request. The pass's instant is the state's last
-    /// tracking.
+    /// tracking. Its restore of the channel writes the PHY's word in the MAC's block, whose clock `wifi` shows, as
+    /// [`Self::select_channel`] does.
     ///
     /// A plain function: every child of the pass is one, and no wait leaves
     /// through the timer; the caller's level is held off for the pass's
@@ -472,6 +479,7 @@ where
         mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         mut observer: O,
         decided: Decided,
+        wifi: &WifiBusHeld,
     ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
         let Self { place, channel } = self;
         place.rf = RfState::Out;
@@ -488,10 +496,7 @@ where
             let mut loan = protecting.loan();
             let (registers, grant) = loan.hardware_and_grant();
             let mut grant = super::Arbiter::<P>(grant);
-            let mut registers = oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware::new(
-                registers.reborrow(),
-                sensor.reader(),
-            );
+            let mut registers = SensedHardware::new(registers.beside_wifi(wifi), sensor.reader());
             super::pass::pass::<_, _, _, _>(
                 timer,
                 &mut registers,

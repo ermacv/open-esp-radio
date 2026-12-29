@@ -176,7 +176,7 @@ pub(crate) fn force_test<W: Wait>(
     command: ForceTest,
     wait: W,
 ) -> Result<(), W::Exhausted> {
-    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
     pbus.publish_command(command);
     let ended = wait.until_idle(|| !pbus.is_busy());
     pbus.clear_transaction();
@@ -188,7 +188,7 @@ pub(crate) fn force_test<W: Wait>(
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
 pub(crate) fn debug_mode(registers: &mut impl SharedPhyAccess) {
-    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
     pbus.set_work_mode(WorkModeEnable::Disabled);
     pbus.set_debug_mode(DebugModeEnable::Enabled);
 }
@@ -198,7 +198,7 @@ pub(crate) fn debug_mode(registers: &mut impl SharedPhyAccess) {
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
 pub(crate) fn leave_debug_mode(registers: &mut impl SharedPhyContext) -> PhyWifiEnable {
-    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    let mut pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
     pbus.set_debug_mode(DebugModeEnable::Disabled);
     pbus.set_work_mode(WorkModeEnable::Enabled);
     oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(registers)

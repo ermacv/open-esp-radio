@@ -1095,7 +1095,7 @@ fn each_in_one_list<const N: usize, const H: usize>(
         }
         holds
     });
-    assert_eq!(book.held(), holds, "the queues that hold something");
+    assert_eq!(*book.held(), holds, "the queues that hold something");
     ByQueue(lengths)
 }
 

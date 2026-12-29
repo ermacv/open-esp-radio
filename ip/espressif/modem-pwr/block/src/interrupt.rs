@@ -5,9 +5,11 @@
 //! (`oer_ip_espressif_wifi_mac_block::events`).
 
 use crate::registers::{
-    self as modem_pwr, InterruptEnable, InterruptEvents, dictionaries::EventEnable,
+    self as modem_pwr, InterruptEnable, InterruptEvents, clocks, dictionaries::EventEnable,
 };
-use oer_portable_machine_mmio::{Fence, InterruptSource, Placement, SourceNumber};
+use oer_portable_machine_mmio::{
+    Fence, InterruptSource, On, Placement, RegisterOwner, Shut, SourceNumber, StandsOn,
+};
 use oer_portable_values_bounded::{Set, bits::U32, members};
 
 /// One sampled power-interrupt image with intentionally opaque bit semantics:
@@ -88,9 +90,35 @@ fn mask_mac_power_interrupts<P: Placement>(enable: &mut InterruptEnable<P>) {
     });
 }
 
-/// The WDEVPWR interrupt bank: its enable, status and clear words.
+/// The WDEVPWR interrupt bank at rest: its enable word lies behind the clock of Wi-Fi's part of the block and is shut;
+/// its raw, status and clear words are what a handler has of a bank, and no handler's words are. A proof of the clock gives the bank ([`Self::opened`]).
 ///
 /// No other owner of these words exists.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct ShutPowerInterrupts<P: Placement> {
+    enable: Shut<InterruptEnable<P>, clocks::Wifi>,
+    events: InterruptEvents<P>,
+}
+
+impl<P: Placement> ShutPowerInterrupts<P> {
+    /// Take the bank. This performs no MMIO.
+    pub const fn new(
+        enable: Shut<InterruptEnable<P>, clocks::Wifi>,
+        events: InterruptEvents<P>,
+    ) -> Self {
+        Self { enable, events }
+    }
+
+    /// The bank for as long as the clock that `clocks` shows is on.
+    pub fn opened<'c, C>(&'c mut self, clocks: &'c C) -> MacPowerInterruptRegisters<On<'c, P>>
+    where
+        P: StandsOn<clocks::Wifi, C>,
+    {
+        MacPowerInterruptRegisters::new(self.enable.opened(clocks), self.events.lent())
+    }
+}
+
+/// The WDEVPWR interrupt bank: its enable, status and clear words, their clock on.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacPowerInterruptRegisters<P: Placement> {
     enable: InterruptEnable<P>,

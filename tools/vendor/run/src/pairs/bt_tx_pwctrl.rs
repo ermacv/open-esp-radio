@@ -23,6 +23,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out, read_of};
 use super::{Devices, Pair, Start, Step};
 
 /// The pair's one case: every word as the models' reset leaves it.
@@ -152,6 +153,15 @@ fn found(vendor: &[Step]) -> u8 {
         .unwrap_or(0)
 }
 
+/// The vendor's two transactions at the entry that ours leaves out.
+pub(super) const CAPTURE: [Gone; 8] = {
+    let [first, _] = LOWS;
+    let [third, _] = HIGHS;
+    let [a, b, c, d] = read_of(first, 1 << 2);
+    let [e, f, g, h] = read_of(third, 1 << 2);
+    [a, b, c, d, e, f, g, h]
+};
+
 /// How ours differs from the vendor's `phy_bt_tx_pwctrl_init`, computed
 /// from the vendor's steps (its frame and the body's paths): the vendor's,
 /// but
@@ -159,8 +169,7 @@ fn found(vendor: &[Step]) -> u8 {
 /// 1. **the filter's two bytes are not read at the entry.** The vendor
 ///    reads BBTOP `0x1c` (the first byte) and `0x1e` (the third byte's field)
 ///    before it configures the filter, to write them back; ours reads
-///    nothing to keep. Its steps from its first host selection to the one
-///    that selects the first write are dropped.
+///    nothing to keep. The two transactions are dropped ([`CAPTURE`]).
 /// 2. **the exit writes the registration's byte in place of the read
 ///    ones.** The vendor's last write of each of the four registers puts
 ///    back what it read; ours writes `auxiliary_32`, the byte the
@@ -175,16 +184,7 @@ fn found(vendor: &[Step]) -> u8 {
 /// registers held `auxiliary_32` whenever the level was made.
 fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::analog_i2c::bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2 as HIGH;
-    let first_write = vendor
-        .iter()
-        .position(
-            |step| matches!(step, Step::Command(command) if command.direction == ReadWrite::Write),
-        )
-        .unwrap_or(vendor.len());
-    // The capture: from the first host selection (the second step) to the
-    // one that selects the first write (kept): the two reads' selections,
-    // masks and commands, and the read of the selection after them.
-    let capture = 1..first_write.saturating_sub(1);
+    let vendor = left_out(vendor, &CAPTURE);
     let last = |register| {
         vendor
             .iter()
@@ -195,7 +195,6 @@ fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
     vendor
         .iter()
         .enumerate()
-        .filter(|(at, _)| !capture.contains(at))
         .map(|(at, step)| match step {
             Step::Command(command) if lows.contains(&Some(at)) => Step::Command(Command {
                 byte: registration,

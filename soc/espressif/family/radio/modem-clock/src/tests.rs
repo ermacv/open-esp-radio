@@ -99,18 +99,72 @@ const IEEE802154_EDGES: [Fixture; 7] = [
     Fixture::Ieee802154ApbAndMac,
 ];
 
-type Clocks = ModemClocks<Table>;
+/// What the fixture's publication gives, and its withdrawal takes.
+struct Bus;
+
+type Clocks = ModemClocks<Table, Bus>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Event {
+    Publish,
+    Withdraw,
+    Open(Fixture),
+    Close(Fixture),
+}
+
+/// What the accounting asks of its port, in its order.
+#[derive(Default)]
+struct Port {
+    events: Vec<Event>,
+}
+
+impl RegisterPort<Fixture> for Port {
+    type Bus = Bus;
+    fn publish_power_state(&mut self) -> Bus {
+        self.events.push(Event::Publish);
+        Bus
+    }
+    fn withdraw_power_state(&mut self, _bus: Bus) {
+        self.events.push(Event::Withdraw);
+    }
+    fn open(&mut self, dependency: Fixture, _bus: &Bus) {
+        self.events.push(Event::Open(dependency));
+    }
+    fn close(&mut self, dependency: Fixture, _bus: &Bus) {
+        self.events.push(Event::Close(dependency));
+    }
+}
+
+/// `module` held: what was opened, and whether the power state was published, before all of it.
+fn acquire(clocks: &mut Clocks, module: Module) -> (Vec<Fixture>, bool) {
+    let mut port = Port::default();
+    clocks.acquire(module, &mut port);
+    let first = port.events.first() == Some(&Event::Publish);
+    let opened = port.events.iter().skip(usize::from(first));
+    let opened = opened.map(|event| match event {
+        Event::Open(dependency) => *dependency,
+        other => panic!("a hold opens and nothing else: {other:?}"),
+    });
+    (opened.collect(), first)
+}
+
+/// `module` released: what was closed, and whether the power state was withdrawn, behind all of it.
+fn release(clocks: &mut Clocks, module: Module) -> (Vec<Fixture>, bool) {
+    let mut port = Port::default();
+    clocks.release(module, &mut port);
+    let last = port
+        .events
+        .pop_if(|event| *event == Event::Withdraw)
+        .is_some();
+    let closed = port.events.into_iter().map(|event| match event {
+        Event::Close(dependency) => dependency,
+        other => panic!("a release closes and nothing else: {other:?}"),
+    });
+    (closed.collect(), last)
+}
 
 fn edges(set: Set<Fixture>) -> Vec<Fixture> {
     set.members().collect()
-}
-
-/// The edges of a release, and whether it was the last.
-fn released(released: Released<Fixture>) -> (Vec<Fixture>, bool) {
-    match released {
-        Released::Held { edges: set } => (edges(set), false),
-        Released::Last { edges: set } => (edges(set), true),
-    }
 }
 
 fn none_on(clocks: &Clocks) -> bool {
@@ -122,18 +176,12 @@ fn none_on(clocks: &Clocks) -> bool {
 #[test]
 fn one_module_acquires_and_releases_its_set_lowest_device_first() {
     let mut clocks = Clocks::new();
-    assert_eq!(
-        edges(clocks.acquire(Module::Ieee802154, || ())),
-        IEEE802154_EDGES
-    );
+    assert_eq!(acquire(&mut clocks, Module::Ieee802154).0, IEEE802154_EDGES);
     assert!(clocks.holds(Module::Ieee802154));
     for dependency in IEEE802154_EDGES {
         assert!(clocks.on(dependency));
     }
-    assert_eq!(
-        released(clocks.release(Module::Ieee802154)).0,
-        IEEE802154_EDGES
-    );
+    assert_eq!(release(&mut clocks, Module::Ieee802154).0, IEEE802154_EDGES);
     assert!(!clocks.holds(Module::Ieee802154));
     assert!(none_on(&clocks));
 }
@@ -141,10 +189,10 @@ fn one_module_acquires_and_releases_its_set_lowest_device_first() {
 #[test]
 fn a_second_module_enables_only_its_missing_dependencies() {
     let mut clocks = Clocks::new();
-    clocks.acquire(Module::Wifi, || ());
+    acquire(&mut clocks, Module::Wifi);
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
     assert_eq!(
-        edges(clocks.acquire(Module::Bluetooth, || ())),
+        acquire(&mut clocks, Module::Bluetooth).0,
         [
             Fixture::Etm,
             Fixture::BtMac,
@@ -155,7 +203,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     );
     // Leaving Wi-Fi keeps every dependency Bluetooth still uses.
     assert_eq!(
-        released(clocks.release(Module::Wifi)).0,
+        release(&mut clocks, Module::Wifi).0,
         [
             Fixture::WifiApb,
             Fixture::WifiBb44m,
@@ -165,7 +213,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     );
     assert!(clocks.on(Fixture::Pll160AndModemSource));
     assert!(!clocks.on(Fixture::WifiMac));
-    clocks.release(Module::Bluetooth);
+    release(&mut clocks, Module::Bluetooth);
     assert!(none_on(&clocks));
 }
 
@@ -174,15 +222,15 @@ fn a_second_module_enables_only_its_missing_dependencies() {
 #[test]
 fn a_dependency_two_held_modules_list_has_no_edge_at_a_third_lister() {
     let mut clocks = Clocks::new();
-    clocks.acquire(Module::Wifi, || ());
-    clocks.acquire(Module::Bluetooth, || ());
+    acquire(&mut clocks, Module::Wifi);
+    acquire(&mut clocks, Module::Bluetooth);
     let shared = [
         Fixture::Pll160AndModemSource,
         Fixture::Coexistence,
         Fixture::WifiBb80x1,
     ];
-    let held = edges(clocks.acquire(Module::Ieee802154, || ()));
-    let (out, last) = released(clocks.release(Module::Ieee802154));
+    let held = acquire(&mut clocks, Module::Ieee802154).0;
+    let (out, last) = release(&mut clocks, Module::Ieee802154);
     for dependency in shared {
         assert!(!held.contains(&dependency), "{dependency:?} at the hold");
         assert!(!out.contains(&dependency), "{dependency:?} at the release");
@@ -195,16 +243,16 @@ fn a_dependency_two_held_modules_list_has_no_edge_at_a_third_lister() {
 #[test]
 fn the_analog_i2c_master_edge_follows_its_last_lister() {
     let mut clocks = Clocks::new();
-    assert!(edges(clocks.acquire(Module::Phy, || ())).contains(&Fixture::AnalogI2cMaster));
-    // The PHY lists the master already: a second lister has no edge.
-    assert!(edges(clocks.acquire(Module::AnalogI2cMaster, || ())).is_empty());
     assert!(
-        released(clocks.release(Module::AnalogI2cMaster))
+        acquire(&mut clocks, Module::Phy)
             .0
-            .is_empty()
+            .contains(&Fixture::AnalogI2cMaster)
     );
+    // The PHY lists the master already: a second lister has no edge.
+    assert!(acquire(&mut clocks, Module::AnalogI2cMaster).0.is_empty());
+    assert!(release(&mut clocks, Module::AnalogI2cMaster).0.is_empty());
     assert!(
-        released(clocks.release(Module::Phy))
+        release(&mut clocks, Module::Phy)
             .0
             .contains(&Fixture::AnalogI2cMaster)
     );
@@ -234,27 +282,25 @@ fn a_set_shows_its_members_lowest_device_first() {
 #[test]
 fn the_power_state_is_published_at_the_first_hold_and_withdrawn_at_the_last() {
     let mut clocks = Clocks::new();
-    let mut publications = 0;
-    clocks.acquire(Module::Phy, || publications += 1);
-    clocks.acquire(Module::Wifi, || publications += 1);
-    assert_eq!(publications, 1, "a second holder does not publish again");
-    assert!(!released(clocks.release(Module::Phy)).1);
-    assert!(released(clocks.release(Module::Wifi)).1);
+    assert!(acquire(&mut clocks, Module::Phy).1);
+    assert!(
+        !acquire(&mut clocks, Module::Wifi).1,
+        "a second holder does not publish again"
+    );
+    assert!(!release(&mut clocks, Module::Phy).1);
+    assert!(release(&mut clocks, Module::Wifi).1);
     assert!(none_on(&clocks));
-    clocks.acquire(Module::Wifi, || publications += 1);
-    assert_eq!(publications, 2, "the next epoch publishes again");
-    assert!(released(clocks.release(Module::Wifi)).1);
+    assert!(
+        acquire(&mut clocks, Module::Wifi).1,
+        "the next epoch publishes again"
+    );
+    assert!(release(&mut clocks, Module::Wifi).1);
 }
 
+/// The clocks as they stand before anything was held have nothing to close and no bus to give back.
 #[test]
-fn a_release_shows_what_it_did() {
-    let edges = Set::of_each([Fixture::WifiMac]);
-    assert_eq!(
-        std::format!("{:?}", Released::Held { edges }),
-        "Held { edges: {WifiMac} }"
-    );
-    assert_eq!(
-        std::format!("{:?}", Released::Last { edges }),
-        "Last { edges: {WifiMac} }"
-    );
+fn a_release_of_what_nobody_holds_asks_nothing_of_the_port() {
+    let mut clocks = Clocks::new();
+    assert_eq!(release(&mut clocks, Module::Phy), (std::vec![], false));
+    assert!(none_on(&clocks));
 }

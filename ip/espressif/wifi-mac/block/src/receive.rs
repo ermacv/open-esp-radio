@@ -57,8 +57,8 @@ mod walker;
 mod words;
 
 use descriptor::{RxDescriptor, cursor_ring_index, descriptor_bytes, rx_armed_word};
-use walker::{CursorWords, held::Operations, of};
-pub use walker::{ReceiveWalker, Reload, Walker};
+use walker::{CursorWords, held::Operations, rest, walking};
+pub use walker::{ReceiveWalker, Reload, Walker, Walking};
 use words::AddressLow;
 pub use words::Limits;
 
@@ -221,8 +221,11 @@ impl<P> WalkerEnabled<P> {
 #[cfg(any(test, feature = "test-support"))]
 impl<P: Placement> WalkerEdge<P> {
     /// The edge of `walker`, whose ring a host test models.
-    pub fn of_modelled_ring(walker: &mut ReceiveWalker<P>) -> Self {
-        walker.edge();
+    pub fn of_modelled_ring(walker: &mut ReceiveWalker<P>) -> Self
+    where
+        P: oer_portable_machine_mmio::StandsOn<crate::registers::clocks::Bus, ()>,
+    {
+        walker.modelled().edge();
         Self(PhantomData)
     }
 }
@@ -232,17 +235,21 @@ impl<P: Placement> WalkerEdge<P> {
 pub struct RxRing<B, const BYTES: usize, const N: usize, W>
 where
     B: Brand,
+    W: Walker<B::Window>,
 {
     table: RxTable<B::Window, N>,
     arena: Arena<B, BYTES>,
     slots: [BufferIndex<B>; N],
-    walker: W,
+    /// The walker's registers, the MAC's clocks on: they go to rest with the ring's release.
+    walker: W::Operations,
     /// The ring's order: the oldest descriptor not consumed and the tail.
     list: ReceiveList<N>,
 }
 
 /// The ring's buffers' geometry, for the order's sizing.
-impl<B: Brand, const BYTES: usize, const N: usize, W> Geometry for RxRing<B, BYTES, N, W> {
+impl<B: Brand, const BYTES: usize, const N: usize, W: Walker<B::Window>> Geometry
+    for RxRing<B, BYTES, N, W>
+{
     const BUFFER_BYTES: usize = B::SIZE;
 }
 
@@ -267,7 +274,7 @@ where
     /// configuration; every descriptor armed with one of the parts' buffers
     /// and linked to the next, the last one's link zero; the window selected
     /// and BASE = the ring's head (`HW_RX_BASE_HEAD_20261122`). It is made
-    /// over the open MAC of the walker's instance, its runtime stop held. The
+    /// over the open MAC of the walker's instance, whose clocks open the walker's registers, its runtime stop held. The
     /// walker is not started: the start it gives does ([`Self::enable_walker`]).
     ///
     /// A MAC that is not open takes no ring:
@@ -287,16 +294,16 @@ where
     pub fn publish_cold<'p, const LONGEST: usize>(
         place: &'p mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
-        _mac: &mut Open<W::Placement, impl Sized>,
+        mac: &mut Open<W::Placement, impl Sized>,
     ) -> (Occupied<'p, Self>, WalkerStart<W::Placement>) {
         let () = Self::HEADER;
         let RxRingParts {
             table,
-            walker: mut held,
+            walker,
             arena,
             ring,
         } = parts;
-        let walker = of(&mut held);
+        let mut walker = walking(walker, &*mac);
         let descriptors = &*table.descriptors;
         walker.initialize_prefix();
         // Every descriptor armed; all but the last linked to the next, the one
@@ -325,7 +332,7 @@ where
                 table,
                 arena,
                 slots,
-                walker: held,
+                walker,
                 list: ReceiveList::published::<Self, LONGEST>(),
             },
         );
@@ -338,7 +345,7 @@ where
         start: WalkerStart<W::Placement>,
     ) -> WalkerEnabled<W::Placement> {
         let WalkerStart(_) = start;
-        let walker = of(&mut self.walker);
+        let walker = &mut self.walker;
         walker.fence();
         walker.enable();
         walker.fence();
@@ -353,7 +360,7 @@ where
         enabled: WalkerEnabled<W::Placement>,
     ) -> WalkerEdge<W::Placement> {
         let WalkerEnabled(_) = enabled;
-        let walker = of(&mut self.walker);
+        let walker = &mut self.walker;
         walker.disable();
         walker.fence();
         WalkerEdge(PhantomData)
@@ -391,9 +398,8 @@ where
             mut walker,
             ..
         } = ring;
-        let registers = of(&mut walker);
-        registers.disable();
-        registers.fence();
+        walker.disable();
+        walker.fence();
         let release = |index: BufferIndex<B>| {
             #[expect(
                 unsafe_code,
@@ -418,7 +424,7 @@ where
         };
         let parts = RxRingParts {
             table,
-            walker,
+            walker: rest(walker),
             arena,
             ring: slots.map(release),
         };
@@ -429,12 +435,12 @@ where
     /// its cursor again; an observation for a probe's record of a stall,
     /// which the ring decides nothing by.
     pub fn standing(&mut self) -> Standing<N> {
-        let read = of(&mut self.walker).cursor();
+        let read = self.walker.cursor();
         let tail = self.list.tail();
         let tail_done = RxDescriptor::of(tail.entry(&self.table.descriptors))
             .word0()
             .rx_done();
-        let again = of(&mut self.walker).cursor();
+        let again = self.walker.cursor();
         Standing {
             cursor: cursor(read, self.table.base()),
             tail,
@@ -485,6 +491,7 @@ where
 pub struct Service<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
     B: Brand,
+    W: Walker<B::Window>,
 {
     list: &'r mut ReceiveList<N>,
     atoms: Atoms<'r, B, BYTES, N, W, K>,
@@ -506,12 +513,13 @@ where
 pub struct Atoms<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
     B: Brand,
+    W: Walker<B::Window>,
 {
     descriptors: &'r RxDescriptors<B::Window, N>,
     at: DmaRef<RxDescriptors<B::Window, N>>,
     arena: Arena<B, BYTES>,
     slots: &'r mut [BufferIndex<B>; N],
-    walker: &'r mut W,
+    walker: &'r mut W::Operations,
     counter: &'r K,
 }
 
@@ -554,7 +562,7 @@ where
     }
 
     fn doorbell(&mut self) -> Result<(), Unsettled> {
-        let walker = of(self.walker);
+        let walker = &mut *self.walker;
         walker.fence();
         walker.ring();
         walker.fence();
@@ -576,7 +584,7 @@ where
     type Last = LastBytes<B>;
 
     fn cursor(&mut self) -> Cursor<N> {
-        cursor(of(self.walker).cursor(), self.at.address())
+        cursor(self.walker.cursor(), self.at.address())
     }
 
     fn word(&self, at: Index<N>) -> Word {
@@ -677,9 +685,9 @@ where
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
         let first = self.at.element(first);
-        of(self.walker).fence();
+        self.walker.fence();
         self.descriptor(tail).publish_next(Some(first));
-        of(self.walker).fence();
+        self.walker.fence();
     }
 
     fn ring(&mut self) -> Rung {
@@ -690,7 +698,7 @@ where
     }
 
     fn ring_until_left(&mut self) -> Left<N> {
-        let walker = of(self.walker);
+        let walker = &mut *self.walker;
         walker.fence();
         walker.ring();
         walker.fence();
@@ -700,7 +708,7 @@ where
         });
         match left {
             Ok(()) => Left::Moved(self.cursor()),
-            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => Left::Pending,
+            Err(Unsettled) if self.walker.reload() == Reload::Pending => Left::Pending,
             Err(Unsettled) => Left::Stayed,
         }
     }

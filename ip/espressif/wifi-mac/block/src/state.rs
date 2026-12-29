@@ -22,13 +22,15 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine, StandsOn};
+use oer_portable_machine_mmio::{
+    At, Instance, Placement, ResetBy, ResetLine, Shut, StandsByStates, StandsOn,
+};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, hold, settle};
 
 use crate::mac::ColdStart;
 use crate::receive::{ReceiveWalker, WalkerEdge};
 use crate::registers::{
-    clocks, dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt,
+    self, clocks, dictionaries::Interface, resets, rx_csi_control::RxUnitsPerInterrupt,
 };
 use crate::transmit::{Sends, Silent};
 use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
@@ -56,7 +58,12 @@ use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddre
 /// }
 /// ```
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Off<P: Placement>(Mac<P>);
+pub struct Off<P: Placement> {
+    words: Shut<registers::MacWords<P>, clocks::Bus>,
+    second_interrupt_events: Shut<registers::SecondInterruptEvents<P>, clocks::Bus>,
+    /// Its handler has these too, whose line is open while a run is.
+    interrupt_events: registers::InterruptEvents<P>,
+}
 
 /// A MAC whose block was not reset since its clocks came on.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -72,9 +79,8 @@ pub struct Unreset<P: Placement>(Mac<P>);
 /// It is the proof of the reset, by a borrow, and it serves one preparation:
 ///
 /// ```compile_fail,E0382
-/// use oer_ip_espressif_wifi_mac_block::{AtReset, Starting, receive::ReceiveWalker};
-/// use oer_portable_machine_mmio::Placement;
-/// fn twice<P: Placement>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Starting<P>; 2] {
+/// use oer_ip_espressif_wifi_mac_block::{AtReset, ShowsItsBus, Starting, receive::ReceiveWalker};
+/// fn twice<P: ShowsItsBus>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Starting<P>; 2] {
 ///     [mac.start(walker), mac.start(walker)]
 /// }
 /// ```
@@ -135,11 +141,16 @@ pub struct Addresses {
     pub access_point: MacAddress,
 }
 
-/// The register bus of a MAC has its clock: only a MAC whose clocks were shown to be on
-/// ([`Off::clocked`]) lends one, for as long as it is borrowed.
-pub struct BusClocked<'m, P: Placement> {
-    _mac: &'m Mac<P>,
-}
+/// A MAC shows the clock of its own register bus: there is a [`Mac`] with its clocks on alone ([`Off::clocked`]), and
+/// what its chip said of the proof that opened it holds of the MAC's states.
+impl<I: Instance> StandsOn<clocks::Bus, Mac<At<I>>> for At<I> {}
+impl<I: Instance> StandsByStates<clocks::Bus, Mac<At<I>>> for At<I> {}
+
+/// A placement whose MAC shows the clock of its register bus. The receive
+/// walker's registers lie behind it too, and no state of the MAC has them: a preparation is lent them, and a published
+/// ring has them by value from its publication over an open MAC to its release over that MAC at its reset.
+pub trait ShowsItsBus: Sized + StandsByStates<clocks::Bus, Mac<Self>> {}
+impl<P: StandsByStates<clocks::Bus, Mac<P>>> ShowsItsBus for P {}
 
 /// What a configuration asks of what lies beside the MAC, each answered where it stands in the
 /// vendor's order: an answer of the platform, and two writes of other blocks' words, which this
@@ -153,10 +164,10 @@ pub trait Beside<P: Placement> {
     /// in the on-chip branch of `hal_he_set_mac_delay`.
     fn delay(&mut self) -> DelaySlot;
     /// The baseband takes no low rate: `phy_disable_low_rate`, which `hal_mac_disable_low_rate`
-    /// calls. `bus` shows the clock that the MAC's register bus shares with the baseband's.
-    fn low_rate_off(&mut self, bus: BusClocked<'_, P>);
-    /// The MAC's timer follows the slow clock: `hal_timer_update_by_rtc`.
-    fn follow_slow_clock(&mut self);
+    /// calls. `mac` shows the clock that the MAC's register bus shares with the baseband's.
+    fn low_rate_off(&mut self, mac: &Mac<P>);
+    /// The MAC's timer follows the slow clock: `hal_timer_update_by_rtc`. `mac` shows that the MAC's clocks are on.
+    fn follow_slow_clock(&mut self, mac: &Mac<P>);
 }
 
 /// A MAC whose core is open: what a receive ring is published over.
@@ -207,24 +218,65 @@ fn pulse(line: &impl ResetLine<resets::Mac>) {
 }
 
 impl<P: Placement> Off<P> {
-    /// `mac`, of which nothing is known.
-    pub const fn of(mac: Mac<P>) -> Self {
-        Self(mac)
+    /// The MAC of its words, as a chip has them of its registers, of which nothing is known.
+    pub const fn of(
+        words: Shut<registers::MacWords<P>, clocks::Bus>,
+        interrupt_events: registers::InterruptEvents<P>,
+        second_interrupt_events: Shut<registers::SecondInterruptEvents<P>, clocks::Bus>,
+    ) -> Self {
+        Self {
+            words,
+            second_interrupt_events,
+            interrupt_events,
+        }
     }
 
-    /// The MAC with its clocks on, as `_clocks` shows. Nothing is written.
-    pub fn clocked<C>(self, _clocks: &C) -> Unreset<P>
+    /// The MAC with its clocks on, as `clocks` shows. Nothing is written.
+    ///
+    /// The states behind it are values and hold no borrow of `clocks`. Who switches them on keeps them on until the MAC
+    /// is off again ([`Unreset::off`], [`AtReset::off`]), and says so where it says of `C` that it is the proof
+    /// (`StandsByStates`).
+    pub fn clocked<C>(self, clocks: &C) -> Unreset<P>
     where
-        P: StandsOn<clocks::Mac, C> + StandsOn<clocks::Bus, C>,
+        P: StandsOn<clocks::Mac, C> + StandsByStates<clocks::Bus, C>,
     {
-        Unreset(self.0)
+        let Self {
+            words,
+            second_interrupt_events,
+            interrupt_events,
+        } = self;
+        Unreset(Mac::of(
+            words.by_states(clocks),
+            interrupt_events,
+            second_interrupt_events.by_states(clocks),
+        ))
+    }
+
+    /// `mac` taken as at rest, for a run over a journal: nothing is written for it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_modelled(mac: Mac<P>) -> Self {
+        Self::at_rest(mac)
+    }
+
+    /// `mac` at rest.
+    fn at_rest(mac: Mac<P>) -> Self {
+        let Mac {
+            words,
+            interrupt_events,
+            second_interrupt_events,
+        } = mac;
+        Self::of(
+            Shut::new(words),
+            interrupt_events,
+            Shut::new(second_interrupt_events),
+        )
     }
 }
 
 impl<P: Placement> Unreset<P> {
     /// The MAC let go as its clocks left it, before they go off.
     pub fn off(self) -> Off<P> {
-        Off(self.0)
+        Off::at_rest(self.0)
     }
 
     /// The block's first reset since its clocks came on.
@@ -243,16 +295,19 @@ impl<P: Placement> AtReset<P> {
     /// (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`), and nothing of the MAC is asked before the
     /// walker is off. The vendor clears it right after the reset and again in `mac_txrx_init`'s
     /// suffix, and so does [`Ready::configure`] again.
-    pub fn start(self, walker: &mut ReceiveWalker<P>) -> Starting<P> {
+    pub fn start(self, walker: &mut ReceiveWalker<P>) -> Starting<P>
+    where
+        P: ShowsItsBus,
+    {
         let Self(mut mac) = self;
-        walker.edge();
+        walker.opened(&mac).edge();
         mac.request_cold_start();
         Starting(mac)
     }
 
     /// The MAC let go as its reset left it, to be reset first when its clocks come on again.
     pub fn off(self) -> Off<P> {
-        Off(self.0)
+        Off::at_rest(self.0)
     }
 }
 
@@ -291,7 +346,10 @@ impl<P: Placement> Ready<P> {
         beside: &mut B,
         addresses: Addresses,
         units: RxUnitsPerInterrupt,
-    ) -> Prepared<P> {
+    ) -> Prepared<P>
+    where
+        P: ShowsItsBus,
+    {
         let Self(mut mac) = self;
         // The handshake is complete, but no receive addresses or ring exist yet.
         // Keep the core held throughout configuration and the first BASE write.
@@ -301,7 +359,7 @@ impl<P: Placement> Ready<P> {
         mac.init_txrx_prefix();
         mac.init_txrx_callbacks(beside.delay());
         mac.init_txrx_suffix();
-        walker.clear_enable();
+        walker.opened(&mac).clear_enable();
 
         // Complete four-queue direct/leaf transaction from `hal_init`.
         mac.init_receive_policies();
@@ -321,7 +379,7 @@ impl<P: Placement> Ready<P> {
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
         mac.init_last_rx_buffer();
 
-        beside.low_rate_off(BusClocked { _mac: &mac });
+        beside.low_rate_off(&mac);
         // REDUNDANT: the baseband's hang time again: the three callbacks above
         // wrote this value, and nothing between changes it. SOURCE(esp32s31): the pinned
         // `libpp.a`, whose `hal_mac_disable_low_rate` ends in
@@ -339,8 +397,8 @@ impl<P: Placement> Ready<P> {
 
         // Complete direct hal_init tail before its first COEX operation.
         mac.init_tail(units);
-        walker.enable_hw_beacon_reload();
-        beside.follow_slow_clock();
+        walker.opened(&mac).enable_hw_beacon_reload();
+        beside.follow_slow_clock(&mac);
 
         // Complete seventeen-edge COEX/PTI tail.
         mac.init_priorities(B::PRIORITIES);

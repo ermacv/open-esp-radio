@@ -52,6 +52,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SAR_I2C_RESET_SETTLE, SensorSupply,
 };
+use oer_soc_espressif_esp32s31_hal::radio::domain::WifiBusHeld;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
@@ -160,7 +161,7 @@ impl Run {
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
-        if let Err(failed) = ready(on.over(), with).await {
+        if let Err(failed) = ready(on.over_and_bus(), with).await {
             asked.give(Err(failed));
             return Err(mac.into());
         }
@@ -247,10 +248,13 @@ impl Run {
             Next::Channel(reply) => {
                 let channel = reply.question();
                 let tuned = match self.phase {
-                    Ok(Phase::Lent | Phase::Halted) => {
-                        tune(on.over(), phy_channel(channel), settled, with.observer)
-                            .map_err(|PhyFault| TuneFailed)
-                    }
+                    Ok(Phase::Lent | Phase::Halted) => tune(
+                        on.over_and_bus(),
+                        phy_channel(channel),
+                        settled,
+                        with.observer,
+                    )
+                    .map_err(|PhyFault| TuneFailed),
                     // RF may be open still (a temperature that was not read
                     // leaves it so): nothing more is asked of a PHY that failed.
                     Err(PhyFault) => Err(TuneFailed),
@@ -265,7 +269,7 @@ impl Run {
             Next::Pass => {
                 // Let go in the middle, a pass is due still.
                 drop(settled);
-                match track(on.over(), with).await {
+                match track(on.over_and_bus(), with).await {
                     Ok(outcome) => Turned::Tracked(Ok(outcome)),
                     Err(PhyFault) => {
                         self.phase = Err(PhyFault);
@@ -308,10 +312,10 @@ where
     }
 }
 
-/// RF open for a run and a due pass run, as the vendor asks for one at every
+/// RF open for a run, Wi-Fi's bus with it, and a due pass run, as the vendor asks for one at every
 /// enable.
 async fn ready<T, P, O>(
-    phy: &mut Phy<'_, '_, T, P>,
+    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
     with: &mut With<'_, '_, T, P, O>,
 ) -> Result<(), NoRadio>
 where
@@ -334,7 +338,7 @@ where
         Rf::Out => return Err(NoRadio::Registration),
     }
     match tracking_due(phy.state(), with.timer.now(), with.policy.tracking_period) {
-        Tracking::Due => track(phy, with)
+        Tracking::Due => track((phy, wifi), with)
             .await
             .map(|_outcome| ())
             .map_err(|PhyFault| NoRadio::Tracking),
@@ -361,7 +365,7 @@ where
 /// pass reads the temperature again where it restores the channel, and the first
 /// reading may have written the range.
 async fn track<T, P, O>(
-    phy: &mut Phy<'_, '_, T, P>,
+    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
     with: &mut With<'_, '_, T, P, O>,
 ) -> Result<PhyParamTrackingOutcome, PhyFault>
 where
@@ -377,14 +381,19 @@ where
         open.measure_temperature(with.sensor.settled(with.timer).await, &mut observer)?;
     let inputs = open.state().tracking_inputs(&measured, with.timer.now());
     let decided = measured.decide(with.policy.decide(&inputs));
-    let (_open, outcome) = open.track(with.sensor.settled(with.timer).await, observer, decided)?;
+    let (_open, outcome) = open.track(
+        with.sensor.settled(with.timer).await,
+        observer,
+        decided,
+        wifi,
+    )?;
     Ok(outcome)
 }
 
 /// The channel tuned, and the PHY's cap on the powers there. The MAC is quiet, or its core not
 /// open.
 fn tune<T, P, O>(
-    phy: &mut Phy<'_, '_, T, P>,
+    (phy, wifi): (&mut Phy<'_, '_, T, P>, &WifiBusHeld),
     channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
     sensor: Settled<'_, '_, SensorSupply<P>, T>,
     mut observer: O,
@@ -397,7 +406,7 @@ where
     let Rf::Open(open) = phy.rf() else {
         return Err(PhyFault);
     };
-    let open = open.select_channel(sensor, channel, &mut observer)?;
+    let open = open.select_channel(sensor, channel, wifi, &mut observer)?;
     Ok(open.channel_power_cap())
 }
 

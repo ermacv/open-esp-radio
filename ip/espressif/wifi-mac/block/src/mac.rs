@@ -103,8 +103,8 @@ pub struct Mac<P: Placement> {
 }
 
 impl<P: Placement> Mac<P> {
-    /// The MAC of its words, as a chip has them of its registers.
-    pub const fn of(
+    /// The MAC of its words, their clock on ([`Off::clocked`](crate::Off::clocked)).
+    pub(crate) const fn of(
         words: registers::MacWords<P>,
         interrupt_events: registers::InterruptEvents<P>,
         second_interrupt_events: registers::SecondInterruptEvents<P>,

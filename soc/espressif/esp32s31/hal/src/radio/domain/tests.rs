@@ -58,6 +58,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     let pulsed = with_domain(log, |mut domain| {
         domain.reset_wifi_mac_block(
             crate::radio::phy::PhyChannelWidth::Mhz40SecondaryBelow,
+            &super::WifiBusHeld::by_a_module(),
             |line| {
                 assert!(log.accesses().is_empty());
                 ResetLine::<resets::Mac>::assert(line);
@@ -118,8 +119,9 @@ fn the_last_take_down_is_the_one_recorded_last() {
 /// words alone.
 #[test]
 fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
-    use crate::radio::phy::registers::journal::{RegModemClkEn, modem_bus_clock, with_phy_module};
+    use crate::radio::phy::registers::journal::with_phy_module;
     use oer_portable_machine_model::{Direction, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::radio::{RegModemClkEn, modem_bus_clock};
     use oer_soc_espressif_esp32s31_testing_models::regions;
 
     let log = JournalLog::new(FromFacts);
@@ -240,7 +242,8 @@ fn wifi_s_low_power_clock_follows_the_rtc_s() {
                 .radio_phy
                 .peripherals
                 .modem_lpcon_power
-                .wifi();
+                .read(&())
+                .read_wifi_lp_clk_conf();
             (
                 word.clk_wifipwr_lp_sel_xtal32k(),
                 word.clk_wifipwr_lp_sel_osc_slow(),

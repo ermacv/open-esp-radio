@@ -615,13 +615,13 @@ impl Wifi {
     fn run(
         &mut self,
         phy: &mut Up<'_, '_>,
-        before: impl FnOnce(&'static Rig, &mut Up<'_, '_>),
-        during: impl FnOnce(&'static Rig, &mut Up<'_, '_>),
+        before: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>),
+        during: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>),
     ) {
         self.on(phy, |rig, on, mac| {
-            before(rig, on.over());
+            before(rig, on);
             let _lent: ResetMac<Placed> = on.first_reset(mac, PhyChannelWidth::Mhz20);
-            during(rig, on.over());
+            during(rig, on);
             let mac = on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20);
             mac.into()
         });
@@ -644,19 +644,21 @@ impl<T, E> From<Result<T, E>> for Op {
     }
 }
 
-fn tune(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
+fn tune(rig: &Rig, on: &mut On<'_, '_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
     let channel = Ghz2_4Channel::new(channel, ChannelWidth::Mhz20).expect("a channel");
+    let (phy, wifi) = on.over_and_bus();
     let Rf::Open(open) = phy.rf() else {
         panic!("RF is open");
     };
     sensor
         .settled(rig, |settled| {
-            open.select_channel(settled, phy_channel(channel), &mut NoopPhyObserver)
+            open.select_channel(settled, phy_channel(channel), wifi, &mut NoopPhyObserver)
         })
         .into()
 }
 
-fn track(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
+fn track(rig: &Rig, on: &mut On<'_, '_, '_>, sensor: &Sensor<'_>) -> Op {
+    let (phy, wifi) = on.over_and_bus();
     let Rf::Open(mut open) = phy.rf() else {
         panic!("RF is open");
     };
@@ -668,7 +670,9 @@ fn track(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
     let inputs = open.state().tracking_inputs(&measured, rig.time.now());
     let decided = measured.decide(POLICY.decide(&inputs));
     sensor
-        .settled(rig, |settled| open.track(settled, NoopPhyObserver, decided))
+        .settled(rig, |settled| {
+            open.track(settled, NoopPhyObserver, decided, wifi)
+        })
         .into()
 }
 
@@ -686,14 +690,14 @@ fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
     rig.alone(closed.wake()).into()
 }
 
-fn nothing(_: &'static Rig, _: &mut Up<'_, '_>) {}
+fn nothing(_: &'static Rig, _: &mut On<'_, '_, '_>) {}
 
 /// The first run after a registration: its pass is due at once.
 fn first_run(wifi: &mut Wifi, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) {
     wifi.run(
         phy,
-        |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-        |rig, phy| assert_eq!(tune(rig, phy, sensor, HOME), Op::Done),
+        |rig, on| assert_eq!(track(rig, on, sensor), Op::Done),
+        |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
     );
 }
 
@@ -717,10 +721,10 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-                        |rig, phy| {
-                            assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
-                            assert_eq!(tune(rig, phy, sensor, AWAY), Op::Done);
+                        |rig, on| assert_eq!(track(rig, on, sensor), Op::Done),
+                        |rig, on| {
+                            assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
+                            assert_eq!(tune(rig, on, sensor, AWAY), Op::Done);
                         },
                     );
                     assert_eq!(close(wifi.rig, phy, sensor), Op::Done);
@@ -729,8 +733,8 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
-                        |rig, phy| assert_eq!(tune(rig, phy, sensor, HOME), Op::Done),
+                        |rig, on| assert_eq!(wake(rig, on.over()), Op::Done),
+                        |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
             );
@@ -763,8 +767,8 @@ fn the_sensor_is_off_while_rf_is_closed() {
                 |wifi, phy, sensor| {
                     wifi.run(
                         phy,
-                        |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
-                        |rig, phy| assert_eq!(tune(rig, phy, sensor, HOME), Op::Done),
+                        |rig, on| assert_eq!(wake(rig, on.over()), Op::Done),
+                        |rig, on| assert_eq!(tune(rig, on, sensor, HOME), Op::Done),
                     );
                 },
             );
@@ -943,8 +947,8 @@ fn a_run_asked_again_at_once_finds_rf_open() {
         |_, hand| {
             hand.registered(|wifi, phy, sensor| {
                 first_run(wifi, phy, sensor);
-                wifi.run(phy, nothing, |rig, phy| {
-                    assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
+                wifi.run(phy, nothing, |rig, on| {
+                    assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
                 });
             });
         },
@@ -969,11 +973,11 @@ fn a_run_is_tracked_at_the_policy_s_period_until_its_halt() {
             hand.registered(|wifi, phy, sensor| {
                 wifi.run(
                     phy,
-                    |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-                    |rig, phy| {
-                        assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
-                        assert_eq!(track(rig, phy, sensor), Op::Done);
-                        assert_eq!(track(rig, phy, sensor), Op::Done);
+                    |rig, on| assert_eq!(track(rig, on, sensor), Op::Done),
+                    |rig, on| {
+                        assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
+                        assert_eq!(track(rig, on, sensor), Op::Done);
+                        assert_eq!(track(rig, on, sensor), Op::Done);
                     },
                 );
             });
@@ -1059,7 +1063,7 @@ fn a_failed_pass_before_a_run_is_named_and_takes_the_phy_down() {
                 first_run(wifi, phy, sensor);
                 rig.bus(Bus::Stuck);
                 wifi.on(phy, |rig, on, mac| {
-                    assert_eq!(track(rig, on.over(), sensor), Op::Failed);
+                    assert_eq!(track(rig, on, sensor), Op::Failed);
                     mac.into()
                 });
             });
@@ -1083,10 +1087,10 @@ fn a_failed_first_channel_brings_the_mac_home_by_its_reset() {
         |rig, hand| {
             hand.registered(|wifi, phy, sensor| {
                 wifi.on(phy, |_, on, mac| {
-                    assert_eq!(track(rig, on.over(), sensor), Op::Done);
+                    assert_eq!(track(rig, on, sensor), Op::Done);
                     let _lent = on.first_reset(mac, PhyChannelWidth::Mhz20);
                     rig.bus(Bus::Stuck);
-                    assert_eq!(tune(rig, on.over(), sensor, HOME), Op::Failed);
+                    assert_eq!(tune(rig, on, sensor, HOME), Op::Failed);
                     on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20).into()
                 });
             });
@@ -1113,7 +1117,7 @@ fn a_start_that_fails_at_the_mac_ends_the_registration() {
             for _ in 0..2 {
                 hand.registered(|wifi, phy, sensor| {
                     wifi.on(phy, |_, on, mac| {
-                        assert_eq!(track(rig, on.over(), sensor), Op::Done);
+                        assert_eq!(track(rig, on, sensor), Op::Done);
                         let _lent = on.first_reset(mac, PhyChannelWidth::Mhz20);
                         on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20).into()
                     });
@@ -1141,11 +1145,11 @@ fn a_mac_that_comes_home_unasked_for_a_channel_ends_the_run() {
         |rig, hand| {
             hand.registered(|wifi, phy, sensor| {
                 wifi.on(phy, |_, on, mac| {
-                    assert_eq!(track(rig, on.over(), sensor), Op::Done);
+                    assert_eq!(track(rig, on, sensor), Op::Done);
                     on.first_reset(mac, PhyChannelWidth::Mhz20).into()
                 });
-                wifi.run(phy, nothing, |rig, phy| {
-                    assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
+                wifi.run(phy, nothing, |rig, on| {
+                    assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
                 });
             });
         },
@@ -1171,11 +1175,11 @@ fn a_failed_move_takes_the_phy_down_after_the_mac_is_home() {
             hand.registered(|wifi, phy, sensor| {
                 wifi.run(
                     phy,
-                    |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-                    |rig, phy| {
-                        assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
+                    |rig, on| assert_eq!(track(rig, on, sensor), Op::Done),
+                    |rig, on| {
+                        assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
                         rig.bus(Bus::Stuck);
-                        assert_eq!(tune(rig, phy, sensor, AWAY), Op::Failed);
+                        assert_eq!(tune(rig, on, sensor, AWAY), Op::Failed);
                     },
                 );
             });
@@ -1207,11 +1211,11 @@ fn a_failed_pass_in_a_run_asks_the_port_for_a_stop() {
             hand.registered(|wifi, phy, sensor| {
                 wifi.run(
                     phy,
-                    |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
-                    |rig, phy| {
-                        assert_eq!(tune(rig, phy, sensor, HOME), Op::Done);
+                    |rig, on| assert_eq!(track(rig, on, sensor), Op::Done),
+                    |rig, on| {
+                        assert_eq!(tune(rig, on, sensor, HOME), Op::Done);
                         rig.bus(Bus::Stuck);
-                        assert_eq!(track(rig, phy, sensor), Op::Failed);
+                        assert_eq!(track(rig, on, sensor), Op::Failed);
                     },
                 );
             });

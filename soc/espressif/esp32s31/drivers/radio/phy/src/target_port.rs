@@ -32,6 +32,7 @@ pub use radio_lifecycle::{
 #[cfg(test)]
 mod journal_tests;
 
+use oer_soc_espressif_esp32s31_hal::radio::domain::{LentGrant, LentRequest};
 use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyAccess};
 
 /// The maintaining owner's PHY grant-protect request.
@@ -59,14 +60,14 @@ const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority =
 /// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
 /// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::domain::Protecting)).
 pub(crate) struct Arbiter<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
-    pub(crate) oer_ip_espressif_coex_block::grant_protect::Clocked<'c, P::Coex>,
+    pub(crate) LentGrant<'c, P>,
 );
 
-impl<P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces> PhyGrantProtectPort
-    for Arbiter<'_, P>
+impl<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces> PhyGrantProtectPort
+    for Arbiter<'c, P>
 {
     type Protected<'a>
-        = oer_ip_espressif_coex_block::grant_protect::Requested<'a, P::Coex>
+        = LentRequest<'a, 'c, P>
     where
         Self: 'a;
 

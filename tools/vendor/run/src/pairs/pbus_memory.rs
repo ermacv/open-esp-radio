@@ -2,12 +2,13 @@
 //! the bounds of its twelve groups, against [`pbus_memory`].
 
 use oer_analysis_journal_run::planes::Mark;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_memory;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::regions::fe;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// The one case: the function takes nothing.
@@ -46,7 +47,7 @@ fn run_ours<'c>(
 }
 
 /// The six words of the groups' bounds.
-const BOUNDS: [Offset; 6] = [
+pub(super) const BOUNDS: [Offset; 6] = [
     Offset::new(0x854),
     Offset::new(0x858),
     Offset::new(0x85c),
@@ -54,20 +55,6 @@ const BOUNDS: [Offset; 6] = [
     Offset::new(0x864),
     Offset::new(0x868),
 ];
-
-/// The word of the bounds that `step` accesses in `direction`.
-fn of_bounds(step: &Step, direction: Direction) -> Option<Offset> {
-    match step {
-        Step::Access(access)
-            if access.region == fe::REGION
-                && access.direction == direction
-                && BOUNDS.contains(&access.offset) =>
-        {
-            Some(access.offset)
-        }
-        _ => None,
-    }
-}
 
 /// How ours differs from the vendor's `phy_set_pbus_mem`, computed from the vendor's steps: the
 /// vendor's, but
@@ -81,15 +68,5 @@ fn of_bounds(step: &Step, direction: Direction) -> Option<Offset> {
 /// SOURCE: ROM_REV0_PHY_SET_PBUS_MEM, ROM_REV0_PHY_SET_PBUS_REG; the owner's word: `CLAUDE.md`, "Set
 /// up, take down" (nothing that a set-up read is kept in order to write it back).
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let next = vendor.iter().skip(1).map(Some).chain([None]);
-    vendor
-        .iter()
-        .zip(next)
-        .filter(|(step, next)| {
-            of_bounds(step, Direction::Read).is_none_or(|read| {
-                next.and_then(|next| of_bounds(next, Direction::Write)) == Some(read)
-            })
-        })
-        .map(|(step, _)| *step)
-        .collect()
+    left_out(vendor, &BOUNDS.map(|bound| Gone::Read((fe::REGION, bound))))
 }

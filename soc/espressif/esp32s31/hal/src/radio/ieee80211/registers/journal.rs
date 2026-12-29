@@ -9,11 +9,6 @@ use crate::radio::places::journal::JournalPlaces;
 /// The DMA memory of the image that a journal's run stands for.
 pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
 
-/// The word of the modem's power bank by which a TSF is asked to take the load words.
-pub const TSF_LOAD_REQUEST: oer_portable_values_address_space::Offset = oer_portable_machine_model::offset!(
-    oer_ip_espressif_modem_pwr_block::registers::tsf_load_control::OFFSET
-);
-
 /// Lend `run` the Wi-Fi MAC's registers over `log`.
 pub fn with_mac<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
@@ -61,21 +56,6 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
 ) -> crate::radio::ieee80211::client::WifiOff<JournalPlaces<'l, A, M>> {
     crate::radio::ieee80211::client::WifiOff::of_registers(
         RadioAccess::hooked(log)
-            .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of(mac.into_modelled())),
-    )
-}
-
-/// The MAC's words over what names one of them to the journal: a test of a layer that has no PAC names them so.
-pub fn mac_words(
-    at: &oer_portable_machine_model::Probe,
-) -> oer_ip_espressif_wifi_mac_block::registers::MacWords<
-    oer_portable_machine_mmio::hook::Hooked<
-        '_,
-        oer_portable_machine_model::Probe,
-        oer_soc_espressif_esp32s31_pac::instances::WifiMac,
-    >,
-> {
-    oer_ip_espressif_wifi_mac_block::registers::MacWords::new(
-        oer_portable_machine_mmio::Block::hooked(at),
+            .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of_modelled(mac.into_modelled())),
     )
 }

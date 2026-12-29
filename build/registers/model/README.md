@@ -620,11 +620,10 @@ load is not answered. Its sources show that, a board's record or the vendor's ow
 the bus clock; a role's name does not. One gate alone of an instance says it, and an instance without it
 says nothing of its registers behind a shut gate. A part with a word there is given out
 shut (`oer_portable_machine_mmio::Shut`): it has no access without the proof that the gate is open, a value for which
-the gate's owner says that it is the proof of this instance (`StandsOn` of the role's type, `<unit>::clocks::<Role>`).
+the gate's owner says that it is the proof of this instance (`StandsOn` of the role's type, `<unit>::clocks::<Role>`). A block that goes through states by value says so of the proof (`StandsByStates`).
 `ownership::gates` names the role's type by the instance, for the gate's owner, who knows no unit.
 The part of an interrupt's handler is given out open: its line is open only while the block's owner holds the proof.
-The policy's `not-shut-yet` names the instances whose parts are given out open all the same, a debt that no
-instance joins; a name without such a part is refused. A reset's row may say `registers = { sources = [..] }`: the
+A reset's row may say `registers = { sources = [..] }`: the
 line, held, puts the instance's registers at their reset values, all of them but those that state
 `stands-through-reset` ([block types](../shape/README.md)). Where several lines of an instance say it, no source
 says that one alone does it, and they erase it together. The test journal has both ([the register journal](../../../portable/machine/model/README.md)).

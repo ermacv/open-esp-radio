@@ -317,15 +317,6 @@ impl<const PEERS: usize> QueueSet<PEERS> {
             .remove(queue.peer.index());
     }
 
-    /// The queues of both.
-    #[must_use]
-    pub(crate) fn both(mut self, other: &Self) -> Self {
-        for (peers, others) in self.0.iter_mut().zip(&other.0) {
-            *peers = peers.and(*others);
-        }
-        self
-    }
-
     /// The set without the queues of `other`.
     #[must_use]
     pub(crate) fn less(mut self, other: &Self) -> Self {
@@ -381,8 +372,8 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         core::iter::from_fn(move || taken(&mut left, &tids))
     }
 
-    /// The queues of `category` of both, by peer and TID: what [`Self::both`] has of it, and none of its
-    /// other categories is worked out.
+    /// The queues of `category` that both have, by peer and TID. None of the other categories is worked
+    /// out.
     pub(crate) fn each_of_both(
         &self,
         other: &Self,
@@ -396,6 +387,18 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     /// Its queues, by peer and TID.
     pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
         let mut left = self.0;
+        core::iter::from_fn(move || taken(&mut left, &WmmUserPriority::ALL))
+    }
+
+    /// The queues that both have, by peer and TID.
+    pub(crate) fn each_both(
+        &self,
+        other: &Self,
+    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
+        let mut left = self.0;
+        for (peers, others) in left.iter_mut().zip(&other.0) {
+            *peers = peers.and(*others);
+        }
         core::iter::from_fn(move || taken(&mut left, &WmmUserPriority::ALL))
     }
 

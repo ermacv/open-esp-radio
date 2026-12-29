@@ -36,7 +36,7 @@ fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
                 .set_rx_beacon_pti(first.expect("a priority"), second.expect("a priority"));
         },
         |registers| {
-            let runtime = &mut registers.power.words;
+            let runtime = &mut registers.power;
             runtime.modify_rx_beacon_pti(|w| {
                 w.set_pti(U32::constant::<5>());
             });
@@ -61,10 +61,10 @@ fn the_beacon_s_time_is_its_window_then_the_time_s_second_octet() {
         },
         |registers| {
             let power = &mut registers.power;
-            power.words.modify_rx_beacon_time_low(|w| {
+            power.modify_rx_beacon_time_low(|w| {
                 w.set_value(0x1234);
             });
-            power.words.modify_rx_beacon_time_high(|w| {
+            power.modify_rx_beacon_time_high(|w| {
                 w.set_value(0xcd);
             });
         },
@@ -76,7 +76,7 @@ fn the_beacon_s_clear_asks_for_the_beacon_alone() {
     same(
         |registers| registers.power.clear_rx_beacon_pti(),
         |registers| {
-            registers.power.words.modify_clear_request(|w| {
+            registers.power.modify_clear_request(|w| {
                 w.set_rx_beacon();
             });
         },

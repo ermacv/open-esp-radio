@@ -376,7 +376,26 @@ wake's calibration is a level of that view's, `Clocked::calibrating`:
 a guard that holds the PHY calibration module's clocks, lends the registers, and whose destructor releases them whatever
 the calibration's outcome. Its loan says so in its type (`WithCalibration`,
 `radio::owner::CalibrationAccess`): what reaches the baseband's receive block,
-which answers no load without those clocks, takes no other; the hold and the release are the module's own,
+which answers no load without those clocks, takes no other.
+
+The registers of a block whose gate the facts name are given out shut (`mmio`'s `Shut`), and each owner of a gate has a
+value that opens them (`radio::places` says of which blocks):
+
+| Proof | Made by | Opens |
+|---|---|---|
+| `ModemBusHeld` | the accounting's first hold of anything, which opens the modem's register bus; its last release takes it | the clocks' low-power side (`MODEM_LPCON`) |
+| `WithPhy` | the loan of the PHY's module | the front end, and the tick in `MODEM_LPCON` |
+| `WithCalibration` | the calibration guard's loan | the baseband's receive block |
+| `WithCoexistence` | the loan of a pass's guard (`Protecting`) | the PHY's timer of the arbiter |
+| `WifiBusHeld` | the calibration guard's loan, and Wi-Fi's level (`WifiOn::over_and_bus`) | the words in the MAC's block that Wi-Fi shares with the PHY |
+| `WifiPowered` | Wi-Fi's level as it comes up | the MAC, by value for the length of its states |
+| `WithMac` | a MAC with its clocks on | Wi-Fi's words of `MODEM_PWR`, the receiver of the low rates |
+
+A device of the PHY's is lent by value for as long as the loan is borrowed (`radio::phy::pbus` and those beside it). The
+MAC goes through its states by value: that it is at rest before its clocks go is held by its level, whose body has to
+give it back, and a body that is let go drops it before the level's guard ends.
+
+The hold and the release are the module's own,
 no caller's. The domain, the module and
 the loans take a placement (the chip's by default): `test-support`'s
 `registers::journal::with_phy_module` places a domain over a journal

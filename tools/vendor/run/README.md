@@ -198,6 +198,10 @@ names of its stated differences, and its expectation.
   pair's module, every other step the vendor's exactly. It is never a list
   written out by hand, and nothing of a pair lies in the product: the
   procedure carries no mark.
+- **A step of the vendor's that ours leaves out is named whole** (`pairs::left_out`): its place, whether it is read or
+  written, which bits a write clears and which it sets, in the vendor's order, each as often as it comes. A read's value
+  is the hardware's and is no part of the name. A named step that the vendor makes no more stands in the expectation
+  (`Step::Lacks`), and another one in its place or one more stays there, so the pair parts.
 - **Steps of ours's own** (`Step::Own`): where the departure is another way to the
   same result, the expectation says so for the steps that differ, and says
   behind it what they leave (`Step::Ends`): each word and each analog register by
@@ -259,6 +263,7 @@ another.
 | `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::begin_cold_start`, `StartingMac::look`, `ReadyMac::configure`, `PreparedMac::open` | the walker is off first; the core is held; the first bank opens last and for the causes with a handler alone, the second stays closed; the receive buffers' words and two shared words are their owners', and of the first the MAC's two limits hold the image's DMA memory, where the vendor's hold the whole SRAM; the powers are written behind the preparation, before the core opens; reads nothing takes are left out; the interface addresses follow and both contexts are closed; the wait for the ready edge has a bound |
 | `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
+| `mac-stop-over-zeros` | the same | the same | the same, from words that are zeros but for the handshake's answer: what the vendor's steps set shows here, as what they clear shows from ones |
 | `ring-published` | libpp's `mac_rxbuf_init`, its pointer to the first descriptor given | `RxRing::publish_cold` | the MAC's two limits are round the image's DMA memory, where the vendor's are round the whole SRAM |
 | `foreign-words` | what libpp's `hal_init` does to the words of the MAC's block that its reset clears and others own, and its discarded read of the baseband's; one case a width of the channel | `WifiOn::first_reset`, behind the pulse | the channel's nibble is written first, behind each reset |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `TxQueues::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
@@ -274,9 +279,9 @@ another.
 | `scan-rule` | libpp's `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: a station's rule in a scan in the order of `wifi_set_rx_policy`, case three, which is read and not run; a station without a network, and one of a network | `LinkWrites::change_receive` | the BSSID of a station's network is published before its scan |
 | `station-rule-end` | libpp's `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`, of the station: its rule's end in the order of `wifi_set_rx_policy`, case two, which is read and not run | `LinkWrites::end_receive` | the BSSID's words are zeros behind its closed match |
 | `tx-priorities` | libpp's `hal_set_tx_pti`, on the first queue and the last | `Open::set_tx_pti` | none |
-| `beacon-priorities` | libpp's `hal_set_rx_beacon_pti` | `WifiPowerWords::set_rx_beacon_pti` | none |
-| `beacon-time` | libpp's `hal_set_rx_beacon_time` | `WifiPowerWords::set_rx_beacon_time` | none |
-| `beacon-priorities-cleared` | libpp's `hal_clear_rx_beacon_pti` | `WifiPowerWords::clear_rx_beacon_pti` | none |
+| `beacon-priorities` | libpp's `hal_set_rx_beacon_pti` | `WifiWords::set_rx_beacon_pti` | none |
+| `beacon-time` | libpp's `hal_set_rx_beacon_time` | `WifiWords::set_rx_beacon_time` | none |
+| `beacon-priorities-cleared` | libpp's `hal_clear_rx_beacon_pti` | `WifiWords::clear_rx_beacon_pti` | none |
 | `interface-edca` | libpp's `hal_mac_tx_config_edca`, the queue's one set as a station's join leaves it, for a station's frame and for an access point's | `TxQueues::configure_edca` | an access point's frame contends by its own set, not by the station's |
 | `systimer-target` | the ROM's `systimer_hal_set_alarm_target`, its conversion of a time given as the identity | the unit's `Target0`, its `AlarmTarget::load` | the comparator is not switched off around its load; the target's words are read, and their bits without a field kept |
 | `rate-evaluated` | `rcUpdateRate` over a controller laid as memory, an HE link's, in twenty-one states | the rate policy's `RateControlState::evaluate` | it is evaluated as an exchange ends, not as the next frame is picked; an SNR below zero gives nothing of the share back; each peer counts its own evaluations |

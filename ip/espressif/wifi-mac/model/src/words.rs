@@ -40,3 +40,7 @@ pub const KEY_TABLE: Offset = offset!(wifi_mac::entry_peer_low::OFFSET);
 /// The key table's words.
 pub const KEY_TABLE_WORDS: usize =
     wifi_mac::entry_peer_low::COUNT * wifi_mac::entry_peer_low::STRIDE / 4;
+/// The word that a tuning writes: the primary channel's place and the smallest powers.
+pub const CHANNEL: Offset = offset!(wifi_mac::channel_tx_offset_control::OFFSET);
+/// The primary 20 MHz channel's place in [`CHANNEL`].
+pub const PRIMARY_PLACE: u32 = wifi_mac::channel_tx_offset_control::PRIMARY_20_CHANNEL_OFFSET_MASK;

@@ -13,10 +13,6 @@ use serde::Deserialize;
 pub struct PolicyFile {
     /// The root's `chip`.
     pub chip: String,
-    /// The instances whose registers stand behind a gate and whose parts are given out open all the same: a debt,
-    /// which no instance joins.
-    #[serde(default)]
-    pub not_shut_yet: Vec<String>,
     #[serde(default)]
     pub partitions: Vec<Partition>,
     #[serde(default)]

@@ -15,9 +15,6 @@ impl oer_portable_machine_mmio::Instance for Unit {
     const BYTES: usize = SIZE;
 }
 
-/// The block's clock, which a journal's memory does not ask for.
-struct Clock;
-
 type Log = JournalLog<OneBlock, Withdrawn>;
 
 /// The guard ends here.
@@ -40,9 +37,8 @@ fn the_request_stands_as_long_as_its_guard() {
             |log| {
                 log.fill(fill);
                 let mut timer = timer(log);
-                let mut clocked = timer.clocked(&Clock);
                 assert_eq!(log.accesses(), []);
-                let requested = clocked.request(Priority::constant::<9>());
+                let requested = timer.request(Priority::constant::<9>());
                 log.mark(Withdrawn);
                 drop(requested);
             },

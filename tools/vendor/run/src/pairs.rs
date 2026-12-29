@@ -28,12 +28,12 @@ use oer_portable_machine_model::{
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::OnTheBus;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::ReadWrite;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
@@ -61,6 +61,7 @@ pub mod interface_edca;
 pub mod interface_end;
 pub mod key_end;
 mod key_installed;
+mod left_out;
 pub mod mac_address;
 pub mod mac_interrupt;
 pub mod mac_quiet;
@@ -156,6 +157,9 @@ pub enum Step {
     Own,
     /// What the steps of [`Self::Own`] leave a word or an analog register at.
     Ends(End),
+    /// In an expectation alone: a step that ours leaves out and the vendor makes no more, so that the pair
+    /// parts on it ([`left_out::left_out`]).
+    Lacks(left_out::Gone),
 }
 
 /// What a stretch of steps leaves a place that it writes: its last value.
@@ -281,6 +285,7 @@ impl Step {
             Self::Answer(value) => format!("answer {value}"),
             Self::Own => "steps of ours's own".to_owned(),
             Self::Ends(end) => end.text(),
+            Self::Lacks(gone) => format!("the vendor's {}, which it does not make", gone.text()),
         }
     }
 }
@@ -1107,6 +1112,8 @@ pub enum Paired {
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
     MacStop,
+    /// The same, of a MAC whose words are zeros.
+    MacStopOverZeros,
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
@@ -1167,7 +1174,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 61] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1203,6 +1210,7 @@ impl Paired {
         Self::MacStart,
         Self::MovePowers,
         Self::MacStop,
+        Self::MacStopOverZeros,
         Self::MacTxProgram,
         Self::BeaconQueue,
         Self::RxAgreementAdded,
@@ -1268,6 +1276,7 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
+            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::BeaconQueue => mac_tx_program::BEACON.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
@@ -1334,6 +1343,7 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
+            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::BeaconQueue => mac_tx_program::BEACON.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
@@ -1402,6 +1412,7 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
+            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::BeaconQueue => mac_tx_program::BEACON.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
@@ -1468,6 +1479,7 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
+            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::BeaconQueue => mac_tx_program::BEACON.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
@@ -1534,6 +1546,7 @@ impl Paired {
             Self::MacStart => mac_start::PAIR.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
+            Self::MacStopOverZeros => mac_stop::OVER_ZEROS.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::BeaconQueue => mac_tx_program::BEACON.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
@@ -1696,6 +1709,11 @@ impl Paired {
             Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::MacStopOverZeros => {
+                report(&mac_stop::OVER_ZEROS, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

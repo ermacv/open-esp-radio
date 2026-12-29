@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_bb_block::{
 use oer_portable_machine_model::{JournalLog, OneBlock};
 use oer_portable_values_bounded::bits::U32;
 
-use super::on_journal::{Clock, on_journal, same};
+use super::on_journal::{on_journal, same};
 
 /// `index` as the fields hold it.
 fn seven(index: usize) -> U32<7> {
@@ -53,7 +53,7 @@ fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
     // SOURCE(esp32s31): ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update`).
     same(
         |bb| {
-            bb.receiver_agc.clocked(&Clock).update(&mut bb.agc);
+            bb.receiver_agc.update(&mut bb.agc);
         },
         |bb| {
             bb.receiver_agc.write_word_1070_opaque(|w| {
@@ -289,9 +289,7 @@ fn the_11b_optimization_writes_its_values() {
     // SOURCE(esp32s31): ROM_REV0_PHY_AGC (`phy_rx_11b_opt`), its enabling branch.
     same(
         |bb| {
-            bb.receiver_agc
-                .clocked(&Clock)
-                .enable_11b_optimization(&mut bb.agc);
+            bb.receiver_agc.enable_11b_optimization(&mut bb.agc);
         },
         |bb| {
             bb.agc.modify_rx_11b_path_control_0(|w| {
