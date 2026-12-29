@@ -22,11 +22,9 @@
 //! (HW_S31_TX_DC_PARABOLA_NEIGHBOURS_20261226).
 
 use core::num::NonZeroU32;
+use oer_ip_espressif_fe_block::power_detector::SarCode;
 
-use crate::tx::{
-    dc_offset::{CodeDistance, DcoMove, TransmitDcCode},
-    sar::SarCode,
-};
+use crate::tx::dc_offset::{CodeDistance, DcoMove, TransmitDcCode};
 
 /// The distance between a fit's points, in codes. SOURCE: a
 /// replay of HW_S31_TX_DC_DENSE_SCAN_20261212: at 12, no triple of 12 000

@@ -112,7 +112,12 @@ fn each_point_reads_its_own_field() {
             || every_field_its_own as Answer,
             |log| {
                 read = on(log, &|hardware| {
-                    u32::from(hardware.pbus.read_result(PbusPoint::new(selector, path)))
+                    u32::from(
+                        hardware
+                            .pbus
+                            .read_result(PbusPoint::new(selector, path))
+                            .get(),
+                    )
                 });
             },
             |log| expected = on(log, &|hardware| field(hardware).get()),
@@ -141,7 +146,10 @@ fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
         for path in [PbusPath::First, PbusPath::Second] {
             let mut log = JournalLog::new(answers);
             let result = on_journal::on_journal(&mut log, 0, |hardware| {
-                hardware.pbus.read_result(PbusPoint::new(selector, path))
+                hardware
+                    .pbus
+                    .read_result(PbusPoint::new(selector, path))
+                    .get()
             });
             // One read of one word, a nine-bit result.
             let accesses = log.accesses();

@@ -93,10 +93,11 @@ const GROUPS: [&[u32]; 12] = [
 /// groups laid one after another from entry 0.
 pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
     // Every place is written below; group 0's empty boundary fills them first.
-    let filler = match PbusMemoryGroupBoundary::new(0, 0, 0) {
-        Some(boundary) => boundary,
-        None => panic!("group 0 is one of the twelve"),
-    };
+    let filler = PbusMemoryGroupBoundary::new(
+        Index::constant::<0>(),
+        Index::constant::<0>(),
+        Index::constant::<0>(),
+    );
     let mut boundaries = [filler; GROUPS.len()];
     // Each place in turn, walked as a slice: one group a place.
     let mut rest: &mut [PbusMemoryGroupBoundary] = &mut boundaries;
@@ -110,9 +111,9 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
             counted = others;
         }
         let last = first + size - 1;
-        *place = match PbusMemoryGroupBoundary::new(group, first, last) {
-            Some(boundary) => boundary,
-            None => panic!("a group of the twelve"),
+        *place = match (Index::new(group), Index::new(first), Index::new(last)) {
+            (Ok(group), Ok(first), Ok(last)) => PbusMemoryGroupBoundary::new(group, first, last),
+            _ => panic!("a group of the twelve, its entries in the memory"),
         };
         first += size;
         group += 1;

@@ -53,10 +53,10 @@ fn accumulator_transform_matches_reachable_mode_zero_equations() {
     assert_eq!(
         calculate_dc_iq_estimate(
             REQUEST,
-            PhyDcIqAccumulatorSnapshot {
-                i: 4001 * 64 * 2,
-                q: -(4001 * 64 * 3),
-                power: 4001 * 32,
+            DcIqAccumulatorSnapshot {
+                i: Accumulated::new(4001 * 64 * 2),
+                q: Accumulated::new(-(4001 * 64 * 3)),
+                power: Accumulated::new(4001 * 32),
             },
         ),
         PhyDcIqEstimate {

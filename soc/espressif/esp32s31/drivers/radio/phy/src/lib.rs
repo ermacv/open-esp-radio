@@ -137,7 +137,6 @@ pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
-pub use calibration::iq::IqCorrection;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;

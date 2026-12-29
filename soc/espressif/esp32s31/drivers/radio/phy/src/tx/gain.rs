@@ -81,7 +81,7 @@ pub struct Image<const N: usize> {
     pub(crate) seed: SeedRows,
     pub(crate) gains: [Gain; N],
     /// The transmit IQ correction.
-    pub(crate) config: crate::calibration::iq::IqCorrection,
+    pub(crate) config: oer_ip_espressif_fe_block::iq_correction::IqCorrection,
 }
 
 #[derive(Clone, Copy, Debug)]

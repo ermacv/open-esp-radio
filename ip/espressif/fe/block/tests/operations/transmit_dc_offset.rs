@@ -1,5 +1,6 @@
 //! The measurement of the transmitter's DC offset on the journal of register accesses, over its model.
 
+use oer_ip_espressif_fe_block::transmit_dc_offset::OffsetReads;
 use oer_ip_espressif_fe_model::{
     power_detector::SarScript,
     transmit_dc_offset::{Comparator, Measurement, TxDcScript},
@@ -63,7 +64,7 @@ fn a_cycling_comparator_is_high_within_its_window() {
         },
     ));
     let seen = on_journal(&mut log, 0, |hardware| {
-        [0; 6].map(|_: u8| hardware.baseband.sample_tx_dc_comparators()[0])
+        [0; 6].map(|_: u8| hardware.baseband.sample_tx_dc_comparators().i == OffsetReads::High)
     });
     // The comparators' two reads a sample: the I comparator's is the first
     // of each pair, after 0, 2, 4, 6, 8 and 10 reads.
@@ -95,7 +96,8 @@ fn a_measurement_reads_ready_and_its_comparators_as_its_script_says() {
         let comparators = [
             hardware.baseband.sample_tx_dc_comparators(),
             hardware.baseband.sample_tx_dc_comparators(),
-        ];
+        ]
+        .map(|read| [read.i, read.q].map(|reads| reads == OffsetReads::High));
         (before, ready, comparators)
     });
     assert_eq!(seen, (false, [false, true], [[true, false], [true, true]]));

@@ -2,16 +2,63 @@
 //! records of a gain's entry.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::{Index, bits::U32};
+use oer_portable_values_bounded::{
+    Index,
+    bits::{U8, U16, U32},
+};
 
-use crate::registers::PbusMemory;
+use crate::{iq_correction::IqCorrection, pbus::PathValue, registers::PbusMemory};
+
+/// A code of a DC point, the nine bits that the memory and PBUS have for it.
+pub type DcCode = U16<9>;
+
+/// The mixer's digital gain, three bits of a receive entry.
+pub type MixerDigitalGain = U8<3>;
+
+/// A receive gain as PBUS's commands and the memory take it: the gain's word from bit 12 on, the fine
+/// code from bit 4, the step below.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EncodedReceiveGain(u32);
+
+impl EncodedReceiveGain {
+    /// A place of a table past its last gain.
+    pub const UNSET: Self = Self(0);
+
+    /// The gain of the generator's `word`.
+    pub const fn new(word: u32) -> Self {
+        Self(word)
+    }
+
+    /// The word.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// How many bits of the fine code are set: what names the fine DC pair.
+    pub const fn fine_bits(self) -> usize {
+        ((self.0 >> 4) & 0x3f).count_ones() as usize
+    }
+}
+
+/// The codes of a transmit gain, as the vendor's three tables hold them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransmitGain {
+    /// The radio's setting (`gain_72`).
+    pub radio: u16,
+    /// The baseband's (`gain_64`).
+    pub baseband: u16,
+    /// The digital correction of what the two leave (`gain_32`).
+    pub digital: u8,
+}
 
 /// Parameter-dependent first PBUS table word (`phy_set_pbus_mem`).
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_MEM. ROM ORs the parameter byte, shifted
 /// to bit 9, into the fixed image without narrowing it first.
-pub const fn pbus_memory_parameter_002_data(parameter: u8) -> u32 {
-    0x0008_01ff | ((parameter as u32) << 9)
+pub const fn pbus_memory_parameter_002_data(receive_path: PathValue) -> u32 {
+    0x0008_01ff | ((receive_path.get() as u32) << 9)
 }
 
 /// Parameter-dependent group-eight PBUS table word (`phy_set_pbus_mem`).
@@ -21,8 +68,8 @@ pub const fn pbus_memory_parameter_002_data(parameter: u8) -> u32 {
 /// image is `0x0048_01ff` (`lui a4, 1152; addi a4, a4, 511` at
 /// `0x2f82488c`), which the vendor run's journal writes as `0x0048_11ff`
 /// with parameter 1.
-pub const fn pbus_memory_parameter_014_data(parameter: u8) -> u32 {
-    0x0048_01ff | ((parameter as u32) << 12)
+pub const fn pbus_memory_parameter_014_data(transmit_path: PathValue) -> u32 {
+    0x0048_01ff | ((transmit_path.get() as u32) << 12)
 }
 
 /// One packed PBUS-memory group boundary.
@@ -32,27 +79,22 @@ pub const fn pbus_memory_parameter_014_data(parameter: u8) -> u32 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PbusMemoryGroupBoundary {
     group: Index<12>,
-    first_entry: u8,
-    last_entry: u8,
+    first_entry: Index<256>,
+    last_entry: Index<256>,
 }
 
 impl PbusMemoryGroupBoundary {
-    /// The boundary of `group`, its first and last entries, when `group` is
-    /// one of the twelve: build it in a const item, which then refuses
-    /// another.
-    pub const fn new(group: u8, first_entry: u8, last_entry: u8) -> Option<Self> {
-        match Index::new(group as usize) {
-            Ok(group) => Some(Self {
-                group,
-                first_entry,
-                last_entry,
-            }),
-            Err(_) => None,
+    /// The boundary of `group`, its first and last entries.
+    pub const fn new(group: Index<12>, first_entry: Index<256>, last_entry: Index<256>) -> Self {
+        Self {
+            group,
+            first_entry,
+            last_entry,
         }
     }
 
     /// The group's first and last entries.
-    pub const fn entries(self) -> (u8, u8) {
+    pub const fn entries(self) -> (Index<256>, Index<256>) {
         (self.first_entry, self.last_entry)
     }
 }
@@ -107,25 +149,26 @@ impl PhyGainMemoryEntry {
     /// packing of the three data words.
     pub const fn generated_receive(
         index: TableMemoryIndex,
-        dc: [u16; 2],
-        index_dc: [u16; 2],
-        auxiliary: u16,
-        encoded_gain: u32,
-        mixer_digital_gain: u8,
-        parameter_002: u8,
+        dc: [DcCode; 2],
+        index_dc: [DcCode; 2],
+        auxiliary: IqCorrection,
+        encoded_gain: EncodedReceiveGain,
+        mixer_digital_gain: MixerDigitalGain,
+        receive_path: PathValue,
     ) -> Self {
-        let [dc_i, dc_q] = dc;
-        let [index_dc_i, index_dc_q] = index_dc;
+        let [dc_i, dc_q] = [dc[0].get(), dc[1].get()];
+        let [index_dc_i, index_dc_q] = [index_dc[0].get(), index_dc[1].get()];
+        let encoded_gain = encoded_gain.get();
         let data_0 = ((dc_i as u32) << 31)
             | ((dc_q as u32) << 13)
             | ((index_dc_q as u32) << 22)
-            | ((auxiliary as u32) & 0x1fff);
+            | ((auxiliary.word() as u32) & 0x1fff);
         let data_1 = (((encoded_gain >> 4) & 0x7f) << 20)
             | ((encoded_gain & 0x7) << 17)
             | ((index_dc_i as u32) << 8)
             | ((dc_i as u32) >> 1)
-            | ((mixer_digital_gain as u32) << 29);
-        let data_2 = ((parameter_002 as u32) >> 6)
+            | ((mixer_digital_gain.get() as u32) << 29);
+        let data_2 = ((receive_path.get() as u32) >> 6)
             | (((encoded_gain >> 15) & 0x7) << 5)
             | (((encoded_gain >> 12) & 0x7) << 2);
         Self {
@@ -137,12 +180,13 @@ impl PhyGainMemoryEntry {
     /// Encode one fixed-form receive-table initialization entry.
     ///
     /// SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM.
-    pub const fn receive_table(index: TableMemoryIndex, parameter_002: u8) -> Self {
+    pub const fn receive_table(index: TableMemoryIndex, receive_path: PathValue) -> Self {
+        let receive_path = receive_path.get() as u32;
         Self {
             words: [
                 RECEIVE_TABLE_DATA_0,
-                0x0201_0080 | ((parameter_002 as u32) << 29),
-                0x0000_00fc | ((parameter_002 as u32) >> 6),
+                0x0201_0080 | (receive_path << 29),
+                0x0000_00fc | (receive_path >> 6),
             ],
             index,
         }
@@ -154,27 +198,31 @@ impl PhyGainMemoryEntry {
     /// packing of the three data words.
     pub const fn transmit(
         index: TableMemoryIndex,
-        gain_72: u16,
-        gain_64: u16,
-        gain_32: u8,
-        seed: [u16; 4],
-        config: u16,
+        gain: TransmitGain,
+        seed: [DcCode; 4],
+        config: IqCorrection,
     ) -> Self {
-        let [seed_0, seed_1, seed_2, seed_3] = seed;
-        let data_0 = ((config as u32) & 0x1fff)
+        let TransmitGain {
+            radio,
+            baseband,
+            digital,
+        } = gain;
+        let [seed_0, seed_1, seed_2, seed_3] =
+            [seed[0].get(), seed[1].get(), seed[2].get(), seed[3].get()];
+        let data_0 = ((config.word() as u32) & 0x1fff)
             | ((seed_2 as u32) << 22)
             | ((seed_1 as u32) << 31)
             | ((seed_3 as u32) << 13);
         let data_1 = 0x1000_0000
             | ((seed_0 as u32) << 8)
             | ((seed_1 as u32) >> 1)
-            | ((((gain_64 as u32) >> 6) & 0xff) << 17)
-            | (((gain_72 as u32) & 0x7) << 31)
-            | (((gain_64 as u32) & 0x3f) << 20);
+            | ((((baseband as u32) >> 6) & 0xff) << 17)
+            | (((radio as u32) & 0x7) << 31)
+            | (((baseband as u32) & 0x3f) << 20);
         let data_2 = 0x0000_7f80
-            | (((gain_72 as u32) >> 1) & 0x3)
-            | (((gain_72 as u32) >> 1) & 0x1c)
-            | ((gain_32 as u32) << 15);
+            | (((radio as u32) >> 1) & 0x3)
+            | (((radio as u32) >> 1) & 0x1c)
+            | ((digital as u32) << 15);
         Self {
             words: [data_0, data_1, data_2],
             index,
@@ -201,8 +249,8 @@ impl TableMemoryIndex {
     /// `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`: the base byte read
     /// from `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` plus the entry's number,
     /// placed in the eight-bit `MEMORY_INDEX` field).
-    pub const fn after(self, offset: u8) -> Self {
-        Self(self.0.wrapping_add(offset))
+    pub const fn after(self, offset: Index<256>) -> Self {
+        Self(self.0.wrapping_add(offset.to_u8()))
     }
 
     /// The field's byte.
@@ -220,7 +268,7 @@ impl<P: Placement> PbusMemory<P> {
     pub fn set_group_boundary(&mut self, boundary: PbusMemoryGroupBoundary) {
         // Twelve groups halve to six words: the residue is the quotient itself.
         let word = Index::<6>::residue(boundary.group.get() / 2);
-        let (first, last) = (boundary.first_entry, boundary.last_entry);
+        let (first, last) = (boundary.first_entry.to_u8(), boundary.last_entry.to_u8());
         if boundary.group.get().is_multiple_of(2) {
             self.modify_group_boundary(word, |w| {
                 w.set_even_group_first_entry(first)
@@ -243,10 +291,8 @@ impl<P: Placement> PbusMemory<P> {
         self.write_data_0(|w| {
             w.set_value(data);
         });
-        let index =
-            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(command.0.get()).get();
-        let high =
-            oer_portable_values_bounded::bits::U8::<8>::field_u32::<8>(command.0.get()).get();
+        let index = U8::<8>::field_u32::<0>(command.0.get()).get();
+        let high = U8::<8>::field_u32::<8>(command.0.get()).get();
         self.modify_memory_command(|w| {
             w.set_memory_index(index)
                 .assign_gain_write_or_pbus_command_bit_8(high & 1 != 0)

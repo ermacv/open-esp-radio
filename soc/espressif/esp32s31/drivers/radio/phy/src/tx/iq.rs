@@ -14,13 +14,11 @@
 
 use crate::analog::dcode::DcodePair;
 use crate::tx::calibration::TxCapacitances;
-use crate::{
-    calibration::iq::IqCorrection,
-    tx::{
-        calibration::{PhyTxCalibrationParameters, ToneAttenuation},
-        power_detector::ReferenceCodes,
-    },
+use crate::tx::{
+    calibration::{PhyTxCalibrationParameters, ToneAttenuation},
+    power_detector::ReferenceCodes,
 };
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::tones::TxIqMismatchPolarity;
 use oer_ip_espressif_fe_block::{
     pbus::{ForceTest, PbusPoint},
@@ -107,7 +105,7 @@ const LOOPBACK_GAIN_FORCES: [ForceTest; 7] = [
     ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
     ForceTest::new(
         PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-        crate::analog::pbus::RX_PATH as u16,
+        crate::analog::pbus::RX_PATH.forced(),
     ),
     ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
     ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),

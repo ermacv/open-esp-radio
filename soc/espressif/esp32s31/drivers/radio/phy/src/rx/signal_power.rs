@@ -7,19 +7,7 @@
 //! squared magnitude of two signed sums of the four signal words.
 
 use crate::calibration::estimator::BinaryWindow;
-use oer_ip_espressif_fe_block::pbus::PhyClockPair;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhySignalPowerAccumulatorSnapshot {
-    /// PAC `SIGNAL_POWER_SUM_I`.
-    pub sum_i: i32,
-    /// PAC `SIGNAL_POWER_DIFFERENCE_I`.
-    pub difference_i: i32,
-    /// PAC `SIGNAL_POWER_DIFFERENCE_Q`.
-    pub difference_q: i32,
-    /// PAC `SIGNAL_POWER_SUM_Q`.
-    pub sum_q: i32,
-}
+use oer_ip_espressif_fe_block::{estimator::SignalPowerSnapshot, pbus::PhyClockPair};
 
 /// A received signal's linear power: a sum of two squares, on the scale of the estimator's window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -36,7 +24,7 @@ impl SignalPower {
 }
 
 /// The power of the four signal words over `window`.
-fn power(window: BinaryWindow, snapshot: PhySignalPowerAccumulatorSnapshot) -> SignalPower {
+fn power(window: BinaryWindow, snapshot: SignalPowerSnapshot) -> SignalPower {
     let sum = (window.scaled(snapshot.sum_i)).wrapping_add(window.scaled(snapshot.sum_q));
     let difference =
         (window.scaled(snapshot.difference_i)).wrapping_sub(window.scaled(snapshot.difference_q));
@@ -81,13 +69,5 @@ pub(crate) fn signal_power<
     }
     let words =
         oer_soc_espressif_esp32s31_hal::radio::phy::estimator(registers).read_signal_power();
-    Ok(power(
-        window,
-        PhySignalPowerAccumulatorSnapshot {
-            sum_i: words.sum_i,
-            difference_i: words.difference_i,
-            difference_q: words.difference_q,
-            sum_q: words.sum_q,
-        },
-    ))
+    Ok(power(window, words))
 }

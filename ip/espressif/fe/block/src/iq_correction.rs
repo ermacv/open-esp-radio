@@ -4,6 +4,62 @@ use oer_portable_machine_mmio::Placement;
 
 use crate::registers::Baseband;
 
+/// A correction of the I and Q paths' difference: a gain of -31 to 31 and a phase of -63 to 63,
+/// bounded once, where it is made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IqCorrection {
+    gain: i8,
+    phase: i8,
+}
+
+impl IqCorrection {
+    /// No correction, what stands before a calibration: its word is zero.
+    pub const NONE: Self = Self { gain: 0, phase: 0 };
+
+    /// The correction of `gain` and `phase`, each held to its bounds.
+    ///
+    /// SOURCE(esp32s31): libphy `phy_rfcal_txiq`, rev0 ROM `phy_rxiq_cover_mg_mp`.
+    pub const fn new(gain: i8, phase: i8) -> Self {
+        Self {
+            gain: held::<31>(gain),
+            phase: held::<63>(phase),
+        }
+    }
+
+    /// The gain, -31 to 31.
+    pub const fn gain(self) -> i8 {
+        self.gain
+    }
+
+    /// The phase, -63 to 63.
+    pub const fn phase(self) -> i8 {
+        self.phase
+    }
+
+    /// The word that the gain memory takes: the gain's six bits over the phase's seven, each the
+    /// low bits of its signed byte. It is the one packing here. The vendor has the receive
+    /// correction in another first, the gain's byte over the phase's, and converts it to this one
+    /// at the end of `phy_rxiq_cal_init`.
+    ///
+    /// SOURCE(esp32s31): libphy `phy_rfcal_txiq`.
+    pub const fn word(self) -> u16 {
+        ((self.gain.cast_unsigned() as u16 & 0x3f) << 7)
+            | (self.phase.cast_unsigned() as u16 & 0x7f)
+    }
+}
+
+/// `value`, or the nearer of the two bounds that lie `MOST` from zero.
+const fn held<const MOST: i8>(value: i8) -> i8 {
+    let least = const { MOST.wrapping_neg() };
+    if value > MOST {
+        MOST
+    } else if value < least {
+        least
+    } else {
+        value
+    }
+}
+
 impl<P: Placement> Baseband<P> {
     /// Enable both RX- and TX-IQ correction modes through two fresh RMWs.
     ///
@@ -108,31 +164,28 @@ impl<P: Placement> Baseband<P> {
         });
     }
 
-    /// Publish one signed TX-IQ gain coefficient using the ROM saturation.
-    pub fn set_tx_iq_gain_coefficient(&mut self, coefficient: i8) {
+    /// Publish the transmitter's correction, its gain and then its phase, each by a store of its own
+    /// with the ROM's saturation.
+    pub fn set_tx_iq_correction(&mut self, correction: IqCorrection) {
         self.modify_iq_correction_aux(|w| {
-            w.set_tx_iq_gain_coefficient_saturated(coefficient);
+            w.set_tx_iq_gain_coefficient_saturated(correction.gain);
         });
-    }
-
-    /// Publish one signed TX-IQ phase coefficient using the ROM saturation.
-    pub fn set_tx_iq_phase_coefficient(&mut self, coefficient: i8) {
         self.modify_iq_correction_aux(|w| {
-            w.set_tx_iq_phase_coefficient_saturated(coefficient);
+            w.set_tx_iq_phase_coefficient_saturated(correction.phase);
         });
     }
 
-    /// Publish one signed RX-IQ gain coefficient using the ROM truncation.
-    pub fn set_rx_iq_gain_coefficient(&mut self, coefficient: i8) {
+    /// Publish the receiver's correction, its gain and then its phase, each by a store of its own
+    /// with the ROM's truncation.
+    pub fn set_rx_iq_correction(&mut self, correction: IqCorrection) {
         self.modify_iq_correction_control(|w| {
-            w.set_rx_iq_gain_coefficient_low_bits(coefficient);
+            w.set_rx_iq_gain_coefficient_low_bits(correction.gain);
         });
-    }
-
-    /// Publish one signed RX-IQ phase coefficient using the ROM truncation.
-    pub fn set_rx_iq_phase_coefficient(&mut self, coefficient: i8) {
         self.modify_iq_correction_control(|w| {
-            w.set_rx_iq_phase_coefficient_low_bits(coefficient);
+            w.set_rx_iq_phase_coefficient_low_bits(correction.phase);
         });
     }
 }
+
+#[cfg(test)]
+mod tests;
