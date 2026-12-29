@@ -463,3 +463,23 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
     });
     assert_eq!(results, [0x105, 0x07f]);
 }
+
+/// Busy for so many reads behind each command, whatever the time, and idle before the first.
+#[test]
+fn a_bus_busy_for_reads_counts_them_behind_each_command() {
+    let mut devices = Devices::new(EstimatorScript::QUIET);
+    devices.pbus = Pbus::new(PbusScript::BusyReads(2));
+    let mut log = JournalLog::new(devices);
+    let busy = on_journal(&mut log, 0, |hardware| {
+        let bus = &mut hardware.pbus;
+        let before = bus.is_busy();
+        let behind = [1, 2].map(|value| {
+            bus.publish_command(ForceTest::new(LEVEL, value));
+            let busy = [(); 4].map(|()| bus.is_busy());
+            bus.clear_transaction();
+            busy
+        });
+        (before, behind)
+    });
+    assert_eq!(busy, (false, [[true, true, false, false]; 2]));
+}

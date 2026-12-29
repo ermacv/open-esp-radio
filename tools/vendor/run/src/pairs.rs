@@ -60,6 +60,7 @@ pub mod he_packet_padding;
 pub mod he_rts_threshold;
 pub mod interface_edca;
 pub mod interface_end;
+pub mod iq_est_enable;
 pub mod key_end;
 mod key_installed;
 mod left_out;
@@ -1119,6 +1120,7 @@ pub enum Paired {
     /// `phy_xpd_rf_new` against our power-off of the RF circuits.
     XpdRf,
     /// `phy_set_chan_freq_hw_init`, the frequency's registers, its table and its commands, against ours.
+    IqEstEnable,
     FrequencyTable,
     /// `phy_pbus_rx_dco_cal`, the RX DC offset's calibration, against the hold of its control field.
     DcoWhole,
@@ -1252,12 +1254,13 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 65] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
         Self::DisHwSetFreq,
         Self::XpdRf,
+        Self::IqEstEnable,
         Self::FrequencyTable,
         Self::DcoWhole,
         Self::PbusMemory,
@@ -1327,6 +1330,7 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.name,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.name,
             Self::XpdRf => xpd_rf::PAIR.name,
+            Self::IqEstEnable => iq_est_enable::PAIR.name,
             Self::FrequencyTable => frequency_table::PAIR.name,
             Self::DcoWhole => dco_control::WHOLE.name,
             Self::PbusMemory => pbus_memory::PAIR.name,
@@ -1397,6 +1401,7 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.vendor,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.vendor,
             Self::XpdRf => xpd_rf::PAIR.vendor,
+            Self::IqEstEnable => iq_est_enable::PAIR.vendor,
             Self::FrequencyTable => frequency_table::PAIR.vendor,
             Self::DcoWhole => dco_control::WHOLE.vendor,
             Self::PbusMemory => pbus_memory::PAIR.vendor,
@@ -1467,6 +1472,7 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.standing(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
             Self::XpdRf => xpd_rf::PAIR.standing(),
+            Self::IqEstEnable => iq_est_enable::PAIR.standing(),
             Self::FrequencyTable => frequency_table::PAIR.standing(),
             Self::DcoWhole => dco_control::WHOLE.standing(),
             Self::PbusMemory => pbus_memory::PAIR.standing(),
@@ -1539,6 +1545,7 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.differences.len(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.differences.len(),
             Self::XpdRf => xpd_rf::PAIR.differences.len(),
+            Self::IqEstEnable => iq_est_enable::PAIR.differences.len(),
             Self::FrequencyTable => frequency_table::PAIR.differences.len(),
             Self::DcoWhole => dco_control::WHOLE.differences.len(),
             Self::PbusMemory => pbus_memory::PAIR.differences.len(),
@@ -1609,6 +1616,7 @@ impl Paired {
             Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.start,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.start,
             Self::XpdRf => xpd_rf::PAIR.start,
+            Self::IqEstEnable => iq_est_enable::PAIR.start,
             Self::FrequencyTable => frequency_table::PAIR.start,
             Self::DcoWhole => dco_control::WHOLE.start,
             Self::PbusMemory => pbus_memory::PAIR.start,
@@ -1699,6 +1707,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::XpdRf => report(&xpd_rf::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::IqEstEnable => report(&iq_est_enable::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::FrequencyTable => {

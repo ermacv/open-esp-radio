@@ -43,6 +43,14 @@ fn write(offset: u32, value: u32) -> Entry<Mark> {
     )
 }
 
+/// The machine's count of `repeats` samples, of a wait that began with the last read.
+const fn samples(repeats: u32) -> Mark {
+    Mark::Samples {
+        repeats,
+        begins: Begins::AtTheLast,
+    }
+}
+
 fn entries(view: &[Viewed]) -> Vec<Planed> {
     view.iter().map(|viewed| viewed.entry).collect()
 }
@@ -144,8 +152,9 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
     let record = [
         write(4, 1),
         read(8, 0x8000_0000),
-        // Two repeats, answered and counted, not recorded.
-        Entry::Mark(Mark::Samples(2)),
+        // Two repeats, answered and counted, the last of them recorded.
+        Entry::Mark(samples(2)),
+        read(8, 0),
         read(8, 0),
     ];
     let view = view(&record);
@@ -164,22 +173,123 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
         ]
     );
     assert_eq!((view[2].at, view[2].samples), (EntryIndex::new(1), 3));
-    assert_eq!(view[3].at, EntryIndex::new(3));
+    assert_eq!(view[3].at, EntryIndex::new(4));
+}
+
+/// A loop whose first turn left a register otherwise than it found it has two reads ahead of its count.
+#[test]
+fn a_wait_begins_with_the_read_that_its_count_says() {
+    let count = |begins| Entry::Mark(Mark::Samples { repeats: 2, begins });
+    let record = |begins| [read(8, 1), read(8, 1), count(begins), read(8, 0)];
+    let wait = Planed::Time(Time::Wait {
+        word: WORD,
+        bound: None,
+        ended: Ended::Ready,
+    });
+    let of_both = view(&record(Begins::AtTheOneBefore));
+    assert_eq!(entries(&of_both), [accessed(read(8, 1)), wait]);
+    assert_eq!(of_both[1].samples, 4);
+    let of_the_last = view(&record(Begins::AtTheLast));
+    assert_eq!(
+        entries(&of_the_last),
+        [accessed(read(8, 1)), accessed(read(8, 1)), wait]
+    );
+    assert_eq!(of_the_last[2].samples, 3);
+}
+
+/// A poll bounded by its samples is a wait as the machine's is, whatever it holds between them; one whose
+/// record is another keeps each of its entries.
+#[test]
+fn reads_of_one_word_with_one_hold_between_are_a_wait() {
+    let hold = |micros| Entry::Asked(Asked::Hold(us(micros)));
+    let ended = |reads, ready| Entry::Mark(Mark::Polled { reads, ready });
+    let wait = |ended| {
+        Planed::Time(Time::Wait {
+            word: WORD,
+            bound: None,
+            ended,
+        })
+    };
+    let ready = view(&[
+        read(8, 1),
+        hold(1),
+        read(8, 1),
+        hold(1),
+        read(8, 0),
+        ended(3, true),
+        write(4, 1),
+    ]);
+    assert_eq!(
+        entries(&ready),
+        [
+            accessed(read(8, 1)),
+            wait(Ended::Ready),
+            accessed(write(4, 1))
+        ]
+    );
+    assert_eq!(ready[1].samples, 3);
+    // One that ran out, a hold behind its last sample too.
+    let ran_out = [read(8, 1), hold(1), read(8, 1), hold(1), ended(2, false)];
+    assert_eq!(
+        entries(&view(&ran_out)),
+        [accessed(read(8, 1)), wait(Ended::RanOut)]
+    );
+    let held = |micros| Planed::Time(Time::Hold(us(micros)));
+    let kept: [(&[Entry<Mark>], &[Planed]); 5] = [
+        // Ready at its first read: no wait.
+        (&[read(8, 0), ended(1, true)], &[accessed(read(8, 0))]),
+        // The end counts other reads than these.
+        (
+            &[read(8, 1), hold(1), read(8, 0), ended(3, true)],
+            &[accessed(read(8, 1)), held(1), accessed(read(8, 0))],
+        ),
+        // Another word between.
+        (
+            &[read(8, 1), hold(1), read(4, 0), ended(2, true)],
+            &[accessed(read(8, 1)), held(1), accessed(read(4, 0))],
+        ),
+        // Holds of two lengths.
+        (
+            &[
+                read(8, 1),
+                hold(1),
+                read(8, 1),
+                hold(2),
+                read(8, 0),
+                ended(3, true),
+            ],
+            &[
+                accessed(read(8, 1)),
+                held(1),
+                accessed(read(8, 1)),
+                held(2),
+                accessed(read(8, 0)),
+            ],
+        ),
+        // Nothing says that it was a poll.
+        (
+            &[read(8, 1), hold(1), read(8, 0)],
+            &[accessed(read(8, 1)), held(1), accessed(read(8, 0))],
+        ),
+    ];
+    for (record, planes) in kept {
+        assert_eq!(entries(&view(record)), planes);
+    }
 }
 
 #[test]
 fn samples_that_follow_no_read_are_kept_as_themselves() {
     let record = [
         write(8, 1),
-        Entry::Mark(Mark::Samples(3)),
-        Entry::Mark(Mark::Samples(1)),
+        Entry::Mark(samples(3)),
+        Entry::Mark(samples(1)),
     ];
     assert_eq!(
         entries(&view(&record)),
         [
             accessed(write(8, 1)),
-            Planed::Time(Time::Unplaced(Mark::Samples(3))),
-            Planed::Time(Time::Unplaced(Mark::Samples(1))),
+            Planed::Time(Time::Unplaced(samples(3))),
+            Planed::Time(Time::Unplaced(samples(1))),
         ]
     );
 }
@@ -247,7 +357,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
         ready: false,
     };
     let record = [
-        Entry::Mark(Mark::Samples(1)),
+        Entry::Mark(samples(1)),
         write(0, 0),
         Entry::Mark(polled),
         Entry::Asked(Asked::Poll(us(20))),
@@ -257,7 +367,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
     assert_eq!(
         entries(&view(&record)),
         [
-            Planed::Time(Time::Unplaced(Mark::Samples(1))),
+            Planed::Time(Time::Unplaced(samples(1))),
             accessed(write(0, 0)),
             // The end of a poll that began with no settle asks nothing.
             accessed(write(0, 1)),
@@ -282,7 +392,7 @@ fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
     let second = view(&[
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Samples(1)),
+        Entry::Mark(samples(1)),
         write(4, 3),
     ]);
     let parting = first_parting(&first, &second).expect("the last writes differ");

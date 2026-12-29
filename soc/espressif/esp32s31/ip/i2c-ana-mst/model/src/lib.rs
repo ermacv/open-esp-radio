@@ -166,6 +166,9 @@ pub enum HostScript {
     },
     /// Each host idle as its own [`HostIdle`] says, host 0's first.
     PerHost([HostIdle; 2]),
+    /// Each command busy at this many reads of its host's control word, then idle: for two runs whose
+    /// clocks count otherwise and which read the word alike.
+    BusyReads(u32),
 }
 
 /// One host's state.
@@ -176,6 +179,8 @@ struct HostState {
     /// The byte the space answered its last command, a read; none after a
     /// write command.
     read: Option<u8>,
+    /// The reads of the control word since the last command.
+    reads: u32,
 }
 
 /// The analog I2C master, the transport: two hosts, each publishing a
@@ -236,6 +241,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
                 [HostState {
                     command_at: None,
                     read: None,
+                    reads: 0,
                 }; 2],
             ),
             commands: Cell::new(0),
@@ -280,6 +286,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             self.update(host, |state| {
                 state.command_at = Some(write.now);
                 state.read = None;
+                state.reads = 0;
             });
             return;
         }
@@ -295,6 +302,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         self.update(host, |state| {
             state.command_at = Some(write.now);
             state.read = read;
+            state.reads = 0;
         });
     }
 
@@ -308,6 +316,10 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         let state = self.state(host);
         let idle = match self.script {
             HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
+            HostScript::BusyReads(busy) => {
+                self.update(host, |state| state.reads = state.reads.saturating_add(1));
+                state.command_at.is_none() || state.reads >= busy
+            }
             HostScript::PerHost([zero, one]) => match host {
                 Host::Host0 => zero,
                 Host::Host1 => one,
@@ -518,14 +530,26 @@ fn host_of(region: Region, offset: Offset) -> Option<Host> {
     }
 }
 
+/// The offset of `host`'s control word in the master.
+pub const fn control_word(host: Host) -> Offset {
+    match host {
+        Host::Host0 => offset!(i2c0_ctrl::OFFSET),
+        Host::Host1 => offset!(i2c1_ctrl::OFFSET),
+    }
+}
+
+/// The place of `host`'s control word in a copy of the master.
+const fn slot_of(host: Host) -> usize {
+    match host {
+        Host::Host0 => i2c0_ctrl::OFFSET / 4,
+        Host::Host1 => i2c1_ctrl::OFFSET / 4,
+    }
+}
+
 /// A copy of the master holding `word` as `host`'s control word.
 fn copy(word: u32, host: Host) -> [u32; WORDS] {
     let mut words = [0; WORDS];
-    let offset = match host {
-        Host::Host0 => i2c0_ctrl::OFFSET,
-        Host::Host1 => i2c1_ctrl::OFFSET,
-    };
-    if let Some(slot) = words.get_mut(offset / 4) {
+    if let Some(slot) = words.get_mut(slot_of(host)) {
         *slot = word;
     }
     words
@@ -566,10 +590,6 @@ const fn with_busy(host: Host, word: u32) -> u32 {
 /// written by the PAC's accessors over a copy of the master.
 fn word(host: Host, direction: ReadWrite, address: Address, data: u8) -> u32 {
     let mut words = [0; WORDS];
-    let offset = match host {
-        Host::Host0 => i2c0_ctrl::OFFSET,
-        Host::Host1 => i2c1_ctrl::OFFSET,
-    };
     if let Ok(mut master) = I2cAnaMst::host(&mut words) {
         match host {
             Host::Host0 => master.write_i2c0_ctrl(|w| {
@@ -586,5 +606,5 @@ fn word(host: Host, direction: ReadWrite, address: Address, data: u8) -> u32 {
             }),
         }
     }
-    words.get(offset / 4).copied().unwrap_or(0)
+    words.get(slot_of(host)).copied().unwrap_or(0)
 }

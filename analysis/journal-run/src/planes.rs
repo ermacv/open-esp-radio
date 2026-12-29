@@ -19,12 +19,15 @@
 //! - a procedure run natively: a poll the code begins ([`Asked::Poll`]) whose
 //!   end its tally then tells ([`Mark::Polled`]) is a wait with a bound, and
 //!   the reads between them of the word its first read reads are its samples;
+//!   so is a poll bounded by its samples, whose every read but the last has one
+//!   hold behind it: its bound is in no record, and its pace is not compared,
+//!   as that of the vendor's loop is not;
 //!   a hold ([`Asked::Hold`]) and a timer's wait ([`Asked::Wait`]) are
 //!   themselves;
 //! - a run on the machine: the reads the machine names repeats of a load
 //!   that changed nothing are counted, not recorded ([`Mark::Samples`]),
-//!   right after the read they repeat: the samples of the wait that read
-//!   began; a taken call is a hold, as a settle's.
+//!   right after the read they repeat, and the last of them behind the count: the samples of
+//!   the wait that read began; a taken call is a hold, as a settle's.
 
 use std::collections::BTreeMap;
 
@@ -42,8 +45,8 @@ pub enum Mark {
     Polled { reads: u32, ready: bool },
     /// The machine: the reads after the last one, each a repeat of a load
     /// that changed nothing, answered and counted, not recorded: the
-    /// samples of a wait.
-    Samples(u32),
+    /// samples of a wait, which `begins` says the first read of.
+    Samples { repeats: u32, begins: Begins },
     /// The machine: the function whose calls the run marks called the one
     /// at this address. It asks nothing of time and is no access: it names
     /// where a procedure begins.
@@ -54,6 +57,16 @@ pub enum Mark {
     PairedBegan(Address<Image>),
     /// That call's return.
     PairedEnded(Address<Image>),
+}
+
+/// Which of the reads recorded before a loop's counted samples its wait begins with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Begins {
+    /// The last one.
+    AtTheLast,
+    /// The one before it: the same instruction read the same word there, on the loop's first turn, which
+    /// left a register otherwise than it found it; so the second turn's read was recorded too.
+    AtTheOneBefore,
 }
 
 /// How a wait ended.
@@ -117,9 +130,14 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
     let mut at = 0;
     while let Some(entry) = entries.get(at) {
         at = match *entry {
-            Entry::Access(access) => {
-                access_and_repeats(entries, at, access.with_numbers(), &mut viewed)
-            }
+            Entry::Access(access) => match paced_poll(entries, at) {
+                Some(paced) => {
+                    viewed.push(self::access(at, access.with_numbers()));
+                    viewed.push(paced.wait);
+                    paced.behind
+                }
+                None => access_and_repeats(entries, at, access.with_numbers(), &mut viewed),
+            },
             Entry::Asked(Asked::Poll(micros)) => poll(entries, at, micros, &mut viewed),
             Entry::Asked(Asked::Hold(micros)) => {
                 viewed.push(time(at, Time::Hold(micros)));
@@ -140,12 +158,13 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             Entry::Mark(Mark::Called(_) | Mark::PairedBegan(_) | Mark::PairedEnded(_)) => {
                 at.saturating_add(1)
             }
-            // The end of a poll that no settle bounds: each of its tries is a
-            // transaction with its own waits, or a read that stands as an
-            // access, and what it holds between them is its own entry. The end
-            // itself asks nothing of time.
+            // The end of a poll that no settle bounds and that is no
+            // [`paced_poll`]: each of its tries is a transaction with its own
+            // waits, or a read that stands as an access, and what it holds
+            // between them is its own entry. The end itself asks nothing of
+            // time.
             Entry::Mark(Mark::Polled { .. }) => at.saturating_add(1),
-            Entry::Mark(mark @ Mark::Samples(_)) => {
+            Entry::Mark(mark @ Mark::Samples { .. }) => {
                 viewed.push(time(at, Time::Unplaced(mark)));
                 at.saturating_add(1)
             }
@@ -181,6 +200,59 @@ const fn read_word(access: RawAccess) -> Option<Word> {
     }
 }
 
+/// A poll that holds between its samples.
+struct Paced {
+    /// The wait that it is.
+    wait: Viewed,
+    /// The index after its end's mark.
+    behind: usize,
+}
+
+/// The poll whose first sample is the read at `at`: reads of one word, one hold behind each that was not
+/// ready, and the end's mark, which counts as many reads. None for any other record: a poll whose samples
+/// are more than a read each, one that holds ahead of its first, and one ready at its first read.
+fn paced_poll(entries: &[Entry<Mark>], at: usize) -> Option<Paced> {
+    let mut word = None;
+    let mut pace = None;
+    let mut seen = 0_u32;
+    let mut held = 0_u32;
+    for (index, entry) in entries.iter().enumerate().skip(at) {
+        match *entry {
+            // Each read but the first stands behind a hold.
+            Entry::Access(read) if held == seen => {
+                let read = read_word(read.with_numbers())?;
+                if *word.get_or_insert(read) != read {
+                    return None;
+                }
+                seen = seen.saturating_add(1);
+            }
+            Entry::Asked(Asked::Hold(hold)) if held < seen => {
+                if *pace.get_or_insert(hold) != hold {
+                    return None;
+                }
+                held = held.saturating_add(1);
+            }
+            Entry::Fence(_) => {}
+            Entry::Mark(Mark::Polled { reads, ready }) if reads == seen && held > 0 => {
+                return Some(Paced {
+                    wait: Viewed {
+                        at: EntryIndex::new(at),
+                        entry: Planed::Time(Time::Wait {
+                            word: word?,
+                            bound: None,
+                            ended: if ready { Ended::Ready } else { Ended::RanOut },
+                        }),
+                        samples: reads,
+                    },
+                    behind: index.saturating_add(1),
+                });
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// An access at `at`; a read that the machine's repeats follow begins a
 /// wait without a bound, whose repeats are its samples. The index after it.
 fn access_and_repeats(
@@ -194,9 +266,27 @@ fn access_and_repeats(
     let Some(word) = read_word(first) else {
         return next;
     };
-    let Some(&Entry::Mark(Mark::Samples(repeats))) = entries.get(next) else {
-        return next;
+    let behind = next.saturating_add(1);
+    let (samples, end) = match (entries.get(next), entries.get(behind)) {
+        (Some(&Entry::Mark(Mark::Samples { repeats, .. })), _) => {
+            (repeats.saturating_add(1), behind)
+        }
+        (
+            Some(Entry::Access(second)),
+            Some(&Entry::Mark(Mark::Samples {
+                repeats,
+                begins: Begins::AtTheOneBefore,
+            })),
+        ) if read_word(second.with_numbers()) == Some(word) => {
+            (repeats.saturating_add(2), behind.saturating_add(1))
+        }
+        _ => return next,
     };
+    // The last sample stands behind the mark.
+    match entries.get(end) {
+        Some(Entry::Access(last)) if read_word(last.with_numbers()) == Some(word) => {}
+        _ => return next,
+    }
     viewed.push(Viewed {
         at: EntryIndex::new(at),
         entry: Planed::Time(Time::Wait {
@@ -204,9 +294,9 @@ fn access_and_repeats(
             bound: None,
             ended: Ended::Ready,
         }),
-        samples: repeats.saturating_add(1),
+        samples,
     });
-    next.saturating_add(1)
+    end.saturating_add(1)
 }
 
 /// A poll begun at `at` within `micros`: the wait its end's mark closes, that
