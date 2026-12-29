@@ -102,19 +102,16 @@ impl<P: Placement> Mac<P> {
         ends
     }
 
-    /// A measure: the two auxiliaries of a receive alone, closed or open, the others as they are.
+    /// A measure: the two auxiliaries of a receive open, and its success closed or open.
     pub fn close_auxiliary_causes(&mut self, closed: bool) {
         self.words.modify_enable(|w| {
-            w.set_rx_associated_auxiliary_5(if closed {
-                RxAssociatedAuxiliary5::Disabled
-            } else {
-                RxAssociatedAuxiliary5::Enabled
-            })
-            .set_rx_associated_auxiliary_24(if closed {
-                RxAssociatedAuxiliary24::Disabled
-            } else {
-                RxAssociatedAuxiliary24::Enabled
-            });
+            w.set_rx_associated_auxiliary_5(RxAssociatedAuxiliary5::Enabled)
+                .set_rx_associated_auxiliary_24(RxAssociatedAuxiliary24::Enabled)
+                .set_rx_success(if closed {
+                    RxSuccess::Disabled
+                } else {
+                    RxSuccess::Enabled
+                });
         });
         self.words.order(Fence::All);
     }

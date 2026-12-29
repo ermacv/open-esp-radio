@@ -2436,6 +2436,12 @@ where
     }
 
     fn joins(&mut self, next: &Frame) -> Joins {
+        // A measure: an aggregate of one.
+        if oer_portable_machine_riscv::steps::SPOILS.load(core::sync::atomic::Ordering::Relaxed)
+            == 200
+        {
+            return Joins::No;
+        }
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
             Head::Asked

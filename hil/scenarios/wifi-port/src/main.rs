@@ -30,7 +30,15 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 25] = [
+const CASES: [Case; 27] = [
+    Case {
+        name: "other-causes",
+        run: other_causes,
+    },
+    Case {
+        name: "other-causes-halves",
+        run: other_causes_halves,
+    },
     Case {
         name: "sixteen",
         run: sixteen,
@@ -1167,17 +1175,64 @@ fn sixteen(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // Some are, on the air.
     let sizes = [(8, true), (16, true), (255, true)];
     for window in [10, 16, 17] {
-        ends_at(cx, Some(-44), window, &[0; 6], &sizes)?;
+        ends_at(cx, Some(-44), (Rate::HtMcs7, window), &[0; 6], &sizes)?;
     }
     group_told(cx, &sizes, &[1, 10])
+}
+
+/// A measure: the causes 5 and 24 open and 14 closed, for whatever comes to a receiver.
+fn other_causes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let eight = [(8_u8, true)];
+    let pace = Pace::Every { micros: 10_000 };
+    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide, Rate::Ofdm24M] {
+        aggregating(cx, 0)?;
+        let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("other-causes: {set:?}"))?;
+        for _ in 0..6 {
+            let sizes = ([1, 8], 0, [1, 1], true);
+            watched(cx, &format!("lone-{rate:?}"), sizes, Loads::Paced(6, pace))?;
+        }
+    }
+    group_told(cx, &eight, &[0, 0, 0, 1, 1, 1, 1, 10, 10, 10])?;
+    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
+        ends_at(cx, None, (rate, 10), &[200; 8], &eight)?;
+        for window in [2, 3, 10, 16] {
+            ends_at(cx, None, (rate, window), &[0; 4], &eight)?;
+        }
+        ends_at(cx, Some(-44), (rate, 5), &[0; 24], &[(4, true)])?;
+        for window in [9, 10, 16] {
+            ends_at(cx, Some(-44), (rate, window), &[0; 20], &eight)?;
+        }
+    }
+    Ok(())
+}
+
+/// The same for an access point of the feature `halves`: a full frame lies in two buffers.
+fn other_causes_halves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sizes = [(4_u8, true), (8, true)];
+    for rate in [Rate::HtMcs7, Rate::HtMcs7Wide] {
+        ends_at(cx, None, (rate, 10), &[200; 3], &sizes)?;
+        for window in [2, 10, 16] {
+            ends_at(cx, None, (rate, window), &[0; 4], &sizes)?;
+        }
+        ends_at(cx, Some(-44), (rate, 9), &[0; 12], &sizes)?;
+    }
+    Ok(())
 }
 
 /// A measure: whether the end of a PPDU is told where members of its aggregate are lost.
 fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // First those that are lost for certain, then those of a sender that is hardly heard.
-    ends_at(cx, None, 10, &[0, 100, 101, 1, 4, 5, 9], &SIZED)?;
+    ends_at(
+        cx,
+        None,
+        (Rate::HtMcs7, 10),
+        &[0, 100, 101, 1, 4, 5, 9],
+        &SIZED,
+    )?;
     for index in [-44_i8, -50, -55, -60, -65] {
-        ends_at(cx, Some(index), 10, &[0; 6], &SIZED)?;
+        ends_at(cx, Some(index), (Rate::HtMcs7, 10), &[0; 6], &SIZED)?;
     }
     Ok(())
 }
@@ -1187,7 +1242,7 @@ const SIZED: [(u8, bool); 4] = [(1, false), (4, false), (4, true), (8, true)];
 fn ends_at(
     cx: &mut Cx<'_>,
     index: Option<i8>,
-    window: u8,
+    (rate, window): (Rate, u8),
     spoils: &[u8],
     sizes: &[(u8, bool)],
 ) -> Result<(), Failure> {
@@ -1220,18 +1275,17 @@ fn ends_at(
         keep(
             cx,
             station,
-            &format!("ends/{index:?}-{window}/agreed"),
+            &format!("ends/{rate:?}/{index:?}-{window}/agreed"),
             &agreed,
         );
         return Ok(());
     }
-    let set = cx
-        .device(station)?
-        .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+    let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
     check(set == RateSet::Set, format!("ends: {station}: {set:?}"))?;
     for (at, &spoilt) in spoils.iter().enumerate() {
         for &(size, closed) in sizes {
-            let row = format!("ends/{index:?}-{window}/{at}-spoilt-{spoilt}/{size}-{closed}");
+            let row =
+                format!("ends/{rate:?}/{index:?}-{window}/{at}-spoilt-{spoilt}/{size}-{closed}");
             take(cx, AP)?;
             let asked = Sizes {
                 sizes: [1, size],
@@ -1245,7 +1299,11 @@ fn ends_at(
             std::thread::sleep(Duration::from_millis(5));
             let stream = Stream {
                 to: 0,
-                frames: if window > 10 { 24 } else { 21 },
+                frames: match (spoilt, window) {
+                    (200, _) => 8,
+                    (_, ..=10) => 21,
+                    _ => 24,
+                },
                 full: true,
                 spoilt,
             };
