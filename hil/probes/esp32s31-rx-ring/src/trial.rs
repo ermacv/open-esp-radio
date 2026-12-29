@@ -20,6 +20,7 @@ const MODEM_CONF: usize = 0x2058_71e0;
 const SYSCON_CLK_CONF: usize = 0x2010_9c04;
 const SYSCON_RST_CONF: usize = 0x2010_9c10;
 const SYSCON_CLK_CONF1: usize = 0x2010_9c14;
+const SYSCON_WIFI_BB_CFG: usize = 0x2010_9c18;
 const LPCON_CLK_CONF: usize = 0x2010_f018;
 const LPCON_RST_CONF: usize = 0x2010_f024;
 const ANA_CONF1: usize = 0x2010_f81c;
@@ -52,6 +53,8 @@ struct Clocks {
     syscon: u32,
     syscon1: u32,
     lpcon: u32,
+    /// `WIFI_BB_CFG`: no clock, but the baseband's words are not read with the value of the closed RF.
+    baseband: u32,
 }
 
 impl Clocks {
@@ -62,6 +65,7 @@ impl Clocks {
             syscon: read(SYSCON_CLK_CONF),
             syscon1: read(SYSCON_CLK_CONF1),
             lpcon: read(LPCON_CLK_CONF),
+            baseband: read(SYSCON_WIFI_BB_CFG),
         }
     }
 
@@ -151,6 +155,11 @@ impl TrialBook {
             TrialAsk::Page { .. } => Tried::Refused(Refusal::NotUp),
             TrialAsk::ResetConf => reset_conf(timer),
             TrialAsk::Look { into, group } => {
+                let baseband = matches!(group, service::TrialGroup::Baseband);
+                if baseband {
+                    write(SYSCON_WIFI_BB_CFG, up.baseband);
+                    settle(timer);
+                }
                 let into = match into {
                     TrialTable::After => &mut self.after,
                     _ => &mut self.before,
@@ -159,6 +168,9 @@ impl TrialBook {
                     if group.has(*address) {
                         *word = read(*address as usize);
                     }
+                }
+                if baseband {
+                    write(SYSCON_WIFI_BB_CFG, rest.baseband);
                 }
                 Tried::Looked
             }
@@ -218,10 +230,14 @@ fn pulsed(lines: TrialLines, timer: &SessionTimer<'_>) -> (u32, u32) {
         TrialLines::Modem => {
             let conf = read(MODEM_CONF);
             write(MODEM_CONF, conf | MODEM_RST_EN);
-            let held = read(MODEM_CONF);
-            settle(timer);
+            for _ in 0..200 {
+                settle(timer);
+            }
+            let held = read(ANA_CONF1);
+            write(ANA_CONF1, MARK);
+            let written = read(ANA_CONF1);
             write(MODEM_CONF, conf & !MODEM_RST_EN);
-            (held, read(MODEM_CONF))
+            (held, written)
         }
         TrialLines::FrontEndAndMaster => {
             let modem = read(SYSCON_RST_CONF);

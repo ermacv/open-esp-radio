@@ -158,6 +158,8 @@ pub enum TrialTable {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TrialLines {
     /// `HP_SYS_CLKRST.MODEM_CONF.MODEM_RST_EN`.
+    /// Held for 1 ms. The answer is the analog master's `ANA_CONF1` with it held: as read, and
+    /// behind a write of 0x123.
     Modem,
     /// `MODEM_SYSCON.MODEM_RST_CONF` bits 14:10, then `MODEM_LPCON.RST_CONF.RST_I2C_MST`.
     FrontEndAndMaster,

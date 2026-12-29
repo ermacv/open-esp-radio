@@ -103,6 +103,15 @@ const GROUPS: [TrialGroup; 4] = [
     TrialGroup::Baseband,
 ];
 
+/// The baseband's words, whose reading may hang, in a last round alone.
+fn groups(last: bool) -> &'static [TrialGroup] {
+    if last {
+        &GROUPS
+    } else {
+        GROUPS.split_last().map_or(&GROUPS, |(_, rest)| rest)
+    }
+}
+
 /// The receiver registered again, the sender's frames in a window, then its words.
 fn next(
     cx: &mut Cx<'_>,
@@ -142,7 +151,7 @@ fn verdict(failed: &[String]) -> Result<(), Failure> {
 pub(crate) fn modem(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut failed = Vec::new();
     let sender = begun(cx, &mut failed)?;
-    for round in 0..3_usize {
+    for round in 0..3 {
         let name = format!("plain-{round}");
         down(cx, &name)?;
         if round == 0 {
@@ -152,12 +161,7 @@ pub(crate) fn modem(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("modem-{round}");
         down(cx, &name)?;
-        pulse(
-            cx,
-            TrialLines::Modem,
-            GROUPS.get(..round + 2).unwrap_or(&GROUPS),
-            &name,
-        )?;
+        pulse(cx, TrialLines::Modem, groups(round == 2), &name)?;
         next(cx, sender, &name, &mut failed)?;
     }
     verdict(&failed)
@@ -173,7 +177,7 @@ pub(crate) fn front_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
         next(cx, sender, &name, &mut failed)?;
         let name = format!("lines-{round}");
         down(cx, &name)?;
-        pulse(cx, TrialLines::FrontEndAndMaster, &GROUPS, &name)?;
+        pulse(cx, TrialLines::FrontEndAndMaster, groups(round == 4), &name)?;
         next(cx, sender, &name, &mut failed)?;
     }
     verdict(&failed)
