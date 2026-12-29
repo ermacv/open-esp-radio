@@ -259,6 +259,7 @@ members = [
     "build/registers/generate",
     "tools/test/layers",
     "tools/test/passes/count",
+    "tools/test/passes/port",
     "tools/test/passes/program",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",

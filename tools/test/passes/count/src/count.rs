@@ -19,6 +19,7 @@ use oer_analysis_riscv_execute::{
 use oer_build_chip_facts::MisalignedAccess;
 
 use crate::Result;
+use crate::chip::Chip;
 use crate::image::{self, At, Image};
 use crate::names::{Writer, path, short, writer};
 
@@ -37,7 +38,7 @@ const RUNS: Runs = Runs::base()
 /// Where a case returns to: no segment holds it.
 const SENTINEL: u32 = 0xffff_fff0;
 /// Far above what any case runs: the program stays in a loop.
-const MOST: u64 = 500_000_000;
+const MOST: u64 = 100_000_000;
 /// The octets of a line of the code's cache.
 ///
 /// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
@@ -114,10 +115,21 @@ struct Caller {
 
 /// What the evaluator's bus saw at the last instruction.
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// A transfer: its target, and the return address then.
     called: Cell<Option<(u32, u32)>>,
     marked: Cell<Option<u32>>,
+}
+
+impl Seen {
+    /// A transfer to `target`.
+    pub(crate) fn calls(&self, target: At, registers: &Registers, mark: u32) {
+        let back = registers.get(Reg::RA).unwrap_or(0);
+        self.called.set(Some((target.get(), back)));
+        if target.get() == mark {
+            self.marked.set(registers.get(Reg::A0));
+        }
+    }
 }
 
 struct Port<'a> {
@@ -135,12 +147,44 @@ impl Bus for Port<'_> {
     }
 
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {
-        let back = registers.get(Reg::RA).unwrap_or(0);
-        self.seen.called.set(Some((target.get(), back)));
-        if target.get() == self.mark {
-            self.seen.marked.set(registers.get(Reg::A0));
-        }
+        self.seen.calls(target, registers, self.mark);
         Called::NotTaken
+    }
+}
+
+/// What a program finds behind its bus.
+enum Behind<'a> {
+    Model(Port<'a>),
+    Chip(Chip<'a>),
+}
+
+impl Bus for Behind<'_> {
+    fn load(&mut self, at: At, width: Width, pc: At, repeat: Repeat) -> Loaded {
+        match self {
+            Self::Model(port) => port.load(at, width, pc, repeat),
+            Self::Chip(chip) => chip.load(at, width, pc, repeat),
+        }
+    }
+
+    fn store(&mut self, at: At, width: Width, value: u32, pc: At) -> Stored {
+        match self {
+            Self::Model(port) => port.store(at, width, value, pc),
+            Self::Chip(chip) => chip.store(at, width, value, pc),
+        }
+    }
+
+    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
+        match self {
+            Self::Model(port) => port.call(target, registers),
+            Self::Chip(chip) => chip.call(target, registers),
+        }
+    }
+
+    fn read_csr(&mut self, csr: u16, pc: At) -> Option<u32> {
+        match self {
+            Self::Model(_) => None,
+            Self::Chip(chip) => chip.read_csr(csr, pc),
+        }
     }
 }
 
@@ -320,15 +364,16 @@ fn written_at(image: &Image, back: u32) -> Option<String> {
 /// `case` of `image`, run and counted on a hart whose misaligned accesses are `misaligned`.
 pub(crate) fn count(
     image: &Image,
-    case: &image::Case,
+    (at, case): (u32, &image::Case),
     misaligned: MisalignedAccess,
 ) -> Result<Case> {
     let runs = match misaligned {
         MisalignedAccess::Fast => RUNS.with_misaligned(),
         MisalignedAccess::Avoided => RUNS,
     };
+    let entry = image.enters.map_or(case.entry, |enters| enters.at);
     let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
-    let mut machine = Machine::new(memory, case.entry, At::new(SENTINEL), runs)
+    let mut machine = Machine::new(memory, entry, At::new(SENTINEL), runs)
         .map_err(|error| format!("{error:?}"))?;
     for register in Reg::every() {
         if register != Reg::RA {
@@ -337,9 +382,12 @@ pub(crate) fn count(
     }
     machine.registers_mut().set(Reg::SP, image.stack());
     let seen = Seen::default();
-    let mut port = Port {
-        mark: image.mark,
-        seen: &seen,
+    let mut port = match image.enters {
+        None => Behind::Model(Port {
+            mark: image.mark,
+            seen: &seen,
+        }),
+        Some(enters) => Behind::Chip(Chip::new(image, (enters.chosen, at), &seen)),
     };
     let mut counting = Counting {
         image,
@@ -366,7 +414,13 @@ pub(crate) fn count(
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
             }
         }
-        if machine.pc().get() == image.fails {
+        if image
+            .enters
+            .is_some_and(|enters| enters.over == machine.pc().get())
+        {
+            return Ok(counting.case);
+        }
+        if Some(machine.pc().get()) == image.fails {
             let places = counting
                 .callers
                 .iter()
@@ -390,5 +444,5 @@ pub(crate) fn count(
             None => {}
         }
     }
-    Err(format!("{} does not end", case.name).into())
+    Err(format!("{} does not end: at {:?}", case.name, machine.pc()).into())
 }

@@ -1,0 +1,276 @@
+//! What the program over the chip's own port finds behind the evaluator's bus: the device models of
+//! the driver's tests at the chip's addresses, and the memory that the MAC reaches.
+//!
+//! That memory is the bus's and not the machine's own: the models reach it in the middle of a store
+//! to a register, where the machine is not theirs to ask.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use oer_analysis_riscv_decode::Width;
+use oer_analysis_riscv_execute::{Bus, Called, Loaded, Reg, Registers, Repeat, Stored};
+use oer_ip_espressif_wifi_mac_block::registers::layouts::WifiRxDmaDescriptorControl as Control;
+use oer_ip_espressif_wifi_mac_model::Mac;
+use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
+use oer_ip_espressif_wifi_mac_model::transmit::Unrecorded;
+use oer_ip_espressif_wifi_mac_model::walker::Reached;
+use oer_portable_machine_mmio::LayoutWord as _;
+use oer_portable_machine_model::{JournalLog, RunDuration, Width as Journal};
+use oer_portable_memory_dma::arena::Refused;
+use oer_portable_values_bounded::bits::{U16, U32};
+use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::regions;
+
+use crate::count::Seen;
+use crate::image::{At, Image};
+
+/// The memory that the MAC reaches.
+pub(crate) struct Dma {
+    base: u32,
+    octets: RefCell<Vec<u8>>,
+}
+
+impl Dma {
+    pub(crate) fn new(base: u32, octets: Vec<u8>) -> Self {
+        Self {
+            base,
+            octets: RefCell::new(octets),
+        }
+    }
+
+    fn inside(&self, at: u32, octets: usize) -> Option<core::ops::Range<usize>> {
+        let from = usize::try_from(at.checked_sub(self.base)?).ok()?;
+        let to = from.checked_add(octets)?;
+        (to <= self.octets.borrow().len()).then_some(from..to)
+    }
+
+    fn load(&self, at: u32, octets: usize) -> Option<u32> {
+        let within = self.inside(at, octets)?;
+        let memory = self.octets.borrow();
+        let of = memory.get(within)?.iter().rev();
+        Some(of.fold(0, |word, octet| word << 8 | u32::from(*octet)))
+    }
+
+    fn store(&self, at: u32, octets: &[u8]) -> Option<()> {
+        let within = self.inside(at, octets.len())?;
+        self.octets
+            .borrow_mut()
+            .get_mut(within)?
+            .copy_from_slice(octets);
+        Some(())
+    }
+}
+
+/// The bits of `word` that `field`, a control word with that field alone at its greatest, says.
+fn of_field(word: u32, field: Control) -> u32 {
+    let mask = field.word();
+    (word & mask) >> mask.trailing_zeros()
+}
+
+const DESCRIPTOR: usize = 12;
+
+impl Reached for Dma {
+    fn descriptor(&self, at: u32) -> Option<(Control, u32)> {
+        self.inside(at, DESCRIPTOR)?;
+        let word = self.load(at, 4)?;
+        let next = self.load(at.checked_add(8)?, 4)?;
+        let field = |of: Control| of_field(word, of);
+        let narrow = |value: u32| {
+            u16::try_from(value)
+                .ok()
+                .and_then(|value| U16::new(value).ok())
+        };
+        let control = Control::ZERO
+            .with_size(narrow(field(
+                Control::ZERO.with_size_constant::<{ Control::SIZE_MAX as u16 }>(),
+            ))?)
+            .with_length(narrow(field(
+                Control::ZERO.with_length_constant::<{ Control::LENGTH_MAX as u16 }>(),
+            ))?);
+        let control = match field(Control::ZERO.with_owner_assigned(true)) {
+            0 => control,
+            _ => control.with_owner_assigned(true),
+        };
+        let control = match field(Control::ZERO.with_rx_done()) {
+            0 => control,
+            _ => control.with_rx_done(),
+        };
+        Some((control, next))
+    }
+
+    fn complete(&self, at: u32, octets: &[u8], control: Control) -> Result<(), Refused> {
+        let buffer = at
+            .checked_add(4)
+            .and_then(|at| self.load(at, 4))
+            .ok_or(Refused::Outside)?;
+        self.store(buffer, octets).ok_or(Refused::Outside)?;
+        self.store(at, &control.word().to_le_bytes())
+            .ok_or(Refused::Outside)
+    }
+}
+
+type Log = JournalLog<Mac<Rc<Dma>, FromFacts>>;
+
+/// Nothing here answers a trigger, and no case reads an answer's level.
+const NOTHING_ELSE: Unrecorded = Unrecorded {
+    in_flow: U32::ZERO,
+    address: 0,
+    information: 0,
+    primary: 0,
+    alternate: 0,
+    aux_c: 0,
+    control: 0,
+};
+
+/// The bus of the chip's program.
+pub(crate) struct Chip<'a> {
+    pub(crate) log: Log,
+    dma: Rc<Dma>,
+    /// The accesses of registers since the count began, loads and stores.
+    pub(crate) accesses: [Cell<u64>; 2],
+    seen: &'a Seen,
+    mark: u32,
+    /// The function that asks for the case, and the case.
+    chosen: (u32, u32),
+    cycles: u32,
+}
+
+impl<'a> Chip<'a> {
+    pub(crate) fn new(image: &Image, chosen: (u32, u32), seen: &'a Seen) -> Self {
+        let dma = Rc::new(image.dma());
+        let busy = BusyFor::Time(RunDuration::from_micros(3));
+        let log = Log::new(Mac::at_reset(
+            regions::wifi_mac::REGION,
+            dma.clone(),
+            busy,
+            NOTHING_ELSE,
+            FromFacts,
+        ));
+        for region in [
+            regions::bt_bb::REGION,
+            regions::bus_monitor::REGION,
+            regions::cache::REGION,
+            regions::clic::REGION,
+            regions::cnnt_sys::REGION,
+            regions::coex::REGION,
+            regions::ecc::REGION,
+            regions::efuse::REGION,
+            regions::fe::REGION,
+            regions::hp_alive_sys::REGION,
+            regions::hp_sys::REGION,
+            regions::hp_sys_clkrst::REGION,
+            regions::i2c_ana_mst::REGION,
+            regions::i2c_ana_mst_mem::REGION,
+            regions::iomux_mspi_pin::REGION,
+            regions::lp_ana_peri::REGION,
+            regions::lp_aon_clkrst::REGION,
+            regions::lp_periclkrst::REGION,
+            regions::lp_sys::REGION,
+            regions::lp_tsens::REGION,
+            regions::lp_wdt::REGION,
+            regions::memspi2::REGION,
+            regions::memspi3::REGION,
+            regions::modem_datadump::REGION,
+            regions::modem_lpcon::REGION,
+            regions::modem_pwr::REGION,
+            regions::modem_syscon::REGION,
+            regions::pmu::REGION,
+            regions::pvt::REGION,
+            regions::spi0::REGION,
+            regions::spi1::REGION,
+            regions::systimer::REGION,
+            regions::timg0::REGION,
+            regions::timg1::REGION,
+            regions::trng::REGION,
+            regions::usb_device::REGION,
+            regions::wifi_bb::REGION,
+            regions::wifi_mac::REGION,
+        ] {
+            let _block = log.block(region, 0);
+        }
+        Self {
+            log,
+            dma,
+            accesses: [Cell::new(0), Cell::new(0)],
+            seen,
+            mark: image.mark,
+            chosen,
+            cycles: 0,
+        }
+    }
+}
+
+const fn octets(width: Width) -> usize {
+    match width {
+        Width::Byte => 1,
+        Width::Half => 2,
+        Width::Word => 4,
+    }
+}
+
+const fn journal(width: Width) -> Option<Journal> {
+    match width {
+        Width::Byte => Some(Journal::Byte),
+        Width::Half => None,
+        Width::Word => Some(Journal::Word),
+    }
+}
+
+fn one(count: &Cell<u64>) {
+    count.set(count.get().saturating_add(1));
+}
+
+impl Bus for Chip<'_> {
+    fn load(&mut self, at: At, width: Width, _: At, _: Repeat) -> Loaded {
+        if let Some(value) = self.dma.load(at.get(), octets(width)) {
+            return Loaded::Value(value);
+        }
+        let Some((memory, offset)) = self.log.block_at(at) else {
+            return Loaded::NotMine;
+        };
+        let Some(width) = journal(width) else {
+            return Loaded::Refused;
+        };
+        one(&self.accesses[0]);
+        Loaded::Value(self.log.read_at(memory, offset, width))
+    }
+
+    fn store(&mut self, at: At, width: Width, value: u32, _: At) -> Stored {
+        let bytes = value.to_le_bytes();
+        if let Some(bytes) = bytes.get(..octets(width))
+            && self.dma.store(at.get(), bytes).is_some()
+        {
+            return Stored::Done;
+        }
+        let Some((memory, offset)) = self.log.block_at(at) else {
+            return Stored::NotMine;
+        };
+        let Some(width) = journal(width) else {
+            return Stored::Refused;
+        };
+        one(&self.accesses[1]);
+        self.log.write_at(memory, offset, width, value);
+        Stored::Done
+    }
+
+    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
+        self.seen.calls(target, registers, self.mark);
+        let (asks, case) = self.chosen;
+        if target.get() == asks {
+            registers.set(Reg::A0, case);
+            return Called::Taken;
+        }
+        Called::NotTaken
+    }
+
+    fn read_csr(&mut self, csr: u16, _: At) -> Option<u32> {
+        // SOURCE: RISC-V Privileged Architecture, "CSR Listing": `mcycle`, `minstret`.
+        match csr {
+            0xb00 | 0xb02 => {
+                self.cycles = self.cycles.wrapping_add(320);
+                Some(self.cycles)
+            }
+            _ => Some(0),
+        }
+    }
+}

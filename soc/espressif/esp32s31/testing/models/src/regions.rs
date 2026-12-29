@@ -26,6 +26,7 @@ regions! {
     bt_bb: BtBb,
     bus_monitor: BusMonitor,
     cache: Cache,
+    clic: Clic,
     cnnt_sys: CnntSys,
     coex: Coex,
     ecc: Ecc,
