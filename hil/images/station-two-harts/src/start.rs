@@ -12,7 +12,7 @@ use core::pin::Pin;
 use embassy_futures::select::select;
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::station::{
-    self, Addresses, Busy, Caps, Heard, NetPort, NetworkBrand, On, Random, Settings,
+    self, Addresses, Caps, Heard, NetPort, NetworkBrand, On, Random, RfPolicy, Settings,
     TellsLevel as Level,
 };
 use oer::esp32s31::{
@@ -102,8 +102,7 @@ static SETTINGS: Settings = Settings {
     wide_channels: &WIDE,
     first: CHANNELS[0].channel(),
     power_cap: None,
-    rf_idle: Duration::from_secs(1),
-    busy: Busy::GoOn,
+    rf: RfPolicy::vendor(Duration::from_secs(1)),
     failing: &settings::FAILING,
     station: settings::STATION,
     arbiter: match ArbiterPolicy::DEFAULT.alone::<Caps>() {
