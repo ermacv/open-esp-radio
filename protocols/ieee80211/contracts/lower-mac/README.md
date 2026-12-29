@@ -216,7 +216,7 @@ starts contends as its publication says, asked once before the start
 `contention`). The window is the engine's: it starts at ECWmin, doubles
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2024, 10.23.2.2);
-a doubled one's draw counts from the start and any other's from when the medium fell idle (`CountsFrom`), and a port
+a draw behind a start that delivered nothing counts from its own start and any other from when the medium fell idle (`CountsFrom`), and a port
 whose hardware counts otherwise writes what has passed with it;
 the draw is asked at each start of the source the engine's turn lends
 (`BackoffSource`). Before it the port asks once what goes ahead of the chain

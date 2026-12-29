@@ -194,12 +194,21 @@ impl<K> core::fmt::Debug for Contention<K> {
 }
 
 impl<K: Ieee80211Capabilities> SupportedEdca<K> {
-    /// The window of `category` after a success or a frame given up: its
+    /// The window of `category` after a success: its
     /// ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
     pub const fn least(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
         ContentionWindow::of(
             self.get().access_category(category).wmm.ecw_min,
             CountsFrom::Idle,
+        )
+    }
+
+    /// The window of `category` after a failed transmission whose frame was given up: its ECWmin, and its draws
+    /// count from their start as behind any failure (IEEE Std 802.11-2024, 10.23.2.2).
+    pub const fn given_up(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
+        ContentionWindow::of(
+            self.get().access_category(category).wmm.ecw_min,
+            CountsFrom::Start,
         )
     }
 

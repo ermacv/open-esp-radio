@@ -1730,6 +1730,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         let window = self.windows.at_mut(category);
         *window = match next {
             NextWindow::Least => self.bss.edca.least(category),
+            NextWindow::GivenUp => self.bss.edca.given_up(category),
             NextWindow::Widened => self.bss.edca.widened(category, *window),
             NextWindow::Stays => *window,
         };
