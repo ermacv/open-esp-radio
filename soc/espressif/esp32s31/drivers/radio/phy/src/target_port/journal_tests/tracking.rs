@@ -1384,10 +1384,9 @@ fn vendor_tx_power<A: Answers>(
     gain_base: crate::tx::gain::GainBase,
 ) {
     use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
-    use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::i2c::configure_bbpll_calibration, types::PhyBbpllCalibration,
-    };
-    configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+    use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
     grant.request();
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
     let base =
@@ -1411,7 +1410,8 @@ fn vendor_tx_power<A: Answers>(
     }
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
     grant.release();
-    configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+        .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
 }
 
 /// The TX power's whole trace is the vendor's order written out, the

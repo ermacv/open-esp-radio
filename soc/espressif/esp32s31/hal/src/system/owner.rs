@@ -17,8 +17,6 @@ pub(crate) mod sealed {
         fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         fn pac_mut(&mut self) -> &mut RadioPhyRegisters<Self::Placement>;
         /// The analog bus the PHY is lent with its registers.
-        fn bus(&self) -> &crate::radio::places::RadioAnalogBus<Self::Placement>;
-        /// The analog bus the PHY is lent with its registers.
         fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<Self::Placement>;
     }
 
@@ -76,10 +74,6 @@ impl<P: RadioPlaces, C> sealed::SharedPhyAccess for PhyHardware<'_, P, C> {
         self.registers
     }
 
-    fn bus(&self) -> &crate::radio::places::RadioAnalogBus<P> {
-        self.bus
-    }
-
     fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<P> {
         self.bus
     }
@@ -126,10 +120,6 @@ impl<P: RadioPlaces, C> sealed::SharedPhyAccess for SensedHardware<'_, P, C> {
 
     fn pac_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         sealed::SharedPhyAccess::pac_mut(&mut self.hardware)
-    }
-
-    fn bus(&self) -> &crate::radio::places::RadioAnalogBus<P> {
-        sealed::SharedPhyAccess::bus(&self.hardware)
     }
 
     fn bus_mut(&mut self) -> &mut crate::radio::places::RadioAnalogBus<P> {
@@ -227,13 +217,6 @@ pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut RadioPhyParts<PlacementOf<A>> {
     &mut phy_pac_mut(access).peripherals
-}
-
-/// The analog bus the access is lent.
-pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
-    access: &A,
-) -> &crate::radio::places::RadioAnalogBus<PlacementOf<A>> {
-    sealed::SharedPhyAccess::bus(access)
 }
 
 /// The analog bus the access is lent.

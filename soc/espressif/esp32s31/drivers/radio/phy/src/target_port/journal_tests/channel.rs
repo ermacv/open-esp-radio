@@ -172,11 +172,11 @@ async fn vendor_order<A: Answers>(
     mic: crate::Channel14Mic,
 ) -> Result<(), crate::fault::PhyFault> {
     use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c;
     let mut count = vendor_count(depth);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).disable();
     vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
-    i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+        .set_bbpll_calibration(PhyBbpllCalibration::Enabled);
     let steps: Result<(), crate::fault::PhyFault> = async {
         let temperature = crate::analog::temperature::temperature(
             timer,
@@ -219,7 +219,10 @@ async fn vendor_order<A: Answers>(
         tx_cap(timer, hardware, state, None)?;
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
-        crate::hardware::publish_phy_tx_cap(hardware, capacitance);
+        crate::hardware::publish_phy_tx_cap(
+            hardware,
+            crate::analog::i2c::TxCapacitorByte::read(capacitance),
+        );
         crate::hardware::configure_phy_channel_bandwidth(hardware, request.width);
         // Channel 14's branch, with its option on (`phy_chan14_mic_cfg_new`):
         // the field, 1 on channel 14 and 3 elsewhere, then
@@ -240,7 +243,8 @@ async fn vendor_order<A: Answers>(
         Ok(())
     }
     .await;
-    i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+        .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
     vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).clear_dc_memory();
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware).enable();

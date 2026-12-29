@@ -5,7 +5,7 @@
 //! The levels, outer to inner:
 //! - [`ForceHeld`]: the common PHY control prepared and TX/RX forced;
 //!   taken down by the hardware frequency control and the force's release.
-//! - [`BbpllCalibration`]: the BBPLL calibration `phy_rf_init` enables;
+//! - [`BbpllCalibrationEnd`]: the BBPLL calibration `phy_rf_init` enables;
 //!   taken down by its disable.
 //! - [`CalibrationClock`]: the calibration clock, on and off.
 //!
@@ -17,8 +17,7 @@
 
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::{i2c, i2c::Host, prelude},
-    system::owner::CalibrationAccess,
+    analog_i2c::Host, radio::phy::prelude, system::owner::CalibrationAccess,
     types::PhyBbpllCalibration,
 };
 
@@ -88,11 +87,11 @@ where
 /// The BBPLL calibration: enabled by `phy_rf_init`'s second write, in its
 /// place in the vendor's order, so the set-up writes nothing; taken down
 /// by `phy_bbpll_cal(0)`.
-struct BbpllCalibration<'r, R> {
+struct BbpllCalibrationEnd<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: CalibrationAccess> Level for BbpllCalibration<'_, R> {
+impl<R: CalibrationAccess> Level for BbpllCalibrationEnd<'_, R> {
     type SetUpFault = core::convert::Infallible;
     type TakeDownFault = core::convert::Infallible;
 
@@ -101,7 +100,8 @@ impl<R: CalibrationAccess> Level for BbpllCalibration<'_, R> {
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        i2c::configure_bbpll_calibration(self.registers, PhyBbpllCalibration::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(self.registers)
+            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
         Ok(())
     }
 }
@@ -150,12 +150,14 @@ where
         .set_hardware_control(PhyFrequencyControl::Software);
     crate::wait::settle::<_>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
-        if i2c::sample_master_reset_busy(registers, host) {
-            i2c::pulse_master_reset(registers, host);
+        if oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host) {
+            oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
+                .pulse_master_reset(host);
             let Ok(sampled) = MASTER_RESET.run_held(
                 |hold| crate::wait::settle::<_>(timer, hold),
                 || {
-                    let idle = !i2c::sample_master_reset_busy(registers, host);
+                    let idle = !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers)
+                        .is_busy(host);
                     Ok::<_, core::convert::Infallible>(idle.then_some(()))
                 },
             );
@@ -213,10 +215,10 @@ where
         state.begin_full_calibration(crate::PhyConfig::production());
         prelude::configure_fixed_xtal_40mhz(held.registers);
         within_waiting(
-            BbpllCalibration {
+            BbpllCalibrationEnd {
                 registers: &mut *held.registers,
             },
-            async |bbpll: &mut BbpllCalibration<'_, R>| {
+            async |bbpll: &mut BbpllCalibrationEnd<'_, R>| {
                 within_waiting(
                     CalibrationClock {
                         registers: &mut *bbpll.registers,

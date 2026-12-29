@@ -100,10 +100,7 @@ fn hal_production_code_gains_no_waits_or_sequences() {
 /// files count together, each with its lines and the change that removes
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
-const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/phy/i2c.rs", 199, "762/5"),
-    ("radio/phy/i2c/commands.rs", 518, "762/5"),
-];
+const HAL_DECISIONS: &[(&str, usize, &str)] = &[];
 
 /// Directories below the HAL's sources whose every production file is an
 /// entry of [`HAL_DECISIONS`] by itself. The MAC's DMA is its unit's: none is

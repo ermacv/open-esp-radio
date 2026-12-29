@@ -27,7 +27,7 @@ use oer_portable_machine_model::{
     JournalLog, Read, Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address as Analog;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::stand;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;

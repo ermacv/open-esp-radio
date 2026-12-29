@@ -24,8 +24,8 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, RunDuration};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
-use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
+use oer_soc_espressif_esp32s31_hal::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
@@ -162,7 +162,8 @@ pub(super) fn registered_accesses(
             if state.record().last().map(|last| last.site)
                 != Some(crate::record::WaitSite::RegistrationMasterReset)
             {
-                hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+                oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+                    .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
                 oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
                     .disable_calibration_clock();
             }
@@ -218,7 +219,8 @@ fn force_down() -> Vec<Place> {
 /// The BBPLL calibration's take-down.
 fn bbpll_down() -> Vec<Place> {
     places_of(|hardware| {
-        hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
     })
 }
 
@@ -312,7 +314,9 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             .set_hardware_control(PhyFrequencyControl::Software);
         crate::journal_runs::settle(log, Duration::from_micros(2));
         for host in [Host::Host0, Host::Host1] {
-            assert!(!hal_i2c::sample_master_reset_busy(hardware, host));
+            assert!(
+                !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware).is_busy(host)
+            );
         }
         prelude::configure_fixed_xtal_40mhz(hardware);
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(hardware)
@@ -339,10 +343,11 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             crate::record::WaitSite::RegistrationTemperature,
         )
         .expect("the temperature is read");
-        hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+            .set_bbpll_calibration(PhyBbpllCalibration::Disabled);
         bus::read_byte(
             analog_master(hardware),
-            bus::routed(hal_i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
+            bus::routed(analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
                 .expect("a host serves the block"),
             crate::journal_runs::poll(log, Duration::from_micros(20)),
         )
@@ -393,7 +398,10 @@ fn a_busy_master_is_pulsed_and_waited_for() {
     )));
     assert_eq!(answer, Ok(()));
     let (_, idle, _) = registered(models(HostIdle::AtFirstRead));
-    let pulse = places_of(|hardware| hal_i2c::pulse_master_reset(hardware, Host::Host0));
+    let pulse = places_of(|hardware| {
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+            .pulse_master_reset(Host::Host0)
+    });
     assert!(count(&busy, &pulse) > count(&idle, &pulse));
 }
 
@@ -485,7 +493,8 @@ fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_portable_machine_model::Ac
     let log = JournalLog::new(models(HostIdle::AtFirstRead));
     let log = &log;
     with_sensed_hardware(log, |hardware: &mut Hardware<'_, '_, Devices>| {
-        hal_i2c::configure_bbpll_calibration(hardware, mode);
+        oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(hardware)
+            .set_bbpll_calibration(mode);
     });
     log.accesses()
         .into_iter()

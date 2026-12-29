@@ -17,19 +17,6 @@ fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardwa
 }
 
 #[test]
-fn the_command_memory_entry_loads_the_entries_of_its_inputs() {
-    let inputs =
-        super::i2c::commands::PhyI2cCommandMemoryInputs::new(0x11, 0x22, 0x33, 0x3e, 0x55, 0x66);
-    same(
-        |hardware| super::i2c::configure_command_memory(hardware, inputs),
-        |hardware| {
-            crate::system::owner::analog_bus_mut(hardware)
-                .load_command_memory(|slot| inputs.command_memory_entry(slot));
-        },
-    );
-}
-
-#[test]
 fn the_take_down_entry_switches_the_parts_off() {
     same(
         |hardware| super::own_fields::switch_off(hardware),
