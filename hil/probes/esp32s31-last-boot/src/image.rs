@@ -391,6 +391,20 @@ impl service::Commander for Asking {
 /// How long an answer has to leave before the program ends.
 const LEAVES: Duration = Duration::from_millis(200);
 
+/// More calls than the stack has octets.
+const DEEPEST: u32 = 1 << 20;
+
+/// Call itself until something stops it. What it adds behind the call keeps each frame.
+#[inline(never)]
+fn go_down(depth: u32) -> u32 {
+    let below = if core::hint::black_box(depth) < DEEPEST {
+        go_down(depth.wrapping_add(1))
+    } else {
+        0
+    };
+    below.wrapping_add(core::hint::black_box(depth))
+}
+
 /// End the program in the way the host asks.
 async fn end(
     mut asked: WakingSpscReceiver<'static, Way, 1, Notify, Notify>,
@@ -431,6 +445,11 @@ async fn end(
         Way::TrappedInAnInterrupt => loop {
             trap.raise();
         },
+        Way::OverStack => {
+            core::hint::black_box(go_down(0));
+            // The stack held all its calls: the host is told so by the wrong end.
+            restart_chip(cores)
+        }
         Way::Starved => loop {
             // It reads the time and gives the hart to nobody: the watchdog ends it.
             let _ = timer.now();

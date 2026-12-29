@@ -27,15 +27,15 @@ max_future_own_bytes = 512
 # (build/image/build/README.md, "The harts and their stacks").
 stack_margin_percent = 10
 # The guard below each used hart's interrupt stack, by hart: a NAPOT region
-# the runtime watches with debug trigger 2, a power of two of at least 16
-# bytes. Hart 0's stack is rounded up so that hart 1's guard above it is
+# whose last octets the runtime watches with debug trigger 2 (`debug-trigger-octets`
+# of the chip's facts), a power of two of at least 16 bytes. Hart 0's stack is rounded up so that hart 1's guard above it is
 # aligned. An image declines a hart's guard (`isr-stack = { guard =
 # "declined" }`): then no guard bytes, no rounding and no
 # arming code; an overflow of hart 0's stack runs below the SRAM's start and
 # one of hart 1's into the top of hart 0's stack.
 isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }
-# The guard below each used hart's task stack, by hart: a NAPOT region the
-# runtime watches with debug trigger 0, a power of two of at least 16 bytes,
+# The guard below each used hart's task stack, by hart: a NAPOT region whose
+# last octets the runtime watches with debug trigger 0, a power of two of at least 16 bytes,
 # its start aligned to its size. An image declines a hart's
 # (`stack = { guard = "declined" }`): then no
 # guard bytes and no arming code, and an overflow runs into what lies below

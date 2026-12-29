@@ -2,12 +2,16 @@
 //!
 //! A run can refute a proof and never make one: a depth is the least that a stack was used, since
 //! a function may leave the deepest words of its frame unwritten. A stack deeper than its bound is
-//! a defect of the stack analysis and fails the case. An image without a whole proof is not
-//! compared, and its case does not pass for it.
+//! a defect of the stack analysis and fails the case. A stack that has no whole proof and whose size
+//! the image declares is compared with that size, which it may not pass either: what is told says that
+//! it is declared and not proven. The paint ends with the stack, so a stack written to its last word
+//! is one that may have gone deeper. A bound with holes beside no declaration is not compared, and
+//! the image's case does not pass for it.
 
 use std::time::Duration;
 
 use oer_board_host_link::{Boot, Link};
+use oer_build_chip_profile::image_harts::{ImageHart, StackSize};
 use oer_build_image_report::memory::Measurements;
 use oer_protocols_hil_protocol::{GetStackDepths, HartStacks, StackDepths};
 
@@ -19,11 +23,16 @@ const ANSWER: Duration = Duration::from_secs(2);
 enum Bound {
     /// No call goes deeper, in octets.
     Proven(u64),
-    /// The image runs on it, and its size is declared or its bound has holes.
+    /// Its call has no whole proof, and the image says its size, in octets.
+    Declared(u32),
+    /// The image runs on it, its bound has holes, and nothing says its size.
     Unproven,
     /// The image has none.
     Absent,
 }
+
+/// What the image says of a stack's size.
+type Said = Option<StackSize>;
 
 /// The bounds of an image's stacks, by hart: the task stack's, then the interrupt stack's.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,18 +42,29 @@ pub(crate) struct Bounds([[Bound; 2]; 2]);
 const STACKS: [&str; 2] = ["task", "interrupt"];
 
 impl Bounds {
-    /// Of the program whose build `measured` its stacks.
-    pub(crate) fn of(measured: &Measurements) -> Self {
-        let bound = |name: String| match measured.bounds.get(&name) {
+    /// Of the program whose build `measured` its stacks and whose image says `harts` of them.
+    pub(crate) fn of(measured: &Measurements, harts: &[ImageHart]) -> Self {
+        let unproven = |said: Said| match said {
+            Some(StackSize::Declared { bytes }) => Bound::Declared(bytes),
+            Some(StackSize::Proven { .. }) | None => Bound::Unproven,
+        };
+        let bound = |name: String, said: Said| match measured.bounds.get(&name) {
             Some(bound) if bound.complete => Bound::Proven(bound.bytes),
-            Some(_) => Bound::Unproven,
-            None if measured.allocated_stacks.contains_key(&name) => Bound::Unproven,
+            Some(_) => unproven(said),
+            None if measured.allocated_stacks.contains_key(&name) => unproven(said),
             None => Bound::Absent,
         };
         Self([0, 1].map(|hart| {
+            let said = harts.iter().find(|image| image.hart == hart);
             [
-                bound(format!("CPU{hart} task stack")),
-                bound(format!("irq hart {hart}")),
+                bound(
+                    format!("CPU{hart} task stack"),
+                    said.map(|image| image.stack.size),
+                ),
+                bound(
+                    format!("irq hart {hart}"),
+                    said.map(|image| image.isr_stack.size),
+                ),
             ]
         }))
     }
@@ -58,26 +78,40 @@ impl Bounds {
         {
             let mut told = serde_json::Map::new();
             for ((name, bound), depth) in STACKS.iter().zip(bounds).zip([*task, *interrupt]) {
-                let proven = match *bound {
+                let beside = match *bound {
                     Bound::Absent if depth == 0 => continue,
-                    Bound::Proven(proven) => Some(proven),
-                    Bound::Absent | Bound::Unproven => None,
+                    Bound::Proven(proven) => {
+                        if u64::from(depth) > proven {
+                            judged.broken.push(format!(
+                                "hart {hart}'s {name} stack went {depth} octets deep, past the \
+                                 {proven} that its image's build proved: the stack analysis has \
+                                 a defect"
+                            ));
+                        }
+                        serde_json::json!({ "deepest": depth, "bound": proven })
+                    }
+                    Bound::Declared(bytes) => {
+                        if depth >= bytes {
+                            judged.broken.push(format!(
+                                "hart {hart}'s {name} stack went {depth} octets deep or deeper, \
+                                 and its image declares {bytes}: the stack is too small"
+                            ));
+                        }
+                        serde_json::json!({
+                            "deepest": depth,
+                            "size": bytes,
+                            "size_is": "declared, not proven",
+                        })
+                    }
+                    Bound::Absent | Bound::Unproven => {
+                        judged.uncompared.push(format!(
+                            "hart {hart}'s {name} stack went {depth} octets deep, and its \
+                             image's build has no whole proof of its bound"
+                        ));
+                        serde_json::json!({ "deepest": depth, "bound": null })
+                    }
                 };
-                match proven {
-                    Some(proven) if u64::from(depth) > proven => judged.broken.push(format!(
-                        "hart {hart}'s {name} stack went {depth} octets deep, past the {proven} \
-                         that its image's build proved: the stack analysis has a defect"
-                    )),
-                    Some(_) => {}
-                    None => judged.uncompared.push(format!(
-                        "hart {hart}'s {name} stack went {depth} octets deep, and its image's \
-                         build has no whole proof of its bound"
-                    )),
-                }
-                told.insert(
-                    (*name).to_owned(),
-                    serde_json::json!({ "deepest": depth, "bound": proven }),
-                );
+                told.insert((*name).to_owned(), beside);
             }
             harts.push(told.into());
         }

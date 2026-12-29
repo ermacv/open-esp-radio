@@ -201,6 +201,8 @@ pub struct Built {
     pub console: console::Console,
     pub bundle: oer_build_image_bundle::ImageBundle,
     pub report: oer_build_image_report::Report,
+    /// The harts that the image runs, with what it says of the stacks of each.
+    pub harts: Vec<oer_build_chip_profile::image_harts::ImageHart>,
 }
 
 /// A runtime check that produces no image for the link-time gates.

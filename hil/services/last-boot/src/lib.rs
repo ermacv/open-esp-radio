@@ -41,6 +41,8 @@ pub enum Way {
     TrappedTwice,
     /// By a CPU exception inside an interrupt's handler.
     TrappedInAnInterrupt,
+    /// By its task's stack, which it goes down by calls until it stores into the guard below it.
+    OverStack,
     /// It keeps its hart, so that nothing feeds the watchdog.
     Starved,
     /// By a fault of its own, [`FAULT`].

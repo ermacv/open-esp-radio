@@ -52,7 +52,8 @@ mod geometry {
 }
 #[cfg(chip_geometry)]
 pub use geometry::{
-    BOOT_HART, DEBUG_TRIGGERS, EXCEPTION_FRAMES, HARTS, Hart, InvalidHart, SecondaryHart,
+    BOOT_HART, DEBUG_TRIGGER_OCTETS, DEBUG_TRIGGERS, EXCEPTION_FRAMES, HARTS, Hart, InvalidHart,
+    SecondaryHart,
 };
 
 /// What became of one record of an early writer. Only [`Written::Whole`]
