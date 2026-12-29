@@ -1079,7 +1079,7 @@ where
         // The controller waited for the end of its last link.
         (LinkFacts::Made(_), PeerPlace::Linked(_)) => (Done::Stopped, Rest::Event),
         (LinkFacts::Follows(bss), _) => {
-            part(&mut engine.parts).plane.follow(*bss);
+            part(&mut engine.parts).plane.follow(*bss, turn.port);
             (Done::Done, Rest::Event)
         }
     }

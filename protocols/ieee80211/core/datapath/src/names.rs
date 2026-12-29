@@ -67,6 +67,11 @@ impl PeerOf<Station, 1> {
 }
 
 impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
+    /// The role of its interface.
+    pub(crate) const fn role(self) -> VifRole {
+        I::ROLE
+    }
+
     /// Its name over a radio of `PEERS` peers.
     pub fn peer<const PEERS: usize>(self) -> Peer<PEERS> {
         let first = const {

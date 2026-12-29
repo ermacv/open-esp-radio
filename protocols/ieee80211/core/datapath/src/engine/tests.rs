@@ -70,6 +70,7 @@ mod grants;
 mod group;
 mod lists;
 mod moves;
+mod next;
 mod one_stops;
 mod rates;
 mod receive;
@@ -726,15 +727,24 @@ pub(super) enum Event {
     StartsAhead(u8),
 }
 
-/// The events the engine reported, and apart from them how each chain of one frame ended.
+/// The events the engine reported, and apart from them how each chain of one frame ended and what
+/// became of each that was ready.
 #[derive(Default)]
-pub(super) struct Seen(pub Vec<Event>, pub Vec<AloneEnd>);
+pub(super) struct Seen(
+    pub Vec<Event>,
+    pub Vec<AloneEnd>,
+    pub Vec<crate::events::NextChain>,
+);
 
 impl EventSink<DataEvent> for Seen {
     fn event(&mut self, event: DataEvent) {
         self.0.push(match event {
             DataEvent::AloneSettled { end, .. } => {
                 self.1.push(end);
+                return;
+            }
+            DataEvent::NextChain(next) => {
+                self.2.push(next);
                 return;
             }
             DataEvent::DataLost(loss) => Event::Lost(loss),
