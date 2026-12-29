@@ -530,6 +530,32 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
         }
     }
+    // A measure: both send at once, and miss where they meet.
+    for role in [station, AP] {
+        let rate = Rate::HtMcs7Wide;
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("chains: {role}: {set:?}"))?;
+    }
+    for round in 0..5_u16 {
+        let send = Send {
+            to: 0,
+            first: round.saturating_mul(2_000),
+            frames: 2_000,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        let mut posted = Vec::new();
+        for role in [station, AP] {
+            posted.push(cx.device(role)?.post(send)?);
+        }
+        for (role, posted) in [station, AP].into_iter().zip(posted) {
+            let sent = cx.device(role)?.wait(posted, STEP)?;
+            keep(cx, role, &format!("chains/both/{round}"), &sent);
+        }
+        for role in [station, AP] {
+            take(cx, role)?;
+        }
+    }
     all_stop(cx)
 }
 
