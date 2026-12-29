@@ -110,10 +110,12 @@ pub(crate) fn slots(
         spans: taken(&words.spans),
         gaps: taken(&words.gaps),
         drew: taken(&words.drew),
+        tries: words.tries.each_ref().map(|count| count.swap(0, Relaxed)),
         least: words.least.swap(u32::MAX, Relaxed),
         most: words.most.swap(0, Relaxed),
     };
     words.drawn.store(0, Relaxed);
+    words.attempts.store(asked.attempts.into(), Relaxed);
     words
         .field
         .store(asked.field.map_or(u32::MAX, u32::from), Relaxed);

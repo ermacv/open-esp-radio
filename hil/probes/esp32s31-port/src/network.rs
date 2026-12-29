@@ -282,11 +282,14 @@ impl Offers {
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
         if let Pace::Every { micros } = self.pace {
-            // Behind the last one's time and not behind this turn, which what comes from the air wakes
-            // as well: two boards that hear the same would come to one step by it.
-            self.due = self
-                .due
-                .saturating_add(Duration::from_micros(micros.into()));
+            // A measure: behind this turn, as it was, or behind the last one's time.
+            let loose = oer_portable_machine_riscv::measure::WORDS
+                .attempts
+                .load(core::sync::atomic::Ordering::Relaxed)
+                & 0x80
+                != 0;
+            let from = if loose { now } else { self.due };
+            self.due = from.saturating_add(Duration::from_micros(micros.into()));
         }
         let more = if self.goes(now) { More::Yes } else { More::No };
         let octets = oer_portable_machine_riscv::measure::WORDS

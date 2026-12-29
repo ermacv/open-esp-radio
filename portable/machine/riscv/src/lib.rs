@@ -325,6 +325,10 @@ pub mod measure {
         pub octets: AtomicU32,
         started: AtomicU32,
         ended: AtomicU32,
+        /// The attempts of a frame, or its own at nought.
+        pub attempts: AtomicU32,
+        /// The frames that left, by their attempts: those acknowledged, then the others.
+        pub tries: [AtomicU32; 16],
         /// How many numbers the engine drew, and the first of them since the count began anew.
         pub drawn: AtomicU32,
         /// They.
@@ -346,6 +350,8 @@ pub mod measure {
         width: AtomicU32::new(2_880),
         octets: AtomicU32::new(0),
         started: AtomicU32::new(0),
+        attempts: AtomicU32::new(0),
+        tries: [const { AtomicU32::new(0) }; 16],
         drawn: AtomicU32::new(0),
         drew: [const { AtomicU32::new(0) }; BINS],
         ended: AtomicU32::new(0),
