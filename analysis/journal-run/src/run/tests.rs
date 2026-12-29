@@ -2,7 +2,7 @@
 
 use super::*;
 use oer_portable_machine_model::{
-    Access, AsWritten, Asked, Direction, Entry, EntryIndex, Region, RunDuration, RunInstant,
+    AsWritten, Asked, Direction, Entry, EntryIndex, RawAccess, Region, RunDuration, RunInstant,
 };
 use oer_portable_values_address_space::Offset;
 
@@ -52,13 +52,16 @@ fn log() -> JournalLog<AsWritten, Mark> {
 }
 
 fn read(offset: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: STATUS,
-        offset: Offset::new(offset),
-        width: oer_portable_machine_model::Width::Word,
-        direction: Direction::Read,
-        value: 0x55,
-    })
+    Entry::Access(
+        RawAccess {
+            region: STATUS,
+            offset: Offset::new(offset),
+            width: oer_portable_machine_model::Width::Word,
+            direction: Direction::Read,
+            value: 0x55,
+        }
+        .recorded(),
+    )
 }
 
 #[test]

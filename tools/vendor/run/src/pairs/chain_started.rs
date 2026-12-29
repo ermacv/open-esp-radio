@@ -17,7 +17,7 @@ use oer_analysis_riscv_execute::{Reg, Segment};
 use oer_ip_espressif_wifi_mac_block::registers::protection;
 use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxTable, longest_mpdu};
 use oer_ip_espressif_wifi_mac_block::{MacTxQueueIndex, with_open};
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_memory_dma::{
     arena::{Arena, Brand as _},
     placed::{Placed, host_base},
@@ -221,7 +221,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     }) {
         untimed.remove(time);
     }
-    let protection_of = |steps: &[Step]| -> Vec<Access> {
+    let protection_of = |steps: &[Step]| -> Vec<RawAccess> {
         steps
             .iter()
             .filter_map(|step| match step {
@@ -242,12 +242,12 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     // The start is the last read and the last store, of the control word.
     let start = steps.split_off(steps.len().saturating_sub(2));
     if let Some(last) = protection_of(&steps).last() {
-        steps.push(Step::Access(Access {
+        steps.push(Step::Access(RawAccess {
             direction: Direction::Read,
             ..*last
         }));
         let requests = protection::SOFTWARE_RTS_MASK | protection::SOFTWARE_CTS_MASK;
-        steps.push(Step::Access(Access {
+        steps.push(Step::Access(RawAccess {
             value: last.value & !requests | rts,
             ..*last
         }));

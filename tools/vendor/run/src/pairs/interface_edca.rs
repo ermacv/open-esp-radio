@@ -145,7 +145,7 @@ fn expected(Of(interface): Of, vendor: &[Step]) -> Vec<Step> {
 
 #[cfg(test)]
 mod tests {
-    use oer_portable_machine_model::{Access, Width};
+    use oer_portable_machine_model::{RawAccess, Width};
 
     use super::*;
 
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_field_is_the_access_point_s_from_its_store_on() {
         let step = |direction, value| {
-            Step::Access(Access {
+            Step::Access(RawAccess {
                 region: regions::wifi_mac::REGION,
                 offset: CONFIG,
                 width: Width::Word,

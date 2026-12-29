@@ -20,7 +20,7 @@ use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
@@ -404,7 +404,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         _ => None,
     };
     let mac =
-        |access: &Access| (access.region == regions::wifi_mac::REGION).then_some(access.offset);
+        |access: &RawAccess| (access.region == regions::wifi_mac::REGION).then_some(access.offset);
     let last_ready = vendor.iter().position(|step| {
         access(step).is_some_and(|access| {
             mac(&access) == Some(words::INTERRUPT_ENABLE) && access.direction == Direction::Write
@@ -449,7 +449,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             (Some(word::RECEIVE_CONTROL), Direction::Write)
                 if made.value & UNITS == VENDORS_UNITS =>
             {
-                steps.push(Step::Access(Access {
+                steps.push(Step::Access(RawAccess {
                     value: made.value & !UNITS | OUR_UNITS,
                     ..made
                 }));
@@ -560,7 +560,7 @@ fn changed(offset: Offset, read: u32, written: u32) -> [Step; 2] {
 /// One access of the MAC's word at `offset`.
 const fn accessed(offset: Offset, direction: Direction, value: u32) -> Step {
     const REGION: Region = regions::wifi_mac::REGION;
-    Step::Access(Access {
+    Step::Access(RawAccess {
         region: REGION,
         offset,
         width: Width::Word,

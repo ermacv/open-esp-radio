@@ -13,7 +13,7 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Region, RunDuration, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_hardware_and_sensor;
@@ -171,7 +171,7 @@ fn modify(
     clear: u32,
 ) {
     let access = |direction, value| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region,
             offset,
             width: Width::Word,
@@ -264,7 +264,7 @@ fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
     let found: Vec<Step> = vendor
         .iter()
         .map(|step| match step {
-            Step::Access(access) => Step::Access(Access {
+            Step::Access(access) => Step::Access(RawAccess {
                 value: access.value & !words::SENSOR_POWER,
                 ..*access
             }),

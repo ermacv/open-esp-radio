@@ -1,7 +1,7 @@
 use super::*;
 use crate::blocks::{Border, Kind};
 use oer_analysis_journal_run::planes::{Mark, view};
-use oer_portable_machine_model::{Access, Asked, Direction, Entry, Region, RunDuration, Width};
+use oer_portable_machine_model::{Asked, Direction, Entry, RawAccess, Region, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -19,13 +19,16 @@ const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
 const STATUS: Region = region("status", 0x6000_0000, 0x10);
 
 fn write(value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: STATUS,
-        offset: oer_portable_values_address_space::Offset::new(4),
-        width: Width::Word,
-        direction: Direction::Write,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: STATUS,
+            offset: oer_portable_values_address_space::Offset::new(4),
+            width: Width::Word,
+            direction: Direction::Write,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 fn hold(micros: u64) -> Entry<Mark> {

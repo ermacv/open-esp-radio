@@ -11,7 +11,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step};
@@ -113,7 +113,7 @@ fn asked(vendor: &[Step]) -> Option<Step> {
 ///    stands until software clears it.
 fn waits(Of(queue): Of, vendor: &[Step]) -> Vec<Step> {
     let access = |offset, direction, value| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,

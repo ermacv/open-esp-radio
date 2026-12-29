@@ -9,7 +9,7 @@ use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_ip_espressif_systimer_access_order::{AlarmTarget as _, Count};
 use oer_ip_espressif_systimer_block::{Target0, registers};
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_testing_models::regions::systimer::REGION;
 
@@ -128,12 +128,12 @@ fn expected(_: At, vendor: &[Step]) -> Vec<Step> {
                 TARGET_LOW => u32::MAX,
                 _ => return vec![*step],
             };
-            let read = Step::Access(Access {
+            let read = Step::Access(RawAccess {
                 direction: Direction::Read,
                 value: FILL,
                 ..access
             });
-            let written = Step::Access(Access {
+            let written = Step::Access(RawAccess {
                 value: access.value | (FILL & !bits),
                 ..access
             });

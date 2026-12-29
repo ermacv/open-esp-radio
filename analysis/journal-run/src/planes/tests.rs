@@ -18,23 +18,29 @@ const fn us(micros: u64) -> RunDuration {
 const STATUS: Region = region("status", 0x1000, 0x100);
 
 fn read(offset: u32, value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: STATUS,
-        offset: Offset::new(offset),
-        width: Width::Word,
-        direction: Direction::Read,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: STATUS,
+            offset: Offset::new(offset),
+            width: Width::Word,
+            direction: Direction::Read,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 fn write(offset: u32, value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        direction: Direction::Write,
-        ..match read(offset, value) {
-            Entry::Access(access) => access,
-            _ => unreachable!(),
+    Entry::Access(
+        RawAccess {
+            direction: Direction::Write,
+            ..match read(offset, value) {
+                Entry::Access(access) => access.with_numbers(),
+                _ => unreachable!(),
+            }
         }
-    })
+        .recorded(),
+    )
 }
 
 fn entries(view: &[Viewed]) -> Vec<Planed> {
@@ -43,7 +49,7 @@ fn entries(view: &[Viewed]) -> Vec<Planed> {
 
 fn accessed(entry: Entry<Mark>) -> Planed {
     match entry {
-        Entry::Access(access) => Planed::Access(access),
+        Entry::Access(access) => Planed::Access(access.with_numbers()),
         _ => unreachable!(),
     }
 }

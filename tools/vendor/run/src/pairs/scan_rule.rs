@@ -9,7 +9,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{bssid_high, bssid_low};
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, Width, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Unmarked, Width, offset};
 use oer_portable_values_address_space::Offset;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -122,7 +122,7 @@ fn expected(case: Scans, vendor: &[Step]) -> Vec<Step> {
         Scans::Alone => vendor.to_vec(),
         Scans::OfNetwork => {
             let access = |offset, direction, value| {
-                Step::Access(Access {
+                Step::Access(RawAccess {
                     region: regions::wifi_mac::REGION,
                     offset,
                     width: Width::Word,
@@ -164,7 +164,7 @@ fn behind_the_bssid(
             } else {
                 with_octets(access.value) | bssid_high::ADDRESS_CHECK_ENABLE_MASK
             };
-            Step::Access(Access { value, ..access })
+            Step::Access(RawAccess { value, ..access })
         }
         step => step,
     })

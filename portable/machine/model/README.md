@@ -76,6 +76,11 @@ the journal records, answers and compares.
   that changed what it reads, and `JournalLog::told` every write of the record, each by the one of the test's names
   that is its own: a write that none names fails. The first choice for a write stays the typed writers on the other
   side of `compare_runs`; a vendor's word that no field tells apart goes there by `JournalLog::store_whole`, cited.
+  One entry of a record is read by `Access::by`, and its place, `Place`, is compared and gives no number; a list of
+  places is made of the generated offsets (`Place::at`), and a store of a cited word is `Place::stores`. A record is
+  made once more on another journal by `JournalLog::repeat`, whose words then say what each store left
+  (`JournalLog::stands_at`). The numbers themselves are for the comparison with the vendor's code alone
+  (`Access::with_numbers`), and the layer tests hold that.
 - **Labels.** `JournalLog::label` names the step that begins at the next
   entry; a label is for the message of a difference and takes no part in
   equality.

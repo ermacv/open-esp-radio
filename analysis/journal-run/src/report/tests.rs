@@ -30,13 +30,16 @@ fn two_functions(pc: Address<Image>) -> Option<&'static str> {
 }
 
 fn write(value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: STATUS,
-        offset: Offset::new(4),
-        width: Width::Word,
-        direction: Direction::Write,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: STATUS,
+            offset: Offset::new(4),
+            width: Width::Word,
+            direction: Direction::Write,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 fn printed(first: Side<'_>, second: Side<'_>) -> (Verdict, String) {

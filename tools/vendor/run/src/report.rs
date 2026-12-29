@@ -17,7 +17,7 @@ use crate::{
     registration::{self, Owner},
     standing::Standing,
 };
-use oer_portable_machine_model::{Access, EntryIndex};
+use oer_portable_machine_model::{EntryIndex, RawAccess};
 
 #[cfg(test)]
 mod tests;
@@ -203,7 +203,7 @@ fn writes_part<'n>(
          in {procedure} (the vendor's call; ours by the same writes before it)\n",
         parted.at
     ));
-    let write = |access: &Access| {
+    let write = |access: &RawAccess| {
         format!(
             "write {}+{:#05x} = {:#010x}",
             access.region.name(),
@@ -292,7 +292,7 @@ const AROUND: usize = 3;
 /// The accesses of a block each side prints at most.
 const SHOWN: usize = 12;
 
-fn access(access: &Access) -> String {
+fn access(access: &RawAccess) -> String {
     let width = match access.width {
         oer_portable_machine_model::Width::Word => "word",
         oer_portable_machine_model::Width::Byte => "byte",

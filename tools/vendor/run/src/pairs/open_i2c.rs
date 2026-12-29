@@ -6,7 +6,7 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, Direction, JournalLog, RunDuration, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     known_values, open_i2c_power, open_i2c_xpd,
@@ -243,7 +243,7 @@ fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
         let left = word & !clear;
         for (direction, value) in [(Direction::Read, word), (Direction::Write, left)] {
             steps.extend(Offset::of_usize(offset).map(|offset| {
-                Step::Access(Access {
+                Step::Access(RawAccess {
                     region: regions::fe::REGION,
                     offset,
                     width: Width::Word,
@@ -313,7 +313,7 @@ fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8
         return Vec::new();
     };
     let mut steps = vec![
-        Step::Access(Access {
+        Step::Access(RawAccess {
             direction: Direction::Read,
             ..*selected
         }),
@@ -321,7 +321,7 @@ fn transaction(vendor: &[Step], address: Address, direction: ReadWrite, byte: u8
     ];
     if direction == ReadWrite::Read {
         let [low, middle, high] = route.read_mask_octets();
-        steps.push(Step::Access(Access {
+        steps.push(Step::Access(RawAccess {
             value: u32::from_le_bytes([low, middle, high, 0xff]),
             ..*slave
         }));

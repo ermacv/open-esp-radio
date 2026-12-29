@@ -16,8 +16,8 @@ const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
 
 const BLOCK: Region = region("fe", 0x2010_0000, 0x100);
 
-fn write(offset: u32, value: u32) -> Access {
-    Access {
+fn write(offset: u32, value: u32) -> RawAccess {
+    RawAccess {
         region: BLOCK,
         offset: oer_portable_values_address_space::Offset::new(offset),
         width: Width::Word,
@@ -27,7 +27,7 @@ fn write(offset: u32, value: u32) -> Access {
 }
 
 /// `accesses` as a record's items, each at its own entry.
-fn record(accesses: &[Access]) -> Vec<Item> {
+fn record(accesses: &[RawAccess]) -> Vec<Item> {
     accesses
         .iter()
         .copied()
@@ -40,7 +40,7 @@ fn record(accesses: &[Access]) -> Vec<Item> {
 /// `starts`: the record's entries are the accesses, the marks between
 /// them, and the calls are numbered by their index.
 fn marked(
-    accesses: &[Access],
+    accesses: &[RawAccess],
     starts: &[usize],
 ) -> (
     Vec<Item>,
@@ -142,7 +142,7 @@ fn a_run_the_vendor_s_record_repeats_is_no_opening() {
     // The vendor's second procedure begins with a run of `OPENING` writes
     // that its first procedure also makes: its opening is that run and the
     // write after it, which ours makes after a write of its own.
-    let run: Vec<Access> = (0..OPENING)
+    let run: Vec<RawAccess> = (0..OPENING)
         .map(|at| {
             write(
                 0x80_u32
@@ -230,7 +230,7 @@ fn other_accesses_are_their_own_kind() {
 
 #[test]
 fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
-    let read = Access {
+    let read = RawAccess {
         direction: Direction::Read,
         ..write(0, 7)
     };
@@ -253,9 +253,9 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
     );
     assert_eq!(
         calls(&[
-            Entry::Access(read),
+            Entry::Access(read.recorded()),
             Entry::Mark(Mark::Called(Address::new(0x40))),
-            Entry::Access(write(4, 1))
+            Entry::Access(write(4, 1).recorded())
         ]),
         [(
             oer_portable_machine_model::EntryIndex::new(1),

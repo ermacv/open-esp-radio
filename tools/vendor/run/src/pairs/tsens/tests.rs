@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_machine_model::{Access, Direction, Width};
+use oer_portable_machine_model::{Direction, RawAccess, Width};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -13,7 +13,7 @@ fn command(direction: ReadWrite, dac: u8) -> Step {
 }
 
 fn master(value: u32) -> Step {
-    Step::Access(Access {
+    Step::Access(RawAccess {
         region: regions::i2c_ana_mst::REGION,
         offset: oer_portable_values_address_space::Offset::new(0x20),
         width: Width::Word,
@@ -23,7 +23,7 @@ fn master(value: u32) -> Step {
 }
 
 fn code(value: u32) -> Step {
-    Step::Access(Access {
+    Step::Access(RawAccess {
         region: regions::lp_tsens::REGION,
         offset: oer_portable_values_address_space::Offset::new(0),
         width: Width::Word,

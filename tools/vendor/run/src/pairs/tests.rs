@@ -8,8 +8,8 @@ fn access(
     offset: u32,
     direction: Direction,
     value: u32,
-) -> Access {
-    Access {
+) -> RawAccess {
+    RawAccess {
         region,
         offset: oer_portable_values_address_space::Offset::new(offset),
         width: Width::Word,
@@ -27,11 +27,11 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     // A write command of register 0x69/6, byte 0x05: as the master's model
     // reads the word (the trial's recorded value).
     let entries = [
-        Entry::Access(access(bus, 0x20, Direction::Read, 0)),
-        Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669)),
-        Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669)),
+        Entry::Access(access(bus, 0x20, Direction::Read, 0).recorded()),
+        Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669).recorded()),
+        Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669).recorded()),
         Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
-        Entry::Access(access(sensor, 0, Direction::Read, 7)),
+        Entry::Access(access(sensor, 0, Direction::Read, 7).recorded()),
     ];
     let steps = steps(&entries);
     assert_eq!(steps.len(), 4, "{steps:?}");

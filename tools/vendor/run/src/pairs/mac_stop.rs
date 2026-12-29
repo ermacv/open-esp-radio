@@ -10,7 +10,7 @@
 use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -156,7 +156,7 @@ fn closed_behind_the_mask() -> [Step; 5] {
         (words::SECOND_INTERRUPT_CLEAR, Write, COLOR_COLLISION),
     ]
     .map(|(offset, direction, value)| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,
@@ -169,7 +169,7 @@ fn closed_behind_the_mask() -> [Step; 5] {
 /// The key table's erasure: each word stored zero and none read.
 fn erased_keys() -> impl Iterator<Item = Step> {
     (0_u32..).take(words::KEY_TABLE_WORDS).map(|word| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset: Offset::new(
                 words::KEY_TABLE

@@ -9,7 +9,7 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
 use oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband;
@@ -171,11 +171,11 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .enumerate()
         .skip(entry)
         .map(|(at, step)| match step {
-            Step::Access(access) if Some(at) == table_at => Step::Access(Access {
+            Step::Access(access) if Some(at) == table_at => Step::Access(RawAccess {
                 value: (access.value & !0xff) | u32::from(TABLE),
                 ..*access
             }),
-            Step::Access(access) if Some(at) == control_at => Step::Access(Access {
+            Step::Access(access) if Some(at) == control_at => Step::Access(RawAccess {
                 value: (access.value & !0xff0) | (u32::from(CALIBRATION) << 4),
                 ..*access
             }),

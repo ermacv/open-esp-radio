@@ -131,6 +131,12 @@ member's manifest:
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
 
+A test over registers holds no place and no value of the journal's record as a number:
+`an_access_of_the_journal_has_its_numbers_for_the_vendors_comparison_alone` finds an access taken with its numbers
+(`Access::with_numbers`) outside the journal, `analysis/journal-run` and `tools/vendor/run`, and
+`a_place_in_a_block_is_its_registers_generated_name` a literal in `offset!` or `Offset::new` under `ip/` and `soc/`.
+A literal index of a host's words (`words[0x10 / 4]`) is seen by review alone.
+
 `no_product_package_reaches_a_host_tool`: a package whose role is not
 `Tool` has no normal dependency on one of role `Tool` (the host's roots and
 `hil/scenarios/*`), so what a host tool takes reaches no product package;

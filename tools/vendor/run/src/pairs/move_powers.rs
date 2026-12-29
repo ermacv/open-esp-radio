@@ -7,7 +7,7 @@
 //! table of the MAC's functions is filled first ([`super::MAC_INSTALLER`]).
 
 use oer_analysis_journal_run::planes::Mark;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Region, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
@@ -92,7 +92,7 @@ const WITHOUT_POWER_SAVE: u32 = 4 << 17;
 /// The change of the word at `offset`, every bit of it set, to `written`.
 fn changed(region: Region, offset: Offset, written: u32) -> [Step; 2] {
     [(Direction::Read, u32::MAX), (Direction::Write, written)].map(|(direction, value)| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region,
             offset,
             width: Width::Word,

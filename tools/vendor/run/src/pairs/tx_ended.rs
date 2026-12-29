@@ -27,7 +27,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_transmitter_address_high_q2,
 };
 use oer_ip_espressif_wifi_mac_block::{MacTxEnd, MacTxQueueIndex};
-use oer_portable_machine_model::{Access, JournalLog, offset};
+use oer_portable_machine_model::{JournalLog, RawAccess, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -202,7 +202,7 @@ const ARMED: Offset = offset!(control_n::OFFSET + 5 * control_n::STRIDE - 8);
 /// chain go. SOURCE: `HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`; Blobray `callers` of
 /// `hal_mac_txq_disable` on `pin:esp32s31/libpp`, its three ends without a completion.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let accesses: Vec<Access> = vendor
+    let accesses: Vec<RawAccess> = vendor
         .iter()
         .filter_map(|step| match step {
             Step::Access(access) => Some(*access),
@@ -214,7 +214,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .position(|access| access.offset == ACKNOWLEDGE)
         .unwrap_or(accesses.len());
     let (before, behind) = accesses.split_at(acknowledged);
-    let of = |words: &'static [Offset], within: &[Access]| -> Vec<Access> {
+    let of = |words: &'static [Offset], within: &[RawAccess]| -> Vec<RawAccess> {
         let named = within
             .iter()
             .filter(|access| words.contains(&access.offset));
@@ -227,7 +227,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let mut seen = BTreeSet::from([ANSWERED, ARMED]);
     let mut once = before.iter().filter(|access| seen.insert(access.offset));
 
-    let mut ours: Vec<Access> = once.next().into_iter().copied().collect();
+    let mut ours: Vec<RawAccess> = once.next().into_iter().copied().collect();
     ours.extend(of(&[QUEUE_STATE], before).first());
     ours.extend(block_ack);
     ours.extend(answered);

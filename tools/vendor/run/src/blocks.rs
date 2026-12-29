@@ -31,7 +31,7 @@
 //! parting to the last.
 
 use oer_analysis_journal_run::planes::{Mark, Planed, Viewed};
-use oer_portable_machine_model::{Access, Direction, Entry, EntryIndex};
+use oer_portable_machine_model::{Direction, Entry, EntryIndex, RawAccess};
 use oer_portable_values_address_space::{Address, Image};
 
 /// The accesses of the vendor's next procedure our record is searched for,
@@ -46,7 +46,7 @@ pub enum Plane {
 }
 
 impl Plane {
-    fn holds(self, access: &Access) -> bool {
+    fn holds(self, access: &RawAccess) -> bool {
         match self {
             Self::Accesses => true,
             Self::Writes => access.direction == Direction::Write,
@@ -63,7 +63,7 @@ impl Plane {
 }
 
 /// One access of a plane: its record entry and the access.
-pub type Item = (EntryIndex, Access);
+pub type Item = (EntryIndex, RawAccess);
 
 /// The accesses of `view` that `plane` compares, each by its record entry.
 pub fn items(view: &[Viewed], plane: Plane) -> Vec<Item> {
@@ -211,7 +211,7 @@ fn kind(ours: &[Item], vendor: &[Item]) -> Kind {
     if ours.is_empty() {
         return Kind::VendorOnly;
     }
-    let place = |access: &Access| (access.region, access.offset, access.width, access.direction);
+    let place = |access: &RawAccess| (access.region, access.offset, access.width, access.direction);
     if ours.len() == vendor.len()
         && ours
             .iter()

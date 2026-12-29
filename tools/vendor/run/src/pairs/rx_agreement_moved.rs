@@ -13,7 +13,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     rx_block_ack_entry_control, rx_block_ack_entry_peer_head,
     rx_block_ack_entry_peer_tail_and_policy, rx_block_ack_entry_start_sequence_load,
 };
-use oer_portable_machine_model::{Access, Direction, JournalLog, Width, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -170,7 +170,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             .flat_map(|&(offset, value)| {
                 let before = held.insert(offset.get(), value).unwrap_or(RUNNING);
                 [(Direction::Read, before), (Direction::Write, value)].map(|(direction, value)| {
-                    Step::Access(Access {
+                    Step::Access(RawAccess {
                         region: regions::wifi_mac::REGION,
                         offset,
                         width: Width::Word,

@@ -9,7 +9,7 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{ControlCleared, fault::PhyFault, within};
@@ -233,7 +233,7 @@ const CONTROL: Offset = Offset::new(0x434);
 const FIELD: u32 = 0b11 << 22;
 
 /// The access `step` makes of the control word.
-fn of_control(step: &Step) -> Option<Access> {
+fn of_control(step: &Step) -> Option<RawAccess> {
     match step {
         Step::Access(access)
             if access.region == oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION
@@ -278,7 +278,7 @@ pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
         .enumerate()
         .filter(|(at, _)| !dropped.contains(at))
         .map(|(_, step)| match of_control(step) {
-            Some(access) if access.direction == Direction::Write => Step::Access(Access {
+            Some(access) if access.direction == Direction::Write => Step::Access(RawAccess {
                 value: access.value & !FIELD,
                 ..access
             }),

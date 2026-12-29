@@ -375,9 +375,26 @@ const UNHELD: Region = Region {
     bytes: 0,
 };
 
-/// One access, in the order it was made.
+/// One access, in the order it was made. Its place and its value are no numbers to a test, which reads them by a
+/// register's name ([`Access::by`], [`Access::place`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Access {
+    /// The region of the memory it reached.
+    pub region: Region,
+    /// Its byte offset from the block's base.
+    offset: Offset,
+    /// Word or byte.
+    pub width: Width,
+    /// Read or write.
+    pub direction: Direction,
+    /// The value read or written; a byte's is zero-extended.
+    value: u32,
+}
+
+/// An access with its place and its value as numbers: for the tool that compares our run with the vendor's code, which
+/// writes at addresses of its own. The layer tests hold that no other package takes one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RawAccess {
     /// The region of the memory it reached.
     pub region: Region,
     /// Its byte offset from the block's base.
@@ -388,6 +405,46 @@ pub struct Access {
     pub direction: Direction,
     /// The value read or written; a byte's is zero-extended.
     pub value: u32,
+}
+
+impl Access {
+    /// The same access with its numbers ([`RawAccess`]).
+    pub const fn with_numbers(self) -> RawAccess {
+        let Self {
+            region,
+            offset,
+            width,
+            direction,
+            value,
+        } = self;
+        RawAccess {
+            region,
+            offset,
+            width,
+            direction,
+            value,
+        }
+    }
+}
+
+impl RawAccess {
+    /// The access that a record holds for these numbers.
+    pub const fn recorded(self) -> Access {
+        let Self {
+            region,
+            offset,
+            width,
+            direction,
+            value,
+        } = self;
+        Access {
+            region,
+            offset,
+            width,
+            direction,
+            value,
+        }
+    }
 }
 
 /// One entry of a journal's record: an access, a fence, what was asked of
