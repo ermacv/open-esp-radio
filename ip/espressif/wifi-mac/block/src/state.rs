@@ -79,9 +79,8 @@ pub struct Unreset<P: Placement>(Mac<P>);
 /// It is the proof of the reset, by a borrow, and it serves one preparation:
 ///
 /// ```compile_fail,E0382
-/// use oer_ip_espressif_wifi_mac_block::{AtReset, Starting, receive::ReceiveWalker};
-/// use oer_portable_machine_mmio::Placement;
-/// fn twice<P: Placement>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Starting<P>; 2] {
+/// use oer_ip_espressif_wifi_mac_block::{AtReset, ShowsItsBus, Starting, receive::ReceiveWalker};
+/// fn twice<P: ShowsItsBus>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Starting<P>; 2] {
 ///     [mac.start(walker), mac.start(walker)]
 /// }
 /// ```

@@ -29,12 +29,20 @@ pub enum Reload {
 /// `RX_LAST_DESCRIPTOR`, the high address window and the buffer geometry words. No other register
 /// owner reaches them: a ring's parts hold this one, and a preparation borrows it.
 ///
+/// At rest they are shut: a MAC whose clocks are on opens them, for one operation of a preparation
+/// ([`Self::opened`]), and by value for a ring that is published over it ([`Walking`]).
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct ReceiveWalker<P: Placement>(Shut<RxDma<P>, clocks::Bus>, Limits);
+
+/// The receive walker's registers with the clock of the MAC's bus on: for one operation of a preparation, or a
+/// published ring's from its publication to its release.
+///
 /// It gives none of what moves the walker, which is the ring's alone:
 ///
 /// ```compile_fail,E0624
-/// use oer_ip_espressif_wifi_mac_block::receive::ReceiveWalker;
+/// use oer_ip_espressif_wifi_mac_block::receive::Walking;
 /// use oer_portable_machine_mmio::Placement;
-/// fn started<P: Placement>(walker: &mut ReceiveWalker<P>) {
+/// fn started<P: Placement>(walker: &mut Walking<P>) {
 ///     walker.publish_mac_rx_walker_enable();
 /// }
 /// ```
@@ -43,20 +51,12 @@ pub enum Reload {
 /// core was not opened, so over no published ring:
 ///
 /// ```compile_fail,E0624
-/// use oer_ip_espressif_wifi_mac_block::receive::ReceiveWalker;
+/// use oer_ip_espressif_wifi_mac_block::receive::Walking;
 /// use oer_portable_machine_mmio::Placement;
-/// fn cleared<P: Placement>(walker: &mut ReceiveWalker<P>) {
+/// fn cleared<P: Placement>(walker: &mut Walking<P>) {
 ///     walker.clear_enable();
 /// }
 /// ```
-///
-/// At rest they are shut: a MAC whose clocks are on opens them, for one operation of a preparation
-/// ([`Self::opened`]), and by value for a ring that is published over it ([`Walking`]).
-#[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct ReceiveWalker<P: Placement>(Shut<RxDma<P>, clocks::Bus>, Limits);
-
-/// The receive walker's registers with the clock of the MAC's bus on: for one operation of a preparation, or a
-/// published ring's from its publication to its release.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Walking<P: Placement>(pub(super) RxDma<P>, pub(super) Limits);
 
