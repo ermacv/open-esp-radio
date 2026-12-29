@@ -68,7 +68,7 @@ pub mod aes {
 pub mod sampler {
     pub use oer_soc_espressif_esp32s31_interrupt_table::{
         SampleToken,
-        sampler::{Memory, Opened, SAMPLES, sampler},
+        sampler::{Harts, Memory, Opened, SAMPLES, sampler},
     };
     /// Where its memory lies: a static in the SRAM.
     pub use oer_soc_espressif_family_platform_runtime::placed_static;

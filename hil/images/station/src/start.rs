@@ -106,7 +106,7 @@ const _: () = {
 };
 
 #[cfg(oer_profile)]
-use oer::esp32s31::sampler::{self, Memory, Opened, SAMPLES, SampleToken};
+use oer::esp32s31::sampler::{self, Harts, Memory, Opened, SAMPLES, SampleToken};
 #[cfg(oer_profile)]
 use oer_hil_services_profile::sampler as profile;
 
@@ -197,7 +197,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
-        sampler::sampler(SAMPLER.take(memory), chip.timg1_alarm, sample, &hart)
+        sampler::sampler(
+            SAMPLER.take(memory),
+            chip.timg1_alarm,
+            sample,
+            (&hart, Harts::Own),
+        )
     };
     #[cfg(not(oer_profile))]
     drop(rights);
