@@ -8,7 +8,8 @@ publish.workspace = true
 description = "The HIL image of a Wi-Fi station whose network runs on hart 1, beside the radio of hart 0"
 
 [features]
-## For the figures of speed: the chains that the station sent are counted, and the time that each hart waits.
+## For the figures of speed: the chains that the station sent are counted, and the time that each hart waits, and a run
+## may ask for the harts' profile.
 speed = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -16,6 +17,7 @@ oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "stat
 oer-hil-images-station = { path = "../station" }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-agent = { path = "../../agent" }
+oer-hil-services-profile = { path = "../../services/profile" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 embassy-futures = "0.1.2"
@@ -29,7 +31,7 @@ workspace = true
 harts = { boot = {}, 1 = {} }
 
 [package.metadata.open-radio.features.speed]
-instrumentation = ["trace", "cpu-load"]
+instrumentation = ["trace", "cpu-load", "profile"]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
