@@ -56,6 +56,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
+use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
@@ -167,6 +168,8 @@ pub fn lanes(rights: Rights<OfImage>) -> (Rights<OfPlaces>, LaneRights) {
 /// What the start has of the chip for the radio.
 pub struct Found {
     pub radio: RadioHardware,
+    /// The radio's share of the clock tree.
+    pub reference: Reference,
     /// What the MAC's handler latches.
     pub seen: MacSeen,
     pub identity: Identity,
@@ -234,12 +237,13 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
 ) -> Made<T, ENGINE, PORT> {
     let Found {
         radio,
+        reference,
         seen,
         identity,
         cycles,
         clock,
     } = found;
-    let (parts, walker) = parts::split(&mut places.domain, radio);
+    let (parts, walker) = parts::split(&mut places.domain, radio, reference);
     let (link, session_link) = places.link.write(Link::new(&notify)).split();
 
     // The receive side: the ring's buffers first, then the transmit side's, and the rest are spares.

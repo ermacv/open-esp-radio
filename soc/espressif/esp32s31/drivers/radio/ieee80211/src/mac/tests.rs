@@ -229,14 +229,6 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     assert_eq!(seen.take(), rx);
     assert_eq!(seen.fatal_word(), None);
 
-    // An auxiliary event pends nobody: its receive comes behind it.
-    let auxiliary = MacInterruptSeen::Auxiliary.set();
-    assert_eq!(
-        enter(&[auxiliary]),
-        (std::vec![Acknowledged(auxiliary)], [0, 0])
-    );
-    assert_eq!(seen.take(), auxiliary);
-
     // A chain's end, completed, timed out or lost to another queue: latched, and the port pended
     // alone.
     for end in [
@@ -258,7 +250,7 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
 
     // Another cause behind the clear is left for an entry of its own.
     assert_eq!(
-        enter(&[rx, auxiliary]),
+        enter(&[rx, unhandled]),
         (std::vec![Acknowledged(rx)], [1, 0])
     );
     assert_eq!(seen.take(), rx);

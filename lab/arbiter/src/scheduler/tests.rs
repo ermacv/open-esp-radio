@@ -32,6 +32,7 @@ fn queued(owner: &str, claims: Vec<Claim>) -> Queued {
         scenarios: Vec::new(),
         run: None,
         claims,
+        one_of: Vec::new(),
         priority: Priority::Ordinary,
         estimate: seconds(60),
         client: ProcessIdentity {
@@ -663,8 +664,8 @@ fn a_waiting_request_is_told_who_has_its_board_and_for_what() {
     let claims = || vec![Claim::board(&A[6..])];
     let name = |resource: &str| format!("<{resource}>");
     let told = |scheduler: &Scheduler, id| {
-        let waits = scheduler.waits_for(id, &name);
-        waits.iter().map(ToString::to_string).collect::<Vec<_>>()
+        let waiting = scheduler.waits_for(id, &name).unwrap_or_default();
+        waiting.told(Duration::ZERO, Duration::ZERO)
     };
     let ann = scheduler.enqueue(queued("ann", claims()), now().wall);
     assert_eq!(grant(&mut scheduler), [ann]);
@@ -673,19 +674,72 @@ fn a_waiting_request_is_told_who_has_its_board_and_for_what() {
     let other = scheduler.enqueue(queued("other", vec![Claim::board(&B[6..])]), now().wall);
     scheduler.settle(after(seconds(5)));
     let held = format!("ann uses <{A}> for `work of ann`, 5s of about 1m");
-    assert_eq!(told(&scheduler, bob), [held.as_str()]);
+    assert_eq!(told(&scheduler, bob), format!("waiting 0s: {held}"));
     assert_eq!(
         told(&scheduler, eve),
-        [held.as_str(), "bob is served first, for `work of bob`"]
+        format!("waiting 0s, 1 before you: {held}; bob is served first, for `work of bob`")
     );
-    assert!(told(&scheduler, other).is_empty());
-    assert!(told(&scheduler, ann).is_empty());
+    assert_eq!(told(&scheduler, other), "waiting 0s: ");
+    assert!(scheduler.waits_for(ann, &name).is_none());
     let ended = scheduler.end(ann, LeaseOutcome::Released, after(seconds(6)));
     assert_eq!(ended.unwrap().recoveries.len(), 1);
     assert_eq!(
         told(&scheduler, bob),
-        [format!(
-            "the laboratory brings <{A}> back after its last use"
-        )]
+        format!("waiting 0s: the laboratory brings <{A}> back after its last use")
     );
+}
+
+fn any_board(owner: &str, claims: Vec<Claim>) -> Queued {
+    Queued {
+        one_of: vec![Claim::board(&A[6..]), Claim::board(&B[6..])],
+        ..queued(owner, claims)
+    }
+}
+
+/// The boards that lease `id` holds, as everybody else sees them.
+fn held(scheduler: &Scheduler, id: u64) -> Vec<String> {
+    let (_, _, claims) = scheduler.holder(id).expect("it is held");
+    claims.iter().map(|claim| claim.resource.clone()).collect()
+}
+
+/// The board is chosen as the lease is granted, in the queue's order: a request that looked before would lose it.
+#[test]
+fn of_a_choice_the_first_board_that_comes_free_is_granted_in_the_order_of_the_queue() {
+    let mut scheduler = ready();
+    let of = |board: &str| vec![Claim::board(&board[6..])];
+    let ann = scheduler.enqueue(queued("ann", of(A)), now().wall);
+    let first = scheduler.enqueue(any_board("bob", Vec::new()), now().wall);
+    // Not the whole stand, which a request without a claim is otherwise.
+    assert_eq!(grant(&mut scheduler), [ann, first]);
+    assert_eq!(held(&scheduler, first), [B]);
+    let second = scheduler.enqueue(any_board("eve", Vec::new()), now().wall);
+    let named = scheduler.enqueue(queued("late", of(A)), now().wall);
+    assert!(grant(&mut scheduler).is_empty());
+    let waiting = scheduler.waits_for(second, &str::to_owned).unwrap();
+    assert_eq!(waiting.waits.len(), 2, "each holder: {waiting:?}");
+    let ended = scheduler.end(ann, LeaseOutcome::Released, now()).unwrap();
+    // The board comes back to its end state first.
+    assert!(grant(&mut scheduler).is_empty());
+    assert!(scheduler.confirm(&ended.recoveries[0], Confirmation::Ready));
+    assert_eq!(grant(&mut scheduler), [second]);
+    assert_eq!(held(&scheduler, second), [A]);
+    assert!(scheduler.waits_for(named, &str::to_owned).is_some());
+}
+
+/// One that waits for the air as well leaves the boards to others but for the last, so it never waits without an end.
+#[test]
+fn a_waiting_choice_keeps_the_last_free_board_and_no_other() {
+    let mut scheduler = ready();
+    let of = |board: &str| vec![Claim::board(&board[6..])];
+    let air = scheduler.enqueue(queued("ann", vec![Claim::exclusive(AIR)]), now().wall);
+    assert_eq!(grant(&mut scheduler), [air]);
+    let waits = scheduler.enqueue(any_board("bob", vec![Claim::exclusive(AIR)]), now().wall);
+    let one = scheduler.enqueue(queued("eve", of(A)), now().wall);
+    let last = scheduler.enqueue(queued("late", of(B)), now().wall);
+    assert_eq!(grant(&mut scheduler), [one]);
+    let ended = scheduler.end(air, LeaseOutcome::Released, now()).unwrap();
+    assert!(ended.recoveries.is_empty());
+    assert_eq!(grant(&mut scheduler), [waits]);
+    assert_eq!(held(&scheduler, waits), [AIR, B]);
+    assert!(scheduler.waits_for(last, &str::to_owned).is_some());
 }

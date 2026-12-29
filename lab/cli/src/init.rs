@@ -36,6 +36,7 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
     // owns every board, also before the stand file names one.
     let owner = oer_lab_client::owner::from_environment()?.to_string();
     let mut client = crate::service::client()?;
+    let mut shown = oer_lab_client::shown::Shown::new("stand");
     client.acquire(
         oer_lab_client::protocol::LeaseRequest {
             owner: owner.clone(),
@@ -43,11 +44,13 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
             scenarios: Vec::new(),
             run: None,
             claims: vec![oer_lab_records::claims::Claim::stand()],
+            one_of: Vec::new(),
             maintenance: Some(format!("stand init by {owner}")),
             divisible: false,
         },
-        &mut |message| eprintln!("stand: {message}"),
+        &mut |waited| shown.hears(waited),
     )?;
+    drop(shown);
     let detected = crate::service::run(&mut client, oer_lab_client::protocol::Operation::Detect)?;
     let mut boards = Vec::new();
     for device in detected.as_array().ok_or("the service detected no list")? {

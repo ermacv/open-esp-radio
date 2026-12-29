@@ -267,13 +267,11 @@ static MAC_FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSps
 /// window.
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static MAC_LONGEST: crate::cells::Longest = crate::cells::Longest::new();
-/// The handler's entries whose STATUS sample held `RxSuccess`, and those
-/// whose sample held `Auxiliary` without it.
+/// The handler's entries whose STATUS sample held `RxSuccess`.
 static WITH_RECEIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static AUXILIARY_ALONE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The MAC bank's events as the port's handler reads them, each STATUS
-/// sample's receive causes counted: the probe's record of what each entry
+/// sample's receive cause counted: the probe's record of what each entry
 /// saw, beside the latch's union of a round. An entry whose sample holds
 /// `RxSuccess` stamps its first statement's cycles as a unit's cause.
 struct Causes<'a> {
@@ -303,18 +301,9 @@ impl oer_ip_espressif_wifi_mac_block::events::MacEvents for Causes<'_> {
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
         // published with them.
-        let counted = if seen.contains(MacInterruptSeen::RxSuccess) {
+        if seen.contains(MacInterruptSeen::RxSuccess) {
             crate::receive::stamps::cause(self.entered);
-            Some(&WITH_RECEIVE)
-        } else if seen.contains(MacInterruptSeen::Auxiliary) {
-            crate::receive::stamps::auxiliary(self.entered);
-            Some(&AUXILIARY_ALONE)
-        } else {
-            // Neither receive cause: the entry's count alone.
-            None
-        };
-        if let Some(counted) = counted {
-            counted.fetch_add(1, Relaxed);
+            WITH_RECEIVE.fetch_add(1, Relaxed);
             self.receive.set(true);
         }
         (status, seen)
@@ -516,7 +505,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
-    let (session, parts) = split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
+    let (session, parts) = split(
+        RADIO.take(radio_place),
+        chip.radio,
+        shares.radio,
+        identity,
+        chip.cycles,
+    );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (asks, mut inbox) = ASKS.take(asks).split();
@@ -772,7 +767,6 @@ impl TakeInterrupts for service::Interrupts {
         );
         count(&mut self.rx_success, MacInterruptSeen::RxSuccess);
         count(&mut self.tx_timeout, MacInterruptSeen::TxTimeout);
-        count(&mut self.auxiliary, MacInterruptSeen::Auxiliary);
         count(&mut self.unhandled, MacInterruptSeen::Unhandled);
         count(&mut self.fatal, MacInterruptSeen::FatalAssertion);
         count(
@@ -798,8 +792,6 @@ impl TakeInterrupts for service::Interrupts {
         self.entries = MAC_ENTRIES.swap(0, Relaxed);
         self.longest_cycles = MAC_LONGEST.take().count();
         self.with_receive = WITH_RECEIVE.swap(0, Relaxed);
-        self.auxiliary_alone = AUXILIARY_ALONE.swap(0, Relaxed);
-        self.auxiliary_to_receive = crate::receive::stamps::take_spans();
     }
 }
 

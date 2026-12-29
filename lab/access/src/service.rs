@@ -8,6 +8,7 @@ use oer_build_image_bundle::ImageBundle;
 use oer_lab_client::{
     client::Client,
     protocol::{LEASE_ENV, LeaseRequest, Operation},
+    shown::Shown,
 };
 use oer_lab_model::{BoardRole, Stand};
 use oer_lab_records::{
@@ -19,7 +20,7 @@ use oer_lab_records::{
 };
 
 use crate::{
-    Beside, Program, Result,
+    ANY, Beside, Board, Program, Result, Which,
     select::{Listed, Now, Uses, select},
 };
 
@@ -127,6 +128,18 @@ pub(crate) fn device(
     }
 }
 
+/// The attached boards that the stand file lets be a scenario's device under test.
+pub(crate) fn under_test_now(program: &Program) -> Result<Vec<Listed>> {
+    oer_lab_client::owner::from_environment()?;
+    let stand = stand()?;
+    let mut boards = boards(program)?;
+    boards.retain(|board| {
+        let entry = stand.board_by_mac(board.mac.as_str());
+        entry.is_some_and(|entry| entry.has_role(BoardRole::Dut))
+    });
+    Ok(boards)
+}
+
 fn under_test<'s>(
     stand: &'s Stand,
     chips: &[&str],
@@ -178,33 +191,73 @@ fn missing(resources: &[String], beside: &Beside) -> std::result::Result<(), Str
     }
 }
 
-/// One lease of `boards` and of what `beside` names: a command waits for its turn, and is told for whom.
-pub(crate) fn lease(program: &Program, boards: &[&DeviceId], beside: &Beside) -> Result<Client> {
+/// One lease of `boards` and of what `beside` names, and which boards it has: a command waits for its turn, and is told
+/// for whom.
+pub(crate) fn lease(
+    program: &Program,
+    boards: &[&Board],
+    beside: &Beside,
+) -> Result<(Client, Vec<Listed>)> {
     let mut client = Client::open(program.parent, &program.command)?;
-    let claims = claims(boards, beside);
+    let (claims, one_of) = claims(boards, beside)?;
     oer_lab_client::client::prepare(program.parent, &claims)?;
-    client.acquire(
+    let mut shown = Shown::new(program.name);
+    let granted = client.acquire(
         LeaseRequest {
             owner: oer_lab_client::owner::from_environment()?.to_string(),
             work: program.command.clone(),
             scenarios: beside.scenario.map(str::to_owned).into_iter().collect(),
             run: None,
             claims,
+            one_of,
             maintenance: None,
             divisible: false,
         },
-        &mut |message| eprintln!("{}: {message}", program.name),
+        &mut |waited| shown.hears(waited),
     )?;
-    Ok(client)
+    drop(shown);
+    let held = boards
+        .iter()
+        .map(|board| given(board, &granted.claims))
+        .collect::<std::result::Result<_, _>>()?;
+    Ok((client, held))
 }
 
-/// The boards first: an image's radio works only on its command, so the air is claimed by who says that it uses it.
-fn claims(boards: &[&DeviceId], beside: &Beside) -> Vec<Claim> {
-    boards
+/// Which board `claims`, those of the lease, have for `board`.
+fn given(board: &Board, claims: &[Claim]) -> std::result::Result<Listed, String> {
+    board
+        .boards()
         .iter()
-        .map(|board| Claim::board(board.as_str()))
-        .chain(beside.claims.iter().cloned())
-        .collect()
+        .find(|listed| claims.contains(&Claim::board(listed.mac.as_str())))
+        .cloned()
+        .ok_or_else(|| format!("the service granted a lease without {}", board.name()))
+}
+
+/// What a lease claims, the boards first, and the boards of which it takes one: an image's radio works only on its
+/// command, so the air is claimed by who says that it uses it.
+///
+/// # Errors
+/// More than one board is left to choose: a request has one choice.
+fn claims(
+    boards: &[&Board],
+    beside: &Beside,
+) -> std::result::Result<(Vec<Claim>, Vec<Claim>), String> {
+    let (mut claims, mut one_of) = (Vec::new(), Vec::new());
+    for board in boards {
+        let each = board
+            .boards()
+            .iter()
+            .map(|listed| Claim::board(listed.mac.as_str()));
+        match board.which {
+            Which::One(_) => claims.extend(each),
+            Which::FirstFree(_) if one_of.is_empty() => one_of.extend(each),
+            Which::FirstFree(_) => {
+                return Err(format!("`{ANY}` is for one board of a run"));
+            }
+        }
+    }
+    claims.extend(beside.claims.iter().cloned());
+    Ok((claims, one_of))
 }
 
 /// Write `bundle` into `board` by the service, which records its receipt, journals the write and starts the image;
@@ -325,27 +378,50 @@ mod tests {
 
     #[test]
     fn a_lease_has_the_boards_and_what_stands_beside_them_and_nothing_else() {
-        let [a, b] =
-            ["02:00:00:00:00:01", "02:00:00:00:00:02"].map(|mac| DeviceId::parse(mac).unwrap());
+        let listed = |last: u8| Listed {
+            id: None,
+            mac: DeviceId::parse(&format!("02:00:00:00:00:{last:02x}")).unwrap(),
+            chip: None,
+            port: None,
+            now: Now::Free,
+        };
+        let of = |which| Board {
+            which,
+            uses: Uses::Watches,
+        };
+        let claim = |last: u8| Claim::board(listed(last).mac.as_str());
+        let (a, b) = (of(Which::One(listed(1))), of(Which::One(listed(2))));
         assert_eq!(
             claims(&[&a], &Beside::default()),
-            [Claim::board(a.as_str())]
+            Ok((vec![claim(1)], vec![]))
         );
+        let air = || {
+            beside(
+                vec![Claim::exclusive("router"), Claim::exclusive(AIR)],
+                vec!["router"],
+            )
+        };
         assert_eq!(
-            claims(
-                &[&a, &b],
-                &beside(
-                    vec![Claim::exclusive("router"), Claim::exclusive(AIR)],
-                    vec!["router"]
-                )
-            ),
-            [
-                Claim::board(a.as_str()),
-                Claim::board(b.as_str()),
-                Claim::exclusive("router"),
-                Claim::exclusive(AIR)
-            ]
+            claims(&[&a, &b], &air()),
+            Ok((
+                vec![
+                    claim(1),
+                    claim(2),
+                    Claim::exclusive("router"),
+                    Claim::exclusive(AIR)
+                ],
+                vec![]
+            ))
         );
+        // Of several the service chooses, and says which.
+        let any = of(Which::FirstFree(vec![listed(2), listed(3)]));
+        assert_eq!(
+            claims(&[&any], &Beside::default()),
+            Ok((vec![], vec![claim(2), claim(3)]))
+        );
+        assert_eq!(given(&any, &[claim(3)]), Ok(listed(3)));
+        assert!(given(&any, &[claim(1)]).is_err());
+        assert!(claims(&[&any, &any], &Beside::default()).is_err());
     }
 
     #[test]

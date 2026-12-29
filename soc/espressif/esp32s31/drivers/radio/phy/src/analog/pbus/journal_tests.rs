@@ -10,7 +10,8 @@ use oer_ip_espressif_fe_block::registers::status_clock_force::Bits8_11Opaque as 
 use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{AsWritten, JournalLog, RunInstant, Unmarked, compare_runs};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -63,14 +64,14 @@ fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
 }
 
 /// `body` over the chip's blocks on `log`, a counter a microsecond a
-/// sample: what it returned and the microseconds the counter moved.
+/// sample: what it returned and when it ended.
 fn timed<T>(
     log: &mut JournalLog<Devices>,
     body: impl FnOnce(
         &JournalLog<Devices>,
         &mut Hardware<'_, '_, oer_portable_machine_model::Unmarked>,
     ) -> T,
-) -> (T, u32) {
+) -> (T, RunInstant) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let result = with_sensed_hardware(log, memories, |hardware| body(log, hardware))
@@ -217,7 +218,7 @@ fn the_rom_s_clear(
         force_test(
             hardware,
             ForceTest::new(PbusPoint::new(selector, path), value),
-            poll(counter, 20),
+            poll(counter, Duration::from_micros(20)),
         )
         .expect("the force test ends idle");
     }
@@ -228,10 +229,10 @@ fn the_rom_s_clear(
     let _ = oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(hardware);
     if baseband == WifiBaseband::Enabled {
         log.label("phy_pbus_clear_reg: the work mode's pulse");
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .configure_pbus_work_mode_pulse();
-        settle(counter, 2);
+        settle(counter, Duration::from_micros(2));
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
             .clear_pbus_work_mode_pulse();
     }
@@ -305,21 +306,21 @@ fn a_force_test_waits_twenty_microseconds_at_most_and_records_its_command() {
     let run = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
         let mut record = PhyRecord::CLEAN;
-        let (forced, micros) = timed(&mut log, |counter, hardware| {
+        let (forced, ended) = timed(&mut log, |counter, hardware| {
             force(counter, hardware, command, &mut record, WaitSite::RxGain)
         });
-        (forced, record, micros)
+        (forced, record, ended)
     };
-    let (forced, record, micros) = run(HostIdle::AfterEachCommand(LAST_READ));
+    let (forced, record, ended) = run(HostIdle::AfterEachCommand(LAST_READ));
     assert_eq!((forced, record), (Ok(()), PhyRecord::CLEAN));
-    assert!(u64::from(micros) <= 20 + SAMPLE_PAST, "{micros} µs");
-    let (forced, record, micros) = run(HostIdle::Never);
+    assert!(ended.as_micros() <= 20 + SAMPLE_PAST, "{ended:?}");
+    let (forced, record, ended) = run(HostIdle::Never);
     assert_eq!(forced, Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::RxGain, Transaction::Pbus(command)))
     );
-    assert!(u64::from(micros) <= 20 + SAMPLE_PAST, "{micros} µs");
+    assert!(ended.as_micros() <= 20 + SAMPLE_PAST, "{ended:?}");
 }
 
 #[test]
@@ -356,7 +357,7 @@ fn a_force_and_its_release_write_two_phases_each_with_its_settle() {
                     for phase in phases {
                         oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
                             .set_force_txrx_mode(phase);
-                        settle(counter, 1);
+                        settle(counter, Duration::from_micros(1));
                     }
                 });
             },
@@ -409,7 +410,7 @@ fn a_pair_writes_what_the_vendor_s_count_writes_at_each_depth() {
                             depth,
                         },
                         |_| {
-                            settle(counter, 7);
+                            settle(counter, Duration::from_micros(7));
                             Ok::<_, core::convert::Infallible>(())
                         },
                     );
@@ -419,7 +420,7 @@ fn a_pair_writes_what_the_vendor_s_count_writes_at_each_depth() {
                 journalled(log, |counter, _, hardware| {
                     let mut count = vendor_count(depth);
                     vendor_force_txrx_off(counter, hardware, &mut count, PairCall::Enter);
-                    settle(counter, 7);
+                    settle(counter, Duration::from_micros(7));
                     vendor_force_txrx_off(counter, hardware, &mut count, PairCall::Leave);
                 });
             },

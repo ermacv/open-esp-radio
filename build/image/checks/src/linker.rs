@@ -841,6 +841,14 @@ fn check_file(
     };
     for member in archive.members() {
         match member {
+            // The compiler's metadata, which it takes out of each rlib that it hands to a link but of one that is
+            // left out of LTO: `compiler_builtins` comes whole, with these two, at every link. They hold nothing for
+            // the image, and there is nothing to tell of them. A member of these names that holds something is checked
+            // as any other.
+            // SOURCE: rust-lang/rust 1.101 `compiler/rustc_codegen_ssa/src/back/link.rs`, `add_static_crate`.
+            Ok(member)
+                if METADATA_MEMBERS.contains(&member.name.as_str())
+                    && puts_nothing(member.object.contents()) => {}
             Ok(member) => check_relocatable(
                 &format!("{name}({})", member.name),
                 &format!("{name}:{}", member.name),
@@ -871,6 +879,9 @@ fn check_file(
     }
     Ok(())
 }
+
+/// The members of an rlib that hold the compiler's metadata.
+const METADATA_MEMBERS: [&str; 2] = ["lib.rmeta", "lib.rmeta-link"];
 
 /// Checks one relocatable object, `shown` in a refusal and `selector` in
 /// the strict placement's input sections.

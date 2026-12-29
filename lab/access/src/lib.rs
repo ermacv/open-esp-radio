@@ -31,6 +31,7 @@ use oer_board_device::Receipt;
 use oer_board_identity::DeviceId;
 use oer_build_image_bundle::ImageBundle;
 use oer_lab_client::client::{Client, Running};
+pub use oer_lab_model::ANY;
 
 pub use choice::Asked;
 use choice::{Choice, Laboratory, Lease};
@@ -66,16 +67,33 @@ pub struct Way {
     choice: Choice,
 }
 
-/// A board that a command named.
+/// The board that a command means.
 pub struct Board {
-    listed: Listed,
+    which: Which,
     uses: Uses,
+}
+
+enum Which {
+    One(Listed),
+    /// The first of these that comes free: which one is known once it is held.
+    FirstFree(Vec<Listed>),
 }
 
 impl Board {
     /// Its name for a person: the stand file's, or its MAC.
     pub fn name(&self) -> &str {
-        self.listed.name()
+        match &self.which {
+            Which::One(board) => board.name(),
+            Which::FirstFree(_) => "the first board that comes free",
+        }
+    }
+
+    /// What it may turn out to be.
+    fn boards(&self) -> &[Listed] {
+        match &self.which {
+            Which::One(board) => std::slice::from_ref(board),
+            Which::FirstFree(boards) => boards,
+        }
     }
 }
 
@@ -106,35 +124,40 @@ impl Way {
         }
     }
 
-    /// The board that `named` names, or the only one that `uses` takes. It is not held yet: a command names it before
-    /// it builds for minutes.
+    /// The board that `named` names, the first that comes free where that is [`ANY`], or the only one that `uses`
+    /// takes. It is not held yet: a command names it before it builds for minutes.
     ///
     /// # Errors
     /// There is none, or several.
     pub fn board(&self, named: Option<&str>, uses: Uses) -> Result<Board> {
-        let listed = match self.choice {
-            Choice::Direct(_) => {
-                select::select(&direct::boards()?, named, uses, &self.program.command)?
+        let command = &self.program.command;
+        let which = match (self.choice, named) {
+            (_, Some(ANY)) => Which::FirstFree(select::any(&self.boards()?, uses, command)?),
+            (Choice::Direct(_), _) => {
+                Which::One(select::select(&direct::boards()?, named, uses, command)?)
             }
-            Choice::Service => service::board(&self.program, named, uses)?,
+            (Choice::Service, _) => Which::One(service::board(&self.program, named, uses)?),
         };
-        Ok(Board { listed, uses })
+        Ok(Board { which, uses })
     }
 
-    /// The board that is a scenario's one device under test, of `chips`: the one that `named` names, or the only one.
+    /// The board that is a scenario's one device under test, of `chips`: the one that `named` names, the first that
+    /// comes free where that is [`ANY`], or the only one.
     /// The stand file says which of a laboratory's boards may be one.
     ///
     /// # Errors
     /// There is none, or several.
     pub fn device(&self, named: Option<&str>, chips: &'static [&'static str]) -> Result<Board> {
         let uses = Uses::Changes(chips);
-        let listed = match self.choice {
-            Choice::Direct(_) => {
-                select::select(&direct::boards()?, named, uses, &self.program.command)?
+        let which = match (self.choice, named) {
+            (Choice::Direct(_), _) => return self.board(named, uses),
+            (Choice::Service, Some(ANY)) => {
+                let boards = service::under_test_now(&self.program)?;
+                Which::FirstFree(select::any(&boards, uses, &self.program.command)?)
             }
-            Choice::Service => service::device(&self.program, named, chips)?,
+            (Choice::Service, _) => Which::One(service::device(&self.program, named, chips)?),
         };
-        Ok(Board { listed, uses })
+        Ok(Board { which, uses })
     }
 
     /// Whether this way has `boards` boards at once and what `beside` names: asked before a build of minutes.
@@ -153,7 +176,8 @@ impl Way {
     /// # Errors
     /// Somebody uses it, on the direct way: the service waits for its turn.
     pub fn hold(&self, board: &Board) -> Result<Held> {
-        let holding = self.holding(&[board], &Beside::default())?;
+        let (holding, boards) = self.holding(&[board], &Beside::default())?;
+        let [board] = <[Listed; 1]>::try_from(boards).map_err(|_| "one board was asked for")?;
         Ok(self.held(board, &Rc::new(holding)))
     }
 
@@ -163,46 +187,56 @@ impl Way {
     /// Those of [`Way::has`], or somebody uses one of them on the direct way.
     pub fn session(&self, boards: &[Board], beside: &Beside) -> Result<Session> {
         self.has(boards.len(), beside)?;
-        let holding = Rc::new(self.holding(&boards.iter().collect::<Vec<_>>(), beside)?);
+        let (holding, boards) = self.holding(&boards.iter().collect::<Vec<_>>(), beside)?;
+        let holding = Rc::new(holding);
         Ok(Session {
             boards: boards
-                .iter()
+                .into_iter()
                 .map(|board| self.held(board, &holding))
                 .collect(),
             holding,
         })
     }
 
-    fn held(&self, board: &Board, holding: &Rc<Holding>) -> Held {
+    fn held(&self, board: Listed, holding: &Rc<Holding>) -> Held {
         Held {
             program: self.program.clone(),
-            mac: board.listed.mac.clone(),
+            name: board.name().to_owned(),
+            mac: board.mac,
             holding: Rc::clone(holding),
         }
     }
 
-    fn holding(&self, boards: &[&Board], beside: &Beside) -> Result<Holding> {
+    /// Hold `boards`: which they turned out to be, in their order.
+    fn holding(&self, boards: &[&Board], beside: &Beside) -> Result<(Holding, Vec<Listed>)> {
         let names = boards.iter().map(|board| board.name());
         eprintln!(
             "{}: taking {}",
             self.program.name,
             names.collect::<Vec<_>>().join(", ")
         );
+        let chosen = |board: &Board, now: &Listed| {
+            if let Which::FirstFree(_) = board.which {
+                eprintln!("{}: took {}", self.program.name, now.name());
+            }
+        };
         let laboratory = match self.choice {
             Choice::Direct(laboratory) => laboratory,
             Choice::Service => {
-                let macs = boards
-                    .iter()
-                    .map(|board| &board.listed.mac)
-                    .collect::<Vec<_>>();
-                let client = service::lease(&self.program, &macs, beside)?;
-                return Ok(Holding::Service(Mutex::new(client)));
+                let (client, held) = service::lease(&self.program, boards, beside)?;
+                for (board, now) in boards.iter().zip(&held) {
+                    chosen(board, now);
+                }
+                return Ok((Holding::Service(Mutex::new(client)), held));
             }
         };
         let [board] = boards else {
             return Err("the direct way holds one board".into());
         };
-        let held = direct::Direct::hold((board.name(), &board.listed), board.uses, &self.program)?;
+        let (now, held) = direct::first(board.boards(), |listed| {
+            direct::Direct::hold((listed.name(), listed), board.uses, &self.program)
+        })?;
+        chosen(board, &now);
         let unseen = match laboratory {
             Laboratory::None => "",
             Laboratory::Installed => "; the laboratory does not see this run",
@@ -210,10 +244,10 @@ impl Way {
         eprintln!(
             "{}: {} at {}, directly{unseen}",
             self.program.name,
-            board.name(),
-            board.listed.port.as_deref().unwrap_or("no port yet")
+            now.name(),
+            now.port.as_deref().unwrap_or("no port yet")
         );
-        Ok(Holding::Direct(held))
+        Ok((Holding::Direct(held), vec![now]))
     }
 }
 
@@ -321,11 +355,17 @@ pub enum Reset {
 #[must_use = "a board is held until its end is asked for"]
 pub struct Held {
     program: Program,
+    name: String,
     mac: DeviceId,
     holding: Rc<Holding>,
 }
 
 impl Held {
+    /// Its name for a person: the stand file's, or its MAC.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Write `bundle`, called `image`, and start it: what was written.
     ///
     /// # Errors

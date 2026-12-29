@@ -9,6 +9,7 @@ use crate::tx::calibration::{
     PhyPowerAttenuationOutcome, PhyPowerAttenuationRequest, PhyTxCapOutcome, PhyTxCapParameters,
     PhyTxCapSearchOutcome, PhyTxCapSearchRequest, enter_tx_calibration, exit_tx_calibration,
 };
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
@@ -150,7 +151,7 @@ mod power_attenuation {
                 for &step in tones {
                     // `phy_get_power_atten`: the tone step, then 2 µs.
                     vendor_tone_at(hardware, step);
-                    settle(counter, 2);
+                    settle(counter, Duration::from_micros(2));
                     assert!(
                         vendor_average(
                             counter,
@@ -254,7 +255,7 @@ mod power_attenuation {
             },
             |counter, hardware| {
                 vendor_tone_at(hardware, 40);
-                settle(counter, 2);
+                settle(counter, Duration::from_micros(2));
                 assert!(
                     vendor_average(
                         counter,

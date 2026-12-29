@@ -6,6 +6,7 @@ use core::{
     pin::pin,
     task::{Context, Poll, Waker},
 };
+use oer_portable_time_values::Duration;
 
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
@@ -425,10 +426,10 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 // (+0x66…+0x6e); the bound is ours: 20 µs, the worst direct
                 // wait the W2 measurements on s31-a saw (18.6 µs), as
                 // `wait::poll::OBSERVATION` names it.
-                let idle =
-                    oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
-                        (!sample_master_reset_busy(hardware, Host::Host0)).then_some(())
-                    });
+                let idle = oer_portable_time_contracts_settle::settle(
+                    runs::poll(counter, Duration::from_micros(20)),
+                    || (!sample_master_reset_busy(hardware, Host::Host0)).then_some(()),
+                );
                 assert_eq!(idle, Ok(()));
                 let _busy = sample_master_reset_busy(hardware, Host::Host1);
             });

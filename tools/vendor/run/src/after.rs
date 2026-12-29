@@ -172,13 +172,15 @@ const FORCED_DEBUG: [u8; 2] = [2, 0];
 /// (`phy_txpwr_cal_track_new`'s relaxed threshold, `phy_param[0x1ab]` = 1;
 /// BLOB_LIBPHY_PHY_PARAM_READERS_20261213), the calibration at 30
 /// (`phy_cal_param_track`'s default), each a shift of at least that.
-const VENDOR_RFPLL: u16 = 15;
-const VENDOR_TX_POWER: u16 = 10;
-const VENDOR_CALIBRATION: u16 = 30;
+const VENDOR_RFPLL: TemperatureShift = TemperatureShift::from_degrees(15);
+const VENDOR_TX_POWER: TemperatureShift = TemperatureShift::from_degrees(10);
+const VENDOR_CALIBRATION: TemperatureShift = TemperatureShift::from_degrees(30);
+/// The threshold of a forced track.
+const FORCED: TemperatureShift = TemperatureShift::from_degrees(0);
 
 /// Whether a branch runs at `shift` for `threshold`, as the vendor decides.
-fn at(shift: TemperatureShift, threshold: u16) -> Branch {
-    if shift >= TemperatureShift::from_degrees(threshold) {
+fn at(shift: TemperatureShift, threshold: TemperatureShift) -> Branch {
+    if shift >= threshold {
         Branch::Run
     } else {
         Branch::Keep
@@ -188,7 +190,7 @@ fn at(shift: TemperatureShift, threshold: u16) -> Branch {
 /// The vendor's decision over `inputs`, the calibration's two branches run
 /// where `forced` (its debug threshold of zero).
 fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
-    let calibration = if forced { 0 } else { VENDOR_CALIBRATION };
+    let calibration = if forced { FORCED } else { VENDOR_CALIBRATION };
     TrackingDecision {
         rfpll: at(inputs.rfpll, VENDOR_RFPLL),
         tx_power: at(inputs.tx_power, VENDOR_TX_POWER),

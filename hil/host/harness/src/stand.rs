@@ -250,7 +250,7 @@ impl Session {
                 parent,
                 root: root.clone(),
                 name: "hil",
-                command: format!("hil {}", scenario.name),
+                command: format!("cargo hil run {}", scenario.name),
             },
             selection.asked,
         )?;
@@ -275,20 +275,10 @@ impl Session {
             let texts = texts(&bundle, &run, role.name);
             bundles.push((bundle, built, image_crc32, elfs, texts, broken, bounds));
         }
-        let names = boards
-            .iter()
-            .map(oer_lab_access::Board::name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        eprintln!("hil: waiting for {names}");
         let held = Rc::new(way.session(&boards, &beside)?);
         let mut devices = Vec::with_capacity(boards.len());
-        for (((board, held), role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
-            boards
-                .iter()
-                .zip(held.boards())
-                .zip(scenario.roles())
-                .zip(bundles)
+        for ((held, role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
+            held.boards().iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard(held.clone());
             stand_board.write(role.image, &bundle)?;
@@ -299,7 +289,7 @@ impl Session {
                 built,
                 layout_seed: bundle.layout_seed,
                 board: stand_board,
-                board_id: board.name().to_owned(),
+                board_id: held.name().to_owned(),
                 images: images(&elfs),
                 texts,
                 chip: bundle.chip.clone(),
@@ -588,6 +578,13 @@ fn resolve<B>(
             )
             .into());
         };
+        if board == oer_lab_access::ANY && roles.len() > 1 {
+            return Err(format!(
+                "`{board}` is for a scenario of one board; name the board of the role `{}`",
+                role.name
+            )
+            .into());
+        }
         found.push(find(Named::Role(board))?);
     }
     if let Some(unknown) = boards.iter().find(|board| {
@@ -659,6 +656,10 @@ mod tests {
             (
                 &["receiver=dut-0", "sender=dut-1", "other=dut-2"],
                 "no role for --board other=dut-2",
+            ),
+            (
+                &["receiver=dut-0", "sender=any"],
+                "is for a scenario of one board",
             ),
         ] {
             let error = asked(&PAIR, boards).unwrap_err();

@@ -229,7 +229,7 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
         if repeat == Repeat::Unchanged && self.waited == Some(address) {
             // A sample of a wait: its time moves, the models answer it, and
             // it is counted, not recorded.
-            self.log.time().advance(1);
+            self.log.time().advance(RunDuration::from_micros(1));
             self.samples = self.samples.saturating_add(1);
             return Loaded::Value(self.log.sample_at(memory, offset, journal_width(width)));
         }

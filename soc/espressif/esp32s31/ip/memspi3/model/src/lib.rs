@@ -21,9 +21,10 @@ extern crate alloc;
 
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
+use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_portable_machine_model::{Read, Region, Write, offset};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_s::Memspi3Psram};
 
 #[cfg(test)]
@@ -54,8 +55,8 @@ pub struct Started {
     pub address: u32,
     /// The data words when it started.
     pub output: [u32; DATA_WORDS],
-    /// The dummy phase's cycles; 0 without the phase.
-    pub dummy_cycles: u32,
+    /// The dummy phase.
+    pub dummy: Dummy,
 }
 
 /// The port's state as the command word shows it.
@@ -66,6 +67,11 @@ enum State {
     Idle { word: Option<u32> },
     /// A transaction runs, `left` busy reads before its end.
     Running { word: Option<u32>, left: Completion },
+}
+
+/// The place of a phase's last cycle or bit, as the port's `field` holds it.
+fn last<const WIDTH: u32, const N: usize>(field: U32<WIDTH>) -> Option<Index<N>> {
+    Index::new(usize::try_from(field.get()).ok()?).ok()
 }
 
 /// The command port.
@@ -117,13 +123,9 @@ impl CommandPort {
             opcode: view.read_user2().usr_command_value(),
             address: view.read_addr().usr_addr_value(),
             output: Index::<DATA_WORDS>::array().map(|index| view.read_w(index).buf()),
-            dummy_cycles: if view.read_user().usr_dummy() {
-                view.read_user1()
-                    .usr_dummy_cyclelen()
-                    .get()
-                    .saturating_add(1)
-            } else {
-                0
+            dummy: match view.read_user().usr_dummy() {
+                true => Dummy::Cycles(last(view.read_user1().usr_dummy_cyclelen())?),
+                false => Dummy::None,
             },
         };
         self.input.set(None);

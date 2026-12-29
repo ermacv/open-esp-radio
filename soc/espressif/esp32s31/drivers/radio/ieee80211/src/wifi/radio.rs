@@ -351,8 +351,12 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 }
                 Looked::Ready(ready) => {
                     let walker = W::Ring::walker(&mut parts.ring);
-                    let mac =
-                        ready.configure(walker, &mut self.parts.cold.platform, self.parts.cold.mac);
+                    let mac = ready.configure(
+                        walker,
+                        &mut self.parts.cold.platform,
+                        self.parts.cold.mac,
+                        crate::UNITS_PER_INTERRUPT,
+                    );
                     let radio = match self.parts.channel.channel().ghz2_4_channel() {
                         Some(channel) => Radio::Rises(parts, way, Rising::Tuning(mac, channel)),
                         // Of a band that this radio does not have.

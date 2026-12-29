@@ -168,8 +168,7 @@ is a run-time answer and not a refusal of the compiler
 
 Whether the PHY module's clocks are held is the domain's accounting's, and
 the place holds no value for it. The PHY's registers are reached through
-`PhyModule::clocked`, which holds the clocks (writing nothing where they are
-held) and lends the view; only its `release` switches them off, and only the
+`PhyModule::clocked`, which switches the clocks on where they are off and lends the view; only its `release` switches them off, and only the
 close and the take-down call it. The journal tests of `journal_tests/owner.rs`
 hold, an operation a case, which clock words each writes: the registration
 and the wake hold them, the close and the guard's end release them, and no
@@ -180,9 +179,9 @@ the modem clocks' accounting; while the PHY is registered it is reached
 through the guard (`radio()`), and the PHY's registers through the view of
 open RF alone (`hardware()`). So nothing else holds the domain while a guard lives, and
 the reunion, which takes the domain's handle and the right by value, does
-not compile then. The accounting keeps which modules are held, so a hold
-of the PHY's module held already and a release of one not held change
-nothing. Wi-Fi's level stands on the guard (`LendsRadio`), so the PHY does not
+not compile then. The accounting keeps which modules are held. Each hold is a guard's: Wi-Fi's level's,
+the calibration's, the pass's; the PHY's own is this guard's, inside which RF closes and opens
+again, so there the clocks are a state that `PhyModule::clocked` asks of the accounting. Wi-Fi's level stands on the guard (`LendsRadio`), so the PHY does not
 end while Wi-Fi is on.
 
 The operations (`target_port::owner`):

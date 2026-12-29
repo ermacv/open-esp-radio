@@ -25,6 +25,9 @@ recoveries the scheduler returns and reports each driver's confirmation.
 - A request is granted once no holder and no waiting request served before
   it conflicts with it (`queue`): a maintenance request first, then the one
   whose owner has the higher balance, the earlier one on a tie (`balance`).
+  A request may leave one board to the queue (`one_of`): it is given the first of its list that is free and ready as it
+  is granted, and holds an ordinary lease from then on. While it waits, for the air say, it keeps from later
+  requests the last free board of its list and no other, so it neither blocks them all nor waits without an end.
   Balances decay with a two-hour half-life, every held lease charges its
   owner the elapsed time, an owner whose request waits behind another
   owner's is credited it, the mean over the owners active in the last day is

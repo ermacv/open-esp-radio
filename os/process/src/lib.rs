@@ -31,6 +31,7 @@ pub mod program;
 #[expect(unsafe_code, reason = "adopts the socket descriptor systemd passes")]
 pub mod socket_activation;
 pub mod stub;
+pub mod terminal;
 pub use program::{Program, Stream};
 pub use stub::{Parent, route};
 

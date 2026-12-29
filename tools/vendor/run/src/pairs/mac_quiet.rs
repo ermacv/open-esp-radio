@@ -16,7 +16,6 @@ use oer_ip_espressif_wifi_mac_model::{
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, RunSteps};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
-use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
@@ -48,7 +47,8 @@ const CASES: [Quiet; 4] = [
 
 /// Past the hold that both sides make behind the request, 20 µs, and within our poll's 20 behind it.
 /// Made up for the pair: a MAC on a board went idle within 3 µs, before either side looks.
-const BUSY: Duration = Duration::from_micros(30);
+const BUSY: oer_portable_machine_model::RunDuration =
+    oer_portable_machine_model::RunDuration::from_micros(30);
 
 /// The pair.
 pub const PAIR: Pair<Quiet> = Pair {

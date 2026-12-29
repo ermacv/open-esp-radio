@@ -98,7 +98,6 @@ fn what_a_run_does_asks_for_no_stop() {
     bench.begin();
     for seen in [
         MacInterruptSeen::RxSuccess,
-        MacInterruptSeen::Auxiliary,
         MacInterruptSeen::TxComplete,
         MacInterruptSeen::TxQueueCollision,
         MacInterruptSeen::TxTimeout,

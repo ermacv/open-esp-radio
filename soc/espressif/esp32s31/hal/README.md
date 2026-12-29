@@ -81,8 +81,10 @@ analog-I2C master's source select goes with that master's gate; every gate of
 `CLK_CONF1` and `MODEM_CONF` is its device's. A gate's last release
 writes its known value at rest. The 160 MHz reference that the PLL's source comes from is not
 the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
-The registration's epoch and Wi-Fi's low-power clock choice live in
-`oer-soc-espressif-family-radio-power`.
+The radio runs by its share of it (`Share<Reference160, Radio>`), which `RadioHardware::split` takes
+and the reunion gives back.
+Wi-Fi's low-power clock is the 32 kHz crystal where the RTC's slow clock runs from it, and the slow
+oscillator otherwise.
 The analog bus's whole
 transactions, the retained wake's parallel pairs among them, are the
 analog bus's IP block (`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
@@ -351,14 +353,13 @@ The radio domain carries no state of an upper layer: the PHY's state has its
 own owner. The PHY's place is made from its module: `RadioDomain::phy_module`
 holds the domain, the PHY's right and the bus, with no write. Whether
 `PERIPH_PHY_MODULE`'s modem clocks are held is the domain's accounting's to
-know, and no value outside the module says it: `PhyModule::clocked` holds
-them (a hold of what is held writes nothing) and lends the view `Clocked`,
+know, and no value outside the module says it: `PhyModule::clocked` asks
+it, switches them on where they are off, and lends the view `Clocked`,
 the one that lends the PHY's registers; a view let go leaves them held, and
 `Clocked::release` alone switches them off (RF's close and the take-down).
 The take-down is one frame of the module's,
-`PhyModule::take_down`: it holds the clocks, lends
-the registers to the caller's writes, then releases the calibration
-module's clocks and, last, the PHY module's; its body is lent the
+`PhyModule::take_down`: it has the clocks on, lends
+the registers to the caller's writes, then releases the PHY module's clocks; its body is lent the
 registers, not the module, so it cannot keep the clocks held or release
 them, and no caller has a release to forget. A registration's or a
 wake's calibration is a level of that view's, `Clocked::calibrating`:

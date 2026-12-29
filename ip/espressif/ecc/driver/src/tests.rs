@@ -195,13 +195,13 @@ struct Executor<'a> {
 }
 
 fn now(log: &Log) -> RunInstant {
-    RunInstant::from_micros(u64::from(log.time().now()))
+    log.time().now()
 }
 
 impl Executor<'_> {
     /// A microsecond passes; the handler runs if its line is raised.
     fn tick(&self) {
-        self.log.time().advance(1);
+        self.log.time().advance(RunDuration::from_micros(1));
         if self.handler.get() == Handler::Runs
             && self.line.get() == Line::Open
             && self.log.answers().ecc.raises(now(self.log))
@@ -564,7 +564,8 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
         ecc.ends(Ending::Never);
         let start = executor.log.time().now();
         assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
-        assert!((41_667..41_767).contains(&(executor.log.time().now() - start)));
+        let took = executor.log.time().now().saturating_duration_since(start);
+        assert!((41_667..41_767).contains(&took.as_micros()));
         assert_eq!(
             curve.last_stop(),
             Some(EccStop::Overdue {
@@ -603,7 +604,12 @@ fn a_calculation_ends_its_operation_only_past_its_limit() {
                 assert_eq!(ask(executor, curve, &map).is_none(), stops);
                 if stops {
                     // The first multiplication, its looks alone.
-                    let took = executor.log.time().now() - start;
+                    let took = executor
+                        .log
+                        .time()
+                        .now()
+                        .saturating_duration_since(start)
+                        .as_micros();
                     assert!((100..130).contains(&took), "{took} us");
                     assert_eq!(curve.last_stop(), Some(EccStop::Unsettled));
                 }

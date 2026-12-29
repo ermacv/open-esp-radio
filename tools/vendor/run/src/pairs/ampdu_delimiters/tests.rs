@@ -2,11 +2,11 @@ use super::*;
 use crate::ours::Counting;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
-const fn case(rate: Rate, spacing: Spacing, psdu: u16) -> Case {
+const fn case(rate: Rate, spacing: Spacing, psdu: u32) -> Case {
     Case {
         rate,
         spacing,
-        psdu,
+        psdu: PsduOctets::new(psdu),
     }
 }
 

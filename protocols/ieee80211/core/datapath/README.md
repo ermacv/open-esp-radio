@@ -495,7 +495,7 @@ that is alike for every engine is filled by a constant whose octets are nought w
 table is large; one with a right an element (the keys, the groups' keys, the agreements' banks),
 an element at a time (`PairwiseSlot::onto` and the others'). A room names its installation's brand and
 so is no static: the composition has a static of octets, `Ground<{ size_of::<RoomOf<..>>() }>`,
-and each installation lays its engine on it, `Engine::place(ground.lay(), ..)`, one after another.
+and each installation lays its engine on it, `Engine::place(ground.lay(), (TwoShares, ..), ..)`, one after another.
 The room and the fragments' contexts are lent for a lifetime of their own, which the installation's
 outlives. The engine is let go with its handle, in whatever state it is: each table drops
 what it holds, so a unit's buffer goes home and a key that waits to be written is erased.

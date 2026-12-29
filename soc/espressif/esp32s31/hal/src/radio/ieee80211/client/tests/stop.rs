@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Fence, ResetLine};
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{AsWritten, JournalLog, RunDuration, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -42,7 +42,7 @@ fn a_release_ends_the_request_then_selects_the_link() {
     let make = || {
         MacActivityModel::new(
             regions::wifi_mac::REGION,
-            BusyFor::Time(Duration::ZERO),
+            BusyFor::Time(RunDuration::ZERO),
             AsWritten,
         )
     };
@@ -64,7 +64,7 @@ fn a_release_ends_the_request_then_selects_the_link() {
 /// read.
 #[test]
 fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
-    for busy in [BusyFor::Time(Duration::ZERO), BusyFor::Ever] {
+    for busy in [BusyFor::Time(RunDuration::ZERO), BusyFor::Ever] {
         let make = || MacActivityModel::new(regions::wifi_mac::REGION, busy, AsWritten);
         let width = PhyChannelWidth::Mhz20;
         let parted = compare_runs(
@@ -83,7 +83,11 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let before = log.time().now();
                     let halted = OpenMac::for_journal(access).halt(edge, log);
                     assert!(
-                        log.time().now() - before >= MAC_STOP_HOLD.micros(),
+                        log.time()
+                            .now()
+                            .saturating_duration_since(before)
+                            .as_micros()
+                            >= MAC_STOP_HOLD.limit().as_micros(),
                         "the request is held"
                     );
                     let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, width);

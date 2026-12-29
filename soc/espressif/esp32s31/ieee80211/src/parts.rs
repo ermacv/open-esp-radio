@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     Sensor, SensorPlacement, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
+use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
@@ -46,8 +46,9 @@ pub struct SessionParts {
 pub fn split(
     place: &'static mut MaybeUninit<RadioDomain>,
     radio: RadioHardware,
+    reference: Reference,
 ) -> (SessionParts, WifiRxDmaRegisters) {
-    let (radio, partitions) = radio.split(place);
+    let (radio, partitions) = radio.split(place, reference);
     let ProtocolPartitions {
         wifi,
         phy: right,

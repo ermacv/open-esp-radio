@@ -8,6 +8,7 @@ use crate::tx::dc_offset::{PhyTxDcMode, TxDc};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_model::pbus::Pbus;
+use oer_portable_time_values::Duration;
 
 const RX_PATH: u8 = crate::analog::pbus::RX_PATH;
 const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth;
@@ -91,14 +92,17 @@ fn vendor_search<A: Answers>(
         if !forced(counter, hardware, &[(DcoB, First, q), (DcoA, First, i)]) {
             return false;
         }
-        settle(counter, 2);
+        settle(counter, Duration::from_micros(2));
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
             .trigger_tx_dc_measurement();
-        let ready = oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
-            oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
-                .tx_dc_measurement_is_ready()
-                .then_some(())
-        });
+        let ready = oer_portable_time_contracts_settle::settle(
+            runs::poll(counter, Duration::from_micros(20)),
+            || {
+                oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
+                    .tx_dc_measurement_is_ready()
+                    .then_some(())
+            },
+        );
         if ready.is_err() {
             counter.ran_out();
             return false;
@@ -187,7 +191,7 @@ fn vendor_tx_dc<A: Answers>(
                     crate::journal_runs::selector(600),
                     crate::journal_runs::attenuation(120),
                 );
-            settle(counter, 5);
+            settle(counter, Duration::from_micros(5));
             oer_soc_espressif_esp32s31_hal::radio::phy::front_end_baseband(hardware)
                 .release_power_control_tone();
             if !searched {

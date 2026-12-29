@@ -5,9 +5,8 @@
 //! radio's domain and the PHY's right, so nothing else reaches the PHY's
 //! registers while it lives. Whether `PERIPH_PHY_MODULE`'s modem clocks are
 //! held is the domain's accounting's to know, and no value outside the
-//! module says it: [`PhyModule::clocked`] holds them (the modem's register
-//! bus is clocked only by that hold), a hold of what is held writing
-//! nothing, and lends [`Clocked`], the one view that lends the PHY's
+//! module says it: [`PhyModule::clocked`] asks, switches them on where they are
+//! off (the modem's register bus is clocked only by such a hold), and lends [`Clocked`], the one view that lends the PHY's
 //! registers. [`Clocked::release`] takes the view and switches the clocks
 //! off; a view let go leaves them held. So a PHY whose module clock is off
 //! cannot be written; at rest it is read through
@@ -67,15 +66,6 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 }
 
-#[cfg(test)]
-impl<'a> PhyModule<'a> {
-    /// The view over a host test's domain, its clocks taken as held without
-    /// a write: the host's domain has no registers behind it.
-    pub(crate) fn clocked_for_host_test(&mut self) -> Clocked<'_, 'a> {
-        Clocked { module: self }
-    }
-}
-
 impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     /// The PHY's registers and route state lent at rest, with no hold of
     /// the clock: a reading of what a boot or a take-down left. Nothing
@@ -84,13 +74,15 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
         self.radio.phy_hardware(self.bus)
     }
 
-    /// The module with its clocks held (`modem_clock_module_enable`: a
-    /// registration's or a wake's `esp_phy_enable`, or the take-down's
-    /// writes). The first hold ORs the monotonic modem ICG maps in and
-    /// switches on the dependencies no other module holds; a hold of a
-    /// module held already writes nothing.
+    /// The module with its clocks on. Where RF is closed, or the PHY is not registered, they are
+    /// off, and this switches them on (`modem_clock_module_enable`: a registration's or a wake's
+    /// `esp_phy_enable`, or the writes of a take-down with RF closed): the dependencies that no
+    /// other module holds, and the modem's power state where nobody holds any. Where RF is open
+    /// they are on, and it writes nothing.
     pub fn clocked(&mut self) -> Clocked<'_, 'a, P> {
-        self.radio.acquire_module(ModemClockModule::Phy);
+        if !self.radio.module_held(ModemClockModule::Phy) {
+            self.radio.acquire_module(ModemClockModule::Phy);
+        }
         Clocked { module: self }
     }
 
@@ -100,9 +92,9 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
         self.radio
     }
 
-    /// The PHY's take-down as one frame: the module's clocks held, the PHY's
-    /// registers lent to `run` for the take-down's own writes, then the
-    /// calibration module's clocks released and, last, the PHY module's. The
+    /// The PHY's take-down as one frame: the module's clocks on, the PHY's
+    /// registers lent to `run` for the take-down's own writes, then the module's clocks
+    /// released. No calibration stands here: its guard borrows the module and ended before. The
     /// frame's body is lent the registers and not the module, so it can
     /// neither keep the clocks held nor release them, and no caller has a
     /// release to forget.
@@ -118,7 +110,6 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     pub fn take_down<R>(&mut self, run: impl FnOnce(&mut PhyHardware<'_, P>) -> R) -> R {
         let mut clocked = self.clocked();
         let answer = run(&mut clocked.hardware());
-        clocked.release_calibration_clocks();
         clocked.release();
         answer
     }
@@ -150,7 +141,17 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
     /// `phy_module_enable`), while the PHY module's are, for the life of the
     /// guard, which lends the PHY's registers; its destructor releases them,
     /// whatever the calibration's outcome and also when its future is let
-    /// go. No caller holds or releases the calibration module itself.
+    /// go. No caller holds or releases the calibration module itself, and a second guard does not
+    /// stand beside the first:
+    ///
+    /// ```compile_fail,E0499
+    /// use oer_soc_espressif_esp32s31_hal::radio::domain::Clocked;
+    /// fn twice(clocked: &mut Clocked<'_, '_>) {
+    ///     let first = clocked.calibrating();
+    ///     let _second = clocked.calibrating();
+    ///     drop(first);
+    /// }
+    /// ```
     pub fn calibrating(&mut self) -> Calibrating<'_, 'a, P> {
         self.module
             .radio
@@ -160,14 +161,6 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
                 module: &mut *self.module,
             },
         }
-    }
-
-    /// Release the PHY calibration module's modem clocks: the calibration
-    /// guard's end and the take-down's. A module not held changes nothing.
-    fn release_calibration_clocks(&mut self) {
-        self.module
-            .radio
-            .release_module(ModemClockModule::PhyCalibration);
     }
 
     /// Lend the PHY's registers and route state.
@@ -253,29 +246,16 @@ impl<P: RadioPlacement> Calibrating<'_, '_, P> {
 impl<P: RadioPlacement> Drop for Calibrating<'_, '_, P> {
     /// The calibration module's release: no wait and no refusal.
     fn drop(&mut self) {
-        self.clocked.release_calibration_clocks();
+        self.clocked
+            .module
+            .radio
+            .release_module(ModemClockModule::PhyCalibration);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::ModemClockModule;
-
-    /// A module the accounting does not hold: its release releases nothing,
-    /// and it stays free.
-    #[test]
-    fn a_module_not_held_is_released_without_a_write() {
-        let mut radio = super::super::tests::radio_domain();
-        let mut right = super::PhyStateRight::issued();
-        let mut bus = super::super::tests::host_bus();
-        {
-            let mut module = radio.phy_module(&mut right, &mut bus);
-            module.clocked_for_host_test().release();
-        }
-        assert!(!radio.module_held(ModemClockModule::Phy));
-        right.returned();
-        let _parts = radio.into_parts();
-    }
 
     /// The calibration guard over a domain on a journal: the calibration
     /// module held while it lives, released at its end, the PHY module's
@@ -311,32 +291,53 @@ mod tests {
         );
     }
 
-    /// The take-down's frame releases the calibration module too: held
-    /// before the frame (as a registration let go inside its calibration
-    /// leaves it; the accounting's hold, since the guard ends before the
-    /// frame can begin), free after it.
+    /// A take-down with RF closed: the frame switches the clocks on for its writes and off behind
+    /// them, as it leaves them where it found them on.
     #[test]
-    fn the_take_down_frame_releases_the_calibration_module() {
+    fn a_take_down_with_the_clocks_off_switches_them_on_for_its_body() {
+        use crate::radio::phy::registers::journal::{
+            RadioMemories, modem_bus_clock, with_phy_module,
+        };
+        use oer_portable_machine_model::{AsWritten, JournalLog};
+        use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+
+        let mut log = JournalLog::new(AsWritten);
+        let memories = RadioMemories::new(&mut log, 0);
+        let body = with_phy_module(&log, memories, |mut module, _sensor| {
+            assert!(!module.radio().module_held(ModemClockModule::Phy));
+            module.take_down(|_hardware| modem_bus_clock(&log))
+        })
+        .expect("each memory holds its block's window");
+        assert_eq!(body, Some(RegModemClkEn::Enabled));
+        assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
+    }
+
+    /// Two guards of a pass inside the PHY's module do not stand at once:
+    /// each borrows the view (`Clocked::calibrating`, `Clocked::protecting`), so one module is
+    /// held once. Each opening after the first is as the first.
+    #[test]
+    fn a_second_calibration_makes_the_first_one_s_accesses() {
         use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
         use oer_portable_machine_model::{AsWritten, JournalLog};
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
-        let (before, after) = with_phy_module(&log, memories, |mut module, _sensor| {
-            let _clocked = module.clocked();
-            module
-                .radio
-                .acquire_module(ModemClockModule::PhyCalibration);
-            let before = module.radio().module_held(ModemClockModule::PhyCalibration);
-            module.take_down(|_hardware| ());
-            (
-                before,
-                module.radio().module_held(ModemClockModule::PhyCalibration),
-            )
+        with_phy_module(&log, memories, |mut module, _sensor| {
+            let mut clocked = module.clocked();
+            let mut from = log.accesses().len();
+            let mut one = || {
+                drop(clocked.calibrating());
+                let made = log.accesses().split_off(from);
+                from = log.accesses().len();
+                made.iter()
+                    .map(|access| (access.region, access.offset, access.direction))
+                    .collect::<std::vec::Vec<_>>()
+            };
+            let first = one();
+            assert!(!first.is_empty());
+            assert_eq!(one(), first);
         })
         .expect("each memory holds its block's window");
-        assert!(before, "the calibration module is held before the frame");
-        assert!(!after, "the frame releases the calibration module");
     }
 
     /// The take-down's frame over a domain on a journal whose clock words

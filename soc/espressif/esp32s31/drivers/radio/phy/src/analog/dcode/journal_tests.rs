@@ -8,6 +8,7 @@ use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -104,7 +105,7 @@ type JournalHardware<'h, 'a> = SensedHardware<
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
-const OBSERVATION: u64 = 20;
+const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's D-code over [`byte`], each frequency ready at its first
 /// sample, as the HAL's operations with literal values and the vendor's
@@ -138,10 +139,10 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         counter.label(label);
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .start_channel_switch(oer_portable_values_bounded::Index::from_byte(index));
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .clear_channel_switch();
-        settle(counter, 10);
+        settle(counter, Duration::from_micros(10));
         let _ready = oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .frequency_ready();
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)

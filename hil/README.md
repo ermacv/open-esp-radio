@@ -4,7 +4,7 @@ A HIL scenario tests the devices under test from the host. The HIL core
 (`protocols/hil` over the [host link](../protocols/host-link/wire/README.md),
 `board/host-link`) only carries data and commands; the
 harness (`hil/host/harness`) holds a scenario's run: it holds the board
-and runs the cases. A scenario of one board that needs neither the air nor equipment runs on anybody's board, with no
+and runs the cases. A scenario of one board takes `--board any` too, the first that comes free. One that needs neither the air nor equipment runs on anybody's board, with no
 laboratory (`cargo hil run aes`); one that needs more says so before it builds. Everything a scenario knows lives here or beside the
 product contract it uses.
 

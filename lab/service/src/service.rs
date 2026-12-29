@@ -39,6 +39,7 @@ use oer_lab_records::{
         spectrum::{self, Spectrum},
     },
     history::LeaseOutcome,
+    waiting::Waiting,
 };
 
 use oer_board_device::hold::{Hold, Holds, NotHeld};
@@ -385,7 +386,7 @@ struct Inner {
     /// divisible.
     tickets: BTreeMap<u64, (u64, bool)>,
     /// What each waiting ticket's client was last told that it waits for.
-    told: BTreeMap<u64, Vec<String>>,
+    told: BTreeMap<u64, Waiting>,
     /// The owner and reason of each waiting maintenance ticket.
     maintenance: BTreeMap<u64, (String, String)>,
     leases: BTreeMap<u64, Lease>,
@@ -781,7 +782,11 @@ impl Service {
                 reason: "hello was already sent".to_owned(),
             }),
             Request::Acquire { lease } => self.acquire(connection, lease, outbox),
-            Request::Join { token, claims } => self.join(connection, &token, &claims, outbox),
+            Request::Join {
+                token,
+                claims,
+                one_of,
+            } => self.join(connection, &token, (&claims, &one_of), outbox),
             Request::Release => {
                 let mut inner = lock(&self.shared.inner);
                 match own_lease(&inner, connection) {
@@ -1002,13 +1007,24 @@ impl Service {
             outbox.push(&refusal);
             return;
         }
+        if let Some(refusal) = refuse_choice(
+            &inner.scheduler.resources(),
+            (&request.claims, &request.one_of),
+        ) {
+            outbox.push(&refusal);
+            return;
+        }
         // A tool that acts on a board now is told at once; a run waits.
+        let claims = match request.one_of.is_empty() {
+            true => oer_lab_records::claims::normalize(&request.claims),
+            false => request.claims.clone(),
+        };
         if request.scenarios.is_empty()
             && request.maintenance.is_none()
-            && let Some(refusal) = oer_lab_arbiter::maintenance::refusal(
+            && let Some(refusal) = oer_lab_arbiter::maintenance::refuses_every(
                 inner.scheduler.maintenance(),
                 &request.owner,
-                &oer_lab_records::claims::normalize(&request.claims),
+                (&claims, &request.one_of),
             )
         {
             outbox.push(&Reply::Refused { reason: refusal });
@@ -1038,6 +1054,7 @@ impl Service {
                 scenarios: request.scenarios,
                 run: request.run,
                 claims: request.claims,
+                one_of: request.one_of,
                 priority: if request.maintenance.is_some() {
                     Priority::Maintenance
                 } else {
@@ -1056,9 +1073,15 @@ impl Service {
     }
 
     /// Join the lease `token` belongs to for `claims`, which the token
-    /// must allow; the joined client gets a token of its own allowing
-    /// `claims` only, so each level of delegation narrows.
-    fn join(&self, connection: u64, token: &str, claims: &[Claim], outbox: &Outbox) {
+    /// must allow, and the one of `one_of` that it allows, where any is asked for; the joined client gets a token of
+    /// its own allowing these only, so each level of delegation narrows.
+    fn join(
+        &self,
+        connection: u64,
+        token: &str,
+        (claims, one_of): (&[Claim], &[Claim]),
+        outbox: &Outbox,
+    ) {
         if let Some(refusal) = refuse_unreadable(claims) {
             outbox.push(&refusal);
             return;
@@ -1081,7 +1104,16 @@ impl Service {
             });
             return;
         };
-        let claims = normalize(claims);
+        let chosen = one_of
+            .iter()
+            .find(|choice| covers(&allowed, std::slice::from_ref(choice)));
+        if !one_of.is_empty() && chosen.is_none() {
+            outbox.push(&Reply::Refused {
+                reason: "the lease this command runs in holds no board that it takes".to_owned(),
+            });
+            return;
+        }
+        let claims = normalize(&claims.iter().chain(chosen).cloned().collect::<Vec<_>>());
         if !covers(&allowed, &claims) {
             outbox.push(&Reply::Refused {
                 reason: "the token does not allow what this command claims".to_owned(),
@@ -1090,10 +1122,11 @@ impl Service {
         }
         let child = format!("{}-{}", lease.token, lease.delegated.len() + 1);
         lease.delegated.insert(child.clone(), claims.clone());
-        lease.joined.insert(connection, claims);
+        lease.joined.insert(connection, claims.clone());
         outbox.push(&Reply::Granted {
             lease: id,
             token: child,
+            claims,
         });
     }
 
@@ -1600,19 +1633,22 @@ impl Service {
             )
         };
         for (ticket, (connection, _)) in &*tickets {
-            let waits = scheduler.waits_for(*ticket, &name);
-            let what = waits.iter().map(|wait| wait.what.clone()).collect();
-            if waits.is_empty() || told.get(ticket) == Some(&what) {
+            let Some(waiting) = scheduler.waits_for(*ticket, &name) else {
+                continue;
+            };
+            let known = told
+                .get(ticket)
+                .is_some_and(|told| told.is_for_the_same(&waiting));
+            if waiting.waits.is_empty() || known {
                 continue;
             }
             if let Some(outbox) = connections.get(connection) {
-                let waits = waits.iter().map(ToString::to_string).collect::<Vec<_>>();
                 outbox.push(&Reply::Waiting {
                     ticket: *ticket,
-                    message: format!("waiting: {}", waits.join("; ")),
+                    waiting: waiting.clone(),
                 });
             }
-            told.insert(*ticket, what);
+            told.insert(*ticket, waiting);
         }
     }
 
@@ -1690,7 +1726,11 @@ impl Service {
                             .get(&lease)
                             .is_some_and(|held| held.ending.is_none())
                     {
-                        outbox.push(&Reply::Granted { lease, token });
+                        outbox.push(&Reply::Granted {
+                            lease,
+                            token,
+                            claims,
+                        });
                     }
                 }
                 // The lease's end parks the resource again; the client
@@ -1765,6 +1805,25 @@ fn refuse_unreadable(claims: &[Claim]) -> Option<Reply> {
     spectrum::unreadable(claims).map(|claim| Reply::Refused {
         reason: format!("`{}` names no range of the air", claim.resource),
     })
+}
+
+/// Refuse a choice of anything but whole boards of the stand's `resources`, or of one that is claimed already.
+fn refuse_choice(
+    resources: &[(String, oer_lab_records::readiness::Readiness)],
+    (claims, one_of): (&[Claim], &[Claim]),
+) -> Option<Reply> {
+    let is_a_choice = |claim: &Claim| {
+        claim.mode == oer_lab_records::claims::Mode::Exclusive
+            && claim.resource.starts_with("board:")
+            && resources.iter().any(|(name, _)| *name == claim.resource)
+            && !covers(claims, std::slice::from_ref(claim))
+    };
+    one_of
+        .iter()
+        .find(|claim| !is_a_choice(claim))
+        .map(|claim| Reply::Refused {
+            reason: format!("`{}` is no board that is left to choose", claim.resource),
+        })
 }
 
 /// Running operation `id` of connection `connection`.

@@ -34,9 +34,12 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Seal};
+use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, Nanoseconds, PpduBandwidth,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
@@ -55,7 +58,7 @@ use super::{Devices, Made, Pair, Start, Step, Structures, structure};
 pub struct Case {
     pub rate: Rate,
     pub spacing: Spacing,
-    pub psdu: u16,
+    pub psdu: PsduOctets,
 }
 
 /// A rate, by what a symbol of it carries.
@@ -70,13 +73,13 @@ pub enum Rate {
 }
 
 impl Rate {
-    /// The bits of a symbol and its length in tenths of a microsecond
+    /// The bits of a symbol and its length
     /// (IEEE Std 802.11-2024, Tables 19-27 and 19-31).
-    const fn symbol(self) -> (u32, u32) {
+    const fn symbol(self) -> (u32, Nanoseconds) {
         match self {
-            Self::Ht20Mcs0 => (26, 40),
-            Self::Ht20Mcs7ShortGi => (260, 36),
-            Self::Ht40Mcs7ShortGi => (540, 36),
+            Self::Ht20Mcs0 => (26, Nanoseconds::from_nanos(4_000)),
+            Self::Ht20Mcs7ShortGi => (260, Nanoseconds::from_nanos(3_600)),
+            Self::Ht40Mcs7ShortGi => (540, Nanoseconds::from_nanos(3_600)),
         }
     }
 
@@ -101,13 +104,14 @@ pub enum Spacing {
 }
 
 impl Spacing {
-    const fn micros(self) -> u32 {
-        match self {
+    /// How long it is.
+    const fn time(self) -> Nanoseconds {
+        Nanoseconds::from_nanos(match self {
             Self::None => 0,
-            Self::Us4 => 4,
-            Self::Us8 => 8,
-            Self::Us16 => 16,
-        }
+            Self::Us4 => 4_000,
+            Self::Us8 => 8_000,
+            Self::Us16 => 16_000,
+        })
     }
 
     /// The octets the vendor holds for it in its peer, at every rate:
@@ -161,12 +165,12 @@ const fn case(at: usize) -> Case {
             2 => Spacing::Us8,
             _ => Spacing::Us16,
         },
-        psdu: match at % 4 {
+        psdu: PsduOctets::new(match at % 4 {
             0 => 32,
             1 => 38,
             2 => 121,
             _ => 400,
-        },
+        }),
     }
 }
 
@@ -220,9 +224,9 @@ const CBW40_DELI_NUM: usize = 5;
 /// - its peer: the minimum's halfword at +0x82;
 /// - its DMA descriptor: its buffer at +4.
 fn given(case: Case) -> Vec<Segment> {
-    const HEADER: u16 = 24;
-    const FCS: u16 = 4;
-    let body = case.psdu.saturating_sub(HEADER + FCS);
+    const HEADER: u32 = 24;
+    const FCS: u32 = 4;
+    let body = case.psdu.get().saturating_sub(HEADER + FCS);
     vec![
         structure(
             FRAME,
@@ -331,7 +335,7 @@ fn run_ours<'c>(
 /// The entry of a frame of `psdu` octets linked as the first of the two of
 /// `ppdu`.
 fn link<'c>(
-    psdu: u16,
+    psdu: PsduOctets,
     ppdu: &AggregatePpdu<'_, Minted>,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
@@ -356,8 +360,9 @@ fn link<'c>(
             alternate: TxPowerIndex::new(0),
         }; TX_POWER_ENTRY_COUNT],
     );
-    let mpdu = usize::from(psdu)
-        .checked_sub(4)
+    let mpdu = usize::try_from(psdu.get())
+        .ok()
+        .and_then(|octets| octets.checked_sub(4))
         .and_then(|octets| Length::<ROOM>::new(octets).ok())
         .ok_or("the case's PSDU is no frame of the buffer")?;
     with_open(log, memories.wifi_mac(), |mac| {
@@ -392,8 +397,8 @@ fn link<'c>(
 }
 
 /// The octets of `psdu` with its own delimiter, padded to four.
-const fn subframe(psdu: u16) -> u32 {
-    (psdu as u32).saturating_add(4).next_multiple_of(4)
+const fn subframe(psdu: PsduOctets) -> u32 {
+    psdu.get().saturating_add(4).next_multiple_of(4)
 }
 
 /// How ours differs from the vendor's `ppProcTxSecFrame`, computed from the
@@ -422,13 +427,14 @@ const fn subframe(psdu: u16) -> u32 {
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let subframe = subframe(case.psdu);
     let read = u32::from(case.spacing.vendor()).saturating_sub(subframe) / 4;
-    let (bits, tenths) = case.rate.symbol();
-    let minimum = (case
+    let (bits, symbol) = case.rate.symbol();
+    let minimum = case
         .spacing
-        .micros()
-        .saturating_mul(10)
-        .saturating_mul(bits))
-    .div_ceil(tenths.saturating_mul(8));
+        .time()
+        .get()
+        .saturating_mul(u64::from(bits))
+        .div_ceil(symbol.get().saturating_mul(8));
+    let minimum = u32::try_from(minimum).unwrap_or(u32::MAX);
     let count = minimum.saturating_sub(subframe).div_ceil(4);
     vendor
         .iter()

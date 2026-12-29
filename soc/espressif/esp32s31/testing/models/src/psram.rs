@@ -13,6 +13,7 @@
 
 use alloc::vec::Vec;
 use core::cell::Cell;
+use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
 use oer_portable_machine_model::{Answers, Read, Write};
@@ -29,9 +30,8 @@ pub struct Transaction {
     pub address: u32,
     /// The first data word when it started.
     pub output: u32,
-    /// The dummy phase's cycles, as the port's words gave them; 0 without
-    /// the phase.
-    pub dummy_cycles: u32,
+    /// The dummy phase, as the port's words gave it.
+    pub dummy: Dummy,
 }
 
 /// The command port and the die behind it.
@@ -83,7 +83,7 @@ impl Psram {
             command,
             address: started.address,
             output: started.output.first().copied().unwrap_or(0),
-            dummy_cycles: started.dummy_cycles,
+            dummy: started.dummy,
         });
         self.transactions.set(transactions);
         let mut answer = self

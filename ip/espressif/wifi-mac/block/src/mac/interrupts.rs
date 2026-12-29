@@ -18,30 +18,20 @@ use crate::registers::{
 enum Causes {
     /// None.
     None,
-    /// Those that the MAC's handler serves: a chain's completion and its timeout, a receive with
-    /// its two auxiliaries, and the fatal assertion.
+    /// Those that the MAC's handler serves: a chain's completion and its timeout, a receive, and the
+    /// fatal assertion.
     Served,
 }
 
 /// Every field of the first bank's enable, in one read-modify-write.
 fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
-    let (served, auxiliary_5, success, auxiliary_24) = match causes {
-        Causes::None => (
-            false,
-            RxAssociatedAuxiliary5::Disabled,
-            RxSuccess::Disabled,
-            RxAssociatedAuxiliary24::Disabled,
-        ),
-        Causes::Served => (
-            true,
-            RxAssociatedAuxiliary5::Enabled,
-            RxSuccess::Enabled,
-            RxAssociatedAuxiliary24::Enabled,
-        ),
+    let (served, success) = match causes {
+        Causes::None => (false, RxSuccess::Disabled),
+        Causes::Served => (true, RxSuccess::Enabled),
     };
     bank.modify_enable(|w| {
         w.set_bits_0_4_opaque(U32::constant::<0>())
-            .set_rx_associated_auxiliary_5(auxiliary_5)
+            .set_rx_associated_auxiliary_5(RxAssociatedAuxiliary5::Disabled)
             .clear_bit_6_opaque()
             .assign_tx_complete(served)
             .assign_tx_queue_collision(served)
@@ -57,7 +47,7 @@ fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
             .assign_fatal_assertion(served)
             .clear_bit_22_opaque()
             .clear_bit_23_opaque()
-            .set_rx_associated_auxiliary_24(auxiliary_24)
+            .set_rx_associated_auxiliary_24(RxAssociatedAuxiliary24::Disabled)
             .set_bits_25_26_opaque(U32::constant::<0>())
             .clear_wdev_timer_0()
             .clear_wdev_timer_1()
@@ -74,6 +64,11 @@ impl<P: Placement> Mac<P> {
     /// (`BLOB_LIBPP_HAL_INIT_MASK_20261224`), and its `hal_he_init` the BSS color's collision in the
     /// second (`BLOB_LIBPP_HAL_HE_INIT_PREFIX`), which raises the first bank's source
     /// (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`).
+    ///
+    /// Of a receive the success alone is open, where the vendor opens bits 5 and 24 beside it and
+    /// its handler clears them and tells nobody. Everything that they tell of the success tells too:
+    /// 24 comes with it, and 5 some 38 us before it, an entry of its own for a lone frame
+    /// (`HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`).
     pub fn open_interrupts(&mut self) {
         self.close_interrupts();
         enable(&mut self.words, Causes::Served);

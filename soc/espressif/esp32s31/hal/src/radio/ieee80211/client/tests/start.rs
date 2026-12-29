@@ -9,7 +9,7 @@
 //! descriptors.
 
 use core::mem::MaybeUninit;
-use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::boxed::Box;
 use std::vec::Vec;
@@ -105,7 +105,12 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
     let Started::Ready(ready) = starting.look() else {
         panic!("the edge is there");
     };
-    let prepared = ready.configure(&mut walker, &mut Sources, config);
+    let prepared = ready.configure(
+        &mut walker,
+        &mut Sources,
+        config,
+        RxUnitsPerInterrupt::Eight,
+    );
     let mut open = prepared.open(&powers());
     let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.into_iter().collect();
@@ -217,6 +222,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
             station: MacAddress::new(STATION),
             access_point: MacAddress::new(ACCESS_POINT),
         },
+        RxUnitsPerInterrupt::Eight,
     );
     let mut registers = beside.with(mac.open(&powers()));
     let mut walker = walker.into_modelled();

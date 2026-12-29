@@ -233,6 +233,9 @@ impl BoardRef {
     }
 }
 
+/// The word that stands for a board's name where the first one that comes free is meant.
+pub const ANY: &str = "any";
+
 /// A board of the stand.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct Board {
@@ -663,6 +666,12 @@ impl Stand {
     pub fn validate(&self) -> Result<()> {
         if let Some(identity) = &self.stand {
             identifier("stand.id", &identity.id)?;
+        }
+        if self.boards.iter().any(|board| board.id == ANY) {
+            return Err(format!(
+                "a board is called `{ANY}`, which means the first that comes free: name it otherwise"
+            )
+            .into());
         }
         let mut ids = BTreeSet::new();
         let mut locations = BTreeSet::new();

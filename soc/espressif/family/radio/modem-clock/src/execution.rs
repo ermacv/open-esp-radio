@@ -38,7 +38,6 @@ pub fn release<T: ModemClockTable, P: RegisterPort<T::Dependency>>(
     port: &mut P,
 ) {
     let (edges, last) = match clocks.release(module) {
-        Released::NotHeld => return,
         Released::Held { edges } => (edges, false),
         Released::Last { edges } => (edges, true),
     };

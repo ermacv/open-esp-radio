@@ -2,8 +2,11 @@
 //! blocks of the modem have their own gates in `MODEM_SYSCON` and `MODEM_LPCON`, which answer only
 //! behind the register bus that this one opens.
 //!
-//! `MODEM_CONF.MODEM_RST_EN` resets the whole modem, and no operation here writes it: what it clears
-//! no run has shown.
+//! Bits 0 to 2 of `MODEM_CONF` are written by nobody: the clock of the modem's APB, the reset of the
+//! whole modem and its source clock. The chip's reset gives them, on, released and on (`0x25` with
+//! the crystal's gate), and the word has this one owner, whose operations change the source's three
+//! bits and keep the rest as read. So no code of ours has to set them, and none can find them
+//! otherwise. What the reset clears no run has shown.
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{

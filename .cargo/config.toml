@@ -1,4 +1,6 @@
 [alias]
+# What a person types at a board (`fw`, `hil`, `stand`) lets Cargo speak: the first use builds the tool for a minute
+# and more, and may wait for a lock.
 # The captured binary analysis tool (analysis/blobray-README.md).
 blobray = "run --quiet --profile tools -p oer-tools-vendor-blobray --"
 # The register tool: validate the register model, print what the builds render
@@ -12,7 +14,7 @@ lint = "run --quiet --profile tools -p oer-tools-lint --"
 passes = "run --quiet --profile tools -p oer-tools-test-passes-count --"
 # The firmware tool: build, flash and run staged images on the stand's
 # boards (tools/fw/README.md).
-fw = "run --quiet --profile tools -p oer-tools-fw --"
+fw = "run --profile tools -p oer-tools-fw --"
 # Fetch and verify a chip's pinned vendor artifacts into the host-wide store
 # (build/pins/cli).
 pins = "run --quiet --profile tools -p oer-build-pins-cli --"
@@ -21,9 +23,9 @@ pins = "run --quiet --profile tools -p oer-build-pins-cli --"
 regdb = "run --quiet --profile tools -p oer-build-regulatory-generate --"
 # The stand: boards, leases, power, fixtures (lab/stand: the client
 # commands of lab/cli, or the LAB service as `serve`).
-stand = "run --quiet --profile tools -p oer-lab-stand --"
+stand = "run --profile tools -p oer-lab-stand --"
 # HIL scenarios: list and run them (hil/host/cli).
-hil = "run --quiet --profile tools -p oer-hil-host-cli --"
+hil = "run --profile tools -p oer-hil-host-cli --"
 # The vendor checks: pins, provenance, copies, lineage and the PHY
 # archive (tools/vendor/cli).
 vendor-check = "run --quiet --profile tools -p oer-tools-vendor-cli --"

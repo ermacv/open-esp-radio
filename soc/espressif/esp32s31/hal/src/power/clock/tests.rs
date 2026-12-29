@@ -24,7 +24,6 @@ fn acquire(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency
 fn release(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
     use oer_soc_espressif_family_radio_modem_clock::Released;
     match clocks.release(module) {
-        Released::NotHeld => Vec::new(),
         Released::Held { edges } | Released::Last { edges } => edges.members().collect(),
     }
 }
@@ -91,15 +90,4 @@ fn the_analog_i2c_master_edge_follows_its_last_lister() {
     assert!(acquire(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
     assert!(release(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
     assert!(release(&mut clocks, ModemClockModule::Phy).contains(&analog));
-}
-
-/// The PHY's module held twice has the first hold's edges alone, and its
-/// release once has them all: the accounting keeps which modules are held.
-#[test]
-fn a_module_held_twice_is_held_once() {
-    let mut clocks = ModemClocks::new();
-    let first = acquire(&mut clocks, ModemClockModule::Phy);
-    assert!(acquire(&mut clocks, ModemClockModule::Phy).is_empty());
-    assert_eq!(release(&mut clocks, ModemClockModule::Phy), first);
-    assert!(release(&mut clocks, ModemClockModule::Phy).is_empty());
 }

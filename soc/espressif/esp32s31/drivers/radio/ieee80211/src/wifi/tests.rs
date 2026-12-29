@@ -73,9 +73,9 @@ use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE};
 use suite::transmit::Record;
 
 const SIZE: usize = 192;
-/// The ring takes what the longest case lands before a round, six addressed frames: its tail takes
+/// The ring takes what comes before the MAC tells of a unit, eight addressed frames: its tail takes
 /// none and one descriptor is held.
-const RING: usize = 8;
+const RING: usize = 10;
 const STAGING: usize = 3;
 /// Where the MAC finds the arena, and the ring's descriptors.
 const ARENA_AT: u32 = DmaWindow::RANGE.start + 0x1000;
@@ -678,7 +678,9 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     fn arrives(&mut self, bytes: &[u8], header: [u8; HEADER]) {
         let unit = self.unit(bytes, header);
         if self.session.receiver().air(&unit, Air::Addressed) == Fate::Stored {
-            self.rises(status::RX_SUCCESS_MASK);
+            for causes in self.session.interrupts().begins().lands_last() {
+                self.rises(causes);
+            }
         }
         assert_eq!(
             self.session.receiver().refused(),
@@ -1024,7 +1026,7 @@ macro_rules! home {
     ($home:ident, $block:literal) => {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
-                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 20, size 192, floor 56,
+                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
                     placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
@@ -1338,10 +1340,7 @@ fn the_line_over_two_runs<'id, H: Dma>(
         let opened = [LineStore::Opened].to_vec();
         const NOTHING: u32 = 0;
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened.clone()));
-        assert_eq!(
-            hears(status::RX_ASSOCIATED_AUXILIARY_5_MASK),
-            (Signal::Quiet, Vec::new())
-        );
+        assert_eq!(hears(status::RX_SUCCESS_MASK), (Signal::Quiet, Vec::new()));
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened));
         assert_eq!(hears(NOTHING), (Signal::Raised, Vec::new()));
         // Its stop, and the next run's start.
@@ -1452,6 +1451,111 @@ cases! {
             assert!(round.staged().is_none());
             let _ = round.close();
             assert_eq!(log.accesses().len(), before, "nothing of a stopped radio is read");
+        };
+}
+
+/// What of an A-MPDU came.
+#[derive(Clone, Copy, Debug)]
+enum Came {
+    /// So many units, each.
+    All(usize),
+    /// So many, and one behind them that was lost.
+    ButTheLast(usize),
+}
+
+/// How many units of a PPDU that `came` the port hands, and how often it was asked to run for them:
+/// it looks only when it is asked, and nothing comes behind the PPDU.
+fn handed_of<H: Dma>(stand: &mut Stand<'_, '_, H, StationModel>, came: Came) -> (Vec<u8>, usize) {
+    /// The frame's octet that says which one it is: of its body.
+    const WHICH: usize = 30;
+    let (units, last) = match came {
+        Came::All(units) => (units, units.checked_sub(1)),
+        Came::ButTheLast(units) => (units, None),
+    };
+    let (mut handed, mut asked) = (Vec::new(), 0);
+    let mut told = |stand: &mut Stand<'_, '_, H, StationModel>, causes: u32| {
+        stand.rises(causes);
+        if Asks::taken() == suite::Asked::Nothing {
+            return;
+        }
+        asked += 1;
+        let waker = Asks::waker();
+        let mut cx = Context::from_waker(&waker);
+        while stand.port.poll_facts(&mut cx, Instant::EPOCH).rx == Signal::Raised {
+            let mut round = Round::open(&mut stand.port, Instant::EPOCH);
+            while let Some(unit) = round.staged() {
+                handed.push(round.unit(&unit).bytes[WHICH]);
+                round.release(unit);
+            }
+            let _ = round.close();
+        }
+        // What the rounds themselves asked for is done.
+        let _ = Asks::taken();
+    };
+    let mut ppdu = Some(stand.session.interrupts().begins());
+    for at in 0..units {
+        let mut frame = [
+            &[0x08, 0x02, 0, 0][..],
+            &[2, 0, 0, 0, 0, 1],
+            &[2, 0, 0, 0, 0, 9],
+            &[2, 0, 0, 0, 0, 9],
+            &[0; 26],
+        ]
+        .concat();
+        frame[WHICH] = at as u8;
+        let unit = stand.unit(&frame, header(frame.len()));
+        assert_eq!(
+            stand.session.receiver().air(&unit, Air::Addressed),
+            Fate::Stored
+        );
+        if last == Some(at) {
+            let ppdu = ppdu.take().expect("it is received");
+            for causes in ppdu.lands_last() {
+                told(stand, causes);
+            }
+        } else {
+            let causes = ppdu.as_mut().expect("it is received").lands();
+            told(stand, causes);
+        }
+    }
+    if let Some(ppdu) = ppdu {
+        told(stand, ppdu.ends_without_its_last());
+    }
+    (handed, asked)
+}
+
+cases! {
+    // The MAC tells of each eighth unit and of a PPDU's end, and nobody counts or waits.
+    every_unit_of_a_ppdu_is_handed_without_another_event: StationModel, "wifi_test_ppdu",
+        |stand, rights| {
+            let mut rule = RulePlace::new(rights.data.expect("the rights are home").receive);
+            let mut right = rights.right;
+            let running = started(&mut stand.port, rights.stopped.expect("the radio is stopped"));
+            let RuleNow::Off(off) = rule.now() else {
+                panic!("the rule is off");
+            };
+            let _set = off.set(&mut stand.port, address(), &bss(), InterfaceProtection::Open);
+            // What the start asked for is done.
+            assert!(Round::open(&mut stand.port, Instant::EPOCH).staged().is_none());
+            let _ = Asks::taken();
+            let cases = [
+                (Came::All(8), 2),
+                (Came::All(9), 3),
+                (Came::All(7), 2),
+                (Came::All(1), 1),
+                (Came::ButTheLast(9), 2),
+                (Came::ButTheLast(8), 1),
+                (Came::ButTheLast(3), 1),
+            ];
+            for (came, asked) in cases {
+                let (Came::All(units) | Came::ButTheLast(units)) = came;
+                let each: Vec<u8> = (0..units as u8).collect();
+                assert_eq!(handed_of(&mut stand, came), (each, asked), "{came:?}");
+            }
+            let stopping = stand.port.stop(&mut right, StopFrom::Running(running));
+            let mut cx = Context::from_waker(Waker::noop());
+            let ended = stand.port.poll_stop(stopping, &mut cx, Instant::EPOCH);
+            assert!(matches!(ended, StopPoll::Stopped(_)));
         };
 }
 
@@ -1584,12 +1688,20 @@ fn an_engine_runs_on_the_port() {
         rights: InterfaceRights<'id, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
         gate: TransmitGate<'id>,
     ) -> Occupied<'r, Engine<'r, 'p, 'id, H>> {
-        Engine::place(room, 1, policy, of, rights, gate, &mut [])
+        Engine::place(
+            room,
+            (oer_protocols_ieee80211_core_datapath::engine::OneShare, 1),
+            policy,
+            of,
+            rights,
+            gate,
+            &mut [],
+        )
     }
     let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
-        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 20, size 192, floor 56,
+        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
             placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
                 for oer_portable_memory_placement::Program;
     }

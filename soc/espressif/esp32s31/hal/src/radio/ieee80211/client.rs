@@ -171,15 +171,14 @@ impl<'r, R: LendsRadio> Level<'r, R> {
         M: MacPlacement<Radio = R::Placement>,
     {
         let level = Self { over };
-        let mac = mac.clocked(&level.over.radio().wifi_clocked().power_up());
+        let mac = mac.clocked(&level.over.radio().hold_wifi().power_up());
         (level, mac)
     }
 }
 
 impl<R: LendsRadio> Drop for Level<'_, R> {
     fn drop(&mut self) {
-        // Held already: nothing is written before the power goes down.
-        let mut clocked = self.over.radio().wifi_clocked();
+        let mut clocked = self.over.radio().wifi_held();
         clocked.power_down();
         clocked.release();
     }

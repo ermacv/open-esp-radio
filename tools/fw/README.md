@@ -70,7 +70,9 @@ An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
 declared size (`bytes`) fails the link; a declared size smaller than the known
 part of the stack's need fails `build`, and what is not known is reported. The panic limits are
-reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. Missing or
+reports under every policy: `build` prints the panic counts by layer and hardware context, with their sites. `run` and
+`flash` print one line where every check passed, the image, its size, its panic sites and its report, and the tables of
+`build` where one did not. Missing or
 malformed panic-budget declarations remain configuration errors. The goal
 of zero runtime panics and the ban on new panic sites remain code rules.
 A reported check that does not pass prints as a warning containing
@@ -111,12 +113,13 @@ them.**
 
 **Which board.** One that fits needs no name. Of several, `--board` names one by its MAC, its port or,
 where this user has a [stand file](../../lab/router/README.md), its name there. `boards` lists them, and resets
-none for it: a chip that nobody asked yet is `?`.
+none for it: a chip that nobody asked yet is `unknown`. **`--board any` is the first that comes free** of those that
+fit; the command says which it took.
 
 ```
 BOARD  MAC                CHIP      PORT
 -      02:00:00:00:00:0A  esp32s31  /dev/ttyACM0
--      02:00:00:00:00:0B  ?         /dev/ttyACM1
+-      02:00:00:00:00:0B  unknown   /dev/ttyACM1
 ```
 
 Only an ESP32-S31 is written or reset. A console that resets nothing is any board's.
@@ -125,6 +128,11 @@ Only an ESP32-S31 is written or reset. A console that resets nothing is any boar
 service](../../lab/service/README.md) is installed it goes through it: under a lease, one user at a time for every
 checkout, and in its turn. A service that does not answer is a refusal, which says why; `--direct` goes past it, on
 purpose, and is refused for a board that the service lent. The whole table is [the way's](../../lab/access/README.md).
+
+**The wait.** A board of a laboratory that is named, or `any`, is waited for without a bound. In a terminal one line
+says how long already, how many are served before, who has the board, for which command and how long such work takes;
+without a terminal there is a line for each change. Ctrl-C leaves the queue at once. On a board's own port nothing
+waits: a board that is used is a refusal, which names its user.
 
 A board is held by the command from its first act on it to its last, on either way. What was written runs on behind it. A
 lease's end resets the board into its image, which stops what the command left running.

@@ -24,9 +24,10 @@ extern crate alloc;
 
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
+use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_portable_machine_model::{Read, Region, Write, offset};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     spi1_mem_c::{Spi1Flash, clock, cmd, ctrl, user, user1, user2, w},
@@ -72,10 +73,10 @@ pub struct Started {
     pub opcode: u16,
     /// The address phase's value.
     pub address: u32,
-    /// The dummy phase's cycles; 0 without the phase.
-    pub dummy_cycles: u32,
-    /// The input phase's bits; 0 without the phase.
-    pub input_bits: u32,
+    /// The dummy phase.
+    pub dummy: Dummy,
+    /// The last bit of the input phase; none without the phase.
+    pub input: Option<Index<1024>>,
 }
 
 /// The port's state as the command word shows it.
@@ -85,6 +86,11 @@ enum State {
     Idle,
     /// A transaction runs, `left` running reads before its end.
     Running { left: Completion },
+}
+
+/// The place of a phase's last cycle or bit, as the port's `field` holds it.
+fn last<const WIDTH: u32, const N: usize>(field: U32<WIDTH>) -> Option<Index<N>> {
+    Index::new(usize::try_from(field.get()).ok()?).ok()
 }
 
 /// The command port.
@@ -160,21 +166,13 @@ impl CommandPort {
         let started = Started {
             opcode: view.read_user2().usr_command_value(),
             address: view.read_addr().usr_addr_value(),
-            dummy_cycles: if phases.usr_dummy() {
-                view.read_user1()
-                    .usr_dummy_cyclelen()
-                    .get()
-                    .saturating_add(1)
-            } else {
-                0
+            dummy: match phases.usr_dummy() {
+                true => Dummy::Cycles(last(view.read_user1().usr_dummy_cyclelen())?),
+                false => Dummy::None,
             },
-            input_bits: if phases.usr_miso() {
-                view.read_miso_dlen()
-                    .usr_miso_dbitlen()
-                    .get()
-                    .saturating_add(1)
-            } else {
-                0
+            input: match phases.usr_miso() {
+                true => Some(last(view.read_miso_dlen().usr_miso_dbitlen())?),
+                false => None,
             },
         };
         self.input.set(None);

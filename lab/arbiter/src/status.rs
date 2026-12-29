@@ -48,7 +48,16 @@ impl Arbiter {
                     balance: balance::of(&state.balances, &ticket.owner),
                     ahead: start.ahead,
                     expected_start: start.wait,
-                    claims: describe_claims(&ticket.claims),
+                    claims: match ticket.one_of.as_slice() {
+                        [] => describe_claims(&ticket.claims),
+                        one_of => format!(
+                            "{} and one of {}",
+                            describe_claims(&ticket.claims),
+                            describe_claims(one_of)
+                        )
+                        .trim_start_matches(" and ")
+                        .to_owned(),
+                    },
                     blocked_by: scheduler.blocked_by(ticket.id),
                 })
             })

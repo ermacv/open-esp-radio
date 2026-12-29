@@ -18,7 +18,7 @@ use oer_ip_espressif_wifi_mac_block::MacHeApepLength;
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_protocols_ieee80211_wire::phy::{
-    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams,
+    Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, Nanoseconds, PhyRate, PpduBandwidth, SpatialStreams,
 };
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -28,7 +28,7 @@ use super::{Answers, Devices, Made, Pair, Start, Step};
 /// One case: an MCS and a guard interval with its HE-LTF.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Case {
-    pub mcs: u8,
+    pub mcs: HeMcs,
     pub guard: Guard,
 }
 
@@ -53,20 +53,20 @@ impl Guard {
         }
     }
 
-    const fn ns(self) -> u32 {
-        match self {
+    const fn time(self) -> Nanoseconds {
+        Nanoseconds::from_nanos(match self {
             Self::Ns800 => 800,
             Self::Ns1600 => 1_600,
             Self::Ns3200 => 3_200,
-        }
+        })
     }
 
     /// The HE-LTF's symbol without its guard interval.
-    const fn ltf_ns(self) -> u32 {
-        match self {
+    const fn ltf(self) -> Nanoseconds {
+        Nanoseconds::from_nanos(match self {
             Self::Ns800 | Self::Ns1600 => 6_400,
             Self::Ns3200 => 12_800,
-        }
+        })
     }
 
     const fn wire(self) -> HeGiLtf {
@@ -80,27 +80,33 @@ impl Guard {
 
 /// Every entry of the vendor's table.
 const CASES: [Case; 30] = {
-    let mut cases = [case(0); 30];
+    const LOWEST: HeMcs = match HeMcs::new(0) {
+        Some(mcs) => mcs,
+        None => panic!("a rate begins at MCS 0"),
+    };
+    let mut cases = [Case {
+        mcs: LOWEST,
+        guard: Guard::Ns800,
+    }; 30];
     let mut at = 0_u8;
     let mut rest: &mut [Case] = &mut cases;
     while let Some((next, left)) = rest.split_first_mut() {
-        *next = case(at);
+        *next = Case {
+            mcs: match HeMcs::new(at % 10) {
+                Some(mcs) => mcs,
+                None => panic!("ten of the twelve"),
+            },
+            guard: match at / 10 {
+                0 => Guard::Ns800,
+                1 => Guard::Ns1600,
+                _ => Guard::Ns3200,
+            },
+        };
         at = at.saturating_add(1);
         rest = left;
     }
     cases
 };
-
-const fn case(at: u8) -> Case {
-    Case {
-        mcs: at % 10,
-        guard: match at / 10 {
-            0 => Guard::Ns800,
-            1 => Guard::Ns1600,
-            _ => Guard::Ns3200,
-        },
-    }
-}
 
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {
@@ -113,7 +119,7 @@ pub const PAIR: Pair<Case> = Pair {
     // row; the access category.
     arguments: |case| {
         vec![
-            (Reg::A1, u32::from(case.mcs).saturating_add(26)),
+            (Reg::A1, u32::from(case.mcs.index()).saturating_add(26)),
             (Reg::A2, case.guard.row()),
             (Reg::A3, 0),
         ]
@@ -154,20 +160,16 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     _memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
-    let rate = HeMcs::new(case.mcs)
-        .zip(SpatialStreams::new(1))
-        .and_then(|(mcs, streams)| {
-            HeRate::new(
-                mcs,
-                streams,
-                PpduBandwidth::Mhz20,
-                case.guard.wire(),
-                FecCoding::Bcc,
-                Dcm::NotUsed,
-            )
-        })
-        .map(PhyRate::He)
-        .ok_or("no such rate")?;
+    let rate = HeRate::new(
+        case.mcs,
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        case.guard.wire(),
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    )
+    .map(PhyRate::He)
+    .ok_or("no such rate")?;
     let octets = rate
         .max_txtime()
         .and_then(|longest| rate.max_psdu_within(longest))
@@ -186,22 +188,28 @@ fn run_ours<'c>(
 /// SOURCE: `BLOB_LIBPP_HE_AMPDU_LIMIT`, `he_data_bits_per_sym`.
 const DATA_BITS: [u32; 10] = [117, 234, 351, 468, 702, 936, 1_053, 1_170, 1_404, 1_560];
 
-/// The time of `symbols` data symbols with everything around them, in
-/// nanoseconds, by the bound ours counts with: 36 us and one HE-LTF ahead
+/// A data symbol of `case`, its guard interval with it.
+const fn symbol(case: Case) -> Nanoseconds {
+    Nanoseconds::from_nanos(case.guard.time().get().saturating_add(12_800))
+}
+
+/// The time of `symbols` data symbols with everything around them,
+/// by the bound ours counts with: 36 us and one HE-LTF ahead
 /// of them, the longest packet extension, 16 us, and the signal extension,
 /// 6 us, after.
-fn lasts_ns(case: Case, symbols: u32) -> u32 {
-    let guard = case.guard.ns();
-    symbols
-        .saturating_mul(guard.saturating_add(12_800))
-        .saturating_add(guard)
-        .saturating_add(case.guard.ltf_ns())
-        .saturating_add(58_000)
+fn lasts(case: Case, symbols: u32) -> Nanoseconds {
+    Nanoseconds::from_nanos(
+        u64::from(symbols)
+            .saturating_mul(symbol(case).get())
+            .saturating_add(case.guard.time().get())
+            .saturating_add(case.guard.ltf().get())
+            .saturating_add(58_000),
+    )
 }
 
 /// The symbols that carry `octets` with SERVICE's 16 bits and the tail's 6.
 fn symbols(case: Case, octets: u32) -> Option<u32> {
-    let bits = DATA_BITS.get(usize::from(case.mcs))?;
+    let bits = DATA_BITS.get(usize::from(case.mcs.index()))?;
     Some(octets.saturating_mul(8).saturating_add(22).div_ceil(*bits))
 }
 
@@ -220,13 +228,13 @@ fn symbols(case: Case, octets: u32) -> Option<u32> {
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let ours = |octets: u32| {
         let vendor = symbols(case, octets)?;
-        let lasts = lasts_ns(case, vendor);
+        let lasts = lasts(case, vendor).get();
         if !(3_400_000..=3_600_000).contains(&lasts) {
             return None;
         }
-        let symbol = case.guard.ns().checked_add(12_800)?;
-        let more = 5_484_000_u32.checked_sub(lasts)?.checked_div(symbol)?;
-        let bits = DATA_BITS.get(usize::from(case.mcs))?;
+        let more = 5_484_000_u64.checked_sub(lasts)?;
+        let more = u32::try_from(more.checked_div(symbol(case).get())?).ok()?;
+        let bits = DATA_BITS.get(usize::from(case.mcs.index()))?;
         let free = vendor
             .checked_mul(*bits)?
             .checked_sub(octets.checked_mul(8)?.checked_add(22)?)?;

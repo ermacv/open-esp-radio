@@ -208,8 +208,8 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources<P::ModemLpcon>,
     pub(crate) modem_lpcon_phy_tick:
         oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick<P::ModemLpcon>,
-    pub(crate) lp_aon_radio_clock:
-        oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonRadioClock<P::LpAon>,
+    pub(crate) rtc_slow_clock:
+        oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock<P::LpAon>,
     pub(crate) lp_aon_clkrst: oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::LpAon>,
     pub(crate) phy_memory: oer_ip_espressif_fe_block::registers::PbusMemory<P::Fe>,
     #[expect(
@@ -291,7 +291,10 @@ impl RadioPhyRegisters {
                 modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
                     parts.modem_lpcon_phy_tick,
                 ),
-                lp_aon_radio_clock: parts.lp_aon_radio_clock,
+                rtc_slow_clock:
+                    oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock::new(
+                        parts.lp_aon_radio_clock,
+                    ),
                 lp_aon_clkrst: parts.lp_aon_clkrst,
                 phy_memory: parts.phy_memory,
                 phy_nrx_recovered_gaps: parts.phy_nrx_recovered_gaps,
