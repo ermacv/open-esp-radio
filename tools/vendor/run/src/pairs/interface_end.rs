@@ -25,10 +25,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::with_mac;
 
 use super::rates::Minted;
 use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, key_end};

@@ -2,6 +2,7 @@
 
 extern crate std;
 
+use crate::radio::over_journal::at_reset;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_block::registers;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
@@ -15,7 +16,7 @@ use super::*;
 use crate::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
+use crate::radio::over_journal::{MacParts, with_mac_parts};
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
 // The proof of a reset or of a preparation is the MAC itself: one more value of
@@ -70,7 +71,7 @@ fn prepared(fill: u32) -> (Came, std::vec::Vec<Access>) {
             )
             .expect("a period"),
         };
-        let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
+        let starting = at_reset(access).begin_cold_start(&mut walker);
         match starting.look() {
             Started::Ready(ready) => {
                 let _prepared = ready.configure(

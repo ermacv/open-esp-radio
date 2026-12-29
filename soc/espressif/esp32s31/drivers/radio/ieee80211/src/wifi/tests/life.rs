@@ -7,6 +7,7 @@ use crate::wifi::radio::Stands;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
+use oer_soc_espressif_esp32s31_testing_radio::running;
 use suite::Harness as _;
 
 /// How a run ends, or a start that makes none.
@@ -76,7 +77,7 @@ fn power_writes(last: Option<i8>, now: i8) -> Vec<oer_portable_machine_model::Ac
         TxPowerTable::new(TxPowerEntry::every().map(|entry| Ceiling.pair(entry, ceiling)))
     };
     let (log, access) = apart();
-    let mut mac = OpenMac::for_journal(access);
+    let mut mac = running(access);
     if let Some(last) = last {
         mac.set_powers(&table(last));
     }

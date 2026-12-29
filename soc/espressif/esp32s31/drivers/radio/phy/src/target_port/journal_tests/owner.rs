@@ -174,7 +174,7 @@ fn inside_wifi<'a, 'l, R>(
     phy: &mut Guard<'_, 'a, 'l>,
     body: impl FnOnce(&mut Guard<'_, 'a, 'l>) -> R,
 ) -> R {
-    let wifi = oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::wifi_off(log);
+    let wifi = oer_soc_espressif_esp32s31_testing_radio::wifi_off(log);
     let (_wifi, out) = run(wifi.on(phy, async |on, mac| (mac.into(), body(on.over()))));
     out
 }

@@ -339,16 +339,6 @@ pub(crate) fn dependency_entries(
         .collect()
 }
 
-/// Whether the feature value `entry` names the dependency `alias`: enables it
-/// (`dep:alias`, `alias`) or one of its features (`alias/f`, `alias?/f`).
-pub(crate) fn feature_names_dependency(entry: &str, alias: &str) -> bool {
-    entry == alias
-        || entry.strip_prefix("dep:") == Some(alias)
-        || entry
-            .split_once('/')
-            .is_some_and(|(name, _)| name.strip_suffix('?').unwrap_or(name) == alias)
-}
-
 /// Whether the feature value `entry` enables a dependency's `test-support`.
 pub(crate) fn feature_enables_test_support(entry: &str) -> bool {
     entry

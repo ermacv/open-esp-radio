@@ -1,6 +1,7 @@
 //! The MAC's release after a quiet, and its halt, over the journal of register
 //! accesses, the MAC's activity answered by its model.
 
+use crate::radio::over_journal::running;
 use oer_ip_espressif_wifi_mac_block::{
     MAC_STOP_HOLD,
     receive::WalkerEdge,
@@ -16,7 +17,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
+use crate::radio::over_journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::PhyChannelWidth;
 use oer_portable_machine_model::JournalPlaces;
 
@@ -87,7 +88,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     let edge = WalkerEdge::of_modelled_ring(&mut walker);
                     let before = log.time().now();
-                    let halted = OpenMac::for_journal(access).halt(edge, log);
+                    let halted = running(access).halt(edge, log);
                     assert!(
                         log.time()
                             .now()
@@ -96,7 +97,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                             >= MAC_STOP_HOLD.limit().as_micros(),
                         "the request is held"
                     );
-                    let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, width);
+                    let _mac = WifiOn::opened(&mut radio, &()).reset_halted(halted, width);
                 });
             },
             |log| {

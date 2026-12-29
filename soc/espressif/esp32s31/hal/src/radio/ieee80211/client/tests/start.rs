@@ -8,6 +8,7 @@
 //! The fences are among the accesses; the journal holds no word of the
 //! descriptors.
 
+use crate::radio::over_journal::at_reset;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{MacAddress, RxUnitsPerInterrupt};
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -31,9 +32,8 @@ use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use crate::layouts::DmaWindow;
-use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy, Started};
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
+use crate::radio::over_journal::{MacParts, with_mac_parts};
 use oer_portable_values_counter::Hertz;
 
 use crate::radio::ieee80211::registers::{RadioAccess, WithMac};
@@ -102,7 +102,7 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         },
         slow_clock: slow_clock(),
     };
-    let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
+    let starting = at_reset(access).begin_cold_start(&mut walker);
     let Started::Ready(ready) = starting.look() else {
         panic!("the edge is there");
     };
@@ -138,7 +138,7 @@ fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
 }
 
 /// `mac_rxbuf_init`: its four words, the first two the image's DMA memory
-/// ([`DMA_MEMORY`](crate::radio::ieee80211::registers::journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
+/// ([`DMA_MEMORY`](crate::radio::over_journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
 fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.modify_rx_descriptor_upper_limit(|w| {
         w.set_offset(U32::constant::<0x1_f2ff>());

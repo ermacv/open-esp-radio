@@ -5,6 +5,7 @@ use core::cell::{Cell, RefCell};
 use core::pin::pin;
 use core::task::{Context, Waker};
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::at_reset;
 use std::boxed::Box;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,13 +25,11 @@ use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{ResetMac, WifiOn};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOn;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
-};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
+use oer_soc_espressif_esp32s31_testing_radio::{MacParts, with_mac_parts};
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
@@ -243,7 +242,7 @@ impl Session {
                     false => {
                         let MacParts { radio, access, .. } = self.parts();
                         *self.radio.borrow_mut() = Some(radio);
-                        Ok(ResetMac::for_journal(access))
+                        Ok(at_reset(access))
                     }
                 });
             }
@@ -271,7 +270,7 @@ impl Session {
                 let mut radio = self.radio.borrow_mut();
                 let radio = radio.as_mut().expect("the MAC was lent by it");
                 let width = PhyChannelWidth::Mhz20;
-                reply.answer(|mac| (WifiOn::for_journal(radio).reset_halted(mac, width), ()));
+                reply.answer(|mac| (WifiOn::opened(radio, &()).reset_halted(mac, width), ()));
             }
             if !self.holds(Question::Home)
                 && let core::task::Poll::Ready(reply) = pin!(run.home.next()).poll(&mut cx)
