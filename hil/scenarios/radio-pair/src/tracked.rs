@@ -21,6 +21,7 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 /// Each window, and the sender's frames meanwhile, back to back.
 const WINDOW_MS: u32 = 2_000;
 const FRAMES: u16 = 2_000;
+const KEEPING_FRAMES: u16 = 5_000;
 const LENGTH: u16 = 100;
 /// The window that empties the ring before each.
 const DRAIN_MS: u32 = 20;
@@ -49,6 +50,15 @@ enum Kind {
 }
 
 impl Kind {
+    /// The sender's frames. A window that keeps the gain has them for most of its length, so that enough of its
+    /// passes hear one.
+    const fn frames(self) -> u16 {
+        match self {
+            Self::Control | Self::Light | Self::Heavy => FRAMES,
+            Self::Keeping => KEEPING_FRAMES,
+        }
+    }
+
     const fn passes(self) -> Passes {
         match self {
             Self::Control => Passes::Vendor,
@@ -175,11 +185,11 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let sent: Bursted = cx.device(SENDER)?.call(
             Burst {
                 to: To::Receiver { length: LENGTH },
-                frames: FRAMES,
+                frames: kind.frames(),
                 gap_micros: 0,
                 rate: Rate::Ofdm6M,
             },
-            burst_bound(FRAMES),
+            burst_bound(kind.frames()),
         )?;
         let windowed: Windowed = cx.device(RECEIVER)?.wait(opened, within(WINDOW_MS))?;
         let tally = set(cx, Passes::Vendor)?;

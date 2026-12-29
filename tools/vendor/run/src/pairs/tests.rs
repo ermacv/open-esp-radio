@@ -200,7 +200,8 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
     for pair in Paired::ALL {
         let of_case = matches!(
             pair,
-            Paired::AmpduDelimiters
+            Paired::RxGainHeard
+                | Paired::AmpduDelimiters
                 | Paired::HeAmpduLength
                 | Paired::HePacketPadding
                 | Paired::HeRtsThreshold
