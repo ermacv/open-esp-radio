@@ -4,13 +4,10 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use oer_portable_machine_riscv::HartCycles;
-use oer_portable_values_counter::{Reading, Ticks};
+use oer_portable_values_counter::Reading;
 
 // ORDERING: Relaxed throughout: each word is the probe's diagnostic, written
 // and taken on one hart, a preemption apart; it publishes no data with it.
-
-/// A span of hart 0's cycles.
-pub(crate) type Cycles = Ticks<HartCycles>;
 
 /// Where the counter stood, or nothing. The lowest bit is set in a kept word,
 /// so that zero is nothing: a kept reading is a cycle late at most.

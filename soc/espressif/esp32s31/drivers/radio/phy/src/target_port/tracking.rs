@@ -39,7 +39,7 @@ use oer_ip_espressif_fe_block::registers::{
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
 use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{PhyInitializationAccess, SharedPhyAccess, SharedPhyContext},
+    system::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyBbpllCalibration,
 };
 
@@ -131,7 +131,7 @@ struct BasebandOff<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: PhyInitializationAccess> Level for BasebandOff<'_, R> {
+impl<R: SharedPhyContext> Level for BasebandOff<'_, R> {
     type SetUpFault = Infallible;
     type TakeDownFault = Infallible;
 
@@ -422,9 +422,7 @@ pub fn calibration<K, R, G, O>(
 ) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
-        + SharedPhyContext
-        + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
@@ -460,9 +458,7 @@ fn common<K, R, G, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
-        + SharedPhyContext
-        + PhyInitializationAccess,
+    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
@@ -526,7 +522,7 @@ fn transmit<K, R, G, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: SharedPhyContext + PhyInitializationAccess,
+    R: SharedPhyContext,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {

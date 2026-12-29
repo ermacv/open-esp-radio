@@ -36,7 +36,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, PhyInitializationAccess};
+use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyContext};
 
 use super::{PhyFault, PhyObserver, Timer};
 use crate::{
@@ -53,7 +53,7 @@ struct CalibrationMode<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: PhyInitializationAccess> Level for CalibrationMode<'_, R> {
+impl<R: SharedPhyContext> Level for CalibrationMode<'_, R> {
     type SetUpFault = Infallible;
     type TakeDownFault = Infallible;
 
@@ -76,7 +76,7 @@ struct ForcedGain<'r, R> {
     registers: &'r mut R,
 }
 
-impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
+impl<R: SharedPhyContext> Level for ForcedGain<'_, R> {
     type SetUpFault = Infallible;
     type TakeDownFault = Infallible;
 

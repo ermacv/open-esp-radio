@@ -49,22 +49,14 @@ impl<C: oer_portable_machine_mmio::Placement> CoexistenceBlocks<C> for GrantTime
 }
 
 impl SharedRadioRegisters {
-    /// Assemble the unique shared parts without accessing registers. The
-    /// Bluetooth and IEEE 802.15.4 baseband words have no owner in the
-    /// build: they are dropped here, as the root drops those radios' own
-    /// blocks.
+    /// Assemble the unique shared parts without accessing registers.
     pub(crate) fn new(
         radio_phy: RadioPhyRegisters,
         coexistence: CoexistencePeripherals,
         shared_radio: SharedRadioPeripherals,
     ) -> Self {
         let SharedRadioPeripherals {
-            bt_v32_baseband: _,
-            bt_v32_baseband_rx_info: _,
             shared_radio_init_control,
-            shared_baseband_reset_idle_status: _,
-            shared_baseband_tx_timing: _,
-            zbbb_radio_control: _,
         } = shared_radio;
         Self {
             radio_phy,

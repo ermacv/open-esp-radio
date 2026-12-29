@@ -1,36 +1,15 @@
 use super::*;
-use crate::radio::phy::registration::PhyRegistration;
 use crate::system::root::RadioPartitions;
 
 pub(super) fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
-    RadioDomain::new(
-        shared,
-        PhyRouteState::new(PhyRegistration::new()),
-        crate::system::root::host_reference(),
-    )
+    RadioDomain::new(shared, crate::system::root::host_reference())
 }
 
 /// The analog bus of a host test's fictitious root: no test reaches a
 /// register through it.
 pub(super) fn host_bus() -> oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus {
     RadioPartitions::for_host_test().analog
-}
-
-#[test]
-fn registration_epoch_persists_in_the_domain() {
-    let mut radio = radio_domain();
-    let epoch = {
-        let domain = &mut radio;
-        assert_eq!(domain.registration_epoch(), None);
-        // Protocol transactions and PHY operations borrow the same owner.
-        let _shared = domain.registers().radio_phy();
-        domain.begin_registration_for_host_test().epoch()
-    };
-    let domain = &mut radio;
-    assert_eq!(domain.registration_epoch(), Some(epoch));
-    let (_registers, phy, _reference) = radio.into_parts();
-    assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
 /// The PHY's and calibration's holds turn their dependencies on; a release
@@ -130,23 +109,31 @@ fn the_last_take_down_is_the_one_recorded_last() {
     let _parts = radio.into_parts();
 }
 
-/// The registers lent at rest are over the domain's own route
-/// state: a registration begun through them is the domain's. The clocked view's are the next test's.
+/// A reading at rest has the PHY's module held for its length and no longer, and writes the clocks'
+/// words alone.
 #[test]
-fn the_registers_at_rest_are_over_the_domain_s_own_route_state() {
-    use crate::system::owner::PhyInitializationAccess;
-    let mut radio = radio_domain();
-    let mut right = PhyStateRight::issued();
-    let mut bus = host_bus();
-    let through_rest = radio
-        .phy_module(&mut right, &mut bus)
-        .registers_at_rest()
-        .reborrow()
-        .begin_registration()
-        .epoch();
-    assert_eq!(radio.registration_epoch(), Some(through_rest));
-    right.returned();
-    let _parts = radio.into_parts();
+fn a_reading_at_rest_is_made_with_the_clocks_on_and_writes_no_word_of_the_front_end() {
+    use crate::radio::phy::registers::journal::{RegModemClkEn, modem_bus_clock, with_phy_module};
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::regions;
+
+    let log = JournalLog::new(AsWritten);
+    let clocked = with_phy_module(&log, |mut module, _sensor| {
+        module.read_front_end(|front_end| {
+            let _ = front_end.receive_dc_offset.observe_control();
+            let _ = front_end.baseband.observe_txdc_power_detector();
+            modem_bus_clock(&log)
+        })
+    });
+    assert_eq!(clocked, Some(RegModemClkEn::Enabled));
+    assert_eq!(modem_bus_clock(&log), Some(RegModemClkEn::Disabled));
+    let of_the_front_end: std::vec::Vec<_> = log
+        .accesses()
+        .iter()
+        .filter(|access| access.region == regions::fe::REGION)
+        .map(|access| access.direction)
+        .collect();
+    assert_eq!(of_the_front_end, [Direction::Read; 3]);
 }
 
 /// The MAC's reset is held by its own line of the modem's reset word: what the unit's
@@ -163,12 +150,11 @@ fn the_macs_reset_is_its_own_line() {
     held::<ModemSysconResetsWifiMac<'_, At<ModemSyscon>>, At<WifiMac>>();
 }
 
-/// The pass's guard holds the coexistence's clock for its life, by itself where nobody else does; a
-/// registration begun through its loan is the domain's; and its request is the one of event 48.
+/// The pass's guard holds the coexistence's clock for its life, by itself where nobody else does; its
+/// loan has the domain's registers; and its request is the one of event 48.
 #[test]
 fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers() {
     use crate::radio::phy::registers::journal::with_phy_module;
-    use crate::system::owner::PhyInitializationAccess as _;
     use oer_ip_espressif_coex_block::grant_protect::Priority;
     use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -183,22 +169,20 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
     };
     with_phy_module(&log, |mut module, _sensor| {
         let mut clocked = module.clocked();
-        let clocked_epoch = clocked.hardware().begin_registration().epoch();
         assert_eq!(requests(), 0);
-        let through = {
+        {
             let mut protecting = clocked.protecting();
             let mut loan = protecting.loan();
             let (hardware, mut grant) = loan.hardware_and_grant();
-            let through = hardware.begin_registration().epoch();
+            let before = log.accesses().len();
+            crate::radio::phy::prelude::configure_fixed_xtal_40mhz(hardware);
+            assert!(log.accesses().len() > before);
             let requested = grant.request(Priority::constant::<15>());
             assert_eq!(requests(), 6);
             drop(requested);
             assert_eq!(requests(), 8);
-            through
-        };
+        }
         let radio = module.radio();
-        assert_eq!(radio.registration_epoch(), Some(through));
-        assert_ne!(through, clocked_epoch);
         assert!(!radio.module_held(ModemClockModule::Coexistence));
         assert!(radio.module_held(ModemClockModule::Phy));
         module.clocked().release();

@@ -22,10 +22,6 @@ pub mod power_words;
 
 pub mod prelude;
 
-pub(crate) mod registration;
-
-pub(crate) mod route;
-
 #[cfg(test)]
 mod entry_tests;
 #[cfg(test)]
@@ -94,6 +90,23 @@ pub fn front_end_baseband<R: SharedPhyAccess + ?Sized>(
     registers: &mut R,
 ) -> &mut fe::Baseband<FrontEnd<R>> {
     &mut crate::phy_blocks_mut(registers).phy_baseband_config_oracle_fe
+}
+
+/// What a diagnostic reads of the front end's settings: shared, so it writes none of them.
+pub struct FrontEndRead<'h, F: oer_portable_machine_mmio::Placement> {
+    /// The tones, the correction of I and Q and the power detector.
+    pub baseband: &'h fe::Baseband<F>,
+    /// The digital correction of the receiver's DC offset.
+    pub receive_dc_offset: &'h fe::ReceiveDcOffset<F>,
+}
+
+/// The front end's settings for a diagnostic's reading.
+pub fn front_end_read<R: SharedPhyAccess + ?Sized>(registers: &R) -> FrontEndRead<'_, FrontEnd<R>> {
+    let blocks = crate::phy_blocks(registers);
+    FrontEndRead {
+        baseband: &blocks.phy_baseband_config_oracle_fe,
+        receive_dc_offset: &blocks.phy_rx_dco_oracle,
+    }
 }
 
 /// The channel's frequency and the memory of its records, lent.

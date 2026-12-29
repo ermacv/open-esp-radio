@@ -9,8 +9,8 @@
 //! off (the modem's register bus is clocked only by such a hold), and lends [`Clocked`], the one view that lends the PHY's
 //! registers. [`Clocked::release`] takes the view and switches the clocks
 //! off; a view let go leaves them held. So a PHY whose module clock is off
-//! cannot be written; at rest it is read through
-//! [`PhyModule::registers_at_rest`].
+//! cannot be written, and what a diagnostic reads of it at rest
+//! ([`PhyModule::read_front_end`]) is read with the clocks held for the reading.
 //!
 //! The view is made only here:
 //!
@@ -37,6 +37,7 @@ use super::{
 };
 use crate::peripherals::temperature_sensor::Reader;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::radio::phy::{FrontEndRead, front_end_read};
 use crate::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
@@ -67,11 +68,23 @@ impl<P: RadioPlacement> RadioDomain<P> {
 }
 
 impl<'a, P: RadioPlacement> PhyModule<'a, P> {
-    /// The PHY's registers and route state lent at rest, with no hold of
-    /// the clock: a reading of what a boot or a take-down left. Nothing
-    /// holds the modem's clocks for it; the caller clocks the bus it reads.
-    pub fn registers_at_rest(&mut self) -> PhyHardware<'_, P> {
-        self.radio.phy_hardware(self.bus)
+    /// A diagnostic's reading of the front end's settings at rest: what a boot or a take-down left. The
+    /// module's clocks are held for the reading, which is lent nothing that writes, and released
+    /// behind it. The baseband is not read so: its own gates are not this
+    /// module's, and a load behind them does not end
+    /// (HW_S31_BASEBAND_GATES_OFF_AT_BRING_UP_20261211).
+    ///
+    /// ```compile_fail,E0596
+    /// use oer_soc_espressif_esp32s31_hal::radio::domain::PhyModule;
+    /// fn written(module: &mut PhyModule<'_>) {
+    ///     module.read_front_end(|front_end| front_end.baseband.restore_tx_gain_compensation());
+    /// }
+    /// ```
+    pub fn read_front_end<R>(&mut self, read: impl FnOnce(FrontEndRead<'_, P::Fe>) -> R) -> R {
+        let mut clocked = self.clocked();
+        let answer = read(front_end_read(&clocked.hardware()));
+        clocked.release();
+        answer
     }
 
     /// The module with its clocks on. Where RF is closed, or the PHY is not registered, they are
@@ -163,12 +176,12 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
         }
     }
 
-    /// Lend the PHY's registers and route state.
+    /// Lend the PHY's registers.
     pub fn hardware(&mut self) -> PhyHardware<'_, P> {
         self.module.radio.phy_hardware(self.module.bus)
     }
 
-    /// The PHY's registers and route state for the view's whole borrow.
+    /// The PHY's registers for the view's whole borrow.
     pub fn into_hardware(self) -> PhyHardware<'m, P> {
         self.module.radio.phy_hardware(self.module.bus)
     }

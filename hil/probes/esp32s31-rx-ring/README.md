@@ -40,9 +40,9 @@ the common branch committed is
 kept); after each take-down. At rest (the boot's point, before a
 registration, after a take-down) `MODEM_CONF` is read first through the
 probe's claim of the modem's clock word: with the modem's APB clock off or
-its reset held nothing is opened or read (`DomainOff`); otherwise a closed
-bus clock (`MODEM_CTRL0.REG_MODEM_CLK_EN`) is opened for the read alone and
-closed right after, the one word written. With RF open the bus is read as
+its reset held nothing is opened or read (`DomainOff`); otherwise the bus clock
+(`MODEM_CTRL0.REG_MODEM_CLK_EN`) is read as it stands, and the PHY's module
+holds its clocks for the reading (`read_front_end`) and releases them behind it. With RF open the bus is read as
 the HAL's power observation finds it, never opened. Built without the
 feature, the bring-up observes nothing and `restore-fields` is refused
 (`NotBuilt`).

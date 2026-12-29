@@ -46,6 +46,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSuppl
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
+use oer_soc_espressif_esp32s31_hal::radio::phy::FrontEndRead;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
 use crate::tracking::{
@@ -149,11 +150,10 @@ where
         self.module.radio()
     }
 
-    /// The PHY's registers at rest, while no guard holds the place: a
-    /// reading of what a boot or a take-down left. Nothing holds the
-    /// modem's clocks for it; the caller clocks the bus it reads.
-    pub fn registers_at_rest(&mut self) -> PhyHardware<'_, P> {
-        self.module.registers_at_rest()
+    /// A diagnostic's reading of the front end's settings at rest, while no guard holds the place
+    /// ([`PhyModule::read_front_end`]).
+    pub fn read_front_end<R>(&mut self, read: impl FnOnce(FrontEndRead<'_, P::Fe>) -> R) -> R {
+        self.module.read_front_end(read)
     }
 }
 
@@ -628,15 +628,13 @@ where
 /// ([`PhyModule::take_down`]):
 ///
 /// 1. the frame has the PHY's module clock on (RF closed: it switches it on), so the PHY's registers
-///    are clocked
-///    for the writes, and withdraws the grant-protect request (a
-///    calibration's level writes its fields' known values back at its own
-///    end, inside the operation that made it);
+///    are clocked for the writes. A calibration's level wrote its fields' known values back at its
+///    own end, and a pass's request to the arbiter ended with its guard, both inside the operation
+///    that made them;
 /// 2. the close's edges (`phy_close_rf`), each of them;
-/// 3. TSENS and the SAR-I2C reference are released where they are held;
-/// 4. the PHY's own power, enable and reset fields are written off
+/// 3. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 5. the frame releases the PHY's module, which this function has no way to leave out. The
+/// 4. the frame releases the PHY's module, which this function has no way to leave out. The
 ///    calibration's ended with its own guard.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
@@ -660,8 +658,7 @@ pub(crate) fn take_down_hardware<
 }
 
 /// The PHY's take-down on its registers: every edge of the RF's close (the
-/// AGC's disable among them), TSENS released, the PHY's own fields
-/// switched off. No refusal: a write that misses its bound is in the
+/// AGC's disable among them), the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
 /// answer, and the rest goes on.
 pub(in crate::target_port) fn take_down_phy_registers<
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
