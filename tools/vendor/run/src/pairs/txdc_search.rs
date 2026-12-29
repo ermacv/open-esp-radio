@@ -6,7 +6,7 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_fe_model::power_detector::Sar;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
-use super::{Devices, Pair, Start, Step, Structures};
+use super::{Devices, End, Pair, Start, Step, Structures, found_at};
 use crate::registration::Detector;
 
 /// What the detector reads: nothing, or a parabola whose least lies within a spacing of the
@@ -118,11 +118,46 @@ fn samples(step: &Step) -> bool {
             && access.direction == Direction::Read)
 }
 
+/// The four words of the detector's result as a search leaves them: each side's own last sample, for nobody writes them and
+/// the hardware does at the next conversion alone. Ours lies between the least and the greatest that the vendor's scan
+/// `search` read there, the two lanes of a word taken as one number, and every other bit is the vendor's.
+fn last_samples(search: &[Step]) -> Vec<Step> {
+    use oer_ip_espressif_fe_block::registers::{
+        power_detector_sar_result::{OFFSET, SAR_SAMPLE_LOW_MASK, SAR_SAMPLE_MASK},
+        power_detector_sar_result_1, power_detector_sar_result_2, power_detector_sar_result_3,
+    };
+    let region = oer_soc_espressif_esp32s31_testing_models::regions::fe::REGION;
+    let lanes = SAR_SAMPLE_MASK | SAR_SAMPLE_LOW_MASK;
+    [
+        offset!(OFFSET),
+        offset!(power_detector_sar_result_1::OFFSET),
+        offset!(power_detector_sar_result_2::OFFSET),
+        offset!(power_detector_sar_result_3::OFFSET),
+    ]
+    .into_iter()
+    .filter_map(|offset| {
+        let found = || {
+            search
+                .iter()
+                .filter_map(|step| found_at(step, region, offset))
+        };
+        Some(Step::Ends(End::Found {
+            region,
+            offset,
+            lanes,
+            least: found().map(|word| word & lanes).min()?,
+            greatest: found().map(|word| word & lanes).max()?,
+            rest: found().next_back()? & !lanes,
+        }))
+    })
+    .collect()
+}
+
 /// How ours differs from the vendor's `phy_txdc_cal_pwdet_new`: in how the least is found. The
 /// vendor scans each component code by code and takes the middle of the least's band; ours fits a
 /// parabola through three codes. So the steps up to the first write behind the last sample are ours's
 /// own (the read before it finds the last measurement's command), and leave each word but that
-/// command's as the vendor's leave it. From that write on the steps are the vendor's exactly: the
+/// command's as the vendor's leave it, and the detector's result as its own last sample ([`last_samples`]). From that write on the steps are the vendor's exactly: the
 /// four codes found, forced one by one.
 ///
 /// SOURCE: HW_S31_TX_DC_DENSE_SCAN_20261212 (the leakage left by the vendor's code and by the
@@ -141,6 +176,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let (search, found) = vendor.split_at_checked(found).unwrap_or((vendor, &[]));
     let mut expected = vec![Step::Own];
     expected.extend(super::left(search, found).into_iter().map(Step::Ends));
+    expected.extend(last_samples(search));
     expected.extend_from_slice(found);
     expected
 }

@@ -208,7 +208,9 @@ names of its stated differences, and its expectation.
   its last value, those that the vendor's steps leave and no other, but for a
   place that the steps behind them write again. How many steps ours makes there
   and what it asks of time are its own. They end where the expectation's next
-  steps follow.
+  steps follow. A word that the hardware writes and neither side does is said by its last read (`End::Found`): the
+  bounds of what it finds and the bits that are the vendor's. A whole run's state admits such a word where it holds
+  at each side's end what that side read there last, and tells it; one that changed since is compared as any other.
 
 A case holds only where both sides ended well: ours without a failure, the
 vendor's returned with its callee-saved registers as given. Otherwise it is
