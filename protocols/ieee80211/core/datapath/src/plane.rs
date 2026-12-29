@@ -546,19 +546,24 @@ pub(crate) struct Linked<X> {
 
 impl<X> Linked<X> {
     /// The peer of `link`, of `generation`, made at `now`, whose holder keeps `kept` of it.
-    pub(crate) fn new(link: NewLink, generation: LinkSerial, kept: X, now: Instant) -> Self {
+    ///
+    /// What is of no link yet is a constant and this is inlined, so that the compiler writes each field into the
+    /// caller's place and makes no whole one on a stack: the image's check of copies refuses one.
+    #[inline(always)]
+    pub(crate) const fn new(link: NewLink, generation: LinkSerial, kept: X, now: Instant) -> Self {
         let NewLink { data, first } = link;
+        let before = first.wrapping_sub(1);
         Self {
             numbers: LinkNumbers::new(data.ends.peer_qos(), first),
             link: data,
             kept,
             generation,
             under: [Under::Runs; 8],
-            held: ByCategory::from_fn(|_| u8::MAX),
-            costs: ByCategory::from_fn(|_| None),
-            given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
+            held: const { ByCategory::of_each(u8::MAX) },
+            costs: const { ByCategory::of_each(None) },
+            given: ByCategory::of_each(before),
             wants: Priorities::EMPTY,
-            idle: [Idle::Never; 8],
+            idle: const { [Idle::Never; 8] },
             let_go: now,
         }
     }

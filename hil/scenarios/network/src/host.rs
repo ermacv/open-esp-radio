@@ -360,7 +360,7 @@ impl<'s, B: Brand + 's, D: Device> Host<'_, 's, B, D> {
                 .transmit(
                     &mut self.port,
                     now,
-                    demand.grant(),
+                    &mut Some(demand.grant()),
                     |_, (), _| Ok(()),
                     |_| true,
                     &(),

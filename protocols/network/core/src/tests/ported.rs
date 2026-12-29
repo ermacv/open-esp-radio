@@ -15,6 +15,19 @@ use crate::{
     Unsent, WorkId,
 };
 
+/// What a frame left: the declared work that ended with it, and what goes next.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Went<B, T> {
+    pub(crate) ended: Option<(WorkId, T)>,
+    pub(crate) goes_next: Option<Grant<B>>,
+}
+
+impl<B, T> Went<B, T> {
+    fn of(Transmitted { ended, dscp: _ }: Transmitted<T>, goes_next: Option<Grant<B>>) -> Self {
+        Self { ended, goes_next }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct NetworkOwner<
     'm,
@@ -128,13 +141,26 @@ impl<
     pub(crate) fn publish<C: Count + ?Sized>(
         &mut self,
         now: Instant,
-        expected: Option<Grant<B>>,
+        mut expected: Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Result<Transmitted<B, T>, Unsent> {
-        self.net
-            .publish(&mut self.port, now, expected, produce, (goes, |_| 0), count)
+    ) -> Result<Went<B, T>, Unsent> {
+        let sent = self.publish_next(now, &mut expected, produce, goes, count)?;
+        Ok(Went::of(sent, expected))
+    }
+
+    /// The same, `next` left as the owner leaves it.
+    pub(crate) fn publish_next<C: Count + ?Sized>(
+        &mut self,
+        now: Instant,
+        next: &mut Option<Grant<B>>,
+        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Result<Transmitted<T>, Unsent> {
+        let (port, goes) = (&mut self.port, (goes, |_| 0));
+        self.net.publish(port, now, next, produce, goes, count)
     }
 
     pub(crate) fn transmit<C: Count + ?Sized>(
@@ -144,9 +170,12 @@ impl<
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
-    ) -> Result<Transmitted<B, T>, Unsent> {
-        self.net
-            .transmit(&mut self.port, now, grant, produce, goes, count)
+    ) -> Result<Went<B, T>, Unsent> {
+        let (port, mut next) = (&mut self.port, Some(grant));
+        let sent = self
+            .net
+            .transmit(port, now, &mut next, produce, goes, count)?;
+        Ok(Went::of(sent, next))
     }
 
     pub(crate) fn tick(&mut self, now: Instant, events: &mut impl EventSink<NetEvent>) {

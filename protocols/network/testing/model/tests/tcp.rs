@@ -403,7 +403,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 net.transmit(
                     &mut port,
                     at(now),
-                    demand.grant(),
+                    &mut Some(demand.grant()),
                     |_, (), _| unreachable!(),
                     |_| true,
                     &(),

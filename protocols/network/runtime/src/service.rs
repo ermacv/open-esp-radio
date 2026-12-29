@@ -1514,10 +1514,10 @@ impl<
                 };
                 bound.iter().flatten().find(of_it).map_or(0, Bound::lies)
             };
-            next = match self.owner.publish(
+            match self.owner.publish(
                 port,
                 now,
-                next,
+                &mut next,
                 fill,
                 (sits_in(filtered), behind),
                 tally.steps(),
@@ -1533,18 +1533,17 @@ impl<
                     if let Some((work, tag)) = transmitted.ended {
                         self.local.accepted(work, tag);
                     }
-                    transmitted.goes_next
                 }
                 Err(Unsent::NoBuffer) if waits => break PublishEnd::NoBuffer,
                 Err(Unsent::NoBuffer) => break PublishEnd::Chose,
                 // The buffer that was lent for it cleared the port's bit: the next may be behind
                 // another one.
-                Err(Unsent::NothingWaits) => None,
+                Err(Unsent::NothingWaits) => {}
                 // Its work ended, or is another now, and the buffer went back: what waits behind it
                 // is raised anew.
                 Err(Unsent::Stale | Unsent::SlotTooShort | Unsent::Nowhere) => {
                     frames = frames.saturating_add(1);
-                    self.raise(port, now, tally)
+                    next = self.raise(port, now, tally);
                 }
                 // One declining fill a turn: the producer's flow is out of the
                 // rest of it, so its declines never stop another's work.
@@ -1552,9 +1551,9 @@ impl<
                     frames = frames.saturating_add(1);
                     report(events, || ServiceEvent::Local(LocalEvent::Declined));
                     self.local.declined();
-                    self.raise(port, now, tally)
+                    next = self.raise(port, now, tally);
                 }
-            };
+            }
         };
         report(events, || ServiceEvent::Published(end));
         if moved {
