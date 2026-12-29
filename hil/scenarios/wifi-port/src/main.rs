@@ -29,7 +29,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
+    Case {
+        name: "grid",
+        run: grid,
+    },
     Case {
         name: "chains",
         run: chains,
@@ -437,6 +441,7 @@ fn counted(
         field,
         width,
         octets,
+        attempts: 0,
     };
     let seen = cx.device(role)?.call(asked, STEP)?;
     check(
@@ -505,6 +510,102 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
     all_stop(cx)
 }
 
+/// tasks/757-15: two stations of one step and of two, each step counted from the last one's time or
+/// from the turn that wrote it; and how often a second attempt meets again.
+fn grid(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    for role in boards() {
+        let rate = Rate::HtMcs7;
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("grid: {role}: {set:?}"))?;
+    }
+    channel_is_clear(cx, "grid")?;
+    const LOOSE: u8 = 0x80;
+    let rows = [
+        ("grid-twice", 2_000_u16, 2_u8),
+        ("loose-twice", 2_000, LOOSE | 2),
+    ];
+    for turn in 0..3 {
+        for (name, other, attempts) in rows {
+            let asked = Slots {
+                field: None,
+                width: 1_440,
+                octets: 0,
+                attempts,
+            };
+            for station in STATIONS {
+                let _ = cx.device(station)?.call(asked, STEP)?;
+                let _ = cx
+                    .device(station)?
+                    .call(Slots { octets: 1, ..asked }, STEP)?;
+            }
+            let over = Queues::One;
+            let begun = cx.device(AP)?.call(Relay { over }, STEP)?;
+            check(begun == Relays::Relays, format!("grid: {begun:?}"))?;
+            let mut lost = [[0_u16; 10]; 2];
+            for round in 0..10 {
+                let mut posted = Vec::new();
+                for ((station, from), micros) in
+                    STATIONS.into_iter().zip(RELAYED_FROM).zip([2_000, other])
+                {
+                    posted.push(cx.device(station)?.post(Send {
+                        to: 0,
+                        first: from,
+                        frames: FRAMES,
+                        pace: Pace::Every { micros },
+                        category: Category::BestEffort,
+                    })?);
+                }
+                for ((station, posted), lost) in STATIONS.into_iter().zip(posted).zip(&mut lost) {
+                    let sent = cx.device(station)?.wait(posted, STEP)?;
+                    let settled = settled(station, sent)?;
+                    if let Some(lost) = lost.get_mut(round) {
+                        *lost = settled.lost;
+                    }
+                }
+            }
+            let _ended = cx.device(AP)?.call(EndRelay {}, STEP)?;
+            keep(cx, AP, &format!("grid/{turn}/{name}/lost"), &lost);
+            for station in STATIONS {
+                let seen = cx.device(station)?.call(asked, STEP)?;
+                let SlotsSeen::Seen {
+                    tries,
+                    spans,
+                    gaps,
+                    least,
+                    most,
+                } = seen
+                else {
+                    return Err(Failure::Fail(format!("grid: {station}: {seen:?}")));
+                };
+                keep(cx, station, &format!("grid/{turn}/{name}/tries"), &tries);
+                keep(
+                    cx,
+                    station,
+                    &format!("grid/{turn}/{name}/first"),
+                    &(spans, gaps, least, most),
+                );
+                let seen = cx
+                    .device(station)?
+                    .call(Slots { octets: 1, ..asked }, STEP)?;
+                let SlotsSeen::Seen { spans, gaps, .. } = seen else {
+                    return Err(Failure::Fail(format!("grid: {station}: {seen:?}")));
+                };
+                keep(
+                    cx,
+                    station,
+                    &format!("grid/{turn}/{name}/repeats"),
+                    &(spans, gaps),
+                );
+            }
+            for role in boards() {
+                take(cx, role)?;
+            }
+        }
+    }
+    all_stop(cx)
+}
+
 /// tasks/757-15: what the hardware does with the backoff's field.
 fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
     relayed(cx, Traffic::Plain)?;
@@ -519,7 +620,7 @@ fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
         to: 0,
         first,
         frames: FRAMES,
-        pace: RELAY_PACE,
+        pace: RELAY_PACES[0],
         category: Category::BestEffort,
     };
     // One alone, each value twice. A bin is half a slot, or 160 us.
