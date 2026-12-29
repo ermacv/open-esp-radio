@@ -14,6 +14,7 @@ oer-board-host-link = { path = "../../../board/host-link" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+oer-build-chip-profile = { path = "../../../build/chip/profile" }
 oer-analysis-profile = { path = "../../../analysis/profile" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }

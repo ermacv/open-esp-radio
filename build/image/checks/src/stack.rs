@@ -250,6 +250,8 @@ pub struct Image {
     /// (no instance read, not in the archives), by kind (rule 4):
     /// counted, no code to read.
     pub bodiless: BTreeMap<oer_build_image_stack::taken::BodilessKind, usize>,
+    /// The compiler's jump tables, which the dispatches of their own functions alone read.
+    pub jump_tables: Vec<oer_build_image_stack::jump_tables::Table>,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_analysis_riscv_model::AnalysisResources>,
     /// The family's selectors, which apply even when an image supplies its
@@ -570,6 +572,7 @@ impl Image {
             contract,
             roots,
             bodiless,
+            jump_tables: tables.tables,
             resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };

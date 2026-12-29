@@ -75,6 +75,11 @@ attributes, its unmapped pages with the mapped ones, and no hart hears of a load
 that nothing maps: the program goes on with a word that nobody wrote. Above the PSRAM the
 attributes give no access, so there the load itself faults.
 
+A case of its own, `a-stack-s-guard-speaks`, has a task call itself without an end. The first store
+below its stack hits the guard's trigger: the next start is told a breakpoint in a task and where the
+store went. A call without an end has no bound, so the image declares its task stack's size, and every
+case here holds the stack against that size and not against a proof.
+
 Every step is measured before any is judged. A start that ends in the bootstrap is not made
 here: the host's tests of the retained words hold it.
 

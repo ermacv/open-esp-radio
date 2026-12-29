@@ -344,6 +344,7 @@ pub(crate) fn build<H: Hold>(
         console,
         bundle: building.publish(fs, bundle)?,
         report,
+        harts: declared.harts.to_vec(),
     })
 }
 

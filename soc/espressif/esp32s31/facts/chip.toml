@@ -151,12 +151,16 @@ flash-tuning-reference-bytes = 0x1_0000
 boot-hart = 0
 harts = [0, 1]
 # The debug triggers of each hart, shared by breakpoints and watchpoints. The
-# platform's runtime arms trigger 0 (the task stack's bottom word) and
+# platform's runtime arms trigger 0 (the task stack's guard) and
 # trigger 2 (the interrupt stack's guard, unless the image declines it);
 # trigger 1 is free.
 # SOURCE: ESP-IDF 4d80c1b2 components/soc/esp32s31/include/soc/soc_caps.h:196-197
 # SOC_CPU_BREAKPOINTS_NUM 4, SOC_CPU_WATCHPOINTS_NUM 4 (a public header).
 debug-triggers = 4
+# The most octets that a trigger watches by an address with trailing ones: the hart leaves out the
+# low eight bits, whatever the ones say.
+# SOURCE: HW_S31_TRIGGER_MATCHES_256_OCTETS_20261229 (registers/evidence/hw-interrupts.toml).
+debug-trigger-octets = 256
 # The exception entries that stand at once on a hart's interrupt stack. A second exception
 # before the first one's `mret` does not enter the handler: the hart locks. Two conditions:
 #

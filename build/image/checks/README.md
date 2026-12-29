@@ -363,15 +363,19 @@ address that stays, and what ends the loop. `pause`, which is
 | The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
 | --- | --- | --- | --- |
 | waits: only what it reads, or the clock, ends it | refused | refused | lawful |
-| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused | lawful, in the report | lawful |
+| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table | lawful, in the report | lawful |
 | settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
 
 A probe whose loop is the subject names the function,
 `[package.metadata.open-radio] cached-polls`; no other package may, and a name that no
 such loop answers to is refused.
 
+A jump table is read by the dispatch of its own function alone, and nobody writes it: its load in a
+loop that counts is a `match` in a loop over something else, and no poll. In a loop that waits it is
+refused as any other: the hart loads it at every turn for as long as the wait lasts.
+
 What the check does not see: a poll through a function that is not inlined, whose call ends
-the search; a loop that stores something at each turn too, of which no run has shown that the
+the search; a wait with a bound that dispatches by a jump table behind the cache at each turn; a loop that stores something at each turn too, of which no run has shown that the
 store lets the other hart in; a loop over an indirect jump the analysis did not follow; the
 ROM's loops.
 

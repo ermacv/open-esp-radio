@@ -80,8 +80,10 @@ A case talks to the device through `Cx`:
 **The stacks.** At the end of each case, and before each reset that the case makes, the
 harness asks each device how deep the stacks of its program went (`base/stacks`, which every image
 serves) and puts them beside the bounds that the image's build proved. A stack deeper than its
-bound fails the case, whatever the case itself said: the stack analysis has a defect. Where the image has
-no whole proof, or the device runs on and does not say, the case that would pass is incomplete: "the
+bound fails the case, whatever the case itself said: the stack analysis has a defect. A stack without a
+whole proof whose size the image declares is held against that size, and the measurement says that it is
+declared and not proven; one written to its last word fails the case, for it may have gone deeper. Where the
+image has neither, or the device runs on and does not say, the case that would pass is incomplete: "the
 stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
 depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
 

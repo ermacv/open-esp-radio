@@ -36,7 +36,9 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run last-boot`'s.
 console = "hil"
-harts = { boot = {} }
+# A call that has no end has no bound, so the stack that it goes down has a size: its proven need was
+# 4 400 octets without it.
+harts = { boot = { stack = { bytes = 8192 } } }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
