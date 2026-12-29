@@ -186,6 +186,7 @@ fn the_first_difference_names_the_first_access_where_two_runs_part() {
             index: EntryIndex::new(2),
             first: same.get(2).copied(),
             second: None,
+            registers: [None; 2],
             label: None,
         })
     );
@@ -505,6 +506,7 @@ fn two_runs_compared_by_a_view_part_where_the_views_part_with_its_step() {
             index: EntryIndex::new(2),
             first: Some(Entry::Mark(3)),
             second: Some(Entry::Mark(4)),
+            registers: [None; 2],
             label: Some("third"),
         })
     );
@@ -520,6 +522,7 @@ fn two_runs_compared_by_a_view_part_where_the_views_part_with_its_step() {
             index: EntryIndex::new(1),
             first: Some(Entry::Mark(2)),
             second: None,
+            registers: [None; 2],
             label: Some("second"),
         })
     );
@@ -635,8 +638,12 @@ fn each_run_compared_has_a_time_of_its_own() {
         |log: &mut JournalLog<AsWritten>| {
             log.time().advance(RunDuration::from_micros(5));
             seen.borrow_mut().push(log.time().now());
+            placed(log).write::<0>(1);
         },
-        |log| seen.borrow_mut().push(log.time().now()),
+        |log| {
+            seen.borrow_mut().push(log.time().now());
+            placed(log).write::<0>(1);
+        },
     );
     assert_eq!(difference, None);
     assert_eq!(*seen.borrow(), [5, 0].map(RunInstant::from_micros));
@@ -1585,4 +1592,53 @@ fn a_store_that_a_model_knows_to_be_lost_holds_nothing() {
     log.write_at(other, at(4), Width::Word, 1);
     assert_eq!(log.read_at(other, at(4), Width::Word), 0x30);
     assert_eq!(log.accesses().len(), 3);
+}
+
+/// Two runs that made nothing agree about nothing.
+#[test]
+#[should_panic(expected = "the two runs made nothing: nothing was compared")]
+fn two_runs_that_made_nothing_are_no_agreement() {
+    compare_runs::<_, Unmarked>(|| AsWritten, |_| {}, |_| {});
+}
+
+/// And so with two views that keep nothing of what was made.
+#[test]
+#[should_panic(expected = "the two runs made nothing: nothing was compared")]
+fn two_views_that_keep_nothing_are_no_agreement() {
+    let writes = |log: &mut JournalLog<AsWritten>| placed(log).write::<0>(1);
+    let nothing = |_: &[Entry<Unmarked>]| Vec::<(EntryIndex, Entry<Unmarked>)>::new();
+    compare_runs_by(|| AsWritten, nothing, writes, writes);
+}
+
+/// A run against one that made nothing parts at the first entry.
+#[test]
+fn a_run_against_an_empty_one_is_a_difference() {
+    let writes = |log: &mut JournalLog<AsWritten>| placed(log).write::<0>(1);
+    let parted = compare_runs(|| AsWritten, writes, |_| {});
+    assert_eq!(parted.map(|parted| parted.index), Some(EntryIndex::new(0)));
+}
+
+/// A difference names the register of each side by the facts, a byte of a word by the word's, and prints an access in
+/// hexadecimal.
+#[test]
+fn a_difference_names_its_registers() {
+    let run = |offset, value| {
+        move |log: &mut OfChip| {
+            stores::<Other>(log, 8, 3);
+            stores::<Other>(log, offset, value);
+        }
+    };
+    let parted = compare_runs(Chip::default, run(12, 0x20), run(4, 0x1000)).unwrap();
+    assert_eq!(parted.index, EntryIndex::new(1));
+    assert_eq!(parted.registers, [Some("STANDS"), Some("RESETS")]);
+    let text = alloc::format!("{:?}", parted.first);
+    assert!(text.contains("Write Other+0x00c 0x00000020"), "{text}");
+
+    let byte = |log: &mut OfChip| {
+        log.write_at(Hook::memory::<Other>(log), at(9), Width::Byte, 0xab);
+    };
+    let parted = compare_runs(Chip::default, byte, |_| {}).unwrap();
+    assert_eq!(parted.registers, [Some("MIXED"), None]);
+    let text = alloc::format!("{:?}", parted.first);
+    assert!(text.contains("Other+0x009 0x000000ab (a byte)"), "{text}");
 }

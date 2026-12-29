@@ -1,7 +1,7 @@
 //! The transmit counters.
 
 use super::TransmitStatistics;
-use crate::mac::tests::{read_answered, stores};
+use crate::mac::tests::{read_answered, same};
 use oer_portable_machine_model::Read;
 use std::collections::BTreeSet;
 
@@ -38,11 +38,17 @@ fn each_counter_is_its_own_word_and_nothing_is_written() {
         read_answered(answer, |mac| mac.transmit_statistics()),
         words
     );
-    stores(
-        0,
+    // Each is read once, and that is all.
+    same(
         |mac| {
             mac.transmit_statistics();
         },
-        [],
+        |mac| {
+            let words = &mac.words;
+            words.read_tx_rts();
+            words.read_tx_cts();
+            words.read_track();
+            words.read_trcts();
+        },
     );
 }
