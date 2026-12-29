@@ -368,7 +368,9 @@ field whose class has no read, and a value wider than the field.
 
 **The table of the tests' journal** (`words`): one row a word of each block, with the bits that no write
 reaches, those that start something and hold nothing, and the value at the reset in the bits whose value the
-facts give. The recipe of the chip's test models renders it; the PAC has nothing of it. A memory in a test
+facts give. The recipe of the chip's test models renders the chip's; `ip/espressif/testing/words` renders
+each unit's, for the tests of the unit, of its model and of its driver. No PAC and no unit's crate has any of
+it. A memory in a test
 begins from its row (`portable/machine/model`), and a read of a hardware's bit that has no value there fails
 until the block's model gives it.
 

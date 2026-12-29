@@ -9,6 +9,7 @@ publish = false
 description = "The host model of Espressif's ECC accelerator on the curve P-256: its calculations, their time, its status and its interrupt, and the reset that ends one"
 
 [dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
 oer-ip-espressif-ecc-block = { path = "../block" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }

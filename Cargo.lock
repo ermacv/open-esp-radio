@@ -2657,6 +2657,7 @@ name = "oer-ip-espressif-aes-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2669,6 +2670,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-testing-words",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
  "oer-portable-machine-mmio",
@@ -2685,6 +2687,7 @@ name = "oer-ip-espressif-coex-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2696,6 +2699,7 @@ name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2710,6 +2714,7 @@ dependencies = [
  "embassy-futures",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-ecc-model",
+ "oer-ip-espressif-testing-words",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-software-curve",
  "oer-portable-machine-mmio",
@@ -2727,6 +2732,7 @@ name = "oer-ip-espressif-ecc-model"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2740,6 +2746,7 @@ dependencies = [
  "bytemuck",
  "oer-build-registers-shape",
  "oer-ip-espressif-fe-model",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2763,6 +2770,7 @@ name = "oer-ip-espressif-modem-pwr-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-values",
@@ -2776,6 +2784,7 @@ name = "oer-ip-espressif-sha-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2787,6 +2796,7 @@ name = "oer-ip-espressif-sha-driver"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-sha-block",
+ "oer-ip-espressif-testing-words",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
  "oer-portable-machine-mmio",
@@ -2814,6 +2824,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
  "oer-ip-espressif-systimer-access-order",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2821,10 +2832,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-testing-words"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+]
+
+[[package]]
 name = "oer-ip-espressif-timg-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
@@ -2849,6 +2870,7 @@ dependencies = [
 name = "oer-ip-espressif-tsens-driver"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-testing-words",
  "oer-ip-espressif-tsens-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -2871,6 +2893,7 @@ dependencies = [
 name = "oer-ip-espressif-usb-serial-jtag-model"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-testing-words",
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -2883,6 +2906,7 @@ name = "oer-ip-espressif-wifi-bb-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
@@ -2895,6 +2919,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-mmio",
@@ -2913,6 +2938,7 @@ dependencies = [
 name = "oer-ip-espressif-wifi-mac-model"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-testing-words",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-model",

@@ -3,7 +3,7 @@
 
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Block, Fence, Placement, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, JournalLog, Read, RunDuration, compare_runs};
+use oer_portable_machine_model::{JournalLog, OneBlock, Read, RunDuration, compare_runs};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
 use oer_portable_time_values::Duration;
 
@@ -262,7 +262,11 @@ fn quieted(
     busy: BusyFor,
     run: impl for<'l> FnOnce(&'l Active, &mut Open<Hooked<'l, Active, Unit>>),
 ) -> Active {
-    let log = JournalLog::marked(MacActivityModel::new(region(), busy, AsWritten));
+    let log = JournalLog::marked(MacActivityModel::new(
+        region(),
+        busy,
+        OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC),
+    ));
     {
         let log = &log;
         run(log, &mut Open::of_modelled(Mac::hooked(log)));
@@ -270,7 +274,7 @@ fn quieted(
     log
 }
 
-type Active = JournalLog<MacActivityModel<AsWritten>, Line>;
+type Active = JournalLog<MacActivityModel<OneBlock>, Line>;
 
 fn writes(log: &Active) -> usize {
     let write = |access: &&oer_portable_machine_model::Access| {

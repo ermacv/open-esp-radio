@@ -83,7 +83,7 @@ use super::words::AddressLow;
 use crate::registers::layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::{AtReset, Mac, Open};
 use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
-use oer_portable_machine_model::{JournalLog, Read, Region, Unmarked};
+use oer_portable_machine_model::{JournalLog, OneBlock, Region, Unmarked};
 use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 
 /// The memory the tests' ring lies in.
@@ -94,7 +94,7 @@ impl DmaWindow for Memory {
 }
 
 /// A journal of the MAC's words, each as written.
-pub(crate) type Log = JournalLog<fn(&Read) -> u32, Unmarked>;
+pub(crate) type Log = JournalLog<OneBlock, Unmarked>;
 
 /// The tests' instance of the block.
 pub(crate) struct Unit;
@@ -399,7 +399,7 @@ type Placed = Hooked<'static, Log, Unit>;
 
 /// The registers of a MAC of the model walker's placement.
 fn mac() -> Mac<Placed> {
-    let log = Log::new(|read| read.word);
+    let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC));
     Mac::hooked(Box::leak(Box::new(log)))
 }
 

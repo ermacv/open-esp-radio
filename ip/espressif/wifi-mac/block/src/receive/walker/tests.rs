@@ -3,15 +3,16 @@
 
 use crate::receive::tests::Unit;
 use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
-use oer_portable_machine_model::{Entry, Read, compare_runs, offset};
+use oer_portable_machine_model::{Entry, JournalLog, Read, compare_runs, offset};
 use oer_portable_memory_dma::DmaRef;
 
 use super::{AddressLow, CursorWords, Limits, ReceiveWalker, held::Operations};
-use crate::receive::tests::{Log, Memory};
+use crate::receive::tests::Memory;
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{RxDma, rx_last_descriptor, rx_next_descriptor};
 
 type Answer = fn(&Read) -> u32;
+type Log = JournalLog<Answer>;
 type Registers<'l> = ReceiveWalker<Hooked<'l, Log, Unit>>;
 
 /// `run` over the walker's registers, every word `fill`.
@@ -112,6 +113,7 @@ fn the_cursor_is_last_then_next() {
 #[test]
 fn the_cursor_reads_its_two_words_in_order() {
     let log = Log::new(|read| read.word);
+    log.fill(0);
     let (alone, whole) = {
         let log = &log;
         let block = Block::hooked_at(log, Unit);

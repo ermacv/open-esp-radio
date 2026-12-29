@@ -26,6 +26,10 @@ pub(crate) fn beside_the_soc(root: &Path, path: &str) -> bool {
     let ["ip", vendor, unit, _] = path.split('/').collect::<Vec<_>>()[..] else {
         return false;
     };
+    // A vendor's folder of tests is no unit and has no facts.
+    if unit == "testing" {
+        return false;
+    }
     is_beside_the_soc(&read_toml(
         &root
             .join("ip")
@@ -405,6 +409,7 @@ fn a_model_is_the_model_component_of_its_unit_s_directory() {
         Some(Role::BlockModel)
     );
     assert_eq!(role("ip/another/unit/model"), Some(Role::UnitModel));
+    assert_eq!(role("ip/another/testing/words"), Some(Role::UnitModel));
     assert_eq!(
         role("soc/espressif/esp32s31/ip/memspi3/block"),
         Some(Role::ChipBlock)
@@ -450,6 +455,11 @@ fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
         "soc/espressif/esp32s31/pac"
     ));
     assert!(!role_allows(Role::Unit, Role::UnitModel, "ip/v/u/model"));
+    let words = "ip/v/testing/words";
+    assert!(role_allows(Role::UnitModel, Role::UnitModel, words));
+    let other = "ip/v/other/model";
+    assert!(!role_allows(Role::UnitModel, Role::UnitModel, other));
+    assert!(!role_allows(Role::Unit, Role::UnitModel, words));
     assert!(role_allows(
         Role::ChipModels,
         Role::UnitModel,

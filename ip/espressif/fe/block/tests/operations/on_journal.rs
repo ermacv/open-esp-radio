@@ -63,6 +63,13 @@ impl Devices {
 }
 
 impl Answers for Devices {
+    fn facts(
+        &self,
+        _: oer_portable_machine_model::Region,
+    ) -> Option<&'static oer_portable_machine_model::BlockFacts> {
+        Some(&oer_ip_espressif_testing_words::FE)
+    }
+
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
         self.pbus.read(block, read);
         self.estimator.read(block, read, &self.pbus);

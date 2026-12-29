@@ -1140,3 +1140,11 @@ fn what_a_test_lends_a_block_is_known() {
     log.lend(Unit, |block| block.put(at(0), 0xff, 0));
     assert_eq!(read(&log, at(0)), 0x1234_5600);
 }
+
+/// A block alone begins from its facts at whatever region its test gives it.
+#[test]
+fn one_block_begins_from_its_facts() {
+    let log = JournalLog::<_, Unmarked>::new(OneBlock(&FACTS));
+    let memory = Hook::memory::<Unit>(&log);
+    assert_eq!(log.read_at(memory, at(4), Width::Word), 0x10);
+}

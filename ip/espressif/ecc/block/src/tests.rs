@@ -4,7 +4,7 @@
 use std::{cell::RefCell, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, OneBlock};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 
@@ -31,7 +31,7 @@ fn engine(words: &mut [u32]) -> Engine<Host<'_>> {
     Engine::host(words).expect("the words")
 }
 
-type Log = JournalLog<AsWritten>;
+type Log = JournalLog<OneBlock>;
 
 /// Where the handler's line and the block's reset show themselves among the
 /// block's stores: past its last word, as neither lies in it.
@@ -119,7 +119,7 @@ fn steps(
     fill: u32,
     body: impl for<'a> FnOnce(Ecc<Hooked<'a, Log, Unit>>, Done<Hooked<'a, Log, Unit>>, Outside<'a>),
 ) -> Vec<(Offset, u32)> {
-    let log = JournalLog::new(AsWritten);
+    let log = JournalLog::new(OneBlock(&oer_ip_espressif_testing_words::ECC));
     log.fill(fill);
     let status = Status::new(Block::hooked_at(&log, Unit));
     let engine = Engine::new(Block::hooked_at(&log, Unit));

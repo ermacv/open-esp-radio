@@ -18,6 +18,7 @@ oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }

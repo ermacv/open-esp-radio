@@ -645,6 +645,22 @@ impl<F: Fn(&Read) -> u32> Answers for F {
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 }
 
+/// The words of one block and no device behind them: a memory begins from these facts, whichever its region, and
+/// holds what is written where they say that a write reaches. For the tests of a unit, which stands at no address
+/// of a chip's.
+#[derive(Clone, Copy, Debug)]
+pub struct OneBlock(pub &'static BlockFacts);
+
+impl Answers for OneBlock {
+    fn read(&self, _: &mut BlockWords<'_>, _: &Read) {}
+
+    fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
+
+    fn facts(&self, _: Region) -> Option<&'static BlockFacts> {
+        Some(self.0)
+    }
+}
+
 /// No device: every read finds what was written.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AsWritten;

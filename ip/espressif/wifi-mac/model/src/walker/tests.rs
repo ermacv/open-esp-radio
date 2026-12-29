@@ -1,4 +1,4 @@
-use oer_portable_machine_model::{AsWritten, JournalLog, Width};
+use oer_portable_machine_model::{JournalLog, OneBlock, Width};
 use oer_portable_values_address_space::Address;
 use oer_portable_values_bounded::bits::U16;
 
@@ -64,7 +64,11 @@ fn walks() -> (Log, Rc<List>) {
         descriptors: RefCell::new(links.map(|link| (armed, link, Vec::new())).to_vec()),
         taken: Cell::new(None),
     });
-    let log = Log::new(MacReceiveWalker::new(region(), Rc::clone(&list), AsWritten));
+    let log = Log::new(MacReceiveWalker::new(
+        region(),
+        Rc::clone(&list),
+        OneBlock(&oer_ip_espressif_testing_words::WIFI_MAC),
+    ));
     assert_eq!(
         log.answers().air(&[1; 100], Air::Unacknowledged),
         Fate::Lost,
@@ -75,7 +79,7 @@ fn walks() -> (Log, Rc<List>) {
     (log, list)
 }
 
-type Log = JournalLog<MacReceiveWalker<Rc<List>, AsWritten>>;
+type Log = JournalLog<MacReceiveWalker<Rc<List>, OneBlock>>;
 
 fn write(log: &Log, offset: Offset, value: u32) {
     // The memory is made at the first write.

@@ -1,0 +1,19 @@
+[package]
+name = "oer-ip-espressif-testing-words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "What the facts of each Espressif unit say of its words, for the register journal of the tests of the unit, of its model and of its driver"
+
+[dependencies]
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[lints]
+workspace = true
