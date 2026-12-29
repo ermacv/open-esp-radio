@@ -27,6 +27,13 @@ fn each_load_has_its_line_with_what_it_reads_and_what_ends_its_loop() {
             ),
             poll(3, Reads::Unread, Ends::Settles),
             poll(4, Reads::Stack, Ends::Waits),
+            poll(
+                5,
+                Reads::JumpTable {
+                    addresses: vec![0x5000_0020],
+                },
+                Ends::Counts,
+            ),
         ],
     }
     .render();
@@ -38,6 +45,7 @@ fn each_load_has_its_line_with_what_it_reads_and_what_ends_its_loop() {
             "0x00000002\tcounts, reads 0x20391004, uncached\timage::wait\t?",
             "0x00000003\tsettles, reads an address that is not read\timage::wait\t?",
             "0x00000004\twaits, reads its own stack\timage::wait\t?",
+            "0x00000005\tcounts, reads 0x50000020, a jump table behind the data cache\timage::wait\t?",
         ]
     );
 }

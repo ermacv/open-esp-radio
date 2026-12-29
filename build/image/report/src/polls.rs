@@ -34,6 +34,9 @@ pub enum Reads {
     Uncached { addresses: Vec<u32> },
     /// One of these, one at least behind the data cache.
     Cached { addresses: Vec<u32> },
+    /// One of these words of the compiler's jump tables, behind the data cache: the function's own dispatch reads
+    /// them, and nobody writes them.
+    JumpTable { addresses: Vec<u32> },
     /// A word of the stack the function runs on.
     Stack,
     /// The analysis does not know.
@@ -65,6 +68,9 @@ impl Poll {
         let reads = match &self.reads {
             Reads::Uncached { addresses } => format!("{}, uncached", of(addresses)),
             Reads::Cached { addresses } => format!("{}, behind the data cache", of(addresses)),
+            Reads::JumpTable { addresses } => {
+                format!("{}, a jump table behind the data cache", of(addresses))
+            }
             Reads::Stack => "its own stack".to_owned(),
             Reads::Unread => "an address that is not read".to_owned(),
         };
