@@ -32,15 +32,17 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{NoRadio, RunLink,
 use oer_soc_espressif_esp32s31_drivers_radio_phy::WholeDb;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
-    Busy, Commit, CommonProgress, PhyParamTrackingOutcome, Updated,
+    Commit, CommonProgress, PhyParamTrackingOutcome, Updated,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{PollSpan, Seen, short_settle};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_session::{After, Asked, Policy, Run, Turned, With};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{
+    After, Asked, OnBusy, RfPolicy, Run, Thresholds, Turned, With,
+};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply,
+    Code, Range, SAR_I2C_RESET_SETTLE, SensorSupply, TemperatureShift,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{MacAtRest, UnresetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
@@ -92,6 +94,29 @@ pub(crate) struct TakenDown {
     pub(crate) polls: u32,
     pub(crate) finished: bool,
 }
+
+/// The calibration's branches due at every pass, as the vendor's debug policy forces them.
+const EVERY_PASS: Thresholds = Thresholds {
+    calibration: TemperatureShift::from_degrees(0),
+    ..Thresholds::VENDOR
+};
+
+/// Keep the receiver's gain on a busy channel, up to a shift that no run on a board comes near.
+const KEEP: OnBusy = OnBusy::KeepBelow(TemperatureShift::from_degrees(100));
+
+/// The probes' policy with these.
+const FORCED: RfPolicy = match POLICY.with(EVERY_PASS, OnBusy::GoOn) {
+    Some(policy) => policy,
+    None => panic!("the limit is above the threshold"),
+};
+const FORCED_KEEPING: RfPolicy = match POLICY.with(EVERY_PASS, KEEP) {
+    Some(policy) => policy,
+    None => panic!("the limit is above the threshold"),
+};
+const KEEPING: RfPolicy = match POLICY.with(Thresholds::VENDOR, KEEP) {
+    Some(policy) => policy,
+    None => panic!("the limit is above the threshold"),
+};
 
 /// The session's end of its owner's questions.
 pub(crate) type Inbox = lent::Asks<'static, 'static, Ask, Told>;
@@ -158,7 +183,7 @@ struct Stored {
     powered: Option<PowerReadings>,
     words: PowerRecord,
     taken_down: Option<PowerReadings>,
-    policy: Policy,
+    policy: RfPolicy,
     tally: service::PassTally,
     last_pass: Option<service::TrackingPass>,
     /// The registration's own part of what a bring-up reads.
@@ -207,16 +232,15 @@ impl Kept<'_> {
                         threshold,
                         busy,
                     } => {
-                        let mut policy = POLICY;
-                        policy.tracking_period = Duration::from_millis(millis);
-                        policy.busy = match busy {
-                            service::BusyChannel::GoOn => Busy::GoOn,
-                            service::BusyChannel::Keep => Busy::Keep,
+                        let mut policy = match (threshold, busy) {
+                            (service::PassThreshold::Vendor, service::BusyChannel::GoOn) => POLICY,
+                            (service::PassThreshold::Vendor, service::BusyChannel::Keep) => KEEPING,
+                            (service::PassThreshold::Zero, service::BusyChannel::GoOn) => FORCED,
+                            (service::PassThreshold::Zero, service::BusyChannel::Keep) => {
+                                FORCED_KEEPING
+                            }
                         };
-                        if let service::PassThreshold::Zero = threshold {
-                            policy.thresholds.calibration =
-                                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift::from_degrees(0);
-                        }
+                        policy.tracking_period = Duration::from_millis(millis);
                         policy
                     }
                 };

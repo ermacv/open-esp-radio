@@ -94,8 +94,11 @@ pub mod station {
     /// The engines that the controller's task is lent.
     pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
+    /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
+    pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
     pub use oer_soc_espressif_esp32s31_ieee80211::{
-        Asks, Busy, COPIES, Caps, Identity, On, Random, Settings, scanned, wide,
+        Asks, COPIES, Caps, Identity, On, OnBusy, Random, RfPolicy, Settings, Thresholds, scanned,
+        wide,
     };
     pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
         BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, Rows, Station, Table, start,
