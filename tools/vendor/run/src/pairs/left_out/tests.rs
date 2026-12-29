@@ -223,8 +223,20 @@ fn the_reads_of_a_queue_s_end_part() {
     }
 }
 
+/// The looks and the clears of the first bank that ours leaves out, by the case: none where the causes that stand are
+/// served, the look behind a fatal cause, and the whole of a turn for another cause.
 #[test]
 fn the_other_banks_of_an_interrupt_part() {
+    let status = Gone::Read((regions::wifi_mac::REGION, words::INTERRUPT_STATUS));
+    let looks: Vec<usize> = mac_interrupt::PAIR
+        .cases
+        .iter()
+        .map(|&case| {
+            let gone = mac_interrupt::gone(case);
+            gone.iter().filter(|gone| **gone == status).count()
+        })
+        .collect();
+    assert_eq!(looks, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
     for &case in mac_interrupt::PAIR.cases {
         let gone = mac_interrupt::gone(case);
         parts_on_each(of_case(&mac_interrupt::PAIR, case), &made(&gone, 0));
@@ -243,8 +255,11 @@ fn a_program_s_steps_that_are_left_out_part() {
         assert!(!gone.is_empty(), "{case:?}");
         parts_on_each(of_case(&pair, case), &made(&gone, pair.fill));
     }
-    let unarmed = mac_tx_program::gone(Case::HeWithoutControl { tid: 1 });
-    assert_eq!(unarmed, mac_tx_program::gone(Case::HeAlone));
+    // The identifiers of the vendor's limit, and no other, are armed.
+    let color = mac_tx_program::gone(Case::HeAlone);
+    let armed = |tid| mac_tx_program::gone(Case::HeWithoutControl { tid }) != color;
+    let limit: Vec<u8> = (0..8).filter(|tid| armed(*tid)).collect();
+    assert_eq!(limit, [0, 5, 7]);
     parts_on_each(of(&chain_started::PAIR), &made(&[chain_started::TIME], 0));
 }
 
