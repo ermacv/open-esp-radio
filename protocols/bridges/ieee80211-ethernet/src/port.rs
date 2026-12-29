@@ -501,6 +501,8 @@ impl<
                 return;
             };
             let Some(place) = next() else { return };
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::tick(9);
             cell.send(place);
             self.out = self.out.saturating_add(1);
         }
