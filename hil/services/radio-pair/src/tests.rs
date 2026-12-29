@@ -244,6 +244,10 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             site: WaitSite::CloseTemperature,
             transaction: Transaction::TemperatureDac,
         }),
+        busy_master: Some(BusyMaster {
+            site: WaitSite::CloseTemperature,
+            host: MasterHost::Host1,
+        }),
     };
     let turned = Turned::Turned {
         before: counts,

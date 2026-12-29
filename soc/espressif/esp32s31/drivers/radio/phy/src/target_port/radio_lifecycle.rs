@@ -148,6 +148,7 @@ pub(crate) fn reset_wake_i2c_master<
         if !oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host) {
             continue;
         }
+        record.master_found_busy(crate::record::WaitSite::WakeMasterReset, host);
         oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).pulse_master_reset(host);
         let idle = crate::wait::poll::settled(clock, || {
             (!oer_soc_espressif_esp32s31_hal::radio::phy::analog_bus(registers).is_busy(host))

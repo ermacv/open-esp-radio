@@ -303,21 +303,43 @@ pub enum RxDcSearches {
     },
 }
 
-/// The record: its waits, its vertex searches and its RX DC searches,
-/// three facts apart.
+/// A host of the analog master that a registration or a wake found busy before its own first command, and
+/// pulsed: a command that an earlier use began had not ended. One that stayed busy behind the pulse is a wait
+/// of the record as well ([`Transaction::MasterReset`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BusyMaster {
+    /// [`WaitSite::RegistrationMasterReset`], where the radio was down before it, or
+    /// [`WaitSite::WakeMasterReset`], where RF alone was closed.
+    pub site: WaitSite,
+    pub host: oer_soc_espressif_esp32s31_hal::analog_i2c::Host,
+}
+
+/// The analog master as the registration and each wake since found it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MasterFound {
+    /// Both hosts idle, each time.
+    Idle,
+    /// A host busy: the last one and how many were, the count saturating.
+    Busy { last: BusyMaster, count: NonZeroU16 },
+}
+
+/// The record: its waits, its vertex searches, its RX DC searches and the
+/// analog master at its starts, four facts apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRecord {
     waits: Waits,
     vertices: Vertices,
     rx_dc: RxDcSearches,
+    master: MasterFound,
 }
 
 impl PhyRecord {
-    /// No wait ran out and every search found its vertex.
+    /// No wait ran out, every search found its vertex and the master was idle.
     pub const CLEAN: Self = Self {
         waits: Waits::Clean,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
+        master: MasterFound::Idle,
     };
 
     /// The waits that ran out, saturating.
@@ -364,6 +386,26 @@ impl PhyRecord {
             count: match self.waits {
                 Waits::Clean => NonZeroU16::MIN,
                 Waits::Exhausted { count, .. } => count.saturating_add(1),
+            },
+        };
+    }
+
+    /// The analog master as the starts found it.
+    pub const fn master(&self) -> MasterFound {
+        self.master
+    }
+
+    /// Record that the start at `site` found `host` busy.
+    pub(crate) fn master_found_busy(
+        &mut self,
+        site: WaitSite,
+        host: oer_soc_espressif_esp32s31_hal::analog_i2c::Host,
+    ) {
+        self.master = MasterFound::Busy {
+            last: BusyMaster { site, host },
+            count: match self.master {
+                MasterFound::Idle => NonZeroU16::MIN,
+                MasterFound::Busy { count, .. } => count.saturating_add(1),
             },
         };
     }
