@@ -104,7 +104,7 @@ impl Image {
         let fails = begins("::rust_begin_unwind").ok();
         let enters = match of {
             Of::Model => None,
-            Of::Chip => Some(Enters {
+            Of::Chip | Of::Bridge => Some(Enters {
                 at: At::new(begins("runtime_main")?),
                 chosen: begins("::cases::chosen")?,
                 over: begins("::cases::over")?,
@@ -153,10 +153,7 @@ impl Image {
             Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
         };
         let mut cases = Vec::new();
-        for (entry, together) in table("::cases::CASES")?
-            .into_iter()
-            .zip(table("::cases::FRAMES")?)
-        {
+        for (entry, together) in table("::CASES")?.into_iter().zip(table("::FRAMES")?) {
             let function = functions
                 .iter()
                 .find(|function| function.begins == entry)

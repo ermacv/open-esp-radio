@@ -19,12 +19,16 @@ pub(crate) enum Group {
     Engine,
     /// The driver's, with the block, the ring's order, the book, the HAL and the interrupt's entry.
     Driver,
+    /// The bridge's between the engine and the network.
+    Bridge,
 }
 
 /// The group of the function of `path`; none of what is used by both, whose caller has it.
 pub(crate) fn group(path: &str) -> Option<Group> {
     if path.starts_with("oer_soc_") || path.starts_with("oer_ip_") {
         Some(Group::Driver)
+    } else if path.starts_with("oer_protocols_bridges_") {
+        Some(Group::Bridge)
     } else if path.starts_with("oer_protocols_") {
         Some(Group::Engine)
     } else {
@@ -91,10 +95,11 @@ pub(crate) fn path(name: &str) -> String {
 
 /// Who wrote the function of `path`.
 pub(crate) fn writer(path: &str) -> Writer {
-    const AROUND: [&str; 4] = [
+    const AROUND: [&str; 5] = [
         "oer_protocols_ieee80211_testing_model",
         "oer_tools_test_passes_program",
         "oer_tools_test_passes_chip",
+        "oer_tools_test_passes_bridge",
         "emballoc",
     ];
     let package = path.split("::").next().unwrap_or("");
@@ -136,6 +141,10 @@ mod tests {
             (
                 "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
                 Some(Group::Engine),
+            ),
+            (
+                "oer_protocols_bridges_ieee80211_ethernet::radio::Radio::grant",
+                Some(Group::Bridge),
             ),
             ("oer_portable_memory_hand_over::queue::take", None),
             ("core::ptr::read_volatile", None),
