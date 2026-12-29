@@ -57,7 +57,7 @@ use crate::{
         timer_group::{self, AlarmParts, Group0, Group1},
         usb_serial_jtag as usb,
     },
-    radio::domain::RadioDomain,
+    radio::domain::{RadioDomain, Reference},
     radio::ieee80211::client::MacAtRest,
     radio::ieee80211::registers::{
         MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters, receive_walker,
@@ -809,12 +809,13 @@ impl RadioPartitions {
 ///
 /// ```compile_fail,E0382
 /// use core::mem::MaybeUninit;
-/// use oer_soc_espressif_esp32s31_hal::{radio::domain::RadioDomain, system::root::RadioHardware};
+/// use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
+/// use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 ///
-/// # fn split_twice(hardware: RadioHardware) {
+/// # fn split_twice(hardware: RadioHardware, one: Reference, other: Reference) {
 /// let (mut first, mut second) = (MaybeUninit::<RadioDomain>::uninit(), MaybeUninit::<RadioDomain>::uninit());
-/// let _first = hardware.split(&mut first);
-/// let _second = hardware.split(&mut second);
+/// let _first = hardware.split(&mut first, one);
+/// let _second = hardware.split(&mut second, other);
 /// # }
 /// ```
 #[must_use = "dropping the radio root permanently loses the unique hardware capability"]
@@ -982,6 +983,19 @@ pub struct ProtocolPartitions {
     pub sensor_supply: crate::peripherals::temperature_sensor::SensorSupply,
 }
 
+/// The radio's share of a test's own clock tree.
+#[cfg(test)]
+pub(crate) fn host_reference() -> Reference {
+    let mut words =
+        std::vec![0; oer_soc_espressif_esp32s31_pac::instances::hp_sys_clkrst::SIZE / 4];
+    let part =
+        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstBootClock::host(&mut words)
+            .expect("the words hold the part");
+    let clocks = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(part);
+    let (_trunk, shares) = clocks.share_out();
+    shares.radio
+}
+
 /// A test's place for a split's domain, its own memory for the test's
 /// length and after.
 #[cfg(test)]
@@ -999,10 +1013,14 @@ impl RadioHardware {
     /// [`ProtocolPartitions`]. The two are separate owners, so a protocol
     /// driver takes its partition while the radio system owns the domain.
     ///
+    /// `reference` is the radio's share of the 160 MHz reference: the source of the modem's PLL
+    /// clock is behind that gate, so the radio runs for as long as the domain has it.
+    ///
     /// It cannot refuse.
     pub fn split<'d>(
         self,
         place: &'d mut MaybeUninit<RadioDomain>,
+        reference: Reference,
     ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
         let RadioPartitions {
             shared,
@@ -1014,7 +1032,7 @@ impl RadioHardware {
         (
             Occupied::fill(
                 place,
-                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration)),
+                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration), reference),
             ),
             ProtocolPartitions {
                 wifi,
@@ -1031,12 +1049,16 @@ impl RadioHardware {
     /// only from the PHY's take-down, which ended every restore obligation
     /// and the grant-protect request.
     ///
-    /// Leaving retires the PHY registration, as every route return does.
-    pub fn reunite(shared: Occupied<'_, RadioDomain>, partitions: ProtocolPartitions) -> Self {
+    /// Leaving retires the PHY registration, as every route return does. The share of the
+    /// reference comes back beside the root: a split takes it again, or the tree's owner.
+    pub fn reunite(
+        shared: Occupied<'_, RadioDomain>,
+        partitions: ProtocolPartitions,
+    ) -> (Self, Reference) {
         // The domain leaves its place by value once, at the reunion: what
         // it held becomes the root's again.
         let (domain, _place) = shared.vacate();
-        let (registers, phy) = domain.into_released_parts();
+        let (registers, phy, reference) = domain.into_released_parts();
         let ProtocolPartitions {
             wifi,
             phy: right,
@@ -1045,7 +1067,7 @@ impl RadioHardware {
             sensor_supply,
         } = partitions;
         right.returned();
-        Self::returned(
+        let hardware = Self::returned(
             RadioPartitions {
                 shared: registers,
                 wifi,
@@ -1054,7 +1076,8 @@ impl RadioHardware {
                 sensor_supply,
             },
             phy,
-        )
+        );
+        (hardware, reference)
     }
 }
 

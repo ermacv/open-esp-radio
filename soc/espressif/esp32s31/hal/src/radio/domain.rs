@@ -14,9 +14,13 @@
 //!
 //! Modem clocks are the modem clock accounting's inside the domain: it keeps
 //! which modules are held and derives each dependency's edge from that, so
-//! a module leaving never disables a clock another still holds, a second
-//! hold of a module and a release of one not held change nothing, and
-//! neither can refuse. The authority to hold and release the PHY's and its
+//! a module leaving never disables a clock another still holds. Each hold is a
+//! guard's, which holds its module as it is made and releases it at its end, so
+//! a module is held once and released once and neither can refuse: Wi-Fi's level
+//! ([`WifiOff::on`](crate::radio::ieee80211::client::WifiOff::on)), the PHY's calibration
+//! ([`Calibrating`]) and its pass ([`Protecting`]). The PHY's own module is its guard's, inside
+//! which RF closes and opens again: there its clocks are a state, which [`PhyModule::clocked`]
+//! and [`Clocked::release`] change. The authority to hold and release the PHY's and its
 //! calibration's modules is the PHY's one right ([`PhyStateRight`]), which
 //! the PHY's handle keeps for its life; Wi-Fi's is its partition's owner.
 //! What each edge writes is [`crate::radio::modem`]'s.
@@ -38,7 +42,16 @@ struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
     phy: PhyRouteState,
     clocks: ModemClocks,
     last_phy_take_down: Option<PhyTakeDown>,
+    /// The radio runs from the 160 MHz reference for as long as the domain is: the source of the
+    /// modem's PLL clock is behind its gate, which the bootstrap opened.
+    reference: Reference,
 }
+
+/// The radio's share of the 160 MHz reference, which the clock tree gives a program once.
+pub type Reference = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Share<
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::node::Reference160,
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::holder::Radio,
+>;
 
 /// A bounded write of the PHY's take-down: made, or missed its bound and
 /// recorded.
@@ -120,13 +133,18 @@ pub struct RadioDomain<P: RadioPlacement = ChipPlacement> {
 impl<P: RadioPlacement> RadioDomain<P> {
     /// Place the shared owner and its PHY state in one domain. This performs
     /// no MMIO.
-    pub(crate) fn new(registers: SharedRadioRegisters<P>, phy: PhyRouteState) -> Self {
+    pub(crate) fn new(
+        registers: SharedRadioRegisters<P>,
+        phy: PhyRouteState,
+        reference: Reference,
+    ) -> Self {
         Self {
             state: SharedRadioState {
                 registers,
                 phy,
                 clocks: ModemClocks::new(),
                 last_phy_take_down: None,
+                reference,
             },
         }
     }
@@ -145,6 +163,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         &mut self.state
     }
 
+    /// Hold `module`, which nobody holds: a guard's making.
     fn acquire_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
         oer_soc_espressif_family_radio_modem_clock::execution::acquire(
@@ -154,6 +173,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
     }
 
+    /// Release `module`, which the guard that ends holds.
     fn release_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
         oer_soc_espressif_family_radio_modem_clock::execution::release(
@@ -164,9 +184,14 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 
     /// Wi-Fi's modem clock module held (`modem_clock_module_enable(PERIPH_WIFI_MODULE)`), and with
-    /// it the modem's register bus open. A hold of what is held already writes nothing.
-    pub(crate) fn wifi_clocked(&mut self) -> WifiClocked<'_, P> {
+    /// it the modem's register bus open: the first step of Wi-Fi's level, which alone asks for it.
+    pub(crate) fn hold_wifi(&mut self) -> WifiClocked<'_, P> {
         self.acquire_module(ModemClockModule::Wifi);
+        WifiClocked { radio: self }
+    }
+
+    /// The same view as the level ends, its module held since its first step. Writes nothing.
+    pub(crate) const fn wifi_held(&mut self) -> WifiClocked<'_, P> {
         WifiClocked { radio: self }
     }
 
@@ -193,8 +218,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         mac
     }
 
-    /// Whether `module` is held, for a test of the accounting.
-    #[cfg(test)]
+    /// Whether `module` is held.
     pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
         self.state().clocks.holds(module)
     }
@@ -266,13 +290,13 @@ impl RadioDomain {
     /// takes beside them, comes back only from the PHY's take-down, which
     /// ended every restore obligation and the grant-protect request
     /// ([`Self::end_phy_obligations`]).
-    pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
-        (self.state.registers, self.state.phy)
+    pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState, Reference) {
+        (self.state.registers, self.state.phy, self.state.reference)
     }
 
     /// The parts, for a test of the reunion's parts.
     #[cfg(test)]
-    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
+    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, PhyRouteState, Reference) {
         self.into_released_parts()
     }
 

@@ -516,7 +516,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
-    let (session, parts) = split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
+    let (session, parts) = split(
+        RADIO.take(radio_place),
+        chip.radio,
+        shares.radio,
+        identity,
+        chip.cycles,
+    );
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (asks, mut inbox) = ASKS.take(asks).split();
