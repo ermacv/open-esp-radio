@@ -2162,6 +2162,7 @@ where
                             queue.category(),
                             WmmAccessCategory::BestEffort | WmmAccessCategory::Background
                         ) && !given.has(queue)
+                            && oer_portable_machine_riscv::passes::waits()
                             && port.queue(queue.list()).lent.get() != 0
                             && port.queue(queue.list()).waiting().get()
                                 < P::Caps::CAPS.ampdu.max_subframes.get() =>

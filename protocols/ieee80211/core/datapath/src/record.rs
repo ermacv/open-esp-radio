@@ -895,6 +895,13 @@ where
             }
             Sent::Aggregate { went, outcome } => {
                 let answered = matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::settled(
+                    u32::from(tally.went),
+                    tally.missed.bits(),
+                    answered,
+                    u32::from(tally.delivered),
+                );
                 let settled = AggregateSettled {
                     tid: queue.tid(),
                     answered,

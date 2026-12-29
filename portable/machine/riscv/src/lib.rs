@@ -325,7 +325,76 @@ pub mod passes {
     #[unsafe(link_section = ".critical.data.passes")]
     static NOW: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 
-    fn add(row: usize, at: usize, more: u32) {
+    fn add(_row: usize, _at: usize, _more: u32) {}
+
+    /// 0: only what is told is taken; 1: best effort waits for its buffers. In turn, a second each.
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static WAY: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+    /// Whether best effort waits now.
+    pub fn waits() -> bool {
+        WAY[0].load(Relaxed) != 0
+    }
+
+    /// A chain starts: it is of the way that gathered it, and the next may be of the other.
+    fn starts_by_turns() {
+        let now = crate::cycle64().count() as u32;
+        let way = WAY[0].load(Relaxed);
+        WAY[1].store(way, Relaxed);
+        put(
+            2,
+            16 * way as usize + 12,
+            now.wrapping_sub(WAY[3].load(Relaxed)) / 320,
+        );
+        WAY[3].store(now, Relaxed);
+        if now.wrapping_sub(WAY[2].load(Relaxed)) > 320_000_000 {
+            WAY[2].store(now, Relaxed);
+            WAY[0].store(way ^ 1, Relaxed);
+        }
+    }
+
+    /// An aggregate of `went` frames ended: which of its places were not acknowledged.
+    pub fn settled(went: u32, missed: u64, answered: bool, delivered: u32) {
+        let way = WAY[1].load(Relaxed) as usize & 1;
+        let of = 16 * way;
+        put(2, of + 11, delivered);
+        if went < 29 {
+            return put(2, of + 13, 1);
+        }
+        put(2, of, 1);
+        if !answered {
+            return put(2, of + 4, 1);
+        }
+        if missed == 0 {
+            return put(2, of + 1, 1);
+        }
+        put(2, of + 2, missed.count_ones());
+        put(2, of + 3, 1);
+        let runs = (missed & !(missed << 1)).count_ones();
+        let tail = missed >> (went - 1) & 1 != 0;
+        let head = missed & 1 != 0;
+        if runs > 1 {
+            put(2, of + 8, 1);
+            put(2, of + 15, missed.count_ones());
+        } else if tail {
+            put(2, of + 5, 1);
+        } else if head {
+            put(2, of + 9, 1);
+        } else if missed.count_ones() == 1 {
+            put(2, of + 6, 1);
+        } else {
+            put(2, of + 7, 1);
+        }
+        if missed.count_ones() >= went / 2 {
+            put(2, of + 14, 1);
+        }
+        for at in 0..32 {
+            put(way, at, (missed >> at & 1) as u32);
+        }
+    }
+
+    fn put(row: usize, at: usize, more: u32) {
         if let Some(count) = WORDS.get(row).and_then(|row| row.get(at)) {
             count.store(count.load(Relaxed).wrapping_add(more), Relaxed);
         }
@@ -365,6 +434,7 @@ pub mod passes {
 
     /// A chain went.
     pub fn went() {
+        starts_by_turns();
         let since = HELD.swap(0, Relaxed);
         if since != 0 {
             let us = (crate::cycle64().count() as u32).wrapping_sub(since) / 320;
@@ -393,7 +463,7 @@ pub mod passes {
 
     /// Whether an answer that was told is not taken.
     pub fn lies_told() -> bool {
-        ANSWERS[1].load(core::sync::atomic::Ordering::SeqCst) != ANSWERS[2].load(Relaxed)
+        waits() || ANSWERS[1].load(core::sync::atomic::Ordering::SeqCst) != ANSWERS[2].load(Relaxed)
     }
 
     /// The engine took an answer.

@@ -430,6 +430,10 @@ impl<
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
+        #[cfg(target_arch = "riscv32")]
+        if !oer_portable_machine_riscv::passes::lies_told() {
+            return None;
+        }
         let answer = self.answers.try_receive();
         #[cfg(target_arch = "riscv32")]
         if answer.is_some() {
@@ -466,6 +470,10 @@ impl<
         if self.waits.iter().any(goes) {
             Poll::Ready(())
         } else {
+            #[cfg(target_arch = "riscv32")]
+            if !oer_portable_machine_riscv::passes::lies_told() {
+                return Poll::Pending;
+            }
             answered
         }
     }
