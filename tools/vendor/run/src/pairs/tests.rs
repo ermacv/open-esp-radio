@@ -238,6 +238,12 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
                 | Paired::RateHighest
                 | Paired::ChainTakenBack
                 | Paired::ChainOnAir
+                | Paired::OpenI2cXpdResetReleased
+                | Paired::ChainStarted
+                | Paired::SingleEnded
+                | Paired::AggregateEnded
+                | Paired::MacTxProgram
+                | Paired::MacTxProgramTrigger
                 | Paired::MacInterrupt
                 | Paired::TxError
                 | Paired::RtsError

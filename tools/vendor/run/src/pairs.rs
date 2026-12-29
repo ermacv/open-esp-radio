@@ -1110,6 +1110,8 @@ pub enum Paired {
     TsensTempRead,
     /// `phy_open_i2c_xpd_new` against our opening of the bus's power.
     OpenI2cXpd,
+    /// The same, from a SAR whose reset is released.
+    OpenI2cXpdResetReleased,
     /// `phy_dis_hw_set_freq_new` against our switch of the hardware frequency
     /// control off.
     DisHwSetFreq,
@@ -1177,6 +1179,8 @@ pub enum Paired {
     RtsError,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
+    /// The same, from the other bits.
+    MacStartFromTheOtherBits,
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
     /// release follows.
     MovePowers,
@@ -1188,6 +1192,8 @@ pub enum Paired {
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
+    /// The same of the PPDU that the vendor arms for a Trigger, from words where the arming shows.
+    MacTxProgramTrigger,
     /// The same of a beacon, whose queue is another with us.
     BeaconQueue,
     /// `hal_agreement_add_rx_ba`, a station's receive agreement in each entry of the bank.
@@ -1245,9 +1251,10 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 64] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
+        Self::OpenI2cXpdResetReleased,
         Self::DisHwSetFreq,
         Self::XpdRf,
         Self::FrequencyTable,
@@ -1279,10 +1286,12 @@ impl Paired {
         Self::TxError,
         Self::RtsError,
         Self::MacStart,
+        Self::MacStartFromTheOtherBits,
         Self::MovePowers,
         Self::MacStop,
         Self::MacStopOverZeros,
         Self::MacTxProgram,
+        Self::MacTxProgramTrigger,
         Self::BeaconQueue,
         Self::RxAgreementAdded,
         Self::RxAgreementEnded,
@@ -1314,6 +1323,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.name,
             Self::OpenI2cXpd => open_i2c::PAIR.name,
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.name,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.name,
             Self::XpdRf => xpd_rf::PAIR.name,
             Self::FrequencyTable => frequency_table::PAIR.name,
@@ -1345,10 +1355,12 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.name,
             Self::RtsError => tx_errors::RTS_ERROR.name,
             Self::MacStart => mac_start::PAIR.name,
+            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacStopOverZeros => mac_stop::OVER_ZEROS.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.name,
             Self::BeaconQueue => mac_tx_program::BEACON.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.name,
@@ -1381,6 +1393,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.vendor,
             Self::OpenI2cXpd => open_i2c::PAIR.vendor,
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.vendor,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.vendor,
             Self::XpdRf => xpd_rf::PAIR.vendor,
             Self::FrequencyTable => frequency_table::PAIR.vendor,
@@ -1412,10 +1425,12 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.vendor,
             Self::RtsError => tx_errors::RTS_ERROR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
+            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacStopOverZeros => mac_stop::OVER_ZEROS.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.vendor,
             Self::BeaconQueue => mac_tx_program::BEACON.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.vendor,
@@ -1448,6 +1463,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.standing_before(&tsens::BEFORE_A_PASS),
             Self::OpenI2cXpd => open_i2c::PAIR.standing(),
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.standing(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
             Self::XpdRf => xpd_rf::PAIR.standing(),
             Self::FrequencyTable => frequency_table::PAIR.standing(),
@@ -1481,10 +1497,12 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.standing(),
             Self::RtsError => tx_errors::RTS_ERROR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
+            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacStopOverZeros => mac_stop::OVER_ZEROS.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.standing(),
             Self::BeaconQueue => mac_tx_program::BEACON.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.standing(),
@@ -1517,6 +1535,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.differences.len(),
             Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.differences.len(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.differences.len(),
             Self::XpdRf => xpd_rf::PAIR.differences.len(),
             Self::FrequencyTable => frequency_table::PAIR.differences.len(),
@@ -1548,10 +1567,12 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.differences.len(),
             Self::RtsError => tx_errors::RTS_ERROR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
+            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacStopOverZeros => mac_stop::OVER_ZEROS.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.differences.len(),
             Self::BeaconQueue => mac_tx_program::BEACON.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.differences.len(),
@@ -1584,6 +1605,7 @@ impl Paired {
         match self {
             Self::TsensTempRead => tsens::PAIR.start,
             Self::OpenI2cXpd => open_i2c::PAIR.start,
+            Self::OpenI2cXpdResetReleased => open_i2c::RESET_RELEASED.start,
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.start,
             Self::XpdRf => xpd_rf::PAIR.start,
             Self::FrequencyTable => frequency_table::PAIR.start,
@@ -1615,10 +1637,12 @@ impl Paired {
             Self::TxError => tx_errors::TX_ERROR.start,
             Self::RtsError => tx_errors::RTS_ERROR.start,
             Self::MacStart => mac_start::PAIR.start,
+            Self::MacStartFromTheOtherBits => mac_start::OTHER_BITS.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacStopOverZeros => mac_stop::OVER_ZEROS.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
+            Self::MacTxProgramTrigger => mac_tx_program::TRIGGER.start,
             Self::BeaconQueue => mac_tx_program::BEACON.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.start,
@@ -1665,6 +1689,11 @@ impl Paired {
             Self::OpenI2cXpd => report(&open_i2c::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::OpenI2cXpdResetReleased => {
+                report(&open_i2c::RESET_RELEASED, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::DisHwSetFreq => report(&dis_hw_set_freq::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
@@ -1774,6 +1803,11 @@ impl Paired {
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::MacStartFromTheOtherBits => {
+                report(&mac_start::OTHER_BITS, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::MovePowers => report(&move_powers::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
@@ -1788,6 +1822,11 @@ impl Paired {
             Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::MacTxProgramTrigger => {
+                report(&mac_tx_program::TRIGGER, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::BeaconQueue => report(&mac_tx_program::BEACON, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

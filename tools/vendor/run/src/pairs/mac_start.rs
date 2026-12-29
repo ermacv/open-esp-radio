@@ -31,6 +31,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_m
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, Place, left_out};
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
 
 /// The pair's one case: the MAC at its reset, ready at its first question.
@@ -102,9 +103,20 @@ pub const PAIR: Pair<Cold> = Pair {
         "the two interface addresses follow, and both contexts are closed",
         "the wait for the ready edge has a bound",
         "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
+        "the address check of two contexts goes off a store earlier",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Call(|vendor| expected(FILL, vendor)),
 };
+
+/// The same start from the other bits, but for the handshake's answer: what a step of the vendor's that ours leaves out
+/// writes where the bit stands so already in [`PAIR`] shows here.
+pub const OTHER_BITS: Pair<Cold> = Pair {
+    name: "mac-start-from-the-other-bits",
+    fill: OTHERS,
+    expected: super::Expected::Call(|vendor| expected(OTHERS, vendor)),
+    ..PAIR
+};
+const OTHERS: u32 = !FILL | 1;
 
 /// The system's table, its members' code, sixteen octets each, the memory its
 /// allocator gives (the ROM's table of the MAC's functions), and a table of
@@ -320,6 +332,7 @@ mod word {
     /// An interface's receive policy and its BSSID's high word, the station's.
     pub const POLICY: Offset = Offset::new(0x0d8);
     pub const BSSID_HIGH: Offset = Offset::new(0x004);
+    pub const THIRD_BSSID_HIGH: Offset = Offset::new(0x014);
 }
 
 /// The walker's enable in its control word; the core's four gates; the stop
@@ -338,6 +351,82 @@ const RECEIVE_UNICAST_CHECK: u32 = 0x0000_0100;
 const DUMP_UNICAST_CHECK: u32 = 0x0000_0002;
 const SOFT_AP: u32 = 0x4000_0000;
 const ADDRESS_CHECK: u32 = 0x8000_0000;
+
+/// The vendor's steps that ours leaves out, in the vendor's order, by the numbers of [`expected`]'s items.
+pub(super) const GONE: [Gone; 36] = {
+    const fn at(offset: u32) -> Place {
+        (regions::wifi_mac::REGION, Offset::new(offset))
+    }
+    const fn change(offset: u32, clears: u32, sets: u32) -> Gone {
+        Gone::Change {
+            place: at(offset),
+            clears,
+            sets,
+        }
+    }
+    const MAC: Region = regions::wifi_mac::REGION;
+    // The log's reads of what was just written (6).
+    const A: Gone = Gone::Read(at(0xc58));
+    const B: Gone = Gone::Read(at(0xc54));
+    const C: Gone = Gone::Read(at(0x44c));
+    const D: Gone = Gone::Read(at(0x458));
+    let [limit_high, limit_low, window, offset, base] = word::RECEIVE_BUFFERS;
+    let [radio, phy] = word::SHARED;
+    [
+        // The bank's mask zero, its causes cleared (2).
+        Gone::Store {
+            place: (MAC, words::INTERRUPT_ENABLE),
+            value: 0,
+        },
+        Gone::Store {
+            place: (MAC, words::INTERRUPT_CLEAR),
+            value: u32::MAX,
+        },
+        A,
+        A,
+        B,
+        B,
+        A,
+        C,
+        C,
+        C,
+        C,
+        C,
+        C,
+        C,
+        D,
+        D,
+        D,
+        D,
+        D,
+        D,
+        D,
+        // The radio's shared word (5).
+        change(radio.get(), 0xfff, 0x0f0),
+        // `mac_rxbuf_init` (4): the limits, the window's high part, the buffer's offset, no base.
+        change(limit_high.get(), 0xf_ffff, 0x7_ffff),
+        change(limit_low.get(), 0xf_ffff, 0x4),
+        change(window.get(), 0xfff0_0000, 0x2f00_0000),
+        change(offset.get(), 0xff, 0),
+        Gone::Store {
+            place: (MAC, base),
+            value: 0,
+        },
+        // `hal_init_bf`'s (6).
+        Gone::Read((regions::wifi_bb::REGION, Offset::new(0x128))),
+        // The second bank's one cause opened (3).
+        change(words::SECOND_INTERRUPT_ENABLE.get(), 0, COLOR_COLLISION),
+        // The PHY's word (5).
+        change(phy.get(), 0x3f0, 0x350),
+        change(phy.get(), 0, 1 << 17),
+        // The last of the three reads of a word that ours reads twice, and the log's at the end (6).
+        Gone::Stays((MAC, word::READ_TWICE)),
+        Gone::Stays((MAC, word::READ_TWICE)),
+        Gone::Read((MAC, word::READ_TWICE)),
+        Gone::Read(at(0xdd4)),
+        Gone::Read(at(0xdd8)),
+    ]
+};
 
 /// How ours differs from the vendor's `hal_init`, computed from the vendor's
 /// steps:
@@ -398,53 +487,51 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 /// 10. **One interrupt tells of eight units of a PPDU** ([`word::RECEIVE_CONTROL`], bits 15:8), where
 ///     the vendor stores one. SOURCE: the owner's word, 2026-12-28;
 ///     `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+/// 11. **The address check of the station's context and of the third goes off a store earlier.** Of each the vendor
+///     clears `INTERFACE_IS_SOFT_AP`, then a policy's bit, then the check; ours clears the check with the first. The
+///     word ends the same, the core held. Not a decision: found by [`OTHER_BITS`], for from [`FILL`] the bit is zero.
+fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
         _ => None,
     };
     let mac =
         |access: &RawAccess| (access.region == regions::wifi_mac::REGION).then_some(access.offset);
-    let last_ready = vendor.iter().position(|step| {
-        access(step).is_some_and(|access| {
-            mac(&access) == Some(words::INTERRUPT_ENABLE) && access.direction == Direction::Write
-        })
-    });
-    // The vendor's last store of the bank's enable.
-    let mut mask = 0;
+    // The vendor's one store of the bank's enable behind the first's zero.
+    let mut mask = None;
     let mut powers = Vec::new();
-    let mut steps: Vec<Step> = changed(words::RX_CONTROL, FILL, FILL & !WALKER_ENABLE).into();
-    for (at, step) in vendor.iter().enumerate() {
-        if Some(at) == last_ready {
-            steps.extend(changed(word::GATES, FILL, FILL | GATES_CLOSED));
-            steps.extend(changed(word::CONTROL, FILL, FILL | STOP_REQUEST));
-        }
-        let Some(made) = access(step) else {
-            steps.push(*step);
+    let mut steps: Vec<Step> = changed(words::RX_CONTROL, fill, fill & !WALKER_ENABLE).into();
+    let mut handshake = 0_u8;
+    let mut checked = std::collections::BTreeSet::new();
+    for step in left_out(vendor, &GONE) {
+        let Some(made) = access(&step) else {
+            steps.push(step);
             continue;
         };
-        let next = vendor.get(at.saturating_add(1)).and_then(access);
-        // A read is taken by the write of its word after it; the handshake's
-        // decides.
-        let taken = mac(&made) == Some(words::COLD_HANDSHAKE)
-            || next.is_some_and(|next| {
-                (next.region, next.offset) == (made.region, made.offset)
-                    && (next.direction == Direction::Write || mac(&made) == Some(word::READ_TWICE))
-            });
+        // What ours took off before the vendor does: the walker's enable (1), and two contexts' address check (11).
+        let off = match mac(&made) {
+            Some(words::RX_CONTROL) => WALKER_ENABLE,
+            Some(word::BSSID_HIGH | word::THIRD_BSSID_HIGH)
+                if made.direction == Direction::Write =>
+            {
+                checked.insert(made.offset);
+                ADDRESS_CHECK
+            }
+            Some(offset) if checked.contains(&offset) => ADDRESS_CHECK,
+            _ => 0,
+        };
+        let made = RawAccess {
+            value: made.value & !off,
+            ..made
+        };
+        let step = Step::Access(made);
         match (mac(&made), made.direction) {
-            (Some(words::INTERRUPT_ENABLE), Direction::Write) => mask = made.value,
-            (
-                Some(
-                    words::INTERRUPT_ENABLE
-                    | words::INTERRUPT_CLEAR
-                    | words::SECOND_INTERRUPT_ENABLE,
-                ),
-                _,
-            ) => {}
-            (Some(offset), _)
-                if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
-            (_, Direction::Read) if !taken => {}
-            (Some(offset), _) if word::POWERS.contains(&offset) => powers.push(*step),
+            (Some(words::INTERRUPT_ENABLE), Direction::Write)
+                if made.value == VENDORS_BANK && mask.is_none() =>
+            {
+                mask = Some(made.value);
+            }
+            (Some(offset), _) if word::POWERS.contains(&offset) => powers.push(step),
             // The vendor's own store of its one, and nothing before it: the word is not touched again.
             (Some(word::RECEIVE_CONTROL), Direction::Write)
                 if made.value & UNITS == VENDORS_UNITS =>
@@ -454,7 +541,13 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                     ..made
                 }));
             }
-            _ => steps.push(*step),
+            _ => steps.push(step),
+        }
+        // The request's read and write, and the answer.
+        handshake = handshake.saturating_add(u8::from(mac(&made) == Some(words::COLD_HANDSHAKE)));
+        if mac(&made) == Some(words::COLD_HANDSHAKE) && handshake == 3 {
+            steps.extend(changed(word::GATES, fill, fill | GATES_CLOSED));
+            steps.extend(changed(word::CONTROL, fill, fill | STOP_REQUEST));
         }
     }
     // The address goes low, high, neither word read, then valid.
@@ -486,26 +579,33 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         let address = bank(word::ADDRESSES, 8);
         let address = Offset::new(address.get().saturating_add(4));
         let soft_ap = if interface == 1 { SOFT_AP } else { 0 };
-        change(&mut steps, policy, MANAGEMENT_UNCHECKED | PASS_BEACON, 0);
-        change(&mut steps, bssid, SOFT_AP, soft_ap);
-        change(&mut steps, policy, DUMP_MANAGEMENT_UNCHECKED, 0);
-        change(&mut steps, bssid, ADDRESS_CHECK, 0);
-        change(&mut steps, address, ADDRESS_VALID, 0);
+        change(
+            &mut steps,
+            fill,
+            policy,
+            MANAGEMENT_UNCHECKED | PASS_BEACON,
+            0,
+        );
+        change(&mut steps, fill, bssid, SOFT_AP, soft_ap);
+        change(&mut steps, fill, policy, DUMP_MANAGEMENT_UNCHECKED, 0);
+        change(&mut steps, fill, bssid, ADDRESS_CHECK, 0);
+        change(&mut steps, fill, address, ADDRESS_VALID, 0);
     }
-    change(&mut steps, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
-    change(&mut steps, word::POLICY, DUMP_UNICAST_CHECK, 0);
+    change(&mut steps, fill, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
+    change(&mut steps, fill, word::POLICY, DUMP_UNICAST_CHECK, 0);
     steps.extend(powers);
     // The core opens, the banks close and are cleared, and the first opens.
-    change(&mut steps, word::GATES, GATES_CLOSED, 0);
-    change(&mut steps, words::INTERRUPT_ENABLE, u32::MAX, 0);
+    change(&mut steps, fill, word::GATES, GATES_CLOSED, 0);
+    change(&mut steps, fill, words::INTERRUPT_ENABLE, u32::MAX, 0);
     change(
         &mut steps,
+        fill,
         words::SECOND_INTERRUPT_ENABLE,
         COLOR_COLLISION,
         0,
     );
-    steps.push(accessed(words::INTERRUPT_RAW, Direction::Read, FILL));
-    steps.push(accessed(words::INTERRUPT_CLEAR, Direction::Write, FILL));
+    steps.push(accessed(words::INTERRUPT_RAW, Direction::Read, fill));
+    steps.push(accessed(words::INTERRUPT_CLEAR, Direction::Write, fill));
     steps.push(accessed(
         words::SECOND_INTERRUPT_CLEAR,
         Direction::Write,
@@ -513,15 +613,19 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     ));
     change(
         &mut steps,
+        fill,
         words::INTERRUPT_ENABLE,
         u32::MAX,
-        mask & !WITHOUT_A_HANDLER & !BESIDE_A_RECEIVE,
+        mask.unwrap_or(0) & !WITHOUT_A_HANDLER & !BESIDE_A_RECEIVE,
     );
     steps
 }
 
 /// The BSS color's collision, the second bank's one named cause.
 const COLOR_COLLISION: u32 = 1 << 12;
+
+/// The causes that the vendor opens at the end of his start.
+pub(super) const VENDORS_BANK: u32 = 0x19a8_49e0;
 
 /// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
 const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
@@ -536,7 +640,7 @@ const OUR_UNITS: u32 = 0x0000_0800;
 
 /// Append the change of `bits` of the word at `offset` to `value`, over what the
 /// steps so far left in it.
-fn change(steps: &mut Vec<Step>, offset: Offset, bits: u32, value: u32) {
+fn change(steps: &mut Vec<Step>, fill: u32, offset: Offset, bits: u32, value: u32) {
     let held = steps.iter().rev().find_map(|step| match step {
         Step::Access(access)
             if (access.region, access.offset, access.direction)
@@ -546,7 +650,7 @@ fn change(steps: &mut Vec<Step>, offset: Offset, bits: u32, value: u32) {
         }
         _ => None,
     });
-    let held = held.unwrap_or(FILL);
+    let held = held.unwrap_or(fill);
     steps.extend(changed(offset, held, held & !bits | value));
 }
 
