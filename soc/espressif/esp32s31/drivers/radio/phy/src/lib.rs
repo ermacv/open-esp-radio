@@ -186,3 +186,6 @@ pub use {
         saturation::RxSaturation,
     },
 };
+
+/// MEASURE (762/3, not for a merge).
+pub use rx::gain::trial;

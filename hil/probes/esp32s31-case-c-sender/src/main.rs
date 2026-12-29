@@ -47,7 +47,13 @@ mod seat;
 /// (`radio.rs`): the product's per-rate targets.
 pub(crate) fn transmit_targets()
 -> oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile {
-    oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile::PRODUCTION
+    const LEAST: bool = option_env!("OER_TRIAL_LEAST_POWER").is_some();
+    let whole = oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile::PRODUCTION;
+    if LEAST {
+        whole.with_maximum(oer_protocols_radio_regulatory::QuarterDbm::new(8))
+    } else {
+        whole
+    }
 }
 
 #[cfg(not(target_arch = "riscv32"))]

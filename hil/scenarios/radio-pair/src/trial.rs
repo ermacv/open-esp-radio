@@ -3,13 +3,14 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    TRIAL_ANALOG, TRIAL_SHARED, TRIAL_WORDS, TakeDown, TakeDownKind, TakenDown, Trial, TrialAsk,
-    TrialGroup, TrialLines, TrialTable, Tried,
+    Burst, PassThreshold, Passes, Rate, SetPasses, TRIAL_ANALOG, TRIAL_SHARED, TRIAL_WORDS,
+    TakeDown, TakeDownKind, TakenDown, To, Trial, TrialAsk, TrialGroup, TrialLines, TrialTable,
+    Tried,
 };
 
 use crate::first_frame::{fresh_sender, target};
 use crate::take_down::{again, fresh_receiver, traffic};
-use crate::{BRING_UP, RECEIVER, STEP, keep};
+use crate::{BRING_UP, RECEIVER, SENDER, STEP, keep};
 
 fn ask(cx: &mut Cx<'_>, ask: TrialAsk) -> Result<Tried, Failure> {
     match cx.device(RECEIVER)?.call(Trial { ask }, STEP)? {
@@ -228,5 +229,82 @@ pub(crate) fn stalls(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     keep(cx, RECEIVER, "trial/stalls", &told);
+    verdict(&failed)
+}
+
+const ROW: usize = 6 + 48;
+
+/// One cell: the passes of a second and a half at 25 ms under `burst`, each with its reading at `mhz`.
+fn cell(cx: &mut Cx<'_>, name: &str, mhz: u16, burst: Option<Burst>) -> Result<(), Failure> {
+    ask(cx, TrialAsk::Surroundings { mhz })?;
+    let posted = match burst {
+        Some(burst) => Some(cx.device(SENDER)?.post(burst)?),
+        None => None,
+    };
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let every = Passes::Every {
+        millis: 25,
+        threshold: PassThreshold::Zero,
+    };
+    cx.device(RECEIVER)?
+        .call(SetPasses { passes: every }, STEP)?;
+    std::thread::sleep(std::time::Duration::from_millis(1_400));
+    let vendor = Passes::Vendor;
+    let tally = cx
+        .device(RECEIVER)?
+        .call(SetPasses { passes: vendor }, STEP)?;
+    if let Some(posted) = posted {
+        let sent = cx
+            .device(SENDER)?
+            .wait(posted, std::time::Duration::from_secs(20))?;
+        keep(cx, RECEIVER, &format!("around/{name}/sent"), &sent);
+    }
+    let mut words = Vec::new();
+    let mut rows = 1;
+    while words.len() < rows * ROW {
+        let page = (words.len() / 40) as u16;
+        let Tried::Page { pages, values, .. } = ask(cx, TrialAsk::Book { page })? else {
+            return Err(Failure::Fail("no book".into()));
+        };
+        rows = usize::from(pages);
+        if values.is_empty() {
+            break;
+        }
+        words.extend(values);
+    }
+    words.truncate(rows * ROW);
+    keep(cx, RECEIVER, &format!("around/{name}/tally"), &tally);
+    keep(cx, RECEIVER, &format!("around/{name}/book"), &words);
+    Ok(())
+}
+
+/// The readings of the surroundings: nobody sending, long frames back to back, and long frames with silence between, at
+/// frequencies from the sender's own to 60 MHz off.
+pub(crate) fn around(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    let sender = begun(cx, &mut failed)?;
+    let long = |frames, gap_micros| {
+        Some(Burst {
+            to: To::ProbeRequest { length: 1_400 },
+            frames,
+            gap_micros,
+            rate: Rate::Ofdm6M,
+        })
+    };
+    for round in 0..2 {
+        for mhz in [2484, 2472, 2492, 2462, 2452, 2442, 2412] {
+            cell(cx, &format!("silent-{mhz}-{round}"), mhz, None)?;
+            cell(cx, &format!("steady-{mhz}-{round}"), mhz, long(800, 0))?;
+        }
+        cell(cx, &format!("gaps-2484-{round}"), 2484, long(200, 6_000))?;
+    }
+    for round in 2..10 {
+        cell(cx, &format!("silent-2484-{round}"), 2484, None)?;
+    }
+    ask(cx, TrialAsk::Surroundings { mhz: 0 })?;
+    let _ = sender;
+    if let Err(reason) = traffic(cx)? {
+        failed.push(format!("behind the readings: {reason}"));
+    }
     verdict(&failed)
 }

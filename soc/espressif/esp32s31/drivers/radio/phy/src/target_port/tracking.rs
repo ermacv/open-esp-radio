@@ -457,7 +457,28 @@ where
                             registers: &mut *forced.registers,
                         },
                         |off: &mut BasebandOff<'_, R>| {
+                            {
+                                let (tables, record) = state.rx_gain_tables_and_record();
+                                crate::rx::gain::trial_surroundings::<K, R>(
+                                    counter,
+                                    off.registers,
+                                    tables,
+                                    record,
+                                )?;
+                            }
+                            let from = counter.sample();
                             rx_gain::<_, _>(counter, off.registers, state)?;
+                            {
+                                use crate::rx::gain::trial;
+                                use core::sync::atomic::Ordering::SeqCst;
+                                let at = trial::ROWS_WRITTEN.load(SeqCst);
+                                if trial::MHZ.load(SeqCst) != 0
+                                    && let Some(row) = trial::BOOK.get(at as usize)
+                                {
+                                    row[5].store(counter.sample().since(from).count(), SeqCst);
+                                    trial::ROWS_WRITTEN.store(at + 1, SeqCst);
+                                }
+                            }
                             let request = channel;
                             // The common branch holds the outermost pair; the
                             // restore's pairs are nested in it.

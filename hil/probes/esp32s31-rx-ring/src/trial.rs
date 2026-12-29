@@ -148,6 +148,31 @@ impl TrialBook {
                     second: read(MODEM_CONF),
                 }
             }
+            TrialAsk::Surroundings { mhz } => {
+                use core::sync::atomic::Ordering::SeqCst;
+                use oer_soc_espressif_esp32s31_drivers_radio_phy::trial;
+                trial::MHZ.store(u32::from(mhz), SeqCst);
+                trial::ROWS_WRITTEN.store(0, SeqCst);
+                Tried::Looked
+            }
+            TrialAsk::Book { page } => {
+                use core::sync::atomic::Ordering::SeqCst;
+                use oer_soc_espressif_esp32s31_drivers_radio_phy::trial;
+                let mut values = heapless::Vec::new();
+                for word in trial::BOOK
+                    .iter()
+                    .flatten()
+                    .skip(usize::from(page) * TRIAL_PAGE)
+                    .take(TRIAL_PAGE)
+                {
+                    let _ = values.push(word.load(SeqCst));
+                }
+                Tried::Page {
+                    page,
+                    pages: trial::ROWS_WRITTEN.load(SeqCst) as u16,
+                    values,
+                }
+            }
             _ => Tried::Refused(Refusal::AlreadyUp),
         }
     }
@@ -168,7 +193,9 @@ impl TrialBook {
         up.gates();
         settle(timer);
         let answer = match ask {
-            TrialAsk::Page { .. } => Tried::Refused(Refusal::NotUp),
+            TrialAsk::Page { .. } | TrialAsk::Surroundings { .. } | TrialAsk::Book { .. } => {
+                Tried::Refused(Refusal::NotUp)
+            }
             TrialAsk::ResetConf => reset_conf(timer),
             TrialAsk::Look { into, group } => {
                 let baseband = matches!(group, service::TrialGroup::Baseband);

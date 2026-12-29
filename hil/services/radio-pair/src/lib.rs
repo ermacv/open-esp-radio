@@ -198,6 +198,14 @@ pub enum TrialAsk {
         group: TrialGroup,
     },
     ResetConf,
+    /// The book of the readings begun anew, at a frequency in MHz; 0: no reading.
+    Surroundings {
+        mhz: u16,
+    },
+    /// A page of it, from its first word on; `pages` is the rows written.
+    Book {
+        page: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

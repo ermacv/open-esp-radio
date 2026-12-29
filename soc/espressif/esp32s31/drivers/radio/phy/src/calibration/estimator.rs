@@ -340,6 +340,10 @@ impl WholeDb {
     pub const fn new(decibels: i16) -> Self {
         Self(decibels)
     }
+
+    pub(crate) const fn trial(self) -> i16 {
+        self.0
+    }
 }
 
 /// Exact stateless translation of rev0 ROM `phy_linear_to_db`, which answers sixteenths of a

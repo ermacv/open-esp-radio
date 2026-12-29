@@ -234,3 +234,21 @@ pub fn wifi_baseband(registers: &impl SharedPhyContext) -> crate::types::PhyWifi
         .read()
         .wifi_enable()
 }
+
+/// MEASURE (762/3, not for a merge): the noise floor's code.
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(
+        unsafe_code,
+        reason = "a measure: a word of Wi-Fi's, read inside a pass"
+    )
+)]
+pub fn trial_noise_floor() -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    {
+        // SAFETY: a measure: one volatile load of a word of the baseband, its clocks held by the pass.
+        unsafe { core::ptr::read_volatile(0x2010_708c as *const u32) & 0xfff }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    0
+}

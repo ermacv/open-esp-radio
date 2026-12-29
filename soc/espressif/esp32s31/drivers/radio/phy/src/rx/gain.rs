@@ -753,6 +753,131 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
     }
 }
 
+/// MEASURE (762/3, not for a merge): the book of the readings, a pass a row.
+pub mod trial {
+    use core::sync::atomic::AtomicU32;
+    pub const ESTIMATES: usize = 24;
+    /// The noise floor's code and the frequency; the cycles of the levels up, of the forces at 7 and at 9, of the levels
+    /// down, of the gain's calibration behind; the estimates at 7, then at 9: activity, power and cycles of each.
+    pub const ROW: usize = 6 + 2 * ESTIMATES;
+    pub const ROWS: usize = 48;
+    /// 0: no reading. Else the frequency of it in MHz.
+    pub static MHZ: AtomicU32 = AtomicU32::new(0);
+    pub static ROWS_WRITTEN: AtomicU32 = AtomicU32::new(0);
+    pub static BOOK: [[AtomicU32; ROW]; ROWS] =
+        [const { [const { AtomicU32::new(0) }; ROW] }; ROWS];
+}
+
+/// MEASURE: the reading of the surroundings, its levels as the search has them.
+pub(crate) fn trial_surroundings<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+    counter: &K,
+    registers: &mut R,
+    tables: &PhyRxGainTables,
+    record: &mut PhyRecord,
+) -> Result<(), PhyFault> {
+    use crate::analog::pbus::{BB_FIRST, force};
+    use core::sync::atomic::Ordering::SeqCst;
+    let mhz = trial::MHZ.load(SeqCst);
+    let Some(row) = trial::BOOK.get(trial::ROWS_WRITTEN.load(SeqCst) as usize) else {
+        return Ok(());
+    };
+    let Some(frequency) = u16::try_from(mhz).ok().and_then(TableFrequency::new) else {
+        return Ok(());
+    };
+    let keep = |at: usize, word: u32| {
+        if let Some(place) = row.get(at) {
+            place.store(word, SeqCst);
+        }
+    };
+    keep(
+        0,
+        oer_soc_espressif_esp32s31_hal::radio::phy::trial_noise_floor() << 16 | mhz,
+    );
+    let began = counter.sample();
+    let mut down = began;
+    within(ControlCleared::new(&mut *registers), |root| {
+        let level = CalibrationBank::<K, R>::new(counter, root.registers(), &mut *record);
+        within(level, |level| {
+            let (registers, record) = level.parts();
+            crate::analog::rfpll::set_table_frequency::<K>(
+                counter,
+                registers,
+                frequency,
+                record,
+                WaitSite::RxGainFrequency,
+            )?;
+            let value =
+                oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(BB_FIRST);
+            force(
+                counter,
+                registers,
+                ForceTest::new(BB_FIRST, value.with_bit_1()),
+                record,
+                SITE,
+            )?;
+            let field = SharedCalibrationOff::new(counter, registers, record);
+            within(field, |field| {
+                let (registers, record) = field.parts();
+                keep(1, counter.sample().since(began).count());
+                for (half, gain) in [Index::<11>::constant::<7>(), Index::<11>::constant::<9>()]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let from = counter.sample();
+                    let unset = ReceiveDcPair::MIDDLE.i.get();
+                    let codes = gain.read(&tables.shared_index_dc);
+                    let encoded = gain
+                        .read(&SHARED_CALIBRATION_GAIN)
+                        .encoded(FineCode::NONE, FineStep::FIRST);
+                    let path = calibration_path(PhyRxDcCalibrationStage::Baseband);
+                    for command in [
+                        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), unset),
+                        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), unset),
+                        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), unset),
+                        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), unset),
+                    ]
+                    .into_iter()
+                    .chain(set_rx_gain(encoded))
+                    .chain(SharedGains::mixer(gain))
+                    .chain([
+                        ForceTest::new(PbusPoint::new(Selector::DcoA, path), codes.i.get()),
+                        ForceTest::new(PbusPoint::new(Selector::DcoB, path), codes.q.get()),
+                    ]) {
+                        force(counter, registers, command, record, SITE)?;
+                    }
+                    crate::wait::short_settle(counter, SEARCH_SETTLE);
+                    keep(2 + half, counter.sample().since(from).count());
+                    for at in 0..trial::ESTIMATES {
+                        let from = counter.sample();
+                        let outcome = crate::calibration::estimator::dc_iq::<K>(
+                            counter,
+                            registers,
+                            crate::calibration::estimator::PhyDcIqEstimateRequest {
+                                window: SEARCH_WINDOW,
+                                mode: crate::calibration::estimator::PhyDcIqEstimateMode::Baseband,
+                            },
+                            record,
+                            SITE,
+                        )?;
+                        let cycles = counter.sample().since(from).count();
+                        let [power, _] = outcome.estimate.power.trial().to_le_bytes();
+                        keep(
+                            6 + half * trial::ESTIMATES + at,
+                            u32::from(outcome.readiness_activity_edges.min(255)) << 24
+                                | u32::from(power) << 16
+                                | cycles.min(0xffff),
+                        );
+                    }
+                }
+                down = counter.sample();
+                Ok::<(), PhyFault>(())
+            })
+        })
+    })?;
+    keep(4, counter.sample().since(down).count());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Correction, GainBank, Index, SharedGains, WifiGains};
