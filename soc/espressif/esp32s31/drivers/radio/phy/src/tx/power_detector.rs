@@ -14,7 +14,7 @@
 //! deadline. The ROM spin loop and synchronous microsecond delays are not
 //! copied.
 
-use crate::tx::sar::SarCode;
+use oer_ip_espressif_fe_block::power_detector::{DetectorReference, SarCode};
 
 // Complete rev0 ROM `phy_pwdet_ref_code+0x24` and `+0x50` load `a0 = 4`
 // before calling the runtime-table `phy_get_tone_sar_dout_` leaf. That leaf
@@ -83,7 +83,11 @@ const fn above(code: u16, offset: SarCode) -> i16 {
 
 /// The SAR's reference control before each reference measurement and
 /// after the last: rev0 ROM `phy_pwdet_ref_code`'s three stores.
-pub(super) const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
+pub(super) const REFERENCE_CONTROLS: [DetectorReference; 3] = [
+    DetectorReference::new(0),
+    DetectorReference::new(0x5555),
+    DetectorReference::new(0xaaaa),
+];
 
 /// The four conversions of a reference code.
 const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =

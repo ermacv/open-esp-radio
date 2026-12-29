@@ -4199,7 +4199,7 @@ description = "This field indicates if modem_apb clock is enable. 0: disable, 1:
 name = "MODEM_RST_EN"
 bits = "1"
 class = "plain"
-description = "Set this file as 1 to reset modem-subsystem. Modem subsystem reset assertion."
+description = "Set this file as 1 to reset modem-subsystem. Modem subsystem reset assertion. It clears none of the words read of the modem's blocks and stops a running MAC's reception (HW_S31_MODEM_RST_EN_20261229)."
 
 [[registers.fields]]
 name = "MODEM_CLK_EN"

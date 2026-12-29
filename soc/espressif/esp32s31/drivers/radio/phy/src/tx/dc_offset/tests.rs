@@ -32,7 +32,10 @@ fn twelve_step_search_averages_only_last_four_adjusted_values() {
     let mut expected_step = [124, 63, 32, 17, 9, 5, 3, 2, 1, 1, 1, 1].into_iter();
     while search.iteration != PHY_TX_DC_ITERATION_COUNT {
         assert_eq!(search.step.get(), expected_step.next().unwrap());
-        search.apply_comparators([false, false]);
+        search.apply_comparators(TxDcComparators {
+            i: OffsetReads::Low,
+            q: OffsetReads::Low,
+        });
     }
     assert_eq!(search.average(), [511, 511].map(TransmitDcCode::of));
 }

@@ -438,6 +438,8 @@ struct Losses {
     built: u32,
     /// Each scan probe's end.
     probes: Vec<FrameEnd>,
+    /// Why each beacon of the link was refused.
+    refused: Vec<BeaconRefusal>,
 }
 
 impl EventSink<StaEvent> for Losses {
@@ -453,6 +455,7 @@ impl EventSink<StaEvent> for Losses {
             StaEvent::ScanHeard { at, heard } => self.heard = Some((at, heard)),
             StaEvent::ScanProbeBuilt { .. } => self.built += 1,
             StaEvent::ScanProbeEnded { end, .. } => self.probes.push(end),
+            StaEvent::BeaconRefused(why) => self.refused.push(why),
         }
     }
 }
@@ -5280,6 +5283,7 @@ fn test_he_power() -> crate::association::StaHePower {
     }
 }
 
+mod beacons;
 mod block_ack;
 mod deadlines;
 mod engine;

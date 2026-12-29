@@ -130,11 +130,11 @@ const fn rv32_signed_div(dividend: i32, divisor: i32) -> i32 {
 /// the field's vendor cut keeps its low 24 bits.
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_FREQUENCY_CHANNEL.
-fn nrx_frequency_quotient(shift: u32, frequency: u32) -> u32 {
+fn nrx_frequency_quotient(shift: u32, frequency: ReceiverMhz) -> u32 {
     let numerator = 0x50_u32
         .wrapping_mul(2_u32.wrapping_pow(shift % 32))
         .cast_signed();
-    rv32_signed_div(numerator, frequency.cast_signed()).cast_unsigned()
+    rv32_signed_div(numerator, i32::from(frequency.0)).cast_unsigned()
 }
 
 impl<P: Placement> Channel<P> {
@@ -148,7 +148,7 @@ impl<P: Placement> Channel<P> {
         let first = self.read_nrx_frequency_control();
         let shift =
             first.frequency_numerator_shift().get() | (first.bits_29_31_opaque().get() << 5);
-        let quotient = nrx_frequency_quotient(shift, u32::from(frequency.0));
+        let quotient = nrx_frequency_quotient(shift, frequency);
         self.modify_nrx_frequency_control(|w| {
             w.set_nrx_quotient_low_bits(quotient);
         });

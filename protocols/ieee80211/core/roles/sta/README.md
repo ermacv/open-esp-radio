@@ -208,6 +208,33 @@ it under the pairwise key, and the data engine let its packet number through onc
 group is verified here, by its MIC element: the IGTK becomes active at the group installation
 terminal, and its IPN frontier is the connected state's. Only authenticated management from the
 selected BSSID can disconnect that link. Reinstalling the same IGTK keeps its IPN.
+
+**An access point that protects its beacons gives a BIGTK, and from then on the station believes it alone**
+(`machine/beacons.rs`; IEEE Std 802.11-2024, 11.52, 12.6.21). Without protected management frames there is none.
+
+| Of a frame in the name of the network | What becomes of it |
+| --- | --- |
+| a beacon that verifies | it is read as any |
+| a beacon without a MIC, under an unknown key, with an old number or with another MIC | it is dropped before the scan and the search for overlapping networks, and told as `StaEvent::BeaconRefused` |
+| a Probe Response | it is dropped: anybody can answer in the access point's name |
+| a Public Extended Channel Switch Announcement | it is dropped: no clause asks for that, but it would do what a forged beacon can not |
+
+- **Two keys hold at a time**, by their numbers: a renewal brings the next while the beacons go by the one before,
+  and the first beacon under the next ends that. An IGTK has none beside it: the first frame under a new one may not
+  come before the next renewal, and who left the network could disconnect everybody until then.
+- **The first beacon that verifies is held against what the station joined by**: another primary channel, the
+  secondary one on the other side, or another name ends the link (`BeaconContradicts`). A network that narrowed to
+  20 MHz is no other, and a hidden name says nothing.
+- **A silent access point is asked by an SA Query** in place of the probes (11.13), with that procedure's times: it has
+  to answer while the station is associated, and its answer is under the pairwise key. So a link stands without a
+  beacon that verifies, and one that is not answered is lost. While the station itself is silent, behind a move of the
+  network, nothing can be asked: the probes' time runs as it does without a key.
+- **The application is told how the beacons are read** (`StaNotice::Beacons`): once as a silence has gone by in which
+  some came and none verified, with their counts by reason, and once as one verifies again. A link that is lost then
+  says the counts too (`BeaconsRefused`). An access point that signs by another key than it gave is seen so, and a wrong
+  key of ours, and neither ends a link that carries.
+- Whoever has the network's key can forge a beacon, and nothing covers its Timestamp.
+
 The owner and its software secrets end with the association.
 
 An unprotected class-2/3 disconnect to the station alone, and none to everybody (IEEE Std
@@ -417,7 +444,7 @@ at 20 MHz. Where the station may not go it stays and no beacon ends its link: th
 An Action frame says it too, a Channel Switch Announcement or a Public Extended one (IEEE Std 802.11-2024, 9.6.2.6,
 9.6.7.7), counted by the interval that the beacons before it named, so up to one interval late: it does not say when
 the last one went. Where the link protects its management frames one of a robust category is taken by its proof alone,
-and the Public one, which has none, is as good as an open beacon.
+and the Public one, which has none, is as good as an open beacon: it is dropped where beacons are protected.
 
 **The station is silent around that move.** Where the announcement asks its stations to stop transmitting nothing of
 theirs may go until the switch (IEEE Std 802.11-2024, 11.8.9). The station tells its engine to rest, and at the time

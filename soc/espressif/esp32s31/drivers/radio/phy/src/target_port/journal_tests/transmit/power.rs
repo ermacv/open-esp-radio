@@ -15,7 +15,7 @@ fn sample_of_level(level: i16, codes: [i16; 2]) -> u16 {
     (0..0x2000)
         .find(|&sample| {
             let db = crate::tx::calibration::phy_tx_power_db(
-                crate::tx::sar::SarCode::new(sample),
+                oer_ip_espressif_fe_block::power_detector::SarCode::new(sample),
                 crate::ReferenceCodes::halfwords(codes),
             )
             .get();

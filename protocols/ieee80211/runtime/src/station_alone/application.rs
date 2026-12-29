@@ -42,8 +42,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError, StaTypes, Station,
-    StationPermits, StationResources, StationRoom,
+    BeaconsStand, GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError, StaTypes,
+    Station, StationPermits, StationResources, StationRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -68,6 +68,8 @@ pub struct Standing {
     /// Whether the network said that each of its access points has WPA3: who keeps the profile keeps
     /// WPA3 alone from then on.
     pub transition: Transition,
+    /// How the station reads the beacons of its link: open without one.
+    pub beacons: BeaconsStand,
 }
 
 /// Whether the network goes on having access points without WPA3.
@@ -338,6 +340,7 @@ impl Book {
             standing: Standing {
                 link: LinkStands::None,
                 transition: Transition::Unsaid,
+                beacons: BeaconsStand::Open,
             },
             say: Say::Owed,
         }
@@ -346,6 +349,14 @@ impl Book {
     fn link(&mut self, link: LinkStands) {
         self.stands(Standing {
             link,
+            beacons: BeaconsStand::Open,
+            ..self.standing
+        });
+    }
+
+    fn beacons(&mut self, beacons: BeaconsStand) {
+        self.stands(Standing {
+            beacons,
             ..self.standing
         });
     }
@@ -452,6 +463,7 @@ where
             }
             StationTold::Down { why } => self.book.link(LinkStands::GivenUp(why)),
             StationTold::TransitionOver => self.book.transition(Transition::Over),
+            StationTold::Beacons(beacons) => self.book.beacons(beacons),
             // Nobody asks for one.
             StationTold::Scanned(..) => {}
         }
@@ -776,4 +788,30 @@ async fn woken_or(time: impl Future<Output = ()>) {
         Poll::Pending
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_protocols_ieee80211_core_roles_sta::machine::{BeaconRefusals, StaDisconnectReason};
+
+    /// How the beacons are read is of the link that stands: another word of the link begins it anew. Each change is
+    /// owed to the application, and a repetition is none.
+    #[test]
+    fn the_word_of_the_beacons_ends_with_its_link() {
+        let mut book = Book::new();
+        let refused = BeaconsStand::Refused(BeaconRefusals::NONE);
+        book.beacons(refused);
+        assert_eq!(book.standing.beacons, refused);
+        book.say = Say::Told;
+        book.beacons(refused);
+        assert!(book.say == Say::Told);
+        book.transition(Transition::Over);
+        assert_eq!(book.standing.beacons, refused);
+        book.link(LinkStands::GivenUp(StationFailure::Station(
+            StaDisconnectReason::Lost,
+        )));
+        assert_eq!(book.standing.beacons, BeaconsStand::Open);
+        assert!(book.say == Say::Owed);
+    }
 }

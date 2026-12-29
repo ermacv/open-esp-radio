@@ -629,11 +629,6 @@ instance = "WIFI_BB"
 division = "ReceiverAgc"
 
 [[partitions.parts]]
-name = "PhyAgcRecoveredGaps"
-instance = "WIFI_BB"
-division = "ReceiveSense"
-
-[[partitions.parts]]
 name = "PhyBasebandConfigOracleFe"
 instance = "FE"
 division = "Baseband"
@@ -649,21 +644,6 @@ instance = "WIFI_BB"
 division = "Configuration"
 
 [[partitions.parts]]
-name = "PhyBbRecoveredGaps"
-instance = "WIFI_BB"
-division = "ChannelCounters"
-
-[[partitions.parts]]
-name = "PhyBrxRecoveredGaps"
-instance = "WIFI_BB"
-division = "ReceiverFrequency"
-
-[[partitions.parts]]
-name = "PhyBtagcRecovered"
-instance = "BT_BB"
-registers = ["CTE_DC_SHIFT", "CTE_RE_GAIN", "RX_GAIN_FORCE", "RX_COMP_CONTROL", "WORD_0848_OPAQUE", "WORD_084C_OPAQUE", "AGC_GAIN_MAX_CONTROL", "AGC_GAIN_IMAGE", "AGC_SAT_GAIN_IMAGE_0", "AGC_SAT_GAIN_IMAGE_1", "AGC_SAT_GAIN_CONFIG", "WORD_0868_OPAQUE", "WORD_086C_OPAQUE", "WORD_0884_OPAQUE", "WORD_0888_OPAQUE", "WORD_088C_OPAQUE", "CCA_CONFIG", "CTE_AGC_TARGET", "WORD_08A0_OPAQUE", "WORD_08A8_OPAQUE", "WORD_08B0_OPAQUE", "WORD_08B4_OPAQUE", "WORD_08B8_OPAQUE", "WORD_08BC_OPAQUE", "WORD_08C0_OPAQUE", "WORD_08C4_OPAQUE", "WORD_08D0_OPAQUE", "WORD_08D4_OPAQUE", "WORD_08DC_OPAQUE", "WORD_08E0_OPAQUE", "WORD_08E4_OPAQUE", "WORD_08E8_OPAQUE", "WORD_08EC_OPAQUE", "WORD_08F0_OPAQUE", "WORD_08F8_OPAQUE", "WORD_0900_OPAQUE"]
-
-[[partitions.parts]]
 name = "PhyClockOracleFe"
 instance = "FE"
 division = "Clocks"
@@ -674,39 +654,9 @@ instance = "WIFI_BB"
 division = "Clock"
 
 [[partitions.parts]]
-name = "PhyFectrlRecovered"
-instance = "FE"
-division = "AntennaSwitch"
-
-[[partitions.parts]]
-name = "PhyAdcDumpRecoveredFe"
-instance = "FE"
-division = "AdcDump"
-
-[[partitions.parts]]
-name = "PhyAdcDumpRecoveredBtBb"
-instance = "BT_BB"
-registers = ["WORD_00B4_OPAQUE"]
-
-[[partitions.parts]]
-name = "PhyAdcDumpRecoveredWifiBb"
-instance = "WIFI_BB"
-division = "SampleDump"
-
-[[partitions.parts]]
-name = "PhyAdcDumpRecoveredModemDatadump"
-instance = "MODEM_DATADUMP"
-registers = ["DUMP_CONTROL", "DUMP_CONFIG", "DUMP_LANE_SELECT"]
-
-[[partitions.parts]]
 name = "PhyFedataRecovered"
 instance = "FE"
 division = "FrontEndData"
-
-[[partitions.parts]]
-name = "PhyFedataWifiRecovered"
-instance = "FE"
-division = "WifiFrontEndData"
 
 [[partitions.parts]]
 name = "PhyFrequencyChannelOracleFe"
@@ -773,11 +723,6 @@ description = "PHY power-detector circuit mode."
 name = "PhyMemory"
 instance = "FE"
 division = "PbusMemory"
-
-[[partitions.parts]]
-name = "PhyNrxRecoveredGaps"
-instance = "WIFI_BB"
-division = "ReceiveChain"
 
 [[partitions.parts]]
 name = "PhyPbus"
@@ -917,7 +862,17 @@ registers = ["SCHEDULER_REFERENCE", "SCHEDULER_STATE", "DIAGNOSTIC_SELECT", "DIA
 [[partitions]]
 name = "SharedRadioPeripherals"
 member = "shared_radio"
-description = "Protocol-neutral physical register words touched by more than one radio lifecycle, including the BTBB baseband shared by Bluetooth and IEEE 802.15.4, serialized before either protocol receives a narrow capability. The restricted PAC carves out one read-only capability: IEEE 802.15.4 reads the RSSI byte of CURRENT_RX_INFO, which no shared operation accesses."
+description = "The word of the MAC's aperture that more than one radio's start writes."
+
+[[partitions.parts]]
+name = "SharedRadioInitControl"
+instance = "WIFI_MAC"
+division = "RadioInit"
+
+[[partitions]]
+name = "SharedBasebandPeripherals"
+member = "shared_baseband"
+description = "The baseband that Bluetooth and IEEE 802.15.4 share, with the automatic gain control and the sample dump of its own. No operation reaches it while neither radio is in the build."
 
 [[partitions.parts]]
 name = "BtV32Baseband"
@@ -933,11 +888,6 @@ description = "The read of the current receive information whose low byte IEEE 8
 sources = ["BLOB_LIBBTBB_BT_BB_V2_ACCESSORS", "ESP_IDF_7B9CC1AC_IEEE802154_RECENT_RSSI"]
 
 [[partitions.parts]]
-name = "SharedRadioInitControl"
-instance = "WIFI_MAC"
-division = "RadioInit"
-
-[[partitions.parts]]
 name = "SharedBasebandResetIdleStatus"
 instance = "IEEE802154"
 registers = ["STATUS"]
@@ -951,6 +901,66 @@ registers = ["AUXILIARY_TX_ON_DELAY"]
 name = "ZbbbRadioControl"
 instance = "BT_BB"
 registers = ["RX_SETUP_IMAGE", "RX_SETUP_CONTROL", "SHARED_RX_INIT_IMAGE_0", "SHARED_RX_INIT_CONTROL_0", "SHARED_RX_INIT_IMAGE_1", "SHARED_RX_INIT_CONTROL_1", "SHARED_RX_INIT_IMAGE_2", "SHARED_RX_INIT_IMAGE_3", "SHARED_RX_INIT_IMAGE_4", "ZBBB_RADIO_CONTROL_SOFTWARE_RESET_IDLE_STATUS"]
+
+[[partitions.parts]]
+name = "PhyBtagcRecovered"
+instance = "BT_BB"
+registers = ["CTE_DC_SHIFT", "CTE_RE_GAIN", "RX_GAIN_FORCE", "RX_COMP_CONTROL", "WORD_0848_OPAQUE", "WORD_084C_OPAQUE", "AGC_GAIN_MAX_CONTROL", "AGC_GAIN_IMAGE", "AGC_SAT_GAIN_IMAGE_0", "AGC_SAT_GAIN_IMAGE_1", "AGC_SAT_GAIN_CONFIG", "WORD_0868_OPAQUE", "WORD_086C_OPAQUE", "WORD_0884_OPAQUE", "WORD_0888_OPAQUE", "WORD_088C_OPAQUE", "CCA_CONFIG", "CTE_AGC_TARGET", "WORD_08A0_OPAQUE", "WORD_08A8_OPAQUE", "WORD_08B0_OPAQUE", "WORD_08B4_OPAQUE", "WORD_08B8_OPAQUE", "WORD_08BC_OPAQUE", "WORD_08C0_OPAQUE", "WORD_08C4_OPAQUE", "WORD_08D0_OPAQUE", "WORD_08D4_OPAQUE", "WORD_08DC_OPAQUE", "WORD_08E0_OPAQUE", "WORD_08E4_OPAQUE", "WORD_08E8_OPAQUE", "WORD_08EC_OPAQUE", "WORD_08F0_OPAQUE", "WORD_08F8_OPAQUE", "WORD_0900_OPAQUE"]
+
+[[partitions.parts]]
+name = "PhyAdcDumpRecoveredBtBb"
+instance = "BT_BB"
+registers = ["WORD_00B4_OPAQUE"]
+
+[[partitions]]
+name = "UnreachedPhyPeripherals"
+member = "unreached_phy"
+description = "The Wi-Fi PHY's words that no operation reaches, each until a feature asks for it: the receive sensitivity, the cancelling of spurs, the correction of the carrier's offset, the choice of the antenna, the channel's filter, and the dumps of samples."
+
+[[partitions.parts]]
+name = "PhyAgcRecoveredGaps"
+instance = "WIFI_BB"
+division = "ReceiveSense"
+
+[[partitions.parts]]
+name = "PhyBbRecoveredGaps"
+instance = "WIFI_BB"
+division = "ChannelCounters"
+
+[[partitions.parts]]
+name = "PhyBrxRecoveredGaps"
+instance = "WIFI_BB"
+division = "ReceiverFrequency"
+
+[[partitions.parts]]
+name = "PhyFectrlRecovered"
+instance = "FE"
+division = "AntennaSwitch"
+
+[[partitions.parts]]
+name = "PhyAdcDumpRecoveredFe"
+instance = "FE"
+division = "AdcDump"
+
+[[partitions.parts]]
+name = "PhyAdcDumpRecoveredWifiBb"
+instance = "WIFI_BB"
+division = "SampleDump"
+
+[[partitions.parts]]
+name = "PhyAdcDumpRecoveredModemDatadump"
+instance = "MODEM_DATADUMP"
+registers = ["DUMP_CONTROL", "DUMP_CONFIG", "DUMP_LANE_SELECT"]
+
+[[partitions.parts]]
+name = "PhyFedataWifiRecovered"
+instance = "FE"
+division = "WifiFrontEndData"
+
+[[partitions.parts]]
+name = "PhyNrxRecoveredGaps"
+instance = "WIFI_BB"
+division = "ReceiveChain"
 
 [[partitions]]
 name = "ModemEtmPeripherals"

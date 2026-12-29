@@ -32,9 +32,9 @@ impl<P: Placement> Clocks<P> {
     /// Replace the base index with one fresh read-modify-write.
     ///
     /// SOURCE(esp32s31): ROM_REV0_PHY_FE_REG_INIT.
-    pub fn set_table_base_index(&mut self, index: u8) {
+    pub fn set_table_base_index(&mut self, index: TableMemoryIndex) {
         self.modify_table_memory_index_source(|w| {
-            w.set_base_index(index);
+            w.set_base_index(index.byte());
         });
     }
 

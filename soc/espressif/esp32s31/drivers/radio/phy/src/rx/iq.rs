@@ -12,11 +12,10 @@
 //! and answers [`crate::fault::PhyFault`].
 
 use crate::calibration::estimator::BinaryWindow;
-use crate::{
-    calibration::iq::{IqCorrection, IqStep},
-    rx::dc_offset::SearchedReceiveDcPair,
-};
+use crate::{calibration::iq::IqStep, rx::dc_offset::SearchedReceiveDcPair};
 use oer_ip_espressif_fe_block::{
+    estimator::SignalPowerSnapshot,
+    iq_correction::IqCorrection,
     pbus::{ForceTest, PbusPoint},
     registers::pbus_command::{Path as PbusPath, Selector},
 };
@@ -29,16 +28,8 @@ pub(crate) use procedure::{
     rx_iq_total_power,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqMismatchSnapshot {
-    pub sum_i: i32,
-    pub difference_i: i32,
-    pub difference_q: i32,
-    pub sum_q: i32,
-}
-
 /// Exact signed arithmetic from ROM `phy_rxiq_get_mis`.
-pub fn rxiq_mismatch(window: BinaryWindow, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
+pub fn rxiq_mismatch(window: BinaryWindow, snapshot: SignalPowerSnapshot) -> IqStep {
     let sum_i = window.scaled(snapshot.sum_i);
     let difference_i = window.scaled(snapshot.difference_i);
     let difference_q = window.scaled(snapshot.difference_q);
@@ -149,7 +140,7 @@ const fn loopback_gain_forces(baseband_gain: LoopbackGain) -> [ForceTest; 7] {
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
+            crate::analog::pbus::RX_PATH.forced(),
         ),
         ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
         ForceTest::new(

@@ -14,6 +14,8 @@
 use crate::analog::pbus::{RX_ON, TransmitPath, tx_on};
 use oer_ip_espressif_fe_block::pbus::ForceTest;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::pbus_memory::DcCode;
+use oer_ip_espressif_fe_block::transmit_dc_offset::{OffsetReads, TxDcComparators};
 use oer_ip_espressif_fe_block::{
     pbus::PbusPoint,
     registers::pbus_command::{Path as PbusPath, Selector},
@@ -129,12 +131,12 @@ impl TransmitDcPoints {
     }
 
     /// The codes in the vendor's order: A's and B's on the first path, then on the second.
-    pub const fn codes(self) -> [u16; 4] {
+    pub const fn codes(self) -> [DcCode; 4] {
         [
-            self.a_first.get(),
-            self.b_first.get(),
-            self.a_second.get(),
-            self.b_second.get(),
+            self.a_first.0,
+            self.b_first.0,
+            self.a_second.0,
+            self.b_second.0,
         ]
     }
 
@@ -303,9 +305,12 @@ impl Search {
         }
     }
 
-    fn apply_comparators(&mut self, comparator_high: [bool; 2]) {
+    fn apply_comparators(&mut self, comparators: TxDcComparators) {
         // Down when the comparator reads high, up when it reads low.
-        let [i, q] = comparator_high.map(|high| if high { DcoMove::Down } else { DcoMove::Up });
+        let [i, q] = [comparators.i, comparators.q].map(|reads| match reads {
+            OffsetReads::High => DcoMove::Down,
+            OffsetReads::Low => DcoMove::Up,
+        });
         self.i = self.i.moved(self.step, i);
         self.q = self.q.moved(self.step, q);
         self.step = self.step.next();
@@ -330,7 +335,7 @@ impl Search {
 const fn bluetooth_tx_path_transaction() -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-        (crate::analog::pbus::BLUETOOTH_TX_PATH as u16) << 3,
+        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
     )
 }
 
@@ -405,7 +410,7 @@ impl<
             let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
                 .read_result(crate::analog::pbus::BB_FIRST);
             for command in [
-                ForceTest::new(crate::analog::pbus::BB_FIRST, value | 2),
+                ForceTest::new(crate::analog::pbus::BB_FIRST, value.with_bit_1()),
                 bluetooth_tx_path_transaction(),
             ] {
                 crate::analog::pbus::force(

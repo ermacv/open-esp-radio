@@ -93,7 +93,7 @@ fn vendor_power(
         )?;
         let path = PbusPoint::new(Selector::Bb, PbusPath::First);
         let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).read_result(path);
-        force(registers, record, path, value | 2)?;
+        force(registers, record, path, value.with_bit_1())?;
         force(
             registers,
             record,
@@ -390,7 +390,7 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
                 base: crate::tx::gain::GainBase::ZERO,
             },
         ),
-        config: crate::IqCorrection::new(2, 35),
+        config: oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(2, 35),
     };
     for depth in [
         ForceTxRxDepth::Outermost,

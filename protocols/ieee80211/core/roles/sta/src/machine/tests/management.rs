@@ -107,7 +107,7 @@ pub(super) fn key_data(rsn: Option<&[u8]>, gtk: u8, igtk: u8) -> Vec<u8> {
     plain
 }
 
-fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
+pub(super) fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
     let mut rsn = RSN;
     rsn[20] |= 0x80;
     let mut beacon = wpa2_beacon();
@@ -121,8 +121,12 @@ fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
 fn message3(ptk: &Ptk, counter: u64) -> Vec<u8> {
     let mut rsn = RSN;
     rsn[20] |= 0x80;
-    let plain = key_data(Some(&rsn), 0x99, 0x77);
-    let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+    message3_of(ptk, counter, &key_data(Some(&rsn), 0x99, 0x77))
+}
+
+/// The same with this padded key data.
+pub(super) fn message3_of(ptk: &Ptk, counter: u64, plain: &[u8]) -> Vec<u8> {
+    let wrapped = software_wrap(ptk.kek(), plain).unwrap();
     let m3 = RsnTxFrame::<512>::message3(
         Akm::Psk,
         Eui48::new(LOCAL),
@@ -146,7 +150,12 @@ pub(super) fn connected<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Ve
 }
 
 fn rekey(ptk: &Ptk, counter: u64, gtk: u8, igtk: u8) -> Vec<u8> {
-    let wrapped = software_wrap(ptk.kek(), &key_data(None, gtk, igtk)).unwrap();
+    rekey_of(ptk, counter, &key_data(None, gtk, igtk))
+}
+
+/// A Group Message 1 with this padded key data.
+pub(super) fn rekey_of(ptk: &Ptk, counter: u64, plain: &[u8]) -> Vec<u8> {
+    let wrapped = software_wrap(ptk.kek(), plain).unwrap();
     let message = RsnTxFrame::<512>::group_message1(
         Akm::Psk,
         Eui48::new(LOCAL),

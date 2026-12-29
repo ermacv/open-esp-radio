@@ -367,8 +367,8 @@ fn the_table_lays_sixty_entries_in_twelve_contiguous_groups() {
     let mut next = 0;
     for boundary in BOUNDARIES {
         let (first, last) = boundary.entries();
-        assert_eq!(first, next);
-        next = last + 1;
+        assert_eq!(first.to_u8(), next);
+        next = last.to_u8() + 1;
     }
     assert_eq!(usize::from(next), SLOTS.len());
     assert_eq!(SLOTS.len(), 60);
@@ -376,7 +376,7 @@ fn the_table_lays_sixty_entries_in_twelve_contiguous_groups() {
         assert_eq!(slot.command.get(), 0x200 + u16::try_from(entry).unwrap());
         let first = BOUNDARIES
             .iter()
-            .any(|boundary| usize::from(boundary.entries().0) == entry);
+            .any(|boundary| boundary.entries().0.get() == entry);
         assert_eq!(slot.boundary.is_some(), first);
     }
 }
@@ -501,8 +501,12 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
                 for index in 0..60u8 {
                     let boundary = GROUPS.iter().find(|&&(_, first, _)| first == index).map(
                         |&(group, first, last)| {
-                            PbusMemoryGroupBoundary::new(group, first, last)
-                                .expect("a group of the twelve")
+                            PbusMemoryGroupBoundary::new(
+                                oer_portable_values_bounded::Index::try_from_byte(group)
+                                    .expect("a group of the twelve"),
+                                oer_portable_values_bounded::Index::from_byte(first),
+                                oer_portable_values_bounded::Index::from_byte(last),
+                            )
                         },
                     );
                     let data = words[usize::from(index)];

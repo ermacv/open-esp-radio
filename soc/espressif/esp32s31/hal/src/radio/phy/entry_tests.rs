@@ -7,8 +7,7 @@ use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
 
 use crate::{
     phy_blocks_mut,
-    radio::phy::on_journal::{Hardware, on_journal, quiet, same_accesses},
-    system::owner::PhyInitializationAccess,
+    radio::phy::on_journal::{Hardware, quiet, same_accesses},
 };
 
 fn same(operation: impl Fn(&mut Hardware<'_, '_>), expected: impl Fn(&mut Hardware<'_, '_>)) {
@@ -43,14 +42,4 @@ fn the_take_down_entry_switches_the_parts_off() {
             blocks.active_power.disable_frontend_baseband_i2c_power();
         },
     );
-}
-
-#[test]
-fn each_registration_retires_the_one_before() {
-    let mut log = oer_portable_machine_model::JournalLog::new(quiet());
-    on_journal(&mut log, 0, |hardware| {
-        let first = hardware.begin_registration().epoch();
-        let second = hardware.begin_registration().epoch();
-        assert_ne!(first, second);
-    });
 }

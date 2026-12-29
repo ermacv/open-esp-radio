@@ -339,11 +339,11 @@ fn vendor_tx_dc_pwdet<A: Answers>(
                 counter,
                 hardware,
                 &[
-                    (Bb, First, first | 2),
+                    (Bb, First, first.get() | 2),
                     (
                         RftxA,
                         Second,
-                        u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH) << 3,
+                        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
                     ),
                 ],
             ) {
@@ -417,9 +417,11 @@ fn run(
                 WaitSite::TxDcPowerDetector,
             )
             .map(|total_measurements| Revised {
-                dco: place
-                    .power_detector_rows()
-                    .map(crate::TransmitDcPoints::codes),
+                dco: place.power_detector_rows().map(|points| {
+                    points
+                        .codes()
+                        .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)
+                }),
                 total_measurements,
             })
         },

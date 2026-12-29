@@ -107,6 +107,26 @@ pub enum Management {
     Unprotected,
 }
 
+/// How the station reads the beacons of its link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Beacons {
+    /// As anybody's.
+    Open,
+    /// By the access point's key.
+    Proven,
+    /// Not at all: so many came in a silence of proven ones.
+    Refused(Refusals),
+}
+
+/// The beacons that were refused since the last one that was proven, by their reasons.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Refusals {
+    pub unprotected: u16,
+    pub unknown_key: u16,
+    pub replayed: u16,
+    pub forged: u16,
+}
+
 /// Why there is no link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Why {
@@ -124,6 +144,10 @@ pub enum Why {
     },
     /// The access point was heard no more.
     Lost,
+    /// The same, and since its last beacon that verified so many came in its name that did not.
+    BeaconsRefused(Refusals),
+    /// The first beacon that verified has another channel or another name than the open ones.
+    BeaconContradicts,
     /// The radio did not start, or failed.
     Radio,
     /// The application asked for it.
@@ -172,6 +196,9 @@ pub struct Stands {
     pub linked_us: u64,
     pub leased_us: u64,
     pub now_us: u64,
+    pub beacons: Beacons,
+    /// How often the beacons were read otherwise than before.
+    pub beacon_news: u32,
 }
 
 /// The link.

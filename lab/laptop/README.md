@@ -42,6 +42,9 @@ cargo stand laptop listen --channel 13 --width ht40-below --seconds 10 --output 
 
 - **HT**, 20 or 40 MHz, joined by the router's `RouterSecurity`; the laptop is `10.232.0.1`, gives addresses by DHCP and
   answers a ping. It knows no way on: a station's traffic ends here.
+- **Protected beacons** (`LaptopBeacons`), where the network protects its management frames: its group's keys are renewed
+  every 30 s, and its address is `PROTECTED_BSSID`, nobody's, so that a beacon may be shown with its MIC. The router's
+  radio sends its beacons open, whatever its settings say.
 - **802.11b**, a neighbour for others, which carries nothing.
 - **Others on its channels** (`LaptopCoexistence`): ignored; heeded, by a scan of its own before it is 40 MHz wide and by
   its stations' reports; or heeded by the reports alone, for the one run that has to begin at 40 MHz beside the

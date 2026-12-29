@@ -2,6 +2,7 @@
 //! the generated accessors with literal values on a second journal, what it returned, and the model's
 //! rules.
 
+use oer_ip_espressif_fe_block::power_detector::DetectorReference;
 use oer_ip_espressif_fe_block::{
     power_detector::{POWER_DETECTOR_REGISTRATION_CALIBRATION, POWER_DETECTOR_REGISTRATION_TABLE},
     registers::{self as fe, Baseband},
@@ -79,7 +80,11 @@ fn a_reference_is_one_whole_write() {
     same(
         quiet,
         u32::MAX,
-        |hardware| hardware.baseband.set_power_detector_reference(0x016a),
+        |hardware| {
+            hardware
+                .baseband
+                .set_power_detector_reference(DetectorReference::new(0x016a))
+        },
         |hardware| {
             hardware.baseband.write_power_detector_reference(|w| {
                 w.set_reference_code(0x016a);
@@ -286,7 +291,7 @@ fn the_samples_follow_their_script() {
             TxDcScript::QUIET,
         ));
         let read = on_journal(&mut log, 0, |hardware| {
-            [0; 4].map(|_: u8| hardware.baseband.power_detector_sar_sample())
+            [0; 4].map(|_: u8| hardware.baseband.power_detector_sar_sample().get())
         });
         assert_eq!(log.answers().sar.samples(), 4);
         read
@@ -328,7 +333,7 @@ fn a_sample_of_the_forced_codes_reads_their_power() {
             bus.publish_command(ForceTest::new(PbusPoint::new(selector, path), value));
             assert!(!bus.is_busy(), "PBUS is idle");
             bus.clear_transaction();
-            hardware.baseband.power_detector_sar_sample()
+            hardware.baseband.power_detector_sar_sample().get()
         };
         let first = force(Selector::DcoA, PbusPath::Second, 0x10);
         force(Selector::DcoB, PbusPath::Second, 3);

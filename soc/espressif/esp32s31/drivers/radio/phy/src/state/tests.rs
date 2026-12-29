@@ -312,7 +312,9 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .wifi
             .tx_dco
-            .map(crate::TransmitDcPoints::codes),
+            .map(|points| points
+                .codes()
+                .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
         [
             [21, 22, 23, 24],
             [25, 26, 27, 28],
@@ -326,7 +328,9 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
             .tx_results()
             .dc()
             .power_detector_rows()
-            .map(crate::TransmitDcPoints::codes),
+            .map(|points| points
+                .codes()
+                .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
         revised
     );
 }
@@ -473,21 +477,32 @@ fn a_new_state_s_codes_and_corrections_are_zero() {
     let wifi = PhyState::new(PhyConfig::production())
         .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
         .wifi;
-    assert_eq!(wifi.tx_dco.map(crate::TransmitDcPoints::codes), [[0; 4]; 5]);
+    assert_eq!(
+        wifi.tx_dco.map(|points| points
+            .codes()
+            .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
+        [[0; 4]; 5]
+    );
     assert_eq!(wifi.tx_reference_codes.signed(), [0; 2]);
     assert_eq!(wifi.tx_iq_config.word(), 0);
     assert_eq!(wifi.tx_iq_coefficient.word(), 0);
     assert_eq!(wifi.rx_iq_coefficient.word(), 0);
     assert_eq!(
-        wifi.wifi_index_dc.map(crate::ReceiveDcPair::codes),
+        wifi.wifi_index_dc.map(|pair| pair
+            .codes()
+            .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
         [[0; 2]; 8]
     );
     assert_eq!(
-        wifi.wifi_fine_dc.map(crate::ReceiveDcPair::codes),
+        wifi.wifi_fine_dc.map(|pair| pair
+            .codes()
+            .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
         [[0; 2]; FINE_CODES]
     );
     assert_eq!(
-        wifi.shared_index_dc.map(crate::ReceiveDcPair::codes),
+        wifi.shared_index_dc.map(|pair| pair
+            .codes()
+            .map(oer_ip_espressif_fe_block::pbus_memory::DcCode::get)),
         [[0; 2]; 11]
     );
 }

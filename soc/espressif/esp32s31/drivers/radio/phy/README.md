@@ -115,7 +115,7 @@ and publishes both retained analog close images. Any failure, the
 temperature observation's among them, leaves RF out.
 
 Retained wake executes the complete current-vendor wake parent in recovered
-order without retiring the registration epoch: frontend/baseband and
+order within the registration: frontend/baseband and
 analog-I2C power, retained frequency publication, channel and TX-cap state,
 PBUS boundaries, PHY and AGC register updates, CKGEN reset, then restoration
 of hardware frequency control, BBPLL, force-TX/RX and baseband mode. Every

@@ -2,8 +2,7 @@
 
 use oer_portable_crypto_contracts_engine::{Aes128Key, block::Aes128Engine};
 use oer_portable_crypto_modes::cmac::CmacVerifyError;
-use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
-use oer_protocols_ieee80211_wire::bip::{BIP_MIC_LEN, BipFormatError, BipProtection};
+use oer_protocols_ieee80211_wire::bip::{BIP_MIC_LEN, BipFormatError, BipKeyId, BipProtection};
 use zeroize::Zeroize;
 
 /// Why a group-addressed management frame failed BIP.
@@ -15,7 +14,7 @@ pub enum BipError<S> {
     NotManagement,
     /// The frame does not end with a BIP-CMAC-128 Management MIC element.
     MissingManagementMic,
-    /// The MIC element names another IGTK.
+    /// The MIC element names another key.
     UnknownKeyId,
     /// The MIC does not verify.
     InvalidMic,
@@ -33,12 +32,12 @@ pub enum BipProtectError<S> {
     Engine(S),
 }
 
-/// A parsed BIP frame of the expected IGTK; replay admission remains with
+/// A parsed BIP frame of the expected key; replay admission remains with
 /// the caller.
 pub struct BipFrame<'a>(oer_protocols_ieee80211_wire::bip::BipFrame<'a>);
 
 impl<'a> BipFrame<'a> {
-    pub fn parse<S>(frame: &'a [u8], key_id: IgtkKeyId) -> Result<Self, BipError<S>> {
+    pub fn parse<S>(frame: &'a [u8], key_id: impl BipKeyId) -> Result<Self, BipError<S>> {
         let frame =
             oer_protocols_ieee80211_wire::bip::BipFrame::parse(frame).map_err(
                 |error| match error {
@@ -79,7 +78,7 @@ impl<'a> BipFrame<'a> {
 /// `protected` has the room of its Management MIC element.
 pub fn protect<E: Aes128Engine>(
     engine: &mut E,
-    key_id: IgtkKeyId,
+    key_id: impl BipKeyId,
     key: &Aes128Key,
     packet_number: oer_portable_values_bounded::bits::U64<48>,
     protected: &mut [u8],

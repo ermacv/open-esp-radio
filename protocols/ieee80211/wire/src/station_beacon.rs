@@ -6,12 +6,12 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use crate::element::{ElementId, ElementIdExtension};
+use crate::element::{ElementId, ElementIdExtension, Elements};
 use crate::frame::FrameControlFields;
 use crate::management::AidField;
 use oer_protocols_ieee802_wire::Eui48;
 
-const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
+use crate::beacon::BEACON_FRAME_CONTROL;
 pub(crate) const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
@@ -124,7 +124,17 @@ impl StaBeaconOperation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaBeaconFrame<'a> {
     pub observation: StaBeaconObservation,
+    elements: &'a [u8],
     pub erp: Result<ErpElements<'a>, ErpElementsError>,
+}
+
+impl<'a> StaBeaconFrame<'a> {
+    /// The octets of its first SSID element.
+    pub fn ssid(&self) -> Option<&'a [u8]> {
+        Elements::new(self.elements)
+            .find(|element| element.id == ElementId::SSID)
+            .map(|element| element.body)
+    }
 }
 
 /// Parse one beacon from the associated BSS and locate the station's TIM bit.
@@ -296,6 +306,7 @@ pub fn parse_sta_beacon(
             edca,
             channel_switch,
         },
+        elements,
         erp: ErpElements::parse(elements),
     })
 }
