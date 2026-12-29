@@ -827,21 +827,22 @@ impl<
         })
     }
 
-    /// `chain` by its records, `skip` frames of its queue before it.
+    /// `chain` by its records, `skip` frames of its queue before it. Its two records are read, and of
+    /// the others the links alone: a record is a line of the cache each.
     fn chain(&self, Chain { queue, count }: Chain<Q>, skip: usize) -> Option<Frames<'_, Q, R>> {
-        let mut frames = self
-            .frames(queue.place())
-            .skip(skip)
-            .map(|(_, record)| record);
-        let head = frames.next()?;
-        let last = match count.get().checked_sub(2) {
-            Some(between) => frames.nth(between)?,
-            None => head,
-        };
+        let behind =
+            |from: Index<N>, steps: usize| (0..steps).fold(from, |at, _| at.read(&self.links).at());
+        let list = queue.place().read(&self.queues).list;
+        if skip.saturating_add(count.get()) > usize::from(list.length) {
+            return None;
+        }
+        let head = behind(list.head.at(), skip);
+        let last = behind(head, count.get().saturating_sub(1));
+        let record = |at: Index<N>| Some(&at.entry(&self.buffers).lies()?.record);
         Some(Frames {
             queue,
-            head,
-            last,
+            head: record(head)?,
+            last: record(last)?,
             count,
         })
     }

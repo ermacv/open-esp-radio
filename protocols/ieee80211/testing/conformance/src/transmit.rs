@@ -1866,10 +1866,10 @@ pub fn a_ready_chain_is_none_behind_another_end<
         harness.answer(Ac::BestEffort, answer);
         let start = harness.contention();
         let goes = (answer == Answer::Nothing).then_some(start);
-        let asked = core::cell::Cell::new(0);
+        let asked = core::cell::Cell::new(false);
         let settled = harness.port().settle(
             |_| {
-                asked.set(asked.get() + 1);
+                asked.set(true);
                 goes.map(|contention| Start {
                     contention,
                     lifetime: a_lifetime(),
@@ -1877,7 +1877,7 @@ pub fn a_ready_chain_is_none_behind_another_end<
             },
             Settle::of(&[2]),
         );
-        assert_eq!(asked.get(), usize::from(answer == Answer::Ack));
+        assert_eq!(asked.get(), answer == Answer::Ack);
         assert_eq!(settled.expect("it ended").asked, [1, 2]);
         assert!(harness.went().is_empty(), "none went");
         let contender = TxContender::Category(Ac::BestEffort);
