@@ -135,6 +135,33 @@ const _: () = {
     }
 };
 
+#[cfg(oer_profile)]
+use oer::esp32s31::sampler::{self, Harts, Memory, Opened, SAMPLES, SampleToken};
+#[cfg(oer_profile)]
+use oer_hil_services_profile::sampler as profile;
+
+#[cfg(oer_profile)]
+sampler::placed_static! {
+    /// The samples of the program counter, until the host has them.
+    static SAMPLER: Place<Next<OfErrand>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+}
+
+/// What an image of the class `profile` serves beside its own: the sampler.
+#[cfg(oer_profile)]
+type Sampler<'a> = Opened<'a, SampleToken, SAMPLES>;
+#[cfg(not(oer_profile))]
+type Sampler<'a> = core::marker::PhantomData<&'a ()>;
+#[cfg(oer_profile)]
+type Requests = oer_hil_agent::Either<profile::Request, Request>;
+#[cfg(not(oer_profile))]
+type Requests = Request;
+
+/// Nothing of the profile is a command.
+#[cfg(oer_profile)]
+struct NoCommand;
+#[cfg(oer_profile)]
+impl profile::Commander for NoCommand {}
+
 oer::esp32s31::entry!(main);
 secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
 
@@ -155,6 +182,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         radio,
         radio_alarm,
         wifi,
+        #[cfg(oer_profile)]
+        sample,
     } = irq;
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -197,7 +226,20 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (address, rights) = rights.next();
     let (speed, rights) = rights.next();
     let (lease, rights) = rights.next();
-    let (errand, _rights) = rights.next();
+    let (errand, rights) = rights.next();
+    #[cfg(oer_profile)]
+    let (rest, mut ticks) = {
+        let (memory, _rights) = rights.next();
+        let both = Harts::Both(hart1.counter(chip.counters));
+        sampler::sampler(
+            SAMPLER.take(memory),
+            chip.timg1_alarm,
+            sample,
+            (&hart, both),
+        )
+    };
+    #[cfg(not(oer_profile))]
+    drop(rights);
     let station::Station {
         session,
         controller,
@@ -232,6 +274,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         hash: station::sha_engine(&mut hashes, clocks.sha, chip.cycles),
     };
     let on_hart = hart.on_hart();
+    #[cfg(oer_profile)]
+    let sampler = rest.on(&mut ticks, &on_hart);
+    #[cfg(not(oer_profile))]
+    let sampler = core::marker::PhantomData::<&()>;
     let console = console::device(&hart, chip.console, console_usb, shares.console);
     let (timer, curve_timer) = (own.timer(), own.timer());
     let lines = chip.software_interrupts;
@@ -256,14 +302,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             last: &last,
             writer: WRITER.take(writer),
             lease: ask_lease,
+            sampler,
             station: Commands::over(
                 asks,
                 secrets,
                 (counted, ask_speed),
                 PHY,
-                (time.clock, move || {
-                    idle_of(&on_hart).map(|account| account.idle)
-                }),
+                (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
             ),
         },
     ) {}
@@ -281,6 +326,7 @@ struct Beside<'a, C, I> {
     writer: &'static mut Writer,
     /// The end that asks for the network's address.
     lease: Asking<'static, (), Address>,
+    sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
     station: (
         Commands<'static, Caps, Heard, Level, C, I>,
@@ -323,20 +369,28 @@ fn users<C: Clock, I: Idles>(
         last,
         writer,
         lease,
-        station: (mut commands, standing),
+        sampler,
+        station: (commands, standing),
     } = beside;
     let on_hart = runner.hart.on_hart();
     let stands = Latest::new(NOTHING);
-    let mut reads = Reads {
+    let reads = Reads {
         stands: &stands,
         own,
         clock: &clock,
     };
+    #[cfg(oer_profile)]
+    let (mut reads, mut commands) = (
+        (oer_hil_agent::profile::served(sampler), reads),
+        (NoCommand, commands),
+    );
+    #[cfg(not(oer_profile))]
+    let (core::marker::PhantomData, mut reads, mut commands) = (sampler, reads, commands);
     pinned!(follows = follow(standing, lease, &clock, &stands));
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, timer).await;
-            oer_hil_agent::serve::<Request, _, _>(
+            oer_hil_agent::serve::<Requests, _, _>(
                 console.stream(),
                 boot,
                 last,

@@ -19,8 +19,8 @@ for datagrams and the console's for the address. All of them lie in the SRAM.
 The image takes `oer`'s `network-on-hart-1`, so the radio sends what lies there. In `hil-station` it waits for the buffers that the
 network is filling, since both have one hart.
 
-With the feature `speed` the answer for datagrams has the idle time of both harts. The sampler is `hil-station`'s
-alone.
+With the feature `speed` the answer for datagrams has the idle time of both harts. Its
+sampler ticks on hart 0 and tells where hart 1 stands too: the function alone, without its level or its caller.
 
 `cargo fw build hil-station-two-harts` builds it; the
 [scenario](../../scenarios/station-two-harts/README.md)'s harness builds and flashes it.
