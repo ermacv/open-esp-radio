@@ -275,11 +275,8 @@ impl<S, P> MacRaise<S, P> {
         P: HandlerPend<R>,
     {
         self.seen.raise(seen);
-        // As the vendor, by `RxSuccess` alone. For an addressed, acknowledged frame `Auxiliary`
-        // has an entry of its own, 11 878 to 12 390 cycles before it at 54 Mb/s and 17 170 to
-        // 18 408 at 6 Mb/s (37 to 58 us at 320 cycles a us), the time of the response on air. The
-        // unit often lies in the ring by then: it waits for that long, and its server is woken once.
-        // SOURCE: HW_RX_AUXILIARY_BEFORE_RX_SUCCESS_20261202.
+        // For a unit that is answered it rises behind the answer, some 38 us after the unit lies in the
+        // ring: its server is woken once. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228.
         if seen.contains(MacInterruptSeen::RxSuccess) {
             self.ring.pend(here);
         }

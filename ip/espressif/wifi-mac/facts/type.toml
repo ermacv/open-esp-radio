@@ -361,10 +361,11 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_CSI_CONTROL.BITS_0_7_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104098"]
+sources = ["S31_MMIO_DECLARED_20104098", "HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228"]
 
-[review.entity."RX_CSI_CONTROL.BITS_8_15_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104098"]
+[review.entity."RX_CSI_CONTROL.RX_UNITS_PER_INTERRUPT"]
+sources = ["S31_MMIO_DECLARED_20104098", "HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228"]
+provenance = "observed"
 
 [review.entity."RX_CSI_CONTROL.LAST_RX_BUFFER_RULES"]
 sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
@@ -2380,7 +2381,7 @@ completeness = "complete"
 sources = ["BLOB_WIFI_MAC_LOW_CAUSE_CONSUMERS_20261027", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027", "BLOB_WIFI_MAC_RFTEST_TX_IRQ1_20261104", "BLOB_WIFI_MAC_RFTEST_TX_BOUNDARY_20261104"]
 
 [review.entity."ENABLE.RX_ASSOCIATED_AUXILIARY_5"]
-sources = ["HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_HAL_INIT_TAIL", "HIL_OPEN_MAC_IRQ_STATUS_CLASSIFICATION_2026_08_03"]
+sources = ["HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228", "HW20_RX_RAW_RETENTION_20261027", "BLOB_LIBPP_HAL_INIT_TAIL", "HIL_OPEN_MAC_IRQ_STATUS_CLASSIFICATION_2026_08_03"]
 provenance = "observed"
 accuracy = "exact"
 
@@ -2441,7 +2442,7 @@ sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "S31_MMIO_DECLARED_20104C40", "BLOB_WIFI_
 accuracy = "exact"
 
 [review.entity."ENABLE.RX_ASSOCIATED_AUXILIARY_24"]
-sources = ["BLOB_LIBPP_HAL_INIT_TAIL", "HIL_OPEN_MAC_IRQ_STATUS_CLASSIFICATION_2026_08_03", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
+sources = ["HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228", "BLOB_LIBPP_HAL_INIT_TAIL", "HIL_OPEN_MAC_IRQ_STATUS_CLASSIFICATION_2026_08_03", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
 provenance = "observed"
 accuracy = "exact"
 
@@ -6802,22 +6803,22 @@ description = "What COM stands for is not known."
 [[registers]]
 name = "RX_CSI_CONTROL"
 offset = 0x98
-description = "Complete mac_last_rxbuf_init sets bit 27 after publishing all six table entries and both control groups. Complete hal_init later replaces byte zero with one, then byte one with one through a second fresh-read edge."
+description = "Complete mac_last_rxbuf_init sets bit 27 after publishing all six table entries and both control groups. Complete hal_init later replaces byte zero with one, then byte one with one through a second fresh-read edge. The high one of the two says how often a receive interrupts."
 
 [[registers.fields]]
 name = "BITS_0_7_OPAQUE"
 bits = "7:0"
 class = "plain"
-description = "Complete hal_init replaces bits 7:0 with one."
+description = "Complete hal_init replaces bits 7:0 with one. No more than one is stored: with two, four or eight the units of an aggregate were acknowledged and none came to the receive ring as a unit of its own, so that they were lost behind their acknowledgement, and a PPDU of one frame came as ever. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228."
 values = [{ name = "INITIALIZED", value = 1 }]
 write-values-only = true
 
 [[registers.fields]]
-name = "BITS_8_15_OPAQUE"
+name = "RX_UNITS_PER_INTERRUPT"
 bits = "15:8"
 class = "plain"
-description = "Complete hal_init replaces bits 15:8 with one through a separate RMW."
-values = [{ name = "INITIALIZED", value = 1 }]
+description = "Project-assigned name. How many units of one PPDU raise RX_SUCCESS: at each so many-th unit of it, at its last where units are left that none told of, and once more behind its answer where the last one came. The count begins with each PPDU, and a new number is taken by the next one. Complete hal_init replaces bits 15:8 with one through a separate RMW. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228."
+values = [{ name = "ONE", value = 1 }, { name = "TWO", value = 2 }, { name = "FOUR", value = 4 }, { name = "EIGHT", value = 8 }]
 write-values-only = true
 
 [[registers.fields]]
@@ -10013,7 +10014,7 @@ name = "RX_ASSOCIATED_AUXILIARY_5"
 values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "5"
 class = "plain"
-description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic."
+description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic. It rises once a PPDU for us, at its last unit, some 38 us before RX_SUCCESS behind the answer. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228."
 
 [[registers.fields]]
 name = "BIT_6_OPAQUE"
@@ -10111,7 +10112,7 @@ name = "RX_ASSOCIATED_AUXILIARY_24"
 values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "24"
 class = "plain"
-description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic."
+description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic. It rises with RX_SUCCESS at the units that RX_CSI_CONTROL.RX_UNITS_PER_INTERRUPT counts, and at no PPDU of one frame. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228."
 
 [[registers.fields]]
 name = "BITS_25_26_OPAQUE"

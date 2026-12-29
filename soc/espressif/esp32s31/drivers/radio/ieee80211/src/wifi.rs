@@ -142,7 +142,9 @@ impl<
     /// The parts put together. `ROOMS` of the arena's buffers are its transmit side's, and none is
     /// where that has an arena of its own. The others are the ring's, one a staging place and a
     /// reserve, and the queue down has a cell for every one that is not in the ring and for each
-    /// long place: so no unit's way down is ever full, and a place is what a unit waits for.
+    /// long place: so no unit's way down is ever full, and a place is what a unit waits for. The ring
+    /// takes [`UNITS_PER_INTERRUPT`](crate::UNITS_PER_INTERRUPT) units beside the descriptor it holds
+    /// and its tail: the MAC tells of none before.
     ///
     /// ```
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
@@ -152,7 +154,7 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
+    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 16, size 128, floor 56,
     /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
@@ -162,21 +164,21 @@ impl<
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
-    /// // Eight buffers: two in the ring, two staging places, one more, and three rooms of the
+    /// type Server = TaskServer<HalRing<Rx, 2048, 10, WifiRxDmaRegisters>, 192>;
+    /// // Sixteen buffers: ten in the ring, two staging places, one more, and three rooms of the
     /// // transmit side; and one long place.
     /// pub fn side(
-    ///     arena: Arena<Rx, 1024>,
+    ///     arena: Arena<Rx, 2048>,
     ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
     ///     receive: Receive<Server, 192, 4, 1>,
-    /// ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> {
+    /// ) -> RxSide<'static, Port, Server, 2048, 192, 4, 1, 2> {
     ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
-    /// #     Arena<Rx, 1024>,
+    /// #     Arena<Rx, 2048>,
     /// #     Uncached<'static, Staging<Port, 192, 2>>,
     /// #     Receive<Server, 192, 4, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> = side;
+    /// # ) -> RxSide<'static, Port, Server, 2048, 192, 4, 1, 2> = side;
     /// ```
     ///
     /// Another geometry does not build:
@@ -189,7 +191,7 @@ impl<
     /// # };
     /// # use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
     /// # oer_portable_memory_dma::arena! {
-    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 8, size 128, floor 56,
+    /// #     Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 16, size 128, floor 56,
     /// #         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "doc_side",
     /// #         for oer_portable_memory_placement::Program;
     /// # }
@@ -199,20 +201,20 @@ impl<
     /// #     type Brand = Rx;
     /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// # }
-    /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
+    /// type Server = TaskServer<HalRing<Rx, 2048, 10, WifiRxDmaRegisters>, 192>;
     /// // A cell too few in the queue down.
     /// pub fn side(
-    ///     arena: Arena<Rx, 1024>,
+    ///     arena: Arena<Rx, 2048>,
     ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
     ///     receive: Receive<Server, 192, 3, 1>,
-    /// ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> {
+    /// ) -> RxSide<'static, Port, Server, 2048, 192, 3, 1, 2> {
     ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
-    /// #     Arena<Rx, 1024>,
+    /// #     Arena<Rx, 2048>,
     /// #     Uncached<'static, Staging<Port, 192, 2>>,
     /// #     Receive<Server, 192, 3, 1>,
-    /// # ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> = side;
+    /// # ) -> RxSide<'static, Port, Server, 2048, 192, 3, 1, 2> = side;
     /// ```
     ///
     /// The staging runs without the cache, so its places lie in memory that is not cached. The borrow
@@ -239,6 +241,11 @@ impl<
             let Some(beyond) = received.checked_sub(ring) else {
                 panic!("the arena has the ring's buffers");
             };
+            // One descriptor is held and the tail takes no addressed frame.
+            let told = crate::UNITS_PER_INTERRUPT as usize;
+            if ring < told + 2 {
+                panic!("the ring holds every unit that comes before the MAC tells of one");
+            }
             if beyond < STAGING {
                 panic!("the arena has a buffer a staging place beyond the ring's");
             }
