@@ -275,6 +275,14 @@ impl<S, P> MacRaise<S, P> {
         P: HandlerPend<R>,
     {
         self.seen.raise(seen);
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::tick(if seen.contains(MacInterruptSeen::RxSuccess) {
+            6
+        } else if seen.contains(MacInterruptSeen::Nothing) {
+            7
+        } else {
+            8
+        });
         // For a unit that is answered it rises behind the answer, some 38 us after the unit lies in the
         // ring: its server is woken once. SOURCE: HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228.
         if seen.contains(MacInterruptSeen::RxSuccess) {
