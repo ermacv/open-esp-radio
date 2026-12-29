@@ -472,8 +472,8 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
     channel_is_clear(cx, "chains")?;
     for (from, to) in [(station, AP), (AP, station)] {
         for octets in [1_500_u32, 0] {
-            // A bin is 4 us.
-            let _ = counted(cx, from, (None, 1_280, octets))?;
+            // A bin is 16 us.
+            let _ = counted(cx, from, (None, 5_120, octets))?;
             let (mut acknowledged, mut aggregates, mut lost, mut whole) = (0_u32, 0_u32, 0_u32, 0);
             for round in 0..20_u16 {
                 let send = Send {
@@ -491,7 +491,7 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 whole = whole.max(settled.longest);
                 take(cx, to)?;
             }
-            let seen = counted(cx, from, (None, 1_280, 0))?;
+            let seen = counted(cx, from, (None, 5_120, 0))?;
             keep(
                 cx,
                 from,
