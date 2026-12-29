@@ -148,14 +148,8 @@ impl Sends<PortRoom, PEERS, MSDU> for Network {
                 let Ok(length) = Length::new(self.octets) else {
                     panic!("the payload fits");
                 };
-                grant.written(
-                    length,
-                    if self.own != 0 {
-                        More::of(1)
-                    } else {
-                        More::NONE
-                    },
-                )
+                // As many as wait, as the product's network says it.
+                grant.written(length, More::of(u8::try_from(self.own).unwrap_or(u8::MAX)))
             }
             None => grant.unused(),
         };
