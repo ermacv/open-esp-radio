@@ -356,6 +356,13 @@ pub mod passes {
     #[unsafe(link_section = ".critical.data.passes")]
     static GAVE: AtomicU32 = AtomicU32::new(0);
 
+    /// A thing happened, on either hart.
+    pub fn tick(at: usize) {
+        if let Some(count) = WORDS[3].get(at) {
+            count.fetch_add(1, Relaxed);
+        }
+    }
+
     /// The network was given a received frame: 28 lent, 29 copied.
     pub fn gives(copied: bool) {
         GAVE.fetch_add(1, Relaxed);

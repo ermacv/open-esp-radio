@@ -372,8 +372,16 @@ where
     fn register(&self, _cx: &mut Context<'_>) {}
     fn notify(&self) {
         match B::waking_hart() {
-            WakingHart::Hart0(hart) => self.pend.from_task(&hart),
-            WakingHart::Hart1(hart) => self.pend.from_hart_1(&hart),
+            WakingHart::Hart0(hart) => {
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::tick(4);
+                self.pend.from_task(&hart)
+            }
+            WakingHart::Hart1(hart) => {
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::tick(5);
+                self.pend.from_hart_1(&hart)
+            }
         }
     }
 }
