@@ -191,6 +191,7 @@ impl Root {
             core_control,
             watchdog,
             system_timer,
+            radio_clocks,
             radio_phy,
             boot,
             soc,
@@ -255,9 +256,14 @@ impl Root {
                 Generator::new(trng_init, lp_periclkrst_rng_init),
                 CoreControlRegisters::new(core_control),
             ),
-            radio_power: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
-                radio_phy.pmu_radio,
-            ),
+            radio_power: RadioPower {
+                supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
+                    radio_phy.pmu_radio,
+                ),
+                gating: oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating::new(
+                    radio_clocks.pmu_modem_gating,
+                ),
+            },
             brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
                 lp_ana_brownout,
             ),
@@ -267,9 +273,9 @@ impl Root {
                     analog_bus.phy_i2c_command_ram,
                 ),
                 crate::system::boot::AnalogMasterClock::new(
-                    radio_phy.modem_lpcon_chip_clocks,
+                    radio_clocks.modem_lpcon_chip_clocks,
                     oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
-                        radio_phy.modem_syscon_clocks,
+                        radio_clocks.modem_syscon_clocks,
                     ),
                 ),
             ),
@@ -287,7 +293,7 @@ impl Root {
                 pmu_boot_clock,
             ),
             active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
-            lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
+            lp_fast_clock: LpFastClock::new(radio_clocks.lp_aon_radio_clock),
             psram: psram_parts(
                 hp_sys_clkrst_psram_clock,
                 memspi2_psram,
@@ -355,8 +361,11 @@ impl Root {
             mac_local_time,
             // Read-only status words: nothing runs by them.
             pmu_wake: _,
+            radio_clocks,
             radio_phy,
             coexistence,
+            // The arbiter's words of a second radio, which is not in the build.
+            unread_coexistence: _,
             // Neither Bluetooth nor IEEE 802.15.4 has code here: neither the
             // bootstrap nor this stage writes the four partitions' words, nor the
             // event matrix's.
@@ -582,6 +591,7 @@ impl Root {
                         wifi_rx_dma,
                         wifi_interrupts,
                         mac_local_time,
+                        radio_clocks,
                         radio_phy,
                         coexistence,
                         shared_radio,
@@ -665,6 +675,21 @@ impl CoreVoltageParts {
         }
     }
 }
+/// The PMU's radio words in the bootstrap, which puts them at rest once.
+pub struct RadioPower {
+    supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply,
+    gating: oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating,
+}
+
+impl RadioPower {
+    /// [`RadioSupply::rest`](oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::rest).
+    pub fn rest(
+        &mut self,
+        active: &mut ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
+    ) {
+        self.supply.rest(active, &mut self.gating);
+    }
+}
 
 /// The bootstrap's unstarted owners: console, timer, the SoC initializer,
 /// the brownout detector, the analog bus, the three watchdogs the bootstrap takes over, the
@@ -682,7 +707,7 @@ pub struct Bootstrap {
     /// The SoC initialization.
     pub soc: Soc,
     /// The PMU's radio words, put at rest before any program runs.
-    pub radio_power: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply,
+    pub radio_power: RadioPower,
     /// The brownout detector's IP device.
     pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector,
     /// The analog bus with its master's clock, off, for the bootstrap's

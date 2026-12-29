@@ -1066,10 +1066,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the instant of the last tracking pass, absent before the first; assigned, never taken",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
-        RECORD,
-    ),
-    (
         "soc/espressif/family/platform/executor/src/task.rs::Root.future",
         "correct: the root's future, absent once it finished: how the root stands is read of it alone",
     ),

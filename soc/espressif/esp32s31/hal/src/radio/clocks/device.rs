@@ -22,9 +22,8 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_radio_modem_clock::RegisterPort;
 
+use super::{ClockParts, ModemBusHeld};
 use crate::power::clock::Dependency;
-use crate::radio::modem::power_state::ModemBusHeld;
-use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::places::RadioPlaces;
 
 /// What a dependency switches.
@@ -65,21 +64,21 @@ impl Device {
     }
 }
 
-impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
+impl<P: RadioPlaces> RegisterPort<Dependency> for ClockParts<P> {
     type Bus = ModemBusHeld;
 
     fn publish_power_state(&mut self) -> ModemBusHeld {
-        self.publish_modem_power_state()
+        self.publish()
     }
 
     fn withdraw_power_state(&mut self, bus: ModemBusHeld) {
-        self.withdraw_modem_power_state(bus);
+        self.withdraw(bus);
     }
 
     /// The vendor's enabling action of the dependency's device, in his write order. The
     /// analog-I2C master's gate opens before its 160 MHz source is selected.
     fn open(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
-        let parts = &mut self.peripherals;
+        let parts = self;
         match Device::of(dependency) {
             Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Enabled),
             Device::WifiBaseband => parts
@@ -101,7 +100,7 @@ impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
     /// Its disabling action. The analog-I2C master's source goes to its reset value before its gate
     /// closes.
     fn close(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
-        let parts = &mut self.peripherals;
+        let parts = self;
         match Device::of(dependency) {
             Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Disabled),
             Device::WifiBaseband => parts.modem_syscon_clocks.close_wifi_baseband(),

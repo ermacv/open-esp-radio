@@ -5,15 +5,17 @@ use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_bb_block::registers as wifi_bb;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::Shut;
-use oer_soc_espressif_esp32s31_pac::{instances, modem_lpcon};
+use oer_soc_espressif_esp32s31_pac::{
+    instances, modem_lpcon,
+    ownership::{CoexistencePeripherals, RadioPhyPeripherals, SharedRadioPeripherals},
+};
 
 use crate::radio::places::RadioPlaces;
 use oer_portable_machine_mmio::{ChipPlaces, Places};
 
-/// The physical PHY and modem parts retained by the shared radio owner. What stands behind a gate is shut: the front
-/// end's parts open by the PHY's module ([`WithPhy`](crate::radio::domain::WithPhy)), the PHY's words in the MAC's block by
-/// Wi-Fi's bus ([`WifiBusHeld`](crate::radio::domain::WifiBusHeld)), those of the low-power side by the modem's register
-/// bus ([`ModemBusHeld`](crate::radio::domain::ModemBusHeld)).
+/// The physical parts of the PHY. What stands behind a gate is shut: the front
+/// end's parts open by the PHY's module ([`WithPhy`](crate::radio::clocks::WithPhy)), the PHY's words in the MAC's block by
+/// Wi-Fi's bus ([`WifiBusHeld`](crate::radio::clocks::WifiBusHeld)).
 pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) phy_agc_oracle_fe: Shut<fe::Agc<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_agc_oracle_wifi_bb: wifi_bb::Agc<P::WifiBb>,
@@ -29,13 +31,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel<P::WifiBb>,
     pub(crate) phy_frequency_channel_oracle_wifi_mac:
         Shut<wifi_mac::ChannelOffset<P::WifiMac>, wifi_mac::clocks::Bus>,
-    /// The modem's clock from the chip's tree.
-    pub(crate) modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks<
-        P::At<instances::HpSysClkrst>,
-    >,
-    /// The gates of the modem's low-power side.
-    pub(crate) modem_lpcon_chip_clocks:
-        Shut<modem_lpcon::ModemLpconChipClocks<P::LowPower>, modem_lpcon::clocks::Bus>,
     /// What the PMU gives the radio.
     pub(crate) radio_supply:
         oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply<P::At<instances::Pmu>>,
@@ -47,24 +42,10 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) modem_syscon_radio: oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig<
         P::At<instances::ModemSyscon>,
     >,
-    pub(crate) modem_syscon_clocks:
-        oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates<P::At<instances::ModemSyscon>>,
-    /// The resets of the modem's blocks, which it lends.
-    pub(crate) modem_syscon_resets: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets<
-        P::At<instances::ModemSyscon>,
-    >,
     pub(crate) phy_fedata_recovered: Shut<fe::FrontEndData<P::FrontEnd>, fe::clocks::Bus>,
     pub(crate) phy_iq_estimator_oracle: Shut<fe::Estimator<P::FrontEnd>, fe::clocks::Bus>,
-    pub(crate) bluetooth_lp_timer_clock:
-        Shut<modem_lpcon::BluetoothLpTimerClock<P::LowPower>, modem_lpcon::clocks::Bus>,
-    pub(crate) coex_lp_clock: Shut<modem_lpcon::CoexLpClock<P::LowPower>, modem_lpcon::clocks::Bus>,
-    pub(crate) modem_lpcon_power:
-        Shut<modem_lpcon::ModemLpconPower<P::LowPower>, modem_lpcon::clocks::Bus>,
     pub(crate) modem_lpcon_phy_tick:
         Shut<modem_lpcon::ModemLpconPhyTick<P::LowPower>, modem_lpcon::clocks::Bus>,
-    pub(crate) rtc_slow_clock: oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock<
-        P::At<instances::LpAonClkrst>,
-    >,
     pub(crate) lp_aon_clkrst:
         oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::At<instances::LpAonClkrst>>,
     pub(crate) phy_memory: Shut<fe::PbusMemory<P::FrontEnd>, fe::clocks::Bus>,
@@ -72,14 +53,14 @@ pub(crate) struct RadioPhyParts<P: RadioPlaces = ChipPlaces> {
     pub(crate) phy_rx_dco_oracle: Shut<fe::ReceiveDcOffset<P::FrontEnd>, fe::clocks::Bus>,
 }
 
-/// Shared PHY/modem ownership, assembled by the reset root.
+/// The registers that every operation of the PHY is lent.
 pub struct RadioPhyRegisters<P: RadioPlaces = ChipPlaces> {
     pub(crate) peripherals: RadioPhyParts<P>,
 }
 
 impl<P: RadioPlaces> RadioPhyRegisters<P> {
     /// Consume the generated ownership partition of the PHY.
-    pub fn new(parts: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals<P>) -> Self {
+    pub fn new(parts: RadioPhyPeripherals<P>) -> Self {
         Self {
             peripherals: RadioPhyParts {
                 phy_agc_oracle_fe: parts.phy_agc_oracle_fe,
@@ -93,10 +74,6 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
                 phy_frequency_channel_oracle_fe: parts.phy_frequency_channel_oracle_fe,
                 phy_frequency_channel_oracle_wifi_bb: parts.phy_frequency_channel_oracle_wifi_bb,
                 phy_frequency_channel_oracle_wifi_mac: parts.phy_frequency_channel_oracle_wifi_mac,
-                modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
-                    parts.hp_sys_clkrst_radio,
-                ),
-                modem_lpcon_chip_clocks: parts.modem_lpcon_chip_clocks,
                 radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
                     parts.pmu_radio,
                 ),
@@ -107,29 +84,56 @@ impl<P: RadioPlaces> RadioPhyRegisters<P> {
                     oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig::new(
                         parts.modem_syscon_radio,
                     ),
-                modem_syscon_clocks:
-                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
-                        parts.modem_syscon_clocks,
-                    ),
-                modem_syscon_resets:
-                    oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets::new(
-                        parts.modem_syscon_resets,
-                    ),
                 phy_fedata_recovered: parts.phy_fedata_recovered,
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
-                bluetooth_lp_timer_clock: parts.bluetooth_lp_timer_clock,
-                coex_lp_clock: parts.coex_lp_clock,
-                modem_lpcon_power: parts.modem_lpcon_power,
                 modem_lpcon_phy_tick: parts.modem_lpcon_phy_tick,
-                rtc_slow_clock:
-                    oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock::new(
-                        parts.lp_aon_radio_clock,
-                    ),
                 lp_aon_clkrst: parts.lp_aon_clkrst,
                 phy_memory: parts.phy_memory,
                 phy_pbus: parts.phy_pbus,
                 phy_rx_dco_oracle: parts.phy_rx_dco_oracle,
             },
+        }
+    }
+}
+
+/// The PHY's grant-protect timer, shut behind the coexistence's clock.
+pub type GrantTimer<C> = Shut<
+    oer_ip_espressif_coex_block::registers::GrantProtect<C>,
+    oer_ip_espressif_coex_block::registers::clocks::Function,
+>;
+
+/// All that is the PHY's: the registers of its operations, the timer of its request to the coexistence's
+/// arbiter, and the word that the start of any radio writes in the MAC's block, which the PHY writes back
+/// behind that block's reset ([`Self::write_back_in_the_mac`]). Whoever holds it by `&mut` is the one who may use
+/// the PHY.
+///
+/// ```compile_fail,E0277
+/// use oer_soc_espressif_esp32s31_hal::radio::phy::PhyPartition;
+/// fn requires_clone<T: Clone>() {}
+/// requires_clone::<PhyPartition>();
+/// ```
+#[must_use = "dropping the PHY's partition permanently loses its registers"]
+pub struct PhyPartition<P: RadioPlaces = ChipPlaces> {
+    pub(crate) registers: RadioPhyRegisters<P>,
+    pub(crate) grant_timer: GrantTimer<P::Coex>,
+    pub(crate) radio_init: Shut<wifi_mac::RadioInit<P::WifiMac>, wifi_mac::clocks::Bus>,
+}
+
+impl<P: RadioPlaces> PhyPartition<P> {
+    /// Over the generated partitions. No MMIO.
+    pub fn new(
+        phy: RadioPhyPeripherals<P>,
+        CoexistencePeripherals {
+            phy_grant_protect_timer,
+        }: CoexistencePeripherals<P>,
+        SharedRadioPeripherals {
+            shared_radio_init_control,
+        }: SharedRadioPeripherals<P>,
+    ) -> Self {
+        Self {
+            registers: RadioPhyRegisters::new(phy),
+            grant_timer: phy_grant_protect_timer,
+            radio_init: shared_radio_init_control,
         }
     }
 }

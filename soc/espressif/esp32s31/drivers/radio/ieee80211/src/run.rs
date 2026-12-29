@@ -4,7 +4,7 @@
 //! The run's state lies in its place, [`MacRun`], and is lent as the view of
 //! the state it is in ([`MacRun::now`]) with that state's operations alone. A
 //! stop goes from every state ([`MacRun::halt`]): it takes the place, and
-//! the MAC goes away with it, to the radio's domain, whose reset of the block is
+//! the MAC goes away with it, to the radio's session, whose reset of the block is
 //! the one proof that the hardware no longer writes.
 //!
 //! What a run switches on and what switches it off:
@@ -87,7 +87,7 @@ enum RunState {
 /// queues. A run let go without a halt stops the MAC's timers, which lie outside its block; the rest
 /// of the MAC stays as it is until the block is reset, and enters nobody, for the guard of the
 /// handler's line goes with it.
-#[must_use = "a run ends by its halt, whose part the radio's domain resets"]
+#[must_use = "a run ends by its halt, whose part the radio's session resets"]
 pub struct MacRun<M: RadioPlaces = ChipPlaces, Q = Sends> {
     open: OpenMac<M, Q>,
     state: RunState,
@@ -152,7 +152,7 @@ impl<M: RadioPlaces, Q> MacRun<M, Q> {
 
     /// End the run, from whatever state it is in, behind the end of its ring's service: the MAC is
     /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess::halt)), its timers first, and goes to the
-    /// radio's domain, which resets its block.
+    /// radio's session, which resets its block.
     ///
     /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
     /// is that proof. So where the MAC's banks are closed is seen by nobody, and behind the edge

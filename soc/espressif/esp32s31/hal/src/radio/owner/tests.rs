@@ -160,7 +160,7 @@ fn sensed<R>(
         &mut SensedHardware<
             '_,
             JournalPlaces<'l, Devices, Unmarked>,
-            crate::radio::domain::WithCalibration,
+            crate::radio::clocks::WithCalibration,
         >,
     ) -> R,
 ) -> (R, RangeSince) {

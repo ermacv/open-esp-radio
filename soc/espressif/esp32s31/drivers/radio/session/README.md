@@ -1,11 +1,13 @@
 # oer-soc-espressif-esp32s31-drivers-radio-session
 
 The ESP32-S31 radio's session: one task of the application's level that owns the
-radio's domain, the PHY, the sensor's use and Wi-Fi's power and clocks, and
+radio's clocks, the PHY, the sensor's use and Wi-Fi's power and clocks, and
 answers the port, which runs the MAC on the radio's level.
 
 It is a crate of its own because it joins the PHY and the port, and neither
-depends on the other.
+depends on the other. What Wi-Fi's level stands on is its type, `OnPhy`: the clocks reached through the
+PHY's guard, which holds its own beside them, and the PHY's words in the MAC's block, which the reset of
+that block has written back in one operation with its pulse.
 
 - **Its life** (`session`) never ends. The PHY is registered when the port asks
   for its MAC. Between two runs RF closes after the policy's idle time, the

@@ -1,17 +1,14 @@
 #![no_std]
 use core::mem::MaybeUninit;
-use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::{ProtocolPartitions, RadioHardware};
+use oer_soc_espressif_esp32s31_hal::radio::partitions::{RadioHardware, RadioPartitions};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
-use oer_portable_memory_placement::Occupied;
 
 pub async fn reunite<T>(
     timer: &T,
-    mut shared: Occupied<'_, RadioDomain>,
-    mut partitions: ProtocolPartitions,
+    mut partitions: RadioPartitions,
 ) where
     T: oer_portable_time_contracts_clock::Timer
         + oer_portable_time_contracts_settle::SettleCounter
@@ -24,7 +21,7 @@ pub async fn reunite<T>(
     let mut slot = MaybeUninit::uninit();
     let place = PhyPlace::<_>::place(
         &mut slot,
-        &mut shared,
+        &mut partitions.clocks,
         &mut partitions.phy,
         &mut partitions.analog,
         timer,
@@ -36,7 +33,6 @@ pub async fn reunite<T>(
     };
     #[cfg(ui_reject)]
     let _hardware = RadioHardware::reunite(
-        shared,     // ui-error: E0505
         partitions, // ui-error: E0505
     );
     let _ = phy.state();

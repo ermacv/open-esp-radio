@@ -156,7 +156,7 @@ pub use target_port::known_values::known_values;
 pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{calibration, disable_hardware_frequency, rfpll, tx_power};
 pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};
-pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+pub use target_port::{Phy, PhyPlace, PhyTakeDown, Rf, RfClosed, RfOpen, Written, register};
 pub use target_port::{
     execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
     power_off_rf, register_state,

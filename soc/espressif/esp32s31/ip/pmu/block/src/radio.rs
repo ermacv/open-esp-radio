@@ -1,13 +1,9 @@
-//! What the PMU gives the radio: the RF circuits' power, the code by which the modem's clocks are
-//! gated in the active state, and the tie of the baseband's analog bus.
+//! What the PMU gives the radio: the RF circuits' power and the tie of the baseband's analog bus.
 
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::pmu::{
-    PmuRadio, hp_active_icg_modem, hp_active_icg_modem::HpActiveDigIcgModemCode, rf_pwc,
-    rf_pwc::XpdRfCircuit,
-};
+use oer_soc_espressif_esp32s31_pac::pmu::{PmuRadio, rf_pwc, rf_pwc::XpdRfCircuit};
 
-use crate::{ActivePower, Placed, Plls};
+use crate::{ActivePower, ModemGating, Placed, Plls};
 
 #[cfg(test)]
 mod tests;
@@ -72,34 +68,9 @@ impl<P: Placement> RadioSupply<P> {
         self.part.trigger_imm_hp_ck_power_0(|_| {});
     }
 
-    /// Gate the modem's clocks by the code of an active modem, and make it count: the update of the
-    /// modem's gates, then that of the switch.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG, ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP,
-    /// S31_PMU_HEADERS; ESP-IDF 4d80c1b2 `port/esp32s31/pmu_init.c:93-95,137-139`.
-    pub fn gate_as_active(&mut self) {
-        self.gate_by(HpActiveDigIcgModemCode::Active);
-    }
-
-    /// Gate them by the code of a modem that sleeps, its value at power-on.
-    ///
-    /// SOURCE: S31_PMU_HEADERS (the code's reset value 0,
-    /// `HpActiveDigIcgModemCode::Sleep`), ESP_IDF_4D59230D_S31_PMU_ACTIVE_ICG.
-    pub fn gate_as_asleep(&mut self) {
-        self.gate_by(HpActiveDigIcgModemCode::Sleep);
-    }
-
-    fn gate_by(&mut self, code: HpActiveDigIcgModemCode) {
-        self.part.modify_hp_active_icg_modem(|w| {
-            w.set_hp_active_dig_icg_modem_code(code.into());
-        });
-        self.part.trigger_imm_modem_icg_update_dig_icg_modem_en();
-        self.part.trigger_imm_sleep_sysclk_update_dig_icg_switch();
-    }
-
     /// Put the radio's power at its power-on value, whatever it held: the RF
     /// circuits off (`RF_PWC`), the baseband's analog bus off (a bit of `active`'s
-    /// word), the modem's gates by the code of a modem that sleeps. No wait. A program that leaves
+    /// word), the modem's gates by the code of a modem that sleeps (`gating`'s). No wait. A program that leaves
     /// the radio off runs without it then.
     ///
     /// The software reset keeps the PMU's words, the watchdog's does not
@@ -126,19 +97,14 @@ impl<P: Placement> RadioSupply<P> {
     /// step, whatever reset came before; ESP-IDF 0c0ba6b1 for the later loader; ESP-IDF 4d80c1b2
     /// `components/esp_hw_support/port/esp32s31/pmu_param.c:42,133` (`xpd_bb_i2c = 1`,
     /// `icg_modem.code = PMU_HP_ICG_MODEM_CODE_ACTIVE`).
-    pub fn rest(&mut self, active: &mut ActivePower<Plls, P>) {
+    pub fn rest(&mut self, active: &mut ActivePower<Plls, P>, gating: &mut ModemGating<P>) {
         self.cut_rf_circuits();
         active.rest_baseband_i2c();
-        self.gate_as_asleep();
+        gating.gate_as_asleep();
     }
 
     /// The RF circuits' word as it stands: an observation. No operation here reads it to decide.
     pub fn rf_circuits(&self) -> rf_pwc::R {
         self.part.read_rf_pwc()
-    }
-
-    /// The word of the modem's code as it stands, as [`rf_circuits`](Self::rf_circuits).
-    pub fn modem_code(&self) -> hp_active_icg_modem::R {
-        self.part.read_hp_active_icg_modem()
     }
 }

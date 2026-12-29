@@ -1,52 +1,11 @@
-//! Composition of the shared PHY and coexistence parts from the reset root.
+//! The PHY's words inside the MAC's block, which the reset of that block clears.
 #![forbid(unsafe_code)]
-use crate::radio::domain::WifiBusHeld;
-use crate::radio::phy::RadioPhyRegisters;
+use super::registers::PhyPartition;
+use crate::radio::clocks::WifiBusHeld;
 use crate::radio::places::RadioPlaces;
-use oer_portable_machine_mmio::ChipPlaces;
-use oer_portable_machine_mmio::Shut;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 
-/// Shared register ownership held by the radio domain (`RadioDomain`), at
-/// a placement: the chip's, or a host test's journal.
-pub struct SharedRadioRegisters<P: RadioPlaces = ChipPlaces> {
-    pub(crate) radio_phy: RadioPhyRegisters<P>,
-    pub(crate) coexistence: CoexistencePeripherals<P>,
-    pub(crate) shared_radio: SharedBasebandParts<P>,
-}
-
-/// The PHY's grant-protect timer, shut behind the coexistence's clock.
-pub type GrantTimer<C> = Shut<
-    oer_ip_espressif_coex_block::registers::GrantProtect<C>,
-    oer_ip_espressif_coex_block::registers::clocks::Function,
->;
-
-impl<P: RadioPlaces> SharedRadioRegisters<P> {
-    /// Assemble the unique shared parts without accessing registers.
-    pub fn new(
-        radio_phy: RadioPhyRegisters<P>,
-        coexistence: CoexistencePeripherals<P>,
-        shared_radio: SharedRadioPeripherals<P>,
-    ) -> Self {
-        let SharedRadioPeripherals {
-            shared_radio_init_control,
-        } = shared_radio;
-        Self {
-            radio_phy,
-            coexistence,
-            shared_radio: SharedBasebandParts {
-                shared_radio_init_control,
-            },
-        }
-    }
-}
-
-impl<P: RadioPlaces> SharedRadioRegisters<P> {
-    pub const fn radio_phy(&self) -> &RadioPhyRegisters<P> {
-        &self.radio_phy
-    }
-
+impl<P: RadioPlaces> PhyPartition<P> {
     /// Write back, Wi-Fi's register bus open as `wifi` shows, after an `RST_WIFIMAC` pulse, what the block's other
     /// owners keep in it, and Wi-Fi's constants of those same words, so that
     /// each word has one writing context: the radio system's.
@@ -72,34 +31,22 @@ impl<P: RadioPlaces> SharedRadioRegisters<P> {
     /// `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr` and
     /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants). The pair is
     /// `foreign-words` (`tools/vendor/run`).
-    pub(crate) fn write_back_wifi_mac_foreign_words(
+    pub fn write_back_in_the_mac(
         &mut self,
         width: crate::radio::phy::PhyChannelWidth,
         wifi: &WifiBusHeld,
     ) {
-        let parts = &mut self.radio_phy.peripherals;
+        let parts = &mut self.registers.peripherals;
         write_back_wifi_mac_foreign_words(
             &mut parts.phy_frequency_channel_oracle_wifi_mac.opened(wifi),
-            &mut self.shared_radio.shared_radio_init_control.opened(wifi),
+            &mut self.radio_init.opened(wifi),
             &parts.phy_agc_oracle_wifi_bb,
             width,
         );
     }
-
-    pub fn radio_phy_mut(&mut self) -> &mut RadioPhyRegisters<P> {
-        &mut self.radio_phy
-    }
 }
 
-/// The shared baseband word Wi-Fi writes: `RADIO_INIT_CONTROL`.
-pub struct SharedBasebandParts<P: RadioPlaces = ChipPlaces> {
-    pub(crate) shared_radio_init_control: Shut<
-        oer_ip_espressif_wifi_mac_block::registers::RadioInit<P::WifiMac>,
-        oer_ip_espressif_wifi_mac_block::registers::clocks::Bus,
-    >,
-}
-
-/// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`] over its
+/// [`PhyPartition::write_back_in_the_mac`] over its
 /// parts, at any placement.
 pub(crate) fn write_back_wifi_mac_foreign_words<
     M: oer_portable_machine_mmio::Placement,

@@ -52,7 +52,7 @@ use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
 use crate::network::{self, Network, Order, Said};
 use crate::owner::Owner;
-use crate::radio::{self, Identity, PortParts, Radio};
+use crate::radio::{self, Identity, PortParts};
 use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
@@ -302,9 +302,7 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
 };
 
 static WRITER: Place<First, oer_hil_agent::Writer> = Place::new(oer_hil_agent::Writer::new());
-type OfRadio = Next<First>;
-static RADIO: Place<OfRadio, MaybeUninit<Radio>> = Place::new(MaybeUninit::uninit());
-type OfLink = Next<OfRadio>;
+type OfLink = Next<First>;
 static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
 type OfCommands = Next<OfLink>;
 static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Ask, Reply, RadioNotify>>> =
@@ -388,7 +386,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
 
     let (writer, rights) = chip.rights.next();
-    let (radio_place, rights) = rights.next();
     let (link, rights) = rights.next();
     let (commands, rights) = rights.next();
     let (answer, rights) = rights.next();
@@ -437,13 +434,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             identity,
             cycles,
         },
-    ) = radio::split(
-        RADIO.take(radio_place),
-        chip.radio,
-        shares.radio,
-        identity,
-        chip.cycles,
-    );
+    ) = radio::split(chip.radio, shares.radio, identity, chip.cycles);
     let (link, mut session_link) = LINK
         .take(link)
         .write(Link::new(|| RadioNotify::new(pend())))
@@ -491,8 +482,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut phy = MaybeUninit::uninit();
     let phy = PhyPlace::place(
         &mut phy,
-        &mut session.radio,
-        &mut session.right,
+        &mut session.clocks,
+        &mut session.phy,
         &mut session.bus,
         &phy_timer,
     );

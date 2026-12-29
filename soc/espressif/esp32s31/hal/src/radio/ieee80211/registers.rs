@@ -20,11 +20,11 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
     MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
 };
 
-use crate::radio::domain::WifiPowered;
+use crate::radio::clocks::WifiPowered;
 use crate::radio::places::RadioPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
 
-/// There is a MAC with its clocks on, and so the module of Wi-Fi's is held and its power gate is open: a MAC becomes
+/// There is a MAC with its clocks on, and so the module of Wi-Fi's is held and the clock gate of its power's block is open: a MAC becomes
 /// clocked by [`WifiPowered`] alone. It opens what stands beside the MAC: Wi-Fi's words of `MODEM_PWR`
 /// (`CLK_WIFIPWR_EN`) and the baseband's receive block, which shares the clock of the MAC's register bus
 /// (`CLK_WIFI_APB_EN`, HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226).
@@ -187,7 +187,7 @@ impl<M: RadioPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
 }
 
 impl<M: RadioPlaces> RadioAccess<M, Off<M::WifiMac>> {
-    /// Wi-Fi's registers with its clocks on and its power gate open, as `powered` shows. The WDEVPWR
+    /// Wi-Fi's registers with its clocks on, that of its power's block among them, as `powered` shows. The WDEVPWR
     /// bank is closed here, at each coming up: its enable lies outside the reset of the MAC's block,
     /// and that of Wi-Fi's power, so a cause that a run before left open would still stand.
     ///

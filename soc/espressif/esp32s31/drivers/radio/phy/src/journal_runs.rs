@@ -139,7 +139,7 @@ pub(crate) type Journalled<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         'h,
         oer_portable_machine_model::JournalPlaces<'a, A, Unmarked>,
-        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+        oer_soc_espressif_esp32s31_hal::radio::clocks::WithCalibration,
     >;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run

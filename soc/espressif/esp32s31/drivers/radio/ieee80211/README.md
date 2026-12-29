@@ -139,7 +139,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     TBTT and TSF, the access point's TSF), its own banks closed and
     cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
     is entered.
-    The MAC goes to the radio's domain, whose reset of its block ends every
+    The MAC goes to the radio's session, whose reset of its block ends every
     stop.
   - The timers lie outside the reset of the MAC's block. So the registers of a MAC whose core is
     open stop them where they are let go without a halt.

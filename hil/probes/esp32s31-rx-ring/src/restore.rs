@@ -17,9 +17,8 @@
 //! runs nothing and refuses the table.
 
 use crate::phy::{Phy, Place};
-use crate::radio::Radio;
 use oer_hil_services_radio_pair::{RestoreAt, RestoreTable};
-use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
+use oer_soc_espressif_esp32s31_hal::radio::{clocks::RadioClocks, phy::PhyPartition};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// The receiver's observer of its bring-ups, chosen by its build.
@@ -33,7 +32,7 @@ pub(crate) type Observer = Unobserved;
 /// bring-up's, each take-down's, and the table asked for.
 pub(crate) trait Restore: Default {
     /// The radio split, before any request.
-    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus);
+    fn boot(&mut self, clocks: &mut RadioClocks, words: &mut PhyPartition, bus: &mut AnalogBus);
     /// The PHY at rest, its registration next.
     fn before_registration(&mut self, place: &mut Place<'_, '_>);
     /// RF open at `at`.
@@ -51,12 +50,7 @@ pub(crate) struct Unobserved;
 
 #[cfg(not(feature = "restore-fields"))]
 impl Restore for Unobserved {
-    fn boot(
-        &mut self,
-        _radio: &mut Radio,
-        _right: &mut PhyStateRight<ChipPhy>,
-        _bus: &mut AnalogBus,
-    ) {
+    fn boot(&mut self, _clocks: &mut RadioClocks, _words: &mut PhyPartition, _bus: &mut AnalogBus) {
     }
 
     fn before_registration(&mut self, _place: &mut Place<'_, '_>) {}

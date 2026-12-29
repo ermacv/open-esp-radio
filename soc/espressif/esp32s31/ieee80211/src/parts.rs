@@ -1,11 +1,8 @@
 //! The radio as the chip's root gives it, split for its two tasks: the session's, on the application's
 //! level, and the port's, on the radio's.
 
-use core::mem::MaybeUninit;
-
 use oer_ip_espressif_wifi_mac_block::{Addresses as MacAddresses, MacAddress};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_radio_regulatory::{Mbm, PowerLimits};
 use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
@@ -14,22 +11,21 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
-use oer_soc_espressif_esp32s31_hal::radio::domain::{RadioDomain, Reference};
+use oer_soc_espressif_esp32s31_hal::radio::clocks::{RadioClocks, Reference};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiOff;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{MacColdStartConfig, MacDelayEntropy};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_hal::radio::partitions::{ProtocolPartitions, RadioHardware};
+use oer_soc_espressif_esp32s31_hal::radio::partitions::{RadioHardware, RadioPartitions};
+use oer_soc_espressif_esp32s31_hal::radio::phy::PhyPartition;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// What the session owns, everything off.
 pub struct SessionParts {
-    /// The radio's domain, in its place.
-    pub radio: Occupied<'static, RadioDomain>,
-    /// The PHY's right.
-    pub right: PhyStateRight<ChipPhy>,
+    /// The words by which the modem is clocked, for the PHY and for Wi-Fi.
+    pub clocks: RadioClocks,
+    pub phy: PhyPartition,
     /// The analog bus, lent to a registration for its life.
     pub bus: AnalogBus,
     pub sensor: ShutSensor<SensorPlacement>,
@@ -39,26 +35,22 @@ pub struct SessionParts {
     pub wifi: WifiOff,
 }
 
-/// Split the radio between its two tasks, its domain in `place`: the session's parts and the receive
+/// Split the radio between its two tasks: the session's parts and the receive
 /// walker's registers. No register is written.
-pub fn split(
-    place: &'static mut MaybeUninit<RadioDomain>,
-    radio: RadioHardware,
-    reference: Reference,
-) -> (SessionParts, WifiRxDmaRegisters) {
-    let (radio, partitions) = radio.split(place, reference);
-    let ProtocolPartitions {
+pub fn split(radio: RadioHardware, reference: Reference) -> (SessionParts, WifiRxDmaRegisters) {
+    let RadioPartitions {
+        clocks,
+        phy,
         wifi,
-        phy: right,
         analog: bus,
         sensor,
         sensor_supply,
-    } = partitions;
+    } = radio.split(reference);
     let (wifi, walker) = WifiOff::from_partition(wifi);
     (
         SessionParts {
-            radio,
-            right,
+            clocks,
+            phy,
             bus,
             sensor,
             sensor_supply,

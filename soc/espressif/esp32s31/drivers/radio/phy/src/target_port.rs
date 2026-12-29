@@ -21,7 +21,7 @@ pub(crate) mod tracking;
 use crate::{fault::PhyFault, state::PhyState};
 
 mod owner;
-pub use owner::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+pub use owner::{Phy, PhyPlace, PhyTakeDown, Rf, RfClosed, RfOpen, Written, register};
 mod domain;
 pub use domain::register_state;
 
@@ -32,8 +32,8 @@ pub use radio_lifecycle::{
 #[cfg(test)]
 mod journal_tests;
 
-use oer_soc_espressif_esp32s31_hal::radio::domain::{LentGrant, LentRequest};
 use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyAccess};
+use oer_soc_espressif_esp32s31_hal::radio::phy::{LentGrant, LentRequest};
 
 /// The maintaining owner's PHY grant-protect request.
 ///
@@ -58,7 +58,7 @@ const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority =
     oer_soc_espressif_family_radio_coex::priority::<48>().index();
 
 /// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
-/// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::domain::Protecting)).
+/// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::phy::Protecting)).
 pub(crate) struct Arbiter<'c, P: oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces>(
     pub(crate) LentGrant<'c, P>,
 );

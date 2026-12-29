@@ -58,7 +58,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
-use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
+use oer_soc_espressif_esp32s31_hal::radio::clocks::Reference;
 use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
@@ -247,7 +247,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         cycles,
         clock,
     } = found;
-    let (parts, walker) = parts::split(&mut places.domain, radio, reference);
+    let (parts, walker) = parts::split(radio, reference);
     let (link, session_link) = places.link.write(Link::new(&notify)).split();
 
     // The receive side: the ring's buffers first, then the station's own block, then the transmit side's, and the
@@ -436,8 +436,8 @@ impl<T: Table> Session<T> {
             let mut phy = MaybeUninit::uninit();
             let phy = PhyPlace::place(
                 &mut phy,
-                &mut parts.radio,
-                &mut parts.right,
+                &mut parts.clocks,
+                &mut parts.phy,
                 &mut parts.bus,
                 &timer,
             );

@@ -1,17 +1,16 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-use crate::radio::domain::{
-    PhyHardware, WifiBusHeld, WithCalibration, WithPhy, WithoutCalibration,
-};
+use crate::radio::clocks::{WifiBusHeld, WithCalibration, WithPhy};
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::phy::registers::RadioPhyParts;
+use crate::radio::phy::{PhyHardware, WithoutCalibration};
 use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 pub(crate) mod sealed {
 
     use super::RadioPhyRegisters;
-    use crate::radio::domain::{WifiBusHeld, WithPhy};
+    use crate::radio::clocks::{WifiBusHeld, WithPhy};
 
     pub trait SharedPhyAccess {
         /// Where the registers live: the chip's blocks, or a test's memory.
@@ -39,7 +38,7 @@ pub(crate) mod sealed {
         fn wifi_bus(&self) -> &WifiBusHeld;
     }
 
-    impl ShowsWifiBus for crate::radio::domain::WithCalibration {
+    impl ShowsWifiBus for crate::radio::clocks::WithCalibration {
         fn wifi_bus(&self) -> &WifiBusHeld {
             &self.0
         }
@@ -57,7 +56,7 @@ pub(crate) mod sealed {
             &mut self,
         ) -> (
             &mut RadioPhyRegisters<Self::Placement>,
-            &crate::radio::domain::WithCalibration,
+            &crate::radio::clocks::WithCalibration,
         );
     }
 }
@@ -74,7 +73,7 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {}
 pub trait SharedPhyContext: SharedPhyAccess + sealed::SharedPhyContext {}
 
 /// What the PHY calibration module's guard lends
-/// ([`Calibrating`](crate::radio::domain::Calibrating)), its clocks held for the length of the loan:
+/// ([`Calibrating`](crate::radio::phy::Calibrating)), its clocks held for the length of the loan:
 /// an operation that reaches a block which needs them, the baseband's receive block
 /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), is asked of it alone.
 pub trait CalibrationAccess: WifiBusAccess + SharedPhyContext + sealed::CalibrationAccess {}
