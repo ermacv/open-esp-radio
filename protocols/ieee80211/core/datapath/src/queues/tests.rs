@@ -370,3 +370,24 @@ fn the_accounts_are_as_if_each_were_written_at_every_levelling() {
         assert_eq!(queues.peer_served, plain.peer_served);
     }
 }
+
+/// What two sets have of a category together is what their union has of it.
+#[test]
+fn both_sets_of_a_category_are_their_union_s() {
+    let every = || (0..4).flat_map(|peer| WmmUserPriority::ALL.map(|tid| of::<4>(peer, tid)));
+    let (mut one, mut other) = (QueueSet::EMPTY, QueueSet::EMPTY);
+    for (count, queue) in every().enumerate() {
+        if count % 2 == 0 {
+            one.insert(queue);
+        }
+        if count % 3 == 0 {
+            other.insert(queue);
+        }
+    }
+    for category in WmmAccessCategory::ALL {
+        let both: Vec<_> = one.each_of_both(&other, category).collect();
+        let union: Vec<_> = one.clone().both(&other).each_of(category).collect();
+        assert_eq!(both, union);
+        assert!(!both.is_empty());
+    }
+}

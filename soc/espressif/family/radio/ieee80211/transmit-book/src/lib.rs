@@ -379,6 +379,14 @@ enum Buffer<Q, R, M, L> {
     Block,
 }
 
+/// Whom a buffer that is taken is for.
+enum Out<Q> {
+    /// This queue's next frame.
+    For(Q),
+    /// A frame that somebody encodes whole.
+    Encoded,
+}
+
 impl<Q, R, M, L> Buffer<Q, R, M, L> {
     /// The frame that lies in it.
     const fn lies(&self) -> Option<&Lies<R, M, L>> {
@@ -601,9 +609,8 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
         }
     }
 
-    /// The first free buffer is out, as `becomes` says: its memory and its place. `None`: none is
-    /// free.
-    fn take(&mut self, becomes: Buffer<Q, R, M, L>) -> Option<(M, Place<N>)> {
+    /// The first free buffer is out, for `whom`: its memory and its place. `None`: none is free.
+    fn take(&mut self, whom: Out<Q>) -> Option<(M, Place<N>)> {
         if self.free.length == 0 {
             return None;
         }
@@ -611,23 +618,27 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
         let at = place.at();
         self.free.unlink(&mut self.links, None, at);
         let buffer = at.slot(&mut self.buffers);
-        match core::mem::replace(buffer, becomes) {
-            Buffer::Free(memory) => Some((memory, place)),
+        // Looked at in its place first: one that is put back would be copied whole, twice a frame.
+        let Buffer::Free(_) = buffer else {
             // The free list holds free buffers.
-            other @ (Buffer::Lies(_) | Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
-                *buffer = other;
-                None
-            }
-        }
+            return None;
+        };
+        let Buffer::Free(memory) = core::mem::replace(buffer, Buffer::Disowned) else {
+            return None;
+        };
+        *buffer = match whom {
+            Out::For(queue) => Buffer::Lent(queue),
+            Out::Encoded => Buffer::Block,
+        };
+        Some((memory, place))
     }
 
     /// The frame that lies in the buffer at `at`, of `memory`, is the last of the queue at
-    /// `queue`.
-    fn lies(&mut self, queue: Q, at: Index<N>, memory: M, frame: (L, Seal, R))
+    /// `queue`. Its record goes to its place from the engine's answer, by no place between.
+    fn lies(&mut self, queue: Q, at: Index<N>, memory: M, (laid, seal): (L, Seal), record: R)
     where
         Q: TxQueuePlace<QUEUES>,
     {
-        let (laid, seal, record) = frame;
         *at.slot(&mut self.buffers) = Buffer::Lies(Lies {
             memory,
             laid,
@@ -638,24 +649,22 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
     }
 
     /// The frame in the buffer at `at`, which is of `queue`, behind the one at `before`, leaves it,
-    /// and the buffer is free: its record.
-    fn leaves(&mut self, queue: Q, before: Option<Index<N>>, at: Index<N>) -> Option<R>
+    /// and the buffer is free.
+    fn leaves(&mut self, queue: Q, before: Option<Index<N>>, at: Index<N>)
     where
         Q: TxQueuePlace<QUEUES>,
     {
         let buffer = at.slot(&mut self.buffers);
-        match core::mem::replace(buffer, Buffer::Disowned) {
-            Buffer::Lies(Lies { memory, record, .. }) => {
-                self.line(queue, |line, links| line.list.unlink(links, before, at));
-                self.give(at, memory);
-                Some(record)
-            }
+        // As in [`Self::take`].
+        let Buffer::Lies(_) = buffer else {
             // A queue's list holds buffers with a frame.
-            other @ (Buffer::Free(_) | Buffer::Lent(_) | Buffer::Disowned | Buffer::Block) => {
-                *buffer = other;
-                None
-            }
-        }
+            return;
+        };
+        let Buffer::Lies(Lies { memory, .. }) = core::mem::replace(buffer, Buffer::Disowned) else {
+            return;
+        };
+        self.line(queue, |line, links| line.list.unlink(links, before, at));
+        self.give(at, memory);
     }
 
     /// The frames of the queue at `queue`, oldest first: their buffers and
@@ -985,7 +994,7 @@ where
     D: Device<N, BYTES, H, Chain<Q>, K>,
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer> {
-        let (memory, at) = self.book.take(Buffer::Lent(queue)).ok_or(NoBuffer)?;
+        let (memory, at) = self.book.take(Out::For(queue)).ok_or(NoBuffer)?;
         self.book
             .line(queue, |line, _| line.lent = line.lent().increment().to_u8());
         Ok(Room {
@@ -996,7 +1005,7 @@ where
     }
 
     fn lend_block(&mut self) -> Result<Self::Block, NoBuffer> {
-        let (memory, at) = self.book.take(Buffer::Block).ok_or(NoBuffer)?;
+        let (memory, at) = self.book.take(Out::Encoded).ok_or(NoBuffer)?;
         Ok(Block { memory, at })
     }
 
@@ -1011,7 +1020,7 @@ where
         match write(first(memory.as_mut(), length.get())) {
             Ok(LayingBlock { seal, record }) => {
                 let laid = self.device.lay::<I>(at, &mut memory, seal, length);
-                self.book.lies(queue, at, memory, (laid, seal, record));
+                self.book.lies(queue, at, memory, (laid, seal), record);
                 Ok(())
             }
             Err(refused) => {
@@ -1055,7 +1064,7 @@ where
             }
         };
         let laid = self.device.lay::<I>(at, &mut memory, seal, length);
-        self.book.lies(queue, at, memory, (laid, seal, record));
+        self.book.lies(queue, at, memory, (laid, seal), record);
         Ok(())
     }
 
@@ -1243,7 +1252,9 @@ where
             before = Some(at);
             at = at.read(&book.links).at();
         }
-        book.leaves(queue, before, at)
+        let record = at.entry(&book.buffers).lies()?.record;
+        book.leaves(queue, before, at);
+        Some(record)
     }
 
     fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&mut R, &mut [u8])) {

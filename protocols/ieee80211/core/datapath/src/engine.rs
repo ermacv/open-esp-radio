@@ -1990,7 +1990,7 @@ where
         let spares = port.buffers_free().get() > left.saturating_add(S::OWN_BLOCKS);
         let mut rivals = QueueSet::EMPTY;
         // One that holds nothing bars nobody ([`engaged`]).
-        for other in port.held().data.both(&goers.now).each_of(queue.category()) {
+        for other in port.held().data.each_of_both(&goers.now, queue.category()) {
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
             if first != Some(other) && !(spares && self.queues.had_less(queue, other)) {

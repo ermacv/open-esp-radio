@@ -1210,7 +1210,7 @@ where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
     let mut waiting = QueueSet::EMPTY;
-    for queue in port.held().data.both(goes).each_of(category) {
+    for queue in port.held().data.each_of_both(goes, category) {
         if port.queue(queue.list()).waiting().get() != 0 {
             waiting.insert(queue);
         }

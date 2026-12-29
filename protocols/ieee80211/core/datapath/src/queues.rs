@@ -381,6 +381,18 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         core::iter::from_fn(move || taken(&mut left, &tids))
     }
 
+    /// The queues of `category` of both, by peer and TID: what [`Self::both`] has of it, and none of its
+    /// other categories is worked out.
+    pub(crate) fn each_of_both(
+        &self,
+        other: &Self,
+        category: WmmAccessCategory,
+    ) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
+        let tids = tids(category);
+        let mut left = tids.map(|tid| self.of_tid(tid).and(other.of_tid(tid)));
+        core::iter::from_fn(move || taken(&mut left, &tids))
+    }
+
     /// Its queues, by peer and TID.
     pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> + use<PEERS> {
         let mut left = self.0;
