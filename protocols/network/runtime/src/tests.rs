@@ -52,9 +52,9 @@ pub(crate) const AGE: oer_protocols_network_core::Age =
         Some(age) => age,
         None => panic!("it is some time"),
     };
-/// Passes of a test before it counts as spinning.
 /// The blocks that the senders of these tests hold ahead.
 pub(crate) const RESERVE_AHEAD: usize = 16;
+/// Passes of a test before it counts as spinning.
 const POLLS: usize = 100_000;
 const SIZE: usize = 256;
 const BLOCKS: usize = 4;

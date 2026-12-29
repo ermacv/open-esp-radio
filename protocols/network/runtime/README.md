@@ -151,9 +151,9 @@ none. Groups belong to the pool and
 outlive services: the composition names them where it claims the pool (`NewPool::groups`), each
 with its limit, and every service over that pool binds the same `Group` values.
 
-A turn first reads the port's link into the core, then takes commands (four a
+A turn first reads the port's link into the core, then takes commands (32 a
 lane), the returns and received frames (eight), then, once it has
-read them all, asks its producer for offers, chooses work and publishes it (eight,
+read them all, asks its producer for offers, chooses work and publishes it (32,
 over the transmit plan below),
 evicts under memory pressure, then hands results and datagrams back. Each part is bounded, so no lane and no port
 starves the others, and sockets waiting for blocks take turns. Every exit of a
