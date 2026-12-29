@@ -368,7 +368,7 @@ pub mod passes {
     }
 
     pub fn less(at: usize) {
-        let _ = LIES[at].fetch_update(Relaxed, Relaxed, |lies| lies.checked_sub(1));
+        let _ = LIES[at].try_update(Relaxed, Relaxed, |lies| lies.checked_sub(1));
     }
 
     /// A chain of `frames` starts on a free air: of the single things, 8 counts them, 9 those of 28 and
