@@ -33,9 +33,10 @@ const TXIQ_COVER_ITERATIONS: u8 = 7;
 mod procedure;
 #[cfg(test)]
 pub(crate) use procedure::read_dcodes;
+pub use procedure::tx_iq_calibration;
 pub(crate) use procedure::{TX_CAP_BYTE, tx_iq_init, tx_iq_loopback, write_external_dcodes};
 #[cfg(test)]
-pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
+pub(crate) use procedure::{tx_iq_cover, tx_iq_linear_power, tx_iq_mis_power};
 
 /// The linear power of a polarity's tone over the reference's, shifted left by ten: the sum of
 /// `phy_txtone_linear_pwr`'s passes, the vendor's halfword.
