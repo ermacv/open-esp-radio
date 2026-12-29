@@ -465,7 +465,8 @@ fn a_cause_that_rises_behind_any_step_of_a_start_is_told_once() {
             assert_eq!(open, !is_told || stays_open, "step {moment}");
             told.push(is_told);
             made
-        });
+        })
+        .expect("a start makes steps, and ends");
         assert!(cleared < moments);
         assert!(!told[0], "it is cleared with what the ended run left");
         assert!(told[cleared..moments].iter().all(|told| *told), "{told:?}");

@@ -56,19 +56,13 @@ fn somebody_comes_behind_each_step_and_the_run_finds_what_was_done() {
         assert_eq!(*handler.found.borrow(), [1, 1, 1, 2, 2, 2]);
         run.made()
     });
-    assert_eq!(moments, 6);
+    assert_eq!(moments, Ok(6));
     // The run for the moment behind the last step, in which nobody did anything, among them.
     assert_eq!(found, [9, 9, 9, 9, 0, 0, 0]);
 }
 
 #[test]
-#[should_panic(expected = "the run made no step")]
-fn a_run_without_a_step_shows_nothing() {
-    every_moment(|_| 0);
-}
-
-#[test]
-#[should_panic(expected = "the run has no end")]
-fn a_run_that_grows_with_its_moment_ends() {
-    every_moment(|moment| moment + 1);
+fn a_run_without_a_step_or_without_an_end_is_told() {
+    assert_eq!(every_moment(|_| 0), Err(NoMoments::NoStep));
+    assert_eq!(every_moment(|moment| moment + 1), Err(NoMoments::NoEnd));
 }

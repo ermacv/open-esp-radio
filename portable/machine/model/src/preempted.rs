@@ -89,20 +89,27 @@ impl<A: Answers, M: Copy, B: Preempts> Hook for Preempted<'_, A, M, B> {
 /// The most moments that [`every_moment`] runs: a run that grows with the moment would else never end.
 const MOST: usize = 1 << 14;
 
+/// Why a run has no moments to be made for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoMoments {
+    /// It made no step: nothing came between anything.
+    NoStep,
+    /// It makes more steps than a sequence has.
+    NoEnd,
+}
+
 /// `run` for each of its moments, from the first on, until one lies behind its last step. It is given the moment and
 /// answers how many steps it made ([`Preempted::made`]). How many moments there were.
 ///
-/// # Panics
+/// # Errors
 ///
-/// The run makes more steps than a sequence has, or none at all: then nothing came between anything.
-pub fn every_moment(mut run: impl FnMut(usize) -> usize) -> usize {
-    let mut moment = 0;
-    while moment < run(moment) {
-        moment += 1;
-        assert!(moment < MOST, "the run has no end: {moment} moments");
+/// [`NoMoments`]: a test that comes there has shown nothing.
+pub fn every_moment(mut run: impl FnMut(usize) -> usize) -> Result<usize, NoMoments> {
+    match (0..MOST).find(|moment| *moment >= run(*moment)) {
+        None => Err(NoMoments::NoEnd),
+        Some(0) => Err(NoMoments::NoStep),
+        Some(moments) => Ok(moments),
     }
-    assert!(moment > 0, "the run made no step");
-    moment
 }
 
 #[cfg(test)]

@@ -732,7 +732,8 @@ fn an_end_between_any_two_steps_is_told() {
             let point = ask(executor, curve, &check).flatten();
             assert!(point.is_some(), "taken behind step {moment}");
         })
-    });
+    })
+    .expect("the engine makes steps, and ends");
     let products = every_moment(|moment| {
         on(REFERENCE, pace, |executor, curve| {
             executor.taken.set(Some((moment, length)));
@@ -744,7 +745,8 @@ fn an_end_between_any_two_steps_is_told() {
                 "taken behind step {moment}"
             );
         })
-    });
+    })
+    .expect("the engine makes steps, and ends");
     // A product loads its scalar and reads its point beside.
     assert!(products > checks);
 }
