@@ -26,6 +26,10 @@ pub(crate) fn beside_the_soc(root: &Path, path: &str) -> bool {
     let ["ip", vendor, unit, _] = path.split('/').collect::<Vec<_>>()[..] else {
         return false;
     };
+    // A vendor's folder of tests is no unit and has no facts.
+    if unit == "testing" {
+        return false;
+    }
     is_beside_the_soc(&read_toml(
         &root
             .join("ip")
