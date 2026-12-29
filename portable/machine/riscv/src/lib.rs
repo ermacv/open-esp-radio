@@ -352,6 +352,40 @@ pub mod passes {
         (at as u8, row.each_ref().map(|count| count.load(Relaxed)))
     }
 
+    #[expect(unsafe_code, reason = "a measure")]
+    #[unsafe(link_section = ".critical.data.passes")]
+    static WAITS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+
+    /// The first frame was written of those that the radio is not told of.
+    pub fn written() {
+        WAITS[0].store((crate::cycle64().count() as u32) | 1, Relaxed);
+        WAITS[1].store(0, Relaxed);
+    }
+
+    /// The network yields.
+    pub fn yields() {
+        if WAITS[0].load(Relaxed) != 0 {
+            WAITS[1].store(1, Relaxed);
+        }
+    }
+
+    /// It is told: of the single things, 5 and 7 are the longest wait in microseconds, of all and of
+    /// those with a yield in them, 6 how many of these there were, and from 8 on the waits by the
+    /// logarithm of their microseconds.
+    pub fn told() {
+        let from = WAITS[0].swap(0, Relaxed);
+        if from == 0 {
+            return;
+        }
+        let us = (crate::cycle64().count() as u32).wrapping_sub(from) / 320;
+        WORDS[3][5].fetch_max(us, Relaxed);
+        if WAITS[1].load(Relaxed) != 0 {
+            add(3, 6, 1);
+            WORDS[3][7].fetch_max(us, Relaxed);
+        }
+        add(3, 8 + us.max(1).ilog2().min(23) as usize, 1);
+    }
+
     /// The engine took an answer.
     pub fn takes() {
         NOW[1].store(NOW[1].load(Relaxed).wrapping_add(1), Relaxed);

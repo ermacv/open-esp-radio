@@ -116,9 +116,11 @@ fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
     let sent = from_the_station(cx, &joined.socket)?;
     let behind = Network::link(cx, "sent-ends", joined.own)?;
     let now = own_chains(cx)?;
+    let after = own_passes(cx)?;
+    cx.measure("passes-in-all", json!(after[3].to_vec()));
     let rows: Vec<Vec<u32>> = passes
         .iter()
-        .zip(&own_passes(cx)?)
+        .zip(&after)
         .map(|(from, to)| {
             from.iter()
                 .zip(to)

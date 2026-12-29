@@ -34,10 +34,10 @@ use crate::streams::{
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
 /// Commands one turn takes from a lane.
-const TURN_COMMANDS: usize = 32;
+const TURN_COMMANDS: usize = 4;
 /// Frames one turn takes in, and publishes; offers a producer is asked for in
 /// one turn, and its declared works open at once.
-pub(crate) const TURN_FRAMES: usize = 32;
+pub(crate) const TURN_FRAMES: usize = 8;
 /// The most received frames, each of the interface's MTU at the most, that a service reads and may
 /// copy between two looks for a buffer at its port ([`FramePort::lend`]); at a look it writes one
 /// more. Every turn looks, behind its intake, whether or not anything waits.
@@ -313,6 +313,8 @@ pub struct Service<
     X = NoTcp,
     K = (),
 > {
+    /// Frames were written and the port was not told.
+    owes: bool,
     owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, L::Tag, S, X>,
     /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
     /// ([`Service::with_streams`]).
@@ -660,6 +662,7 @@ impl<
         seats: K,
     ) -> Self {
         Self {
+            owes: false,
             owner,
             seats,
             bound: [const { None }; SOCKETS],
@@ -701,6 +704,7 @@ impl<
         K,
     > {
         let Self {
+            owes: _,
             owner,
             seats,
             bound,
@@ -714,6 +718,7 @@ impl<
             diagnostics: (),
         } = self;
         Service {
+            owes: false,
             owner,
             seats,
             bound,
@@ -868,6 +873,7 @@ impl<
         } = opening;
         let mut first = first.into_iter();
         place.write(Self {
+            owes: false,
             owner: owner(brand, interface, pool, tcp),
             seats,
             bound: core::array::from_fn(|_| first.next()),
@@ -1087,6 +1093,8 @@ impl<
                 // The turn left work no wake will name: the next turn
                 // takes it, once the executor had its turn.
                 report(events, || ServiceEvent::Yielded);
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::yields();
                 yield_now().await;
             } else if self.wait(port, clock, events).await == Waited::Nothing {
                 // The wait was over at its first poll, by work or by a time
@@ -1094,6 +1102,8 @@ impl<
                 // and a source that says it is ready for good cannot hold
                 // the executor.
                 report(events, || ServiceEvent::Yielded);
+                #[cfg(target_arch = "riscv32")]
+                oer_portable_machine_riscv::passes::yields();
                 yield_now().await;
             } else {
                 // The wait waited: the next turn follows its wake.
@@ -1470,6 +1480,11 @@ impl<
         let mut frames = 0_usize;
         let mut next = self.raise(port, now, tally);
         let end = loop {
+            let lies = self.lies_in_lanes();
+            // What the lanes have is taken by the next turn, and its buffers wait for it.
+            if next.is_none() && lies != 0 {
+                break PublishEnd::Budget;
+            }
             if frames == TURN_FRAMES {
                 break if next.is_some() {
                     PublishEnd::Budget
@@ -1481,10 +1496,14 @@ impl<
             let filtered = self.local.filtered();
             let local = &mut self.local;
             let fill = |work, tag, data: &mut Payload<'_>| local.fill(now, work, tag, data);
-            next = match self
-                .owner
-                .publish(port, now, next, fill, sits_in(filtered), tally.steps())
-            {
+            next = match self.owner.publish(
+                port,
+                now,
+                next,
+                fill,
+                (sits_in(filtered), lies),
+                tally.steps(),
+            ) {
                 Ok(transmitted) => {
                     moved = true;
                     frames = frames.saturating_add(1);
@@ -1517,10 +1536,28 @@ impl<
             };
         };
         report(events, || ServiceEvent::Published(end));
-        if moved {
+        if moved && !self.owes {
+            self.owes = true;
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::written();
+        }
+        let buffers_out = matches!(end, PublishEnd::NoBuffer | PublishEnd::Chose);
+        if self.owes && (buffers_out || self.lies_in_lanes() == 0) {
+            self.owes = false;
             port.flush();
+            #[cfg(target_arch = "riscv32")]
+            oer_portable_machine_riscv::passes::told();
         }
         end
+    }
+
+    /// How many requests lie in the sockets' lanes.
+    fn lies_in_lanes(&self) -> usize {
+        self.bound
+            .iter()
+            .flatten()
+            .map(|bound| bound.ending.0.requests.len())
+            .sum()
     }
 
     /// Tell the port of all that may go, and the first of it.

@@ -255,7 +255,7 @@ impl<
         now: Instant,
         expected: Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
-        goes: impl Fn(&Demand<B>) -> bool,
+        (goes, lies): (impl Fn(&Demand<B>) -> bool, usize),
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
         let picks = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
@@ -268,7 +268,7 @@ impl<
                     core.first(now, takes, count).map(Demand::grant)
                 })
         };
-        self.fill(port, now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, (&goes, lies), count)
     }
 
     /// Send the granted work and no other, if the port lends a buffer for it now: for a port with
@@ -294,7 +294,7 @@ impl<
                      asked: Asked| {
             Some(grant).filter(|grant| is_for::<P>(asked, grant.goes_to()))
         };
-        self.fill(port, now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, (&goes, 0), count)
     }
 
     /// Fill the next buffer that the port lends with the work that `picks` finds for it.
@@ -307,7 +307,7 @@ impl<
             Asked,
         ) -> Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
-        goes: impl Fn(&Demand<B>) -> bool,
+        (goes, lies): (impl Fn(&Demand<B>) -> bool, usize),
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
         let Self { core, pool } = self;
@@ -326,9 +326,9 @@ impl<
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
                     let next = core.first(now, takes, count).map(Demand::grant);
-                    let more = next
-                        .as_ref()
-                        .map_or(More::NONE, |next| More::of(core.source_of(next)));
+                    let runs = next.as_ref().map_or(0, |next| core.source_of(next));
+                    let lies = u8::try_from(lies).unwrap_or(u8::MAX);
+                    let more = More::of(runs.saturating_add(lies));
                     sent = Ok(Transmitted {
                         ended,
                         goes_next: next,
