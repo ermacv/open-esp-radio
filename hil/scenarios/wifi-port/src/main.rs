@@ -29,7 +29,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
+    Case {
+        name: "defers",
+        run: defers,
+    },
     Case {
         name: "paces",
         run: paces,
@@ -418,6 +422,47 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
         relay_at(cx, rate, name, Beside::Nothing)?;
     }
     // Each side has as many buffers as it had, whichever they are.
+    all_stop(cx)
+}
+
+/// tasks/757-15: whether a sender waits for the end of another's long frame: `long` sends at HT MCS 0
+/// with no pause, `short` a frame in 2 ms to another board.
+fn defers(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    relayed(cx, Traffic::Plain)?;
+    let rate_of = |cx: &mut Cx<'_>, role: &str, rate: Rate| -> Result<(), Failure> {
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("defers: {role}: {set:?}"))
+    };
+    let send = |to: u8, frames: u16, micros: Option<u16>| Send {
+        to,
+        first: 0,
+        frames,
+        pace: micros.map_or(Pace::AtOnce, |micros| Pace::Every { micros }),
+        category: Category::BestEffort,
+    };
+    // Who sends the long ones, to which link of its; who the short ones.
+    for (long, to, short) in [("b", 0, "c"), ("c", 0, "b"), (AP, 0, "c"), (AP, 1, "b")] {
+        for (rate, name) in [(Rate::Ofdm24M, "ofdm-24m"), (Rate::HtMcs7, "ht-mcs7")] {
+            rate_of(cx, long, Rate::HtMcs0)?;
+            rate_of(cx, short, rate)?;
+            for round in 0..12 {
+                for role in boards() {
+                    take(cx, role)?;
+                }
+                let longs = cx.device(long)?.post(send(to, FRAMES, None))?;
+                let shorts = cx.device(short)?.call(send(0, 20, Some(2_000)), STEP)?;
+                let shorts = settled(short, shorts)?;
+                let longs = cx.device(long)?.wait(longs, STEP)?;
+                let longs = settled(long, longs)?;
+                keep(
+                    cx,
+                    short,
+                    &format!("defers/{long}-long/{short}-{name}/{round}/lost"),
+                    &(shorts.lost, longs.lost),
+                );
+            }
+        }
+    }
     all_stop(cx)
 }
 
