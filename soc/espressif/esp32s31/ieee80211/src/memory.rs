@@ -123,12 +123,17 @@ pub const LENT: usize = if CHAIN + 4 < BUFFERS - OWN {
 } else {
     BUFFERS - OWN
 };
-/// The received units that the network has at once, and its places to copy into: two MSDUs of 1 500 octets
-/// for each long place, since an A-MSDU is copied whole or not at all.
-pub const UNITS: usize = 4;
+/// How many units of a PPDU come for one interrupt.
+const TOLD: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
+/// The received units that the network has at once: as many as a pass brings, so that hardly any is copied for want
+/// of a cell, and four at the least. With four for a pass of eight 12 of a hundred were copied, and with eight none
+/// of a hundred.
+pub const UNITS: usize = if TOLD as usize > 4 { TOLD as usize } else { 4 };
+/// Its places to copy into: two MSDUs of 1 500 octets for each long place, since an A-MSDU is copied whole or not
+/// at all.
+pub const COPIES: usize = 2 * LONG;
 /// The received units that the controller has at once.
 pub(crate) const HEARD: usize = 4;
-pub const COPIES: usize = 2 * LONG;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 
 oer_portable_memory_dma::arena! {
@@ -223,7 +228,7 @@ impl<'h, T: Table> PortTypes for PortOf<'h, T> {
     type Notify = T::Notify;
     type Platform = Sources;
     type Targets = PhyTargets;
-    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
 }
 
 /// The port's parts, which every installation's port borrows.

@@ -21,6 +21,10 @@ With the feature `speed` the image counts the chains that the station sent, keep
 and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
 the image.
 
+**Its radio's memory is its manifest's choice**: a window and a chain of 32 frames and a ring of 32. With the feature
+`small` they are 4, 4 and 8, and the socket of UDP has 8 datagrams: the least that joins and carries traffic both
+ways without losing a frame that it acknowledged.
+
 No number of the radio is tuned: they are in `settings.rs`, as an application has them. A connect that comes to
 nothing three times is told; the host asks again.
 
