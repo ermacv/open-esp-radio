@@ -84,7 +84,7 @@ fn alone(sends: Single<LegacyRate, PhyRate>, protection: Protection) -> MacTxPro
             .map(|rate| on.legacy(rate), |rate| on.rate(rate).unwrap())
             .in_bss(BssColor::new(37).unwrap());
         let psdu = TxPsdu::<64>::of(Length::constant::<24>(), TxMic::Ccmp128);
-        single::<ModelCaps, 64>(ppdu, psdu, protection, SETTINGS, &powers())
+        single::<ModelCaps, 64>(ppdu, psdu).program(protection, SETTINGS, &powers())
     })
 }
 
@@ -106,7 +106,9 @@ fn aggregate_at(rate: PhyRate, protection: Protection) -> MacTxProgram {
             octets: PsduOctets::new(1_000),
             count: THREE,
         };
-        aggregate(&ppdu, ampdu, protection, SETTINGS, &powers())
+        burst(&ppdu)
+            .of(ampdu)
+            .program(protection, SETTINGS, &powers())
     })
 }
 

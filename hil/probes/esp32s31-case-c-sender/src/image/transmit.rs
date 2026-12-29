@@ -202,7 +202,7 @@ const PLACE: usize = BUFFERS * SenderTx::SIZE;
 pub(super) type TxBuffer = TxRoom<SenderTx, PLACE, BYTES>;
 type Installation = TxInstallation<SenderTx, PLACE, BUFFERS, BYTES>;
 /// The device's place.
-pub(super) type Air = TxAir<Chain<Queue>>;
+pub(super) type Air = TxAir<Chain<Queue>, BUFFERS>;
 /// The book's queues are the engine's: a TID each.
 type Queue = TxList<1>;
 const TX_LISTS: usize = Queue::COUNT;
@@ -563,7 +563,7 @@ impl<'id> Sender<'_, 'id> {
             .ok_or((tx_phase::END, 0))?;
         loop {
             let settled = self.with_port(access.transmit(), timer, |port, _| {
-                port.settle(|_, sent| Settling::new(sent, keep))
+                port.settle(|_| None, |_, sent| Settling::new(sent, keep))
             });
             if let Some(settled) = settled {
                 if bytes == Compared::Yes {
@@ -611,7 +611,7 @@ impl<'id> Sender<'_, 'id> {
         self.with_port(mac.retiring(), counter, |port, _| {
             for _ in 0..BUFFERS {
                 if port
-                    .settle(|_, sent| Settling::new(sent, Keep::Never))
+                    .settle(|_| None, |_, sent| Settling::new(sent, Keep::Never))
                     .is_none()
                 {
                     break;
@@ -667,6 +667,10 @@ impl Settlement<Record> for Settling {
             Keep::Never => Delivery::Leaves,
             Keep::Once => Delivery::Kept,
         }
+    }
+
+    fn left(&mut self, record: &mut Record) {
+        let _ = self.frame(record);
     }
 
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {

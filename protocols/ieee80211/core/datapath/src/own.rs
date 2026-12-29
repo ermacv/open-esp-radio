@@ -303,6 +303,10 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
         }
     }
 
+    fn left(&mut self, record: &mut Frame) {
+        self.came = self.settle(record);
+    }
+
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // The Retry bit is of data and management frames: a control frame has none (IEEE Std
         // 802.11-2024, 9.2.4.1.6).

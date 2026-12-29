@@ -196,7 +196,7 @@ fn unanswered(protection: Protection) -> TxEstimate {
 }
 
 /// One transmission of `psdu` at `rate` behind `protection`, with its `response`.
-fn transmission(
+pub(crate) fn transmission(
     (rate, protection): (PhyRate, Protection),
     psdu: PsduOctets,
     response: TxResponse,

@@ -19,7 +19,9 @@ use core::num::NonZeroU16;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Single, TxTypes};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, Behind, BlockAckSnr, CHAIN_FRAMES, Frames, Single, SingleResponse, Start, TxTypes,
+};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, BlockAckReport, ChainKey, DataPlanePort, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, PairwiseAt, PortBase, PortRates, Sent, SentOf, Settlement,
@@ -585,6 +587,24 @@ where
         self.settled(record)
     }
 
+    fn left(&mut self, record: &mut Frame) {
+        // The one who let the ready chain go found the link current and the frame acknowledged.
+        let _: Index<CHAIN_FRAMES> = self.goes(record);
+        let tries = match &self.sent {
+            Sent::Single { .. } => record.tries().single(Tried::Sent, 1),
+            Sent::Aggregate { .. } => record.tries().aggregate(Tried::Sent, 1),
+        };
+        let tally = &mut self.tally;
+        if record.reached_air() {
+            tally.transmission = Transmission::Retried;
+        }
+        record.what = What::Msdu(tries);
+        tally.miss = Miss::Counts;
+        tally.sent = tries.sent();
+        tally.delivered = tally.delivered.saturating_add(1);
+        tally.moves = tally.moves.left(record.sequence);
+    }
+
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // A transmission of the frame went without its ACK: its next send
         // is a retransmission (IEEE Std 802.11-2024, 9.2.4.1.6). A frame
@@ -610,8 +630,8 @@ where
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
-    /// The chain's next frame: whether it leaves.
-    fn settled(&mut self, record: &mut Frame) -> Delivery {
+    /// The chain's next frame is counted, and its octets: its position in the chain.
+    fn goes(&mut self, record: &Frame) -> Index<CHAIN_FRAMES> {
         let tally = &mut self.tally;
         // A chain has no more.
         let position = Index::residue(usize::from(tally.went));
@@ -627,6 +647,13 @@ where
                 Psdu::Aggregate(AmpduLength::of_head(record.psdu))
             }
         };
+        position
+    }
+
+    /// The chain's next frame: whether it leaves.
+    fn settled(&mut self, record: &mut Frame) -> Delivery {
+        let position = self.goes(record);
+        let tally = &mut self.tally;
         let (now, edca) = match self.settling {
             Settling::Running { now, edca } => (now, edca),
             Settling::Resting => {
@@ -951,6 +978,13 @@ enum End<A, B> {
 }
 
 impl<A: Settlement<Frame>, B: Settlement<Frame>> Settlement<Frame> for End<A, B> {
+    fn left(&mut self, record: &mut Frame) {
+        match self {
+            Self::Data(end) => end.left(record),
+            Self::Own(end) => end.left(record),
+        }
+    }
+
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         match self {
             Self::Data(end) => end.frame(record),
@@ -985,7 +1019,8 @@ pub(crate) struct OwnReads<S, C> {
 /// `None` while no chain ended. What the engine wrote itself is settled as `own` says. `current` gives a record's
 /// link while that still holds; `budget` the transmissions a single's retry plan makes, as
 /// the policy gives it now (the plan is asked at each publication, and its
-/// end at the settlement, so both read the plan as it is then).
+/// end at the settlement, so both read the plan as it is then). `next` says whether the chain that is
+/// ready behind it goes first ([`TxPort::settle`]).
 pub(crate) fn settle_one<
     'id,
     'e,
@@ -1005,6 +1040,7 @@ pub(crate) fn settle_one<
     current: C,
     budget: T,
     own: OwnReads<OS, OC>,
+    next: impl FnOnce(Behind<'_, TxList<PEERS>, Frame, SentOf<P>>) -> Option<Start<P::Caps>>,
     events: &'e mut E,
 ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, PEERS>>
 where
@@ -1024,7 +1060,7 @@ where
         settling: own_settling,
         manner,
     } = own;
-    let end = port.settle(|list, sent: SentOf<P>| match list {
+    let end = port.settle(next, |list, sent: SentOf<P>| match list {
         TxList::Data(queue) => End::Data(ChainEnd::new(
             queue,
             sent,
@@ -1044,6 +1080,59 @@ where
         End::Data(end) => Settled::Data(end.ended()),
         End::Own(end) => Settled::Own(end.ended()),
     })
+}
+
+/// Whether each frame of the chain `ended` was acknowledged, as its settlement would read `sent`: of a
+/// frame alone its ACK; of an aggregate a BlockAck that names each and says nothing of a number that
+/// never went. `holds` is what its link says of its first frame.
+///
+/// The numbers of the chain are a run: one with a gap, as a retry leaves, is settled first.
+pub(crate) fn whole<K, B, D, Q>(
+    ended: &Frames<'_, Q, Frame>,
+    sent: &Sent<K, B, D>,
+    holds: Holds,
+) -> bool {
+    if !matches!(ended.head.what, What::Msdu(_))
+        || holds.under == Under::Ended
+        || holds.miss != Miss::Counts
+    {
+        return false;
+    }
+    match sent {
+        Sent::Single { outcome, .. } => matches!(
+            outcome,
+            TxOutcome::Ended(SingleEnd::Delivered(SingleResponse::Ack(_)))
+        ),
+        Sent::Aggregate {
+            outcome: TxOutcome::Ended(AggregateEnd::Delivered { report, .. }),
+            ..
+        } => {
+            let Believes::UpTo(newest) = holds.believes else {
+                return false;
+            };
+            let first = ended.head.sequence;
+            let run = usize::from(first.forward_distance(ended.last.sequence)).saturating_add(1);
+            // Where the chain's first bit lies in the bitmap; past it for a number before its start.
+            let at = usize::from(report.start_sequence.forward_distance(first));
+            let all = FrameSet::prefix(ended.count).bits();
+            // The bitmap from its bit `at` on; the two questions of it are shifts, and no walk.
+            let bits = |at: usize| {
+                let at = u32::try_from(at).unwrap_or(u32::MAX);
+                report.bitmap.checked_shr(at).unwrap_or(0)
+            };
+            run == ended.count.get()
+                && at.saturating_add(run) <= CHAIN_FRAMES
+                && bits(at) & all == all
+                && matches!(Told::of(*report, newest), Told::OfThem(_))
+                // None of a number that did not go.
+                && bits(usize::from(
+                    report
+                        .start_sequence
+                        .forward_distance(newest.wrapping_add(1)),
+                )) == 0
+        }
+        Sent::Aggregate { .. } => false,
+    }
 }
 
 /// Withdraw every frame of `queue` that waits, each lost as left behind: at

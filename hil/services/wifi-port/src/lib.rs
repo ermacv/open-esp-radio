@@ -477,6 +477,25 @@ pub struct Settled {
     pub aggregates: u16,
     /// The most frames that one of them had.
     pub longest: u16,
+    /// What became of the chains that were made ready behind another.
+    pub next: Next,
+}
+
+/// The chains of one [`Send`] that were made ready behind the one on the air. Each that did not go cost
+/// its making and was made anew. Those of which nothing else is told were taken back by a change of
+/// what they were made of.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Next {
+    /// They were ready.
+    pub ready: u16,
+    /// They went, before the settlement of the one ahead.
+    pub went: u16,
+    /// A frame of the one ahead was not acknowledged.
+    pub missed: u16,
+    /// The one ahead had no answer, or did not go.
+    pub unanswered: u16,
+    /// Something went before them, or they might not go then.
+    pub held: u16,
 }
 
 /// What became of a [`Send`].

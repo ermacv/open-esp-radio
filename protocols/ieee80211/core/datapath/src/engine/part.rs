@@ -37,19 +37,19 @@ use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, RateLesson,
     Starting,
 };
-use crate::queues::{OwnList, QueueSet, TxList, TxQueues};
+use crate::queues::{AirTime, OwnList, QueueSet, TxList, TxQueues};
 use crate::record::{
     Attempt, Ended, Frame, GivenUp, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled,
-    Settling, What, settle_one,
+    Settling, What, settle_one, whole,
 };
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OnChannel,
-    OpenGate, PairwiseSlot, PortBase, QueueNow, ReceivePort, Single, Station, Stopped, TxContender,
-    TxTypes, UnitHandle,
+    AccessPoint, Behind, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan,
+    OnChannel, OpenGate, PairwiseSlot, PortBase, Prepared, QueueNow, ReceivePort, SentOf, Single,
+    Station, Stopped, TxContender, TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
@@ -538,16 +538,33 @@ pub trait Parts<
         E: EventSink<DataEvent>,
         D: BackoffSource;
 
-    /// Settle the first chain the port ended, by the BSS and the link of the part its queue
-    /// is of ([`DataPlane::completed`]).
-    fn completed<E>(
+    /// Make the frames of `queue` that wait ready behind the chain that its hardware queue has out
+    /// ([`DataPlane::prepare`]). Of the group's none is.
+    fn prepare<D>(
         &mut self,
         port: &mut P,
-        now: Instant,
-        events: &mut E,
-    ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, PEERS>>
+        queue: QueueId<PEERS>,
+        starting: &mut Turns<'_, D>,
+    ) -> Prepared
     where
-        E: EventSink<DataEvent>;
+        D: BackoffSource;
+
+    /// What an attempt of `queue`'s last aggregate costs the air; none where it is not known.
+    fn costs(&self, queue: QueueId<PEERS>) -> Option<AirTime>;
+
+    /// Settle the first chain the port ended, by the BSS and the link of the part its queue
+    /// is of ([`DataPlane::completed`]). The chain that is ready behind it goes first, where its queue
+    /// is one of `may` and each frame of the ended one was acknowledged.
+    fn completed<E, D>(
+        &mut self,
+        port: &mut P,
+        may: &QueueSet<PEERS>,
+        starting: &mut Turns<'_, D>,
+        events: &mut E,
+    ) -> Option<Completed<P::Ack, P::BlockAck, P::Denial, PEERS>>
+    where
+        E: EventSink<DataEvent>,
+        D: BackoffSource;
 
     /// Write `peer`'s key that waits, once its air is quiet: what was written last. `None` when
     /// none waits, its air is not quiet, or the data does not flow.
@@ -702,6 +719,28 @@ pub trait Parts<
 
     /// The earliest deadline of the receive agreements of the interfaces whose data flows.
     fn deadline(&self) -> Option<Instant>;
+}
+
+/// A settled chain, and what became of the one that was ready behind it.
+pub struct Completed<K, B, D, const PEERS: usize> {
+    pub settled: Settled<K, B, D, PEERS>,
+    pub next: NextIs<PEERS>,
+}
+
+/// What a settlement did of the chain that was ready behind the one it settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NextIs<const PEERS: usize> {
+    /// It was not asked about: none was ready, or the one ahead had no answer.
+    NotAsked,
+    /// It is on the air, this queue's, its last frame's number this.
+    Went(
+        QueueId<PEERS>,
+        oer_protocols_ieee80211_wire::sequence::SequenceNumber,
+    ),
+    /// The one ahead was not acknowledged whole.
+    Missed,
+    /// It may not go now, or a frame of it outlived its time.
+    Held,
 }
 
 /// The answer of a station alone, which has no group.
@@ -1018,17 +1057,109 @@ macro_rules! of_one_part {
             )
         }
 
-        fn completed<E>(
+        fn prepare<D>(
             &mut self,
             port: &mut P,
-            now: Instant,
+            queue: QueueId<$peers>,
+            starting: &mut Turns<'_, D>,
+        ) -> Prepared
+        where
+            D: BackoffSource,
+        {
+            $at!(
+                self,
+                queue.peer(),
+                |part, own| {
+                    let order = Order {
+                        form: Form::Fits,
+                        rule: part.rule.is(),
+                        key: own.index().entry(&part.keys).installed(),
+                    };
+                    port.on_channel(|port, on| {
+                        let mut starting = Starting {
+                            now: starting.now,
+                            rates: &mut Minted::new(on),
+                            draws: &mut *starting.draws,
+                        };
+                        part.plane
+                            .prepare(port, own.queue(queue.tid()), order, &mut starting)
+                    })
+                },
+                |_ap, _group| Prepared::Nothing
+            )
+        }
+
+        fn costs(&self, queue: QueueId<$peers>) -> Option<AirTime> {
+            $at!(
+                self,
+                queue.peer(),
+                |part, own| part
+                    .plane
+                    .linked(own)
+                    .and_then(|linked| linked.costs(queue.category())),
+                |_ap, _group| None
+            )
+        }
+
+        fn completed<E, D>(
+            &mut self,
+            port: &mut P,
+            may: &QueueSet<$peers>,
+            starting: &mut Turns<'_, D>,
             events: &mut E,
-        ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, $peers>>
+        ) -> Option<Completed<P::Ack, P::BlockAck, P::Denial, $peers>>
         where
             E: EventSink<DataEvent>,
+            D: BackoffSource,
         {
             let channel = port.channel();
             let parts = &*self;
+            let Turns { now, draws } = starting;
+            let now = *now;
+            let mut next = NextIs::NotAsked;
+            let goes = |behind: Behind<'_, TxList<$peers>, Frame, SentOf<P>>| {
+                let (TxList::Data(ended), TxList::Data(ready)) =
+                    (behind.ended.queue, behind.ready.queue)
+                else {
+                    next = NextIs::Held;
+                    return None;
+                };
+                let holds = $at!(
+                    parts,
+                    ended.peer(),
+                    |part, own| part.current(own.queue(ended.tid()), behind.ended.head),
+                    |_ap, _group| None
+                );
+                if !holds.is_some_and(|holds| whole(&behind.ended, behind.sent, holds)) {
+                    next = NextIs::Missed;
+                    return None;
+                }
+                let role = $at!(
+                    parts,
+                    ended.peer(),
+                    |_part, own| own.role(),
+                    |_ap, _group| VifRole::AccessPoint
+                );
+                let start = $at!(
+                    parts,
+                    ready.peer(),
+                    |part, own| Some(own).filter(|_| may.has(ready)).and_then(|own| part
+                        .plane
+                        .starts(
+                            own.queue(ready.tid()),
+                            &behind.ready,
+                            role,
+                            now,
+                            &mut **draws
+                        )),
+                    |_ap, _group| None
+                );
+                next = match start {
+                    Some(_) => NextIs::Went(ready, behind.ready.last.sequence),
+                    None => NextIs::Held,
+                };
+                start
+            };
             let settled = settle_one(
                 port,
                 |queue| {
@@ -1060,17 +1191,21 @@ macro_rules! of_one_part {
                     settling: |role| parts.own_settling(role, now),
                     manner: |role, record: &Frame| parts.own_manner(role, record),
                 },
+                goes,
                 events,
             )?;
             let ended = match settled {
                 Settled::Data(ended) => ended,
                 Settled::Own(ended) => {
                     self.own_ended(ended, now);
-                    return Some(Settled::Own(ended));
+                    return Some(Completed {
+                        settled: Settled::Own(ended),
+                        next,
+                    });
                 }
             };
             let queue = ended.queue;
-            Some(Settled::Data($at!(
+            let settled = Settled::Data($at!(
                 self,
                 queue.peer(),
                 |part, own| {
@@ -1103,7 +1238,22 @@ macro_rules! of_one_part {
                         ..ended
                     }
                 }
-            )))
+            ));
+            // Behind the settlement of the one ahead, which reads which chain was given last.
+            if let NextIs::Went(queue, last) = next {
+                $at!(
+                    self,
+                    queue.peer(),
+                    |part, own| {
+                        if let Some(linked) = part.plane.linked_mut(own) {
+                            linked.next_went(queue.category(), last);
+                        }
+                    },
+                    |_ap, _group| ()
+                );
+                self.data_went(queue.category());
+            }
+            Some(Completed { settled, next })
         }
 
         fn write_key<E: EventSink<DataEvent>>(

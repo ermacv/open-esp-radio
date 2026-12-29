@@ -115,6 +115,8 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
+use crate::engine::part::{Completed, NextIs};
+use crate::events::NextChain;
 use crate::events::{DataEvent, DataLoss};
 use crate::heard::{Heard, Stranger, Units};
 use crate::names;
@@ -126,7 +128,7 @@ use crate::plane::{
     BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, Publishing, TxWindow,
     Withdrawn, rest_chains, withdraw_queue,
 };
-use crate::queues::{QueueId, QueueSet, TxList, TxQueues, precedence};
+use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence};
 use crate::record::{Attempt, Settled, What, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
 
@@ -1953,6 +1955,9 @@ where
         // Behind the loop: in it the last buffer of a named TID may come back unused, or its
         // last frame go, and no other call would find its number.
         self.parts.drained(turn.port);
+        if self.data == Data::Flowing {
+            self.makes_ready(turn, &mut goers);
+        }
         rest
     }
 
@@ -2180,19 +2185,143 @@ where
         (did, again)
     }
 
-    /// Settle every chain the port ended.
+    /// Settle every chain the port ended, a chain that is ready behind one going first where it may.
     fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
-        // A chain a hardware queue at most.
-        for _ in WmmAccessCategory::ALL {
-            let ended = self.parts.completed(turn.port, turn.now, turn.events);
-            match ended {
-                None => break,
-                Some(Settled::Data(ended)) => {
+        let ready = WmmAccessCategory::ALL
+            .map(|category| turn.port.ready(TxContender::Category(category)))
+            .map(|list| list.and_then(TxList::data));
+        let may = self.may_go_next(turn, ready);
+        // The chains that are out now, one a hardware queue: one that goes behind an end here has its own
+        // in a later section.
+        let out = CONTENDERS
+            .into_iter()
+            .filter(|contender| turn.port.air(*contender) == HardwareIs::Out)
+            .count();
+        for _ in 0..out {
+            let mut starting = Turns {
+                now: turn.now,
+                draws: &mut *turn.draws,
+            };
+            let completed = self
+                .parts
+                .completed(turn.port, &may, &mut starting, turn.events);
+            let Some(Completed { settled, next }) = completed else {
+                break;
+            };
+            let category = match settled {
+                Settled::Data(ended) => {
                     self.queues.charge(ended.queue, ended.cost);
+                    ended.queue.category()
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
                 // of the air has it.
-                Some(Settled::Own(_)) => {}
+                Settled::Own(_) => continue,
+            };
+            let of_it = |queue: &QueueId<PEERS>| queue.category() == category;
+            if ready.into_iter().flatten().any(|queue| of_it(&queue)) {
+                let next = match next {
+                    NextIs::NotAsked => NextChain::Unanswered,
+                    NextIs::Went(..) => NextChain::Went,
+                    NextIs::Missed => NextChain::Missed,
+                    NextIs::Held => NextChain::Held,
+                };
+                report(turn.events, || DataEvent::NextChain(next));
+            }
+        }
+    }
+
+    /// The queues of `ready` whose chain may go now: what a publication asks before it, asked as the
+    /// chain ahead has ended and remembered from nowhere. Nothing goes before their data: no beacon,
+    /// no window of the group, no frame of the engine's own; their peer listens; the gate is open.
+    fn may_go_next<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &Turn<'_, P, X>,
+        ready: [Option<QueueId<PEERS>>; 4],
+    ) -> QueueSet<PEERS> {
+        let mut may = QueueSet::EMPTY;
+        let mut ready = ready.into_iter().flatten().peekable();
+        if ready.peek().is_none()
+            || self.data != Data::Flowing
+            || !matches!(self.gate.now(), GateNow::Open(_))
+            || self.parts.own_frames(turn.port) == OwnFrames::Lie
+            || self.parts.goes(names::group()) == Goes::First
+        {
+            return may;
+        }
+        let behind = self.parts.behind(turn.port);
+        for queue in ready {
+            if self.parts.goes(queue.peer()) == Goes::All && !behind.has(queue) {
+                may.insert(queue);
+            }
+        }
+        self.parts.rest_behind(&mut may, turn.now);
+        may
+    }
+
+    /// Of each category with a chain on the air and none ready behind it, make the next publication
+    /// ready when it lies whole: when nothing that the network answers or is granted would make it
+    /// longer. A shorter one waits for the intake.
+    ///
+    /// **Whose turn it is** the accounts say among all that have something to go, one whose frames the
+    /// network still holds too, with the chain on the air taken as charged already. One who comes to
+    /// have less air behind this waits for one chain more, as behind a chain that was published.
+    fn makes_ready<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+        goers: &mut Goers<PEERS>,
+    ) {
+        for category in WmmAccessCategory::ALL {
+            let contender = TxContender::Category(category);
+            let held = turn.port.held().data;
+            // It is whole when frames of it wait, no buffer is out for more, and none is to be lent.
+            let gathered = |queue: QueueId<PEERS>| {
+                let now = turn.port.queue(queue.list());
+                now.waiting().get() != 0 && now.lent.get() == 0
+            };
+            if turn.port.air(contender) == HardwareIs::Free
+                || turn.port.ready(contender).is_some()
+                || !held.each_of(category).any(gathered)
+            {
+                continue;
+            }
+            self.goers_behind(goers, turn.port);
+            if goers.first().is_some() {
+                return;
+            }
+            let (asking, _) = self.asking(turn.port, goers);
+            let mut among = QueueSet::EMPTY;
+            for queue in asking.each_of(category) {
+                among.insert(queue);
+            }
+            let mut out = held
+                .each_of(category)
+                .filter(|queue| turn.port.queue(queue.list()).out.get() != 0);
+            let next = match out.next() {
+                Some(out) if among.each().nth(1).is_some() => {
+                    self.queues.level(&asking);
+                    let cost = self.parts.costs(out);
+                    self.queues.least_air_behind(&among, (out, cost))
+                }
+                Some(_) | None => self.queues.least_air(&among),
+            };
+            let Some(queue) = next.filter(|queue| {
+                gathered(*queue)
+                    && self.parts.goes(queue.peer()) == Goes::All
+                    && self
+                        .parts
+                        .may_lend(turn.port, &QueueSet::EMPTY, *queue)
+                        .is_none()
+            }) else {
+                continue;
+            };
+            let mut starting = Turns {
+                now: turn.now,
+                draws: &mut *turn.draws,
+            };
+            if self.parts.prepare(turn.port, queue, &mut starting)
+                == oer_protocols_ieee80211_contracts_lower_mac::Prepared::Ready
+            {
+                report(turn.events, || DataEvent::NextChain(NextChain::Ready));
             }
         }
     }
@@ -3047,7 +3176,7 @@ where
         let window = TxWindow::new(number, size);
         let plane = &mut engine.part_mut().plane;
         if let Some(linked) = plane.linked_mut(peer) {
-            linked.agreement(tid, window);
+            linked.agreement(tid, window, turn.port);
         }
         engine.unhold(peer, turn)
     }

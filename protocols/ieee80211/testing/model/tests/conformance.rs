@@ -132,6 +132,10 @@ impl<R> Settlement<R> for Leave {
         Delivery::Leaves
     }
 
+    fn left(&mut self, record: &mut R) {
+        let _ = self.frame(record);
+    }
+
     fn retry(&mut self, _record: &R, _mpdu: &mut [u8]) {}
 }
 
@@ -290,10 +294,13 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn settle(&mut self) -> Option<(WmmAccessCategory, suite::Acknowledged)> {
         self.port
-            .settle(|category, sent| Leave {
-                category,
-                acknowledged: acknowledged(&sent),
-            })
+            .settle(
+                |_| None,
+                |category, sent| Leave {
+                    category,
+                    acknowledged: acknowledged(&sent),
+                },
+            )
             .map(|leave| (leave.category, leave.acknowledged))
     }
     fn lend(&mut self, what: suite::Lent) {
@@ -1189,10 +1196,13 @@ fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, key: Option<Ch
 fn settle_one(model: &mut TxModel<'_>) -> Option<WmmAccessCategory> {
     model
         .port
-        .settle(|category, _sent| Leave {
-            category,
-            acknowledged: suite::Acknowledged::No,
-        })
+        .settle(
+            |_| None,
+            |category, _sent| Leave {
+                category,
+                acknowledged: suite::Acknowledged::No,
+            },
+        )
         .map(|leave| leave.category)
 }
 

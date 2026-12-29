@@ -442,6 +442,10 @@ pub trait GatePort<'id>: PortBase<'id> {
 /// keys and its agreements. Each answers at once, lent its slot's right by the
 /// slot's place ([`KeyPlace`], [`GroupPlace`], [`AgreementPlace`]); the engine
 /// orders them against what is on the air.
+///
+/// A key written or removed takes back every chain that is ready
+/// ([`TxPort::prepare`](crate::transmit::TxPort::prepare)): its frames are published anew, or not at
+/// all, by the engine that knows their key.
 pub trait LinkCommands<'id>: PortBase<'id> {
     /// Install `key` for `peer` in the empty `slot`. How the hardware takes the
     /// interface's protected frames is its receive rule's
@@ -500,6 +504,9 @@ pub enum InterfaceProtection {
 /// The writes the radio's controller asks for: an interface's receive rule
 /// and values. Each answers at once, a rule's lent its right by its place
 /// ([`RulePlace`]).
+///
+/// A receive rule set, changed or ended takes back every chain that is ready, as a key does
+/// ([`LinkCommands`]).
 pub trait ControlCommands<'id>: PortBase<'id> {
     /// Set the interface's own `address`, its receive `rule` and its `protection`.
     fn set_receive<I: InterfaceRole>(
