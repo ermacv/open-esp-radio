@@ -62,7 +62,7 @@ where
     R: SharedPhyContext,
 {
     // The byte the registration's analog I2C configuration wrote into the
-    // four Bluetooth TX-power control registers: what their level writes
+    // four capacitor codes of the Bluetooth transmit filter: what their level writes
     // back at its end.
     let registration = state
         .rf_init_parameter_snapshot()

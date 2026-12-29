@@ -3,10 +3,10 @@
 //! model's rules.
 
 use oer_ip_espressif_fe_block::{
-    estimator::{Accumulated, DcIqAccumulatorSnapshot, EstimatorReadiness, SignalPowerSnapshot},
+    estimator::{Accumulated, Correlations, DcIqAccumulatorSnapshot, EstimatorReadiness},
     pbus::{ForceTest, PbusPoint},
     registers::{
-        estimator_control::{MeasurementEnable, StartEnable},
+        estimator_control::{EstimatorEnable, MeasurementStart},
         pbus_command::{Path as PbusPath, Selector},
     },
 };
@@ -76,35 +76,35 @@ fn the_configuration_writes_its_two_codes_then_the_control() {
 #[test]
 fn each_enable_is_one_read_modify_write_of_its_bit() {
     for (start, measurement) in [
-        (StartEnable::Enabled, MeasurementEnable::Enabled),
-        (StartEnable::Disabled, MeasurementEnable::Disabled),
+        (EstimatorEnable::Enabled, MeasurementStart::Started),
+        (EstimatorEnable::Disabled, MeasurementStart::Stopped),
     ] {
         same_accesses(
             EstimatorScript::QUIET,
             |hardware| {
-                hardware.estimator.set_start_enabled(start);
-                hardware.estimator.set_measurement_enabled(measurement);
+                hardware.estimator.set_estimator_enabled(start);
+                hardware.estimator.set_measurement_started(measurement);
             },
             |hardware| {
                 let estimator = &mut hardware.estimator;
                 estimator.modify_estimator_control(|w| {
-                    w.set_start_enable(start);
+                    w.set_estimator_enable(start);
                 });
                 estimator.modify_estimator_control(|w| {
-                    w.set_measurement_enable(measurement);
+                    w.set_measurement_start(measurement);
                 });
             },
         );
         let mut log = JournalLog::new(Devices::new(EstimatorScript::QUIET));
         on_journal(&mut log, 0, |hardware| {
-            hardware.estimator.set_start_enabled(start);
-            hardware.estimator.set_measurement_enabled(measurement);
+            hardware.estimator.set_estimator_enabled(start);
+            hardware.estimator.set_measurement_started(measurement);
         });
         assert_eq!(
             log.answers().estimator.enables(),
             (
-                start == StartEnable::Enabled,
-                measurement == MeasurementEnable::Enabled
+                start == EstimatorEnable::Enabled,
+                measurement == MeasurementStart::Started
             )
         );
     }
@@ -200,11 +200,11 @@ fn the_accumulators_read_i_q_then_power() {
 #[test]
 fn each_signal_reading_has_its_vendor_s_order() {
     let script = script(Readiness::After(0), Activity::First(0));
-    let words = SignalPowerSnapshot {
-        sum_i: Accumulated::new(0x0004_5678),
-        difference_i: Accumulated::new(-0x0001_2345),
-        difference_q: Accumulated::new(0x0002_3456),
-        sum_q: Accumulated::new(0x0003_4567),
+    let words = Correlations {
+        first: Accumulated::new(0x0004_5678),
+        second: Accumulated::new(-0x0001_2345),
+        third: Accumulated::new(0x0002_3456),
+        fourth: Accumulated::new(0x0003_4567),
     };
     // SOURCE(esp32s31): ROM_REV0_PHY_IQ_ESTIMATOR: `phy_rxiq_get_mis` reads the sum
     // of I, the sum of Q, the difference of Q, the difference of I.
@@ -213,10 +213,10 @@ fn each_signal_reading_has_its_vendor_s_order() {
         |hardware| assert_eq!(hardware.estimator.read_rxiq_mismatch(), words),
         |hardware| {
             let estimator = &hardware.estimator;
-            let _ = estimator.read_signal_power_sum_i();
-            let _ = estimator.read_signal_power_sum_q();
-            let _ = estimator.read_signal_power_difference_q();
-            let _ = estimator.read_signal_power_difference_i();
+            let _ = estimator.read_correlation_0();
+            let _ = estimator.read_correlation_3();
+            let _ = estimator.read_correlation_2();
+            let _ = estimator.read_correlation_1();
         },
     );
     // `phy_get_rx_sig_pwr`: the sum of I, the sum of Q, the difference of
@@ -226,10 +226,10 @@ fn each_signal_reading_has_its_vendor_s_order() {
         |hardware| assert_eq!(hardware.estimator.read_signal_power(), words),
         |hardware| {
             let estimator = &hardware.estimator;
-            let _ = estimator.read_signal_power_sum_i();
-            let _ = estimator.read_signal_power_sum_q();
-            let _ = estimator.read_signal_power_difference_i();
-            let _ = estimator.read_signal_power_difference_q();
+            let _ = estimator.read_correlation_0();
+            let _ = estimator.read_correlation_3();
+            let _ = estimator.read_correlation_1();
+            let _ = estimator.read_correlation_2();
         },
     );
 }
@@ -242,7 +242,9 @@ fn readiness(script: EstimatorScript, reads: u32, more: u32) -> (Vec<bool>, (u32
     let seen = on_journal(&mut log, 0, |hardware| {
         let mut seen = Vec::new();
         for reads in [reads, more] {
-            hardware.estimator.set_start_enabled(StartEnable::Enabled);
+            hardware
+                .estimator
+                .set_estimator_enabled(EstimatorEnable::Enabled);
             for _ in 0..reads {
                 seen.push(hardware.estimator.sample_readiness() == EstimatorReadiness::Ready);
             }
@@ -388,7 +390,7 @@ fn the_signal_words_follow_their_script() {
         }));
         let sums = on_journal(&mut log, 0, |hardware| {
             (0..6)
-                .map(|_| hardware.estimator.read_signal_power().sum_i.get())
+                .map(|_| hardware.estimator.read_signal_power().first.get())
                 .collect::<Vec<_>>()
         });
         assert_eq!(log.answers().estimator.measurements(), 6);

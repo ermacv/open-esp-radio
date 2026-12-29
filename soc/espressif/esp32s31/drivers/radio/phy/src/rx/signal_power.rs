@@ -7,7 +7,7 @@
 //! squared magnitude of two signed sums of the four signal words.
 
 use crate::calibration::estimator::BinaryWindow;
-use oer_ip_espressif_fe_block::{estimator::SignalPowerSnapshot, pbus::PhyClockPair};
+use oer_ip_espressif_fe_block::{estimator::Correlations, pbus::PhyClockPair};
 
 /// A received signal's linear power: a sum of two squares, on the scale of the estimator's window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -24,10 +24,9 @@ impl SignalPower {
 }
 
 /// The power of the four signal words over `window`.
-fn power(window: BinaryWindow, snapshot: SignalPowerSnapshot) -> SignalPower {
-    let sum = (window.scaled(snapshot.sum_i)).wrapping_add(window.scaled(snapshot.sum_q));
-    let difference =
-        (window.scaled(snapshot.difference_i)).wrapping_sub(window.scaled(snapshot.difference_q));
+fn power(window: BinaryWindow, snapshot: Correlations) -> SignalPower {
+    let sum = (window.scaled(snapshot.first)).wrapping_add(window.scaled(snapshot.fourth));
+    let difference = (window.scaled(snapshot.second)).wrapping_sub(window.scaled(snapshot.third));
     let sum = i64::from(sum);
     let difference = i64::from(difference);
     SignalPower(

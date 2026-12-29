@@ -256,8 +256,8 @@ fn written_behind(found: Found, vendor: &[Step]) -> Vec<Step> {
     };
     let word = modify(tx_dc::OFFSET, 0, tx_dc::MEASUREMENT_ENABLE_MASK);
     modify(tx_dc::OFFSET, word, tx_dc::MEASUREMENT_START_MASK);
-    let word = modify(estimator::OFFSET, 0, estimator::MEASUREMENT_ENABLE_MASK);
-    modify(estimator::OFFSET, word, estimator::START_ENABLE_MASK);
+    let word = modify(estimator::OFFSET, 0, estimator::MEASUREMENT_START_MASK);
+    modify(estimator::OFFSET, word, estimator::ESTIMATOR_ENABLE_MASK);
     modify(force::OFFSET, found.force, force::TX_CLOCK_ENABLE_PAIR_MASK);
     // The vendor's `phy_iq_est_disable` holds 1 us between its two writes.
     steps.insert(6, Step::Time(Time::Hold(RunDuration::from_micros(1))));

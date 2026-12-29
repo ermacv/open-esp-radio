@@ -37,8 +37,113 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 [review.entity."SHARED_RX_GAIN_CALIBRATION_ENABLE"]
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
-[review.entity."BYTE_04_OPAQUE"]
-sources = ["BLOB_LIBPHY_PHY_I2C", "HW15_S31_I2C_20261027", "HW15_S31_BBTOP_RUN05_20261027"]
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_0"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_0.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_1"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_1.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_2"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_2.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_3"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_3.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_4"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_4.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_5"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_FILTER_CAPACITOR_5.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_0"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_0.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_1"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_1.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_2"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_2.BLUETOOTH_TX_FILTER_CAPACITOR_2"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_3"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."BLUETOOTH_TX_FILTER_CAPACITOR_3.BLUETOOTH_TX_FILTER_CAPACITOR_3"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_0"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227", "HW15_S31_I2C_20261027", "HW15_S31_BBTOP_RUN05_20261027"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_0.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_1"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_1.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_2"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_2.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_3"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_FILTER_CAPACITOR_3.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_0"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_0.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_1"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_1.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_2"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_2.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_3"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
+
+[review.entity."WIFI_TX_FILTER_CAPACITOR_3.VALUE"]
+sources = ["BLOB_S31_FILTER_CAPACITORS_20261227"]
 
 [[registers]]
 name = "TX_IQ_LOOPBACK_ENABLE"
@@ -76,192 +181,223 @@ class = "plain"
 description = "Shared receive-gain calibration enable bit."
 
 [[registers]]
-name = "BLUETOOTH_TX_POWER_HIGH_0"
+name = "WIFI_FILTER_CAPACITOR_0"
+offset = 0x4
+width = 8
+description = "A capacitor code of a Wi-Fi filter, from the RC calibration. The vendor does not say which path's filter it is. Observed 0x1c in s31-b run hw15-20261027-opaque-07 after the documented probe-specific modem/I2C power-reset, six-map OR and timing/register-mode prefix, without analog byte writes or PHY calibration. Serial, combined parallel and final serial reads replace distinct nonzero command DATA seeds with this value. This is a conditional observation, not a reset value, general read-safe epoch or physical bit meaning. Run hw15-20261027-opaque-05 observed 0x10 after a different, non-isolated four-map preparation; the cause of the difference from run07 is unknown."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xe9, whose divisor is 0x14."
+
+[[registers]]
+name = "WIFI_FILTER_CAPACITOR_1"
+offset = 0x5
+width = 8
+description = "A capacitor code of a Wi-Fi filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xe9, whose divisor is 0x14."
+
+[[registers]]
+name = "WIFI_FILTER_CAPACITOR_2"
+offset = 0x6
+width = 8
+description = "A capacitor code of a Wi-Fi filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xea, whose divisor is 0x28."
+
+[[registers]]
+name = "WIFI_FILTER_CAPACITOR_3"
+offset = 0x7
+width = 8
+description = "A capacitor code of a Wi-Fi filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xea, whose divisor is 0x28."
+
+[[registers]]
+name = "WIFI_TX_FILTER_CAPACITOR_0"
+offset = 0xc
+width = 8
+description = "A capacitor code of the Wi-Fi transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xe9, whose divisor is 0x14."
+
+[[registers]]
+name = "WIFI_TX_FILTER_CAPACITOR_1"
+offset = 0xd
+width = 8
+description = "A capacitor code of the Wi-Fi transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xe9, whose divisor is 0x14."
+
+[[registers]]
+name = "WIFI_TX_FILTER_CAPACITOR_2"
+offset = 0xe
+width = 8
+description = "A capacitor code of the Wi-Fi transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xea, whose divisor is 0x28."
+
+[[registers]]
+name = "WIFI_TX_FILTER_CAPACITOR_3"
+offset = 0xf
+width = 8
+description = "A capacitor code of the Wi-Fi transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xea, whose divisor is 0x28."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_0"
+offset = 0x14
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xed plus 6, held in 2 to 0x3c."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_1"
+offset = 0x15
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xed plus 6, held in 2 to 0x3c."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_2"
+offset = 0x16
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xed less 2, held in 2 to 0x3c."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_3"
+offset = 0x17
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xed."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_4"
+offset = 0x18
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xee, and phy_i2c_init1 that plus 2."
+
+[[registers]]
+name = "BLUETOOTH_FILTER_CAPACITOR_5"
+offset = 0x19
+width = 8
+description = "A capacitor code of a Bluetooth filter, from the RC calibration. The vendor does not say which path's filter it is."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xee, and phy_i2c_init1 that plus 2."
+
+[[registers]]
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_0"
+offset = 0x1c
+width = 8
+description = "A capacitor code of the Bluetooth transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xf0; phy_test_filter_band_set chooses between parameters 0xef and 0xf0."
+
+[[registers]]
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_1"
+offset = 0x1d
+width = 8
+description = "A capacitor code of the Bluetooth transmit filter, from the RC calibration."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "7:0"
+class = "plain"
+description = "The code: phy_filter_dcap_set writes parameter 0xf0; phy_test_filter_band_set chooses between parameters 0xef and 0xf0."
+
+[[registers]]
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_2"
 offset = 0x1e
 width = 8
 read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0x7f, sources = ["HIL_S31_R1_ANALOG_CAPTURE"] }
 
 [[registers.fields]]
-name = "BLUETOOTH_TX_POWER_HIGH_0"
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_2"
 bits = "5:0"
 class = "plain"
-description = "Six-bit field in the first high Bluetooth transmit-power analog register."
+description = "The filter's capacitor code. Bluetooth's TX power calibration writes 2 here and then the code back."
 
 [[registers.fields]]
 name = "BIT_6_OPAQUE"
 bits = "6"
 class = "plain"
-description = "Bit six forced in the high filter-DCAP command-memory and initialization value."
+description = "Bit six, set in the byte that the command memory and the initialization write."
 
 [[registers]]
-name = "BLUETOOTH_TX_POWER_HIGH_1"
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_3"
 offset = 0x1f
 width = 8
 read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0x3f, sources = ["HIL_S31_R1_ANALOG_CAPTURE"] }
 
 [[registers.fields]]
-name = "BLUETOOTH_TX_POWER_HIGH_1"
+name = "BLUETOOTH_TX_FILTER_CAPACITOR_3"
 bits = "5:0"
 class = "plain"
-description = "Six-bit field in the second high Bluetooth transmit-power analog register."
-
-[[registers]]
-name = "BYTE_04_OPAQUE"
-offset = 0x4
-width = 8
-description = "Observed 0x1c in s31-b run hw15-20261027-opaque-07 after the documented probe-specific modem/I2C power-reset, six-map OR and timing/register-mode prefix, without analog byte writes or PHY calibration. Serial, combined parallel and final serial reads replace distinct nonzero command DATA seeds with this value. This is a conditional observation, not a reset value, general read-safe epoch or physical bit meaning. Run hw15-20261027-opaque-05 observed 0x10 after a different, non-isolated four-map preparation; the cause of the difference from run07 is unknown."
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_05_OPAQUE"
-offset = 0x5
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_06_OPAQUE"
-offset = 0x6
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_07_OPAQUE"
-offset = 0x7
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_0C_OPAQUE"
-offset = 0xc
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_0D_OPAQUE"
-offset = 0xd
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_0E_OPAQUE"
-offset = 0xe
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_0F_OPAQUE"
-offset = 0xf
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_14_OPAQUE"
-offset = 0x14
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_15_OPAQUE"
-offset = 0x15
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_16_OPAQUE"
-offset = 0x16
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_17_OPAQUE"
-offset = 0x17
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_18_OPAQUE"
-offset = 0x18
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_19_OPAQUE"
-offset = 0x19
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_1C_OPAQUE"
-offset = 0x1c
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
-
-[[registers]]
-name = "BYTE_1D_OPAQUE"
-offset = 0x1d
-width = 8
-
-[[registers.fields]]
-name = "BITS_0_7_OPAQUE"
-bits = "7:0"
-class = "unknown"
+description = "The filter's capacitor code. Bluetooth's TX power calibration writes 2 here and then the code back."

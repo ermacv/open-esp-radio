@@ -47,7 +47,8 @@ const FILTER_LEAST: u8 = 2;
 const FILTER_MOST: u8 = 0x3c;
 
 /// The Bluetooth TX-power high byte's bit 6 set, in place.
-const BIT_6_SET: analog_i2c::Placed = placed!(bbtop::bluetooth_tx_power_high_0::BIT_6_OPAQUE, 1);
+const BIT_6_SET: analog_i2c::Placed =
+    placed!(bbtop::bluetooth_tx_filter_capacitor_2::BIT_6_OPAQUE, 1);
 
 impl FilterValue {
     /// The byte. A sum past the byte's range is past the filters' greatest, and a difference below
@@ -154,7 +155,7 @@ const RFPLL_CHARGE_PUMP: Setting =
 const RFPLL_15: Setting = setting!(rfpll::byte_15_opaque, Value::Fixed(0x08));
 
 const TXRF_01: Setting = setting!(txrf::byte_01_opaque, Value::Fixed(0x01));
-const TXRF_CAPACITOR_LOW: Setting = setting!(txrf::tx_capacitor_low, Value::Fixed(0x73));
+const TXRF_STAGE_CAPACITORS: Setting = setting!(txrf::tx_stage_capacitors, Value::Fixed(0x73));
 const TXRF_TEMPERATURE_TRACKING_0: Setting =
     setting!(txrf::wifi_tx_temperature_tracking_0, Value::Fixed(0xba));
 const TXRF_04: Setting = setting!(txrf::byte_04_opaque, Value::Fixed(0x88));
@@ -193,36 +194,66 @@ const BBTOP_RF_OPEN: Setting = setting!(bbtop::rf_close_control, Value::Fixed(0x
 /// SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`).
 const BBTOP_RF_CLOSED: Setting = setting!(bbtop::rf_close_control, Value::Fixed(RF_CLOSED));
 
-const BBTOP_04: Setting<FilterValue> = setting!(bbtop::byte_04_opaque, FilterValue::Primary20);
-const BBTOP_05: Setting<FilterValue> = setting!(bbtop::byte_05_opaque, FilterValue::Primary20);
-const BBTOP_06: Setting<FilterValue> = setting!(bbtop::byte_06_opaque, FilterValue::Primary40);
-const BBTOP_07: Setting<FilterValue> = setting!(bbtop::byte_07_opaque, FilterValue::Primary40);
-const BBTOP_0C: Setting<FilterValue> = setting!(bbtop::byte_0c_opaque, FilterValue::Primary20);
-const BBTOP_0D: Setting<FilterValue> = setting!(bbtop::byte_0d_opaque, FilterValue::Primary20);
-const BBTOP_0E: Setting<FilterValue> = setting!(bbtop::byte_0e_opaque, FilterValue::Primary40);
-const BBTOP_0F: Setting<FilterValue> = setting!(bbtop::byte_0f_opaque, FilterValue::Primary40);
-const BBTOP_14: Setting<FilterValue> = setting!(bbtop::byte_14_opaque, FilterValue::HighFilter);
-const BBTOP_15: Setting<FilterValue> = setting!(bbtop::byte_15_opaque, FilterValue::HighFilter);
-const BBTOP_16: Setting<FilterValue> = setting!(bbtop::byte_16_opaque, FilterValue::LowFilter);
-const BBTOP_17: Setting<FilterValue> = setting!(bbtop::byte_17_opaque, FilterValue::Auxiliary36);
-const BBTOP_18: Setting<FilterValue> =
-    setting!(bbtop::byte_18_opaque, FilterValue::Auxiliary40PlusTwo);
-const BBTOP_19: Setting<FilterValue> =
-    setting!(bbtop::byte_19_opaque, FilterValue::Auxiliary40PlusTwo);
+const BBTOP_04: Setting<FilterValue> =
+    setting!(bbtop::wifi_filter_capacitor_0, FilterValue::Primary20);
+const BBTOP_05: Setting<FilterValue> =
+    setting!(bbtop::wifi_filter_capacitor_1, FilterValue::Primary20);
+const BBTOP_06: Setting<FilterValue> =
+    setting!(bbtop::wifi_filter_capacitor_2, FilterValue::Primary40);
+const BBTOP_07: Setting<FilterValue> =
+    setting!(bbtop::wifi_filter_capacitor_3, FilterValue::Primary40);
+const BBTOP_0C: Setting<FilterValue> =
+    setting!(bbtop::wifi_tx_filter_capacitor_0, FilterValue::Primary20);
+const BBTOP_0D: Setting<FilterValue> =
+    setting!(bbtop::wifi_tx_filter_capacitor_1, FilterValue::Primary20);
+const BBTOP_0E: Setting<FilterValue> =
+    setting!(bbtop::wifi_tx_filter_capacitor_2, FilterValue::Primary40);
+const BBTOP_0F: Setting<FilterValue> =
+    setting!(bbtop::wifi_tx_filter_capacitor_3, FilterValue::Primary40);
+const BBTOP_14: Setting<FilterValue> =
+    setting!(bbtop::bluetooth_filter_capacitor_0, FilterValue::HighFilter);
+const BBTOP_15: Setting<FilterValue> =
+    setting!(bbtop::bluetooth_filter_capacitor_1, FilterValue::HighFilter);
+const BBTOP_16: Setting<FilterValue> =
+    setting!(bbtop::bluetooth_filter_capacitor_2, FilterValue::LowFilter);
+const BBTOP_17: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_filter_capacitor_3,
+    FilterValue::Auxiliary36
+);
+const BBTOP_18: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_filter_capacitor_4,
+    FilterValue::Auxiliary40PlusTwo
+);
+const BBTOP_19: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_filter_capacitor_5,
+    FilterValue::Auxiliary40PlusTwo
+);
 /// `auxiliary_40` as it is, in [`FILTERS`] alone: rev0 ROM `phy_filter_dcap_set` writes the byte of the
 /// parameters unchanged, and each of the other lists, libphy's, adds two to it.
-const BBTOP_18_AS_CALIBRATED: Setting<FilterValue> =
-    setting!(bbtop::byte_18_opaque, FilterValue::Auxiliary40);
-const BBTOP_19_AS_CALIBRATED: Setting<FilterValue> =
-    setting!(bbtop::byte_19_opaque, FilterValue::Auxiliary40);
-const BBTOP_1C: Setting<FilterValue> = setting!(bbtop::byte_1c_opaque, FilterValue::Auxiliary32);
-const BBTOP_1D: Setting<FilterValue> = setting!(bbtop::byte_1d_opaque, FilterValue::Auxiliary32);
+const BBTOP_18_AS_CALIBRATED: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_filter_capacitor_4,
+    FilterValue::Auxiliary40
+);
+const BBTOP_19_AS_CALIBRATED: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_filter_capacitor_5,
+    FilterValue::Auxiliary40
+);
+const BBTOP_1C: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_tx_filter_capacitor_0,
+    FilterValue::Auxiliary32
+);
+const BBTOP_1D: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_tx_filter_capacitor_1,
+    FilterValue::Auxiliary32
+);
 const BBTOP_BLUETOOTH_HIGH_0: Setting<FilterValue> = setting!(
-    bbtop::bluetooth_tx_power_high_0,
+    bbtop::bluetooth_tx_filter_capacitor_2,
     FilterValue::Auxiliary32WithBit6
 );
-const BBTOP_BLUETOOTH_HIGH_1: Setting<FilterValue> =
-    setting!(bbtop::bluetooth_tx_power_high_1, FilterValue::Auxiliary32);
+const BBTOP_BLUETOOTH_HIGH_1: Setting<FilterValue> = setting!(
+    bbtop::bluetooth_tx_filter_capacitor_3,
+    FilterValue::Auxiliary32
+);
 
 /// The two bias bytes.
 ///
@@ -264,7 +295,7 @@ pub(super) const FILTERS: [Setting<FilterValue>; 18] = [
 /// SOURCE: BLOB_LIBPHY_PHY_I2C.
 pub(super) const STAGE_ONE: [Setting; 26] = [
     TXRF_01,
-    TXRF_CAPACITOR_LOW,
+    TXRF_STAGE_CAPACITORS,
     TXRF_TEMPERATURE_TRACKING_0,
     TXRF_04,
     TXRF_0E,
@@ -298,7 +329,7 @@ pub(crate) type StageTwoPair = Index<22>;
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_I2C_INIT2_20260907.
 const STAGE_TWO: [(Setting, Setting); 22] = [
-    (TXRF_CAPACITOR_LOW, BBTOP_RF_OPEN),
+    (TXRF_STAGE_CAPACITORS, BBTOP_RF_OPEN),
     (TXRF_TEMPERATURE_TRACKING_0, BBTOP_14.any()),
     (TXRF_04, BBTOP_15.any()),
     (TXRF_0E, BBTOP_16.any()),
@@ -328,7 +359,7 @@ const STAGE_TWO: [(Setting, Setting); 22] = [
 const COMMAND_MEMORY: [Setting; 45] = [
     BBTOP_RF_CLOSED,
     TXRF_01,
-    TXRF_CAPACITOR_LOW,
+    TXRF_STAGE_CAPACITORS,
     TXRF_TEMPERATURE_TRACKING_0,
     TXRF_04,
     TXRF_05,

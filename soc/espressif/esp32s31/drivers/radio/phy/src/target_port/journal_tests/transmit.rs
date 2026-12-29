@@ -305,7 +305,7 @@ pub(super) fn vendor_byte<A: Answers>(
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     analog_bus::write_byte(
         oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master(hardware),
-        analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS)
+        analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_stage_capacitors::ADDRESS)
             .expect("a host serves the block"),
         value,
         runs::poll(counter, Duration::from_micros(20)),
@@ -383,13 +383,13 @@ fn vendor_point<A: Answers>(
 
 /// A capacitance field of `bank` (0, the low; 1, the high) at `value`.
 fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
-    use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::{
-        TX_CAPACITOR_HIGH, TX_CAPACITOR_LOW,
+    use crate::analog::i2c::analog_i2c::txrf::tx_stage_capacitors::{
+        STAGE_1_CAPACITOR, STAGE_2_CAPACITOR,
     };
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(if bank == 0 {
-        TX_CAPACITOR_LOW
+        STAGE_1_CAPACITOR
     } else {
-        TX_CAPACITOR_HIGH
+        STAGE_2_CAPACITOR
     })
     .and_then(|field| field.place(value))
     .expect("a capacitance of four bits")

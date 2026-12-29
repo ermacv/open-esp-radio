@@ -73,7 +73,7 @@ const FREQUENCY: crate::analog::rfpll::TableFrequency =
     crate::analog::rfpll::table_frequency!(0x985);
 
 /// The TX capacitance's byte both IQ calibrations write first.
-pub(crate) const TX_CAP_BYTE: Byte = routed_byte!(analog_i2c::txrf::tx_capacitor_low::ADDRESS);
+pub(crate) const TX_CAP_BYTE: Byte = routed_byte!(analog_i2c::txrf::tx_stage_capacitors::ADDRESS);
 const DCODE_0_BYTE: Byte =
     routed_byte!(analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0.address());
 const DCODE_1_BYTE: Byte =

@@ -58,11 +58,11 @@ fn the_automatic_noise_floor_sets_its_four_bits_in_order() {
             bb.configuration.modify_noise_floor_control(|w| {
                 w.set_measure_repeat();
             });
-            bb.configuration.modify_noise_floor_enable_0(|w| {
+            bb.configuration.modify_noise_floor_auto(|w| {
                 w.set_bit_0_opaque();
             });
-            bb.configuration.modify_noise_floor_enable_1(|w| {
-                w.set_bit_0_opaque();
+            bb.configuration.modify_noise_floor_strobe(|w| {
+                w.set_strobe();
             });
         },
     );

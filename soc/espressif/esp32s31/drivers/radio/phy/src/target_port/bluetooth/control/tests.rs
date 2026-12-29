@@ -142,10 +142,10 @@ fn each_bluetooth_power_register_is_its_vendor_byte() {
     assert_eq!(
         registers(),
         [
-            bbtop::byte_1c_opaque::ADDRESS,
-            bbtop::byte_1d_opaque::ADDRESS,
-            bbtop::bluetooth_tx_power_high_0::ADDRESS,
-            bbtop::bluetooth_tx_power_high_1::ADDRESS,
+            bbtop::bluetooth_tx_filter_capacitor_0::ADDRESS,
+            bbtop::bluetooth_tx_filter_capacitor_1::ADDRESS,
+            bbtop::bluetooth_tx_filter_capacitor_2::ADDRESS,
+            bbtop::bluetooth_tx_filter_capacitor_3::ADDRESS,
         ]
     );
 }
