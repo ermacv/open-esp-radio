@@ -764,8 +764,6 @@ mod tests {
         }
     }
 
-    /// The whole chip's reset that a program asks for and the one of a watchdog that nobody fed
-    /// have one cause: the time tells them apart.
     /// A hit of the guard is told by its cause and the task's stack; an exception of the same cause on an
     /// interrupt's stack, and one of another cause, is none.
     #[test]
@@ -805,6 +803,8 @@ mod tests {
         }
     }
 
+    /// The whole chip's reset that a program asks for and the one of a watchdog that nobody fed
+    /// have one cause: the time tells them apart.
     #[test]
     fn an_end_is_timely_by_what_makes_it() {
         let nine = Duration::from_millis(9_200);
