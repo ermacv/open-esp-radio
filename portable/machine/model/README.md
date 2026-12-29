@@ -112,6 +112,10 @@ the journal records, answers and compares.
 - **Where a run begins.** The chip of a journal runs, every gate is open and every power on: an operation stands inside a level that
   somebody else set up. A run that has a start says `JournalLog::begins_at_the_reset` before its first block, and
   opens what it reaches.
+- **Who comes between.** `preempted::Preempted` stands before a journal, passes each access on and lets the test's
+  `Preempts` come behind it: time passes, a cause rises, the handler enters, whose own accesses go to the journal.
+  `every_moment` makes the run once for each of its steps. So an order that matters only to who interrupts it is
+  tested: that a word is forgotten before the calculation that tells it anew.
 - **Comparison.** `compare_runs(make, first, second)` runs each side on a
   journal of its own over answers `make` builds fresh, and returns the
   first entry where the records part with the label in force there
@@ -134,7 +138,7 @@ asks of time, and its ways out of a failure. It proves none of these:
 | That a word nobody models answers so. It reads as it was written, also where the hardware changes it, ignores the write or answers zero | a reading on a board |
 | That a block's clock runs and its reset is over, where the facts name no gate or line of it: such a block answers here. On a chip the access is lost, or the hart stops at it | a run on a board, and its record in the facts |
 | A bus fault, a cache, the order in which a device sees memory. A fence is an entry; that it suffices is not | the argument at its site, and a run on a board |
-| A handler or another hart that comes between two accesses | a run on a board |
+| Another hart that comes between two accesses, and a handler where no test lets one in | a run on a board |
 | How long the code runs. It takes no time here but in its waits | a measurement on a board |
 | Whether a calibration's result is good, or what the radio sends | instruments, or another radio |
 
