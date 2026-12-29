@@ -336,7 +336,7 @@ pub(crate) fn bluetooth_tx_cap<
         counter,
         registers,
         TX_CAP_BYTE,
-        capacitance.at(CHANNEL_SIX).command(),
+        capacitance.at(CHANNEL_SIX).command().get(),
         record,
         crate::record::WaitSite::BluetoothTxCapField,
     )
@@ -371,7 +371,7 @@ pub struct PhyTxPowerParameters {
 }
 
 /// How far a point's tone lies from its base, in the attenuation's quarters of a decibel.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct CurvePoint(i8);
 
 impl CurvePoint {
@@ -557,18 +557,18 @@ impl PhyTxPowerMode {
         }
     }
 
-    const fn adjustment_center(self) -> i16 {
-        match self {
+    const fn adjustment_center(self) -> CurvePoint {
+        CurvePoint(match self {
             Self::Wifi => 12,
             Self::Bluetooth => 10,
-        }
+        })
     }
 
-    const fn accepted_first_power(self) -> core::ops::RangeInclusive<i16> {
-        match self {
-            Self::Wifi => 0..=16,
-            Self::Bluetooth => 0..=22,
-        }
+    const fn accepted_first_power(self) -> core::ops::RangeInclusive<CurvePoint> {
+        CurvePoint::ZERO..=CurvePoint(match self {
+            Self::Wifi => 16,
+            Self::Bluetooth => 22,
+        })
     }
 }
 
@@ -592,9 +592,9 @@ const MOST_REQUESTED: ToneAttenuation = ToneAttenuation::from_quarters(100);
 
 /// The attenuation a point asks for: its base and its serial error,
 /// within 0 to [`MOST_REQUESTED`].
-const fn requested_attenuation(base: ToneAttenuation, serial_error: i16) -> ToneAttenuation {
+const fn requested_attenuation(base: ToneAttenuation, serial_error: QuarterDb) -> ToneAttenuation {
     ToneAttenuation::from_quarters(crate::calibration::math::saturate_i8(
-        (base.quarters() as i16).wrapping_add(serial_error) as i32,
+        (base.quarters() as i16).wrapping_add(serial_error.get()) as i32,
         MOST_REQUESTED.quarters(),
         0,
     ))
@@ -629,7 +629,8 @@ pub(crate) fn power_control_point<
     let mut previous_error = 2_i16;
     let mut iteration = 0_u8;
     loop {
-        let requested = requested_attenuation(request.base_attenuation, serial_error);
+        let requested =
+            requested_attenuation(request.base_attenuation, QuarterDb::new(serial_error));
         crate::hardware::configure_phy_power_control_tone(
             registers,
             request.tone_selector,
@@ -766,12 +767,12 @@ pub(crate) fn tx_power<
 /// The shift of every point when the first lies outside the mode's
 /// accepted range: its distance from the mode's centre, within ±40.
 fn shift_of(mode: PhyTxPowerMode, first: CurvePoint) -> CurvePoint {
-    let first = i16::from(first.0);
     if mode.accepted_first_power().contains(&first) {
         CurvePoint::ZERO
     } else {
         CurvePoint(crate::calibration::math::saturate_i8(
-            i32::from(first.wrapping_sub(mode.adjustment_center())),
+            // Two bytes: no wrap.
+            i32::from(first.0).wrapping_sub(i32::from(mode.adjustment_center().0)),
             40,
             -40,
         ))
@@ -801,7 +802,7 @@ fn calibrate<
             counter,
             registers,
             TX_CAP_BYTE,
-            parameters.capacitance.at(CHANNEL_SIX).command(),
+            parameters.capacitance.at(CHANNEL_SIX).command().get(),
             record,
             mode.field_site(),
         )?;
@@ -823,7 +824,8 @@ fn calibrate<
                 parameters
                     .capacitance
                     .at(this.read(&CHANNEL_FREQUENCIES))
-                    .command(),
+                    .command()
+                    .get(),
                 record,
                 mode.field_site(),
             )?;
@@ -860,7 +862,8 @@ fn calibrate<
                     parameters
                         .capacitance
                         .at(this.read(&CHANNEL_FREQUENCIES))
-                        .command(),
+                        .command()
+                        .get(),
                     record,
                     mode.field_site(),
                 )?;

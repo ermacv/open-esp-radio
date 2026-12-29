@@ -57,7 +57,7 @@ use crate::tracking::{
 use super::domain::register_state;
 use super::{PhyFault, PhyObserver, PhyState, radio_lifecycle};
 use crate::channel::ChannelRequest;
-use crate::owner::{ChipPhy, PhyStateRight};
+use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// RF's state, as the place holds it.

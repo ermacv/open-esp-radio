@@ -11,9 +11,6 @@ pub(crate) mod rfpll;
 pub use decision::{
     Branch, CalibrationBranches, Decided, Measured, TrackingDecision, TrackingInputs,
 };
-pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    Temperature, TemperatureShift,
-};
 pub use parameters::{
     CalibrationProgress, Commit, PhyParamTrackingOutcome, TxPowerProgress, Updated,
 };

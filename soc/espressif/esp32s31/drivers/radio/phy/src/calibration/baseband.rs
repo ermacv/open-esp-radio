@@ -10,9 +10,12 @@
 //! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
 //! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
-use crate::rx::{dc_offset::ReceiveDcPair, gain_calibration::ReceiveGainWord};
+use crate::rx::{
+    dc_offset::ReceiveDcPair,
+    gain_calibration::{FineCode, FineStep, ReceiveGainWord},
+};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
-pub use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
+use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
 use oer_ip_espressif_fe_block::pbus_memory::{
     EncodedReceiveGain, MixerDigitalGain, TableMemoryIndex,
 };
@@ -100,7 +103,15 @@ const PHY_RX_GAIN_ADVANCE_BANK_0: [i8; 8] = [8, 8, 10, 8, 5, 7, 6, 0];
 const PHY_RX_GAIN_ADVANCE_BANK_1: [i8; 11] = [6, 5, 5, 5, 7, 5, 7, 7, 5, 4, 0];
 const PHY_RX_GAIN_THRESHOLD_BANK_0: [u8; 8] = [3, 5, 3, 9, 12, 12, 12, 10];
 const PHY_RX_GAIN_THRESHOLD_BANK_1: [u8; 11] = [0; 11];
-const PHY_RX_GAIN_LOW_FIELD: [u16; 7] = [0, 0x20, 0x30, 0x38, 0x3c, 0x3e, 0x3f];
+const PHY_RX_GAIN_LOW_FIELD: [FineCode; 7] = [
+    FineCode::NONE,
+    FineCode::new(0x20),
+    FineCode::new(0x30),
+    FineCode::new(0x38),
+    FineCode::new(0x3c),
+    FineCode::new(0x3e),
+    FineCode::new(0x3f),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainBank {
@@ -303,13 +314,17 @@ impl<const SHARED: bool> GeneratedRxGain<SHARED> {
                 PHY_RX_GAIN_BASE_BANK_1,
                 source_index
             );
-            let low = at!(PHY_RX_GAIN_LOW_FIELD, (gain / 6) as usize) & 0x0fff;
+            let low = at!(PHY_RX_GAIN_LOW_FIELD, (gain / 6) as usize);
+            let step = match FineStep::new((gain % 6) as usize) {
+                Ok(step) => step,
+                Err(_) => panic!("a rest of six is below six"),
+            };
             let ([word, more_words @ ..], [source, more_sources @ ..]) =
                 (word_places, source_places)
             else {
                 panic!("the generated table holds every generated gain");
             };
-            *word = base.encoded(low, gain % 6);
+            *word = base.encoded(low, step);
             *source = match PhyRxGainSource::of(Self::BANK, source_index) {
                 Some(source) => source,
                 None => panic!("the generator walks its bank's base gains"),

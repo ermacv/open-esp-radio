@@ -8,7 +8,7 @@ use oer_hil_services_radio_pair::{
     RestoreTable, ToneArm, ToneControl,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
-use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};
+use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::{FrontEndRead, front_end_read};
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
@@ -114,12 +114,12 @@ fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> FieldsRead {
 /// The three observers' fields.
 fn values<P: RadioPlaces>(read: &FrontEndRead<'_, P>) -> RestoreFieldValues {
     use oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm;
-    let (pwdet_table_low, pwdet_calibration) = read.baseband.observe_txdc_power_detector();
+    let detector = read.baseband.observe_txdc_power_detector();
     let tone = read.baseband.read_tone_path_0_control();
     RestoreFieldValues {
         rx_dco_control: narrow(read.receive_dc_offset.observe_control().get()),
-        pwdet_table_low,
-        pwdet_calibration,
+        pwdet_table_low: detector.table,
+        pwdet_calibration: detector.calibration,
         tone: ToneControl {
             selector_high: tone.selector_high(),
             bits_8_9: narrow(tone.selector_top().get()),

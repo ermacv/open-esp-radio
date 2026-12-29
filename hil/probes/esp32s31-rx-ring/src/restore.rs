@@ -19,7 +19,7 @@
 use crate::phy::{Phy, Place};
 use crate::radio::Radio;
 use oer_hil_services_radio_pair::{RestoreAt, RestoreTable};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};
+use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// The receiver's observer of its bring-ups, chosen by its build.

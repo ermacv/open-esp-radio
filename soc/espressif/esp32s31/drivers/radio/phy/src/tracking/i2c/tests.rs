@@ -16,7 +16,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 
 use super::*;
-use crate::tracking::Temperature;
 use crate::{
     analog::i2c::analog_i2c,
     fault::PhyFault,
@@ -24,6 +23,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature;
 
 #[test]
 fn temperature_partition_matches_all_reviewed_boundaries() {

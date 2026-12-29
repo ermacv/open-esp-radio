@@ -201,7 +201,7 @@ async fn vendor_order<A: Answers>(
             .capacitance
             .at(request.frequency)
             .command();
-        tx_cap(timer, hardware, state, Some(capacitance))?;
+        tx_cap(timer, hardware, state, Some(capacitance.get()))?;
         // Every request here is on the channel grid: its MHz is its channel's.
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband_channel(hardware)
             .configure_receiver_frequency(
@@ -219,10 +219,7 @@ async fn vendor_order<A: Answers>(
         tx_cap(timer, hardware, state, None)?;
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
-        crate::hardware::publish_phy_tx_cap(
-            hardware,
-            crate::analog::i2c::TxCapacitorByte::read(capacitance),
-        );
+        crate::hardware::publish_phy_tx_cap(hardware, capacitance);
         crate::hardware::configure_phy_channel_bandwidth(hardware, request.width);
         // Channel 14's branch, with its option on (`phy_chan14_mic_cfg_new`):
         // the field, 1 on channel 14 and 3 elsewhere, then
@@ -283,7 +280,8 @@ fn compared(
 /// them.
 #[test]
 fn each_width_s_trace_is_the_vendor_s() {
-    use crate::{PhyChannelWidth, analog::rfpll::table_frequency};
+    use crate::analog::rfpll::table_frequency;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     for request in [
         REQUEST,
         // Primary 6, the secondary above: the centre 2 447 MHz.
@@ -325,8 +323,9 @@ fn each_width_s_trace_is_the_vendor_s() {
 /// the tuned channel's power cap is channel 14's on 14 alone.
 #[test]
 fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
-    use crate::{Channel14Mic::On, PhyChannelWidth, analog::rfpll::table_frequency};
+    use crate::{Channel14Mic::On, analog::rfpll::table_frequency};
     use oer_protocols_radio_regulatory::QuarterDbm;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     let at = |frequency| ChannelRequest {
         frequency,
         width: PhyChannelWidth::Mhz20,
@@ -368,10 +367,9 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
 /// vendor, whose maximum stays channel 14's).
 #[test]
 fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
-    use crate::{
-        Channel14Mic::On, PhyChannelWidth, PhyTxTargetPowerProfile, analog::rfpll::table_frequency,
-    };
+    use crate::{Channel14Mic::On, PhyTxTargetPowerProfile, analog::rfpll::table_frequency};
     use oer_protocols_radio_regulatory::QuarterDbm;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
     let mut log = JournalLog::new(ready());
     let profile = PhyTxTargetPowerProfile::PRODUCTION;
     let (caps, _) = over_on(
@@ -585,7 +583,7 @@ fn the_program_writes_the_temperature_it_read() {
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
         state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-            temperature: crate::tracking::Temperature::from_celsius(read.celsius().wrapping_add(7)),
+            temperature: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(read.celsius().wrapping_add(7)),
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
             next_range:

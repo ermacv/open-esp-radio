@@ -20,33 +20,54 @@ pub struct PhyRxGainDcQuality {
     converged: u32,
 }
 
+/// One of the calibration's searches.
+#[derive(Clone, Copy)]
+enum Search {
+    Shared(Index<11>),
+    WifiBaseband(Index<8>),
+    WifiFine(super::FinePosition),
+}
+
+impl Search {
+    /// Its bit of the word: the shared gains' are 0 to 10, the Wi-Fi baseband gains' 11 to 18, the
+    /// fine codes' 19 on.
+    const fn bit(self) -> u32 {
+        let place = match self {
+            Self::Shared(gain) => gain.to_u8(),
+            Self::WifiBaseband(gain) => gain.to_u8().wrapping_add(11),
+            Self::WifiFine(fine) => fine.to_u8().wrapping_add(19),
+        };
+        1_u32.wrapping_shl(place as u32)
+    }
+}
+
 impl PhyRxGainDcQuality {
     pub(crate) const EMPTY: Self = Self { converged: 0 };
     const ALL: u32 = (1 << (19 + super::FINE_CODES)) - 1;
     const BASEBAND: u32 = (1 << 19) - 1;
-    fn record(&mut self, index: u8, convergence: super::Convergence) {
-        let mask = 1 << index;
+    fn record(&mut self, search: Search, convergence: super::Convergence) {
+        let mask = search.bit();
         self.converged = (self.converged & !mask)
             | match convergence {
                 super::Convergence::Converged => mask,
                 super::Convergence::Limited => 0,
             };
     }
-    /// A shared gain's search: bits 0 to 10.
+    /// A shared gain's search.
     pub(crate) fn record_shared(&mut self, gain: Index<11>, convergence: super::Convergence) {
-        self.record(gain.to_u8(), convergence);
+        self.record(Search::Shared(gain), convergence);
     }
-    /// A Wi-Fi baseband gain's search: bits 11 to 18.
+    /// A Wi-Fi baseband gain's search.
     pub(crate) fn record_wifi_baseband(&mut self, gain: Index<8>, convergence: super::Convergence) {
-        self.record(11_u8.wrapping_add(gain.to_u8()), convergence);
+        self.record(Search::WifiBaseband(gain), convergence);
     }
-    /// A fine code's search: bits 19 on.
+    /// A fine code's search.
     pub(crate) fn record_wifi_fine(
         &mut self,
         fine: super::FinePosition,
         convergence: super::Convergence,
     ) {
-        self.record(19_u8.wrapping_add(fine.to_u8()), convergence);
+        self.record(Search::WifiFine(fine), convergence);
     }
     /// Shared-radio baseband results, indexed by gain 0 through 10.
     pub fn shared_baseband(self) -> [bool; 11] {

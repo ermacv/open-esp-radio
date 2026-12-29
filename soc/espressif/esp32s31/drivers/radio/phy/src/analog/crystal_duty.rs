@@ -255,7 +255,7 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
         counter,
         registers,
         RfpllFrequencyRequest {
-            frequency: frequency.below(5),
+            frequency: frequency.channel_step_below(),
         },
         record,
         crate::record::WaitSite::CrystalDutyFrequency,

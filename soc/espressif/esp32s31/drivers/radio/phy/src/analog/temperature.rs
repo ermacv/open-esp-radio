@@ -44,7 +44,12 @@ pub struct PhyTemperatureOutcome {
 /// ESP-IDF's driver parts from this one by a degree at some codes.
 ///
 /// SOURCE(esp32s31): ESP_IDF_B30AD8BA_TSENS_CELSIUS.
-pub const fn temperature_from_code(code: Code, calibration: i8) -> Temperature {
+pub const fn temperature_from_code(code: Code, range: Range) -> Temperature {
+    temperature_at(code, range.offset())
+}
+
+/// The formula at an offset of any range.
+const fn temperature_at(code: Code, calibration: i8) -> Temperature {
     // The ROM's 32-bit arithmetic: a byte times 44 and a signed byte times
     // 2 788 cannot wrap.
     let scaled = (code.get() as i32)
@@ -66,7 +71,7 @@ pub const fn temperature_from_code(code: Code, calibration: i8) -> Temperature {
 
 #[cfg(test)]
 mod tests {
-    use super::{Code, Temperature, temperature_from_code};
+    use super::{Code, Temperature, temperature_at};
 
     /// `phy_code_to_temp`'s two clamps: a scaled code past 27 151 reads
     /// 250, a temperature below −200 reads −200. At each clamp's own edge
@@ -88,7 +93,7 @@ mod tests {
             (0, 6, -187),
         ] {
             assert_eq!(
-                temperature_from_code(Code::new(code), calibration),
+                temperature_at(Code::new(code), calibration),
                 Temperature::from_celsius(temperature),
                 "{code} {calibration}"
             );

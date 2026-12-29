@@ -217,10 +217,24 @@ impl SynthesizerFrequency {
         self.mhz
     }
 
-    /// The frequency `delta` MHz below.
-    pub const fn below(self, delta: u16) -> Self {
+    /// rev0 ROM `phy_chan_to_freq` over its argument word, in which a channel
+    /// number (up to 14) and a frequency in MHz (above 14) share one number:
+    /// the frequency the word names. [`TableFrequency::new`] reads its constant
+    /// as this word.
+    pub(crate) const fn of_rom_code(code: u16) -> Self {
+        Self::from_mhz(if code > 14 {
+            code
+        } else if code == 14 {
+            2_484
+        } else {
+            2_407_u16.wrapping_add(code.wrapping_mul(5))
+        })
+    }
+
+    /// The frequency a channel's step, 5 MHz, below.
+    pub const fn channel_step_below(self) -> Self {
         Self {
-            mhz: self.mhz.wrapping_sub(delta),
+            mhz: self.mhz.wrapping_sub(5),
         }
     }
 }

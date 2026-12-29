@@ -1,7 +1,7 @@
 use super::*;
 use crate::PhyTemperatureOutcome;
 use crate::analog::crystal_duty::CrystalDuty;
-use crate::tracking::Temperature;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature;
 
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
@@ -82,8 +82,9 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
 
 #[test]
 fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() {
-    use crate::tracking::{TemperatureShift, decision::Measured};
+    use crate::tracking::decision::Measured;
     use oer_portable_time_values::{Duration, Instant};
+    use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: Temperature::from_celsius(20),

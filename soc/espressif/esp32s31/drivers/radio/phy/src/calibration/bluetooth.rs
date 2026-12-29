@@ -5,6 +5,7 @@
 //! leaves are the complete rev0 ROM conversions used by
 //! `phy_bt_tx_gain_init`.
 
+use crate::tx::gain::GainReference;
 use crate::tx::{
     gain::{
         BasebandGain, Gain, GainAdjustment, GainBase, GainPosition, Generator, select_gain_position,
@@ -41,9 +42,9 @@ const BLUETOOTH_TX_GAIN_TABLE_MID: [BasebandGain; 18] = {
         Zero, Half, Zero,
     ]
 };
-const BLUETOOTH_TX_GAIN_TABLE_HIGH: [i16; 18] = [
+const BLUETOOTH_TX_GAIN_TABLE_HIGH: [GainReference; 18] = GainReference::table([
     47, 39, 26, 12, 5, 0, -5, -13, -19, -27, -38, -44, -52, -62, -77, -85, -101, -109,
-];
+]);
 
 /// The attenuation the Bluetooth gain table subtracts from its base.
 ///
@@ -85,9 +86,11 @@ pub(crate) fn calculate_bluetooth_tx_gain(
 
 pub(crate) const fn begin_bluetooth_tx_gain(request: BluetoothTxGainRequest) -> Generator {
     Generator {
-        target: (request.base.get().wrapping_sub(TX_GAIN_ATTENUATION) as i16)
-            .wrapping_sub(request.adjustment.get() as i16),
-        interpolation: request.curve.channel_6.get(),
+        target: GainReference::new(
+            (request.base.get().wrapping_sub(TX_GAIN_ATTENUATION) as i16)
+                .wrapping_sub(request.adjustment.get() as i16),
+        ),
+        interpolation: request.curve.channel_6,
         table_index: GainPosition::FIRST,
     }
 }
@@ -101,7 +104,7 @@ pub(crate) fn next_bluetooth_tx_gain(
     let driver = i16::from(entry.to_u8()).wrapping_mul(12).wrapping_sub(96);
     let target = generator
         .target
-        .wrapping_add(crate::calibration::math::saturate_i16(
+        .moved(crate::calibration::math::saturate_i16(
             i32::from(driver),
             80,
             -72,
@@ -109,8 +112,8 @@ pub(crate) fn next_bluetooth_tx_gain(
     let index = select_gain_position(&BLUETOOTH_TX_GAIN_TABLE_HIGH, generator.table_index, target);
     generator.table_index = index;
     let residual = target
-        .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH))
-        .wrapping_sub(i16::from(generator.interpolation));
+        .above(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH))
+        .wrapping_sub(i16::from(generator.interpolation.get()));
     Gain {
         radio: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
         baseband: index.read(&BLUETOOTH_TX_GAIN_TABLE_MID),

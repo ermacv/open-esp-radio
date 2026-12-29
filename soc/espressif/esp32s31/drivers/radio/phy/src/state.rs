@@ -8,6 +8,7 @@
 use crate::rx::gain_calibration::FINE_CODES;
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_protocols_radio_regulatory::QuarterDbm;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature;
 
 use crate::{
     analog::dcode::{ChannelDcodes, DcodePair, Dcodes},
@@ -18,7 +19,6 @@ use crate::{
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
-    tracking::Temperature,
     tracking::i2c::PhyWifiI2cTrackingBand,
     tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
