@@ -196,11 +196,14 @@ fn an_access_points_network_has_a_way_for_each_link() {
     assert_eq!(raised(radio), [(1, 6), (2, 6)]);
     assert_eq!(port.raise(station(6), voice()), Way::Nowhere);
 
-    // A client that comes or goes changes nothing of the interface's own link.
+    // A client that comes or goes changes nothing of the interface's own link, and is told apart from it: what was
+    // raised for the client is raised again by that word alone.
     radio.linked(peer(0), station(6), Duration::ZERO);
     radio.left(peer(1));
     assert!(look(port).is_ready());
-    assert_eq!(port.link(), up);
+    let now = port.link();
+    assert_eq!((now.state, now.epoch), (up.state, up.epoch));
+    assert_ne!(now.changes, up.changes);
     assert_eq!(port.raise(station(5), voice()), Way::Nowhere);
     assert!(way(port, station(6)).is_some());
     radio.left(peer(2));

@@ -121,6 +121,7 @@ impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
         LinkSnapshot {
             state: LinkState::Up,
             epoch: 1,
+            changes: 0,
         }
     }
 }

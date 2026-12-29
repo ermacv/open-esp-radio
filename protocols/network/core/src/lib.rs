@@ -132,10 +132,11 @@ pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
     DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant,
-    LendTo, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused,
-    SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
+    LendTo, LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal,
+    SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
-pub use owner::{Intake, LentDatagram, NetworkOwner, Transmitted, Unsent};
+pub use neighbor::NeighborWrites;
+pub use owner::{Intake, LentDatagram, NetworkOwner, Tells, Told, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
     Accepted, Asking, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,

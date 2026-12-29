@@ -574,11 +574,16 @@ impl<
     }
 
     fn link(&self) -> LinkSnapshot {
+        let changes = self.changes;
         match self.bearer() {
-            None => LinkSnapshot::DOWN,
+            None => LinkSnapshot {
+                changes,
+                ..LinkSnapshot::DOWN
+            },
             Some(link) => LinkSnapshot {
                 state: LinkState::Up,
                 epoch: u64::from(link.number),
+                changes,
             },
         }
     }
