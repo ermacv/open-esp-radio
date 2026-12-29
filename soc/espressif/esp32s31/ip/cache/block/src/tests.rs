@@ -116,10 +116,7 @@ fn the_bus_s_opening_is_read_back_before_the_guard_is_gone() {
         };
         assert_eq!(opened.direction, Direction::Write);
         assert_eq!(read_back.direction, Direction::Read);
-        assert_eq!(
-            (read_back.region, read_back.offset, read_back.value),
-            (opened.region, opened.offset, opened.value)
-        );
+        assert!(read_back.has_the_word_of(opened));
     });
 }
 
@@ -406,7 +403,7 @@ fn a_command_starts_behind_a_fence_and_its_end_has_one() {
         );
         // The command's word alone is written after it.
         let command = |entry: &Entry<_>| match entry {
-            Entry::Access(access) if access.direction == Direction::Write => Some(access.offset),
+            Entry::Access(access) if access.direction == Direction::Write => Some(access.place()),
             _ => None,
         };
         let (lines, start) = started.split_at(*fence);

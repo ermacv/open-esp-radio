@@ -5,8 +5,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog};
-use oer_portable_values_address_space::Offset;
+use oer_portable_machine_model::{JournalLog, Probe};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
@@ -55,37 +54,38 @@ fn steps(
     )))
     .share_out();
     body(words.sharing(shares.crypto));
-    // Each store read back through the parts' own getters, on fresh words.
-    let mut before = std::collections::BTreeMap::new();
+    /// The two words that the operations store.
+    enum Stored {
+        Reference(ClockGate),
+        Crypto(crypto_ctrl0::R),
+    }
+    type At<'p> = Hooked<'p, Probe, instances::HpSysClkrst>;
+    let told = log.told(&[
+        |at| {
+            let reference = Reference240Word::<At<'_>>::new(Block::hooked(at));
+            Stored::Reference(reference.read_ref_240m_ctrl0().reg_ref_240m_clk_en())
+        },
+        |at| Stored::Crypto(CryptoClock::<At<'_>>::new(Block::hooked(at)).read_crypto_ctrl0()),
+    ]);
+    let beside = Log::new(FromFacts);
+    beside.fill(fill);
+    let mut was =
+        CryptoClock::new(Block::hooked_at(&beside, instances::HpSysClkrst)).read_crypto_ctrl0();
     let mut found = Vec::new();
-    for access in log.accesses() {
-        if access.direction != Direction::Write {
-            continue;
-        }
-        let was = *before.get(&access.offset).unwrap_or(&fill);
-        found.push(changes(access.offset, was, access.value));
-        before.insert(access.offset, access.value);
+    for (_, stored) in told {
+        found.push(match stored {
+            Stored::Reference(gate) => {
+                assert_eq!(gate, ClockGate::Enabled, "the reference is only opened");
+                std::vec![Step::ReferenceOpen]
+            }
+            Stored::Crypto(is) => changes(core::mem::replace(&mut was, is), is),
+        });
     }
     found
 }
 
-/// What changed between two values of the word at `offset`.
-fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
-    let read = |value| {
-        let log = JournalLog::new(FromFacts);
-        log.fill(value);
-        let word =
-            CryptoClock::new(Block::hooked_at(&log, instances::HpSysClkrst)).read_crypto_ctrl0();
-        let reference = Reference240Word::new(Block::hooked_at(&log, instances::HpSysClkrst));
-        let open = reference.read_ref_240m_ctrl0().reg_ref_240m_clk_en() == ClockGate::Enabled;
-        let reference_at = log.accesses().last().expect("the read").offset;
-        (word, open, reference_at)
-    };
-    let ((was, _, reference_at), (is, open, _)) = (read(was), read(is));
-    if offset == reference_at {
-        assert!(open, "the reference is only opened");
-        return std::vec![Step::ReferenceOpen];
-    }
+/// What changed between two values of the crypto clocks' word.
+fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
     let gate = |open: bool| {
         if open {
             ClockGate::Enabled

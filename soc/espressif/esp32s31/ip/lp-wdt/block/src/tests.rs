@@ -5,13 +5,13 @@
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, Direction, JournalLog, Read, Unmarked, Write, offset,
+    Answers, BlockWords, JournalLog, Probe, Read, Unmarked, Write, offset,
 };
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
-    LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
+    LpWdt, LpWdtSwd, config0, config1, config2, swd_config, swd_wprotect, wprotect,
 };
 
 use super::*;
@@ -20,13 +20,10 @@ const KEY: Offset = offset!(wprotect::OFFSET);
 const CONFIG0: Offset = offset!(config0::OFFSET);
 const CONFIG1: Offset = offset!(config1::OFFSET);
 const CONFIG2: Offset = offset!(config2::OFFSET);
-const FEED: Offset = offset!(feed::OFFSET);
 const SWD_KEY: Offset = offset!(swd_wprotect::OFFSET);
 const SWD_CONFIG: Offset = offset!(swd_config::OFFSET);
-/// The key of both protections, as the vendor names it.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:25-27`.
-const UNLOCK: u32 = 0x50D8_3AA1;
+/// The key of both protections.
+const UNLOCK: u32 = WdtWkey::Unlock.bits().get();
 
 /// The block's two protections: each key's word with the words that it guards.
 struct Protection;
@@ -60,7 +57,7 @@ fn journal(fill: u32) -> Log {
     log
 }
 
-fn rtc(log: &Log) -> LpWdt<oer_portable_machine_mmio::hook::Hooked<'_, Log, instances::LpWdt>> {
+fn rtc(log: &Log) -> LpWdt<Hooked<'_, Log, instances::LpWdt>> {
     LpWdt::new(Block::hooked_at(log, instances::LpWdt))
 }
 
@@ -84,49 +81,34 @@ enum Step {
 }
 
 fn steps(log: &Log) -> Vec<Step> {
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            let word = access.value;
-            if access.offset == KEY {
-                Step::Key(word)
-            } else if access.offset == CONFIG1 {
-                Step::Hold(word)
-            } else if access.offset == CONFIG2 {
-                Step::NextHold(word)
-            } else if access.offset == CONFIG0 {
-                use config0::{
-                    WDT_EN_START, WDT_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START,
-                    WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_STG0_START, WDT_STG0_WIDTH, WDT_STG1_START,
-                    WDT_STG1_WIDTH,
-                };
-                use oer_portable_values_bounded::bits::U32;
-                Step::Config {
-                    stage0: U32::<WDT_STG0_WIDTH>::field::<WDT_STG0_START>(word).get(),
-                    stage1: U32::<WDT_STG1_WIDTH>::field::<WDT_STG1_START>(word).get(),
-                    enabled: U32::<WDT_EN_WIDTH>::field::<WDT_EN_START>(word).get() != 0,
-                    flash_boot: U32::<WDT_FLASHBOOT_MOD_EN_WIDTH>::field::<
-                        WDT_FLASHBOOT_MOD_EN_START,
-                    >(word)
-                    .get()
-                        != 0,
-                }
-            } else if access.offset == FEED {
-                Step::Feed
-            } else if access.offset == SWD_KEY {
-                Step::SuperKey(word)
-            } else if access.offset == SWD_CONFIG {
-                use oer_portable_values_bounded::bits::U32;
-                use swd_config::{SWD_AUTO_FEED_EN_START, SWD_AUTO_FEED_EN_WIDTH};
-                Step::AutoFeed(
-                    U32::<SWD_AUTO_FEED_EN_WIDTH>::field::<SWD_AUTO_FEED_EN_START>(word).get() != 0,
-                )
-            } else {
-                panic!("a store of no word of the atoms: {:?}", access.offset)
+    type At<'p> = Hooked<'p, Probe, instances::LpWdt>;
+    fn rtc(at: &Probe) -> LpWdt<At<'_>> {
+        LpWdt::new(Block::hooked(at))
+    }
+    fn swd(at: &Probe) -> LpWdtSwd<At<'_>> {
+        LpWdtSwd::new(Block::hooked(at))
+    }
+    let told = log.told(&[
+        |at| Step::Key(rtc(at).read_wprotect().wdt_wkey()),
+        |at| Step::Hold(rtc(at).read_config1().wdt_stg0_hold()),
+        |at| Step::NextHold(rtc(at).read_config2().wdt_stg1_hold()),
+        |at| {
+            let word = rtc(at).read_config0();
+            Step::Config {
+                stage0: word.wdt_stg0().get(),
+                stage1: word.wdt_stg1().get(),
+                enabled: word.wdt_en(),
+                flash_boot: word.wdt_flashboot_mod_en(),
             }
-        })
-        .collect()
+        },
+        |at| {
+            rtc(at).trigger_feed_feed();
+            Step::Feed
+        },
+        |at| Step::SuperKey(swd(at).read_swd_wprotect().swd_wkey()),
+        |at| Step::AutoFeed(swd(at).read_swd_config().swd_auto_feed_en()),
+    ]);
+    told.into_iter().map(|(_, step)| step).collect()
 }
 
 /// A hold of 1 365 795 ticks: nine seconds at 151 755 Hz.

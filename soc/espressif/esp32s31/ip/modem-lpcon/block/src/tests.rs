@@ -5,7 +5,7 @@
 //! `hal/esp32s31/modem_clock_hal.c` and `esp_hw_support/modem/`, but where a test names another.
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, compare_runs};
+use oer_portable_machine_model::{JournalLog, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
@@ -13,7 +13,6 @@ use oer_soc_espressif_esp32s31_pac::{
     modem_lpcon::{ModemLpconChipClocks, ModemLpconPhyTick, ModemLpconPower},
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use std::vec::Vec;
 
 use crate::{LowPowerGates, LowPowerSources, PhyTick, WifiSource};
 
@@ -46,17 +45,6 @@ fn same(operation: impl Fn(Parts<'_>), expected: impl Fn(Parts<'_>)) {
         );
         assert_eq!(difference, None);
     }
-}
-
-/// The words that `operation` stores over zeros, in their order.
-fn stores(operation: impl FnOnce(Parts<'_>)) -> Vec<u32> {
-    let mut log = JournalLog::new(FromFacts);
-    operation(parts(&mut log, 0));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| access.value)
-        .collect()
 }
 
 /// Each gate is a field of one word, opened and closed alike.
@@ -202,15 +190,11 @@ fn the_maps_are_emptied_whatever_stood_there() {
 /// SOURCE: BLOB_LIBPHY_PHY_GET_XTAL_FREQ: the low six bits hold the crystal's megahertz less one.
 #[test]
 fn the_tick_s_target_is_the_crystal_s_and_keeps_the_rest() {
-    assert_eq!(
-        stores(|r| PhyTick::new(r.tick).count_40mhz_crystal()),
-        [40 - 1]
-    );
     same(
         |r| PhyTick::new(r.tick).count_40mhz_crystal(),
         |mut r| {
             r.tick.modify_tick_conf(|w| {
-                w.set_modem_pwr_tick_target(U32::constant::<39>());
+                w.set_modem_pwr_tick_target(U32::constant::<{ 40 - 1 }>());
             });
         },
     );

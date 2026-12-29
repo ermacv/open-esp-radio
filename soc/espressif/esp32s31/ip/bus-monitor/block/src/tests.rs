@@ -1,10 +1,9 @@
 //! The block over the register journal.
 
 use oer_soc_espressif_esp32s31_pac::instances;
-use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
@@ -48,28 +47,29 @@ fn a_lock_up_s_two_exceptions_are_read_apart_and_each_hart_s_from_its_own() {
 /// Every other bit of the hart's words stays, and the other hart's words are not written.
 #[test]
 fn a_hart_is_recorded_beside_what_else_its_words_hold() {
-    for hart in [Hart::H0, Hart::H1] {
-        let log = JournalLog::new(FromFacts);
-        log.fill(0x2000_0004);
-        BusMonitor::new(BusMonitorHarts::new(Block::hooked_at(
-            &log,
-            instances::BusMonitor,
-        )))
-        .record(hart);
-        let words = BusMonitorHarts::new(Block::hooked_at(&log, instances::BusMonitor));
-        let (enables, recorder) = (
-            words.read_montr_ena(hart.index()),
-            words.read_rcd_en(hart.index()),
+    for (hart, fill) in Hart::ALL
+        .into_iter()
+        .flat_map(|hart| [(hart, 0), (hart, u32::MAX)])
+    {
+        let parted = compare_runs::<_, Unmarked>(
+            || FromFacts,
+            |log| {
+                log.fill(fill);
+                let part = BusMonitorHarts::new(Block::hooked_at(&*log, instances::BusMonitor));
+                BusMonitor::new(part).record(hart);
+            },
+            |log| {
+                log.fill(fill);
+                let mut part = BusMonitorHarts::new(Block::hooked_at(&*log, instances::BusMonitor));
+                part.modify_montr_ena(hart.index(), |word| {
+                    word.set_trace_lockup_ena();
+                });
+                part.modify_rcd_en(hart.index(), |word| {
+                    word.set_rcd_pdebugen().set_rcd_recorden();
+                });
+            },
         );
-        assert!(enables.trace_lockup_ena());
-        assert!(recorder.rcd_recorden() && recorder.rcd_pdebugen());
-        let written: Vec<_> = log
-            .accesses()
-            .into_iter()
-            .filter(|access| access.direction == Direction::Write)
-            .map(|access| access.value & 0x2000_0004)
-            .collect();
-        assert_eq!(written, [0x2000_0004; 2]);
+        assert_eq!(parted, None, "{hart:?} over {fill:#x}");
     }
 }
 

@@ -20,6 +20,7 @@ use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::psram::{Psram as Model, Transaction as Started};
 
 use super::*;
+use oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd;
 
 fn journal<A: Answers>(answers: A) -> JournalLog<A> {
     JournalLog::new(answers)
@@ -210,24 +211,8 @@ fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
     assert!(port.idle().is_ok(), "idle after its two busy reads");
 }
 
-/// The command word as a start of the user command writes it, taken from a
-/// start over plain memory.
-fn started_word() -> u32 {
-    let log = journal(FromFacts);
-    let mut port = port(&log);
-    let idle = port.idle().ok().expect("idle");
-    let _running = idle.start().ok().expect("started");
-    log.accesses()
-        .iter()
-        .rev()
-        .find(|access| access.direction == Direction::Write)
-        .map(|access| access.value)
-        .expect("the start wrote the command word")
-}
-
 /// The command word reads idle at the first read, then as a start left it.
 struct BusyAtSecondRead {
-    busy: u32,
     reads: Cell<u32>,
 }
 
@@ -242,19 +227,18 @@ impl Answers for BusyAtSecondRead {
     fn written(&self, _: &mut BlockWords<'_>, _: &Write) {}
 
     fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        if read.offset != offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
+        if read.offset != offset!(cmd::OFFSET) {
             return;
         }
         let reads = self.reads.get();
         self.reads.set(reads + 1);
-        block.set(read.offset, if reads == 0 { 0 } else { self.busy });
+        block.set(read.offset, if reads == 0 { 0 } else { cmd::USR_MASK });
     }
 }
 
 #[test]
 fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
     let log = journal(BusyAtSecondRead {
-        busy: started_word(),
         reads: Cell::new(0),
     });
     let mut port = port(&log);
