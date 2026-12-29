@@ -20,6 +20,15 @@ its code, which each section names; [the index](README.md) has the topic pages.
   the radio's hart or on another. Chips of the family with one core are consumers
   of the one-hart placement. An image has one network an interface; several
   interfaces are several networks.
+- **Where an image is configured.** In its code: the network, its connections and
+  every policy are constants and types there. Its manifest
+  (`[package.metadata.open-radio]`) has only what is needed ahead of that code:
+  what the image pipeline reads (harts, stacks, sections) and the numbers of the
+  radio's memory, whose static lies in a library. A capability of `oer` says
+  whether a thing is there and carries no number; what is known only as the program
+  runs is an argument of a call. A module reads no configuration: it takes its
+  numbers by its types. An image that names no number of what it holds does not
+  build, so none is chosen for it unseen.
 - **Not used, not paid.** An image is to pay in code and memory only for what it
   uses: a role, a format's optional mechanisms and a security suite it does not
   choose are not to be in it, and an image with both roles is to hold their common
