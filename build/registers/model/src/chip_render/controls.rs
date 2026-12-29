@@ -126,7 +126,7 @@ pub(super) fn render(
         let (parameter, verb) = match control.kind {
             ControlKind::Clock => ("gate", "Gate"),
             ControlKind::Reset => ("reset", "Assert or release"),
-            ControlKind::Mux => continue,
+            ControlKind::Mux | ControlKind::Power => continue,
         };
         if owner.part.lent {
             // A field of several instances is no role's: the owner writes it.
@@ -290,7 +290,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
         .map(|control| control.field.as_str())
         .collect::<BTreeSet<_>>();
     let gate = |link: &ExpandedControl| {
-        link.kind != ControlKind::Mux
+        matches!(link.kind, ControlKind::Clock | ControlKind::Reset)
             && link.field.class == FieldClass::Plain
             && link.field.width == ONE_BIT
     };
@@ -298,6 +298,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
         ControlKind::Clock => "clock",
         ControlKind::Reset => "reset",
         ControlKind::Mux => "mux",
+        ControlKind::Power => "power",
     };
     let mut controls = model
         .controls()

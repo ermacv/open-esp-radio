@@ -3,7 +3,7 @@
 use oer_ip_espressif_ecc_block::{
     Calculation, Clocked, Done, Ecc as Accelerator, Memory, ModBase, Number, Right, SecurityMode,
     VerificationResult, WorkMode,
-    registers::{Engine, SIZE, Status, resets},
+    registers::{Engine, Operands, SIZE, Status, resets},
     split,
 };
 use oer_portable_machine_mmio::{Block, ResetLine, Shut, hook::Hooked};
@@ -114,8 +114,9 @@ fn with<R>(
 ) -> R {
     let log = &*log;
     let status = Status::new(Block::hooked_at(log, Unit));
-    let engine = Engine::new(Block::hooked_at(log, Unit));
-    let (accelerator, done) = split(Shut::new(engine), status);
+    let engine = Shut::new(Engine::new(Block::hooked_at(log, Unit)));
+    let operands = Shut::new(Operands::new(Block::hooked_at(log, Unit)));
+    let (accelerator, done) = split(engine, operands, status);
     body(log, accelerator.served(Handler), done)
 }
 

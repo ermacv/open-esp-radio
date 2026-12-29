@@ -493,8 +493,8 @@ pub enum Unmarked {}
 pub struct BlockFacts {
     /// The instance, for a message.
     pub name: &'static str,
-    /// The gate that keeps its registers from the CPU; none where nothing shows one.
-    pub gate: Option<Gate>,
+    /// What keeps its registers from the CPU, a clock's gate or a power; none where nothing shows one.
+    pub gates: &'static [Gate],
     /// The reset lines that put its registers at their reset values, all of them held together; none where
     /// nothing shows one.
     pub lines: &'static [Control],
@@ -502,7 +502,7 @@ pub struct BlockFacts {
     pub words: &'static [WordFacts],
 }
 
-/// One bit of another block that this one depends on: its clock's gate, or its reset's line.
+/// One bit of another block that this one depends on: its clock's gate, its memories' power, or its reset's line.
 #[derive(Clone, Copy, Debug)]
 pub struct Control {
     /// Its field, for a message.
@@ -515,9 +515,19 @@ pub struct Control {
     pub mask: u32,
 }
 
-/// The gate behind which a block's registers lie.
+/// What keeps registers from the CPU, which says how its bit stands as they are kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Keeper {
+    /// A clock's gate: shut as zero.
+    Clock,
+    /// The power of memories: off as one.
+    Power,
+}
+
+/// The gate behind which a block's registers lie, or the power that they stand on.
 #[derive(Clone, Copy, Debug)]
 pub struct Gate {
+    pub keeper: Keeper,
     pub control: Control,
     /// The registers from this offset on.
     pub from: Offset,
@@ -1188,22 +1198,34 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         }
     }
 
-    /// An access at `offset` of `memory` reaches registers that answer the CPU: their gate is open, and their block is
-    /// not held in its reset. What the facts do not say, and a memory that the test filled, is not judged. False where
-    /// a model knows of the access and it is lost.
+    /// An access at `offset` of `memory` reaches registers that answer the CPU: their gate is open, their
+    /// power is on, and their block is not held in its reset. What the facts do not say, and a memory that the test
+    /// filled, is not judged. False where a model knows of the access and it is lost.
     fn answers_the_cpu(&self, memory: &Memory, offset: Offset) -> bool {
         let (Some(facts), None) = (memory.facts, memory.said) else {
             return true;
         };
-        if let Some(Gate { control, from }) = &facts.gate
-            && offset >= *from
-            && self.stands(control, true) == Some(false)
+        for Gate {
+            keeper,
+            control,
+            from,
+        } in facts.gates
         {
-            if self.answers.lost_with_the_clock_shut(memory.region, offset) {
+            // How its bit stands as the registers are reached, and what it says else.
+            let (reached, is, bit) = match keeper {
+                Keeper::Clock => (true, "its clock shut", 0),
+                Keeper::Power => (false, "its power off", 1),
+            };
+            if offset < *from || self.stands(control, reached) != Some(!reached) {
+                continue;
+            }
+            if *keeper == Keeper::Clock
+                && self.answers.lost_with_the_clock_shut(memory.region, offset)
+            {
                 return false;
             }
             self.fails(format_args!(
-                "{} is reached at {:#x} with its clock shut: {} is 0",
+                "{} is reached at {:#x} with {is}: {} is {bit}",
                 facts.name,
                 offset.get(),
                 control.name

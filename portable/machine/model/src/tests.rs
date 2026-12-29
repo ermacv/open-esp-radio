@@ -722,10 +722,18 @@ const fn word(offset: u32, name: &'static str) -> WordFacts {
 
 const BESIDE: BlockFacts = BlockFacts {
     name: "OTHER",
-    gate: Some(Gate {
-        control: control("KEEPER.CLOCKS.OTHER_EN", 0, 1),
-        from: at(4),
-    }),
+    gates: &[
+        Gate {
+            keeper: crate::Keeper::Clock,
+            control: control("KEEPER.CLOCKS.OTHER_EN", 0, 1),
+            from: at(4),
+        },
+        Gate {
+            keeper: crate::Keeper::Power,
+            control: control("KEEPER.CLOCKS.OTHER_OFF", 0, 2),
+            from: at(12),
+        },
+    ],
     lines: &[
         control("KEEPER.RESETS.OTHER_A", 4, 1),
         control("KEEPER.RESETS.OTHER_B", 4, 2),
@@ -750,7 +758,7 @@ const BESIDE: BlockFacts = BlockFacts {
 static OTHER: BlockFacts = BESIDE;
 static KEEPER: BlockFacts = BlockFacts {
     name: "KEEPER",
-    gate: None,
+    gates: &[],
     lines: &[],
     words: &[
         WordFacts {
@@ -843,6 +851,20 @@ fn a_load_behind_a_gate_that_the_run_shut_fails() {
     let log = OfChip::new(Chip::default());
     stores::<Keeper>(&log, 0, 0);
     loads::<Other>(&log, 8);
+}
+
+/// The power's switch is the other way round: a running chip has it at zero, and one is off. What lies before its
+/// registers is reached.
+#[test]
+#[should_panic(
+    expected = "OTHER is reached at 0xc with its power off: KEEPER.CLOCKS.OTHER_OFF is 1"
+)]
+fn a_load_of_a_memory_without_its_power_fails() {
+    let log = OfChip::new(Chip::default());
+    assert_eq!(loads::<Other>(&log, 12), 0);
+    stores::<Keeper>(&log, 0, 3);
+    assert_eq!(loads::<Other>(&log, 4), 0x30);
+    loads::<Other>(&log, 12);
 }
 
 #[test]
@@ -1199,7 +1221,7 @@ fn an_entry_between_two_readings_ends_their_row() {
 /// The facts of [`Unit`]'s first three words; its fourth is in none.
 static FACTS: BlockFacts = BlockFacts {
     name: "UNIT",
-    gate: None,
+    gates: &[],
     lines: &[],
     words: &[
         // A mixed word: the hardware's low byte has no value at the reset, its next one has.

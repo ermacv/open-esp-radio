@@ -3,11 +3,11 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use oer_build_registers_shape::words::{Around, Bits, Control, Words};
+use oer_build_registers_shape::words::{Around, Bits, Control, Keeper, Words};
 
 use crate::chip_model::{ChipModel, ControlKind, Location};
 
-/// What is around each instance, by its name: the gate that keeps its registers and the lines that erase
+/// What is around each instance, by its name: the gate and the power that keep its registers and the lines that erase
 /// them, where the root's rows say so.
 fn around(model: &ChipModel) -> BTreeMap<&str, Around> {
     let mut around: BTreeMap<&str, Around> = BTreeMap::new();
@@ -17,6 +17,7 @@ fn around(model: &ChipModel) -> BTreeMap<&str, Around> {
             let rows = match link.kind {
                 ControlKind::Clock => &instance.clocks,
                 ControlKind::Reset => &instance.resets,
+                ControlKind::Power => &instance.powers,
                 ControlKind::Mux => continue,
             };
             let Some(registers) = rows
@@ -36,7 +37,8 @@ fn around(model: &ChipModel) -> BTreeMap<&str, Around> {
                 mask: 1_u32.wrapping_shl(link.field.low.to_u32()),
             };
             match link.kind {
-                ControlKind::Clock => of.gate = Some((control, registers.from)),
+                ControlKind::Clock => of.gates.push((Keeper::Clock, control, registers.from)),
+                ControlKind::Power => of.gates.push((Keeper::Power, control, registers.from)),
                 ControlKind::Reset | ControlKind::Mux => of.lines.push(control),
             }
         }
@@ -89,11 +91,14 @@ pub fn render(model: &ChipModel) -> String {
             );
         }
         for of in model.instances() {
-            let Some(Around { gate, lines }) = around.get(of.name.as_str()) else {
+            let Some(Around { gates, lines }) = around.get(of.name.as_str()) else {
                 continue;
             };
-            if let Some((gate, _)) = gate.as_ref().filter(|(gate, _)| gate.base == instance.base) {
-                words.opens(gate.offset, gate.mask);
+            for (keeper, gate, _) in gates {
+                // A power's bit is off as one: a chip that runs has it clear.
+                if *keeper == Keeper::Clock && gate.base == instance.base {
+                    words.opens(gate.offset, gate.mask);
+                }
             }
             for line in lines.iter().filter(|line| line.base == instance.base) {
                 words.erases(line.offset, of.base);

@@ -8,13 +8,41 @@
 //!
 //! - [`registers`] is rendered from the unit's facts (`../facts/`): each
 //!   register's fields and each division's type with its accessors.
-//! - [`Ecc`] is the block behind its gate, and [`Clocked`], which the proof of its clock
-//!   makes of it, has the atoms of a calculation: the hold against the ECDSA
+//! - [`Ecc`] is the block behind its gate and its memories' power, and [`Clocked`], which the
+//!   proof of both makes of it, has the atoms of a calculation: the hold against the ECDSA
 //!   block, a memory's number, the two ways to run one, what the hardware
 //!   answers and the erasure. Their order, the wait and what to do when a
 //!   calculation does not end are a driver's.
 //! - [`Done`] is the interrupt handler's.
 //! - [`Supply`] is what the block asks of its chip; the driver over both is `../driver`.
+//!
+//! The memories of the operands stand on two things, the block's clock and their own power
+//! ([`OperandsStandOn`]). A value that shows the clock alone makes no [`Clocked`]:
+//!
+//! ```compile_fail,E0277
+//! # use oer_ip_espressif_ecc_block::{Ecc, registers::clocks};
+//! # use oer_portable_machine_mmio::{At, Instance, StandsOn};
+//! # struct Place;
+//! # impl Instance for Place { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
+//! struct ClockAlone;
+//! impl StandsOn<clocks::Block, ClockAlone> for At<Place> {}
+//! fn opened(ecc: &mut Ecc<At<Place>>, clock: &ClockAlone) {
+//!     drop(ecc.clocked(clock));
+//! }
+//! ```
+//!
+//! ```
+//! # use oer_ip_espressif_ecc_block::{Ecc, OperandsStandOn, registers::clocks};
+//! # use oer_portable_machine_mmio::{At, Instance, StandsOn};
+//! # struct Place;
+//! # impl Instance for Place { const BASE: usize = 0x2000_0000; const BYTES: usize = 0x1000; }
+//! struct Both;
+//! impl StandsOn<clocks::Block, Both> for At<Place> {}
+//! impl StandsOn<OperandsStandOn, Both> for At<Place> {}
+//! fn opened(ecc: &mut Ecc<At<Place>>, both: &Both) {
+//!     drop(ecc.clocked(both));
+//! }
+//! ```
 //!
 //! # Whose the end of a calculation is
 //!
@@ -88,11 +116,11 @@ use oer_portable_values_counter::Hertz;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
 use registers::{
-    Engine, Outputs, Status, clocks,
+    Engine, Operands, Outputs, Status, clocks,
     conf::{ClkEn, KeyLength, MemClockGateForceOn, Reset, Start, Whole},
     free::Free,
     int_ena::CalcDoneIntEna,
-    resets,
+    powers, resets,
 };
 
 /// The registers and the divisions, rendered from the unit's facts.
@@ -106,6 +134,10 @@ mod tests;
 ///
 /// SOURCE: `TRM_S31_V02_ECC`, 14.3.5: eight words of a 256-bit number.
 pub const WORDS: usize = 8;
+
+/// What the memories stand on: the block's clock and their own power. A value that shows the clock alone does not open
+/// them.
+pub type OperandsStandOn = (clocks::Block, powers::Memories);
 
 /// A number of P-256 as the memories hold it, the least significant word
 /// first.
@@ -180,7 +212,8 @@ pub trait Supply {
     /// Where the instance lies.
     type Place: Placement
         + ResetBy<resets::Block, Self::Reset>
-        + StandsOn<clocks::Block, Self::Clocked>;
+        + StandsOn<clocks::Block, Self::Clocked>
+        + StandsOn<OperandsStandOn, Self::Clocked>;
     /// The line that holds it in its reset.
     type Reset: ResetLine<resets::Block>;
     /// What shows that its gate is open, and that its memories have their power. The guard alone lends it.
@@ -215,19 +248,21 @@ pub trait Supplied {
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Ecc<P: Placement, G = Polled> {
     engine: Shut<Engine<P>, clocks::Block>,
+    operands: Shut<Operands<P>, OperandsStandOn>,
     status: Shut<Status<P>, clocks::Block>,
     right: G,
 }
 
 impl<P: Placement, G> Ecc<P, G> {
-    /// The accelerator, as long as `clock`, the proof of its clock, stands. Nothing is written.
+    /// The accelerator, as long as `clock`, the proof of its clock and of its memories' power, stands. Nothing is written.
     pub fn clocked<'c, C>(&'c mut self, clock: &'c C) -> Clocked<'c, P, G>
     where
-        P: StandsOn<clocks::Block, C>,
+        P: StandsOn<clocks::Block, C> + StandsOn<OperandsStandOn, C>,
     {
         Clocked {
             words: Words {
                 engine: self.engine.opened(clock),
+                operands: self.operands.opened(clock),
                 status: self.status.opened(clock),
             },
             right: &mut self.right,
@@ -235,7 +270,7 @@ impl<P: Placement, G> Ecc<P, G> {
     }
 }
 
-/// The accelerator with its gate open.
+/// The accelerator with its gate open and its memories' power on.
 pub struct Clocked<'c, P: Placement, G = Polled> {
     words: Words<On<'c, P>>,
     right: &'c mut G,
@@ -264,11 +299,13 @@ impl<P: Placement> Done<P> {
 /// off.
 pub const fn split<P: Placement>(
     engine: Shut<Engine<P>, clocks::Block>,
+    operands: Shut<Operands<P>, OperandsStandOn>,
     status: Status<P>,
 ) -> (Ecc<P>, Done<P>) {
     (
         Ecc {
             engine,
+            operands,
             status: Shut::new(status),
             right: Polled,
         },
@@ -281,6 +318,7 @@ impl<P: Placement> Ecc<P> {
     pub fn served<L: Right>(self, line: L) -> Ecc<P, L> {
         Ecc {
             engine: self.engine,
+            operands: self.operands,
             status: self.status,
             right: line,
         }
@@ -293,6 +331,7 @@ impl<P: Placement, L: Right> Ecc<P, L> {
         (
             Ecc {
                 engine: self.engine,
+                operands: self.operands,
                 status: self.status,
                 right: Polled,
             },
@@ -429,6 +468,7 @@ impl<'c, P: Placement, G> Clocked<'c, P, G> {
 /// The driver's words.
 struct Words<P: Placement> {
     engine: Engine<P>,
+    operands: Operands<P>,
     status: Status<P>,
 }
 
@@ -483,22 +523,22 @@ impl<P: Placement> Words<P> {
 
     fn store(&mut self, memory: Memory, index: Index<{ registers::k::COUNT }>, value: u32) {
         match memory {
-            Memory::K => self.engine.modify_k(index, |word| {
+            Memory::K => self.operands.modify_k(index, |word| {
                 word.set_data(value);
             }),
-            Memory::Px => self.engine.modify_px(index, |word| {
+            Memory::Px => self.operands.modify_px(index, |word| {
                 word.set_data(value);
             }),
-            Memory::Py => self.engine.modify_py(index, |word| {
+            Memory::Py => self.operands.modify_py(index, |word| {
                 word.set_data(value);
             }),
-            Memory::Qx => self.engine.modify_qx(index, |word| {
+            Memory::Qx => self.operands.modify_qx(index, |word| {
                 word.set_data(value);
             }),
-            Memory::Qy => self.engine.modify_qy(index, |word| {
+            Memory::Qy => self.operands.modify_qy(index, |word| {
                 word.set_data(value);
             }),
-            Memory::Qz => self.engine.modify_qz(index, |word| {
+            Memory::Qz => self.operands.modify_qz(index, |word| {
                 word.set_data(value);
             }),
         }
@@ -506,12 +546,12 @@ impl<P: Placement> Words<P> {
 
     fn word(&self, memory: Memory, index: Index<{ registers::k::COUNT }>) -> u32 {
         match memory {
-            Memory::K => self.engine.read_k(index).data(),
-            Memory::Px => self.engine.read_px(index).data(),
-            Memory::Py => self.engine.read_py(index).data(),
-            Memory::Qx => self.engine.read_qx(index).data(),
-            Memory::Qy => self.engine.read_qy(index).data(),
-            Memory::Qz => self.engine.read_qz(index).data(),
+            Memory::K => self.operands.read_k(index).data(),
+            Memory::Px => self.operands.read_px(index).data(),
+            Memory::Py => self.operands.read_py(index).data(),
+            Memory::Qx => self.operands.read_qx(index).data(),
+            Memory::Qy => self.operands.read_qy(index).data(),
+            Memory::Qz => self.operands.read_qz(index).data(),
         }
     }
 }

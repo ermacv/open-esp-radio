@@ -83,11 +83,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let EccParts {
         engine,
+        operands,
         status,
         memories,
         surroundings,
     } = chip.ecc;
-    let (block, done) = split(engine, status);
+    let (block, done) = split(engine, operands, status);
     let line = hart.router().bind(ecc, done);
     let (_clocks, shares) = chip.clocks.running();
     let bench = Bench::new(

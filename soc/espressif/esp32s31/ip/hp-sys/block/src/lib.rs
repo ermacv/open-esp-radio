@@ -8,6 +8,7 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
+pub use oer_soc_espressif_esp32s31_pac::hp_system::ecc_mem_lp_ctrl::EccMemLpEn;
 use oer_soc_espressif_esp32s31_pac::{hp_system, instances};
 
 pub mod software_interrupt;
@@ -27,7 +28,7 @@ impl<P: Placement> EccMemories<P> {
     /// order of stores.
     pub fn power_up(&mut self) {
         self.0.modify_ecc_mem_lp_ctrl(|word| {
-            word.clear_ecc_mem_lp_en();
+            word.set_ecc_mem_lp_en(EccMemLpEn::On);
         });
         self.0.modify_ecc_mem_lp_ctrl(|word| {
             word.set_ecc_mem_lp_force_ctrl();
@@ -44,7 +45,7 @@ impl<P: Placement> EccMemories<P> {
     /// SOURCE: ESP_IDF_4D80C1B2_S31_ECC_CLOCKS, `ecc_ll_power_down`.
     pub fn power_down(&mut self) {
         self.0.modify_ecc_mem_lp_ctrl(|word| {
-            word.set_ecc_mem_lp_en();
+            word.set_ecc_mem_lp_en(EccMemLpEn::Off);
         });
     }
 }
