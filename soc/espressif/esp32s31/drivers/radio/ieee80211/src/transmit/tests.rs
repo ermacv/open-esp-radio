@@ -1363,7 +1363,10 @@ fn a_ready_chain_starts_as_a_published_one_behind_all_that_is_said_of_the_first(
             .expect("one is ready")
             .start(contention, lifetime);
         let started = log.accesses().split_off(read);
-        assert!(started == published, "the start alone, and no word of the end");
+        assert!(
+            started == published,
+            "the start alone, and no word of the end"
+        );
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(8));
         assert_eq!(bench.device().ready_is(QUEUE), None);
         end(bench);

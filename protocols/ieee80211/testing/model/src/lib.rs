@@ -3134,6 +3134,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> L
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
+        self.ready.clear();
         self.writes();
         let place = ChainKey::Pairwise(slot.at());
         self.key_written::<I>(place);
@@ -3150,6 +3151,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> L
         _token: Sealed,
         key: &InstalledPairwise<'id, I>,
     ) {
+        self.ready.clear();
         self.writes();
         let place = ChainKey::Pairwise(key.at());
         self.key_written::<I>(place);
@@ -3165,6 +3167,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> L
         key_id: GroupKeyId,
         key: &Ccmp128Key,
     ) {
+        self.ready.clear();
         self.writes();
         let place = ChainKey::Group(slot.at());
         self.key_written::<I>(place);
@@ -3178,6 +3181,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> L
         _token: Sealed,
         installed: &InstalledGroup<'id, I>,
     ) {
+        self.ready.clear();
         self.writes();
         let place = ChainKey::Group(installed.at());
         self.key_written::<I>(place);
@@ -3224,6 +3228,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
+        self.ready.clear();
         self.writes();
         let protection = match self.has(Fault::SettingDropsProtection) {
             true => InterfaceProtection::Open,
@@ -3240,6 +3245,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
+        self.ready.clear();
         self.writes();
         let Some(held) = self.of::<I>().receive else {
             return;
@@ -3253,6 +3259,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
+        self.ready.clear();
         self.writes();
         if !self.has(Fault::EndLeavesReceive) {
             self.set_receive::<I>(None);

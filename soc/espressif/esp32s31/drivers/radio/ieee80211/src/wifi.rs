@@ -680,6 +680,8 @@ pub trait TransmitSide {
     fn home(&self) -> Result<BuffersHome<'_>, usize>;
     /// [`TxAir::gate_closes`].
     fn gate_closes(&mut self);
+    /// [`TxAir::take_back`].
+    fn take_back(&mut self);
     /// [`TxAir::out`].
     fn out(&self) -> AirOut<'_>;
 }
@@ -707,6 +709,10 @@ where
 
     fn gate_closes(&mut self) {
         self.air.gate_closes();
+    }
+
+    fn take_back(&mut self) {
+        self.air.take_back();
     }
 
     fn out(&self) -> AirOut<'_> {
@@ -767,7 +773,9 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<
     }
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> LinkCommands<'id>
+    for Port<'_, 'id, C, T, W>
+{
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         _: Sealed,
@@ -775,6 +783,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             let at = ChainKey::Pairwise(slot.at());
             writes.install_pairwise(mac, (I::ROLE, at), peer, key);
@@ -782,6 +791,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
     }
 
     fn remove_pairwise<I: InterfaceRole>(&mut self, _: Sealed, key: &InstalledPairwise<'id, I>) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             writes.remove_key(mac, I::ROLE, ChainKey::Pairwise(key.at()));
         }
@@ -794,6 +804,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
         key_id: GroupKeyId,
         key: &Ccmp128Key,
     ) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             let at = ChainKey::Group(slot.at());
             writes.install_group(mac, (I::ROLE, at), key_id, key);
@@ -801,6 +812,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
     }
 
     fn remove_group<I: InterfaceRole>(&mut self, _: Sealed, installed: &InstalledGroup<'id, I>) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             writes.remove_key(mac, I::ROLE, ChainKey::Group(installed.at()));
         }
@@ -824,7 +836,9 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
     }
 }
 
-impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id, C, T, W> {
+impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> ControlCommands<'id>
+    for Port<'_, 'id, C, T, W>
+{
     fn set_receive<I: InterfaceRole>(
         &mut self,
         _: Sealed,
@@ -833,6 +847,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         rule: &I::Receive<C::Caps>,
         protection: InterfaceProtection,
     ) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             let receives = (I::receives(rule), protection);
             writes.set_receive(mac, I::ROLE, address, receives);
@@ -846,12 +861,14 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         rule: &I::Receive<C::Caps>,
         protection: InterfaceProtection,
     ) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             writes.change_receive(mac, I::ROLE, (I::receives(rule), protection));
         }
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _: Sealed, _: &Receiving<'id, I>) {
+        self.tx.take_back();
         if let Some((writes, mac)) = self.writes() {
             writes.end_receive(mac, I::ROLE);
         }
