@@ -129,7 +129,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
 pub fn hold_wifi<P: crate::radio::places::RadioPlaces>(
     module: &mut crate::radio::domain::PhyModule<'_, P>,
 ) {
-    let _held = module.radio().hold_wifi();
+    module.radio().hold_wifi();
 }
 
 /// The radio's domain over `log`, its modem clocks free: what a
