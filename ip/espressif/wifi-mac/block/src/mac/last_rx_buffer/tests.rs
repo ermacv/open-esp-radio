@@ -2,7 +2,7 @@
 
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use crate::mac::tests::{same, stored};
+use crate::mac::tests::same;
 
 /// Entry by entry, its three words in the vendor's order.
 ///
@@ -15,16 +15,6 @@ const TABLE: [[u32; 3]; 6] = [
     [0x0002_301c, 0x4300_4400, 0xffff_ffff],
     [0x0002_3011, 0x0000_0001, 0x0000_00ff],
 ];
-
-/// The whole-word stores land whole, the bits no field names among them.
-#[test]
-fn the_table_takes_every_word_of_the_vendor_s_whole() {
-    for fill in [0, u32::MAX] {
-        let stored = stored(fill, |mac| mac.init_last_rx_buffer());
-        assert_eq!(stored.get(..18), Some(TABLE.concat().as_slice()));
-        assert_eq!(stored.len(), 21, "the table and its three edges");
-    }
-}
 
 #[test]
 fn each_entry_is_stored_in_its_place_and_the_three_edges_follow() {

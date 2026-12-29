@@ -1,7 +1,9 @@
 //! The transmit counters.
 
 use super::TransmitStatistics;
-use crate::mac::tests::{read_answered, stored};
+use crate::mac::tests::{read_answered, stores};
+use oer_portable_machine_model::Read;
+use std::collections::BTreeSet;
 
 #[test]
 fn a_difference_goes_over_the_wrap() {
@@ -20,20 +22,27 @@ fn a_difference_goes_over_the_wrap() {
 #[test]
 fn each_counter_is_its_own_word_and_nothing_is_written() {
     // Each word answers its own offset.
-    let read = read_answered(|read| read.offset.get(), |mac| mac.transmit_statistics());
-    assert_eq!(
-        read,
+    let answer = |read: &Read| read.offset.get();
+    let words = read_answered(answer, |mac| {
+        let words = &mac.words;
         TransmitStatistics {
-            tx_rts: 0xe08,
-            tx_cts: 0xe0c,
-            track: 0xe10,
-            trcts: 0xe14,
+            tx_rts: words.read_tx_rts().value(),
+            tx_cts: words.read_tx_cts().value(),
+            track: words.read_track().value(),
+            trcts: words.read_trcts().value(),
         }
+    });
+    let distinct = BTreeSet::from([words.tx_rts, words.tx_cts, words.track, words.trcts]);
+    assert_eq!(distinct.len(), 4);
+    assert_eq!(
+        read_answered(answer, |mac| mac.transmit_statistics()),
+        words
     );
-    assert!(
-        stored(0, |mac| {
+    stores(
+        0,
+        |mac| {
             mac.transmit_statistics();
-        })
-        .is_empty()
+        },
+        [],
     );
 }

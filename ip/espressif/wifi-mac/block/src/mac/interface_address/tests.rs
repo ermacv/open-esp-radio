@@ -3,12 +3,13 @@
 use crate::MacAddress;
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use crate::mac::tests::{same, stored};
+use crate::mac::tests::{same, stores, whole};
 use crate::registers::{
     address_high::{self, RxPolicyEnable},
     address_low,
     dictionaries::Interface,
 };
+use std::boxed::Box;
 
 #[test]
 fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
@@ -51,13 +52,19 @@ fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
 
 #[test]
 fn an_address_leaves_nothing_of_what_the_words_held() {
-    assert_eq!(
-        stored(u32::MAX, |mac| {
+    let at = Index::constant::<0>();
+    stores(
+        u32::MAX,
+        |mac| {
             mac.publish_address(
                 Interface::Station,
                 MacAddress::new([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]),
             );
-        }),
-        [0x3322_1102, 0x0000_5544, 0x0001_5544]
+        },
+        [
+            whole!(read_address_low(at), 0x3322_1102),
+            whole!(read_address_high(at), 0x0000_5544),
+            whole!(read_address_high(at), 0x0001_5544),
+        ],
     );
 }

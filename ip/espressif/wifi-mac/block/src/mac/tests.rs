@@ -2,7 +2,11 @@
 //! against the generated accessors with literal values.
 
 use oer_portable_machine_mmio::hook::Hooked;
-use oer_portable_machine_model::{Direction, JournalLog, Read, Unmarked, compare_runs};
+use std::boxed::Box;
+
+use oer_portable_machine_model::{
+    Direction, Entry, EntryIndex, JournalLog, Probe, Read, Unmarked, compare_runs, compare_runs_by,
+};
 
 use super::Mac;
 use crate::registers;
@@ -54,16 +58,50 @@ pub(super) fn same_answered(
     }
 }
 
-/// The words `operation` stores over words of `fill`, in their order: for a
-/// store of a whole word, which no field accessor makes.
-pub(super) fn stored(fill: u32, operation: impl FnOnce(&mut Registers<'_>)) -> std::vec::Vec<u32> {
-    let mut log = JournalLog::new(as_written as Answer);
-    over(&mut log, fill, operation);
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| access.value)
-        .collect()
+/// The MAC over what names a register to the journal.
+pub(super) type Named<'p> = Mac<Hooked<'p, Probe, Unit>>;
+
+/// A vendor's word: its register, by the read of it, and the word, whole.
+pub(super) type Whole = (Box<dyn Fn(&Named<'_>)>, u32);
+
+/// The [`Whole`] of the register that a read of `Mac::words` reads.
+macro_rules! whole {
+    ($read:ident($($index:expr)?), $word:expr) => {{
+        let named: Box<dyn Fn(&crate::mac::tests::Named<'_>)> = Box::new(move |mac| {
+            mac.words.$read($($index)?);
+        });
+        (named, $word)
+    }};
+}
+pub(super) use whole;
+
+/// `operation` over words of `fill` stores the words of `vendor`, each whole in its register, in this order and
+/// no other.
+pub(super) fn stores(
+    fill: u32,
+    operation: impl FnOnce(&mut Registers<'_>),
+    vendor: impl IntoIterator<Item = Whole>,
+) {
+    let stores = |entries: &[Entry<Unmarked>]| {
+        let entries = entries.iter().enumerate();
+        entries
+            .filter(|(_, entry)| {
+                matches!(entry, Entry::Access(access) if access.direction == Direction::Write)
+            })
+            .map(|(at, entry)| (EntryIndex::new(at), *entry))
+            .collect()
+    };
+    let parted = compare_runs_by(
+        || as_written as Answer,
+        stores,
+        |log| over(log, fill, operation),
+        |log| {
+            for (named, word) in vendor {
+                log.store_whole(|at| named(&Mac::hooked(at)), word);
+            }
+        },
+    );
+    assert_eq!(parted, None, "over {fill:#x}");
 }
 
 /// `operation`'s own value over words of `fill`: for a reading.

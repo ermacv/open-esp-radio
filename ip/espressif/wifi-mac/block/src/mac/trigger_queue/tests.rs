@@ -6,7 +6,7 @@ use super::{
     MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbQueue, MacHeTbTidLimit, NextLink,
     lies_in_the_table, links_of,
 };
-use crate::mac::tests::{Registers, same, stored};
+use crate::mac::tests::{Registers, same};
 use crate::mac::{MacHeTid, MacTxQueueIndex};
 use crate::registers::{he_scratch, queue_control};
 
@@ -190,23 +190,59 @@ fn a_chain_is_linked_about_its_queue_s_word_and_made_valid_last() {
 #[test]
 fn a_chain_of_one_frame_ends_with_its_first_entry() {
     let lengths = [length(U32::constant::<0x3fff>())];
-    let stored = stored(0, |mac| {
-        mac.prepare_he_trigger_based_queue(
-            program(
-                MacHeTbTidLimit::One,
-                MacHeTbQueue::Two,
-                Index::constant::<0>(),
-                &lengths,
-            )
-            .expect("an answer"),
-        );
-    });
-    let [_timer, tail, entry, control, _status, _valid] = stored[..] else {
-        panic!("six stores: {stored:x?}");
-    };
-    assert_eq!((tail, entry), (0, 0x7f << 14 | 0x3fff));
-    // The answer's bit, and the timer of queue two.
-    assert_eq!(control, 1 << 3 | 2 << 4);
+    let link = U32::from(Index::<{ he_scratch::COUNT }>::constant::<0>());
+    let (control, timer) = (Index::constant::<5>(), Index::constant::<2>());
+    same(
+        |mac| {
+            mac.prepare_he_trigger_based_queue(
+                program(
+                    MacHeTbTidLimit::One,
+                    MacHeTbQueue::Two,
+                    Index::constant::<0>(),
+                    &lengths,
+                )
+                .expect("an answer"),
+            );
+        },
+        |mac| {
+            let kept = mac
+                .words
+                .read_queue_control(control)
+                .qos_null_to_translated_bss();
+            mac.words.modify_timer(timer, |w| {
+                w.set_enable();
+            });
+            mac.words
+                .modify_he_mpdu_length_tail(Index::constant::<5>(), |w| {
+                    w.set_link_index(link);
+                });
+            entry(
+                mac,
+                0,
+                U32::constant::<0x3fff>(),
+                he_scratch::NextLink::End.into(),
+            );
+            mac.words.store_queue_control(
+                control,
+                queue_control::Whole {
+                    low_cleared_by_tb_setup: U32::ZERO,
+                    qos_null_to_translated_bss: U32::<1>::field::<0>(kept.into()),
+                    trigger_based_enable: U32::constant::<1>(),
+                    mu_edca_timer_select: U32::constant::<2>(),
+                    mpdu_length_link_address: link,
+                    tid: U32::ZERO,
+                    minimum_tx_power: U32::ZERO,
+                    high_cleared_by_tb_setup: U32::ZERO,
+                },
+            );
+            mac.words.modify_software_bsr(Index::constant::<2>(), |w| {
+                w.set_value(U32::constant::<0xa_bcde>());
+            });
+            mac.words.modify_he_buffer_status_control(|w| {
+                w.set_valid_2();
+            });
+        },
+    );
 }
 
 #[test]
