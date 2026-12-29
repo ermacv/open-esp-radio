@@ -585,6 +585,8 @@ pub enum Crash {
     /// A hart executes an illegal instruction in a handler of the doors' level, entered from the
     /// handler of the line below.
     TrapInNestedInterrupts { hart: Which, then: Then },
+    /// A hart stores the lowest word of a stack of its, and then the words below it one after the other.
+    Below { hart: Which, interrupt: bool },
 }
 
 /// What hart 1 does as hart 0 traps.

@@ -824,6 +824,17 @@ impl Bench<'_> {
                 self.timer.wait_until(before).await;
                 harts::trap(&self.timer, at)
             }
+            Crash::Below { hart, interrupt } => {
+                doors::store_below(interrupt);
+                self.timer.wait_until(at).await;
+                match hart {
+                    Which::Hart0 => doors::trap_nested(&self.on),
+                    Which::Hart1 => {
+                        asking.trap_nested();
+                        self.wait_on().await
+                    }
+                }
+            }
             Crash::TrapInNestedInterrupts { hart, then } => {
                 if then == Then::TrapsAgain {
                     crate::ends::trap_again();

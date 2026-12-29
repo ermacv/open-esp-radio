@@ -102,6 +102,10 @@ const AHEAD_STEP: u32 = 2;
 
 const CASES: &[Case] = &[
     Case {
+        name: "below-each-stack",
+        run: below_each_stack,
+    },
+    Case {
         name: "wakes-cross",
         run: wakes_cross,
     },
@@ -1255,6 +1259,35 @@ fn unlike_through_both(chain: Option<&CrashChain>, hart: Which) -> Option<String
     });
     (!through)
         .then(|| format!("{hart:?}: expected a whole chain through {NESTED_IN:?}, read {chain:?}"))
+}
+
+fn below_each_stack(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for hart in [Which::Hart0, Which::Hart1] {
+        for interrupt in [false, true] {
+            cx.call(Crash::Below { hart, interrupt }, ANSWER)?;
+            cx.follow_restart()?;
+            let told = cx.call(GetBootStatus, ANSWER)?;
+            cx.measure(
+                format!(
+                    "below-{hart:?}-{}",
+                    if interrupt { "interrupts" } else { "task" }
+                )
+                .to_lowercase(),
+                serde_json::json!({ "end": format!("{:x?}", told.end) }),
+            );
+            let lawful = matches!(&told.end, End::Exception(fault)
+                if fault.trap.hart == u32::from(number(hart))
+                    && fault.trap.mcause & CAUSE == 3
+                    && fault.trap.mtval & 0x3ff == 0x3fc
+                    && fault.trap.sp.wrapping_sub(fault.trap.mtval) < 0x4000
+                    && (fault.trap.sp == fault.trap.mscratch) != interrupt);
+            if !lawful {
+                differ.push(format!("{hart:?} {interrupt}: {:x?}", told.end));
+            }
+        }
+    }
+    all_as_expected(&differ)
 }
 
 fn a_trap_in_nested_interrupts(cx: &mut Cx<'_>) -> Result<(), Failure> {

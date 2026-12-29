@@ -147,9 +147,44 @@ placed_static! {
     static NESTS: AtomicBool = AtomicBool::new(false), in critical_data "hart_exchange";
 }
 
+unsafe extern "C" {
+    static __runtime_stack_hart0_bottom: u8;
+    static __runtime_stack_hart1_bottom: u8;
+    static __runtime_isr_stack_hart0_guard_end: u8;
+    static __runtime_isr_stack_hart1_guard_end: u8;
+}
+
+placed_static! {
+    /// 0: none; 1: below the task's stack; 2: below the interrupts'.
+    static BELOW: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
+}
+
+pub fn store_below(interrupt: bool) {
+    BELOW.store(if interrupt { 2 } else { 1 }, SeqCst);
+}
+
+#[expect(unsafe_code, reason = "a measure, not merged")]
+fn walk<const H: u8>(interrupt: bool) {
+    let bottom = match (H, interrupt) {
+        (0, false) => (&raw const __runtime_stack_hart0_bottom).addr(),
+        (_, false) => (&raw const __runtime_stack_hart1_bottom).addr(),
+        (0, true) => (&raw const __runtime_isr_stack_hart0_guard_end).addr(),
+        (_, true) => (&raw const __runtime_isr_stack_hart1_guard_end).addr(),
+    };
+    for word in 0..200_usize {
+        let at: *mut u32 = core::ptr::with_exposed_provenance_mut(bottom - 4 * word);
+        // SAFETY: a measure: the lowest word of the stack is written with what it holds, and the
+        // words of the guard below it belong to nobody.
+        unsafe { at.write_volatile(at.read_volatile()) }
+    }
+}
+
 /// Trap on hart `H` in the handler of its `msip`, entered from the handler of the line below. An
 /// upper handler that does not come leaves the hart here, and the watchdog ends the program.
 pub fn trap_nested<const H: u8>(on: &OnHart<H>) -> ! {
+    if BELOW.load(SeqCst) == 1 {
+        walk::<H>(false);
+    }
     NESTS.store(true, SeqCst);
     let mut lines = Lines::claim(on);
     lines.open(on);
@@ -340,6 +375,9 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
         D::lower::<H>(&self.0);
         fence_o_rw();
         if NESTS.load(SeqCst) {
+            if BELOW.load(SeqCst) == 2 {
+                walk::<H>(true);
+            }
             trap_in_the_upper();
         }
         let side = side::<H>();
