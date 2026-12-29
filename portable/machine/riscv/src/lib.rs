@@ -386,7 +386,9 @@ pub mod measure {
         if started != 0 {
             let span = now.wrapping_sub(started);
             let repeat = LAST[2].load(Relaxed) != 0;
-            let width = if repeat { 2_880 } else { 1_440 };
+            // Repeats from 144 us on.
+            let span = span.saturating_sub(if repeat { 46_080 } else { 0 });
+            let width = 1_440;
             let row = 2 * usize::from(repeat) + usize::from(!unanswered);
             ROWS[row][((span / width) as usize).min(BINS - 1)].fetch_add(1, Relaxed);
         }
