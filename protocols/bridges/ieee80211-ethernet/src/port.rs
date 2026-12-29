@@ -497,7 +497,8 @@ impl<
                 return;
             };
             let Some(place) = next() else { return };
-            cell.send(place);
+            // A radio that lacks no place takes it at its next round.
+            cell.send_to_asker(place);
             self.out = self.out.saturating_add(1);
         }
     }

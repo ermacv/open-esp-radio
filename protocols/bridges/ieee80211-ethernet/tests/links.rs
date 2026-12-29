@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::Wake;
 
-use oer_portable_memory_hand_over::AtomicWaker;
+use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface, Lanes, Marks, RadioEnd as _};
@@ -313,4 +313,63 @@ fn a_client_sleeps_as_long_as_its_link_says() {
     radio.left(peer(1));
     assert!(look(port).is_ready());
     assert_eq!(port.sleeps(station(5)), Duration::ZERO);
+}
+
+/// How often an end was told, whoever waits there: a level's line is pended so.
+#[derive(Default)]
+struct Told(AtomicU32);
+
+impl QueueNotify for Told {
+    fn register(&self, _: &mut Context<'_>) {}
+    fn notify(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The network gives a place back with each frame that it read: the radio is told of one that it
+/// lacked, and of no other.
+#[test]
+fn a_place_tells_only_a_radio_that_lacked_one() {
+    let told: &'static [Told; 4] = Box::leak(Box::default());
+    let [answers, room, places, marked] = told;
+    let lanes = Box::leak(Box::new(Lanes::<
+        ModelRoom,
+        ModelLent,
+        Place,
+        PEERS,
+        1500,
+        BUFFERS,
+        UNITS,
+        COPIES,
+        LANE,
+        &Told,
+        _,
+        OnItsOwnHart,
+    >::new(
+        AtomicWaker::new(),
+        AtomicWaker::new(),
+        answers,
+        room,
+        places,
+        marked,
+    )));
+    let (radio, port) = lanes.split(
+        Box::leak(Box::new(Marks::new())),
+        (Box::leak(Box::new_uninit()), Box::leak(Box::new_uninit())),
+        Interface::Station,
+    );
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut give = || {
+        let mut one = Some(Place([0; 1500]));
+        port.take_places(|| one.take());
+        places.0.load(Ordering::Relaxed)
+    };
+    let _ = radio.room(peer(0));
+    assert!(radio.poll_receives(&mut cx).is_pending());
+    assert_eq!(give(), 1, "it lacked one");
+    // It takes that one, and lacks none.
+    radio.round_begins();
+    let _ = radio.room(peer(0));
+    assert!(radio.poll_receives(&mut cx).is_pending());
+    assert_eq!(give(), 1, "it had one");
 }
