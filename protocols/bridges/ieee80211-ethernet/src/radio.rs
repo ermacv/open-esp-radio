@@ -432,11 +432,18 @@ impl<
     ///
     /// The two promises that this stands on are the engine's ([`Sends`]).
     fn grant(&mut self, grant: Grant<B, PEERS, MSDU>) {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::count(0);
         self.send(Down::Grant(grant));
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
-        self.answers.try_receive()
+        let answer = self.answers.try_receive();
+        #[cfg(target_arch = "riscv32")]
+        if answer.is_some() {
+            oer_portable_machine_riscv::passes::takes();
+        }
+        answer
     }
 }
 
@@ -461,6 +468,10 @@ impl<
         self.marked.register(cx);
         self.look();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_machine_riscv::passes::cause(
+            u32::from(answered.is_ready()) << 2 | u32::from(self.waits.iter().any(goes)) << 3,
+        );
         if self.waits.iter().any(goes) {
             Poll::Ready(())
         } else {
