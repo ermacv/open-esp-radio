@@ -505,6 +505,8 @@ pub(crate) struct Ran {
     /// The board's stand-file id.
     pub(crate) board: String,
     pub(crate) built: oer_build_image_bundle::BuildChoice,
+    /// What the image's code was optimised for.
+    pub(crate) level: oer_build_image_build::Level,
     /// The seed the image's code and read-only data were shuffled by.
     pub(crate) layout_seed: Option<std::num::NonZeroU32>,
     /// The names of the image's ELF files in the run's folder.
@@ -580,6 +582,7 @@ fn run_results(
                 "image": role.image,
                 "board": device.board,
                 "build": device.built,
+                "level": device.level.name(),
                 "layout_seed": device.layout_seed,
                 "elf": device.elfs,
                 "broken_checks": device.broken,

@@ -50,3 +50,30 @@ fn a_start_behind_an_end_is_judged_by_each_of_its_signs() {
         assert!(unlike(Ends::Restart, COLD, &restarted(), found).is_some());
     }
 }
+
+/// The chain is told from the function that trapped to the interrupt's entry, and leads through the
+/// engine and the level's task.
+#[test]
+fn a_chain_of_the_level_passes_whole_and_in_its_order_alone() {
+    let lines = [
+        "called from 0x1: runtime oer_hil_probes_esp32s31_port::ends::trap_in_the_level+0xa",
+        "called from 0x2: runtime oer_hil_probes_esp32s31_port::ends::took_a_frame+0x4",
+        "called from 0x3: runtime oer_protocols_ieee80211_core_datapath::engine::turn+0x20",
+        "called from 0x4: runtime oer_soc_espressif_family_platform_executor::level::poll+0x8",
+        "called from 0x5: runtime _runtime_isr_h0_l20+0xdc",
+        "the chain is whole",
+    ]
+    .map(str::to_owned);
+    let unlike = |whole, lines: Vec<String>| unlike_the_level(Some(&CrashChain { whole, lines }));
+    assert_eq!(unlike(true, lines.to_vec()), None);
+    assert!(unlike(false, lines.to_vec()).is_some());
+    let mut turned = lines.to_vec();
+    turned.swap(1, 2);
+    assert!(unlike(true, turned).is_some());
+    for left_out in 0..5 {
+        let mut fewer = lines.to_vec();
+        fewer.remove(left_out);
+        assert!(unlike(true, fewer).is_some(), "without {}", lines[left_out]);
+    }
+    assert!(unlike_the_level(None).is_some());
+}

@@ -531,6 +531,7 @@ fn the_last_line_names_the_flag_and_each_check_that_the_image_broke() {
     let device = |broken| run::Ran {
         board: "s31-a".to_owned(),
         built: defaults(),
+        level: oer_build_image_build::Level::Size,
         layout_seed: None,
         elfs: Vec::new(),
         broken,
@@ -617,6 +618,7 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
         &[run::Ran {
             board: "s31-a".to_owned(),
             built: defaults(),
+            level: oer_build_image_build::Level::Size,
             layout_seed: None,
             elfs: Vec::new(),
             broken: Vec::new(),
@@ -683,6 +685,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         &[run::Ran {
             board: "s31-a".to_owned(),
             built,
+            level: oer_build_image_build::Level::Speed,
             layout_seed: std::num::NonZeroU32::new(7),
             elfs: vec!["dut-runtime.elf".to_owned()],
             broken: vec![broken("futures (Runtime)")],
@@ -708,6 +711,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         results["devices"][0]["build"]["instrumentation"],
         serde_json::json!([])
     );
+    assert_eq!(results["devices"][0]["level"], "speed");
     assert_eq!(results["devices"][0]["layout_seed"], 7);
     assert_eq!(results["devices"][0]["elf"][0], "dut-runtime.elf");
     assert_eq!(

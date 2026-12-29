@@ -274,6 +274,10 @@ async fn end(
     match way {
         service::Way::Restart => restart_chip(cores),
         service::Way::Trapped => oer_portable_machine_riscv::illegal_instruction(),
+        service::Way::TrappedInTheLevel => {
+            crate::ends::trap_at_the_next_frame();
+            core::future::pending().await
+        }
     }
 }
 
