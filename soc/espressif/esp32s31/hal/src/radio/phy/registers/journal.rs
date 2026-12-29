@@ -393,14 +393,6 @@ pub mod words {
     /// The sensor powered (`POWER_UP`).
     pub const SENSOR_POWER: u32 = oer_ip_espressif_tsens_block::registers::ctrl::POWER_UP_MASK;
 
-    /// `MODEM_SYSCON.WIFI_BB_CFG`: the baseband's switches in the modem.
-    pub const BASEBAND_SWITCHES: Word = Word {
-        region: regions::modem_syscon::REGION,
-        offset: offset!(pac::modem_syscon::wifi_bb_cfg::OFFSET),
-    };
-    /// The baseband at 40 MHz (`BSS_CBW_40_DIGITAL`).
-    pub const BASEBAND_AT_40_MHZ: u32 = pac::modem_syscon::wifi_bb_cfg::BSS_CBW_40_DIGITAL_MASK;
-
     /// `WIFI_MAC.CHANNEL_TX_OFFSET_CONTROL`: the MAC's word that a tuning writes.
     pub const MAC_CHANNEL: Word = Word {
         region: regions::wifi_mac::REGION,
