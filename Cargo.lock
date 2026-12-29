@@ -5230,6 +5230,7 @@ dependencies = [
  "oer-build-repository-checkout",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
+ "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-tsens-driver",
