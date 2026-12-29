@@ -19,7 +19,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, JournalLog};
+use oer_portable_machine_model::{Access, Answers, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
@@ -351,8 +351,7 @@ fn the_success_trace_is_the_vendor_s() {
 
 /// Where an access went, and which way.
 type Place = (
-    oer_portable_machine_model::Region,
-    usize,
+    oer_portable_machine_model::Place,
     oer_portable_machine_model::Direction,
 );
 
@@ -365,13 +364,7 @@ fn places_of<A: Answers>(
     with_sensed_hardware(&log, |hardware| writes(&log, hardware));
     log.accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect()
 }
 
@@ -440,13 +433,7 @@ fn failed(
     });
     let places = accesses
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect();
     (answer, places, record)
 }
@@ -598,13 +585,7 @@ fn the_core_s_take_down_follows_the_program_s() {
     let places: std::vec::Vec<Place> = log
         .accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect();
     let take_down = places_of(make, |log, hardware| {
         crate::target_port::owner::take_down_phy_registers::<_>(log, hardware);
@@ -669,54 +650,47 @@ enum Branch {
     On,
 }
 
-/// An atom's writes over memories filled with `fill`: each write's place
-/// and value.
-fn atom_writes(
-    fill: u32,
-    atom: impl FnOnce(&mut Hardware<'_, '_, FromFacts>),
-) -> std::vec::Vec<(oer_portable_machine_model::Region, usize, u32)> {
-    let log = JournalLog::new(FromFacts);
-    log.fill(fill);
-    with_sensed_hardware(&log, atom);
-    log.accesses()
-        .iter()
-        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.value,
-            )
-        })
-        .collect()
-}
-
-/// An atom as a function of the word it modifies last: the word it leaves
-/// for each word it found, read from its own writes over a memory of zeros
-/// and one of ones; and the place it writes first (its marker).
+/// An atom as what it leaves in the word that it modifies last, whatever it found there; and the place it writes
+/// first (its marker).
 struct Atom {
-    marker: (oer_portable_machine_model::Region, usize),
-    word: (oer_portable_machine_model::Region, usize),
-    set: u32,
-    kept: u32,
+    atom: fn(&mut Hardware<'_, '_, FromFacts>),
+    marker: oer_portable_machine_model::Place,
+    word: oer_portable_machine_model::Place,
 }
 
 impl Atom {
     fn of(atom: fn(&mut Hardware<'_, '_, FromFacts>)) -> Self {
-        let zeros = atom_writes(0, atom);
-        let ones = atom_writes(u32::MAX, atom);
-        let (first, last) = (zeros[0], zeros[zeros.len() - 1]);
+        let writes = Self::writes(atom, None);
         Self {
-            marker: (first.0, first.1),
-            word: (last.0, last.1),
-            set: last.2,
-            kept: ones[ones.len() - 1].2,
+            atom,
+            marker: writes[0].place(),
+            word: writes[writes.len() - 1].place(),
         }
     }
 
-    /// The word the atom leaves over `found`.
-    fn leaves(&self, found: u32) -> u32 {
-        (found & self.kept) | self.set
+    /// The writes of `atom` behind the store `found`.
+    fn writes(
+        atom: fn(&mut Hardware<'_, '_, FromFacts>),
+        found: Option<&Access>,
+    ) -> std::vec::Vec<Access> {
+        let log = JournalLog::new(FromFacts);
+        log.fill(0);
+        if let Some(store) = found {
+            log.repeat(store);
+        }
+        let from = log.accesses().len();
+        with_sensed_hardware(&log, atom);
+        let made = log.accesses().split_off(from);
+        made.into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .collect()
+    }
+
+    /// The store that the atom leaves behind the store `found`, or in a word of zeros.
+    fn leaves(&self, found: Option<&Access>) -> Access {
+        *Self::writes(self.atom, found)
+            .last()
+            .expect("an atom writes")
     }
 }
 
@@ -743,38 +717,30 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
         receive::<_, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
-    let writes: std::vec::Vec<_> = log
+    let writes: std::vec::Vec<Access> = log
         .accesses()
-        .iter()
-        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.value,
-            )
-        })
+        .into_iter()
+        .filter(|access| access.direction == Direction::Write)
         .collect();
-    let mut word = 0;
+    let mut found = None;
     let mut branches = std::vec::Vec::new();
-    for (index, &(region, offset, value)) in writes.iter().enumerate() {
-        if (region, offset) == off.marker {
+    for (index, write) in writes.iter().enumerate() {
+        if write.place() == off.marker {
             let left = writes[index..]
                 .iter()
-                .filter(|&&(r, o, _)| (r, o) == off.word)
+                .filter(|write| write.place() == off.word)
                 .nth(1)
-                .map(|&(_, _, value)| value)
                 .expect("an atom modifies its word twice after its marker");
-            branches.push(if left == off.leaves(word) {
+            branches.push(if *left == off.leaves(found) {
                 Branch::Off
-            } else if left == on.leaves(word) {
+            } else if *left == on.leaves(found) {
                 Branch::On
             } else {
-                panic!("neither branch leaves {left:#x} over {word:#x}")
+                panic!("neither branch leaves {left:?} over {found:?}")
             });
         }
-        if (region, offset) == off.word {
-            word = value;
+        if write.place() == off.word {
+            found = Some(write);
         }
     }
     assert_eq!(branches, [Branch::Off, Branch::On]);
@@ -801,26 +767,24 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
         receive::<_, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
-    let mut before = 0;
-    let mut word = 0;
-    for access in log
-        .accesses()
+    let accesses = log.accesses();
+    let (mut before, mut word) = (None, None);
+    for write in accesses
         .iter()
-        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
+        .filter(|access| access.direction == Direction::Write)
     {
-        let place = (access.region, usize::try_from(access.offset.get()).unwrap());
-        if place == off.marker {
+        if write.place() == off.marker {
             assert_ne!(word, before, "a write before the check");
             assert_eq!(
                 word,
-                bit.leaves(before),
+                Some(&bit.leaves(before)),
                 "the bit's atom, last before the check"
             );
             return;
         }
-        if place == off.word {
+        if write.place() == off.word {
             before = word;
-            word = access.value;
+            word = Some(write);
         }
     }
     panic!("the check's disabling branch runs");

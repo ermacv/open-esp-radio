@@ -7,23 +7,20 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, BlockWords, Direction, JournalLog, Read, Unmarked, Write, offset,
+    Answers, BlockWords, JournalLog, Probe, Read, Unmarked, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
-    HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,
-};
+use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstTimg0Calibration;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
-/// The counter's three words and the target's word, as the journal's offsets.
+/// The counter's three words, for its model.
 const CONFIGURATION: Offset = offset!(rtccalicfg::OFFSET);
 const VALUE: Offset = offset!(rtccalicfg1::OFFSET);
 const TIMEOUT: Offset = offset!(rtccalicfg2::OFFSET);
-const TARGET: Offset = offset!(timergrp0_tgrt_ctrl0::OFFSET);
 
 use super::*;
 
@@ -236,25 +233,30 @@ enum Step {
 }
 
 fn steps(log: &Log) -> Vec<Step> {
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            if access.region == regions::hp_sys_clkrst::REGION {
-                assert_eq!(access.offset, TARGET);
-                return Step::Target;
-            }
-            if access.offset == CONFIGURATION {
-                Step::Configuration {
-                    start: started(access.value),
-                }
-            } else if access.offset == TIMEOUT {
-                Step::Threshold(threshold(access.value))
-            } else {
-                panic!("a store of no word of the count: {:?}", access.offset)
-            }
-        })
-        .collect()
+    fn counter(at: &Probe) -> Calibration<Hooked<'_, Probe, instances::Timg0>> {
+        Calibration::new(Block::hooked(at))
+    }
+    let told = log.told(&[
+        |at| {
+            HpSysClkrstTimg0Calibration::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+                Block::hooked(at),
+            )
+            .read_timergrp0_tgrt_ctrl0();
+            Step::Target
+        },
+        |at| Step::Configuration {
+            start: counter(at).read_rtccalicfg().rtc_cali_start(),
+        },
+        |at| {
+            Step::Threshold(
+                counter(at)
+                    .read_rtccalicfg2()
+                    .rtc_cali_timeout_thres()
+                    .get(),
+            )
+        },
+    ]);
+    told.into_iter().map(|(_, step)| step).collect()
 }
 
 /// A periodic calculation's end: the threshold of one.

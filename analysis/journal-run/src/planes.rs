@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use oer_portable_values_address_space::{Address, Image, Offset};
 
 use oer_portable_machine_model::{
-    Access, Asked, Direction, Entry, EntryIndex, Region, RunDuration,
+    Asked, Direction, Entry, EntryIndex, RawAccess, Region, RunDuration,
 };
 
 /// A mark a run makes beside its accesses.
@@ -98,7 +98,7 @@ pub enum Time {
 /// An entry of the view, of one plane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Planed {
-    Access(Access),
+    Access(RawAccess),
     Time(Time),
 }
 
@@ -117,7 +117,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
     let mut at = 0;
     while let Some(entry) = entries.get(at) {
         at = match *entry {
-            Entry::Access(access) => access_and_repeats(entries, at, access, &mut viewed),
+            Entry::Access(access) => {
+                access_and_repeats(entries, at, access.with_numbers(), &mut viewed)
+            }
             Entry::Asked(Asked::Poll(micros)) => poll(entries, at, micros, &mut viewed),
             Entry::Asked(Asked::Hold(micros)) => {
                 viewed.push(time(at, Time::Hold(micros)));
@@ -160,7 +162,7 @@ const fn time(at: usize, time: Time) -> Viewed {
     }
 }
 
-const fn access(at: usize, access: Access) -> Viewed {
+const fn access(at: usize, access: RawAccess) -> Viewed {
     Viewed {
         at: EntryIndex::new(at),
         entry: Planed::Access(access),
@@ -169,7 +171,7 @@ const fn access(at: usize, access: Access) -> Viewed {
 }
 
 /// The word a read reads; none for a write.
-const fn read_word(access: Access) -> Option<Word> {
+const fn read_word(access: RawAccess) -> Option<Word> {
     match access.direction {
         Direction::Read => Some(Word {
             region: access.region,
@@ -184,7 +186,7 @@ const fn read_word(access: Access) -> Option<Word> {
 fn access_and_repeats(
     entries: &[Entry<Mark>],
     at: usize,
-    first: Access,
+    first: RawAccess,
     viewed: &mut Vec<Viewed>,
 ) -> usize {
     viewed.push(access(at, first));
@@ -236,6 +238,7 @@ fn poll(
         let Entry::Access(read) = *entry else {
             continue;
         };
+        let read = read.with_numbers();
         match (word, read_word(read)) {
             (None, Some(first)) => {
                 word = Some(first);

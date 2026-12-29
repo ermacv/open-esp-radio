@@ -379,11 +379,10 @@ fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_close
 
 #[test]
 fn a_source_is_pending_at_its_bit_of_its_status_word() {
-    // SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`: the status words
-    // at 0x2a8 + 4n hold sources 32n to 32n + 31.
+    // Status word n holds the sources 32n to 32n + 31.
     let mut words = vec![0; instances::interrupt_core0::SIZE / 4];
-    words[0x2a8 / 4 + 2] = 1 << 4; // source 68, FROM_CPU_INTR3
-    words[0x2a8 / 4 + 5] = 1 << 8; // source 168, the last
+    words[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32); // FROM_CPU_INTR3
+    words[interrupt_core::int_status_reg_5::OFFSET / 4] = 1 << (168 % 32); // the last
     let status =
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status::host(&mut words)
             .expect("the memory holds the bank");
@@ -403,7 +402,7 @@ fn pending_reads_select_only_the_named_harts_bank() {
     for active in Hart::ALL {
         let mut words: [Vec<u32>; HARTS] =
             core::array::from_fn(|_| vec![0; instances::interrupt_core0::SIZE / 4]);
-        active.at_mut(&mut words)[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << 4;
+        active.at_mut(&mut words)[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32);
         let banks = host_pending!(&mut words);
         for observed in Hart::ALL {
             assert_eq!(

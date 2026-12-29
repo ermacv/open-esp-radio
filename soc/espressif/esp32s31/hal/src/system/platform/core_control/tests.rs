@@ -2,7 +2,10 @@
 //! one pattern and checks what the owner reads back and which words it
 //! changed.
 
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    lp_system_reg::{boot_addr_hp_core, sys_ctrl},
+};
 use std::{vec, vec::Vec};
 
 use super::{CoreControlRegisters, HOST_SIZES, Hart, UART0_HOST_SIZE, Uart0ClockRegisters};
@@ -147,9 +150,8 @@ fn the_boot_address_store_replaces_the_whole_word_including_zero() {
             0
         );
     }
-    // SOURCE: pinned lp_system_reg.h:754-764, the boot handoff data word.
     let mut expected = before;
-    expected[4][0x164 / 4] = 0;
+    expected[4][boot_addr_hp_core::OFFSET / 4] = 0;
     assert_eq!(memory.0, expected, "only the boot word was written");
 }
 
@@ -157,11 +159,13 @@ fn the_boot_address_store_replaces_the_whole_word_including_zero() {
 fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
     // Host memory records the bus store, rather than emulating WTC hardware:
     // zero here proves the wakeup flag was not acknowledged.
-    // SOURCE: pinned lp_system_reg.h:47-120 (WT 1/29, WTC 30).
     for initial in [0, u32::MAX, 0xd55a_5aa5, 0x2000_0000, 0x4000_0000] {
         let mut memory = Memory::filled(initial);
         let mut expected = memory.0.clone();
-        expected[4][0x8 / 4] = (initial & !0x6000_0002) | 2;
+        expected[4][sys_ctrl::OFFSET / 4] = (initial
+            & !(sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_CLR_MASK
+                | sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_MASK))
+            | sys_ctrl::SYS_SW_RST_MASK;
         memory.registers().request_system_reset();
         assert_eq!(
             memory.0, expected,
@@ -174,8 +178,8 @@ fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
 /// between two fences, behind the clocks and the reset it depends on.
 #[test]
 fn a_release_writes_the_boot_word_between_two_fences() {
-    use oer_portable_machine_mmio::{Block, Fence};
-    use oer_portable_machine_model::{Direction, Entry, JournalLog};
+    use oer_portable_machine_mmio::{Block, Fence, hook::Hooked};
+    use oer_portable_machine_model::{Entry, JournalLog, Probe};
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
     let log = JournalLog::new(FromFacts);
@@ -196,13 +200,16 @@ fn a_release_writes_the_boot_word_between_two_fences() {
     )
     .expect("nothing says it is stalled");
     let entries = log.entries();
-    let boot = entries
-        .iter()
-        .position(|step| {
-            matches!(step, Entry::Access(access)
-                if access.direction == Direction::Write && access.value == entry)
-        })
-        .expect("the boot word is written");
+    let boots = log.writes_of(|at| {
+        super::LpSysCoreControl::<Hooked<'_, Probe, instances::LpSys>>::new(Block::hooked(at))
+            .read_boot_addr_hp_core(oer_portable_values_bounded::Index::constant::<0>())
+            .boot_addr_hp_core()
+    });
+    let [(boot, address)] = boots[..] else {
+        panic!("the boot word is written once: {boots:?}");
+    };
+    assert_eq!(address, entry);
+    let boot = boot.get();
     let is_fence = |step: Option<&Entry<_>>| step == Some(&Entry::Fence(Fence::All));
     let last_fence_before = entries
         .iter()

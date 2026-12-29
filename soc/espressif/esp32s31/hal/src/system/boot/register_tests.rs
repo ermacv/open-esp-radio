@@ -1,26 +1,20 @@
 //! The entropy source's start over the register journal: the order of its
 //! reset's two writes and the generator's word as the start leaves it.
 
-use std::{vec, vec::Vec};
+use std::vec::Vec;
 
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 
-fn memory(size: usize, fill: u32) -> Vec<u32> {
-    vec![fill; size / 4]
-}
-
 #[test]
 fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
-    use oer_portable_machine_mmio::Block;
-    use oer_portable_machine_model::{Direction, JournalLog};
+    use oer_portable_machine_mmio::{Block, hook::Hooked};
+    use oer_portable_machine_model::{JournalLog, Probe};
     use oer_soc_espressif_esp32s31_pac::{
         dictionaries::Reset, lp_peri_clkrst::LpPericlkrstRngInit,
     };
     use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
     use oer_soc_espressif_family_boot::drivers::entropy;
-
-    use oer_soc_espressif_esp32s31_testing_models::regions;
 
     for fill in [0, u32::MAX] {
         let log = JournalLog::new(FromFacts);
@@ -45,23 +39,16 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
                 },
             );
         }
-        // Each write to the clock block, its reset field read by the PAC
-        // from a copy of the block holding the written word alone.
         let resets: Vec<Reset> = log
-            .accesses()
+            .writes_of(|at| {
+                LpPericlkrstRngInit::<Hooked<'_, Probe, instances::LpPericlkrst>>::new(
+                    Block::hooked(at),
+                )
+                .read_rng_ctrl()
+                .lp_rng_rst_en()
+            })
             .into_iter()
-            .filter(|access| {
-                access.region == regions::lp_periclkrst::REGION
-                    && access.direction == Direction::Write
-            })
-            .map(|access| {
-                let mut words = memory(instances::lp_periclkrst::SIZE, fill);
-                words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
-                LpPericlkrstRngInit::host(&mut words)
-                    .expect("host memory holds it")
-                    .read_rng_ctrl()
-                    .lp_rng_rst_en()
-            })
+            .map(|(_, reset)| reset)
             .collect();
         assert_eq!(
             resets.last_chunk::<2>(),
@@ -69,14 +56,10 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
             "{fill:#x}"
         );
         // The health tests run: the TRNG's debug word as the start left it.
-        let mut trng_words = memory(instances::trng::SIZE, fill);
-        for access in log.accesses() {
-            if access.region == regions::trng::REGION && access.direction == Direction::Write {
-                trng_words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
-            }
-        }
-        let (trng, _) = oer_soc_espressif_esp32s31_pac::trng::trng_host(&mut trng_words)
-            .expect("host memory holds it");
+        let (trng, _) = oer_soc_espressif_esp32s31_pac::trng::trng_divide(Block::hooked_at(
+            &log,
+            instances::Trng,
+        ));
         assert_eq!(
             trng.read_debug_conf().health_test_bypass(),
             oer_soc_espressif_esp32s31_pac::trng::debug_conf::HealthTestBypass::NotBypassed,

@@ -148,6 +148,7 @@ fails it, and so does a stale entry.
 | | `layers/` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
 | Air formats | `layers/`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
+| Tests | That a test holds no register's place or value as a number: the journal's access gives neither, `layers/`: `an_access_of_the_journal_has_its_numbers_for_the_vendors_comparison_alone`, `a_place_in_a_block_is_its_registers_generated_name` | build |
 | Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-model` | review |
 | | That a test ends when the code it checks is broken: its own waits are bounded, and what did not come is a failed assertion | review |
 | Generated files | The build scripts' outputs, made at every build | build |

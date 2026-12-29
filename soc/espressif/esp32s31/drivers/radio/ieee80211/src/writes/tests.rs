@@ -5,12 +5,9 @@ extern crate std;
 use super::*;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::registers::{
-    entry_peer_control, entry_peer_low, extra_softap_rx_block_ack_control,
-    he_buffer_status_control, interface_control, rx_block_ack_entry_control,
-};
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::TriggerBasedTid;
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
-use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Place, Unmarked};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -20,7 +17,9 @@ use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
+    mac_words as words, with_mac,
+};
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
@@ -34,8 +33,8 @@ fn one(address: Eui48) -> IndividualAddress {
     IndividualAddress::new(address).unwrap()
 }
 
-/// `run` over a MAC whose words are zero, and each word it wrote by its offset.
-fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<(usize, u32)> {
+/// `run` over a MAC whose words are zero, and what it wrote.
+fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<Access> {
     // No code of ours reads the receiver's status beside the noise floor.
     let log = JournalLog::new(Air::new(0, U32::ZERO));
     with_mac(&log, |registers| {
@@ -44,22 +43,34 @@ fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<(usize, u32)> {
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
-        .map(|access| (usize::try_from(access.offset.get()).unwrap(), access.value))
         .collect()
 }
 
-/// What of `made` lies in the cipher's word of the interface of `role`, each value once in a row.
-fn cipher_words(made: &[(usize, u32)], role: VifRole) -> Vec<u32> {
-    let word = interface_control::OFFSET + 4 * usize::from(role == VifRole::AccessPoint);
-    let mut values: Vec<u32> = made
-        .iter()
-        .filter(|(offset, _)| *offset == word)
-        .map(|(_, value)| *value)
-        .collect();
-    values.dedup();
-    values
+/// The place of the cipher's word of the interface of `role`.
+fn cipher_of(role: VifRole) -> Place {
+    let index = Index::new(usize::from(role == VifRole::AccessPoint)).unwrap();
+    Place::of(|at| words(at).read_interface_control(index))
 }
 
+/// Whether the words that the cipher of `role` had one after the other are `expected`, each whole.
+fn has_ciphers(made: &[Access], role: VifRole, expected: &[u32]) -> bool {
+    let place = cipher_of(role);
+    let mut stores: Vec<Access> = made
+        .iter()
+        .filter(|write| write.place() == place)
+        .copied()
+        .collect();
+    stores.dedup();
+    stores
+        .iter()
+        .copied()
+        .eq(expected.iter().map(|word| place.stores(*word)))
+}
+
+/// The word of an interface at the MAC's cold start, and with CCMP.
+///
+/// SOURCE(esp32s31): `BLOB_COLD_START_WHOLE_STORES_20261224`; complete
+/// `libpp[hal_crypto.o]::hal_crypto_enable`.
 const COLD: u32 = 0x0003_0000;
 const CCMP: u32 = 0x0003_0103;
 
@@ -127,8 +138,11 @@ fn an_interfaces_cipher_ends_with_its_rule_and_its_last_key() {
                         .any(|at| mac.mac().ccmp_entry_is_valid(at))
                 );
             });
-            assert_eq!(cipher_words(&made, role), [CCMP, COLD], "{role:?}");
-            assert_eq!(cipher_words(&made, other), []);
+            assert!(
+                has_ciphers(&made, role, &[CCMP, COLD]),
+                "{role:?}: {made:?}"
+            );
+            assert!(has_ciphers(&made, other, &[]));
         }
     }
 }
@@ -146,7 +160,7 @@ fn a_cipher_outlives_the_last_key_under_its_rule() {
                 writes.remove_key(mac, role, PAIRWISE);
             }
         });
-        assert_eq!(cipher_words(&made, role), [CCMP], "{role:?}");
+        assert!(has_ciphers(&made, role, &[CCMP]), "{role:?}: {made:?}");
     }
 }
 
@@ -163,9 +177,9 @@ fn a_rule_given_again_does_not_touch_the_cipher() {
                 writes.change_receive(mac, role, (member(role), protection));
             }
         });
-        assert_eq!(cipher_words(&made, role), expected);
-        let word = interface_control::OFFSET;
-        let stores = made.iter().filter(|(offset, _)| *offset == word).count();
+        assert!(has_ciphers(&made, role, expected), "{made:?}");
+        let place = cipher_of(role);
+        let stores = made.iter().filter(|write| write.place() == place).count();
         // The vendor's store, and his change of two bits behind it.
         assert_eq!(stores, 2 * expected.len(), "once");
     }
@@ -181,12 +195,14 @@ fn each_roles_agreements_have_their_bank() {
         SequenceNumber::new(100).unwrap(),
         WindowWithin::WHOLE,
     );
-    let ordinary = |offset: &usize| {
-        let first = rx_block_ack_entry_control::OFFSET;
-        let stride = rx_block_ack_entry_control::STRIDE;
-        (0..rx_block_ack_entry_control::COUNT).any(|at| *offset == first + at * stride)
-    };
-    let second = |offset: &usize| *offset == extra_softap_rx_block_ack_control::OFFSET;
+    let ordinary: Vec<_> = Index::every()
+        .map(|at| Place::of(|probe| words(probe).read_rx_block_ack_entry_control(at)))
+        .collect();
+    let second = [Place::of(|at| {
+        words(at).read_extra_softap_rx_block_ack_control()
+    })];
+    let touches =
+        |made: &[Access], bank: &[Place]| made.iter().any(|write| bank.contains(&write.place()));
     for at in MacRxAgreementIndex::every() {
         for role in [VifRole::Station, VifRole::AccessPoint] {
             let at = AgreementAt::at(at);
@@ -194,10 +210,9 @@ fn each_roles_agreements_have_their_bank() {
                 add_agreement(mac, role, at, &agreement);
                 end_agreement(mac, role, at, Tid::constant::<5>());
             });
-            let offsets: Vec<usize> = made.iter().map(|(offset, _)| *offset).collect();
             let station = role == VifRole::Station;
-            assert_eq!(offsets.iter().any(ordinary), station, "{role:?} {at:?}");
-            assert_eq!(offsets.iter().any(second), !station, "{role:?} {at:?}");
+            assert_eq!(touches(&made, &ordinary), station, "{role:?} {at:?}");
+            assert_eq!(touches(&made, &second), !station, "{role:?} {at:?}");
         }
     }
     let of = |at: usize| {
@@ -221,25 +236,28 @@ fn a_station_s_mac_counts_the_identifiers_of_its_agreements() {
     };
     let (three, five) = (Tid::constant::<3>(), Tid::constant::<5>());
     let place = |at| AgreementAt::at(MacRxAgreementIndex::new(at).unwrap());
-    let counts = |role| -> Vec<u32> {
+    let counts = |role| -> Vec<(bool, bool)> {
         let made = written(|mac| {
             add_agreement(mac, role, place(0), &agreement(five));
             add_agreement(mac, role, place(1), &agreement(three));
             end_agreement(mac, role, place(0), five);
             end_agreement(mac, role, place(1), three);
         });
-        made.into_iter()
-            .filter(|(offset, _)| *offset == he_buffer_status_control::OFFSET)
-            .map(|(_, value)| value)
-            .collect()
+        let counted = |write: &Access| {
+            write.by(|at| {
+                let word = words(at).read_he_buffer_status_control();
+                let on = |of| of == TriggerBasedTid::Enabled;
+                (
+                    on(word.trigger_based_tid_3_enabled()),
+                    on(word.trigger_based_tid_5_enabled()),
+                )
+            })
+        };
+        made.iter().filter_map(counted).collect()
     };
-    let (of_three, of_five) = (
-        he_buffer_status_control::TRIGGER_BASED_TID_3_ENABLED_MASK,
-        he_buffer_status_control::TRIGGER_BASED_TID_5_ENABLED_MASK,
-    );
     assert_eq!(
         counts(VifRole::Station),
-        [of_five, of_five | of_three, of_three, 0]
+        [(false, true), (true, true), (true, false), (false, false)]
     );
     assert!(counts(VifRole::AccessPoint).is_empty());
 }
@@ -263,27 +281,20 @@ fn a_group_key_lies_under_its_bss() {
             writes.set_receive(mac, role, one(OURS), (receives, SEALED));
             writes.install_group(mac, (role, GROUP), GroupKeyId::new(1).unwrap(), &key());
         });
-        let last = |first: usize, stride: usize, count: usize| {
-            made.iter()
-                .rev()
-                .find(|(offset, value)| {
-                    *value != 0 && (0..count).any(|at| *offset == first + at * stride)
-                })
-                .map(|(_, value)| *value)
-                .expect("the entry is written")
-        };
-        let low = last(
-            entry_peer_low::OFFSET,
-            entry_peer_low::STRIDE,
-            entry_peer_low::COUNT,
-        );
-        let high = last(
-            entry_peer_control::OFFSET,
-            entry_peer_control::STRIDE,
-            entry_peer_control::COUNT,
-        );
-        let [a, b, c, d] = low.to_le_bytes();
-        let [e, f, ..] = high.to_le_bytes();
+        // The entry is emptied first: its last words that are not zero are the address's.
+        let mut lows = Index::every().filter_map(|entry| {
+            let low =
+                |write: &Access| write.by(|at| words(at).read_entry_peer_low(entry).peer_low());
+            made.iter().rev().filter_map(low).find(|low| *low != 0)
+        });
+        let mut highs = Index::every().filter_map(|entry| {
+            let high = |write: &Access| {
+                write.by(|at| words(at).read_entry_peer_control(entry).peer_high())
+            };
+            made.iter().rev().filter_map(high).find(|high| *high != 0)
+        });
+        let [a, b, c, d] = lows.next().expect("the entry is written").to_le_bytes();
+        let [e, f] = highs.next().expect("the entry is written").to_le_bytes();
         assert_eq!([a, b, c, d, e, f], address.octets(), "{role:?} {address:?}");
     }
 }

@@ -3,17 +3,14 @@
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Direction, JournalLog, RunDuration, Unmarked, offset};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{JournalLog, Probe, RunDuration, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf};
+use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf::FastClkSel};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::wait::{BootBudget, TICK};
 
 use super::*;
-
-const SELECTOR: Offset = offset!(root_clk_conf::OFFSET);
 
 const PROFILE: Profile = Profile {
     source: LpFastSource::Xtal,
@@ -26,7 +23,8 @@ const PROFILE: Profile = Profile {
 /// What a selection answered, wrote and held.
 struct Run {
     answered: Result<(), WaitFailure>,
-    writes: Vec<Offset>,
+    /// Each store of the selector, by its source.
+    writes: Vec<Option<FastClkSel>>,
     /// The holds, each with the accesses before it, and all the accesses.
     held: Vec<(usize, RunDuration)>,
     accesses: usize,
@@ -45,17 +43,16 @@ fn run(spent: Duration) -> Run {
         instances::LpAonClkrst,
     )));
     let answered = select(&mut owner, &PROFILE, &deadline);
-    let accesses = log.accesses();
-    let writes = accesses
-        .iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| access.offset)
-        .collect();
+    let writes = log.told(&[|at| {
+        LpAonRadioClock::<Hooked<'_, Probe, instances::LpAonClkrst>>::new(Block::hooked(at))
+            .read_root_clk_conf()
+            .fast_clk_sel_variant()
+    }]);
     Run {
         answered,
-        writes,
+        writes: writes.into_iter().map(|(_, source)| source).collect(),
         held: log.spun_at(),
-        accesses: accesses.len(),
+        accesses: log.accesses().len(),
     }
 }
 
@@ -68,7 +65,7 @@ fn budget() -> BootBudget {
 fn the_source_is_written_once_and_the_settle_held_after_it() {
     let run = run(Duration::ZERO);
     assert_eq!(run.answered, Ok(()));
-    assert_eq!(run.writes, [SELECTOR]);
+    assert_eq!(run.writes, [Some(FastClkSel::Xtal)]);
     let settle = PROFILE.settle.bound().as_micros() + TICK.as_micros();
     assert_eq!(run.held, [(run.accesses, RunDuration::from_micros(settle))]);
 }

@@ -4,11 +4,11 @@ use crate::debts::NO_ATTRIBUTE;
 use crate::edges::on_the_developers_machine;
 use crate::roles::{ProtocolRole, Role, role};
 use crate::source::{
-    count_differences, group_at, ident_at, marker_counts, production_file_markers, punct_at,
-    scan_hits,
+    Finder, count_differences, group_at, ident_at, marker_counts, path_owner,
+    production_file_markers, punct_at, scan_hits,
 };
 use crate::tree::{
-    TREE, crate_roots, manifests, packages, production_sources, read_toml, root,
+    TREE, crate_roots, manifests, packages, production_sources, read_toml, root, rust_files,
     scoped_dependencies, tree,
 };
 use oer_os_files::Host;
@@ -351,4 +351,125 @@ fn a_registers_record_word_is_taken_only_where_a_record_is_built() {
         new.is_empty() && gone.is_empty(),
         "new callers {new:?}; listed without a call {gone:?}"
     );
+}
+
+/// Every hit of `find` in `tokens` and in what they enclose.
+fn hits_in(tokens: TokenStream, find: &Finder, found: &mut Vec<String>) {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    found.extend((0..tokens.len()).filter_map(|at| find(&tokens, at)));
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            hits_in(group.stream(), find, found);
+        }
+    }
+}
+
+/// Every hit of `find` in each source file of the packages `select` takes, their tests among them, which
+/// [`scan_hits`] passes over.
+fn hits_with_the_tests(select: &dyn Fn(&str) -> bool, find: &Finder) -> Vec<(String, String)> {
+    let root = root();
+    let mut hits = Vec::new();
+    for (path, _) in packages(&root).into_iter().filter(|(path, _)| select(path)) {
+        let mut files = Vec::new();
+        for directory in ["src", "tests"] {
+            rust_files(&root.join(&path).join(directory), &mut files);
+        }
+        for file in files {
+            let source = std::fs::read_to_string(&file).expect("a readable source");
+            let tokens = source.parse().expect("a source of tokens");
+            let mut found = Vec::new();
+            hits_in(tokens, find, &mut found);
+            let file = file.display().to_string();
+            hits.extend(found.into_iter().map(|what| (file.clone(), what)));
+        }
+    }
+    hits
+}
+
+/// An access of the register journal with its numbers (`Access::with_numbers`, `RawAccess`).
+fn numbered_access_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    let word = ident_at(tokens, at)?;
+    ["with_numbers", "RawAccess"]
+        .contains(&word.as_str())
+        .then_some(word)
+}
+
+/// Whether the journal's numbers are of the package at `path`: the journal itself, the machine's run on it and the
+/// comparison with the vendor's code.
+fn compares_with_the_vendor(path: &str) -> bool {
+    [
+        "portable/machine/model",
+        "analysis/journal-run",
+        "tools/vendor/run",
+    ]
+    .contains(&path)
+}
+
+#[test]
+fn an_access_of_the_journal_has_its_numbers_for_the_vendors_comparison_alone() {
+    let takers = hits_with_the_tests(
+        &|path: &str| !compares_with_the_vendor(path) && path != "tools/test/layers",
+        &numbered_access_at,
+    );
+    assert!(
+        takers.is_empty(),
+        "a test names a register by its typed read (`JournalLog::writes_of`, `Access::by`): {takers:?}"
+    );
+}
+
+/// A place in a block given as a number: `offset!(0x10)`, `Offset::new(0x10)`.
+fn place_by_number_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    let arguments = match ident_at(tokens, at)?.as_str() {
+        "offset" if punct_at(tokens, at + 1, '!') => {
+            group_at(tokens, at + 2, Delimiter::Parenthesis)
+        }
+        "new" if path_owner(tokens, at).as_deref() == Some("Offset") => {
+            group_at(tokens, at + 1, Delimiter::Parenthesis)
+        }
+        _ => None,
+    }?;
+    let first = arguments.stream().into_iter().next();
+    matches!(first, Some(TokenTree::Literal(_))).then(|| arguments.to_string())
+}
+
+#[test]
+fn a_place_in_a_block_is_its_registers_generated_name() {
+    // The stacks' offsets are lengths of memory, and no register's.
+    let blocks = |path: &str| {
+        (path.starts_with("ip/") || path.starts_with("soc/"))
+            && path != "soc/espressif/family/platform/runtime"
+    };
+    let numbers = hits_with_the_tests(&blocks, &place_by_number_at);
+    assert!(
+        numbers.is_empty(),
+        "`offset!(register::OFFSET)`, or a typed read (`Place::of`): {numbers:?}"
+    );
+}
+
+#[test]
+fn a_place_by_a_number_is_found_and_one_by_a_name_is_not() {
+    let found = |source: &str| {
+        let mut found = Vec::new();
+        hits_in(
+            source.parse().expect("tokens"),
+            &place_by_number_at,
+            &mut found,
+        );
+        !found.is_empty()
+    };
+    for number in [
+        "#[cfg(test)] mod tests { const KEY: Offset = offset!(0x10); }",
+        "offset!(0x10)",
+        "Offset::new(16)",
+        "space::Offset::new(0)",
+    ] {
+        assert!(found(number), "{number}");
+    }
+    for name in [
+        "offset!(conf::OFFSET)",
+        "Offset::new(first)",
+        "DcOffset::new(3)",
+    ] {
+        assert!(!found(name), "{name}");
+    }
 }

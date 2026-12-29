@@ -4,7 +4,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -137,7 +137,7 @@ fn run_ended<'c>(
 ///
 /// SOURCE: Blobray `function-records` of both on `pin:esp32s31/libpp`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let mut expected: Vec<Access> = Vec::new();
+    let mut expected: Vec<RawAccess> = Vec::new();
     let accesses = vendor.iter().filter_map(|step| match step {
         Step::Access(access) => Some(*access),
         _ => None,
@@ -152,7 +152,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                 .rev()
                 .find(|made| made.offset == access.offset)
                 .map_or(ADDED.fill, |made| made.value);
-            expected.push(Access {
+            expected.push(RawAccess {
                 direction: Direction::Read,
                 value: held,
                 ..access

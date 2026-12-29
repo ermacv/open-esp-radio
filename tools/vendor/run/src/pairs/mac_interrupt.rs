@@ -12,7 +12,7 @@ use oer_analysis_journal_run::run::Answered;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{HandlerRaise, mac_entry};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -140,11 +140,11 @@ fn expected(case: Causes, vendor: &[Step]) -> Vec<Step> {
         }
         _ => None,
     });
-    let mut ours: Vec<Access> = Vec::new();
+    let mut ours: Vec<RawAccess> = Vec::new();
     if case.first & FATAL != 0 {
         let sampled = bank.next();
         ours.extend(sampled);
-        ours.extend(sampled.map(|sampled| Access {
+        ours.extend(sampled.map(|sampled| RawAccess {
             offset: words::INTERRUPT_RAW,
             direction: Direction::Read,
             value: case.first,

@@ -10,7 +10,7 @@ use crate::system::owner::{SensedHardware, SensorAccess};
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{JournalLog, Probe, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
@@ -41,23 +41,43 @@ fn log(hosts: HostIdle, output: SensorOutput) -> Log {
     Log::new(devices)
 }
 
-/// The stores of `run`, each by its word and its value.
-fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<(words::Word, u32)> {
+/// What a store of the supply's left in its word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// The analog side powered, and out of its reset.
+    Side(bool, bool),
+    /// The sensor's clock open, and its reset held.
+    Sensor(bool, bool),
+}
+
+/// The stores of `run`, each by its word.
+fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<Step> {
+    use oer_portable_machine_mmio::{Block, hook::Hooked};
+    use oer_soc_espressif_esp32s31_pac::{
+        dictionaries::Reset, instances, lp_peri_clkrst, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn,
+        pmu,
+    };
     let log = log(HostIdle::AtFirstRead, SensorOutput::AsWritten);
     with_hardware_and_sensor(&log, |_hardware, _sensor, supply| run(supply));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            (
-                words::Word {
-                    region: access.region,
-                    offset: access.offset,
-                },
-                access.value,
+    let told = log.told(&[
+        |at| {
+            let word = pmu::PmuSarI2c::<Hooked<'_, Probe, instances::Pmu>>::new(Block::hooked(at))
+                .read_ana_peri_pwr_ctrl();
+            Step::Side(word.xpd_perif_i2c(), word.rstb_perif_i2c())
+        },
+        |at| {
+            let word =
+                lp_peri_clkrst::LpPericlkrst::<Hooked<'_, Probe, instances::LpPericlkrst>>::new(
+                    Block::hooked(at),
+                )
+                .read_tsens_ctrl();
+            Step::Sensor(
+                word.lp_tsens_clk_en() == LpTsensClkEn::Enabled,
+                word.lp_tsens_rst_en() == Reset::Asserted,
             )
-        })
-        .collect()
+        },
+    ]);
+    told.into_iter().map(|(_, step)| step).collect()
 }
 
 /// The analog side's reset is held across the settle, its power on before its reset's release. The
@@ -78,14 +98,15 @@ fn the_analog_side_goes_on_behind_its_settle_from_the_reset_and_from_off() {
     assert_eq!(
         made,
         [
-            [words::SAR_POWERED, words::SAR_POWERED, ON].as_slice(),
-            &[words::SAR_RESET_RELEASED, 0],
-            &[0, words::SAR_POWERED, ON],
+            Step::Side(true, false),
+            Step::Side(true, false),
+            Step::Side(true, true),
+            Step::Side(false, true),
+            Step::Side(false, false),
+            Step::Side(false, false),
+            Step::Side(true, false),
+            Step::Side(true, true),
         ]
-        .concat()
-        .into_iter()
-        .map(|word| (words::SAR_POWER_WORD, word))
-        .collect::<Vec<_>>()
     );
 }
 
@@ -99,12 +120,11 @@ fn the_sensor_s_clock_and_reset_are_its_own_word_s() {
     assert_eq!(
         made,
         [
-            words::SENSOR_CLOCK,
-            words::SENSOR_CLOCK | words::SENSOR_RESET,
-            words::SENSOR_CLOCK,
-            0
+            Step::Sensor(true, false),
+            Step::Sensor(true, true),
+            Step::Sensor(true, false),
+            Step::Sensor(false, false),
         ]
-        .map(|word| (words::SENSOR_CLOCK_RESET, word))
     );
 }
 

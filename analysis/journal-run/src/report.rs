@@ -5,7 +5,7 @@
 //! in places them there. An entry of either plane is printed by
 //! [`viewed`].
 
-use oer_portable_machine_model::{Access, Direction, EntryIndex, Width};
+use oer_portable_machine_model::{Direction, EntryIndex, RawAccess, Width};
 use oer_portable_values_address_space::{Address, Image};
 
 use crate::planes::{self, Ended, Parting, Planed, Time, Viewed};
@@ -38,7 +38,7 @@ pub struct Side<'s> {
     pub functions: Option<&'s [(EntryIndex, Address<Image>)]>,
 }
 
-fn access(access: &Access) -> String {
+fn access(access: &RawAccess) -> String {
     let width = match access.width {
         Width::Word => "word",
         Width::Byte => "byte",

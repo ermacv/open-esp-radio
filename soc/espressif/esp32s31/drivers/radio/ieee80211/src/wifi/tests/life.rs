@@ -288,11 +288,8 @@ fn a_run<H: Dma>(life: &mut Life<'_, '_, '_, H>) -> (Writes, Writes) {
     let log = session.log();
     let writes = |from: usize| -> Writes {
         let made = log.accesses().split_off(from);
-        let writes = made
-            .into_iter()
-            .filter(|access| access.direction == Direction::Write);
-        writes
-            .map(|access| (access.offset.get(), access.value))
+        made.into_iter()
+            .filter(|access| access.direction == Direction::Write)
             .collect()
     };
     let running = life.runs();
@@ -403,7 +400,7 @@ cases! {
         let running = life.runs();
         assert_eq!(ceiling(&life.stand.port), 0x30);
         let made = power_writes(None, 0x30);
-        let place = |access: &oer_portable_machine_model::Access| (access.region, access.offset);
+        let place = |access: &oer_portable_machine_model::Access| access.place();
         let mut places: Vec<_> = made.iter().map(place).collect();
         places.dedup();
         let writes: Vec<_> = life.stand.session.log().accesses()

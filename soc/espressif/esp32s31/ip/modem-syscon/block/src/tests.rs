@@ -8,7 +8,7 @@
 //! `hal/esp32s31/modem_clock_hal.c` and `esp_hw_support/modem/`, but where a test names another.
 
 use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, compare_runs};
+use oer_portable_machine_model::{JournalLog, Probe, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
@@ -20,7 +20,6 @@ use oer_soc_espressif_esp32s31_pac::{
     },
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use std::vec::Vec;
 
 use crate::{AgcUpdate, BasebandConfig, Gates, ModemGates, ModemResets};
 
@@ -55,15 +54,18 @@ fn same(operation: impl Fn(Parts<'_>), expected: impl Fn(Parts<'_>)) {
     }
 }
 
-/// The words that `operation` stores over zeros, in their order.
-fn stores(operation: impl FnOnce(Parts<'_>)) -> Vec<u32> {
+/// Over zeros `operation` stores last the vendor's `word`, whole, in the register that `read` reads.
+fn stores_last<R: PartialEq + core::fmt::Debug>(
+    operation: impl FnOnce(Parts<'_>),
+    read: fn(&Probe) -> R,
+    word: u32,
+) {
+    let last = |log: &JournalLog<FromFacts>| log.writes_of(read).pop().map(|(_, stored)| stored);
     let mut log = JournalLog::new(FromFacts);
     operation(parts(&mut log, 0));
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| access.value)
-        .collect()
+    let vendor = JournalLog::new(FromFacts);
+    vendor.store_whole(read, word);
+    assert_eq!(last(&log), last(&vendor));
 }
 
 /// The devices that are gates alone: `modem_clock_*_configure` of
@@ -202,7 +204,14 @@ fn the_wifi_baseband_is_reset_before_its_gates_open_and_not_when_they_close() {
         |mut r| vendor_baseband(&mut r.clocks, ClockGate::Disabled),
     );
     // The vendor hands its mask as a number, behind the reset's pulse.
-    assert_eq!(stores(open).last(), Some(&0x17b));
+    stores_last(
+        open,
+        |at| {
+            ModemSysconClocks::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(at))
+                .read_clk_conf1()
+        },
+        0x17b,
+    );
 }
 
 /// `modem_syscon_ll_reset_wifimac`'s two stores, each by its own operation of the line.
@@ -345,9 +354,15 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
         (AgcUpdate::Initialization, 0x800),
         (AgcUpdate::RegisterUpdatesEnabled, 0x3800),
     ] {
-        assert_eq!(
-            stores(|r| BasebandConfig::new(r.radio).set_agc_update(update)),
-            [word]
+        stores_last(
+            |r| BasebandConfig::new(r.radio).set_agc_update(update),
+            |at| {
+                ModemSysconRadio::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(
+                    at,
+                ))
+                .read_wifi_bb_cfg()
+            },
+            word,
         );
         same(
             |r| BasebandConfig::new(r.radio).set_agc_update(update),
@@ -369,41 +384,68 @@ fn the_gain_control_s_updates_are_the_rom_s_and_keep_the_rest() {
 /// ROM `phy_mac_enable_bb` for the last.
 #[test]
 fn the_baseband_s_settings_are_written_field_by_field() {
-    for fill in [0, u32::MAX] {
-        let run = |operation: &dyn Fn(&mut BasebandConfig<Placed<'_>>)| {
-            let log = JournalLog::new(FromFacts);
-            log.fill(fill);
-            let block = Block::hooked_at(&log, instances::ModemSyscon);
-            operation(&mut BasebandConfig::new(ModemSysconRadio::new(block)));
-            let accesses = log.accesses();
-            accesses
-                .iter()
-                .filter(|access| access.direction == Direction::Write)
-                .map(|access| access.value)
-                .collect::<Vec<_>>()
-        };
-        let enable = 1 << 1;
-        let side = 1 << 28;
-        assert_eq!(run(&|config| config.clear_cold_start()), [fill & !0b11]);
-        assert_eq!(
-            run(&|config| config.set_wifi(WifiEnable::Enabled)),
-            [fill | enable]
-        );
-        assert_eq!(
-            run(&|config| config.set_wifi(WifiEnable::Disabled)),
-            [fill & !enable]
-        );
-        assert_eq!(
-            run(&|config| config.set_agc_update(AgcUpdate::Initialization)),
-            [fill | 0x800]
-        );
-        assert_eq!(
-            run(&|config| config.set_agc_update(AgcUpdate::RegisterUpdatesEnabled)),
-            [fill | 0x3800]
-        );
-        assert_eq!(
-            run(&|config| config.enable_mac_side()),
-            [fill | side, (fill | side) & !enable, fill | side | enable]
+    type Operation = fn(&mut BasebandConfig<Placed<'_>>);
+    type Expected = fn(&mut ModemSysconRadio<Placed<'_>>);
+    let settings: [(Operation, Expected); 6] = [
+        (
+            |config| config.clear_cold_start(),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.clear_bit_0_opaque().set_wifi_enable(WifiEnable::Disabled);
+                });
+            },
+        ),
+        (
+            |config| config.set_wifi(WifiEnable::Enabled),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_wifi_enable(WifiEnable::Enabled);
+                });
+            },
+        ),
+        (
+            |config| config.set_wifi(WifiEnable::Disabled),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_wifi_enable(WifiEnable::Disabled);
+                });
+            },
+        ),
+        (
+            |config| config.set_agc_update(AgcUpdate::Initialization),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bit_11_opaque();
+                });
+            },
+        ),
+        (
+            |config| config.set_agc_update(AgcUpdate::RegisterUpdatesEnabled),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bit_11_opaque()
+                        .set_bits_12_13_opaque(U32::constant::<3>());
+                });
+            },
+        ),
+        (
+            |config| config.enable_mac_side(),
+            |radio| {
+                radio.modify_wifi_bb_cfg(|w| {
+                    w.set_bit_28_opaque(Bit28Opaque::Enabled);
+                });
+                for enable in [WifiEnable::Disabled, WifiEnable::Enabled] {
+                    radio.modify_wifi_bb_cfg(|w| {
+                        w.set_wifi_enable(enable);
+                    });
+                }
+            },
+        ),
+    ];
+    for (operation, expected) in settings {
+        same(
+            |r| operation(&mut BasebandConfig::new(r.radio)),
+            |mut r| expected(&mut r.radio),
         );
     }
 }

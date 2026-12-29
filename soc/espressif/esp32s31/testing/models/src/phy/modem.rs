@@ -3,11 +3,15 @@
 
 use core::cell::Cell;
 
-use oer_portable_machine_model::{BlockWords, Read, Region, Write, offset};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{
+    Access, BlockWords, Direction, Probe, Read, Region, Write, offset,
+};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::Reset,
     instances,
-    modem_syscon::{ModemSysconRadio, modem_rst_conf, wifi_bb_cfg},
+    modem_syscon::{ModemSysconRadio, ModemSysconResets, modem_rst_conf, wifi_bb_cfg},
 };
 
 /// The words of the modem's system configuration a copy holds.
@@ -19,6 +23,16 @@ pub fn resets_the_baseband(region: Region, offset: Offset, word: u32) -> bool {
     region == crate::regions::modem_syscon::REGION
         && offset.get() / 4 == offset!(modem_rst_conf::OFFSET).get() / 4
         && word & modem_rst_conf::RST_WIFIBB_MASK != 0
+}
+
+/// [`resets_the_baseband`] of a record's `access`.
+pub fn is_a_reset_of_the_baseband(access: &Access) -> bool {
+    let line = access.by(|at| {
+        ModemSysconResets::<Hooked<'_, Probe, instances::ModemSyscon>>::new(Block::hooked(at))
+            .read_modem_rst_conf()
+            .rst_wifibb()
+    });
+    access.direction == Direction::Write && line == Some(Reset::Asserted)
 }
 
 /// The Wi-Fi baseband's enable: as the modem's owner left it before a run

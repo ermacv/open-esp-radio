@@ -11,7 +11,7 @@
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use oer_analysis_journal_run::planes::{self, Mark, Planed, Time};
-use oer_portable_machine_model::{Access, Direction, Entry, EntryIndex, Region, RunDuration};
+use oer_portable_machine_model::{Direction, Entry, EntryIndex, RawAccess, Region, RunDuration};
 use oer_portable_values_address_space::{Address, Image, Offset};
 
 use crate::standing::Own;
@@ -82,8 +82,8 @@ pub enum Procedures {
 pub struct WritesParted {
     pub at: usize,
     pub called: Option<Address<Image>>,
-    pub ours: Vec<(EntryIndex, Access)>,
-    pub vendor: Vec<(EntryIndex, Access)>,
+    pub ours: Vec<(EntryIndex, RawAccess)>,
+    pub vendor: Vec<(EntryIndex, RawAccess)>,
 }
 
 /// The compared writes of `entries` from write `at - AROUND` to write
@@ -92,7 +92,7 @@ fn writes_around(
     entries: &[Entry<Mark>],
     own: Stretches<'_>,
     at: usize,
-) -> Vec<(EntryIndex, Access)> {
+) -> Vec<(EntryIndex, RawAccess)> {
     let around = oer_analysis_journal_run::report::AROUND;
     compared_writes(entries, own)
         .into_iter()
@@ -108,35 +108,26 @@ fn compared(entries: &[Entry<Mark>], own: Stretches<'_>) -> Vec<bool> {
         .iter()
         .enumerate()
         .map(|(at, entry)| {
-            write(entry).is_some() && !own.iter().any(|own| own.contains(&EntryIndex::new(at)))
+            is_write(entry) && !own.iter().any(|own| own.contains(&EntryIndex::new(at)))
         })
         .collect()
 }
 
 /// The writes of `entries` the split compares, each by its record entry.
-fn compared_writes(entries: &[Entry<Mark>], own: Stretches<'_>) -> Vec<(EntryIndex, Access)> {
+fn compared_writes(entries: &[Entry<Mark>], own: Stretches<'_>) -> Vec<(EntryIndex, RawAccess)> {
     entries
         .iter()
         .zip(compared(entries, own))
         .enumerate()
         .filter_map(|(at, (entry, counted))| match entry {
-            Entry::Access(access) if counted => Some((EntryIndex::new(at), *access)),
+            Entry::Access(access) if counted => Some((EntryIndex::new(at), access.with_numbers())),
             _ => None,
         })
         .collect()
 }
 
-fn write(entry: &Entry<Mark>) -> Option<(Region, Offset, u32)> {
-    match entry {
-        Entry::Access(Access {
-            region,
-            offset,
-            direction: Direction::Write,
-            value,
-            ..
-        }) => Some((*region, *offset, *value)),
-        _ => None,
-    }
+fn is_write(entry: &Entry<Mark>) -> bool {
+    matches!(entry, Entry::Access(access) if access.direction == Direction::Write)
 }
 
 /// For each entry, the number of compared writes before the next compared
@@ -169,7 +160,7 @@ fn polled_words(entries: &[Entry<Mark>]) -> Vec<(Region, Offset)> {
             .rev()
             .filter_map(|entry| match entry {
                 Entry::Access(access) if access.direction == Direction::Read => {
-                    Some((access.region, access.offset))
+                    Some((access.region, access.with_numbers().offset))
                 }
                 _ => None,
             })
@@ -210,7 +201,7 @@ fn tally(
             }
             Entry::Access(access) => {
                 tally.reads = tally.reads.saturating_add(1);
-                if words.contains(&(access.region, access.offset)) {
+                if words.contains(&(access.region, access.with_numbers().offset)) {
                     tally.polled_word_reads = tally.polled_word_reads.saturating_add(1);
                 }
             }
@@ -261,7 +252,7 @@ pub fn split(sides: &Sides, own: &Own) -> Procedures {
     let values = |entries: &[Entry<Mark>], own: Stretches<'_>| -> Vec<(Region, Offset, u32)> {
         compared_writes(entries, own)
             .iter()
-            .filter_map(|(_, access)| write(&Entry::Access(*access)))
+            .map(|(_, access)| (access.region, access.offset, access.value))
             .collect()
     };
     let (ours_writes, vendor_writes) = (values(ours, &own.ours), values(vendor, &own.vendor));

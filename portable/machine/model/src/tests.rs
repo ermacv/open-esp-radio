@@ -1489,6 +1489,46 @@ fn a_write_that_nothing_names_fails() {
     log.told(&[strobe, low_half]);
 }
 
+/// One access is read by a name, or is another's; its place is compared and gives no number.
+#[test]
+fn one_access_is_read_by_a_name() {
+    let log = log(AsWritten, 0);
+    let mut block = placed(&log);
+    block.write::<4>(0xabcd_0002);
+    block.read::<4>();
+    block.write::<0>(1);
+    let accesses = log.accesses();
+    assert_eq!(accesses[0].by(low_half), Some(2));
+    assert_eq!(accesses[2].by(low_half), None);
+    assert_eq!(accesses[2].by(strobe), Some(0x57));
+    assert_eq!(accesses[0].by(strobe), None);
+    assert_eq!(accesses[0].place(), Place::of(low_half));
+    assert_eq!(accesses[0].place(), Place::at(REGION, at(4)));
+    assert_eq!(accesses[0], accesses[1].place().stores(0xabcd_0002));
+    assert_ne!(accesses[0].place(), accesses[2].place());
+    assert!(accesses[1].has_the_word_of(&accesses[0]));
+    assert!(!accesses[2].has_the_word_of(&accesses[0]));
+    let words = log.words();
+    assert!(words.contains(&(Place::of(low_half), 0xabcd_0002)));
+}
+
+/// A record made once more on another journal leaves what it left, and is the same record.
+#[test]
+fn an_access_is_repeated_on_another_journal() {
+    let ours = log(AsWritten, 0x55);
+    let mut block = placed(&ours);
+    block.write::<4>(7);
+    block.write_byte::<9>(1);
+    block.read::<4>();
+    let again = log(AsWritten, 0x55);
+    for access in ours.accesses() {
+        again.repeat(&access);
+    }
+    assert_eq!(ours.entries(), again.entries());
+    assert_eq!(again.stands_at(Place::of(low_half)), Some(7));
+    assert_eq!(again.words(), ours.words());
+}
+
 /// A vendor's word stands at the register that is named, as the code's own store of it would.
 #[test]
 fn a_whole_word_is_stored_by_its_register_s_name() {

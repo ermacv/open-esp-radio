@@ -31,7 +31,6 @@ use oer_soc_espressif_esp32s31_testing_models::{
         command_of,
     },
     counter::Jumping,
-    regions,
 };
 
 use super::{
@@ -868,12 +867,6 @@ fn a_control_word_s_access_holds_its_command_alone() {
         written.map(|command| (command.direction, command.address, command.byte)),
         Some((ReadWrite::Write, BYTE.address(), 0x5a))
     );
-    // The same word of another block (the command memory) holds none.
-    let elsewhere = publishing.map(|access| oer_portable_machine_model::Access {
-        region: regions::i2c_ana_mst_mem::REGION,
-        ..*access
-    });
-    assert_eq!(elsewhere.as_ref().and_then(command_of), None);
 }
 
 #[test]
@@ -946,23 +939,19 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
-    let control = |offset: oer_portable_values_address_space::Offset| {
-        offset
-            == oer_portable_machine_model::offset!(
-                oer_soc_espressif_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
-            )
-            || offset
-                == oer_portable_machine_model::offset!(
-                    oer_soc_espressif_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
-                )
-    };
+    type At<'p> = I2cAnaMst<Hooked<'p, oer_portable_machine_model::Probe, instances::I2cAnaMst>>;
+    let places = [
+        oer_portable_machine_model::Place::of(|at| At::new(Block::hooked(at)).read_i2c0_ctrl()),
+        oer_portable_machine_model::Place::of(|at| At::new(Block::hooked(at)).read_i2c1_ctrl()),
+    ];
+    let control = |access: &oer_portable_machine_model::Access| places.contains(&access.place());
     // Each entry of the view stands for the record's entry at its index: an
     // access kept is that entry, a command is the write of its control word.
     for (at, entry) in &view {
         match (entry, entries.get(at.get())) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
-                assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
+                assert!(control(source));
                 assert_eq!(source.direction, Direction::Write);
             }
             (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
@@ -978,11 +967,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         .iter()
         .enumerate()
         .filter_map(|(at, entry)| match entry {
-            Entry::Access(access)
-                if access.region == regions::i2c_ana_mst::REGION
-                    && control(access.offset)
-                    && access.direction == Direction::Write =>
-            {
+            Entry::Access(access) if control(access) && access.direction == Direction::Write => {
                 Some(at)
             }
             _ => None,
@@ -1011,7 +996,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.region == regions::i2c_ana_mst::REGION && control(access.offset)))
+        .filter(|access| !control(access))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()

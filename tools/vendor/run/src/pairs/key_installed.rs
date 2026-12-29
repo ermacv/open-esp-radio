@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     entry_key_word_5, entry_key_word_6, entry_key_word_7, entry_peer_control, entry_peer_low,
     key_valid_bitmap,
 };
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, Width, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Unmarked, Width, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -237,7 +237,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let entry = accesses().next().map(|access| access.offset);
     let zeroed = WORDS.into_iter().filter_map(|word| {
         let within = Offset::of_usize(word)?.checked_sub(PEER_LOW)?;
-        Some(Access {
+        Some(RawAccess {
             region: regions::wifi_mac::REGION,
             offset: entry?.checked_add(within)?,
             width: Width::Word,
@@ -245,7 +245,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             value: 0,
         })
     });
-    let key = |access: &Access| {
+    let key = |access: &RawAccess| {
         entry
             .and_then(|entry| access.offset.checked_sub(entry))
             .and_then(|within| within.checked_add(PEER_LOW))
@@ -259,13 +259,13 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
                 .contains(&word)
             })
     };
-    let validity = |access: &Access| access.offset == VALIDITY;
+    let validity = |access: &RawAccess| access.offset == VALIDITY;
     let last_of_the_key = accesses()
         .enumerate()
         .filter(|(_, access)| key(access))
         .last()
         .map(|(at, _)| at);
-    let mut expected: Vec<Access> = zeroed.collect();
+    let mut expected: Vec<RawAccess> = zeroed.collect();
     for (at, access) in accesses().enumerate() {
         if !validity(&access) {
             expected.push(access);

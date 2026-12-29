@@ -1,12 +1,12 @@
 //! The pair's stated difference and its cases.
 
-use oer_portable_machine_model::{Access, Width};
+use oer_portable_machine_model::{RawAccess, Width};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
 fn step(offset: u32, direction: Direction) -> Step {
-    Step::Access(Access {
+    Step::Access(RawAccess {
         region: regions::wifi_mac::REGION,
         offset: Offset::new(offset),
         width: Width::Word,
@@ -61,7 +61,7 @@ fn an_rts_is_taken_out_from_the_word_s_first_store_on() {
         let Step::Access(access) = step(PROTECTION.get(), direction) else {
             panic!("an access");
         };
-        Step::Access(Access { value, ..access })
+        Step::Access(RawAccess { value, ..access })
     };
     let (read, write) = (Direction::Read, Direction::Write);
     let rts = SOFTWARE_RTS;

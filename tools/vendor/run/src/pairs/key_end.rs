@@ -4,7 +4,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, Width};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Unmarked, Width};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -118,14 +118,14 @@ pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
     vendor
         .iter()
         .copied()
-        .chain([Step::Access(Access {
+        .chain([Step::Access(RawAccess {
             region: modem_pwr::REGION,
             offset: MAC_LOCAL_TIME,
             width: Width::Word,
             direction: Direction::Read,
             value: EVERY_ENTRY,
         })])
-        .chain([Step::Access(Access {
+        .chain([Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset: cipher,
             width: Width::Word,

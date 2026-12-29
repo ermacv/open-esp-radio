@@ -1,7 +1,7 @@
 use super::*;
 use crate::pairs;
 use oer_analysis_journal_run::planes::{self, Mark};
-use oer_portable_machine_model::{Access, Asked, Direction, Entry, RunDuration, Width};
+use oer_portable_machine_model::{Asked, Direction, Entry, RawAccess, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -9,13 +9,16 @@ const FUNCTION: Address<Image> = Address::new(0x40);
 const OTHER: Address<Image> = Address::new(0x80);
 
 fn write(value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: regions::lp_tsens::REGION,
-        offset: Offset::new(0),
-        width: Width::Word,
-        direction: Direction::Write,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: regions::lp_tsens::REGION,
+            offset: Offset::new(0),
+            width: Width::Word,
+            direction: Direction::Write,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 const fn hold(micros: u64) -> Entry<Mark> {

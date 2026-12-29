@@ -64,3 +64,18 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
             .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of(mac.into_modelled())),
     )
 }
+
+/// The MAC's words over what names one of them to the journal: a test of a layer that has no PAC names them so.
+pub fn mac_words(
+    at: &oer_portable_machine_model::Probe,
+) -> oer_ip_espressif_wifi_mac_block::registers::MacWords<
+    oer_portable_machine_mmio::hook::Hooked<
+        '_,
+        oer_portable_machine_model::Probe,
+        oer_soc_espressif_esp32s31_pac::instances::WifiMac,
+    >,
+> {
+    oer_ip_espressif_wifi_mac_block::registers::MacWords::new(
+        oer_portable_machine_mmio::Block::hooked(at),
+    )
+}

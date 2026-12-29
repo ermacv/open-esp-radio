@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::{
 };
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_block::{MacHePacketPadding, MacHePacketPaddings};
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 
 use super::{Devices, Made, Pair, Start, Step};
 
@@ -108,7 +108,7 @@ fn expected(Asked(asked): Asked, vendor: &[Step]) -> Vec<Step> {
                     let number = micros(padding).wrapping_shl(field.trailing_zeros());
                     word = word & !field | number;
                 }
-                Step::Access(Access {
+                Step::Access(RawAccess {
                     value: word,
                     ..*access
                 })

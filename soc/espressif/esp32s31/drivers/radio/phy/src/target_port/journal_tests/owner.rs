@@ -11,7 +11,7 @@ use oer_ip_espressif_fe_block::{
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
@@ -220,26 +220,22 @@ fn tuned<'g, 'a, 'l>(
 
 // The clock's words, an operation a case.
 
-/// Where a write went, and what it wrote.
-type Write = (Region, u32, u32);
-
 /// The writes `log` holds from access `from` on.
-fn writes(log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
+fn writes(log: &JournalLog<Devices>, from: usize) -> Vec<Access> {
     log.accesses()
         .into_iter()
         .skip(from)
         .filter(|access| access.direction == Direction::Write)
-        .map(|access| (access.region, access.offset.get(), access.value))
         .collect()
 }
 
 /// What the module alone writes to hold its clocks, to hold and release the
 /// calibration module's inside them, then the coexistence module's, and to release them.
 struct ClockWrites {
-    held: Vec<Write>,
-    calibrated: Vec<Write>,
-    protected: Vec<Write>,
-    released: Vec<Write>,
+    held: Vec<Access>,
+    calibrated: Vec<Access>,
+    protected: Vec<Access>,
+    released: Vec<Access>,
 }
 
 impl ClockWrites {
@@ -268,8 +264,8 @@ impl ClockWrites {
     }
 
     /// The writes `log` holds from `from` on into any word these name.
-    fn among(&self, log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
-        let named = |write: &Write| {
+    fn among(&self, log: &JournalLog<Devices>, from: usize) -> Vec<Access> {
+        let named = |write: &Access| {
             [
                 &self.held,
                 &self.calibrated,
@@ -278,13 +274,13 @@ impl ClockWrites {
             ]
             .into_iter()
             .flatten()
-            .any(|(region, offset, _)| (*region, *offset) == (write.0, write.1))
+            .any(|named| named.place() == write.place())
         };
         writes(log, from).into_iter().filter(named).collect()
     }
 
     /// The hold with a calibration inside it: a registration's and a wake's.
-    fn begun(&self) -> Vec<Write> {
+    fn begun(&self) -> Vec<Access> {
         [self.held.clone(), self.calibrated.clone()].concat()
     }
 }
@@ -341,7 +337,7 @@ fn written_by_a_pass<'l>(
     mut phy: Guard<'_, '_, 'l>,
     sensor: &mut Sensor<'_, 'l>,
     decision: TrackingDecision,
-) -> Vec<Write> {
+) -> Vec<Access> {
     let from = log.accesses().len();
     let mut open = open(&mut phy);
     let measured = open

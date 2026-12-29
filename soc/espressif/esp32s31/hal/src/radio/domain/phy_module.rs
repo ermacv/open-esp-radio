@@ -340,7 +340,7 @@ mod tests {
                 let made = log.accesses().split_off(from);
                 from = log.accesses().len();
                 made.iter()
-                    .map(|access| (access.region, access.offset, access.direction))
+                    .map(|access| (access.place(), access.direction))
                     .collect::<std::vec::Vec<_>>()
             };
             let first = one();

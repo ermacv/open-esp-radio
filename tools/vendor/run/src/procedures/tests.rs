@@ -19,13 +19,16 @@ const CHILD: Address<Image> = Address::new(0x2f00_4000);
 const OTHER: Address<Image> = Address::new(0x2f00_5000);
 
 fn access(direction: Direction, offset: u32, value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: BLOCK,
-        offset: oer_portable_values_address_space::Offset::new(offset),
-        width: Width::Word,
-        direction,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: BLOCK,
+            offset: oer_portable_values_address_space::Offset::new(offset),
+            width: Width::Word,
+            direction,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 fn write(offset: u32, value: u32) -> Entry<Mark> {
@@ -146,7 +149,7 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
     };
     assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
     let values =
-        |writes: &[(oer_portable_machine_model::EntryIndex, Access)]| -> Vec<(usize, u32)> {
+        |writes: &[(oer_portable_machine_model::EntryIndex, RawAccess)]| -> Vec<(usize, u32)> {
             writes
                 .iter()
                 .map(|(entry, access)| (entry.get(), access.value))

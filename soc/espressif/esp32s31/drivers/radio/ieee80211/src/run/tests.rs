@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_portable_machine_model::{Access, Direction, JournalLog, Region, RunDuration, Unmarked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Place, RunDuration, Unmarked};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
@@ -55,11 +55,8 @@ fn writes(log: &Log, from: usize) -> Vec<Access> {
 }
 
 /// Where `steps` were made.
-fn places(steps: &[Access]) -> Vec<(Region, u32)> {
-    steps
-        .iter()
-        .map(|step| (step.region, step.offset.get()))
-        .collect()
+fn places(steps: &[Access]) -> Vec<Place> {
+    steps.iter().map(Access::place).collect()
 }
 
 /// The writes `body` makes.
@@ -116,7 +113,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
             let _reset =
                 WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         }));
-        (steps, log.memories())
+        (steps, log.words())
     });
     let whole = over(READY, u32::MAX, |log, parts| {
         let MacParts {
@@ -131,16 +128,14 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let halted = run.halt(&NoHandler, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
-        (writes(log, from), log.memories())
+        (writes(log, from), log.words())
     });
     assert_eq!(places(&whole.0), places(&one_by_one.0));
-    let words = |(steps, memories): &(Vec<Access>, Vec<(_, Vec<u32>)>)| -> Vec<u32> {
+    let words = |(steps, words): &(Vec<Access>, Vec<(Place, u32)>)| -> Vec<Option<u32>> {
+        let held = |place| words.iter().find(|(at, _)| *at == place);
         steps
             .iter()
-            .filter_map(|step| {
-                let (_, words) = memories.iter().find(|(region, _)| *region == step.region)?;
-                words.get(step.offset.get() as usize / 4).copied()
-            })
+            .map(|step| held(step.place()).map(|(_, word)| *word))
             .collect()
     };
     assert_eq!(words(&whole), words(&one_by_one));
@@ -306,18 +301,13 @@ fn a_run_leaves_the_power_bank_closed() {
             let from = log.accesses().len();
             access.power_interrupts().clear_standing_power_interrupts();
             let touched = log.accesses().into_iter().skip(from);
-            touched
-                .map(|access| (access.region, access.offset))
-                .collect()
+            touched.map(|access| access.place()).collect()
         };
         let from = log.accesses().len();
         let run = up(access);
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let _halted = run.halt(&NoHandler, edge, log);
         let made = log.accesses().split_off(from);
-        assert!(
-            made.iter()
-                .all(|access| !bank.contains(&(access.region, access.offset)))
-        );
+        assert!(made.iter().all(|access| !bank.contains(&access.place())));
     });
 }

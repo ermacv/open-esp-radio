@@ -9,7 +9,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
 use oer_analysis_journal_run::planes::Mark;
-use oer_portable_machine_model::{Access, Direction, Entry, JournalLog, Region};
+use oer_portable_machine_model::{Direction, Entry, JournalLog, RawAccess, Region};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     wifi_off, with_mac_parts,
@@ -103,7 +103,7 @@ fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
         PhyChannelWidth::Mhz20 | PhyChannelWidth::Mhz40SecondaryAbove => 0,
         PhyChannelWidth::Mhz40SecondaryBelow => 1,
     };
-    let of_the_words: Vec<Access> = vendor
+    let of_the_words: Vec<RawAccess> = vendor
         .iter()
         .filter_map(|step| match step {
             Step::Access(access) if WORDS.contains(&(access.region, access.offset)) => {
@@ -112,7 +112,7 @@ fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
             _ => None,
         })
         .collect();
-    let with_nibble = |access: Access| Access {
+    let with_nibble = |access: RawAccess| RawAccess {
         value: access.value & !NIBBLE | nibble,
         ..access
     };
@@ -122,7 +122,7 @@ fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
     let first = found.map(|found| {
         [
             *found,
-            Access {
+            RawAccess {
                 direction: Direction::Write,
                 ..with_nibble(*found)
             },

@@ -4,7 +4,7 @@ use super::*;
 use crate::pbus_clear::CASES;
 use oer_analysis_journal_run::planes::{Mark, view};
 use oer_analysis_riscv_execute::{Attempt, Stop};
-use oer_portable_machine_model::{Access, Asked, Direction, Entry, Region, RunDuration, Width};
+use oer_portable_machine_model::{Asked, Direction, Entry, RawAccess, Region, RunDuration, Width};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
@@ -29,13 +29,16 @@ fn one_function(pc: Address<Image>) -> Option<&'static str> {
 }
 
 fn write(value: u32) -> Entry<Mark> {
-    Entry::Access(Access {
-        region: STATUS,
-        offset: oer_portable_values_address_space::Offset::new(4),
-        width: Width::Word,
-        direction: Direction::Write,
-        value,
-    })
+    Entry::Access(
+        RawAccess {
+            region: STATUS,
+            offset: oer_portable_values_address_space::Offset::new(4),
+            width: Width::Word,
+            direction: Direction::Write,
+            value,
+        }
+        .recorded(),
+    )
 }
 
 const fn returned() -> run::Ended {
@@ -211,7 +214,7 @@ const NINE: crate::pairs::Standing = crate::pairs::Standing {
             .iter()
             .map(|step| match step {
                 crate::pairs::Step::Access(access) if access.value == 2 => {
-                    crate::pairs::Step::Access(Access {
+                    crate::pairs::Step::Access(RawAccess {
                         value: 9,
                         ..*access
                     })
@@ -545,7 +548,7 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     );
     assert!(out.contains("holds ours   2x1+1x10 = 12 us"), "{out}");
     let mut out = String::new();
-    let write = |value| Access {
+    let write = |value| RawAccess {
         region: region("fe", 0x2010_0000, 0x100),
         offset: oer_portable_values_address_space::Offset::new(0x34),
         width: oer_portable_machine_model::Width::Word,

@@ -19,6 +19,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
 };
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{AnalogSpace, ReadWrite, command_of},
+    facts::FromFacts,
     regions,
 };
 
@@ -125,10 +126,8 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
             }
         };
         let mut before = state(log);
-        for (block, words) in &turned {
-            for (offset, bits) in words {
-                *before.entry(Place::Word(block, offset.get())).or_default() ^= bits;
-            }
+        for (place, bits) in &turned {
+            *before.entry(Place::Word(*place)).or_default() ^= bits;
         }
         log.answers().begins_the_next(turned);
         let made = log.accesses().len();
@@ -160,17 +159,18 @@ fn changed(log: &JournalLog<Chip>) -> Turned {
         regions::wifi_bb::REGION,
         regions::wifi_mac::REGION,
     ];
-    let mut held = BTreeMap::new();
+    // The stores made once more, whose memory says what each changed.
+    let again = JournalLog::<FromFacts>::new(FromFacts);
+    again.fill(0);
     let mut changed = Turned::new();
     for access in log.accesses() {
-        if !blocks.contains(&access.region) {
+        if !blocks.contains(&access.region) || access.direction == Direction::Read {
             continue;
         }
-        let before = held.insert((access.region.name(), access.offset), access.value);
-        if access.direction == Direction::Write {
-            let words = changed.entry(access.region.name()).or_default();
-            *words.entry(access.offset).or_default() |= access.value ^ before.unwrap_or(0);
-        }
+        let place = access.place();
+        let before = again.stands_at(place).unwrap_or(0);
+        again.repeat(&access);
+        *changed.entry(place).or_default() |= again.stands_at(place).unwrap_or(0) ^ before;
     }
     changed
 }

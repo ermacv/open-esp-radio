@@ -5,18 +5,19 @@ use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
-use oer_portable_machine_model::{Direction, JournalLog, Region};
+use oer_portable_machine_model::{JournalLog, Probe};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CryptoClockWords, Reference240,
 };
 use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{
-        CryptoClock, HpSysClkrstBootClock, Reference240 as Reference240Word, crypto_ctrl0,
+    dictionaries::{
+        ClockGate::{self, Disabled, Enabled},
+        Reset::{self, Asserted, Released},
     },
-    hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
+    hp_sys_clkrst::{CryptoClock, HpSysClkrstBootClock, Reference240 as Reference240Word},
+    hp_system::EccMemoryPower,
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
@@ -28,8 +29,16 @@ type Supplied<'h, 'a> = EccSupply<
     Hooked<'a, Log, instances::HpSys>,
 >;
 
-/// Which word a store went to, and the word.
-type Store = (Region, u32);
+/// What a store left in its word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Store {
+    /// The memories' low power.
+    LowPower(bool),
+    /// The accelerator's gate and its reset.
+    Clocks(ClockGate, Reset),
+    /// The gate of the reference that is the source of all.
+    Reference(ClockGate),
+}
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
 fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
@@ -48,42 +57,48 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_
     let mut group =
         CryptoClockWords::new(word, Reference240::new(reference)).sharing(shares.crypto);
     let mut clocks = group.on(source);
-    let before = log.accesses().len();
+    let before = log.entries().len();
     run(&mut EccSupply::new(clocks.lend().ecc, &mut memories));
-    log.accesses()
-        .into_iter()
-        .skip(before)
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| (access.region, access.value))
+    let told = log.told(&[
+        |at| {
+            let word = Reference240Word::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(
+                Block::hooked(at),
+            )
+            .read_ref_240m_ctrl0();
+            Store::Reference(word.reg_ref_240m_clk_en())
+        },
+        |at| {
+            let word =
+                EccMemoryPower::<Hooked<'_, Probe, instances::HpSys>>::new(Block::hooked(at))
+                    .read_ecc_mem_lp_ctrl();
+            Store::LowPower(word.ecc_mem_lp_en())
+        },
+        |at| {
+            let word =
+                CryptoClock::<Hooked<'_, Probe, instances::HpSysClkrst>>::new(Block::hooked(at))
+                    .read_crypto_ctrl0();
+            Store::Clocks(word.reg_crypto_ecc_clk_en(), word.reg_crypto_ecc_rst_en())
+        },
+    ]);
+    told.into_iter()
+        .filter(|(at, _)| at.get() >= before)
+        .map(|(_, store)| store)
         .collect()
 }
-
-const CLOCKS: Region = regions::hp_sys_clkrst::REGION;
-const POWER: Region = regions::hp_sys::REGION;
-const GATE: u32 = crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK;
-const RESET: u32 = crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK;
-const LOW_POWER: u32 = ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK;
 
 /// The memories have their power before the gate opens, and the block leaves its reset last.
 #[test]
 fn it_goes_on_by_its_power_its_gate_and_its_reset() {
     let on = stores(CryptoSource::Crystal, 0, |supply| supply.switch_on());
-    let [low, forced, gate, held, released] = on.as_slice() else {
-        panic!("five stores: {on:x?}");
-    };
-    assert!(
-        [low, forced]
-            .iter()
-            .all(|(word, value)| *word == POWER && value & LOW_POWER == 0)
-    );
-    assert!(
-        [gate, held, released]
-            .iter()
-            .all(|(word, value)| *word == CLOCKS && value & GATE != 0)
-    );
     assert_eq!(
-        [gate, held, released].map(|(_, value)| value & RESET),
-        [0, RESET, 0]
+        on,
+        [
+            Store::LowPower(false),
+            Store::LowPower(false),
+            Store::Clocks(Enabled, Released),
+            Store::Clocks(Enabled, Asserted),
+            Store::Clocks(Enabled, Released),
+        ]
     );
 }
 
@@ -94,11 +109,10 @@ fn it_goes_off_by_its_gate_and_its_power() {
         supply.switch_on();
         supply.switch_off();
     });
-    let Some([(first, gate), (second, power)]) = off.last_chunk() else {
-        panic!("two stores at least: {off:x?}");
+    let Some([Store::Clocks(gate, _), power]) = off.last_chunk() else {
+        panic!("the gate, then the power: {off:x?}");
     };
-    assert_eq!((*first, gate & GATE), (CLOCKS, 0));
-    assert_eq!((*second, power & LOW_POWER), (POWER, LOW_POWER));
+    assert_eq!((*gate, *power), (Disabled, Store::LowPower(true)));
 }
 
 /// The line it lends is the accelerator's own.
@@ -108,10 +122,10 @@ fn its_line_holds_the_accelerator_alone() {
         supply.reset_line().assert();
         supply.reset_line().release();
     });
-    let [(_, held), (_, released)] = pulse.as_slice() else {
+    let [Store::Clocks(gate, held), Store::Clocks(after, released)] = pulse[..] else {
         panic!("two stores: {pulse:x?}");
     };
-    assert_eq!((held ^ released, held & RESET), (RESET, RESET));
+    assert_eq!((held, released, gate), (Asserted, Released, after));
 }
 
 #[test]

@@ -6,6 +6,8 @@ use std::{vec, vec::Vec};
 use oer_portable_machine_mmio::Host;
 use oer_portable_memory_placement::ClaimCell;
 
+use oer_soc_espressif_esp32s31_pac::lp_system_reg::{boot_addr_hp_core, sys_ctrl};
+
 use crate::system::platform::core_control::{
     CoreControlRegisters, HOST_SIZES, UART0_HOST_SIZE, Uart0ClockRegisters,
 };
@@ -58,6 +60,10 @@ fn fatal_masks_before_lending_its_hart_and_halts_after_the_path() {
 }
 
 /// Host memory of the five blocks; the stall status reads `status_fill`.
+/// The system control's word of ones once the chip's reset was asked for in it: the wakeup's flag is not acknowledged.
+const RESET_ASKED: u32 =
+    !(sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_CLR_MASK | sys_ctrl::LP_CORE_ETM_WAKEUP_FLAG_MASK);
+
 struct Memory([Vec<u32>; 5]);
 
 impl Memory {
@@ -227,8 +233,8 @@ fn a_stall_the_hardware_never_reports_is_unconfirmed_and_the_reset_still_holds_t
         Ok(())
     );
     drop(cell);
-    assert_eq!(memory.0[4][0x164 / 4], 0);
-    assert_eq!(memory.0[4][0x8 / 4], 0x9fff_ffff);
+    assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
+    assert_eq!(memory.0[4][sys_ctrl::OFFSET / 4], RESET_ASKED);
 }
 
 #[test]
@@ -262,7 +268,7 @@ fn a_lost_or_busy_election_touches_no_word() {
 fn the_reset_clears_the_boot_address_and_resets_and_stalls_the_other_hart() {
     let mut memory = Memory::new(0);
     prepare_reset(&mut memory.registers(), crate::system::platform::BOOT_HART);
-    assert_eq!(memory.0[4][0x164 / 4], 0);
+    assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
     let registers = memory.registers();
     assert!(registers.stall_requested(Hart::SECONDARIES[0].hart()));
     assert!(!registers.stall_requested(crate::system::platform::BOOT_HART));
@@ -286,8 +292,8 @@ fn a_reset_after_the_stop_keeps_its_words_and_one_without_them_touches_nothing()
         Err(StopError::Lost)
     );
     drop(cell);
-    assert_eq!(memory.0[4][0x164 / 4], 0);
-    assert_eq!(memory.0[4][0x8 / 4], 0x9fff_ffff);
+    assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
+    assert_eq!(memory.0[4][sys_ctrl::OFFSET / 4], RESET_ASKED);
 }
 
 #[test]
@@ -625,7 +631,7 @@ fn a_reset_from_hart_one_lets_the_boot_hart_run_after_its_pulse() {
     let mut memory = Memory::new(0);
     let secondary = Hart::SECONDARIES[0].hart();
     prepare_reset(&mut memory.registers(), secondary);
-    assert_eq!(memory.0[4][0x164 / 4], 0);
+    assert_eq!(memory.0[4][boot_addr_hp_core::OFFSET / 4], 0);
     let registers = memory.registers();
     // A stall request for the boot hart would survive the system reset.
     assert!(!registers.stall_requested(crate::system::platform::BOOT_HART));

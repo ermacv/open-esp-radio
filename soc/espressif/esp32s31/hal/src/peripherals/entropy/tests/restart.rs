@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, BlockWords, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Access, Answers, BlockWords, Direction, JournalLog, Read, Write};
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
@@ -124,18 +124,11 @@ fn starts(log: &Log) -> u32 {
     log.answers().starts.get()
 }
 
-/// Every store so far: its region's base, its offset and its value.
-fn stores(log: &Log) -> Vec<(u32, u32, u32)> {
+/// Every store so far.
+fn stores(log: &Log) -> Vec<Access> {
     log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            (
-                access.region.base().get(),
-                access.offset.get(),
-                access.value,
-            )
-        })
         .collect()
 }
 

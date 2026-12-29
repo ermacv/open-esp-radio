@@ -5,27 +5,21 @@
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_ip_espressif_timg_block::registers::{Watchdog, wdtconfig0, wdtwprotect};
-use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Direction, JournalLog, offset};
-use oer_portable_values_bounded::bits::U32;
+use oer_ip_espressif_timg_block::registers::{Watchdog, wdtwprotect::WdtWkey};
+use oer_portable_machine_mmio::{Block, Instance, hook::Hooked};
+use oer_portable_machine_model::{JournalLog, Probe};
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
-    rtc_wdt::{
-        LpWdt, LpWdtSwd, config0, config1, config2, feed, swd_config, swd_wprotect, wprotect,
-    },
+    rtc_wdt::{LpWdt, LpWdtSwd},
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
 type Log = JournalLog<FromFacts>;
 
-/// The key both kinds of watchdog take, as the vendor names it.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `mwdt_ll.h:243` and `rwdt_ll.h:25-27`.
-const UNLOCK: u32 = 0x50D8_3AA1;
+/// The key both kinds of watchdog take.
+const UNLOCK: u32 = WdtWkey::Unlock.bits().get();
 
 /// A journal whose every word is `fill`.
 fn journal(fill: u32) -> Log {
@@ -40,8 +34,8 @@ enum Step {
     /// A main watchdog's key word, by its group.
     MainKey(u8, u32),
     /// A main watchdog's configuration word, by its group: the enable and
-    /// the flash boot protection as stored, and whether it latches.
-    MainConfig(u8, bool, bool, bool),
+    /// the flash boot protection as stored. That the second of a stop latches is asked by the unit's tests.
+    MainConfig(u8, bool, bool),
     /// A timer group's clock word, by its group.
     GroupClock(u8),
     RtcKey(u32),
@@ -55,76 +49,79 @@ enum Step {
     SuperConfig,
 }
 
-fn bit<const W: u32, const S: u32>(word: u32) -> bool {
-    U32::<W>::field::<S>(word).get() != 0
+type At<'p, I> = Hooked<'p, Probe, I>;
+
+fn main_key<I: Instance>(at: &Probe) -> u32 {
+    Watchdog::<At<'_, I>>::new(Block::hooked(at))
+        .read_wdtwprotect()
+        .wdt_wkey()
+}
+
+fn main_config<I: Instance>(at: &Probe) -> (bool, bool) {
+    let word = Watchdog::<At<'_, I>>::new(Block::hooked(at)).read_wdtconfig0();
+    (word.wdt_en(), word.wdt_flashboot_mod_en())
+}
+
+fn rtc(at: &Probe) -> LpWdt<At<'_, instances::LpWdt>> {
+    LpWdt::new(Block::hooked(at))
+}
+
+fn swd(at: &Probe) -> LpWdtSwd<At<'_, instances::LpWdt>> {
+    LpWdtSwd::new(Block::hooked(at))
 }
 
 fn steps(log: &Log) -> Vec<Step> {
-    log.accesses()
-        .into_iter()
-        .filter(|access| access.direction == Direction::Write)
-        .map(|access| {
-            let word = access.value;
-            let main = |group| {
-                use wdtconfig0::*;
-                if access.offset == offset!(wdtwprotect::OFFSET) {
-                    Step::MainKey(group, word)
-                } else if access.offset == offset!(wdtconfig0::OFFSET) {
-                    Step::MainConfig(
-                        group,
-                        bit::<WDT_EN_WIDTH, WDT_EN_START>(word),
-                        bit::<WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START>(word),
-                        bit::<WDT_CONF_UPDATE_EN_WIDTH, WDT_CONF_UPDATE_EN_START>(word),
-                    )
-                } else {
-                    panic!("a store of no word of the stop: {:?}", access.offset)
-                }
-            };
-            if access.region == regions::timg0::REGION {
-                main(0)
-            } else if access.region == regions::timg1::REGION {
-                main(1)
-            } else if access.region == regions::hp_sys_clkrst::REGION {
-                let group0 = access.offset
-                    == offset!(
-                        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::timergrp0_ctrl0::OFFSET
-                    );
-                Step::GroupClock(if group0 { 0 } else { 1 })
-            } else if access.offset == offset!(wprotect::OFFSET) {
-                Step::RtcKey(word)
-            } else if access.offset == offset!(config1::OFFSET) {
-                Step::RtcHold(word)
-            } else if access.offset == offset!(config2::OFFSET) {
-                Step::RtcNextHold(word)
-            } else if access.offset == offset!(config0::OFFSET) {
-                use config0::*;
-                Step::RtcConfig(
-                    [
-                        U32::<WDT_STG0_WIDTH>::field::<WDT_STG0_START>(word).get(),
-                        U32::<WDT_STG1_WIDTH>::field::<WDT_STG1_START>(word).get(),
-                    ],
-                    bit::<WDT_EN_WIDTH, WDT_EN_START>(word),
-                    bit::<WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START>(word),
-                )
-            } else if access.offset == offset!(feed::OFFSET) {
-                Step::RtcFeed
-            } else if access.offset == offset!(swd_wprotect::OFFSET) {
-                Step::SuperKey(word)
-            } else if access.offset == offset!(swd_config::OFFSET) {
-                Step::SuperConfig
-            } else {
-                panic!("a store of no watchdog word: {:?}", access.offset)
-            }
-        })
-        .collect()
+    let told = log.told(&[
+        |at| Step::MainKey(0, main_key::<instances::Timg0>(at)),
+        |at| Step::MainKey(1, main_key::<instances::Timg1>(at)),
+        |at| {
+            let (enabled, flash_boot) = main_config::<instances::Timg0>(at);
+            Step::MainConfig(0, enabled, flash_boot)
+        },
+        |at| {
+            let (enabled, flash_boot) = main_config::<instances::Timg1>(at);
+            Step::MainConfig(1, enabled, flash_boot)
+        },
+        |at| {
+            HpSysClkrstTimg0::<At<'_, instances::HpSysClkrst>>::new(Block::hooked(at))
+                .read_timergrp0_ctrl0();
+            Step::GroupClock(0)
+        },
+        |at| {
+            HpSysClkrstTimg1::<At<'_, instances::HpSysClkrst>>::new(Block::hooked(at))
+                .read_timergrp1_ctrl0();
+            Step::GroupClock(1)
+        },
+        |at| Step::RtcKey(rtc(at).read_wprotect().wdt_wkey()),
+        |at| Step::RtcHold(rtc(at).read_config1().wdt_stg0_hold()),
+        |at| Step::RtcNextHold(rtc(at).read_config2().wdt_stg1_hold()),
+        |at| {
+            let word = rtc(at).read_config0();
+            Step::RtcConfig(
+                [word.wdt_stg0().get(), word.wdt_stg1().get()],
+                word.wdt_en(),
+                word.wdt_flashboot_mod_en(),
+            )
+        },
+        |at| {
+            rtc(at).trigger_feed_feed();
+            Step::RtcFeed
+        },
+        |at| Step::SuperKey(swd(at).read_swd_wprotect().swd_wkey()),
+        |at| {
+            swd(at).read_swd_config();
+            Step::SuperConfig
+        },
+    ]);
+    told.into_iter().map(|(_, step)| step).collect()
 }
 
 /// A main watchdog's stop.
 fn stop(group: u8) -> [Step; 4] {
     [
         Step::MainKey(group, UNLOCK),
-        Step::MainConfig(group, false, false, false),
-        Step::MainConfig(group, false, false, true),
+        Step::MainConfig(group, false, false),
+        Step::MainConfig(group, false, false),
         Step::MainKey(group, 0),
     ]
 }

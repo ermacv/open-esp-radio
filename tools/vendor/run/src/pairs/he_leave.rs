@@ -10,7 +10,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     rx_field_control,
 };
 use oer_ip_espressif_wifi_mac_block::with_open;
-use oer_portable_machine_model::{Access, Direction, JournalLog, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, offset};
 use oer_portable_values_address_space::Offset;
 
 use super::{Devices, Made, Pair, Start, Step};
@@ -174,16 +174,16 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let Some(Step::Access(of_the_mac)) = vendor.first() else {
         return Vec::new();
     };
-    let mut accesses: Vec<Access> = Vec::new();
-    let access = |accesses: &mut Vec<Access>, direction, offset, value| {
-        accesses.push(Access {
+    let mut accesses: Vec<RawAccess> = Vec::new();
+    let access = |accesses: &mut Vec<RawAccess>, direction, offset, value| {
+        accesses.push(RawAccess {
             direction,
             offset,
             value,
             ..*of_the_mac
         });
     };
-    let read = |accesses: &mut Vec<Access>, offset| {
+    let read = |accesses: &mut Vec<RawAccess>, offset| {
         let held = accesses
             .iter()
             .rev()
@@ -192,7 +192,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         access(accesses, Direction::Read, offset, held);
         held
     };
-    let change = |accesses: &mut Vec<Access>, (offset, goes, set): (Offset, u32, u32)| {
+    let change = |accesses: &mut Vec<RawAccess>, (offset, goes, set): (Offset, u32, u32)| {
         let held = read(accesses, offset);
         access(accesses, Direction::Write, offset, held & !goes | set);
     };

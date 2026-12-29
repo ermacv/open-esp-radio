@@ -7,8 +7,8 @@ mod model;
 use oer_soc_espressif_esp32s31_pac::instances;
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::{Block, Instance};
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_mmio::{Block, Instance, hook::Hooked};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Probe};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -102,24 +102,37 @@ impl Run {
         let Some((state, rest)) = writes.split_first_chunk::<5>() else {
             panic!("the active state is written");
         };
-        let mut words = std::vec![0_u32; PMU.bytes() / 4];
-        for write in state {
-            assert_eq!(write.region, PMU);
-            words[write.offset.get() as usize / 4] = write.value;
-        }
-        let part = PmuActiveCkPower::host(&mut words).expect("the copy holds the block");
-        assert!(part.read_hp_active_sysclk().hp_active_icg_sys_clock_en());
-        assert!(part.read_hp_active_hp_sys_cntl().hp_active_c_channel());
-        assert!(part.read_hp_active_bias().hp_active_xpd_bias());
-        drop(part);
-        let part = PmuCoreSupply::host(&mut words).expect("the copy holds the block");
-        let harts = part.read_hp_active_hp_regulator0();
-        assert_eq!(harts.hp_active_hp_regulator_dbias().get(), 26);
-        assert!(harts.dig_regulator0_dbias_sel());
-        assert!(harts.hp_active_hp_regulator_xpd());
-        let lp = part.read_hp_sleep_lp_regulator0();
-        assert_eq!(lp.hp_sleep_lp_regulator_dbias().get(), 26);
-        assert!(lp.hp_sleep_lp_regulator_xpd());
+        assert!(state.iter().all(|write| write.region == PMU));
+        type Active<'p> = PmuActiveCkPower<Hooked<'p, Probe, instances::Pmu>>;
+        type Supply<'p> = PmuCoreSupply<Hooked<'p, Probe, instances::Pmu>>;
+        let stored = |by: fn(&Probe) -> bool| {
+            assert_eq!(state.iter().find_map(|write| write.by(by)), Some(true));
+        };
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_sysclk()
+                .hp_active_icg_sys_clock_en()
+        });
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_hp_sys_cntl()
+                .hp_active_c_channel()
+        });
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_bias()
+                .hp_active_xpd_bias()
+        });
+        stored(|at| {
+            let harts = Supply::new(Block::hooked(at)).read_hp_active_hp_regulator0();
+            harts.hp_active_hp_regulator_dbias().get() == 26
+                && harts.dig_regulator0_dbias_sel()
+                && harts.hp_active_hp_regulator_xpd()
+        });
+        stored(|at| {
+            let lp = Supply::new(Block::hooked(at)).read_hp_sleep_lp_regulator0();
+            lp.hp_sleep_lp_regulator_dbias().get() == 26 && lp.hp_sleep_lp_regulator_xpd()
+        });
         rest.to_vec()
     }
 }
@@ -310,11 +323,8 @@ fn the_calibration_s_settle_is_held_before_its_stop() {
     let write = |access: &&Access| access.direction == Direction::Write;
     let started = before.iter().rfind(write).expect("the start");
     let stopped = after.iter().find(write).expect("the stop");
-    assert_eq!(
-        (started.region, started.offset),
-        (stopped.region, stopped.offset)
-    );
-    assert_ne!(started.value, stopped.value);
+    assert_eq!(started.place(), stopped.place());
+    assert!(!stopped.has_the_word_of(started));
 }
 
 #[test]

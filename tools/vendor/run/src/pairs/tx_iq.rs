@@ -3,7 +3,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Access, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, PhyTxCalibrationParameters, PhyTxIqCalibrationRequest,
@@ -118,7 +118,7 @@ fn run_ours<'c>(
 /// The control word of the first tone's path.
 const TONE: Offset = Offset::new(0x41c);
 /// The access `step` makes of the word at `offset`.
-fn of(step: &Step, offset: Offset) -> Option<Access> {
+fn of(step: &Step, offset: Offset) -> Option<RawAccess> {
     match step {
         Step::Access(access) if access.region == fe::REGION && access.offset == offset => {
             Some(*access)
@@ -167,12 +167,12 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         match (accessed, held) {
             _ if Some(at) == read => {}
             (Some(stored), Some(held)) if Some(at) == restored => {
-                expected.push(Step::Access(Access {
+                expected.push(Step::Access(RawAccess {
                     direction: Direction::Read,
                     value: held,
                     ..stored
                 }));
-                expected.push(Step::Access(Access {
+                expected.push(Step::Access(RawAccess {
                     value: held & !TAKEN_BACK,
                     ..stored
                 }));

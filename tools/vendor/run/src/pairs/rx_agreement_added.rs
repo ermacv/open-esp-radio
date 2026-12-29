@@ -5,7 +5,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::he_buffer_status_control as status;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Width, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width, offset};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -144,7 +144,7 @@ pub(super) fn counts(held: u32, set: u32, cleared: u32) -> [Step; 3] {
         (Direction::Write, held & !cleared | set),
     ]
     .map(|(direction, value)| {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset: offset!(status::OFFSET),
             width: Width::Word,
@@ -162,7 +162,7 @@ pub(super) fn stores_behind_reads(vendor: &[Step], fill: u32) -> Vec<Step> {
             _ => None,
         })
     };
-    let mut expected: Vec<Access> = Vec::new();
+    let mut expected: Vec<RawAccess> = Vec::new();
     for write in accesses().filter(|access| access.direction == Direction::Write) {
         // The word before the store: what our last store of it left, or what lay there.
         let before = expected
@@ -170,7 +170,7 @@ pub(super) fn stores_behind_reads(vendor: &[Step], fill: u32) -> Vec<Step> {
             .rev()
             .find(|access| access.offset == write.offset)
             .map_or(fill, |access| access.value);
-        expected.push(Access {
+        expected.push(RawAccess {
             direction: Direction::Read,
             value: before,
             ..write

@@ -23,8 +23,8 @@ use oer_analysis_journal_run::{
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_ip_espressif_wifi_mac_model::{activity::MacActivityModel, interrupts::MacInterruptBank};
 use oer_portable_machine_model::{
-    Access, Answers as DeviceAnswers, BlockWords, Direction, Entry, EntryIndex, JournalLog, Read,
-    Region, RunDuration, Write,
+    Answers as DeviceAnswers, BlockWords, Direction, Entry, EntryIndex, JournalLog, RawAccess,
+    Read, Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
@@ -138,7 +138,7 @@ pub fn as_written<C>(_case: C) -> Devices {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
     Command(Command),
-    Access(Access),
+    Access(RawAccess),
     Time(Time),
     /// The octet left in the field `of` a structure.
     Left {

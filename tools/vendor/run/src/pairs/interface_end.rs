@@ -14,7 +14,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     bssid_high, bssid_low, entry_peer_low, interface_control, key_valid_bitmap,
 };
 use oer_ip_espressif_wifi_mac_model::words;
-use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked, offset};
+use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Unmarked, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -166,14 +166,14 @@ pub(super) fn without_bssid(rule: &[Step], role: VifRole) -> Vec<Step> {
         // The vendor closed no match: nothing of ours can be told.
         return Vec::new();
     };
-    let write = |offset, value| Access {
+    let write = |offset, value| RawAccess {
         offset,
         value,
         ..left
     };
     vec![
         Step::Access(write(low, 0)),
-        Step::Access(Access {
+        Step::Access(RawAccess {
             direction: Direction::Read,
             ..left
         }),
@@ -188,7 +188,7 @@ mod tests {
     use super::*;
 
     fn write(offset: Offset, value: u32) -> Step {
-        Step::Access(Access {
+        Step::Access(RawAccess {
             region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,

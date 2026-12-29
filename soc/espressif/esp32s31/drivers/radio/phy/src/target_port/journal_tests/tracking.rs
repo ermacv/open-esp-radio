@@ -656,19 +656,12 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
 fn places<A: Answers>(
     log: &JournalLog<A>,
 ) -> std::vec::Vec<(
-    oer_portable_machine_model::Region,
-    usize,
+    oer_portable_machine_model::Place,
     oer_portable_machine_model::Direction,
 )> {
     log.accesses()
         .iter()
-        .map(|access| {
-            (
-                access.region,
-                usize::try_from(access.offset.get()).unwrap(),
-                access.direction,
-            )
-        })
+        .map(|access| (access.place(), access.direction))
         .collect()
 }
 
