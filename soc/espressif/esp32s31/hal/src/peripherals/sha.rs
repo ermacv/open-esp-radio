@@ -104,7 +104,7 @@ impl<'h> Supply for ShaSupply<'h> {
 
 /// The proof that SHA's gate is open: only [`ShaOn`] has one.
 ///
-/// ```compile_fail,E0423
+/// ```compile_fail,E0603
 /// let _forged = oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaClocked(());
 /// ```
 pub struct ShaClocked(());
