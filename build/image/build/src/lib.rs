@@ -45,6 +45,7 @@ mod large_values;
 mod manifest;
 pub mod panic_budget;
 pub mod probe;
+mod radio;
 mod sections;
 pub mod sizes;
 mod stack_reviews;
@@ -314,6 +315,7 @@ fn runtime_command(
             None => command.env_remove(name),
         };
     }
+    radio::hand(parent, &mut command, &spec.root, &application.package)?;
     hand_seed(&mut command, spec.layout_seed);
     link_inputs(&mut command, profile);
     crate::compiler::configure(

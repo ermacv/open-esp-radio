@@ -1,0 +1,16 @@
+[package]
+name = "oer-build-image-radio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The numbers of an image's radio: their one form in a manifest, on the way to a recipe and in the code"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
+[lints]
+workspace = true

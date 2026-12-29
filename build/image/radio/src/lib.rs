@@ -1,0 +1,142 @@
+//! The numbers by which an image chooses the memory of its radio, in
+//! `[package.metadata.open-radio.radio]`:
+//!
+//! ```toml
+//! [package.metadata.open-radio.radio]
+//! receive-window = 32          # frames of an A-MPDU that is received; 1, each alone
+//! longest-chain = 32           # frames of an A-MPDU that is sent; 1, each alone
+//! gathers = "beside-the-air"   # the next chain, or "behind-the-air"
+//! ring = 32                    # descriptors of the receive ring
+//! ```
+//!
+//! This is the one description of their form. The image pipeline (`build/image/build`) reads them from the
+//! manifest and hands them to the build in [`VARIABLE`]; the recipe of the package that puts the radio
+//! together renders them as constants ([`rendered`]). What a number may be, and what follows from it, that
+//! package's code says where it compiles: here a number is a number.
+
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+
+/// The variable that carries the numbers from the pipeline to the recipe, as the lines of the manifest's table.
+/// `.cargo/config.toml` has a value for what the pipeline does not start.
+pub const VARIABLE: &str = "OER_RADIO";
+
+/// What the variable says for an image that names no numbers.
+const NONE: &str = "none";
+
+/// The numbers of an image's radio.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Numbers {
+    /// The most frames of an A-MPDU that is received, the window of its agreement.
+    receive_window: u16,
+    /// The most frames of an A-MPDU that is sent.
+    longest_chain: u16,
+    /// When the next chain is gathered.
+    gathers: Gathers,
+    /// The descriptors of the receive ring.
+    ring: u16,
+}
+
+/// When the next chain is gathered.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Gathers {
+    /// While one is on the air, in buffers of its own.
+    BesideTheAir,
+    /// Behind it, in the same buffers.
+    BehindTheAir,
+}
+
+/// The value of [`VARIABLE`] for an image that declares `numbers`. One that declares none has a value too, by
+/// which a recipe that needs them refuses: so nothing of the environment stands in for them.
+///
+/// # Errors
+///
+/// The numbers have no text.
+pub fn handed(numbers: Option<Numbers>) -> Result<String, toml::ser::Error> {
+    numbers.map_or_else(|| Ok(NONE.to_owned()), |numbers| toml::to_string(&numbers))
+}
+
+/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN` and `RING`, and the type
+/// `Gathers`, which is `BesideTheAir` or `BehindTheAir` of the code that includes them.
+///
+/// # Errors
+///
+/// The build was handed none, the image declares none, or they are not of the form: with a text for whoever
+/// writes the manifest.
+pub fn rendered(variable: Option<&str>) -> Result<String, String> {
+    let numbers = match variable {
+        None => {
+            return Err(format!(
+                "{VARIABLE} is not set: nothing hands the radio's numbers to this build"
+            ));
+        }
+        Some(NONE) => {
+            return Err(
+                "the image has a radio and names no numbers of it: [package.metadata.open-radio.radio] of its \
+                 manifest says receive-window, longest-chain, gathers and ring"
+                    .to_owned(),
+            );
+        }
+        Some(text) => {
+            toml::from_str::<Numbers>(text).map_err(|error| format!("{VARIABLE}: {error}"))?
+        }
+    };
+    let gathers = match numbers.gathers {
+        Gathers::BesideTheAir => "BesideTheAir",
+        Gathers::BehindTheAir => "BehindTheAir",
+    };
+    Ok(format!(
+        "/// The most frames of an A-MPDU that is received, the window of its agreement; one, each frame alone.\n\
+         pub const WINDOW: usize = {};\n\
+         /// The most frames of an A-MPDU that is sent; one, each frame alone.\n\
+         pub const CHAIN: usize = {};\n\
+         /// When the next chain is gathered.\n\
+         pub type Gathers = {gathers};\n\
+         /// The descriptors of the receive ring.\n\
+         pub const RING: usize = {};\n",
+        numbers.receive_window, numbers.longest_chain, numbers.ring
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str =
+        "receive-window = 5\nlongest-chain = 7\ngathers = \"behind-the-air\"\nring = 9\n";
+
+    #[test]
+    fn what_a_manifest_says_is_what_the_code_gets() {
+        let numbers = toml::from_str::<Numbers>(TABLE).unwrap();
+        let constants = rendered(Some(&handed(Some(numbers)).unwrap())).unwrap();
+        for constant in [
+            "WINDOW: usize = 5;",
+            "CHAIN: usize = 7;",
+            "type Gathers = BehindTheAir;",
+            "RING: usize = 9;",
+        ] {
+            assert!(constants.contains(constant), "{constant} in {constants}");
+        }
+    }
+
+    #[test]
+    fn an_image_that_names_none_is_told_what_to_name() {
+        let refused = rendered(Some(&handed(None).unwrap())).unwrap_err();
+        assert!(
+            refused.contains("[package.metadata.open-radio.radio]"),
+            "{refused}"
+        );
+        assert!(rendered(None).unwrap_err().contains(VARIABLE));
+    }
+
+    #[test]
+    fn a_number_left_out_and_one_too_many_are_refused() {
+        let short = TABLE.replace("ring = 9\n", "");
+        assert!(rendered(Some(&short)).unwrap_err().contains("ring"));
+        let long = format!("{TABLE}staging = 3\n");
+        assert!(rendered(Some(&long)).unwrap_err().contains("staging"));
+    }
+}

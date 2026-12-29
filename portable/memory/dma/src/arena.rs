@@ -735,7 +735,7 @@ impl<B: Brand> Iterator for FreshLeft<B> {
 macro_rules! arena {
     (
         $(#[$meta:meta])*
-        $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
+        $vis:vis $name:ident: window $window:ty, count $count:expr, size $size:literal,
             floor $floor:literal,
             placed by $($place:ident)::+ in $section:literal, for $right:ty;
     ) => {
@@ -748,7 +748,7 @@ macro_rules! arena {
     };
     (
         $(#[$meta:meta])*
-        $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
+        $vis:vis $name:ident: window $window:ty, count $count:expr, size $size:literal,
             floor $floor:literal,
             placed by $($place:ident)::+ in block $block:literal, for $right:ty;
     ) => {
@@ -762,7 +762,7 @@ macro_rules! arena {
     (
         @at ($($at:tt)+)
         $(#[$meta:meta])*
-        $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
+        $vis:vis $name:ident: window $window:ty, count $count:expr, size $size:literal,
             floor $floor:literal,
             placed by $($place:ident)::+, for $right:ty;
     ) => {

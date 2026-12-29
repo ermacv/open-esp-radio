@@ -210,6 +210,13 @@ passes it to the image linker, which places those levels in SRAM
 ([placement and stacks](../linker/README.md#placement-and-stacks)); the image's
 record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
 
+An application package with a radio names the numbers of the radio's memory,
+`[package.metadata.open-radio.radio]`, whose form is [`build/image/radio`](../radio/src/lib.rs)'s: the
+receive window, the longest chain, when the next one is gathered, the ring. The pipeline hands them
+to the runtime's build in `OER_RADIO`, over whatever the environment has, and the recipe of the package that
+puts the radio together renders them as constants. An image that names none gets a word by which that recipe
+refuses. What does not go through the pipeline has its numbers in `.cargo/config.toml`.
+
 An application package may declare instrumentation classes in its manifest,
 `[package.metadata.open-radio] instrumentation = ["trace"]`: `trace` (what
 happened and execution cost: values and events collected by the image),

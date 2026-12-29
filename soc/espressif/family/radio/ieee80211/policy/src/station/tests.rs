@@ -45,3 +45,18 @@ fn what_the_port_has_not_is_not_said() {
     let wide = Channel::ghz2_4(6, ChannelWidth::Mhz40Above).unwrap();
     assert_eq!(ht_capability_ie(CAPABILITIES.ht, wide)[2..4], [0x2e, 0x00]);
 }
+
+/// Five full frames, ten, 21 and 42: a receive side of fewer buffers says the shorter A-MPDU.
+#[test]
+fn a_station_announces_no_more_than_it_has_buffers_for() {
+    fn octets(ht: HtLocalCapabilities) -> u8 {
+        ht_capability_ie(ht, Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap())[4] & 0b11
+    }
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 5, 4_928>()), 0);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 9, 4_928>()), 0);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 10, 4_928>()), 1);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 21, 4_928>()), 2);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 41, 4_928>()), 2);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 42, 4_928>()), 3);
+    assert_eq!(octets(ht_capabilities::<ModelCaps, 56, 4_928>()), 3);
+}
