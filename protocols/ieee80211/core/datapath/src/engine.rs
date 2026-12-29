@@ -2053,6 +2053,8 @@ where
         let (goers, asking) = of;
         let mut among = asking.clone();
         let mut done = Granting::Nothing;
+        // The port walks its buffers for this answer: asked once, and each that is lent here adds one.
+        let mut out = turn.port.rooms_out().get();
         let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
             among.remove(queue);
@@ -2070,7 +2072,9 @@ where
                         Granting::Owed | Granting::Nothing => Granting::Owed,
                     };
                 }
-                if turn.port.rooms_out().get() >= LENT {
+                #[cfg(test)]
+                assert_eq!(out, turn.port.rooms_out().get());
+                if out >= LENT {
                     return done;
                 }
                 let room = if spares(turn.port, self.parts.kept_back()) {
@@ -2087,6 +2091,7 @@ where
                     return done;
                 };
                 first_of_it = false;
+                out = out.saturating_add(1);
                 *budget = budget.saturating_sub(1);
                 let left = self.queues.takes(queue, priorities);
                 turn.network
