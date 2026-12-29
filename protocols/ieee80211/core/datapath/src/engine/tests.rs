@@ -1294,8 +1294,7 @@ fn station_with_radio<'e, 'id, const LENT: usize, const P: usize, const W: usize
     let mut around = Around::new(port, live, Net::new());
     let engine = held(StationEngineOn::place(
         slot,
-        OneShare,
-        budget,
+        (OneShare, budget),
         POLICY,
         (station_address(), interface(BssData::unknown())),
         rights,
@@ -2343,8 +2342,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let mut slot = MaybeUninit::uninit();
         let engine = held(StationEngine::<'_, '_, 8>::place(
             &mut slot,
-            OneShare,
-            4,
+            (OneShare, 4),
             POLICY,
             (station_address(), interface(BssData::unknown())),
             rights,
@@ -2520,6 +2518,15 @@ fn a_tid_with_its_window_out_lets_the_other_tid_of_its_category_go_behind_one_pu
         }
         assert_eq!(around.net.home(), [1, 2, 4, 3]);
     });
+}
+
+/// Two shares are two of the longest chain, the engine's own and one that is being written: 66 of 32.
+#[test]
+fn a_port_with_a_buffer_too_few_has_no_two_shares() {
+    let chain = ChainLength::constant::<32>();
+    assert_eq!(shares_refusal::<TwoShares>(chain, 1, 66), None);
+    assert!(shares_refusal::<TwoShares>(chain, 1, 65).is_some());
+    assert_eq!(shares_refusal::<OneShare>(chain, 1, 33), None);
 }
 
 /// Beside a chain on the air the next one is gathered while no higher category asks. One that asks,
@@ -2779,8 +2786,7 @@ where
     let mut around = Around::new(port, live, Net::new());
     let engine = held(ApEngine::place(
         slot,
-        OneShare,
-        budget,
+        (OneShare, budget),
         POLICY,
         (
             access_point_address(),

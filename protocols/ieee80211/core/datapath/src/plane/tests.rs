@@ -552,6 +552,10 @@ cases! {
     frames_past_the_attempt_limit_are_dropped_and_owe_a_block_ack_request => attempt_limit,
     aged_frames_are_dropped_and_owe_a_block_ack_request => lifetime,
     a_sequence_number_past_the_window_waits => past_window,
+    a_chain_that_nobody_answers_goes_again_before_what_lies_past_the_window => past_window_unanswered,
+    a_member_given_up_owes_a_request_and_what_lies_past_the_window_goes => past_window_given_up,
+    an_agreement_that_ends_sends_what_lies_past_its_window_in_order => past_window_unagreed,
+    a_link_that_ends_takes_what_lies_past_the_window_and_its_numbers_back => past_window_unlinked,
     a_category_is_laid_while_fewer_wait_than_its_publication_takes_and_its_chain_is_on_the_air => laid_beside_the_air,
     a_frame_of_another_tid_goes_in_its_own_publication => other_tid,
     a_protected_link_numbers_each_frame_and_refuses_without_key_or_link => key_and_link,
@@ -1316,6 +1320,80 @@ fn lifetime(model: Installed<'_>) {
         Some((BE, 2))
     );
     assert_eq!(world.returned_sequences(), [0, 1]);
+}
+
+/// The numbers of the next publication.
+fn published(world: &mut World<'_>) -> Vec<u16> {
+    let (_, frames) = world.publish();
+    frames.iter().map(|frame| sequence(frame)).collect()
+}
+
+/// A window of two on the air, and two frames laid past it.
+fn two_past_the_window(world: &mut World<'_>) {
+    world.agree(BE, 2);
+    world.taken(0, BE);
+    world.taken(1, BE);
+    assert_eq!(published(world), [0, 1]);
+    world.taken(2, BE);
+    world.taken(3, BE);
+}
+
+fn past_window_unanswered(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    two_past_the_window(&mut world);
+    world.answer(Air::NoAck);
+    world.settle();
+    assert_eq!(published(&mut world), [0, 1]);
+    world.settle();
+    assert_eq!(published(&mut world), [2, 3]);
+}
+
+fn past_window_given_up(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    two_past_the_window(&mut world);
+    // The second is missed until its attempts are spent.
+    world.block_ack(positions(&[0]));
+    let mut settled = world.settle();
+    while settled.lost.is_empty() {
+        assert_eq!(published(&mut world).first(), Some(&1));
+        world.answer(Air::NoAck);
+        settled = world.settle();
+    }
+    let (tid, head) = settled
+        .bar
+        .expect("the window passed a frame that was given up");
+    assert_eq!((tid, head.get()), (BE, 2));
+    assert_eq!(published(&mut world).first(), Some(&2));
+}
+
+fn past_window_unagreed(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    two_past_the_window(&mut world);
+    let linked = world.plane.linked_mut(ACCESS_POINT_PEER).unwrap();
+    linked.agreement_ended(QueueOf::of_tid(BE).id(), &mut world.port, &mut ());
+    world.settle();
+    for number in [2, 3] {
+        assert_eq!(published(&mut world), [number], "alone, in its order");
+        world.settle();
+    }
+    assert_eq!(world.next(BE).get(), 4, "no number is drawn anew");
+}
+
+fn past_window_unlinked(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    two_past_the_window(&mut world);
+    world.settle();
+    let withdrawn = world
+        .plane
+        .withdraw_unpublished(ACCESS_POINT_PEER, &mut world.port, &mut ());
+    assert!(world.listed().is_empty());
+    let went = BE.select(&withdrawn);
+    assert!(!went.transmitted, "neither was on the air");
+    assert_eq!(
+        went.unsent
+            .map(|(oldest, newest, _)| (oldest.get(), newest.get())),
+        Some((2, 3))
+    );
 }
 
 fn past_window(model: Installed<'_>) {

@@ -1190,15 +1190,21 @@ mod sealed {
     impl Shares for super::TwoShares {}
 }
 
-/// Refuse at its evaluation a port of `frames` transmit buffers that are too few for the shares `Of`
-/// of chains of `longest`, beside the engine's `own`.
-const fn holds_shares<Of: Shares>(longest: ChainLength, own: usize, frames: usize) {
+/// What is wrong with a port of `frames` transmit buffers for the shares `Of` of chains of `longest`
+/// beside the engine's `own`, if anything.
+const fn shares_refusal<Of: Shares>(
+    longest: ChainLength,
+    own: usize,
+    frames: usize,
+) -> Option<&'static str> {
     let chains = longest.get().saturating_mul(Of::OF_A_QUEUE);
     if Of::OF_A_QUEUE > 1 && frames < chains.saturating_add(own).saturating_add(1) {
-        panic!(
+        Some(
             "two shares are twice the longest chain, the engine's own blocks and a frame being written: \
-             more transmit buffers, a shorter chain, or OneShare"
-        );
+             more transmit buffers, a shorter chain, or OneShare",
+        )
+    } else {
+        None
     }
 }
 
@@ -3449,15 +3455,14 @@ impl<
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
-    /// group slots, the receive agreements and the rule. `_shares` names for how many publications of
-    /// a queue the port has buffers ([`Shares`]). It takes at most
+    /// group slots, the receive agreements and the rule. The first of the pair names for how many
+    /// publications of a queue the port has buffers ([`Shares`]). It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        _shares: Of,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, StationRole, 1, GROUPS, AGREEMENTS>,
@@ -3476,11 +3481,13 @@ impl<
         );
         let radio = (receive, queues);
         const {
-            holds_shares::<Of>(
+            if let Some(refusal) = shares_refusal::<Of>(
                 P::Caps::CAPS.ampdu.max_subframes,
                 own_blocks::<StationRole>(),
                 FRAMES,
-            );
+            ) {
+                panic!("{}", refusal);
+            }
         }
         let fits = Self::GEOMETRY;
         Occupied::fill(
@@ -3528,15 +3535,14 @@ impl<
     /// The engine of stopped data, made in `room`, where it stays, once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
     /// the installation's life: the plane, the peers' pairwise key places, the
-    /// group slots, the receive agreements and the rule. `_shares` names for how many publications of
-    /// a queue the port has buffers ([`Shares`]). It takes at most
+    /// group slots, the receive agreements and the rule. The first of the pair names for how many
+    /// publications of a queue the port has buffers ([`Shares`]). It takes at most
     /// `budget` grants a section (at least one), its receive half under
     /// `policy`, the composition's, its interface at `own` until another address is given
     /// ([`Engine::addresses`]).
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        _shares: Of,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, interface): (IndividualAddress, PolicyOf<P::Caps, Pace>),
         rights: InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
@@ -3557,11 +3563,13 @@ impl<
         );
         let radio = (receive, queues);
         const {
-            holds_shares::<Of>(
+            if let Some(refusal) = shares_refusal::<Of>(
                 P::Caps::CAPS.ampdu.max_subframes,
                 own_blocks::<AccessPointRole>(),
                 FRAMES,
-            );
+            ) {
+                panic!("{}", refusal);
+            }
         }
         let fits = Self::GEOMETRY;
         Occupied::fill(
@@ -3683,8 +3691,7 @@ impl<
     /// then the access point's.
     pub fn place<Of: Shares, const CONTEXTS: usize>(
         room: &'r mut MaybeUninit<RoomOf<Self>>,
-        _shares: Of,
-        budget: u8,
+        (_, budget): (Of, u8),
         policy: ReceivePolicy,
         (own, station, access_point): BothPolicies<P::Caps, Pace>,
         (station_rights, access_point_rights): (
@@ -3722,11 +3729,13 @@ impl<
         );
         let radio = (receive, queues);
         const {
-            holds_shares::<Of>(
+            if let Some(refusal) = shares_refusal::<Of>(
                 P::Caps::CAPS.ampdu.max_subframes,
                 own_blocks::<StationRole>().wrapping_add(own_blocks::<AccessPointRole>()),
                 FRAMES,
-            );
+            ) {
+                panic!("{}", refusal);
+            }
         }
         let fits = Self::GEOMETRY;
         Occupied::fill(

@@ -521,8 +521,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let mut fragments = [const { FragmentContext::new() }; 3];
             let mut engine = StationEngine::place(
                 &mut slot,
-                oer_protocols_ieee80211_core_datapath::engine::OneShare,
-                8,
+                (oer_protocols_ieee80211_core_datapath::engine::OneShare, 8),
                 policy,
                 (
                     oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),

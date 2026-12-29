@@ -273,8 +273,7 @@ impl<'w, 'id> World<'w, 'id> {
         Self {
             engine: held(StationEngine::place(
                 slot,
-                OneShare,
-                BUDGET,
+                (OneShare, BUDGET),
                 POLICY,
                 (station_address(), interface(BssData::unknown())),
                 rights,
