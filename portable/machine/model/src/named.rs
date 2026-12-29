@@ -97,7 +97,7 @@ impl Named {
         clippy::panic,
         reason = "the failure of the test that asks: no word stands for its question"
     )]
-    fn by<R>(access: &(impl Fn(&Probe) -> R + ?Sized)) -> Self {
+    fn by<R>(access: &impl Fn(&Probe) -> R) -> Self {
         let probe = Probe::of(0);
         access(&probe);
         match (probe.reached.get(), probe.accesses.get()) {
@@ -175,10 +175,10 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         clippy::panic,
         reason = "the failure of the test that asks: a write that it did not name is what it looks for"
     )]
-    pub fn told<R>(&self, accesses: &[&dyn Fn(&Probe) -> R]) -> Vec<(EntryIndex, R)> {
-        let named: Vec<_> = accesses.iter().map(|by| Named::by(*by)).collect();
+    pub fn told<R>(&self, accesses: &[fn(&Probe) -> R]) -> Vec<(EntryIndex, R)> {
+        let named: Vec<_> = accesses.iter().map(|by| Named::by(by)).collect();
         let mut told: Vec<(EntryIndex, R)> =
-            accesses.iter().flat_map(|by| self.writes_of(*by)).collect();
+            accesses.iter().flat_map(|by| self.writes_of(by)).collect();
         told.sort_by_key(|(at, _)| *at);
         for (index, entry) in self.entries().into_iter().enumerate() {
             let Entry::Access(access) = entry else {
@@ -210,7 +210,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     }
 
     /// Every access that `read` names, in order, by what `read` reads in it.
-    fn seen<R>(&self, read: &(impl Fn(&Probe) -> R + ?Sized)) -> Vec<(EntryIndex, Direction, R)> {
+    fn seen<R>(&self, read: &impl Fn(&Probe) -> R) -> Vec<(EntryIndex, Direction, R)> {
         let named = Named::by(read);
         let register = named.reached;
         let mut word = 0;

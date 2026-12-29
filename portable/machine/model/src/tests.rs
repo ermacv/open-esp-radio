@@ -1470,7 +1470,7 @@ fn a_record_is_told_by_its_names() {
     block.write::<0>(1);
     block.write::<4>(6);
     assert_eq!(
-        log.told(&[&strobe, &low_half]),
+        log.told(&[strobe, low_half]),
         [
             (EntryIndex::new(0), 5),
             (EntryIndex::new(2), 0x57),
@@ -1486,7 +1486,7 @@ fn a_write_that_nothing_names_fails() {
     let mut block = placed(&log);
     block.write::<4>(5);
     block.write::<0>(2);
-    log.told(&[&strobe, &low_half]);
+    log.told(&[strobe, low_half]);
 }
 
 /// A vendor's word stands at the register that is named, as the code's own store of it would.

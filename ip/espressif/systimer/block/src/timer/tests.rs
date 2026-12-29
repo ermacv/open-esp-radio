@@ -106,40 +106,40 @@ fn told(log: &Log) -> Vec<Step> {
         };
     }
     let told = log.told(&[
-        &strobe!(
+        strobe!(
             CounterLatch,
             trigger_unit0_op_timer_unit0_update,
             Step::Latch
         ),
-        &mode!(0),
-        &mode!(1),
-        &mode!(2),
-        &|at| Step::High(0, part!(Target0, at).read_target0_hi().hi().get()),
-        &|at| Step::High(1, part!(Target1, at).read_target1_hi().hi().get()),
-        &|at| Step::High(2, part!(Target2, at).read_target2_hi().hi().get()),
-        &|at| Step::Low(0, part!(Target0, at).read_target0_lo().lo()),
-        &|at| Step::Low(1, part!(Target1, at).read_target1_lo().lo()),
-        &|at| Step::Low(2, part!(Target2, at).read_target2_lo().lo()),
-        &strobe!(Target0, trigger_comp0_load_load, Step::Load(0)),
-        &strobe!(Target1, trigger_comp1_load_load, Step::Load(1)),
-        &strobe!(Target2, trigger_comp2_load_load, Step::Load(2)),
-        &|at| Step::Work(part!(Group, at).read_conf()),
-        &strobe!(
+        mode!(0),
+        mode!(1),
+        mode!(2),
+        |at| Step::High(0, part!(Target0, at).read_target0_hi().hi().get()),
+        |at| Step::High(1, part!(Target1, at).read_target1_hi().hi().get()),
+        |at| Step::High(2, part!(Target2, at).read_target2_hi().hi().get()),
+        |at| Step::Low(0, part!(Target0, at).read_target0_lo().lo()),
+        |at| Step::Low(1, part!(Target1, at).read_target1_lo().lo()),
+        |at| Step::Low(2, part!(Target2, at).read_target2_lo().lo()),
+        strobe!(Target0, trigger_comp0_load_load, Step::Load(0)),
+        strobe!(Target1, trigger_comp1_load_load, Step::Load(1)),
+        strobe!(Target2, trigger_comp2_load_load, Step::Load(2)),
+        |at| Step::Work(part!(Group, at).read_conf()),
+        strobe!(
             InterruptEvents,
             trigger_int_clr_target0_int_clr,
             Step::Clear(0)
         ),
-        &strobe!(
+        strobe!(
             InterruptEvents,
             trigger_int_clr_target1_int_clr,
             Step::Clear(1)
         ),
-        &strobe!(
+        strobe!(
             InterruptEvents,
             trigger_int_clr_target2_int_clr,
             Step::Clear(2)
         ),
-        &|at| {
+        |at| {
             let word = part!(Group, at).read_int_ena();
             Step::Enable([
                 word.target0_int_ena(),

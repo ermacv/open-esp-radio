@@ -116,7 +116,7 @@ fn a_hash_is_the_vendor_s_number() {
             words.read_mode().mode().get()
         };
         let told: Vec<_> = log
-            .told(&[&mode])
+            .told(&[mode])
             .into_iter()
             .map(|(_, mode)| mode)
             .collect();

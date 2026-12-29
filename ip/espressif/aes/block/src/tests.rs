@@ -15,6 +15,8 @@ use super::{
 
 type Log = JournalLog<OneBlock>;
 type Words<'l> = Engine<Hooked<'l, Log, Unit>>;
+/// The number that a field holds.
+type Code = fn(&Probe) -> u32;
 /// An operation of the accelerator over a journal.
 type Operation = fn(&mut Accelerator<Hooked<'_, Log, Unit>>);
 
@@ -56,7 +58,7 @@ fn named(probe: &Probe) -> Engine<Hooked<'_, Probe, Unit>> {
 }
 
 /// What `operation`, one store, leaves in the field that `read` reads.
-fn stored(operation: Operation, read: &dyn Fn(&Probe) -> u32) -> u32 {
+fn stored(operation: Operation, read: Code) -> u32 {
     let log = Log::new(OneBlock(&oer_ip_espressif_testing_words::AES));
     log.fill(0);
     operation(&mut Accelerator::new(words(&log)));
@@ -104,19 +106,23 @@ fn what_the_typical_mode_does_without_is_off_by_a_field_each() {
         },
     );
     // Each code is the vendor's zero.
-    let off: [(Operation, &dyn Fn(&Probe) -> u32); 4] = [
-        (|unit| unit.disable_interrupt(), &|at| {
-            named(at).read_int_ena().int_ena().bits().get()
-        }),
-        (|unit| unit.disable_dma(), &|at| {
-            named(at).read_dma_enable().dma_enable().bits().get()
-        }),
-        (|unit| unit.disable_pseudo_rounds(), &|at| {
-            named(at).read_pseudo().pseudo_en().bits().get()
-        }),
-        (|unit| unit.hold(), &|at| {
-            named(at).read_free().free().bits().get()
-        }),
+    let off: [(Operation, Code); 4] = [
+        (
+            |unit| unit.disable_interrupt(),
+            |at| named(at).read_int_ena().int_ena().bits().get(),
+        ),
+        (
+            |unit| unit.disable_dma(),
+            |at| named(at).read_dma_enable().dma_enable().bits().get(),
+        ),
+        (
+            |unit| unit.disable_pseudo_rounds(),
+            |at| named(at).read_pseudo().pseudo_en().bits().get(),
+        ),
+        (
+            |unit| unit.hold(),
+            |at| named(at).read_free().free().bits().get(),
+        ),
     ];
     for (off, code) in off {
         assert_eq!(stored(off, code), 0);
@@ -139,7 +145,7 @@ fn a_direction_is_the_vendor_s_number_with_the_software_s_key() {
             });
         });
         let mode = |at: &Probe| named(at).read_mode().mode().get();
-        assert_eq!(stored(operation, &mode), number);
+        assert_eq!(stored(operation, mode), number);
     }
 }
 

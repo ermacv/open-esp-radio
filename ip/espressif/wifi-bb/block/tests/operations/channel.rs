@@ -86,7 +86,7 @@ fn the_receiver_s_frequency_begins_with_the_rom_s_image() {
 
 /// The one store of the receiver's frequency in `log`, by its fields.
 fn frequency_stored<A: Answers>(log: &JournalLog<A>) -> (u32, u32, u32) {
-    let told = log.told(&[&|at| {
+    let told = log.told(&[|at| {
         let channel: Channel<Hooked<'_, Probe, Unit>> = Channel::new(Block::hooked_at(at, Unit));
         let word = channel.read_nrx_frequency_control();
         (
