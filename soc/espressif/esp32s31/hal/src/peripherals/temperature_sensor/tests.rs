@@ -60,10 +60,10 @@ fn stores(run: impl for<'l> FnOnce(&mut Stands<'l>)) -> Vec<(words::Word, u32)> 
         .collect()
 }
 
-/// The analog side's reset is held across the settle, its power on before its reset's release; off,
-/// its word is what its power-on begins from.
+/// The analog side's reset is held across the settle, its power on before its reset's release. The
+/// chip's reset leaves its power on; off, it has none, and goes on again by the same steps.
 #[test]
-fn the_analog_side_goes_on_behind_its_settle_and_off_to_where_it_began() {
+fn the_analog_side_goes_on_behind_its_settle_from_the_reset_and_from_off() {
     const ON: u32 = words::SAR_POWERED | words::SAR_RESET_RELEASED;
     let mut settled = 0;
     let made = stores(|supply| {
@@ -71,12 +71,21 @@ fn the_analog_side_goes_on_behind_its_settle_and_off_to_where_it_began() {
         assert_eq!(supply.observe_power_word(), ON);
         supply.power_side_off();
         assert_eq!(supply.observe_power_word(), 0);
+        supply.power_side_on(|| settled += 1);
+        assert_eq!(supply.observe_power_word(), ON);
     });
-    assert_eq!(settled, 1);
+    assert_eq!(settled, 2);
     assert_eq!(
         made,
-        [0, words::SAR_POWERED, ON, words::SAR_RESET_RELEASED, 0]
-            .map(|word| (words::SAR_POWER_WORD, word))
+        [
+            [words::SAR_POWERED, words::SAR_POWERED, ON].as_slice(),
+            &[words::SAR_RESET_RELEASED, 0],
+            &[0, words::SAR_POWERED, ON],
+        ]
+        .concat()
+        .into_iter()
+        .map(|word| (words::SAR_POWER_WORD, word))
+        .collect::<Vec<_>>()
     );
 }
 

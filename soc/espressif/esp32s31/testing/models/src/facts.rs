@@ -25,25 +25,3 @@ impl Answers for FromFacts {
         of(region)
     }
 }
-
-/// The models `A` on this chip: each block begins from its facts.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct OnChip<A>(pub A);
-
-impl<A: Answers> Answers for OnChip<A> {
-    fn read(&self, block: &mut BlockWords<'_>, read: &Read) {
-        self.0.read(block, read);
-    }
-    fn written(&self, block: &mut BlockWords<'_>, write: &Write) {
-        self.0.written(block, write);
-    }
-    fn facts(&self, region: Region) -> Option<&'static BlockFacts> {
-        of(region)
-    }
-    fn resets(&self, write: &Write) -> &'static [Region] {
-        self.0.resets(write)
-    }
-    fn reset(&self, region: Region, block: &mut BlockWords<'_>) {
-        self.0.reset(region, block);
-    }
-}

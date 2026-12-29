@@ -23,6 +23,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::{
 };
 use oer_ip_espressif_tsens_driver::{Powered, Settled, SwitchedOff, TemperatureSensor};
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
+use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
@@ -60,6 +61,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{After, Policy, Radio, Release, Run, Thresholds, Turned, With, phy_channel, session};
 
@@ -89,7 +91,7 @@ enum Bus {
 /// The PHY's devices, ready at once, until the analog bus is stuck: then its
 /// hosts never go idle, and every operation that reaches it fails.
 struct Devices {
-    ready: PhyDevices<FromFacts, SdmStable>,
+    ready: PhyDevices<MacInterruptBank<FromFacts>, SdmStable>,
     busy: AnalogMaster<AnalogAsWritten>,
     bus: Cell<Bus>,
 }
@@ -103,7 +105,7 @@ impl Devices {
                 HostScript::Idle(HostIdle::AtFirstRead),
                 SdmStable(AnalogAsWritten::behind_the_sensor_s_power_on()),
             ),
-            FromFacts,
+            MacInterruptBank::at_reset(regions::wifi_mac::REGION, FromFacts),
         );
         ready.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
         ready.fe.sar = Sar::new(SarScript {

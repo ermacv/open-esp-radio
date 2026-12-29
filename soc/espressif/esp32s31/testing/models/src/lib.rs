@@ -2,6 +2,9 @@
 //! crate's tests read. A model lies here once a second crate reads it;
 //! while one driver reads it, it lies with that driver's tests.
 //!
+//! - [`air`]: what the radio writes by itself, the MAC's local time and the noise floor, read by the
+//!   MAC's driver.
+//! - [`facts`]: where each block's memory begins, by the chip's facts.
 //! - [`analog_bus`]: the analog I2C master (`I2C_ANA_MST`) and the
 //!   devices behind it, read by the bus's IP block, the HAL and the PHY.
 //! - [`counter`]: a settle counter that jumps, as a preemption makes it.
@@ -19,6 +22,7 @@
 
 extern crate alloc;
 
+pub mod air;
 pub mod analog_bus;
 pub mod counter;
 pub mod facts;

@@ -6,7 +6,7 @@ use oer_portable_machine_model::{Answers, Region};
 use crate::activity::{BusyFor, MacActivityModel};
 use crate::edge::MacReadyEdge;
 use crate::interrupts::MacInterruptBank;
-use crate::transmit::MacTransmitQueues;
+use crate::transmit::{MacTransmitQueues, Unrecorded};
 use crate::walker::{MacReceiveWalker, Reached};
 
 /// The MAC whose receive walker reaches the memory `R`, over the models `A`: its transmit queues first,
@@ -18,11 +18,22 @@ pub type Receiver<R, A> = MacReceiveWalker<R, MacReadyEdge<MacInterruptBank<A>>>
 
 impl<R: Reached, A: Answers> Mac<R, A> {
     /// The MAC at its reset, its block at `region`, which goes idle `busy` after a stop is asked for
-    /// and starts when it is asked to; `rest` answers for every other word.
-    pub fn at_reset(region: Region, memory: R, busy: BusyFor, rest: A) -> Self {
+    /// and starts when it is asked to; `unrecorded` is [`MacTransmitQueues::new`]'s, and `rest` answers for
+    /// every other word.
+    pub fn at_reset(
+        region: Region,
+        memory: R,
+        busy: BusyFor,
+        unrecorded: Unrecorded,
+        rest: A,
+    ) -> Self {
         let edge = MacReadyEdge::new(region, MacInterruptBank::at_reset(region, rest));
         let walker = MacReceiveWalker::new(region, memory, edge);
-        Self::new(region, MacActivityModel::new(region, busy, walker))
+        Self::new(
+            region,
+            unrecorded,
+            MacActivityModel::new(region, busy, walker),
+        )
     }
 
     /// Its activity.

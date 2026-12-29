@@ -98,7 +98,7 @@ pub enum Seen {
     CpuTie(Tie),
     /// One of another PLL's ties raised.
     OtherTie,
-    /// The CPU PLL's 300-MHz gate opened.
+    /// The CPU PLL's 300-MHz gate written open, which a reset leaves open too.
     CpllGate,
     /// The CPU PLL powered in the active state.
     CpllActive,
@@ -217,7 +217,7 @@ impl ClockTree {
             }
         } else if write.region == LP_AON_CLKRST {
             self.note(Seen::Pair(Self::pair(block.image())));
-        } else if write.region == HP_ALIVE_SYS && rises(Self::cpll_gate) {
+        } else if write.region == HP_ALIVE_SYS && Self::cpll_gate(block.image()) {
             self.note(Seen::CpllGate);
         } else if write.region == PMU && write.offset == IMM_HP_CK_POWER_1 {
             use imm_hp_ck_power_1::{

@@ -434,6 +434,11 @@ impl BlockFacts {
             .ok()?;
         self.words.get(at)
     }
+
+    /// What the word at `offset` holds at the reset, zero in the bits whose value the facts do not give.
+    pub fn at_reset(&self, offset: Offset) -> u32 {
+        self.word(offset).map_or(0, |word| word.reset)
+    }
 }
 
 /// What the facts say of one word.

@@ -18,6 +18,7 @@ use oer_ip_espressif_wifi_mac_model::walker::Reached;
 use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
+use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
@@ -29,13 +30,13 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
-use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
+use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
 use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 
 /// The memory that its receive walker reaches is of another arena in each test.
-pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>, FromFacts>;
+pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>, Air>;
 pub(super) type Log = JournalLog<Model, Unmarked>;
 pub(super) type Mac = JournalPlaces<'static, Model, Unmarked>;
 
@@ -159,12 +160,17 @@ impl Session {
     }
 
     /// The MAC's receive walker.
-    pub(super) fn receiver(&self) -> &'static Receiver<Rc<dyn Reached>, FromFacts> {
+    pub(super) fn receiver(&self) -> &'static Receiver<Rc<dyn Reached>, Air> {
         self.log().answers().receiver()
     }
 
+    /// What the radio hears.
+    pub(super) fn air(&self) -> &'static Air {
+        &self.interrupts().rest
+    }
+
     /// The MAC's first interrupt bank.
-    pub(super) fn interrupts(&self) -> &'static MacInterruptBank<FromFacts> {
+    pub(super) fn interrupts(&self) -> &'static MacInterruptBank<Air> {
         self.log().answers().interrupts()
     }
 
@@ -322,7 +328,10 @@ fn registers(memory: Rc<dyn Reached>) -> &'static Log {
         regions::wifi_mac::REGION,
         memory,
         busy,
-        FromFacts,
+        // The device decides nothing by them.
+        oer_ip_espressif_wifi_mac_model::transmit::Unrecorded::ZERO,
+        // The MAC's time wraps early in a run. No code of ours reads the receiver's status beside the noise floor.
+        Air::new(u32::MAX - 4, U32::ZERO),
     ));
     Box::leak(Box::new(log))
 }

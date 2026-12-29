@@ -35,8 +35,8 @@ use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacTxQueueIndex};
 use std::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    MacWords, complete_clear, complete_state, config, control_n, plcp1, primary, queue_state,
-    queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
+    MacWords, alternate, aux_c, complete_clear, complete_state, config, control_n, plcp1, primary,
+    queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
     tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3, tx_block_ack_bitmap_high_q4,
     tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2,
     tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4, tx_block_ack_control_sequence_q0,
@@ -44,10 +44,13 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_control_sequence_q3, tx_block_ack_control_sequence_q4,
     tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
     tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
-    tx_block_ack_transmitter_address_high_q4,
+    tx_block_ack_transmitter_address_high_q4, tx_queue_information_q0 as information,
+    tx_queue_information_q1, tx_queue_information_q2, tx_queue_information_q3,
+    tx_queue_information_q4,
 };
 use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 
 /// The words of the block a copy holds: the block's window.
@@ -104,6 +107,56 @@ pub struct Captured {
     pub bitmap: u64,
 }
 
+/// What the queues' words hold that the hardware writes and of which no record says when or what: the
+/// model asks its test for it. Each queue reads the same, and each word is given whole, of which the
+/// model takes the bits that are the hardware's and not its own to say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Unrecorded {
+    /// The queues that `QUEUE_STATE` gives as in a trigger's flow, a bit a queue.
+    pub in_flow: U32<8>,
+    /// `TX_QUEUE_INFORMATION`: the frames that answered triggers.
+    pub information: u32,
+    /// `PRIMARY` beside its status and its detail: the answer's level among them.
+    pub primary: u32,
+    /// `ALTERNATE`, the result of a frame that answered a trigger.
+    pub alternate: u32,
+    /// `AUX_C`: when the frame went and its answer came.
+    pub aux_c: u32,
+    /// `TX_BLOCK_ACK_CONTROL_SEQUENCE` beside the sequence number: the TID or the control.
+    pub control: u32,
+    /// `TX_BLOCK_ACK_TRANSMITTER_ADDRESS_HIGH` beside the BlockAck's own bit.
+    pub address: u32,
+}
+
+impl Unrecorded {
+    /// Each of them zero: for a run whose code decides nothing by them.
+    pub const ZERO: Self = Self {
+        in_flow: U32::ZERO,
+        information: 0,
+        primary: 0,
+        alternate: 0,
+        aux_c: 0,
+        control: 0,
+        address: 0,
+    };
+}
+
+/// The bits of a queue's information word that the hardware writes.
+const INFORMATION_BITS: u32 = information::TRIGGER_BASED_PACKET_COUNT_MASK
+    | information::LAST_TX_WAS_TRIGGER_BASED_MASK
+    | information::BITS_25_31_OPAQUE_MASK;
+/// The same of `PRIMARY` but its status and detail.
+const PRIMARY_BITS: u32 = primary::ACK_LEVEL_MASK
+    | primary::MATCH_MASK
+    | primary::TIMES_VALID_MASK
+    | primary::WENT_BANDWIDTH_MASK
+    | primary::BITS_27_31_OPAQUE_MASK;
+/// The same of `ALTERNATE`.
+const ALTERNATE_BITS: u32 = alternate::DETAIL_MASK
+    | alternate::STATUS_MASK
+    | alternate::MATCH_MASK
+    | alternate::BITS_16_30_OPAQUE_MASK;
+
 /// One queue as the model holds it.
 #[derive(Debug, Default)]
 struct Queue {
@@ -138,15 +191,18 @@ pub struct MacTransmitQueues<A> {
     started: RefCell<Vec<Started>>,
     /// The block's region in the journal.
     region: Region,
+    unrecorded: Unrecorded,
     /// The answers of the words no model owns.
     pub rest: A,
 }
 
 impl<A> MacTransmitQueues<A> {
-    /// Every queue idle, over `rest`, the block at `region`.
-    pub fn new(region: Region, rest: A) -> Self {
+    /// Every queue idle, over `rest`, the block at `region`; `unrecorded` is what no record says of the
+    /// queues' words.
+    pub fn new(region: Region, unrecorded: Unrecorded, rest: A) -> Self {
         Self {
             region,
+            unrecorded,
             queues: Default::default(),
             started: RefCell::default(),
             rest,
@@ -309,7 +365,8 @@ impl<A> MacTransmitQueues<A> {
     fn found(&self, read: &Read) -> Option<(u32, u32)> {
         let word = read.offset.get() / 4;
         if word == offset!(complete_state::OFFSET).get() / 4 {
-            return Some(self.place(COMPLETE_STATE_MASKS, |queue| queue.completion.get()));
+            let (ours, ended) = self.place(COMPLETE_STATE_MASKS, |queue| queue.completion.get());
+            return Some((ours | OTHER_COMPLETIONS, ended));
         }
         if word == offset!(complete_clear::OFFSET).get() / 4 {
             // SOURCE: HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221.
@@ -319,11 +376,29 @@ impl<A> MacTransmitQueues<A> {
             let (timeout, timed_out) = self.place(TIMEOUT_STATE_MASKS, |queue| queue.timeout.get());
             let (collision, collided) =
                 self.place(COLLISION_STATE_MASKS, |queue| queue.collision.get());
-            return Some((timeout | collision, timed_out | collided));
+            return Some((
+                timeout | collision | OTHER_QUEUE_STATES | TRIGGER_FLOW,
+                self.unrecorded
+                    .in_flow
+                    .place::<{ queue_state::TRIGGER_FLOW_QUEUE_0_START }>(timed_out | collided),
+            ));
         }
         if let Some(queue) = result_queue(read.offset.get()) {
             let fields = primary::STATUS_MASK | primary::DETAIL_MASK;
-            return Some((fields, self.queue(queue).result.get()));
+            let result = self.queue(queue).result.get() & fields;
+            return Some((
+                fields | PRIMARY_BITS,
+                result | self.unrecorded.primary & PRIMARY_BITS,
+            ));
+        }
+        if queue_at(read.offset.get(), alternate::OFFSET, alternate::STRIDE).is_some() {
+            return Some((ALTERNATE_BITS, self.unrecorded.alternate));
+        }
+        if queue_at(read.offset.get(), aux_c::OFFSET, aux_c::STRIDE).is_some() {
+            return Some((u32::MAX, self.unrecorded.aux_c));
+        }
+        if INFORMATION.contains(&read.offset) {
+            return Some((INFORMATION_BITS, self.unrecorded.information));
         }
         if let Some(answer) = self.captured(read) {
             return Some(answer);
@@ -358,13 +433,25 @@ impl<A> MacTransmitQueues<A> {
         });
         Some(match word {
             CapturedWord::Sequence { mask, start: place } => {
-                (mask, u32::from(start) << place & mask)
+                let control = tx_block_ack_control_sequence_q0::TID_OR_CONTROL_MASK;
+                (
+                    mask | control,
+                    u32::from(start) << place & mask | self.unrecorded.control & control,
+                )
             }
             CapturedWord::BitmapLow => {
                 (u32::MAX, u32::try_from(bitmap & u64::from(u32::MAX)).ok()?)
             }
             CapturedWord::BitmapHigh => (u32::MAX, u32::try_from(bitmap >> 32).ok()?),
-            CapturedWord::Received { mask } => (mask, if captured.is_some() { mask } else { 0 }),
+            CapturedWord::Received { mask } => {
+                use tx_block_ack_transmitter_address_high_q0 as high;
+                let beside =
+                    high::ADDRESS_BYTES_4_5_MASK | high::ACK_TID_MASK | high::ACK_RECEIVED_MASK;
+                (
+                    mask | beside,
+                    self.unrecorded.address & beside | if captured.is_some() { mask } else { 0 },
+                )
+            }
         })
     }
 
@@ -419,6 +506,32 @@ const COMPLETE_STATE_MASKS: [u32; QUEUES.len()] = [
     complete_state::QUEUE_2_MASK,
     complete_state::QUEUE_3_MASK,
     complete_state::QUEUE_4_MASK,
+];
+/// The completions of the three queues that no chain of ours goes on: a queue that sends nothing raises
+/// none.
+///
+/// SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222: a queue's bit is its own frames' alone.
+const OTHER_COMPLETIONS: u32 =
+    complete_state::QUEUE_5_MASK | complete_state::QUEUE_6_MASK | complete_state::QUEUE_7_MASK;
+/// The timeouts and the collisions of the same three: a queue that no frame waits on has neither.
+///
+/// SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222 and HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227: they do as the
+/// first five, whose bits rise with a frame of their own.
+const OTHER_QUEUE_STATES: u32 = queue_state::TIMEOUT_QUEUE_5_MASK
+    | queue_state::TIMEOUT_QUEUE_6_MASK
+    | queue_state::TIMEOUT_QUEUE_7_MASK
+    | queue_state::COLLISION_QUEUE_5_MASK
+    | queue_state::COLLISION_QUEUE_6_MASK
+    | queue_state::COLLISION_QUEUE_7_MASK;
+/// The byte of the queues in a trigger's flow, from its first queue's bit on.
+const TRIGGER_FLOW: u32 = U32::<8>::ONES.place::<{ queue_state::TRIGGER_FLOW_QUEUE_0_START }>(0);
+/// Each queue's information word.
+const INFORMATION: [Offset; QUEUES.len()] = [
+    offset!(information::OFFSET),
+    offset!(tx_queue_information_q1::OFFSET),
+    offset!(tx_queue_information_q2::OFFSET),
+    offset!(tx_queue_information_q3::OFFSET),
+    offset!(tx_queue_information_q4::OFFSET),
 ];
 const COMPLETE_CLEAR_MASKS: [u32; QUEUES.len()] = [
     complete_clear::QUEUE_0_MASK,

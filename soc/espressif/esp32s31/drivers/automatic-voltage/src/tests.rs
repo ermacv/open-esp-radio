@@ -186,11 +186,10 @@ const START: [Did; 7] = [
 fn the_loop_starts_in_the_vendor_s_order_and_stops_with_the_register_first() {
     let (log, answered) = run(10_000);
     assert!(answered.is_ok());
-    // The register's select, which the CPU clock's set-up writes, comes before.
+    // The register drives from the reset on, and the CPU clock's set-up leaves it so.
     let told = told(&log);
-    assert_eq!(told[0], Did::Select(Drive::Register));
-    assert_eq!(told[1..8], START);
-    assert_eq!(told[8..], STOP);
+    assert_eq!(told[..7], START);
+    assert_eq!(told[7..], STOP);
 }
 
 /// Each settle is held at its own step, for its own length and the step of the clock that a hold
@@ -228,7 +227,7 @@ fn a_hand_off_leaves_the_loop_running_and_writes_nothing() {
     });
     assert!(answered.is_ok());
     assert_eq!(log.accesses().len(), before, "no access behind the start");
-    assert_eq!(told(&log)[1..], START);
+    assert_eq!(told(&log), START);
 }
 
 #[test]
@@ -245,7 +244,7 @@ fn a_reading_writes_nothing() {
         );
         running.hand_off();
     });
-    assert_eq!(told(&log)[1..], START);
+    assert_eq!(told(&log), START);
 }
 
 /// The loop's code is copied while the register still drives.
@@ -297,7 +296,7 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
         // The settle that is refused is not begun.
         assert_eq!(log.spun_at().len(), held, "{budget}");
         let told = told(&log);
-        assert_eq!(told[1..=reached], START[..reached], "{budget}");
+        assert_eq!(told[..reached], START[..reached], "{budget}");
         // What was not switched on is not switched off.
         let stopped: Vec<Did> = STOP
             .into_iter()
@@ -307,7 +306,7 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
                 _ => true,
             })
             .collect();
-        assert_eq!(told[reached + 1..], stopped, "{budget}");
+        assert_eq!(told[reached..], stopped, "{budget}");
     }
 }
 
@@ -330,8 +329,18 @@ fn the_baseband_pll_is_held_by_its_ties_its_gate_and_the_active_state() {
         written(regions::pmu::REGION, 0xf4),
         [1 << 28, 1 << 24, 1 << 20]
     );
-    assert_eq!(written(regions::hp_alive_sys::REGION, 0), [1 << 30]);
-    assert_eq!(written(regions::pmu::REGION, 0x1c), [1 << 28 | 1 << 24]);
+    let at_reset = |region, offset| {
+        let facts = oer_soc_espressif_esp32s31_testing_models::facts::of(region).expect("a block");
+        facts.at_reset(oer_portable_values_address_space::Offset::new(offset))
+    };
+    assert_eq!(
+        written(regions::hp_alive_sys::REGION, 0),
+        [at_reset(regions::hp_alive_sys::REGION, 0) | 1 << 30]
+    );
+    assert_eq!(
+        written(regions::pmu::REGION, 0x1c),
+        [at_reset(regions::pmu::REGION, 0x1c) | 1 << 28 | 1 << 24]
+    );
 }
 
 /// The PLL is held before its reference opens, and the reference is open before a share is out: its
@@ -356,7 +365,8 @@ fn the_reference_opens_behind_the_pll_and_before_who_runs_from_it() {
     let [at] = reference[..] else {
         panic!("the reference is written once: {reference:?}");
     };
-    assert_eq!(writes[at].2, 0x100);
+    // The gate beside the divider that the reset leaves.
+    assert_eq!(writes[at].2, 0x102);
     // The hold's five writes before it are the PMU's and the 480 MHz gate's.
     assert!(writes[..at].iter().all(|(region, ..)| {
         [regions::pmu::REGION, regions::hp_alive_sys::REGION].contains(region)

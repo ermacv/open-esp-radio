@@ -320,6 +320,8 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
 ) {
     let log = JournalLog::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
+        // The device decides nothing by them.
+        oer_ip_espressif_wifi_mac_model::transmit::Unrecorded::ZERO,
         FromFacts,
     ));
     let log = &log;
