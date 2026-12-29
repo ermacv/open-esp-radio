@@ -376,6 +376,7 @@ flags = "ICG_STATE_MAP"
 [[registers]]
 name = "RST_CONF"
 offset = 0x24
+description = "Resets of the blocks on the modem's low-power side. The word reads zero, with a line stored one as well (HW_S31_MODEM_LPCON_RST_CONF_20261229, lines 0 to 3). What a store does is shown for RST_I2C_MST alone."
 reset = { value = 0x0, mask = 0x1f }
 reserved = { mask = 0xffffffe0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_LPCON_REG_H"] }
 
@@ -393,6 +394,7 @@ class = "write-only"
 name = "RST_I2C_MST"
 bits = "2"
 class = "write-only"
+description = "The analog-I2C master's reset: a store of one resets it once and holds nothing, so no store of zero is owed (HW_S31_MODEM_LPCON_RST_CONF_20261229). The vendor stores the zero as well."
 
 [[registers.fields]]
 name = "RST_LP_TIMER"
