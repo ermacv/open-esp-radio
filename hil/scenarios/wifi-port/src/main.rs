@@ -450,6 +450,7 @@ fn chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
     boot(cx)?;
     let ap = start(cx, AP)?.access_point;
     let peer = start(cx, station)?.station;
+    let _idle = start(cx, "c")?;
     start_bss(cx, AP, Protection::Sealed(Key::Third))?;
     for (role, peer) in [(AP, peer), (station, ap)] {
         let link = Join {
@@ -581,6 +582,15 @@ fn slots(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 }
             }
             let _ended = cx.device(AP)?.call(EndRelay {}, STEP)?;
+            for station in STATIONS {
+                let seen = counted(cx, station, (None, 1_440, 0))?;
+                keep(
+                    cx,
+                    station,
+                    &format!("slots/two/{turn}/{a:?}-{b:?}/counted"),
+                    &seen,
+                );
+            }
             for role in boards() {
                 take(cx, role)?;
             }
