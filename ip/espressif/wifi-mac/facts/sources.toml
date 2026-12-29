@@ -2872,6 +2872,16 @@ kind = "unattested-hil-observation"
 description = "SOURCE: run b6e at 8ad047aa7, 2026-11-18, s31-b the sender, s31-a the receiver, both rev v0.0. HT MCS 7 at 20 MHz with the short guard interval: 300 A-MPDUs each of 8 subframes of 1490 octets, of 16 of 100 and of 32 of 100. Received: each of the 900 was answered by a usable Block Ack of s31-a. Sent: a listener beside them (AX211) heard 294 to 297 of each kind at that MCS and guard interval."
 
 [[sources]]
+id = "HW_WIFIMAC_BACKOFF_FROM_IDLE_20261229"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-8-chains-and-slots, 2026-12-29, runs wifi-port-1798535085696977802 and wifi-port-1798535532954695763, a station of rev v0.0 alone on channel 13, frames at OFDM 24 Mb/s every 2 ms, 1000 a row and two rows each. From the store that starts a chain to the handler of its end: with 0, with 15 and with drawn numbers of 0 to 15 in CONFIG[21:12] the same 160.4 us at the least, 87 to 94 of 100 within 157.5 to 162 us; with 1023 there 43 to 47 of 100 within 9.12 to 9.28 ms, 4 and 5 of 1000 sooner and the least 5.95 ms. 1023 slots of 9 us, the AIFS and the frame are 9.40 ms, and the store came 0.16 to 0.32 ms behind the end of the chain before. So the MAC counts the number that is written, in slots of 9 us, and from when the medium fell idle: a number that has run out by the store holds nothing back."
+
+[[sources]]
+id = "HW_WIFIMAC_TX_END_READ_20261229"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/757-16-the-constant at dee56830c, 2026-12-29, run wifi-port-1798562536071097006, s31-b and s31-c two stations of s31-a, all rev v0.0, channel 13 at 20 MHz, frames of 236 octets at HT MCS 7, one in 2 ms. From the store that starts a chain to the port's read of its completion, for first tries that nobody answered: 1280 of 1399 within 166.5 to 171 us, and 860 of 900 repeats within 162 to 171 us; the others were longer, a start on a busy medium among them. The frame takes 68 us, so from its end to the read 98 to 103 us pass: the MAC's wait for the answer, the interrupt and the wake of the task."
+
+[[sources]]
 id = "HW_WIFIMAC_SHORT_GUARD_AT_40_MHZ_20261229"
 kind = "unattested-hil-observation"
 description = "SOURCE: branch measure/757-8-the-parts-before at 879499588, run wifi-port-1798543619989593110, case chains, 2026-12-29, s31-a an access point and s31-b its station, both rev v0.0, channel 13. HT MCS 7 at 40 MHz with the short guard interval, in chains of up to 32: 10000 frames of 1500 octets each way, and 10000 short ones, all acknowledged by the other board. The guard interval is the one that was asked of the sender; no third receiver listened."

@@ -74,10 +74,10 @@ use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNE
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
-    EdcaParameterSet, Frames, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
-    LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Prepared, Protection,
-    Publish, Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Start, Station,
-    SupportedEdca, TxContender, TxResponse, VifRole, WindowExponent,
+    ContentionWindow, EdcaParameterSet, Frames, FrontLength, Ieee80211Capabilities, InterfaceRole,
+    Joins, Laying, LegacyPortRate, ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Prepared,
+    Protection, Publish, Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu,
+    Start, Station, SupportedEdca, TxContender, TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs, TxEstimate};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
@@ -1247,7 +1247,7 @@ fn window_head<X>(linked: &Linked<X>, tid: WmmUserPriority) -> Option<SequenceNu
 pub(crate) struct Air<'a, K> {
     bss: &'a BssData<K>,
     policy: ProtectionPolicy,
-    window: WindowExponent<K>,
+    window: ContentionWindow<K>,
 }
 
 /// Why a frame the network wrote was not laid: it is lost, and its buffer is free.
@@ -1461,7 +1461,7 @@ pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     /// Each access category's contention window, the exponent its next start
     /// draws in (IEEE Std 802.11-2024, 10.23.2.2): of the interface, whoever
     /// the chain goes to.
-    windows: ByCategory<WindowExponent<K>>,
+    windows: ByCategory<ContentionWindow<K>>,
     /// The generation of the last link made.
     generation: LinkSerial,
     /// The interface's own sequence space: its management frames, its data to a peer without
@@ -1730,6 +1730,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         let window = self.windows.at_mut(category);
         *window = match next {
             NextWindow::Least => self.bss.edca.least(category),
+            NextWindow::GivenUp => self.bss.edca.given_up(category),
             NextWindow::Widened => self.bss.edca.widened(category, *window),
             NextWindow::Stays => *window,
         };
@@ -2288,7 +2289,7 @@ struct Publication<'p, 'r, 'c, K, X, R, D, const PEERS: usize> {
 pub(crate) struct Contending<'e, K> {
     pub(crate) edca: &'e SupportedEdca<K>,
     pub(crate) category: WmmAccessCategory,
-    pub(crate) window: WindowExponent<K>,
+    pub(crate) window: ContentionWindow<K>,
 }
 
 impl<K> Clone for Contending<'_, K> {

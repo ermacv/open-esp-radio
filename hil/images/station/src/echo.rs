@@ -5,7 +5,7 @@ use core::future::Future;
 
 use embassy_futures::select::{Either, select};
 use oer::network::core::{Arrival, Brand};
-use oer::network::runtime::Said;
+use oer::network::runtime::{Said, Watch};
 use oer_hil_services_station::{DatagramsMoved, MoveDatagrams};
 use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_time_contracts_clock::Timer;
@@ -13,6 +13,7 @@ use oer_portable_time_values::Duration;
 
 use crate::place::{Tcp, Udp};
 use crate::speed::{self, Idles};
+use crate::stands::Address;
 
 /// Send each datagram back to whom it came from, until the network ends, and between them move those that
 /// `asked` asks for.
@@ -46,6 +47,21 @@ pub async fn datagrams<B: Brand>(
         if let Err(refused) = udp.send(asked.remote, asked.block) {
             // Its block is the network's again as it is let go.
             drop(refused);
+        }
+    }
+}
+
+/// Answer each question for the network's address with the next that it has: what changed before the question
+/// is told at once.
+pub async fn addresses(mut watch: Watch<'_>, asked: &mut Answering<'_, (), Address>) -> ! {
+    loop {
+        asked.arrived().await;
+        let said = watch.changed().await;
+        if let Some(reply) = asked.try_next() {
+            reply.give(
+                said.and_then(|said| said.ipv4())
+                    .map(|leased| leased.address().octets()),
+            );
         }
     }
 }

@@ -17,9 +17,25 @@ const NUMBER: usize = 4;
 const FIRST: Duration = Duration::from_secs(5);
 const AHEAD: usize = 48;
 
-/// The hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
-pub trait Idles: Fn() -> Option<Duration> {}
-impl<F: Fn() -> Option<Duration>> Idles for F {}
+/// A hart's time in its wait for an interrupt since its start; `None` where the image keeps no account.
+pub trait Idles {
+    fn idle(&self) -> Option<Duration>;
+}
+
+impl<F: Fn() -> Option<Duration>> Idles for F {
+    fn idle(&self) -> Option<Duration> {
+        self()
+    }
+}
+
+/// The console's hart is the network's too, whose account the answer has.
+pub struct NothingBeside;
+
+impl Idles for NothingBeside {
+    fn idle(&self) -> Option<Duration> {
+        None
+    }
+}
 
 /// Carry out `asked` over `udp`.
 pub async fn moves<B: Brand>(
@@ -45,6 +61,11 @@ pub async fn moves<B: Brand>(
     }
 }
 
+/// The microseconds of `span`, as they go to the host.
+pub(crate) fn whole(span: Duration) -> u32 {
+    u32::try_from(span.as_micros()).unwrap_or(u32::MAX)
+}
+
 /// The two ends of a window: the time, and the hart's wait until then.
 struct Window<'a, I> {
     begun: Instant,
@@ -56,14 +77,13 @@ impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
         Self {
             begun,
-            idle: idles(),
+            idle: idles.idle(),
             idles,
         }
     }
 
     /// It ends at `now`, with `datagrams` of `octets` in all, the last numbered before `next`.
     fn ends(&self, now: Instant, (datagrams, octets, next): (u32, u32, u32)) -> DatagramsMoved {
-        let whole = |span: Duration| u32::try_from(span.as_micros()).unwrap_or(u32::MAX);
         DatagramsMoved::Moved(Moved {
             datagrams,
             octets,
@@ -71,8 +91,9 @@ impl<'a, I: Idles> Window<'a, I> {
             us: whole(now.saturating_duration_since(self.begun)),
             idle_us: self
                 .idle
-                .zip((self.idles)())
+                .zip(self.idles.idle())
                 .map(|(before, after)| whole(after.saturating_sub(before))),
+            beside: None,
         })
     }
 }

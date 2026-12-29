@@ -19,7 +19,7 @@ router.
 
 The last four are of an image built with `speed`, and need both channels of 40 MHz. **Beside each figure stands how busy
 the channel was**, by the router's survey, for three seconds before and while the datagrams went: a figure without it
-says nothing. Read out with it: what was missing, the busy share of hart 0, the length of the chains (the device counts
+says nothing. Read out with it: what was missing, the busy share of the network's hart and of the console's where they are two, the length of the chains (the device counts
 its own, the router's radio those that it sent), and what the radio refused. With `--profile=1000` the run names the
 functions that took the hart's time. A shorter period loses ticks, since the console is served behind the network.
 
@@ -27,6 +27,8 @@ Read out and not judged: how long a secret takes, the time from the link to the 
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be
 lent (an A-MSDU over several buffers, an MSDU of fragments) is copied into one of the network's four places, and
 is lost where fewer are free than it has MSDUs.
+
+[`station-two-harts`](../station-two-harts/README.md) runs the same cases against the image whose network has hart 1.
 
 The laptop's ear shows that a frame was sent, and never that none was: a handshake that it missed leaves the case
 incomplete.

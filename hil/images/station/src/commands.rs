@@ -6,13 +6,14 @@ use oer::station::{
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
-    ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
-    Disconnected, EndRadio, MoveDatagrams, NameNetwork, Named, RadioEnded, ReadChains, ReadRefused,
-    Refused, Security,
+    Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
+    Disconnected, EndRadio, MoveDatagrams, Moved, NameNetwork, Named, RadioEnded, ReadChains,
+    ReadRefused, Refused, Security,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
 
+use crate::speed::{Idles, whole};
 use crate::stands::{linked, why};
 
 /// The end that asks, or none: it is out while its question is in work, and gone with a question that was
@@ -37,7 +38,9 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> End<'_, Q, A, N, M> {
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The station's ends that the host's commands need. `N` tells the radio's level.
-pub struct Commands<'d, K, H: Hears, N, C> {
+///
+/// `I` is the account of the console's hart, where the network has one of its own.
+pub struct Commands<'d, K, H: Hears, N, C, I> {
     network: End<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
     connect: End<'d, (), ConnectEnd, Wakes, Wakes>,
     disconnect: End<'d, (), (), Wakes, Wakes>,
@@ -47,6 +50,7 @@ pub struct Commands<'d, K, H: Hears, N, C> {
     secrets: Asker<'d>,
     phy: StaPhyRequest<K>,
     clock: C,
+    beside: I,
 }
 
 /// The end that asks the owner of the network's socket for datagrams.
@@ -55,7 +59,7 @@ pub type AsksSpeed<'d> = Asking<'d, MoveDatagrams, DatagramsMoved>;
 /// The end that asks where the station stands.
 pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
 
-impl<'d, K, H: Hears, N, C> Commands<'d, K, H, N, C> {
+impl<'d, K, H: Hears, N, C, I> Commands<'d, K, H, N, C, I> {
     /// They, over the ends of a station whose links are asked for as `phy` says, and the end for its
     /// standing.
     pub fn over(
@@ -63,7 +67,7 @@ impl<'d, K, H: Hears, N, C> Commands<'d, K, H, N, C> {
         secrets: Asker<'d>,
         (counted, speed): (Asking<'d, (), Counted<H>, N>, AsksSpeed<'d>),
         phy: StaPhyRequest<K>,
-        clock: C,
+        (clock, beside): (C, I),
     ) -> (Self, AsksStanding<'d>) {
         let commands = Self {
             network: End::Here(asks.network),
@@ -75,6 +79,7 @@ impl<'d, K, H: Hears, N, C> Commands<'d, K, H, N, C> {
             secrets,
             phy,
             clock,
+            beside,
         };
         (commands, asks.standing)
     }
@@ -91,7 +96,7 @@ fn network(asked: &NameNetwork) -> Option<Network> {
     })
 }
 
-impl<K, H: Hears, N: QueueNotify, C: Clock> Commander for Commands<'_, K, H, N, C> {
+impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_, K, H, N, C, I> {
     async fn name_network(&mut self, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
@@ -149,10 +154,20 @@ impl<K, H: Hears, N: QueueNotify, C: Clock> Commander for Commands<'_, K, H, N, 
     }
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
-        self.speed
-            .ask(asked)
-            .await
-            .unwrap_or(DatagramsMoved::Unserved)
+        let (begun, before) = (self.clock.now(), self.beside.idle());
+        let moved = self.speed.ask(asked).await;
+        let us = whole(self.clock.now().saturating_duration_since(begun));
+        let beside = before
+            .zip(self.beside.idle())
+            .map(|(before, after)| Beside {
+                us,
+                idle_us: whole(after.saturating_sub(before)),
+            });
+        match moved {
+            Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved { beside, ..moved }),
+            Some(other) => other,
+            None => DatagramsMoved::Unserved,
+        }
     }
 
     async fn read_chains(&mut self, ReadChains: ReadChains) -> Chains {

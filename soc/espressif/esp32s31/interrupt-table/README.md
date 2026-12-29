@@ -10,6 +10,7 @@ stands on its rows:
 | `HartAlarm1` (`second-hart`) | the alarm of hart 1's executor, as it is lent; with the feature the table has hart 1's rows, its own line and that alarm |
 | `station::start` (`station`) | the [station](../ieee80211/README.md) on its rows: the radio's level and its timer, the MAC's handler, the curve's engine |
 | `sampler` (the class `profile`) | the [sampler](../composition/README.md) of the program counter on TIMG1 T0, above every other row, for an image that declares the class: any other has no row of it |
+| `station::Table` | where the network behind the radio runs, among the rest: below the radio's level on hart 0, or with `network-on-hart-1` on that hart. A port of the first cannot be lent to hart 1 |
 | `station::Heard` | what the radio's level hears of the engine's decisions: in an image of the class `trace` the chains that the station sent, in any other nothing |
 | `Cycles` (`network`) | the hart's cycle counter as the clock of what a network counts |
 

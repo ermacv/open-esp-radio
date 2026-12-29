@@ -271,11 +271,15 @@ fn told(moved: &Moved) -> serde_json::Value {
         "datagrams": moved.datagrams,
         "octets": moved.octets,
         "us": moved.us,
-        "hart_0_busy_permille": moved.idle_us.map(|idle| {
-            let busy = u64::from(moved.us.saturating_sub(idle)).saturating_mul(1_000);
-            busy.checked_div(moved.us.into())
-        }),
+        "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
+        "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
     })
+}
+
+/// Of a thousand parts of `us`, those in which a hart did not wait.
+fn busy(us: u32, idle_us: u32) -> Option<u64> {
+    let busy = u64::from(us.saturating_sub(idle_us)).saturating_mul(1_000);
+    busy.checked_div(us.into())
 }
 
 /// Megabits of a payload a second, to a tenth.
