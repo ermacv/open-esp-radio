@@ -84,7 +84,7 @@ extern crate alloc;
 pub mod host_idle;
 mod named;
 
-pub use named::Probe;
+pub use named::{Place, Probe};
 
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::Cell, fmt::Debug};

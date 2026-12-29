@@ -138,7 +138,101 @@ impl Reached {
     }
 }
 
+/// Where an access goes: a word of a block, told apart from every other and of no number that a test could take
+/// from it. Two bytes of one word are two places.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Place {
+    region: Region,
+    offset: Offset,
+}
+
+impl Place {
+    /// The place that `access`, one read or one store, reaches.
+    pub fn of<R>(access: impl Fn(&Probe) -> R) -> Self {
+        let Reached { region, offset, .. } = Named::by(&access).reached;
+        Self { region, offset }
+    }
+
+    /// The place of the register whose generated offset is `offset` (`offset!(register::OFFSET)`), for a list of
+    /// places in a constant. No test gives a number of its own here: the layer tests hold that.
+    pub const fn at(region: Region, offset: Offset) -> Self {
+        Self { region, offset }
+    }
+
+    /// The store of `word`, whole, here: what a test compares a store with where a source gives the word and not its
+    /// fields. The test cites it.
+    pub const fn stores(self, word: u32) -> Access {
+        Access {
+            region: self.region,
+            offset: self.offset,
+            width: Width::Word,
+            direction: Direction::Write,
+            value: word,
+        }
+    }
+
+    /// The block that has it.
+    pub const fn region(self) -> Region {
+        self.region
+    }
+}
+
+impl Ord for Place {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        let of = |place: &Self| (place.region.base(), place.region.bytes(), place.offset);
+        of(self).cmp(&of(other))
+    }
+}
+
+impl PartialOrd for Place {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl core::fmt::Debug for Place {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}+{:#x}", self.region.name(), self.offset.get())
+    }
+}
+
+impl Access {
+    /// Where it went.
+    pub const fn place(&self) -> Place {
+        Place {
+            region: self.region,
+            offset: self.offset,
+        }
+    }
+
+    /// What `read` reads in it: none where it is of another register, or no store that `read` makes. A byte's is
+    /// read in a word of zeros beside it.
+    pub fn by<R>(&self, read: impl Fn(&Probe) -> R) -> Option<R> {
+        let named = Named::by(&read);
+        let (bits, value) = named.reached.of(self)?;
+        named.is(self).then(|| read(&Probe::of(value & bits)))
+    }
+
+    /// Whether the two are of one place and one value: the one reads back what the other stored.
+    pub fn has_the_word_of(&self, other: &Self) -> bool {
+        self.place() == other.place() && self.width == other.width && self.value == other.value
+    }
+}
+
 impl<A: Answers, M: Copy> JournalLog<A, M> {
+    /// Every word that the blocks hold now, by its place.
+    pub fn words(&self) -> Vec<(Place, u32)> {
+        let memories = self.memories().into_iter();
+        memories
+            .flat_map(|(region, words)| {
+                words.into_iter().enumerate().filter_map(move |(at, word)| {
+                    let offset = Offset::of_usize(at.checked_mul(4)?)?;
+                    Some((Place { region, offset }, word))
+                })
+            })
+            .collect()
+    }
+
     /// Each write of the register that `read` reads, by what `read` reads in what was stored.
     ///
     /// The register is learnt of `read` itself, made over a [`Probe`]: a test names a field and never its place. A
@@ -197,16 +291,31 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
     /// Store `word`, whole, in the register that `read` reads: a vendor's word, on the expected side of
     /// [`compare_runs`](super::compare_runs), where its fields are not told apart. The test cites it.
     pub fn store_whole<R>(&self, read: impl Fn(&Probe) -> R, word: u32) {
-        let Reached { region, offset, .. } = Named::by(&read).reached;
+        self.repeat(&Place::of(read).stores(word));
+    }
+
+    /// Make `access` here, as the record of another journal has it: a store of its word, a load of its place.
+    pub fn repeat(&self, access: &Access) {
         let block = self
             .standing()
             .iter()
-            .position(|held| held.region == region)
+            .position(|held| held.region == access.region)
             .map(|index| JournalBlock { index })
-            .or_else(|| self.made(region, self.fill.get()));
-        if let Some(block) = block {
-            self.write_at(block, offset, Width::Word, word);
+            .or_else(|| self.made(access.region, self.fill.get()));
+        let Some(block) = block else {
+            return;
+        };
+        match access.direction {
+            Direction::Write => self.write_at(block, access.offset, access.width, access.value),
+            Direction::Read => {
+                self.read_at(block, access.offset, access.width);
+            }
         }
+    }
+
+    /// The word that stands at `place` now, unrecorded; none where no block was reached there.
+    pub fn stands_at(&self, place: Place) -> Option<u32> {
+        self.word(place.region, place.offset)
     }
 
     /// Every access that `read` names, in order, by what `read` reads in it.
