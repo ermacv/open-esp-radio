@@ -41,6 +41,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
 
 use crate::ours::Counting;
+use crate::within::Within;
 
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
@@ -637,10 +638,10 @@ const STATE_BYTES: usize = 64;
 ///
 /// The image names no such object in its data, or its memory cannot be
 /// placed again.
-fn stored(mut image: Image, name: &str, offset: Offset, value: u32) -> Result<Image, String> {
+fn stored(mut image: Image, name: &str, offset: Within, value: u32) -> Result<Image, String> {
     let word = image
         .object(name)
-        .and_then(|object| object.checked_add(offset))
+        .and_then(|object| offset.at(object))
         .ok_or_else(|| format!("the image has no `{name}`"))?;
     let mut written = false;
     let segments: Vec<Segment> = image
@@ -679,7 +680,7 @@ fn stored(mut image: Image, name: &str, offset: Offset, value: u32) -> Result<Im
 ///
 /// The image names no `phy_param_rom`, or the block cannot be placed.
 pub fn with_state_block(image: Image) -> Result<Image, String> {
-    let mut image = stored(image, STATE_POINTER, Offset::new(0), STATE_BLOCK.get())?;
+    let mut image = stored(image, STATE_POINTER, Within::START, STATE_BLOCK.get())?;
     image
         .give(Segment::new(
             STATE_BLOCK,
@@ -762,7 +763,7 @@ pub struct Datum {
     /// The object, by its symbol.
     pub object: &'static str,
     /// The word's place in it.
-    pub offset: Offset,
+    pub offset: Within,
     pub value: u32,
 }
 
@@ -1024,7 +1025,7 @@ impl<C: Copy> Pair<C> {
                     .ok_or_else(|| format!("the image has no `{object}`"))?,
                 Pointee::Given(address) => *address,
             };
-            image = stored(image, pointer, Offset::new(0), to.get())?;
+            image = stored(image, pointer, Within::START, to.get())?;
         }
         for datum in self.data {
             image = stored(image, datum.object, datum.offset, datum.value)?;

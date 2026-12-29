@@ -202,7 +202,7 @@ mod tests {
     fn the_rule_goes_before_the_key() {
         let entry = write(words::KEY_TABLE, 1);
         let valid = write(VALIDITY, 2);
-        let rule = write(Offset::new(4), 3);
+        let rule = write(words::RX_CONTROL, 3);
         let ours = expected(&[valid, entry, rule]);
         assert_eq!(ours[..3], [rule, valid, entry]);
         assert_eq!(ours.len(), 5, "the time's read and the cipher's store");

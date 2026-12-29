@@ -23,7 +23,7 @@ use oer_portable_memory_dma::{
     placed::{Placed, host_base},
 };
 use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::ZeroedStatic};
-use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::{Index, bits::U16};
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -33,6 +33,7 @@ use super::left_out::{Gone, left_out};
 use super::mac_start::OPERATING_SYSTEM;
 use super::mac_tx_program::{self as program, Case};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
+use crate::within::Within;
 
 /// The queue of every case, the pair `mac-tx-program`'s.
 const QUEUE: MacTxQueueIndex = MacTxQueueIndex::One;
@@ -46,7 +47,7 @@ const DESCRIPTOR: Address<Space> = Address::new(0xffe0_0000 | host_base::<DmaWin
 const fn instance(offset: u32, value: u32) -> Datum {
     Datum {
         object: "our_instances",
-        offset: Offset::new((QUEUE as u32).wrapping_mul(56).wrapping_add(offset)),
+        offset: Within::octets(offset).of_element(QUEUE as u32, 56),
         value,
     }
 }
@@ -65,7 +66,7 @@ const INSTANCE: [Datum; 5] = [
 const fn limit(offset: u32) -> Datum {
     Datum {
         object: "lmacConfMib",
-        offset: Offset::new(offset),
+        offset: Within::octets(offset),
         value: LIMIT,
     }
 }
@@ -75,7 +76,7 @@ const fn limit(offset: u32) -> Datum {
 const fn lane(lane: u32, offset: u32, value: u32) -> Datum {
     Datum {
         object: "TxRxCxt",
-        offset: Offset::new(lane.wrapping_mul(52).wrapping_add(offset)),
+        offset: Within::octets(offset).of_element(lane, 52),
         value,
     }
 }

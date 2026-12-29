@@ -33,6 +33,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use super::left_out::{Gone, left_out};
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
+use crate::within::Within;
 
 /// What ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,7 +62,7 @@ const AGGREGATE: u32 = 1 << 19;
 const fn instance(offset: u32, value: u32) -> Datum {
     Datum {
         object: "our_instances",
-        offset: Offset::new((QUEUE as u32).wrapping_mul(56).wrapping_add(offset)),
+        offset: Within::octets(offset).of_element(QUEUE as u32, 56),
         value,
     }
 }

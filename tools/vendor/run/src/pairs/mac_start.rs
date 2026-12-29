@@ -314,16 +314,22 @@ fn run_ours<'c>(
 /// The words of the MAC's block the expectation names, by their offsets.
 mod word {
     use oer_ip_espressif_wifi_mac_block::registers::{
-        address_low, bssid_high, channel_tx_offset_control, control, core_enable_control,
-        immediate_response, multi_bssid_control, policy, radio_init_control, rx_csi_control,
-        rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
+        address_high, address_low, bssid_high, channel_tx_offset_control, control,
+        core_enable_control, immediate_response, multi_bssid_control, policy, radio_init_control,
+        rx_csi_control, rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
         rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
     };
 
     use super::{Offset, offset};
 
-    /// The two interface addresses, two words each.
-    pub const ADDRESSES: Offset = offset!(address_low::OFFSET);
+    /// The two interface addresses, two words each, low and high.
+    pub const ADDRESSES: [[Offset; 2]; 2] = [
+        [offset!(address_low::OFFSET), offset!(address_high::OFFSET)],
+        [
+            offset!(address_low::OFFSET + address_low::STRIDE),
+            offset!(address_high::OFFSET + address_high::STRIDE),
+        ],
+    ];
     /// `mac_rxbuf_init`'s.
     pub const RECEIVE_BUFFERS: [Offset; 5] = [
         offset!(rx_descriptor_upper_limit::OFFSET),
@@ -348,9 +354,15 @@ mod word {
     pub const CONTROL: Offset = offset!(control::OFFSET);
     /// The receive control whose second octet says how many units one interrupt tells of.
     pub const RECEIVE_CONTROL: Offset = offset!(rx_csi_control::OFFSET);
-    /// An interface's receive policy and its BSSID's high word, the station's.
-    pub const POLICY: Offset = offset!(policy::OFFSET);
-    pub const BSSID_HIGH: Offset = offset!(bssid_high::OFFSET);
+    /// The receive policy of the station and of the access point, and the high word of the BSSID of each.
+    pub const POLICY: [Offset; 2] = [
+        offset!(policy::OFFSET),
+        offset!(policy::OFFSET + policy::STRIDE),
+    ];
+    pub const BSSID_HIGH: [Offset; 2] = [
+        offset!(bssid_high::OFFSET),
+        offset!(bssid_high::OFFSET + bssid_high::STRIDE),
+    ];
 }
 
 /// The walker's enable in its control word; the core's four gates; the stop
@@ -571,13 +583,7 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
         }
     }
     // The address goes low, high, neither word read, then valid.
-    for (interface, address) in [(0_u32, STATION), (1, ACCESS_POINT)] {
-        let low = Offset::new(
-            word::ADDRESSES
-                .get()
-                .saturating_add(interface.saturating_mul(8)),
-        );
-        let high = Offset::new(low.get().saturating_add(4));
+    for ([low, high], address) in word::ADDRESSES.into_iter().zip([STATION, ACCESS_POINT]) {
         let [a, b, c, d, e, f] = address;
         let octets = u32::from_le_bytes([e, f, 0, 0]);
         steps.push(accessed(
@@ -590,15 +596,8 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     }
     // Then the station's context is closed, the access point's, and the
     // station's checks.
-    for interface in [0_u32, 1] {
-        let bank = |first: Offset, stride: u32| {
-            Offset::new(first.get().saturating_add(interface.saturating_mul(stride)))
-        };
-        let policy = bank(word::POLICY, 4);
-        let bssid = bank(word::BSSID_HIGH, 8);
-        let address = bank(word::ADDRESSES, 8);
-        let address = Offset::new(address.get().saturating_add(4));
-        let soft_ap = if interface == 1 { SOFT_AP } else { 0 };
+    let banks = word::POLICY.into_iter().zip(word::BSSID_HIGH);
+    for (((policy, bssid), [_, address]), soft_ap) in banks.zip(word::ADDRESSES).zip([0, SOFT_AP]) {
         change(
             &mut steps,
             fill,
@@ -611,8 +610,9 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
         change(&mut steps, fill, bssid, ADDRESS_CHECK, 0);
         change(&mut steps, fill, address, ADDRESS_VALID, 0);
     }
-    change(&mut steps, fill, word::POLICY, RECEIVE_UNICAST_CHECK, 0);
-    change(&mut steps, fill, word::POLICY, DUMP_UNICAST_CHECK, 0);
+    let [station, _] = word::POLICY;
+    change(&mut steps, fill, station, RECEIVE_UNICAST_CHECK, 0);
+    change(&mut steps, fill, station, DUMP_UNICAST_CHECK, 0);
     steps.extend(powers);
     // The core opens, the banks close and are cleared, and the first opens.
     change(&mut steps, fill, word::GATES, GATES_CLOSED, 0);

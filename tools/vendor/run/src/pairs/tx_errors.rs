@@ -20,12 +20,13 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{Reg, Registers};
 use oer_ip_espressif_wifi_mac_block::MacTxCompletionStatus;
 use oer_portable_machine_model::JournalLog;
-use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{EndIs, Read, read};
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Answers, Datum, Devices, Made, Pair, Start, Step, Structures, structure};
+use crate::within::Within;
 
 /// The queue's frame and its flags, whose interface is the station's.
 const FRAME: Address<Space> = Address::new(0xfff8_1000);
@@ -135,7 +136,7 @@ const BASE: Pair<Detail> = Pair {
     // The queue's frame.
     data: &[Datum {
         object: "our_instances",
-        offset: Offset::new(0),
+        offset: Within::START,
         value: FRAME.get(),
     }],
     stack: |_| super::Unwritten::Refused,

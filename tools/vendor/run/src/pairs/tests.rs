@@ -49,7 +49,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
 fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
     let word = Word {
         region: regions::i2c_ana_mst::REGION,
-        offset: oer_portable_values_address_space::Offset::new(0),
+        offset: oer_soc_espressif_esp32s31_testing_models::words::ANALOG_SELECTION.offset,
     };
     let wait = |bound| {
         Step::Time(Time::Wait {
@@ -197,12 +197,15 @@ fn a_stretch_of_own_steps_is_held_by_what_it_leaves() {
 #[test]
 fn a_stretch_leaves_the_hardware_s_word_as_it_found_it() {
     let region = regions::fe::REGION;
-    let read = |value| Step::Access(access(region, 4, Direction::Read, value));
+    let offset = oer_portable_machine_model::offset!(
+        oer_ip_espressif_fe_block::registers::power_detector_sar_result::OFFSET
+    );
+    let read = |value| Step::Access(access(region, offset.get(), Direction::Read, value));
     let expected = [
         Step::Own,
         Step::Ends(End::Found {
             region,
-            offset: oer_portable_values_address_space::Offset::new(4),
+            offset,
             lanes: 0xff,
             least: 0x10,
             greatest: 0x20,

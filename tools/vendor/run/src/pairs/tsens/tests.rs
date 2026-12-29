@@ -25,7 +25,9 @@ fn master(value: u32) -> Step {
 fn code(value: u32) -> Step {
     Step::Access(RawAccess {
         region: regions::lp_tsens::REGION,
-        offset: oer_portable_values_address_space::Offset::new(0),
+        offset: oer_portable_machine_model::offset!(
+            oer_ip_espressif_tsens_block::registers::ctrl::OFFSET
+        ),
         width: Width::Word,
         direction: Direction::Read,
         value,

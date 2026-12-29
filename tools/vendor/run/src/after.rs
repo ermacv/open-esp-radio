@@ -11,7 +11,7 @@ use oer_analysis_journal_run::{
 use oer_analysis_riscv_execute::{Memory, Reg};
 use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::JournalPlaces;
-use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
     PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
@@ -30,6 +30,7 @@ use crate::{
     ours::{Counting, to_end},
     procedures,
     registration::{self, Compared, Devices, POLLS, State},
+    within::{self, Within},
 };
 
 /// An argument of a second entry, as the vendor's own call gives it.
@@ -40,12 +41,12 @@ pub enum Argument {
     /// The address of a data object of the image, plus an offset.
     Address {
         object: &'static str,
-        offset: Offset,
+        offset: Within,
     },
     /// The byte at a data object's offset, as the registration left it.
     Byte {
         object: &'static str,
-        offset: Offset,
+        offset: Within,
     },
 }
 
@@ -68,15 +69,13 @@ pub fn resolve(
                     offset,
                     // The object's address and the offset into it: the
                     // register's word.
-                } => object(name)
-                    .and_then(|at| at.checked_add(offset))
-                    .map(Address::get),
+                } => object(name).and_then(|at| offset.at(at)).map(Address::get),
                 Argument::Byte {
                     object: name,
                     offset,
                 } => object(name)
-                    .and_then(|at| at.checked_add(offset))
-                    .and_then(|at| memory.read(at, Offset::new(1)))
+                    .and_then(|at| offset.at(at))
+                    .and_then(|at| within::read(memory, at, 1))
                     .and_then(|bytes| bytes.first().copied())
                     .map(u32::from),
             };
@@ -153,13 +152,13 @@ const PHY_PARAM: &str = "phy_param";
 /// `phy_param + 0xa8`, the address `phy_txdc_cal_init` takes.
 const PHY_PARAM_A8: Argument = Argument::Address {
     object: PHY_PARAM,
-    offset: Offset::new(0xa8),
+    offset: Within::octets(0xa8),
 };
 
 /// `phy_param`'s byte 9, which `phy_param_track_tot` passes its children.
 const PHY_PARAM_9: Argument = Argument::Byte {
     object: PHY_PARAM,
-    offset: Offset::new(9),
+    offset: Within::octets(9),
 };
 
 /// The vendor's debug policy's two bytes of the forced pass and the forced
@@ -831,14 +830,14 @@ mod tests {
                 Reg::A1,
                 Argument::Address {
                     object: "state",
-                    offset: Offset::new(0xa8),
+                    offset: Within::octets(0xa8),
                 },
             ),
             (
                 A2,
                 Argument::Byte {
                     object: "state",
-                    offset: Offset::new(2),
+                    offset: Within::octets(2),
                 },
             ),
             // An object the image does not have, and a byte no segment
@@ -847,14 +846,14 @@ mod tests {
                 A3,
                 Argument::Address {
                     object: "other",
-                    offset: Offset::new(0),
+                    offset: Within::octets(0),
                 },
             ),
             (
                 Reg::constant::<14>(),
                 Argument::Byte {
                     object: "state",
-                    offset: Offset::new(4),
+                    offset: Within::octets(4),
                 },
             ),
         ];
