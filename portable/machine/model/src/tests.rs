@@ -1201,14 +1201,19 @@ fn a_change_is_a_write_of_another_value_than_stood() {
     assert_eq!(log.writes_of(low_half).len(), 3);
 }
 
-/// A byte's register and a word's that hold one octet are each named by its own bits.
+/// A byte's register is reached by its own octet: a store of the one beside it in the word is another's, and
+/// a store of the whole word is its too.
 #[test]
 fn a_byte_is_named_by_its_own_lane() {
     let log = log(AsWritten, 0);
-    let mut block = placed(&log);
-    block.write_byte::<9>(0x1ab);
-    block.write::<4>(0xffff_ffff);
-    assert_eq!(log.writes_of(byte), [(EntryIndex::new(0), 0xab)]);
+    placed(&log).write_byte::<9>(0x1ab);
+    let memory = Hook::memory::<Unit>(&log);
+    log.write_at(memory, at(8), Width::Byte, 0x11);
+    log.write_at(memory, at(8), Width::Word, 0x0000_cd00);
+    assert_eq!(
+        log.writes_of(byte),
+        [(EntryIndex::new(0), 0xab), (EntryIndex::new(2), 0xcd)]
+    );
 }
 
 /// Another instance's register at the same offset is another's.
