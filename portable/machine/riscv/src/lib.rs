@@ -306,3 +306,84 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// tasks/757: when a chain began and ended, and what is written as its backoff.
+#[cfg(target_arch = "riscv32")]
+pub mod measure {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// The bins of a histogram.
+    pub const BINS: usize = 64;
+
+    /// The words, all of them.
+    pub struct Words {
+        /// The backoff's field, or its own at `u32::MAX`.
+        pub field: AtomicU32,
+        /// The cycles of a bin.
+        pub width: AtomicU32,
+        /// The octets of a frame's payload, or its own at nought.
+        pub octets: AtomicU32,
+        started: AtomicU32,
+        ended: AtomicU32,
+        /// From a start to its end.
+        pub spans: [AtomicU32; BINS],
+        /// From an end to the next start.
+        pub gaps: [AtomicU32; BINS],
+        /// The least span, in cycles.
+        pub least: AtomicU32,
+        /// The longest.
+        pub most: AtomicU32,
+    }
+
+    #[expect(unsafe_code, reason = "a measure: the handler of the MAC reaches it")]
+    #[unsafe(link_section = ".critical.data.measure")]
+    pub static WORDS: Words = Words {
+        field: AtomicU32::new(u32::MAX),
+        width: AtomicU32::new(2_880),
+        octets: AtomicU32::new(0),
+        started: AtomicU32::new(0),
+        ended: AtomicU32::new(0),
+        spans: [const { AtomicU32::new(0) }; BINS],
+        gaps: [const { AtomicU32::new(0) }; BINS],
+        least: AtomicU32::new(u32::MAX),
+        most: AtomicU32::new(0),
+    };
+
+    #[inline(always)]
+    fn now() -> u32 {
+        crate::cycle64().low().count()
+    }
+
+    #[inline(always)]
+    fn into(bins: &[AtomicU32; BINS], cycles: u32) {
+        let bin = cycles.checked_div(WORDS.width.load(Relaxed)).unwrap_or(0) as usize;
+        if let Some(bin) = bins.get(if bin < BINS { bin } else { BINS - 1 }) {
+            bin.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// A chain was given to the hardware.
+    #[inline(always)]
+    pub fn starts() {
+        let now = now();
+        let ended = WORDS.ended.swap(0, Relaxed);
+        if ended != 0 {
+            into(&WORDS.gaps, now.wrapping_sub(ended));
+        }
+        WORDS.started.store(now | 1, Relaxed);
+    }
+
+    /// The handler saw a chain's end.
+    #[inline(always)]
+    pub fn ends() {
+        let now = now();
+        let started = WORDS.started.swap(0, Relaxed);
+        if started != 0 {
+            let span = now.wrapping_sub(started);
+            into(&WORDS.spans, span);
+            WORDS.least.fetch_min(span, Relaxed);
+            WORDS.most.fetch_max(span, Relaxed);
+        }
+        WORDS.ended.store(now | 1, Relaxed);
+    }
+}

@@ -12,6 +12,8 @@ readme = "README.md"
 [features]
 # What a test takes beside the public constructors: a MAC in a state that it did not come to.
 test-support = []
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
 
 [dependencies]
 oer-soc-espressif-family-radio-coex = { path = "../../../../family/radio/coex" }

@@ -96,6 +96,30 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     static ENDS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_ends";
 }
 
+/// A measure: what was counted, and what is written from now on.
+pub(crate) fn slots(
+    asked: &oer_hil_services_wifi_port::Slots,
+) -> oer_hil_services_wifi_port::SlotsSeen {
+    use Ordering::Relaxed;
+    let words = &oer_portable_machine_riscv::measure::WORDS;
+    let taken = |bins: &[AtomicU32; 64]| {
+        let mut bins = bins.iter().map(|bin| bin.swap(0, Relaxed));
+        [(); 2].map(|()| [(); 32].map(|()| bins.next().unwrap_or(0)))
+    };
+    let seen = oer_hil_services_wifi_port::SlotsSeen::Seen {
+        spans: taken(&words.spans),
+        gaps: taken(&words.gaps),
+        least: words.least.swap(u32::MAX, Relaxed),
+        most: words.most.swap(0, Relaxed),
+    };
+    words
+        .field
+        .store(asked.field.map_or(u32::MAX, u32::from), Relaxed);
+    words.width.store(asked.width, Relaxed);
+    words.octets.store(asked.octets, Relaxed);
+    seen
+}
+
 /// The chains' ends that the handler has seen.
 pub(crate) fn ends() -> u32 {
     // ORDERING: the count is written by the handler and read by the task that it pends, on one
@@ -122,6 +146,9 @@ impl MacEvents for Counted<'_> {
             MacInterruptSeen::TxTimeout,
             MacInterruptSeen::TxQueueCollision,
         ];
+        if seen.contains(MacInterruptSeen::TxComplete) {
+            oer_portable_machine_riscv::measure::ends();
+        }
         if ends.into_iter().any(|end| seen.contains(end)) {
             // ORDERING: as at `ends`.
             ENDS.fetch_add(1, Ordering::Relaxed);
@@ -198,6 +225,7 @@ pub(crate) enum Answer {
     GroupSent(service::GroupSent),
     RateSet(service::RateSet),
     ChannelWatched(service::ChannelWatched),
+    SlotsSeen(service::SlotsSeen),
     Relays(service::Relays),
     Relayed(service::Relayed),
     Probed(service::Probed),
@@ -230,6 +258,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::GroupSent(answer) => frame.write(answer),
             Self::RateSet(answer) => frame.write(answer),
             Self::ChannelWatched(answer) => frame.write(answer),
+            Self::SlotsSeen(answer) => frame.write(answer),
             Self::Relays(answer) => frame.write(answer),
             Self::Relayed(answer) => frame.write(answer),
             Self::Probed(answer) => frame.write(answer),
