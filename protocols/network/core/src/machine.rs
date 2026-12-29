@@ -2640,6 +2640,7 @@ impl<
                     BlockRefused::NoneFree => NetEvent::NoBlock,
                     BlockRefused::GroupLimit => NetEvent::GroupLimit,
                 });
+                LOST.count(NetEvent::NoBlock);
                 return;
             }
         };
