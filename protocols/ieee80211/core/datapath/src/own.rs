@@ -261,7 +261,8 @@ impl<'a, Caps, C, K, B, D> OwnEnd<'a, Caps, C, K, B, D> {
     pub(crate) fn ended(self) -> OwnEnded {
         let window = match self.came {
             _ if !moves_the_window(&self.sent) => NextWindow::Stays,
-            Came::Left(..) => NextWindow::Least,
+            Came::Left(_, Fate::Answered) => NextWindow::Least,
+            Came::Left(_, Fate::Unanswered | Fate::Unsent | Fate::CutShort) => NextWindow::GivenUp,
             Came::Stays(..) | Came::Went(_) | Came::Nothing => NextWindow::Widened,
         };
         OwnEnded {

@@ -43,10 +43,10 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
-    MacAckLevel, MacAifsn, MacBackoff, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
-    MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
-    MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
+    MacAckLevel, MacAifsn, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength, MacTxAbortOutcome,
+    MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation, MacTxCompletionStatus,
+    MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount, MacTxQueueIndex,
+    MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protection, SnrSample};
 use oer_protocols_ieee80211_wire::power::Snr;
@@ -61,7 +61,7 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -86,6 +86,7 @@ use bound::Bound;
 pub use bound::TxTime;
 use program::{Ampdu, Burst, Vector};
 
+mod backoff;
 mod bound;
 pub mod entries;
 pub(crate) mod program;
@@ -297,8 +298,10 @@ enum EndedBy<'d, 'a, 'm, M: RadioPlaces> {
 /// no copy.
 #[repr(u8)]
 enum Air<C, const N: usize> {
-    /// No chain.
+    /// No chain, and none ended since the opening.
     Free,
+    /// No chain. The last one's end was read then.
+    Settled { read: Instant },
     /// The chain is on the queue. Its end is awaited, or the MAC holds it
     /// until the settlement. It has one within its bound.
     Sending {
@@ -341,7 +344,9 @@ impl<C, const N: usize> Air<C, N> {
     const fn until(&self) -> Option<Instant> {
         match self {
             Self::Sending { bound, .. } => bound.at(),
-            Self::Free | Self::Ended { .. } | Self::UntilReset { .. } => None,
+            Self::Free | Self::Settled { .. } | Self::Ended { .. } | Self::UntilReset { .. } => {
+                None
+            }
         }
     }
 }
@@ -411,7 +416,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     /// What the air of `hardware` is now ([`Device::air_is`]).
     pub fn is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
         match *hardware.entry(&self.queues) {
-            Air::Free => AirIs::Free,
+            Air::Free | Air::Settled { .. } => AirIs::Free,
             Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
             Air::Ended { chain, .. } => AirIs::Ended(chain),
         }
@@ -421,7 +426,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     pub fn ready(&self, hardware: Index<TX_QUEUES>) -> Option<C> {
         match hardware.entry(&self.queues) {
             Air::Sending { next, .. } => next.map(|ready| ready.chain),
-            Air::Free | Air::Ended { .. } | Air::UntilReset { .. } => None,
+            Air::Free | Air::Settled { .. } | Air::Ended { .. } | Air::UntilReset { .. } => None,
         }
     }
 
@@ -432,7 +437,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     pub fn ended_by_reset<M: RadioPlaces>(&mut self, _mac: &ResetMac<M>) {
         for air in &mut self.queues {
             let (chain, sent) = match *air {
-                Air::Free => continue,
+                Air::Free | Air::Settled { .. } => continue,
                 Air::Sending { chain, ppdu, .. } => (chain, aborted(ppdu)),
                 Air::UntilReset { chain, sent } | Air::Ended { chain, sent } => (chain, sent),
             };
@@ -600,6 +605,23 @@ where
         *self.queue.slot(&mut self.parts.air.queues) = air;
     }
 
+    /// The queue's chain ended, and the port read it now.
+    fn settled(&mut self)
+    where
+        K: Clock,
+    {
+        let read = self.parts.counter.now();
+        self.becomes(Air::Settled { read });
+    }
+
+    /// How long before `now` the queue's last end was read; none since the opening.
+    fn since_the_last_end(&self, now: Instant) -> Option<Duration> {
+        match *self.queue.entry(&self.parts.air.queues) {
+            Air::Settled { read } => Some(now.saturating_duration_since(read)),
+            Air::Free | Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. } => None,
+        }
+    }
+
     /// The queue's wait was stopped, `by` what: its chain comes back unsent, or was on the air
     /// already and has its end from there.
     fn stopped(
@@ -621,7 +643,7 @@ where
                     TakenBack::GateCloses => &mut counts.gate_closed,
                 };
                 *count = count.wrapping_add(1);
-                self.becomes(Air::Free);
+                self.settled();
                 Some((chain, withdrawn(ppdu)))
             }
             MacTxAbortOutcome::OnAir => {
@@ -858,7 +880,7 @@ where
     fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
         let Self { mac, parts, .. } = self;
         match (hardware.entry(&parts.air.queues), mac) {
-            (Air::Free, TxMac::Runs(mac, powers)) => Some(TxLinks {
+            (Air::Free | Air::Settled { .. }, TxMac::Runs(mac, powers)) => Some(TxLinks {
                 goes: Starts { mac, powers },
                 view: TxView {
                     parts,
@@ -866,7 +888,7 @@ where
                 },
                 sends: PhantomData,
             }),
-            (Air::Free, TxMac::Stopped)
+            (Air::Free | Air::Settled { .. }, TxMac::Stopped)
             | (Air::Sending { .. } | Air::Ended { .. } | Air::UntilReset { .. }, _) => None,
         }
     }
@@ -1132,6 +1154,7 @@ fn settings<K: Ieee80211Capabilities>(
     lifetime: RemainingLifetime,
     interface: MacInterface,
     key: MacKeyEntryIndex,
+    behind: Option<Duration>,
 ) -> MacTxQueueSettings {
     MacTxQueueSettings {
         // The frames' remaining lifetime the engine gave: on its timeout
@@ -1153,7 +1176,7 @@ fn settings<K: Ieee80211Capabilities>(
         packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
         aifsn: MacAifsn::slots(contention.aifsn),
-        backoff: MacBackoff::slots(contention.backoff.field::<{ MacBackoff::WIDTH }>()),
+        backoff: backoff::number(contention, behind),
         interface,
         key: MacTxKey::entry(key),
     }
@@ -1258,7 +1281,14 @@ where
             ready,
         } = self;
         let queue = view.mac_queue();
-        let settings = settings(contention, lifetime, interface(ready.role), ready.key);
+        let now = view.parts.counter.now();
+        let settings = settings(
+            contention,
+            lifetime,
+            interface(ready.role),
+            ready.key,
+            view.since_the_last_end(now),
+        );
         let protection = match ready.ppdu {
             Ppdu::Single(went) => went.protection,
             Ppdu::Aggregate(went) => went.protection,
@@ -1271,7 +1301,7 @@ where
                 panic!("a chain on the air has its end within the bound");
             }
         }
-        let bound = Bound::of_started(view.parts.counter.now(), lifetime);
+        let bound = Bound::of_started(now, lifetime);
         view.becomes(Air::Sending {
             chain: ready.chain,
             ppdu: ready.ppdu,
@@ -1474,7 +1504,7 @@ where
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
                 };
-                view.becomes(Air::Free);
+                view.settled();
                 // What the completion and its BlockAck say lies in `sent` by now: the next start writes
                 // over the queue's words of them.
                 Some(Settled {
@@ -1492,7 +1522,7 @@ where
                 EndedBy::Mac(MacTxEnd::Collided(collided), Starts { mac, .. }),
             ) => {
                 mac.take_collided_tx(collided);
-                view.becomes(Air::Free);
+                view.settled();
                 Some(alone((chain, kept_by_contention(ppdu))))
             }
             (
@@ -1531,7 +1561,7 @@ where
                     .map(alone)
             }
             (&Air::Ended { chain, sent }, EndedBy::Reset) => {
-                view.becomes(Air::Free);
+                view.settled();
                 Some(alone((chain, sent)))
             }
             // The view is made of these alone.

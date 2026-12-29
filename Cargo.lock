@@ -1984,6 +1984,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-station-two-harts"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-images-station",
+ "oer-hil-services-station",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
@@ -2454,6 +2467,14 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-station-two-harts"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
 ]
 
 [[package]]

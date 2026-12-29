@@ -244,3 +244,21 @@ fn a_received_set_that_contradicts_itself_is_refused() {
         );
     }
 }
+
+/// Behind a chain without an answer a draw counts from its start, also in another set's bounds, and behind a
+/// success from the idle medium again.
+#[test]
+fn a_draw_counts_from_its_start_behind_a_failure_alone() {
+    let set = standard();
+    let best_effort = WmmAccessCategory::BestEffort;
+    let counts = |window| set.contention(best_effort, window, BackoffDraw(0)).counts;
+    let least = set.least(best_effort);
+    assert_eq!(counts(least), CountsFrom::Idle);
+    let failed = set.widened(best_effort, least);
+    assert_eq!(counts(failed), CountsFrom::Start);
+    let held = set.within(WmmAccessCategory::Voice, failed);
+    assert_eq!(counts(held), CountsFrom::Start);
+    let given_up = set.given_up(best_effort);
+    assert_eq!(given_up.get(), least.get());
+    assert_eq!(counts(given_up), CountsFrom::Start);
+}
