@@ -1249,7 +1249,10 @@ What a write does with the lanes it does not set:
   base), whose device registers are the place `oer_portable_machine_mmio::At<Timg0>`
   its owners default to, and its base and bound interrupt sources, and `Interrupt` lists every
   source of the root. `ownership` holds the partitions, `Claims`,
-  `partition` and the check that no two claimed blocks share a word.
+  `partition` and the check that no two claimed blocks share a word. A partition takes the place of its
+  blocks as a parameter (`oer_portable_machine_mmio::Places`, the chip's where it is left out), but for one with a
+  part of the hart that runs. `Claims` gives the chip's alone; under the crate's `test-support` a partition
+  has `hooked`, the same parts over a test's hook.
   `layouts` holds the memory layouts and `analog_i2c` the analog-I2C
   dictionary.
 - **Names.** A type's vendor prefix is cut from its register, group and

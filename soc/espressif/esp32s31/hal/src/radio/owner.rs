@@ -45,7 +45,7 @@ pub(crate) mod sealed {
         }
     }
 
-    impl ShowsWifiBus for &WifiBusHeld {
+    impl ShowsWifiBus for WifiBusHeld {
         fn wifi_bus(&self) -> &WifiBusHeld {
             self
         }
@@ -140,7 +140,11 @@ impl<P: RadioPlaces, C> SharedPhyContext for PhyHardware<'_, P, C> {}
 
 /// The PHY's registers lent with the powered temperature sensor beside
 /// them: what an operation that reads the sensor is lent.
-pub struct SensedHardware<'a, P: RadioPlaces = crate::places::ChipPlaces, C = WithoutCalibration> {
+pub struct SensedHardware<
+    'a,
+    P: RadioPlaces = oer_portable_machine_mmio::ChipPlaces,
+    C = WithoutCalibration,
+> {
     pub(crate) hardware: PhyHardware<'a, P, C>,
     pub(crate) sensor:
         crate::peripherals::temperature_sensor::Reader<'a, P::At<instances::LpTsens>>,

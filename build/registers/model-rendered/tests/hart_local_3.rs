@@ -34,8 +34,11 @@ fn a_hart_local_instance_is_claimed_once_per_hart() {
         "pub second_events: [super::radio::SecondEvents; super::HARTS],",
         "pub etm_low: [super::etm::EtmLow; super::HARTS],",
         "pub etm_high: [super::etm::EtmHigh; super::HARTS],",
-        "pub task: super::radio::Task,",
-        "pub counter: super::counter::Counter,",
+        "pub task: super::radio::Task<P::At<super::instances::Radio0>>,",
+        "pub counter: super::counter::Counter<P::At<super::instances::Counter>>,",
+        // A partition with a part of the hart that runs is the chip's alone.
+        "pub struct SecondPeripherals {",
+        "pub struct EtmPeripherals {",
     ] {
         assert!(rust.contains(member), "{member}\n{rust}");
     }

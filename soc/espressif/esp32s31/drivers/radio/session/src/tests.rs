@@ -24,6 +24,7 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::{
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
@@ -53,8 +54,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, wifi_off, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
     AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
 };
@@ -62,6 +61,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 
 use super::{
     After, OnBusy, Radio, Release, RfPolicy, Run, Thresholds, Turned, With, phy_channel, session,

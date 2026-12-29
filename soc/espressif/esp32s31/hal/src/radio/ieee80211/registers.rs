@@ -14,18 +14,15 @@ use oer_ip_espressif_wifi_mac_block::{
     Mac, Off, Open, Unreset,
     receive::{Limits, ReceiveWalker},
 };
-use oer_portable_machine_mmio::{At, On, Placement, Shut};
+use oer_portable_machine_mmio::{On, Placement, Shut};
 use oer_portable_values_counter::Reading;
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    ownership::{
-        MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
-    },
+use oer_soc_espressif_esp32s31_pac::ownership::{
+    MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
 };
 
-use crate::places::ChipPlaces;
 use crate::radio::domain::WifiPowered;
 use crate::radio::places::RadioPlaces;
+use oer_portable_machine_mmio::ChipPlaces;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod journal;
@@ -49,7 +46,7 @@ impl WithMac {
     }
 }
 
-impl RadioAccess<ChipPlaces, Off<At<instances::WifiMac>>> {
+impl<M: RadioPlaces> RadioAccess<M, Off<M::WifiMac>> {
     /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
     /// MMIO.
     pub(crate) fn new(
@@ -60,9 +57,9 @@ impl RadioAccess<ChipPlaces, Off<At<instances::WifiMac>>> {
             wifi_power_words,
             wifi_phy_rate_oracle_wifi_bb,
             wifi_phy_rate_oracle_wifi_bb_brx,
-        }: WifiMacPeripherals,
-        interrupts: WifiInterruptPeripherals,
-        local_time: MacLocalTimePeripherals,
+        }: WifiMacPeripherals<M>,
+        interrupts: WifiInterruptPeripherals<M>,
+        local_time: MacLocalTimePeripherals<M>,
     ) -> Self {
         Self {
             mac: Off::of(
@@ -81,7 +78,7 @@ impl RadioAccess<ChipPlaces, Off<At<instances::WifiMac>>> {
 
 #[cfg(any(test, feature = "test-support"))]
 impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
-    RadioAccess<crate::radio::places::journal::JournalPlaces<'a, A, J>>
+    RadioAccess<oer_portable_machine_model::JournalPlaces<'a, A, J>>
 {
     /// Every part over its instance's memory of `log`.
     fn hooked(log: &'a oer_portable_machine_model::JournalLog<A, J>) -> Self {
@@ -232,10 +229,10 @@ impl<M: RadioPlaces> RadioAccess<M, Off<M::WifiMac>> {
 pub type WifiRxDmaRegisters<M = ChipPlaces> = ReceiveWalker<<M as RadioPlaces>::WifiMac>;
 
 /// Take the walker's registers, the MAC to be held to `limits`. This performs no MMIO.
-pub(crate) const fn receive_walker(
-    partition: WifiRxDmaPeripherals,
+pub(crate) fn receive_walker<M: RadioPlaces>(
+    partition: WifiRxDmaPeripherals<M>,
     limits: Limits,
-) -> WifiRxDmaRegisters {
+) -> WifiRxDmaRegisters<M> {
     let WifiRxDmaPeripherals { wifi_mac_rx_dma } = partition;
     ReceiveWalker::new(wifi_mac_rx_dma, limits)
 }
@@ -245,9 +242,9 @@ pub(crate) type MacResetLine<'l, P> =
     oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResetsWifiMac<'l, P>;
 
 /// The Wi-Fi power interrupt's bank, as the root hands it out.
-const fn power_interrupt_bank(
-    partition: WifiInterruptPeripherals,
-) -> ShutPowerInterrupts<At<instances::ModemPwr>> {
+fn power_interrupt_bank<M: RadioPlaces>(
+    partition: WifiInterruptPeripherals<M>,
+) -> ShutPowerInterrupts<M::ModemPwr> {
     let WifiInterruptPeripherals {
         wifi_power_interrupt_enable,
         wifi_power_interrupt_events,

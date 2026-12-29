@@ -5,6 +5,8 @@
 pub mod domain;
 pub mod ieee80211;
 pub mod modem;
+#[cfg(test)]
+pub(crate) mod over_journal;
 pub mod owner;
 pub mod partitions;
 pub mod phy;

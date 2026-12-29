@@ -95,10 +95,7 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
 const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[
     (
         "soc/espressif/esp32s31/hal",
-        &[
-            "radio::partitions::",
-            "system::platform::interrupt_controller::",
-        ],
+        &["system::platform::interrupt_controller::"],
         "its other tests run safe code over the register journal, up to a minute each",
     ),
     (

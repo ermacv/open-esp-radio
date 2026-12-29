@@ -8,6 +8,10 @@ repository.workspace = true
 publish = false
 description = "The thin PAC renderer's synthetic chip, rendered in each variant by the build script and compiled and run by the tests"
 
+[features]
+# The gate of what the rendered PAC gives to tests alone, `hooked` of a partition: the chip's PAC has the same.
+test-support = []
+
 [build-dependencies]
 oer-build-registers-shape = { path = "../shape" }
 oer-os-files = { path = "../../../os/files", features = ["test-support"] }

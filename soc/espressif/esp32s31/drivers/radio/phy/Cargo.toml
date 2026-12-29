@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
 [dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-radio-coex = { path = "../../../../family/radio/coex" }
 oer-portable-bus-byte-registers = { path = "../../../../../../portable/bus/byte-registers" }
@@ -31,11 +32,11 @@ oer-ip-espressif-fe-model = { path = "../../../../../../ip/espressif/fe/model" }
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-soc-espressif-esp32s31-testing-radio = { path = "../../../testing/radio" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-model = { path = "../../../ip/modem-syscon/model" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model = { path = "../../../ip/i2c-ana-mst/model" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }
 oer-ip-espressif-tsens-model = { path = "../../../../../../ip/espressif/tsens/model" }
-oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 oer-tools-test-ui-cases = { path = "../../../../../../tools/test/ui-cases" }
 

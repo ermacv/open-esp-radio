@@ -57,7 +57,7 @@ use crate::{
         usb_serial_jtag as usb,
     },
     radio::ieee80211::registers::MacInterruptEventRegisters,
-    radio::partitions::{RadioHardware, RadioPartitions, RadioParts},
+    radio::partitions::{RadioHardware, RadioParts},
     system::boot::{
         AnalogBus, BootClockTree, Clocks, EarlyConsole, FlashParts as BootFlashParts, PsramParts,
         Soc,
@@ -576,7 +576,7 @@ impl Root {
                     command_port: spi1_flash,
                 },
                 cache: L1Cache::new(cache_boot),
-                radio: RadioHardware::new(RadioPartitions::compose(
+                radio: RadioHardware::compose(
                     RadioParts {
                         wifi_mac,
                         wifi_rx_dma,
@@ -589,7 +589,7 @@ impl Root {
                         temperature_sensor,
                     },
                     dma,
-                )),
+                ),
             },
         }
     }

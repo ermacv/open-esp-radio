@@ -15,6 +15,7 @@ use oer_ip_espressif_wifi_mac_model::Receiver;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
 use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_ip_espressif_wifi_mac_model::walker::Reached;
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::{JournalLog, RunDuration, Unmarked};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
@@ -29,7 +30,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
 use super::asks::{Asks, Events};

@@ -31,8 +31,8 @@ use crate::power::clock::{ModemClockModule, ModemClocks};
 mod lent;
 pub use crate::radio::modem::power_state::ModemBusHeld;
 pub use lent::{
-    LentGrant, LentRequest, PhyHardware, PhyLoan, WifiBusHeld, WithCalibration, WithCoexistence,
-    WithPhy, WithoutCalibration,
+    LentGrant, LentRequest, PhyHardware, PhyLoan, ShowsWifiBus, WifiBusHeld, WithCalibration,
+    WithCoexistence, WithPhy, WithoutCalibration,
 };
 mod phy_module;
 pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};
@@ -326,10 +326,10 @@ impl<P: RadioPlaces> RadioDomain<P> {
 #[cfg(test)]
 mod tests;
 
-use crate::places::ChipPlaces;
 use crate::radio::ieee80211::registers::MacResetLine;
 use crate::radio::modem::SharedRadioRegisters;
 use crate::radio::places::RadioPlaces;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::SlowSource;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{LowPowerGates, LowPowerSources, WifiSource};
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;

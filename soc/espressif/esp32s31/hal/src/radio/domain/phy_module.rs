@@ -36,10 +36,10 @@ use super::{
     ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown, WithCalibration,
 };
 use crate::peripherals::temperature_sensor::Reader;
-use crate::places::ChipPlaces;
 use crate::radio::owner::SensedHardware;
 use crate::radio::phy::{FrontEndRead, front_end_read};
 use crate::radio::places::RadioPlaces;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The PHY's module: the radio's domain, the PHY's right and the analog
@@ -280,7 +280,7 @@ mod tests {
     /// hold untouched.
     #[test]
     fn the_calibration_guard_releases_the_calibration_module() {
-        use crate::radio::phy::registers::journal::with_phy_module;
+        use crate::radio::over_journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
 
         let log = JournalLog::new(FromFacts);
@@ -311,7 +311,7 @@ mod tests {
     /// them, as it leaves them where it found them on.
     #[test]
     fn a_take_down_with_the_clocks_off_switches_them_on_for_its_body() {
-        use crate::radio::phy::registers::journal::with_phy_module;
+        use crate::radio::over_journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
         use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
@@ -330,7 +330,7 @@ mod tests {
     /// held once. Each opening after the first is as the first.
     #[test]
     fn a_second_calibration_makes_the_first_one_s_accesses() {
-        use crate::radio::phy::registers::journal::with_phy_module;
+        use crate::radio::over_journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
 
         let log = JournalLog::new(FromFacts);
@@ -357,7 +357,7 @@ mod tests {
     /// which the module's last release closes last, reads disabled again.
     #[test]
     fn the_take_down_frame_releases_the_module_s_clock() {
-        use crate::radio::phy::registers::journal::with_phy_module;
+        use crate::radio::over_journal::with_phy_module;
         use oer_portable_machine_model::JournalLog;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
         use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;

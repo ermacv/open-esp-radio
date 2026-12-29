@@ -2204,6 +2204,7 @@ dependencies = [
  "oer-hil-services-wifi-port",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
@@ -4281,6 +4282,7 @@ dependencies = [
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -4306,6 +4308,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-ieee80211-policy",
@@ -4342,6 +4345,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-radio-coex",
  "oer-tools-test-ui-cases",
 ]
@@ -4370,6 +4374,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-esp32s31-testing-radio",
 ]
 
 [[package]]
@@ -4472,6 +4477,7 @@ dependencies = [
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
@@ -4904,6 +4910,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-testing-radio"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-tsens-block",
+ "oer-portable-machine-model",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
 name = "oer-soc-espressif-family-boot"
 version = "0.1.0"
 dependencies = [
@@ -5188,6 +5205,7 @@ version = "0.1.0"
 dependencies = [
  "emballoc",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-portable-machine-mmio",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -5369,6 +5387,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-model",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-esp32s31-testing-radio",
  "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",

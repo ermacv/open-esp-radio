@@ -8,6 +8,7 @@ use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Sends;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::{QueueNotify, exchange::LetGo};
 use oer_portable_memory_placement::Occupied;
@@ -24,7 +25,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     start::prepare,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,

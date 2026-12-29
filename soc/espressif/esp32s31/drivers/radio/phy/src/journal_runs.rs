@@ -9,7 +9,7 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_testing_radio::with_sensed_hardware;
 
 use crate::record::PhyRecord;
 use crate::wait::{Polled, Seen, WaitTally, Waited};
@@ -138,7 +138,7 @@ pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
 pub(crate) type Journalled<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         'h,
-        oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<'a, A, Unmarked>,
+        oer_portable_machine_model::JournalPlaces<'a, A, Unmarked>,
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
     >;
 

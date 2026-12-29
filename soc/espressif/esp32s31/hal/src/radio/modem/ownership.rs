@@ -1,9 +1,9 @@
 //! Composition of the shared PHY and coexistence parts from the reset root.
 #![forbid(unsafe_code)]
-use crate::places::ChipPlaces;
 use crate::radio::domain::WifiBusHeld;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::places::RadioPlaces;
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_machine_mmio::Shut;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
@@ -12,7 +12,7 @@ use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRa
 /// a placement: the chip's, or a host test's journal.
 pub struct SharedRadioRegisters<P: RadioPlaces = ChipPlaces> {
     pub(crate) radio_phy: RadioPhyRegisters<P>,
-    pub(crate) coexistence: P::Coexistence,
+    pub(crate) coexistence: CoexistencePeripherals<P>,
     pub(crate) shared_radio: SharedBasebandParts<P>,
 }
 
@@ -22,47 +22,12 @@ pub type GrantTimer<C> = Shut<
     oer_ip_espressif_coex_block::registers::clocks::Function,
 >;
 
-/// The coexistence blocks a radio domain holds, by what the domain reads
-/// of them: the PHY's grant-protect timer.
-pub trait CoexistenceBlocks<C: oer_portable_machine_mmio::Placement> {
-    /// The PHY's grant-protect timer.
-    fn grant_timer(&mut self) -> &mut GrantTimer<C>;
-}
-
-/// On the chip, the generated partition's whole coexistence blocks, which
-/// the reunion gives back.
-impl
-    CoexistenceBlocks<
-        oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
-    > for CoexistencePeripherals
-{
-    fn grant_timer(
-        &mut self,
-    ) -> &mut GrantTimer<
-        oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
-    > {
-        &mut self.phy_grant_protect_timer
-    }
-}
-
-/// Off the chip (a host test's placement), the one coexistence block the
-/// domain reads.
-pub struct GrantTimerBlock<C: oer_portable_machine_mmio::Placement> {
-    pub(crate) phy_grant_protect_timer: GrantTimer<C>,
-}
-
-impl<C: oer_portable_machine_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
-    fn grant_timer(&mut self) -> &mut GrantTimer<C> {
-        &mut self.phy_grant_protect_timer
-    }
-}
-
-impl SharedRadioRegisters {
+impl<P: RadioPlaces> SharedRadioRegisters<P> {
     /// Assemble the unique shared parts without accessing registers.
-    pub(crate) fn new(
-        radio_phy: RadioPhyRegisters,
-        coexistence: CoexistencePeripherals,
-        shared_radio: SharedRadioPeripherals,
+    pub fn new(
+        radio_phy: RadioPhyRegisters<P>,
+        coexistence: CoexistencePeripherals<P>,
+        shared_radio: SharedRadioPeripherals<P>,
     ) -> Self {
         let SharedRadioPeripherals {
             shared_radio_init_control,

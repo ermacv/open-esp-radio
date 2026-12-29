@@ -10,17 +10,16 @@ use oer_ip_espressif_fe_block::{
 };
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
+use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    WIFI_BUS, hold_wifi, with_phy_module,
-};
-use oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::radio::RegModemClkEn;
 use oer_soc_espressif_esp32s31_testing_models::radio::modem_bus_clock;
+use oer_soc_espressif_esp32s31_testing_models::radio::open_wifi_bus;
+use oer_soc_espressif_esp32s31_testing_radio::with_phy_module;
 use std::vec::Vec;
 
 use super::{Devices, registration::models_of, run};
@@ -164,8 +163,20 @@ fn registered_under_wifi<'p, 'a, 'l>(
     sensor: &mut Sensor<'_, 'l>,
 ) -> Guard<'p, 'a, 'l> {
     let phy = registered(place, sensor);
-    hold_wifi(&mut phy.0.module);
+    open_wifi_bus(sensor.timer.log);
     phy
+}
+
+/// `body` over `phy` inside Wi-Fi's own level, which holds its module in the modem's accounting: for what depends on that
+/// hold and not on the open bus alone.
+fn inside_wifi<'a, 'l, R>(
+    log: &'l JournalLog<Devices>,
+    phy: &mut Guard<'_, 'a, 'l>,
+    body: impl FnOnce(&mut Guard<'_, 'a, 'l>) -> R,
+) -> R {
+    let wifi = oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::wifi_off(log);
+    let (_wifi, out) = run(wifi.on(phy, async |on, mac| (mac.into(), body(on.over()))));
+    out
 }
 
 /// The guard over a place as a registration leaves it, its clocks held and
@@ -217,7 +228,7 @@ fn tuned<'g, 'a, 'l>(
     sensor: &mut Sensor<'_, 'l>,
     request: ChannelRequest,
 ) -> Result<Open<'g, 'a, 'l>, PhyFault> {
-    open.select_channel(sensor.settled(), request, &WIFI_BUS, &mut NoopPhyObserver)
+    open.select_channel(sensor.settled(), request, &(), &mut NoopPhyObserver)
 }
 
 // The clock's words, an operation a case.
@@ -336,12 +347,12 @@ fn a_temperature_reading_writes_no_clock() {
 fn written_by_a_pass<'l>(
     clock: &ClockWrites,
     log: &'l JournalLog<Devices>,
-    mut phy: Guard<'_, '_, 'l>,
+    phy: &mut Guard<'_, '_, 'l>,
     sensor: &mut Sensor<'_, 'l>,
     decision: TrackingDecision,
 ) -> Vec<Access> {
     let from = log.accesses().len();
-    let mut open = open(&mut phy);
+    let mut open = open(phy);
     let measured = open
         .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
         .expect("the sensor reads");
@@ -349,7 +360,7 @@ fn written_by_a_pass<'l>(
         sensor.settled(),
         NoopPhyObserver,
         measured.decide(decision),
-        &WIFI_BUS,
+        &(),
     );
     assert!(tracked.is_ok());
     clock.among(log, from)
@@ -363,13 +374,13 @@ fn a_tracking_pass_without_wifi_holds_the_arbiter_s_clock_alone() {
     let clock = ClockWrites::of_the_module();
     assert!(!clock.protected.is_empty());
     ready(|log, place, sensor| {
-        let phy = registered(place, sensor);
+        let mut phy = registered(place, sensor);
         let decision = TrackingDecision {
             common: Common::Keep,
             transmit: Branch::Keep,
             ..EVERY
         };
-        let written = written_by_a_pass(&clock, log, phy, sensor, decision);
+        let written = written_by_a_pass(&clock, log, &mut phy, sensor, decision);
         assert_eq!(written, clock.protected);
     });
 }
@@ -379,8 +390,11 @@ fn a_tracking_pass_without_wifi_holds_the_arbiter_s_clock_alone() {
 fn a_tracking_pass_of_every_branch_under_wifi_writes_no_clock() {
     let clock = ClockWrites::of_the_module();
     ready(|log, place, sensor| {
-        let phy = registered_under_wifi(place, sensor);
-        assert_eq!(written_by_a_pass(&clock, log, phy, sensor, EVERY), []);
+        let mut phy = registered(place, sensor);
+        let written = inside_wifi(log, &mut phy, |phy| {
+            written_by_a_pass(&clock, log, phy, sensor, EVERY)
+        });
+        assert_eq!(written, []);
     });
 }
 
@@ -517,7 +531,7 @@ fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
                 sensor.settled(),
                 NoopPhyObserver,
                 measured.decide(EVERY),
-                &WIFI_BUS,
+                &(),
             )
             .map(|_tracked| ())
     });
@@ -674,7 +688,7 @@ fn a_channel_tuned_is_every_later_view_s() {
         place.state =
             PhyState::new(PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On));
         let mut phy = opened(place);
-        hold_wifi(&mut phy.0.module);
+        open_wifi_bus(sensor.timer.log);
         let first = open(&mut phy);
         assert_eq!(first.channel_power_cap(), None);
         let number =
@@ -733,7 +747,7 @@ fn a_pass_that_ended_is_the_last_one() {
                 sensor.settled(),
                 NoopPhyObserver,
                 measured.decide(EVERY),
-                &WIFI_BUS,
+                &(),
             )
             .expect("the pass ends");
         assert!(open.state().tracked_at().is_some());

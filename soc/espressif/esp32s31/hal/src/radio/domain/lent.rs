@@ -2,11 +2,15 @@
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
 use super::{RadioDomain, SharedRadioState};
-use oer_portable_machine_mmio::On;
+use oer_ip_espressif_fe_block::registers::clocks as front_end;
+use oer_ip_espressif_wifi_bb_block::registers::clocks as baseband;
+use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
+use oer_portable_machine_mmio::{On, StandsOn};
+use oer_soc_espressif_esp32s31_pac::modem_lpcon::clocks as low_power;
 
-use crate::places::ChipPlaces;
-use crate::radio::modem::ownership::{CoexistenceBlocks as _, GrantTimer};
+use crate::radio::modem::ownership::GrantTimer;
 use crate::radio::places::RadioPlaces;
+use oer_portable_machine_mmio::ChipPlaces;
 
 /// The PHY's registers, lent from the domain.
 ///
@@ -49,7 +53,7 @@ use crate::radio::places::RadioPlaces;
 /// ```
 pub struct PhyHardware<
     'a,
-    P: crate::radio::places::RadioPlaces = crate::places::ChipPlaces,
+    P: crate::radio::places::RadioPlaces = oer_portable_machine_mmio::ChipPlaces,
     C = WithoutCalibration,
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
@@ -66,14 +70,6 @@ pub struct PhyHardware<
 /// let _made = WithPhy(());
 /// ```
 pub struct WithPhy(());
-
-impl WithPhy {
-    /// The proof of a loan over a journal, whose clocks are taken as held.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn held() -> Self {
-        Self(())
-    }
-}
 
 /// A module that lists the clock of Wi-Fi's register bus is held: Wi-Fi's own, whose level lends this
 /// ([`WifiOn::over_and_bus`](crate::radio::ieee80211::client::WifiOn::over_and_bus)), or the PHY's calibration, whose
@@ -106,25 +102,55 @@ impl WithCalibration {
     }
 }
 
-impl WithCalibration {
-    /// The proof of a loan over a journal, whose clocks are taken as held.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn held() -> Self {
-        Self::by_its_guard()
+impl<'a, P: RadioPlaces> PhyHardware<'a, P, WithCalibration> {
+    /// The loan of `registers` and `bus` to whoever shows by one value that every clock stands which the
+    /// calibration's loan needs. On the chip no value shows them all, so nobody makes a loan there but the
+    /// domain's guards; over a test's memories any value does.
+    ///
+    /// ```compile_fail,E0277
+    /// use oer_soc_espressif_esp32s31_hal::radio::{domain::{PhyHardware, WithPhy}, phy::RadioPhyRegisters};
+    /// use oer_soc_espressif_esp32s31_hal::radio::places::RadioAnalogBus;
+    /// use oer_portable_machine_mmio::ChipPlaces;
+    /// fn lent(registers: &mut RadioPhyRegisters, bus: &mut RadioAnalogBus<ChipPlaces>, phy: &WithPhy) {
+    ///     let _ = PhyHardware::opened(registers, bus, phy);
+    /// }
+    /// ```
+    pub fn opened<C>(
+        registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
+        bus: &'a mut crate::radio::places::RadioAnalogBus<P>,
+        _clocks: &'a C,
+    ) -> Self
+    where
+        P::FrontEnd: StandsOn<front_end::Bus, C>,
+        P::LowPower: StandsOn<low_power::Bus, C>,
+        P::WifiBb: StandsOn<baseband::Bus, C>,
+        C: ShowsWifiBus<P>,
+    {
+        Self {
+            registers,
+            bus,
+            phy: WithPhy(()),
+            clocks: WithCalibration::by_its_guard(),
+        }
     }
 }
 
+/// A value that shows Wi-Fi's register bus open at the places `P`: on the chip [`WifiBusHeld`], over a test's memories
+/// any.
+pub trait ShowsWifiBus<P: RadioPlaces> {}
+impl<P: RadioPlaces, C> ShowsWifiBus<P> for C where P::WifiMac: StandsOn<mac::Bus, C> {}
+
 impl<P: RadioPlaces, C> PhyHardware<'_, P, C> {
-    /// The same loan with Wi-Fi's register bus open, as `wifi` shows: what a tuning for Wi-Fi is lent.
-    pub fn beside_wifi<'b>(
+    /// The same loan with Wi-Fi's register bus open, as `_wifi` shows: what a tuning for Wi-Fi is lent.
+    pub fn beside_wifi<'b, W: ShowsWifiBus<P>>(
         &'b mut self,
-        wifi: &'b WifiBusHeld,
-    ) -> PhyHardware<'b, P, &'b WifiBusHeld> {
+        _wifi: &'b W,
+    ) -> PhyHardware<'b, P, WifiBusHeld> {
         PhyHardware {
             registers: self.registers,
             bus: self.bus,
             phy: WithPhy(()),
-            clocks: wifi,
+            clocks: WifiBusHeld::by_a_module(),
         }
     }
 }
@@ -227,7 +253,7 @@ impl<P: RadioPlaces> RadioDomain<P> {
                 phy: WithPhy(()),
                 clocks: WithoutCalibration(()),
             },
-            grant_timer: registers.coexistence.grant_timer(),
+            grant_timer: &mut registers.coexistence.phy_grant_protect_timer,
             clock: WithCoexistence(()),
         }
     }

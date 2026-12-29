@@ -1,10 +1,9 @@
 //! The Wi-Fi MAC as the radio's domain lends it, over a journal of register accesses: the unit's
 //! MAC, the words of `MODEM_PWR` and of the baseband beside it, and the domain that resets it. What is the unit's alone is over a hook in the unit.
 
-use oer_portable_machine_model::{Answers, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog, JournalPlaces};
 
 use super::RadioAccess;
-use crate::radio::places::journal::JournalPlaces;
 
 /// The DMA memory of the image that a journal's run stands for.
 pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
@@ -40,13 +39,11 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     let limits = oer_ip_espressif_wifi_mac_block::receive::Limits::round(DMA_MEMORY);
     let walker = super::WifiRxDmaRegisters::<JournalPlaces<'l, A, M>>::hooked(log, limits);
     let events = super::MacInterruptEventRegisters::<JournalPlaces<'l, A, M>>::hooked(log);
-    crate::radio::phy::registers::journal::with_domain(log, |radio| {
-        run(MacParts {
-            radio,
-            access,
-            walker,
-            events,
-        })
+    run(MacParts {
+        radio: crate::radio::partitions::domain_over(log),
+        access,
+        walker,
+        events,
     })
 }
 
