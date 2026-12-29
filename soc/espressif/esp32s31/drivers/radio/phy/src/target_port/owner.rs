@@ -652,9 +652,11 @@ where
 /// 2. the baseband's own watchdog is disarmed, which the registration and the wake arm: a timeout
 ///    behind this would reset the baseband amid the steps that follow;
 /// 3. the close's edges (`phy_close_rf`), each of them;
-/// 4. the PHY's own power, enable and reset fields are written off
+/// 4. the width goes to 20 MHz, whatever channel was last: the modem's switch and the front end's filters. The baseband's own fields of it
+///    end with the baseband's reset at the next take, and the MAC's word with its owner's;
+/// 5. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 5. the frame releases the PHY's module, which this function has no way to leave out. The
+/// 6. the frame releases the PHY's module, which this function has no way to leave out. The
 ///    calibration's ended with its own guard.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
@@ -676,7 +678,7 @@ pub(crate) fn take_down_hardware<P: oer_soc_espressif_esp32s31_hal::radio::place
 }
 
 /// The PHY's take-down on its registers: the baseband's watchdog disarmed, every edge of the RF's
-/// close (the AGC's disable among them), the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
+/// close (the AGC's disable among them), the width at 20 MHz, the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
 /// answer, and the rest goes on.
 pub(in crate::target_port) fn take_down_phy_registers<
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -698,6 +700,7 @@ pub(in crate::target_port) fn take_down_phy_registers<
             Ok(()) => Written::Made,
             Err(_) => Written::Missed,
         };
+    crate::hardware::end_phy_bandwidth(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
     close_control
 }
