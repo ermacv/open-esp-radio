@@ -12,7 +12,7 @@ result, and once a day on `main` beside the images' sizes.
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
-| `chip` | The cases over the ESP32-S31's own port: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `chip` | The cases over the ESP32-S31's own port, without the bridge and with it: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
 ## The cases
@@ -58,7 +58,25 @@ A case says what the air does by a call of an empty function: a frame lands, the
 interrupts. The evaluator then enters the program's own handler.
 
 Its network answers a buffer in the call that grants it and says how many frames wait, as the product's does. The
-bridge to a network on another level is not in it, nor the radio's session, which answers at the start alone.
+radio's session is not in it, which answers at the start alone.
+
+### Over the bridge
+
+The names of these begin with `bridge`. Between the engine and the network lie both ends of the
+[bridge](../../../protocols/bridges/ieee80211-ethernet/README.md), with the lanes of the station's image, and the
+network's end is read and filled by hand.
+
+| Case | What one is |
+|---|---|
+| received 1, 4, 8 at once | So many frames that one interrupt tells of. The network has four units at once, so of eight four are copied |
+| sent 1, 4, 32 at once | So many frames that wait for one client, which the network writes into the buffers as they come |
+
+The radio goes until it has nothing left, and then the network has a turn, and so on. **On two harts they go beside
+each other**, so more frames find a cell there than here, and a pass may find fewer buffers answered. What the ends
+wake is counted and wakes nobody: a wake's own price is the executor's.
+
+It is a program of its own beside the one above. Two networks in one program are two engines, which the compiler
+makes otherwise than the one that an image has: the cases above cost 1 to 4 % more so.
 
 ## What is counted
 
@@ -66,7 +84,8 @@ An instruction is the engine's, or in its cases the network's, if the innermost
 function around it that is no library's is of it or of what it stands on. The model of the port and
 the network of the case are apart: their numbers say nothing of the chip's.
 
-Over the chip's port a second table parts the engine from the driver. What both use, a queue or a number's type, is of
+Over the chip's port a second table parts the engine from the driver and from the bridge, whose network's end stands
+apart: it runs on the network's hart. What several use, a queue or a number's type, is of
 whoever called it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
 number and no time**, for each waits for a bus.
 

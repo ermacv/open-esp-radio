@@ -14,6 +14,9 @@ static HEAP: emballoc::Allocator<0x20_0000> = emballoc::Allocator::new();
 #[cfg(target_arch = "riscv32")]
 mod cases;
 #[cfg(target_arch = "riscv32")]
+#[path = "hand.rs"]
+mod network;
+#[cfg(target_arch = "riscv32")]
 mod port;
 #[cfg(target_arch = "riscv32")]
 mod radio;

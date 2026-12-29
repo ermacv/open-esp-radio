@@ -2,15 +2,17 @@
 //! place, or makes it twice.
 
 use oer_analysis_journal_run::planes::Time;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{RawAccess, RunDuration, Width};
 use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::Command;
-use oer_soc_espressif_esp32s31_testing_models::regions::fe;
+use oer_soc_espressif_esp32s31_testing_models::regions::{self, fe};
 
 use super::*;
 use crate::pairs::{
-    Expected, Pair, bt_tx_pwctrl, crystal_duty, dco_control, dis_hw_set_freq, frequency_table,
-    mac_address, mac_quiet, mac_stop, open_i2c, pbus_memory, tsens_init, txdc_pwdet, xpd_rf,
+    Expected, Pair, bt_tx_pwctrl, chain_started, crystal_duty, dco_control, dis_hw_set_freq,
+    frequency_table, mac_address, mac_interrupt, mac_quiet, mac_start, mac_stop, mac_tx_program,
+    open_i2c, pbus_memory, tsens_init, tx_ended, txdc_pwdet, xpd_rf,
 };
 
 fn access((region, offset): Place, direction: Direction, value: u32) -> Step {
@@ -46,7 +48,10 @@ fn made(gone: &[Gone], fill: u32) -> Vec<Step> {
         match *gone {
             Gone::Store { place, value } => steps.push(write(place, value)),
             Gone::Analog(address) => steps.push(command(address)),
-            Gone::Read(place) | Gone::ReadOfAWrite(place) | Gone::Change { place, .. } => {
+            Gone::Read(place)
+            | Gone::Stays(place)
+            | Gone::ReadOfAWrite(place)
+            | Gone::Change { place, .. } => {
                 let held = *words.entry(at(place)).or_insert(fill);
                 steps.push(access(place, Direction::Read, held));
                 match *gone {
@@ -119,12 +124,7 @@ fn parts_on_each(expected: impl Fn(&[Step]) -> Vec<Step>, vendor: &[Step]) {
 
 /// The expectation of `pair`'s first case.
 fn of<C: Copy>(pair: &Pair<C>) -> impl Fn(&[Step]) -> Vec<Step> {
-    let expected = pair.expected;
-    let case = *pair.cases.first().expect("a pair has a case");
-    move |vendor| match expected {
-        Expected::Call(expected) | Expected::Start { pair: expected, .. } => expected(vendor),
-        Expected::Case(expected) => expected(case, vendor),
-    }
+    of_case(pair, *pair.cases.first().expect("a pair has a case"))
 }
 
 #[test]
@@ -204,6 +204,76 @@ fn a_transaction_that_is_left_out_parts() {
     parts_on_each(of(&bt_tx_pwctrl::PAIR), &made(&bt_tx_pwctrl::CAPTURE, 0));
 }
 
+/// `expected` of `case`.
+fn of_case<C: Copy>(pair: &Pair<C>, case: C) -> impl Fn(&[Step]) -> Vec<Step> {
+    let expected = pair.expected;
+    move |vendor| match expected {
+        Expected::Call(expected) | Expected::Start { pair: expected, .. } => expected(vendor),
+        Expected::Case(expected) => expected(case, vendor),
+    }
+}
+
+#[test]
+fn the_reads_of_a_queue_s_end_part() {
+    for (pair, ended) in [
+        (tx_ended::SINGLE, tx_ended::Ended::Single),
+        (tx_ended::ENDED_AGGREGATE, tx_ended::Ended::Aggregate),
+    ] {
+        parts_on_each(of_case(&pair, ended), &made(&tx_ended::gone(ended), 0));
+    }
+}
+
+/// The looks and the clears of the first bank that ours leaves out, by the case: none where the causes that stand are
+/// served, the look behind a fatal cause, and the whole of a turn for another cause.
+#[test]
+fn the_other_banks_of_an_interrupt_part() {
+    let status = Gone::Read((regions::wifi_mac::REGION, words::INTERRUPT_STATUS));
+    let looks: Vec<usize> = mac_interrupt::PAIR
+        .cases
+        .iter()
+        .map(|&case| {
+            let gone = mac_interrupt::gone(case);
+            gone.iter().filter(|gone| **gone == status).count()
+        })
+        .collect();
+    assert_eq!(looks, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
+    for &case in mac_interrupt::PAIR.cases {
+        let gone = mac_interrupt::gone(case);
+        parts_on_each(of_case(&mac_interrupt::PAIR, case), &made(&gone, 0));
+    }
+}
+
+/// The color read back, the arming for a Trigger from words where it shows, and the time ahead of a start.
+#[test]
+fn a_program_s_steps_that_are_left_out_part() {
+    use mac_tx_program::Case;
+    for (pair, case) in [
+        (mac_tx_program::PAIR, Case::HeAlone),
+        (mac_tx_program::TRIGGER, Case::HeWithoutControl { tid: 0 }),
+    ] {
+        let gone = mac_tx_program::gone(case);
+        assert!(!gone.is_empty(), "{case:?}");
+        parts_on_each(of_case(&pair, case), &made(&gone, pair.fill));
+    }
+    // The identifiers of the vendor's limit, and no other, are armed.
+    let color = mac_tx_program::gone(Case::HeAlone);
+    let armed = |tid| mac_tx_program::gone(Case::HeWithoutControl { tid }) != color;
+    let limit: Vec<u8> = (0..8).filter(|tid| armed(*tid)).collect();
+    assert_eq!(limit, [0, 5, 7]);
+    parts_on_each(of(&chain_started::PAIR), &made(&[chain_started::TIME], 0));
+}
+
+#[test]
+fn the_mac_s_start_parts() {
+    for pair in [mac_start::PAIR, mac_start::OTHER_BITS] {
+        // The store of the bank's enable at the end is ours's too, of fewer causes.
+        let mut vendor = made(&mac_start::GONE, pair.fill);
+        let bank = (regions::wifi_mac::REGION, words::INTERRUPT_ENABLE);
+        vendor.push(access(bank, Direction::Write, mac_start::VENDORS_BANK));
+        parts_on_each(of(&pair), &vendor);
+    }
+}
+
 /// The control's first read, and the field that the last write puts back.
 #[test]
 fn the_control_of_the_dc_offset_parts() {
@@ -223,6 +293,24 @@ fn the_control_of_the_dc_offset_parts() {
     let mut left = vendor;
     left[4] = access(place, write, stood & !(1 << 22));
     assert_ne!(expected(&left), expected(&vendor));
+}
+
+/// The SAR whose reset is released and whose power is off: that the vendor holds the reset shows here alone.
+#[test]
+fn the_reset_of_the_sar_shows_where_it_was_released() {
+    let sar = open_i2c::SAR;
+    let released = open_i2c::RESET_RELEASED;
+    let sample = command(open_i2c::SDM);
+    let gone = open_i2c::gone(&[access(sar, Direction::Read, released.fill), sample]);
+    let expected = of(&released);
+    parts_on_each(
+        |steps| {
+            let mut steps = steps.to_vec();
+            steps.push(sample);
+            expected(&steps)
+        },
+        &made(&gone, released.fill),
+    );
 }
 
 /// The opening of the bus of a registration, which finds the SAR's power off and takes two samples of the SDM.
