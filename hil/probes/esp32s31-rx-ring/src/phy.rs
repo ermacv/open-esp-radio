@@ -392,7 +392,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         wifi.tx_dco
             .iter()
             .flat_map(|points| points.codes())
-            .map(u32::from),
+            .map(|code| u32::from(code.get())),
     );
     signed(
         readings,
@@ -464,7 +464,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         wifi.wifi_index_dc
             .iter()
             .flat_map(|pair| pair.codes())
-            .map(u32::from),
+            .map(|code| u32::from(code.get())),
     );
     words(
         readings,
@@ -472,7 +472,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         wifi.wifi_fine_dc
             .iter()
             .flat_map(|pair| pair.codes())
-            .map(u32::from),
+            .map(|code| u32::from(code.get())),
     );
     words(
         readings,
@@ -480,7 +480,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         wifi.shared_index_dc
             .iter()
             .flat_map(|pair| pair.codes())
-            .map(u32::from),
+            .map(|code| u32::from(code.get())),
     );
 }
 

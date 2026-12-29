@@ -236,7 +236,7 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
 static BOOK_PLACE: static_cell::ConstStaticCell<TxBookPlace> =
-    static_cell::ConstStaticCell::new(BookPlace::new(Record::NONE, TxLaid::NONE));
+    static_cell::ConstStaticCell::new(BookPlace::EMPTY);
 static POWERS: static_cell::StaticCell<TxPowerTable> = static_cell::StaticCell::new();
 static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::new(Laid(
     [const {
@@ -556,7 +556,6 @@ impl<'id> Sender<'_, 'id> {
             Published::Sent => {}
             Published::Nothing => return Err((tx_phase::START, 1)),
             Published::Busy => return Err((tx_phase::START, 2)),
-            Published::Lost(_) => return Err((tx_phase::START, 3)),
         }
         let end = timer
             .now()
@@ -669,9 +668,6 @@ impl Settlement<Record> for Settling {
             Keep::Once => Delivery::Kept,
         }
     }
-
-    /// The probe lends no buffer past one call: none is lost.
-    fn lost(&mut self, _record: &mut Record) {}
 
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
         if let Some(control) = mpdu.first_chunk_mut::<2>() {

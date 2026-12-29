@@ -5,11 +5,11 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::BipReceiver,
-    frames::RsnIgtk,
+    frames::{RsnBigtk, RsnIgtk},
     sa_query::{RunningSaQuery, SaQueryMatch, SaQueryNumbers, SaQueryStep},
 };
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
-use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
+use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_wire::{
     management_protection::SaQuery,
 };
 
+use super::beacons::Beacons;
 use super::{Management, StaDisconnectReason};
 
 /// The access point did not answer an SA Query.
@@ -48,7 +49,8 @@ pub(super) enum ManagementEvent {
 
 pub(super) struct ManagementProtection {
     // The IGTK becomes usable at the corresponding group-install terminal.
-    group: Option<BipReceiver>,
+    group: Option<BipReceiver<IgtkKeyId>>,
+    pub(super) beacons: Beacons,
     query: Query,
     request: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
     response: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
@@ -58,16 +60,23 @@ impl ManagementProtection {
     pub(super) const fn new() -> Self {
         Self {
             group: None,
+            beacons: Beacons::Open,
             query: Query::Idle,
             request: None,
             response: None,
         }
     }
 
-    pub(super) fn install_igtk(&mut self, igtk: &RsnIgtk) {
-        match &mut self.group {
-            Some(group) => group.rekey(igtk),
-            None => self.group = Some(BipReceiver::new(igtk)),
+    /// Take the keys of a group handshake: the IGTK, which takes the place of the one before, and the BIGTK,
+    /// which goes beside it.
+    pub(super) fn install(&mut self, igtk: Option<&RsnIgtk>, bigtk: Option<&RsnBigtk>) {
+        match (&mut self.group, igtk) {
+            (Some(group), Some(igtk)) => group.rekey(igtk),
+            (None, Some(igtk)) => self.group = Some(BipReceiver::new(igtk)),
+            (_, None) => {}
+        }
+        if let Some(bigtk) = bigtk {
+            self.beacons.install(bigtk);
         }
     }
 
@@ -175,12 +184,14 @@ impl ManagementProtection {
         self.pending()
     }
 
-    pub(super) fn received_query(&mut self, query: SaQuery) {
+    /// Whether `query` is the access point's answer to the station's.
+    pub(super) fn received_query(&mut self, query: SaQuery) -> SaQueryMatch {
         match query {
             SaQuery::Request { transaction } => {
                 // One response place is reserved. Retransmissions coalesce;
                 // additional received requests wait for the peer's retry.
                 self.response.get_or_insert(transaction);
+                SaQueryMatch::Another
             }
             SaQuery::Response { transaction } => {
                 if let Query::Running(query) | Query::Rests(query, _) = &self.query
@@ -188,7 +199,9 @@ impl ManagementProtection {
                 {
                     self.query = Query::Idle;
                     self.request = None;
+                    return SaQueryMatch::Answered;
                 }
+                SaQueryMatch::Another
             }
         }
     }

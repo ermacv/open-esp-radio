@@ -45,12 +45,12 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
         ),
         PhyGainMemoryEntry::generated_receive(
             oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(0),
-            [11, 22],
-            [3, 4],
-            5,
-            table.words[0].get(),
-            7,
-            0xbf,
+            ReceiveDcPair::of([11, 22]).codes(),
+            ReceiveDcPair::of([3, 4]).codes(),
+            IqCorrection::new(0, 5),
+            table.words[0],
+            oer_ip_espressif_fe_block::pbus_memory::MixerDigitalGain::constant::<7>(),
+            crate::analog::pbus::RX_PATH,
         )
     );
 }

@@ -15,9 +15,9 @@ use crate::{
     fault::PhyFault,
     tx::dc_offset::TransmitDcPoints,
     tx::power_detector::{ReferenceCodes, SignalReference},
-    tx::sar::SarCode,
 };
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::power_detector::SarCode;
 use oer_portable_values_bounded::Index;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;

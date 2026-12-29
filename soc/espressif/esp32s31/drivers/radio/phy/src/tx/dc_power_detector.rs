@@ -179,7 +179,7 @@ pub fn tx_dc_pwdet_search<
             sum = sum.wrapping_add(u32::from(value.get()));
         }
         // The mean of two 16-bit samples fits 16 bits.
-        Ok::<_, crate::fault::PhyFault>(crate::tx::sar::SarCode::new(
+        Ok::<_, crate::fault::PhyFault>(oer_ip_espressif_fe_block::power_detector::SarCode::new(
             oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(sum / 2).get(),
         ))
     };
@@ -323,10 +323,13 @@ pub(crate) fn tx_dc_pwdet<
                 let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
                     .read_result(crate::analog::pbus::BB_FIRST);
                 for command in [
-                    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
+                    ForceTest::new(
+                        PbusPoint::new(Selector::Bb, PbusPath::First),
+                        value.with_bit_1(),
+                    ),
                     ForceTest::new(
                         PbusPoint::new(Selector::RftxA, PbusPath::Second),
-                        u16::from(crate::analog::pbus::BLUETOOTH_TX_PATH) << 3,
+                        crate::analog::pbus::BLUETOOTH_TX_PATH.forced() << 3,
                     ),
                 ] {
                     force(counter, registers, command, record, site)?;

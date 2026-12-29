@@ -20,13 +20,13 @@ pub mod clocks;
 pub mod estimator;
 pub mod frequency;
 pub mod front_end;
-mod iq_correction;
+pub mod iq_correction;
 pub mod pbus;
 pub mod pbus_memory;
 pub mod power_detector;
 mod receive_dc_offset;
 pub mod tones;
-mod transmit_dc_offset;
+pub mod transmit_dc_offset;
 
 /// The registers, the divisions and the layouts, rendered from the unit's facts.
 #[expect(

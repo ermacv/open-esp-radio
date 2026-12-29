@@ -139,7 +139,6 @@ pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::memory::pbus_memory;
 pub use analog::pbus::pbus_clear;
-pub use calibration::iq::IqCorrection;
 pub use hardware::ToneSelector;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.

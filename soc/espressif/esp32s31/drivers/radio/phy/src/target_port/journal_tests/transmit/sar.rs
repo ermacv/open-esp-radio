@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::record::ExhaustedWait;
-use crate::tx::sar::{ReadyPoll, SarCode, ToneArm, Unwatched, convert, tone_sar};
+use crate::tx::sar::{ReadyPoll, ToneArm, Unwatched, convert, tone_sar};
+use oer_ip_espressif_fe_block::power_detector::SarCode;
 
 /// The conversion by `poll` with `arm` over a SAR ready as `ready` says,
 /// against the vendor's: its result and its record.

@@ -1,5 +1,11 @@
 use super::*;
 
+/// The first and the last entry of `boundary`, as numbers.
+fn entries(boundary: PbusMemoryGroupBoundary) -> (u8, u8) {
+    let (first, last) = boundary.entries();
+    (first.to_u8(), last.to_u8())
+}
+
 #[test]
 fn the_sixty_entries_lie_in_the_rom_s_twelve_groups() {
     let expected_counts = [8_u8, 5, 8, 5, 3, 1, 8, 5, 8, 5, 3, 1];
@@ -12,7 +18,7 @@ fn the_sixty_entries_lie_in_the_rom_s_twelve_groups() {
             .position(|first| usize::from(*first) == entry);
         match (slot.boundary, group) {
             (Some(boundary), Some(group)) => assert_eq!(
-                boundary.entries(),
+                entries(boundary),
                 (expected_first[group], expected_last[group])
             ),
             (None, None) => {}
@@ -25,7 +31,7 @@ fn the_sixty_entries_lie_in_the_rom_s_twelve_groups() {
     }
     for (group, boundary) in BOUNDARIES.iter().enumerate() {
         assert_eq!(
-            boundary.entries(),
+            entries(*boundary),
             (expected_first[group], expected_last[group])
         );
     }

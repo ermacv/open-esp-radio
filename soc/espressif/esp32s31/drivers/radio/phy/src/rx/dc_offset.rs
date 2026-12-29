@@ -10,6 +10,8 @@
 use crate::calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb};
 use crate::rx::gain_calibration::Convergence;
 use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_ip_espressif_fe_block::pbus::PbusResult;
+use oer_ip_espressif_fe_block::pbus_memory::DcCode;
 use oer_ip_espressif_fe_block::{
     pbus::PbusPoint,
     registers::pbus_command::{Path as PbusPath, Selector},
@@ -81,8 +83,8 @@ impl ReceiveDcPair {
     }
 
     /// I's code, then Q's.
-    pub const fn codes(self) -> [u16; 2] {
-        [self.i.get(), self.q.get()]
+    pub const fn codes(self) -> [DcCode; 2] {
+        [self.i.0, self.q.0]
     }
 }
 
@@ -297,8 +299,8 @@ pub(crate) struct ControlPopulation(u32);
 
 impl ControlPopulation {
     /// Of the result as read.
-    pub(crate) const fn of(result: u16) -> Self {
-        Self((result & 0x3f).count_ones())
+    pub(crate) const fn of(result: PbusResult) -> Self {
+        Self((result.get() & 0x3f).count_ones())
     }
 
     /// At most six.
@@ -448,7 +450,7 @@ fn rx_dco_rounds<
     let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
         .read_result(crate::analog::pbus::BB_SECOND);
     let population = ControlPopulation::of(value);
-    let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value).get();
+    let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value.get()).get();
     let threshold = threshold(population);
     let middle = ReceiveDcCode::MIDDLE.get();
     for command in [

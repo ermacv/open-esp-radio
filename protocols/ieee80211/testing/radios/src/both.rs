@@ -428,6 +428,7 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
             }
             Of::Station(StationTold::Linked(_)) => Told::LinkedAgain,
             Of::Station(StationTold::TransitionOver) => Told::TransitionOver,
+            Of::Station(StationTold::Beacons(beacons)) => Told::Beacons(beacons),
             Of::Station(StationTold::Interrupted { again, .. }) => Told::Interrupted {
                 after: after(again),
             },

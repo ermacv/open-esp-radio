@@ -46,6 +46,8 @@ pub(crate) enum LinkWatch {
     Heard { until: Instant },
     /// So many probes went since it was, and the last one waits for its answer until then.
     Asks { probes: NonZeroU8, until: Instant },
+    /// It is asked by an SA Query, whose times are that procedure's.
+    Queries,
 }
 
 impl LinkWatch {
@@ -60,7 +62,7 @@ impl LinkWatch {
     pub(crate) const fn heard(&mut self, now: Instant, policy: &StaLinkPolicy) {
         let silence = match self {
             Self::Heard { .. } => policy.silence,
-            Self::Asks { .. } => policy.answered,
+            Self::Asks { .. } | Self::Queries => policy.answered,
         };
         *self = Self::Heard {
             until: now.saturating_add(silence.get()),
@@ -70,7 +72,7 @@ impl LinkWatch {
     /// What is next, at [`Self::until`].
     const fn next(&self, policy: &StaLinkPolicy) -> LinkDue {
         let went = match self {
-            Self::Heard { .. } => 0,
+            Self::Heard { .. } | Self::Queries => 0,
             Self::Asks { probes, .. } => probes.get(),
         };
         if went >= policy.probes.get() {
@@ -82,21 +84,27 @@ impl LinkWatch {
         }
     }
 
-    const fn until(&self) -> Instant {
+    const fn until(&self) -> Option<Instant> {
         match self {
-            Self::Heard { until } | Self::Asks { until, .. } => *until,
+            Self::Heard { until } | Self::Asks { until, .. } => Some(*until),
+            Self::Queries => None,
         }
+    }
+
+    /// An SA Query asks for the access point from now on.
+    pub(crate) const fn queried(&mut self) {
+        *self = Self::Queries;
     }
 
     /// What the link needs at `now`; `None`: nothing yet.
     pub(crate) fn due(&self, now: Instant, policy: &StaLinkPolicy) -> Option<LinkDue> {
-        (now >= self.until()).then(|| self.next(policy))
+        (now >= self.until()?).then(|| self.next(policy))
     }
 
     /// The probe that was due went at `now`.
     pub(crate) const fn probed(&mut self, now: Instant, policy: &StaLinkPolicy) {
         let probes = match self {
-            Self::Heard { .. } => NonZeroU8::MIN,
+            Self::Heard { .. } | Self::Queries => NonZeroU8::MIN,
             Self::Asks { probes, .. } => probes.saturating_add(1),
         };
         *self = Self::Asks {
@@ -113,7 +121,7 @@ impl LinkWatch {
     ) -> Option<Instant> {
         match (self.next(policy), goes) {
             (LinkDue::Probe(_), ProbeGoes::Later) => None,
-            (LinkDue::Probe(_), ProbeGoes::Now) | (LinkDue::Lost, _) => Some(self.until()),
+            (LinkDue::Probe(_), ProbeGoes::Now) | (LinkDue::Lost, _) => self.until(),
         }
     }
 }

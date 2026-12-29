@@ -15,7 +15,7 @@ use crate::announced::{AnnouncedParameters, RsnParametersDigest};
 use crate::{
     Akm, EapolKeyFrame, Kek, Pmk, Ptk, PtkContext, RsnKeyConfirmationKey,
     frames::{
-        KeyDataUnread, OwnedAssociationSecurityIes, RsnFrameError, RsnGroupKeys, RsnIgtk,
+        KeyDataUnread, OwnedAssociationSecurityIes, RsnBigtk, RsnFrameError, RsnGroupKeys, RsnIgtk,
         RsnSigned, SecureBit, group_message2, message2, message4, parse_group_gtk_key_data,
         parse_gtk_key_data,
     },
@@ -245,6 +245,7 @@ pub struct RsnGroupKeyInstallRequest {
     replay_counter: ReplayCounter,
     group: RsnKeyInstall,
     igtk: Option<RsnIgtk>,
+    bigtk: Option<RsnBigtk>,
     response: RsnStaAnswer,
 }
 
@@ -260,6 +261,11 @@ impl RsnGroupKeyInstallRequest {
     /// The IGTK of an association that protects its management frames.
     pub const fn igtk(&self) -> Option<&RsnIgtk> {
         self.igtk.as_ref()
+    }
+
+    /// The BIGTK of an access point that protects its beacons.
+    pub const fn bigtk(&self) -> Option<&RsnBigtk> {
+        self.bigtk.as_ref()
     }
 
     /// The response. The replay frontier took the message as its MIC verified, so nothing
@@ -586,13 +592,16 @@ enum KeysOf {
 /// The `keys` of the message `key` to install, and its answer.
 fn group_install(
     key: EapolKeyFrame<'_>,
-    RsnGroupKeys { gtk, igtk, .. }: RsnGroupKeys,
+    RsnGroupKeys {
+        gtk, igtk, bigtk, ..
+    }: RsnGroupKeys,
     response: RsnStaAnswer,
 ) -> RsnGroupKeyInstallRequest {
     RsnGroupKeyInstallRequest {
         replay_counter: key.replay_counter(),
         group: RsnKeyInstall::group(&gtk, key.key_receive_sequence()),
         igtk,
+        bigtk,
         response,
     }
 }

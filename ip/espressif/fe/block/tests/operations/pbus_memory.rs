@@ -2,9 +2,12 @@
 //! the accessors with literal values on a second journal.
 
 use crate::on_journal;
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
+use oer_ip_espressif_fe_block::pbus::PathValue;
 use oer_ip_espressif_fe_block::pbus_memory::{
-    PbusMemoryCommand, PbusMemoryGroupBoundary, PhyGainMemoryEntry, TableMemoryIndex,
-    pbus_memory_parameter_002_data, pbus_memory_parameter_014_data,
+    DcCode, EncodedReceiveGain, MixerDigitalGain, PbusMemoryCommand, PbusMemoryGroupBoundary,
+    PhyGainMemoryEntry, TableMemoryIndex, TransmitGain, pbus_memory_parameter_002_data,
+    pbus_memory_parameter_014_data,
 };
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_values_bounded::Index;
@@ -19,12 +22,51 @@ fn same_accesses(
 }
 
 fn boundary(group: u8, first: u8, last: u8) -> PbusMemoryGroupBoundary {
-    PbusMemoryGroupBoundary::new(group, first, last).expect("a group of the twelve")
+    PbusMemoryGroupBoundary::new(
+        Index::try_from_byte(group).expect("a group of the twelve"),
+        Index::from_byte(first),
+        Index::from_byte(last),
+    )
 }
 
 fn command(command: u16) -> PbusMemoryCommand {
     PbusMemoryCommand::new(command).expect("ten bits")
 }
+
+/// The nine-bit codes `codes`.
+fn codes<const N: usize>(codes: [u16; N]) -> [DcCode; N] {
+    codes.map(|code| DcCode::new(code).expect("nine bits"))
+}
+
+/// The entry 1 of a receive gain whose DC points are zero.
+fn receive(auxiliary: IqCorrection, encoded: u32) -> PhyGainMemoryEntry {
+    PhyGainMemoryEntry::generated_receive(
+        TableMemoryIndex::new(1),
+        codes([0; 2]),
+        codes([0; 2]),
+        auxiliary,
+        EncodedReceiveGain::new(encoded),
+        MixerDigitalGain::constant::<0>(),
+        PathValue::new(0),
+    )
+}
+
+/// The entry 1 of a transmit gain with no digital correction.
+fn transmit(radio: u16, baseband: u16, seed: [u16; 4], config: IqCorrection) -> PhyGainMemoryEntry {
+    PhyGainMemoryEntry::transmit(
+        TableMemoryIndex::new(1),
+        TransmitGain {
+            radio,
+            baseband,
+            digital: 0,
+        },
+        codes(seed),
+        config,
+    )
+}
+
+/// The correction whose word has every one of its thirteen bits set.
+const EVERY_BIT: IqCorrection = IqCorrection::new(-1, -1);
 
 #[test]
 fn a_group_boundary_takes_the_even_or_the_odd_half_of_its_pair_s_word() {
@@ -127,14 +169,16 @@ fn a_transmit_gain_entry_writes_its_packed_words_then_its_command() {
                 .memory
                 .write_gain_entry(PhyGainMemoryEntry::transmit(
                     TableMemoryIndex::new(0x33),
-                    0x1ab,
-                    0x2cd,
-                    0x7e,
-                    [0x101, 0x203, 0x305, 0x407],
-                    0x1abc,
+                    TransmitGain {
+                        radio: 0x1ab,
+                        baseband: 0x2cd,
+                        digital: 0x7e,
+                    },
+                    codes([0x101, 0x003, 0x105, 0x007]),
+                    IqCorrection::new(-11, 60),
                 ));
         },
-        |hardware| gain_entry(hardware, [0xc1c0_fabc, 0x90d7_0101, 0x003f_7f95], 0x33),
+        |hardware| gain_entry(hardware, [0xc140_fabc, 0x90d7_0101, 0x003f_7f95], 0x33),
     );
 }
 
@@ -148,12 +192,12 @@ fn a_receive_gain_entry_writes_its_packed_words_then_its_command() {
                 .memory
                 .write_gain_entry(PhyGainMemoryEntry::generated_receive(
                     TableMemoryIndex::new(0x44),
-                    [0x1f3, 0x0e1],
-                    [0x55, 0x66],
-                    0x1234,
-                    0x0001_f8a7,
-                    0x5,
-                    0xc4,
+                    codes([0x1f3, 0x0e1]),
+                    codes([0x55, 0x66]),
+                    IqCorrection::new(-28, 52),
+                    EncodedReceiveGain::new(0x0001_f8a7),
+                    MixerDigitalGain::constant::<5>(),
+                    PathValue::new(0xc4),
                 ));
         },
         |hardware| gain_entry(hardware, [0x999c_3234, 0xa0ae_55f9, 0x0000_007f], 0x44),
@@ -170,7 +214,7 @@ fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_tw
                 .memory
                 .write_gain_entry(PhyGainMemoryEntry::receive_table(
                     TableMemoryIndex::new(0x21),
-                    0xff,
+                    PathValue::new(0xff),
                 ));
         },
         |hardware| gain_entry(hardware, [0x4020_0000, 0xe201_0080, 0x0000_00ff], 0x21),
@@ -181,7 +225,7 @@ fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_tw
                 .memory
                 .write_gain_entry(PhyGainMemoryEntry::receive_table(
                     TableMemoryIndex::new(0x5a),
-                    0x00,
+                    PathValue::new(0x00),
                 ));
         },
         |hardware| gain_entry(hardware, [0x4020_0000, 0x0201_0080, 0x0000_00fc], 0x5a),
@@ -194,20 +238,22 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
     // and the bits the encoders leave clear stay clear.
     let transmit = PhyGainMemoryEntry::transmit(
         TableMemoryIndex::new(0x01),
-        u16::MAX,
-        u16::MAX,
-        u8::MAX,
-        [u16::MAX; 4],
-        u16::MAX,
+        TransmitGain {
+            radio: u16::MAX,
+            baseband: u16::MAX,
+            digital: u8::MAX,
+        },
+        codes([0x1ff; 4]),
+        EVERY_BIT,
     );
     let receive = PhyGainMemoryEntry::generated_receive(
         TableMemoryIndex::new(0x02),
-        [u16::MAX; 2],
-        [u16::MAX; 2],
-        u16::MAX,
-        u32::MAX,
-        u8::MAX,
-        u8::MAX,
+        codes([0x1ff; 2]),
+        codes([0x1ff; 2]),
+        EVERY_BIT,
+        EncodedReceiveGain::new(u32::MAX),
+        MixerDigitalGain::constant::<7>(),
+        PathValue::new(u8::MAX),
     );
     same_over_fills(
         |hardware| {
@@ -225,47 +271,26 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
 fn each_packed_field_alone_lands_in_its_own_bits() {
     // SOURCE(esp32s31): ROM_REV0_PHY_WRITE_GAIN_MEM: the fields overlap in the
     // words, so each input is set alone to see its own mask and shift.
-    use PhyGainMemoryEntry as Entry;
+    const NONE: IqCorrection = IqCorrection::NONE;
     let none = [0; 4];
     let cases = [
+        (receive(NONE, u32::MAX), [0, 0x07fe_0000, 0xfc]),
+        (receive(EVERY_BIT, 0), [0x1fff, 0, 0]),
+        (transmit(0, 0, none, NONE), [0, 0x1000_0000, 0x7f80]),
+        (transmit(u16::MAX, 0, none, NONE), [0, 0x9000_0000, 0x7f9f]),
+        (transmit(0, u16::MAX, none, NONE), [0, 0x13fe_0000, 0x7f80]),
         (
-            Entry::generated_receive(TableMemoryIndex::new(1), [0; 2], [0; 2], 0, u32::MAX, 0, 0),
-            [0, 0x07fe_0000, 0xfc],
+            transmit(0, 0, [0, 0x1ff, 0, 0], NONE),
+            [0x8000_0000, 0x1000_00ff, 0x7f80],
         ),
         (
-            Entry::generated_receive(TableMemoryIndex::new(1), [0; 2], [0; 2], u16::MAX, 0, 0, 0),
-            [0x1fff, 0, 0],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), 0, 0, 0, none, 0),
-            [0, 0x1000_0000, 0x7f80],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), u16::MAX, 0, 0, none, 0),
-            [0, 0x9000_0000, 0x7f9f],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), 0, u16::MAX, 0, none, 0),
-            [0, 0x13fe_0000, 0x7f80],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), 0, 0, 0, [0, u16::MAX, 0, 0], 0),
-            [0x8000_0000, 0x1000_7fff, 0x7f80],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), 0, 0, 0, none, u16::MAX),
+            transmit(0, 0, none, EVERY_BIT),
             [0x1fff, 0x1000_0000, 0x7f80],
         ),
     ];
     let narrow = [
-        (
-            Entry::generated_receive(TableMemoryIndex::new(1), [0; 2], [0; 2], 0, 0x7000, 0, 0),
-            [0, 0, 0x1c],
-        ),
-        (
-            Entry::transmit(TableMemoryIndex::new(1), 0, 0x3f, 0, none, 0),
-            [0, 0x13f0_0000, 0x7f80],
-        ),
+        (receive(NONE, 0x7000), [0, 0, 0x1c]),
+        (transmit(0, 0x3f, none, NONE), [0, 0x13f0_0000, 0x7f80]),
     ];
     for (entry, words) in cases.into_iter().chain(narrow) {
         same_over_fills(
@@ -280,9 +305,10 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
     // SOURCE(esp32s31): BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
     same_over_fills(
         |hardware| {
-            hardware
-                .memory
-                .write_tx_cfr_entry(0xdead_beef, TableMemoryIndex::new(0x90).after(0x0c))
+            hardware.memory.write_tx_cfr_entry(
+                0xdead_beef,
+                TableMemoryIndex::new(0x90).after(Index::constant::<0x0c>()),
+            )
         },
         |hardware| {
             let memory = &mut hardware.memory;
@@ -304,9 +330,24 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
 
 #[test]
 fn a_memory_index_wraps_in_its_byte() {
-    assert_eq!(TableMemoryIndex::new(0xfa).after(31).byte(), 0x19);
-    assert_eq!(TableMemoryIndex::new(0xa0).after(0).byte(), 0xa0);
-    assert_eq!(TableMemoryIndex::new(0xff).after(1).byte(), 0);
+    assert_eq!(
+        TableMemoryIndex::new(0xfa)
+            .after(Index::constant::<31>())
+            .byte(),
+        0x19
+    );
+    assert_eq!(
+        TableMemoryIndex::new(0xa0)
+            .after(Index::constant::<0>())
+            .byte(),
+        0xa0
+    );
+    assert_eq!(
+        TableMemoryIndex::new(0xff)
+            .after(Index::constant::<1>())
+            .byte(),
+        0
+    );
 }
 
 #[test]
@@ -334,10 +375,16 @@ fn the_parameter_words_are_the_rom_s_fixed_images_with_the_parameter_ored_in() {
     // with the parameter at bit 9; group 8's third 0x0048_01ff with the
     // parameter at bit 12. The vendor run's journal writes 0x0048_11ff for
     // parameter 1.
-    assert_eq!(pbus_memory_parameter_014_data(1), 0x0048_11ff);
-    assert_eq!(pbus_memory_parameter_014_data(0), 0x0048_01ff);
     assert_eq!(
-        pbus_memory_parameter_002_data(0xbf),
+        pbus_memory_parameter_014_data(PathValue::new(1)),
+        0x0048_11ff
+    );
+    assert_eq!(
+        pbus_memory_parameter_014_data(PathValue::new(0)),
+        0x0048_01ff
+    );
+    assert_eq!(
+        pbus_memory_parameter_002_data(PathValue::new(0xbf)),
         0x0008_01ff | (0xbf << 9)
     );
 }

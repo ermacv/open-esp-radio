@@ -33,7 +33,7 @@ pub const PAIR: Pair<PhyTxIqCalibrationVariant> = Pair {
             let codes: Vec<u8> = POINTS
                 .codes()
                 .iter()
-                .flat_map(|code| code.to_le_bytes())
+                .flat_map(|code| code.get().to_le_bytes())
                 .collect();
             vec![super::structure(GIVEN, &[(0, &codes)])]
         },

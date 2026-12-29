@@ -81,8 +81,28 @@ pub enum LaptopNetwork {
         width: RouterChannelWidth,
         security: RouterSecurity,
         coexistence: LaptopCoexistence,
+        beacons: LaptopBeacons,
     },
 }
+
+/// Whether the laptop's network protects its beacons.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaptopBeacons {
+    Open,
+    /// By a key that each station gets that protects its management frames (IEEE Std 802.11-2024, 11.52), and that is
+    /// renewed with the group's every [`PROTECTED_REKEY_SECONDS`]. The network's address is [`PROTECTED_BSSID`]: a MIC
+    /// covers it, so a beacon that is kept shows nobody's.
+    ///
+    /// SOURCE: the stand, 2026-12-29: the router's radio sends its beacons open whatever its settings say
+    /// (`station-1798501470694433094`).
+    Protected,
+}
+
+/// The address of a network of [`LaptopBeacons::Protected`], a local one of nobody's device.
+pub const PROTECTED_BSSID: &str = "02:00:00:00:00:0d";
+/// How often it renews its group's keys.
+pub const PROTECTED_REKEY_SECONDS: u16 = 30;
 
 /// What the laptop's network does about others on the channels that a 40 MHz one covers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

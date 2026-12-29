@@ -4,17 +4,17 @@
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_core_security_cipher::bip::{self, BipProtectError};
 use oer_protocols_ieee80211_core_upper_mac::packet_number::PacketNumberFrontier;
-use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
+use oer_protocols_ieee80211_wire::bip::BipKeyId;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::BipPacketNumber;
-use crate::frames::{Igtk, RSN_IPN_LEN, RsnIgtk};
+use crate::frames::{Igtk, RSN_IPN_LEN, RsnIntegrityKey};
 
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub struct BipTransmitter {
+pub struct BipTransmitter<I: BipKeyId> {
     /// Public: only the key material needs erasure.
     #[zeroize(skip)]
-    key_id: IgtkKeyId,
+    key_id: I,
     pub(super) key: Igtk,
     /// The last successfully protected IPN, kept in its bounded domain.
     #[zeroize(skip)]
@@ -33,14 +33,14 @@ pub enum BipTransmitError<S> {
     Engine(S),
 }
 
-impl BipTransmitter {
+impl<I: BipKeyId> BipTransmitter<I> {
     /// Start with an IGTK after the IPN its KDE announces: a receiver accepts
     /// only IPNs beyond it.
-    pub fn new(igtk: &RsnIgtk) -> Self {
+    pub fn new(key: &RsnIntegrityKey<I>) -> Self {
         Self {
-            key_id: igtk.key_id(),
-            key: igtk.key().second_owner(),
-            packet_numbers: PacketNumberFrontier::new(igtk.packet_number()),
+            key_id: key.key_id(),
+            key: key.key().second_owner(),
+            packet_numbers: PacketNumberFrontier::new(key.packet_number()),
         }
     }
 

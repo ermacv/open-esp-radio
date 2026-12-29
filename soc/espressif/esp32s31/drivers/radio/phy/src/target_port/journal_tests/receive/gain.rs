@@ -12,6 +12,9 @@ use crate::rx::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
+use oer_ip_espressif_fe_block::pbus::PathValue;
+use oer_ip_espressif_fe_block::pbus_memory::{DcCode, EncodedReceiveGain, MixerDigitalGain};
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::pbus::Published;
 use oer_portable_time_values::Duration;
@@ -28,7 +31,7 @@ const WHOLE: PhyRxGainInitParameters = PhyRxGainInitParameters {
         rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     },
     memory: PhyRxGainMemoryParameters {
-        wifi_auxiliary: crate::IqCorrection::new(0, 3),
+        wifi_auxiliary: oer_ip_espressif_fe_block::iq_correction::IqCorrection::new(0, 3),
     },
 };
 
@@ -451,7 +454,7 @@ fn shared_bank<A: Answers>(
     let (rounds, _) = receiver.rounds();
     let first = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
         .read_result(PbusPoint::new(Bb, First));
-    forced(counter, hardware, &[(Bb, First, first | 2)])?;
+    forced(counter, hardware, &[(Bb, First, first.get() | 2)])?;
     let mut gains = || {
         shared_field(counter, hardware, 0)?;
         for (value, mixer) in SHARED_GAINS.into_iter().zip(SHARED_MIXERS) {
@@ -543,7 +546,7 @@ fn calibrate<A: Answers>(
 fn publish<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
     hardware: &mut Journalled<'_, '_, A>,
-    entries: impl Iterator<Item = (u8, u16, u32, u8)>,
+    entries: impl Iterator<Item = (u8, IqCorrection, u32, MixerDigitalGain)>,
     dc: [u16; 2],
     index_dc: [u16; 2],
 ) -> Run {
@@ -558,12 +561,12 @@ fn publish<A: Answers>(
             oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(hardware).write_gain_entry(
                 oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry::generated_receive(
                     oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(index),
-                    dc,
-                    index_dc,
+                    crate::ReceiveDcPair::of(dc).codes(),
+                    crate::ReceiveDcPair::of(index_dc).codes(),
                     auxiliary,
-                    encoded,
+                    EncodedReceiveGain::new(encoded),
                     mixer,
-                    PATH,
+                    PathValue::new(PATH),
                 ),
             );
         }
@@ -595,13 +598,22 @@ fn vendor<A: Answers>(
     run?;
     counter.label("the publication");
     let [fine, index_dc] = tables;
-    let wifi = (0..)
-        .zip(memory::WIFI)
-        .map(|(index, encoded)| (index, 3, encoded, 7));
+    let wifi = (0..).zip(memory::WIFI).map(|(index, encoded)| {
+        // The correction's word is 3.
+        (
+            index,
+            IqCorrection::new(0, 3),
+            encoded,
+            MixerDigitalGain::constant::<7>(),
+        )
+    });
     publish(counter, hardware, wifi, fine, index_dc)?;
     let shared = (0x50..)
         .zip(memory::SHARED)
-        .map(|(index, (encoded, mixer))| (index, 0, encoded, mixer));
+        .map(|(index, (encoded, mixer))| {
+            let mixer = MixerDigitalGain::new(mixer).expect("three bits");
+            (index, IqCorrection::NONE, encoded, mixer)
+        });
     publish(counter, hardware, shared, [0x100; 2], index_dc)?;
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(hardware)
         .configure_rx_gain_limits(oer_portable_values_bounded::Index::constant::<0x47>());
@@ -996,7 +1008,10 @@ fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
     assert_eq!(quality.shared_baseband(), [true; 11]);
     assert!(quality.wifi_baseband()[0]);
     // Its eight rounds move the I by 4 at each but the last.
-    assert_eq!(left.wifi_fine_dc[0].codes(), [0x100 - 7 * 4, 0x100]);
+    assert_eq!(
+        left.wifi_fine_dc[0].codes().map(DcCode::get),
+        [0x100 - 7 * 4, 0x100]
+    );
 }
 
 /// The codes at which a receiver's offset is cancelled: at the DCO's
@@ -1047,7 +1062,7 @@ fn the_tables_hold_the_codes_each_search_found() {
     );
     let shared = left.shared_index_dc[0];
     assert_eq!(left.shared_index_dc, [shared; 11]);
-    let shared = shared.codes();
+    let shared = shared.codes().map(DcCode::get);
     assert_ne!(shared, [0x100; 2], "the shared bank's search moved");
     for (found, cancel) in shared.into_iter().zip(CANCEL_FIRST) {
         // The shared bank's baseband threshold, 25, over four units a code.
@@ -1104,7 +1119,7 @@ fn a_later_gain_s_search_starts_from_the_first_gain_s_codes() {
         let expected = if index == 0 {
             [0x100; 2]
         } else {
-            left.shared_index_dc[0].codes()
+            left.shared_index_dc[0].codes().map(DcCode::get)
         };
         assert_eq!(first_round(value, true), expected, "shared {index}");
     }
@@ -1112,7 +1127,7 @@ fn a_later_gain_s_search_starts_from_the_first_gain_s_codes() {
         let expected = if index == 0 {
             [0x100; 2]
         } else {
-            left.wifi_index_dc[0].codes()
+            left.wifi_index_dc[0].codes().map(DcCode::get)
         };
         assert_eq!(first_round(value, false), expected, "Wi-Fi {index}");
     }
@@ -1139,7 +1154,11 @@ fn each_fine_search_starts_from_the_last_one_s_codes() {
         .map(|window| [window[1].value, window[2].value])
         .collect();
     let mut expected = std::vec![[0x100; 2]];
-    expected.extend(left.wifi_fine_dc[..4].iter().map(|pair| pair.codes()));
+    expected.extend(
+        left.wifi_fine_dc[..4]
+            .iter()
+            .map(|pair| pair.codes().map(DcCode::get)),
+    );
     assert_eq!(first_rounds, expected);
 }
 

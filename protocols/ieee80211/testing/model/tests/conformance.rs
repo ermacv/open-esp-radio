@@ -75,7 +75,7 @@ fn publish_one<L: Served, R: Copy>(
     port: &mut ModelPort<'_, L, MODEL_PLACES, R>,
     category: WmmAccessCategory,
     key: ChainKey,
-) -> Published<R> {
+) -> Published {
     port.on_channel(|port, on| port.publish(category, &mut One(on, key)))
 }
 
@@ -131,8 +131,6 @@ impl<R> Settlement<R> for Leave {
     fn frame(&mut self, _record: &mut R) -> Delivery {
         Delivery::Leaves
     }
-
-    fn lost(&mut self, _record: &mut R) {}
 
     fn retry(&mut self, _record: &R, _mpdu: &mut [u8]) {}
 }

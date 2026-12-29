@@ -22,8 +22,6 @@ where
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
-    // The HAL begins the registration's epoch before its first hardware edge.
-    registers.begin_registration();
     registration::<_, _, _>(
         timer,
         registers,

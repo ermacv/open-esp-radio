@@ -7,6 +7,33 @@ use oer_portable_values_bounded::bits::U32;
 
 use crate::registers::{Baseband, power_detector_table_1};
 
+/// What the power detector's converter read, or the mean of several readings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SarCode(u16);
+
+impl SarCode {
+    /// The code `code`.
+    pub const fn new(code: u16) -> Self {
+        Self(code)
+    }
+
+    /// The code.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// The word of the power detector's reference. No meaning of its bits is established.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DetectorReference(u16);
+
+impl DetectorReference {
+    /// The reference `word`.
+    pub const fn new(word: u16) -> Self {
+        Self(word)
+    }
+}
+
 /// The power detector's table byte (`POWER_DETECTOR_TABLE_1` bits 7:0)
 /// as the registration leaves it: the low byte of the word `0x00ff0f64`, which
 /// [`Baseband::initialize_power_detector_registers`] stores and nothing but the TX DC
@@ -38,12 +65,12 @@ pub const POWER_DETECTOR_REGISTRATION_CALIBRATION: u8 = 0x50;
 /// Complete ROM `phy_pwdet_reg_init`'s power-detector reference.
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_POWER_DETECTOR.
-const POWER_DETECTOR_INITIAL_REFERENCE: u16 = 0xaaaa;
+const POWER_DETECTOR_INITIAL_REFERENCE: DetectorReference = DetectorReference::new(0xaaaa);
 
 /// Complete ROM `phy_en_pwdet`'s power-detector reference.
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_POWER_DETECTOR.
-const POWER_DETECTOR_ENABLED_REFERENCE: u16 = 0x016a;
+const POWER_DETECTOR_ENABLED_REFERENCE: DetectorReference = DetectorReference::new(0x016a);
 
 impl<P: Placement> Baseband<P> {
     /// Apply the five internal-MMIO stores of complete ROM `phy_pwdet_reg_init`.
@@ -137,9 +164,9 @@ impl<P: Placement> Baseband<P> {
     }
 
     /// Publish one zero-extended power-detector reference word.
-    pub fn set_power_detector_reference(&mut self, value: u16) {
+    pub fn set_power_detector_reference(&mut self, reference: DetectorReference) {
         self.write_power_detector_reference(|w| {
-            w.set_reference_code(value);
+            w.set_reference_code(reference.0);
         });
     }
 
@@ -163,7 +190,7 @@ impl<P: Placement> Baseband<P> {
     /// Read the SVD-described power-detector SAR sample field: the first
     /// result word's upper sample, then the three result words after it, as
     /// rev0 ROM `phy_read_sar_dout` reads all four.
-    pub fn power_detector_sar_sample(&self) -> u16 {
+    pub fn power_detector_sar_sample(&self) -> SarCode {
         let [low, high, _, _] = self
             .read_power_detector_sar_result()
             .sar_sample()
@@ -183,7 +210,7 @@ impl<P: Placement> Baseband<P> {
         let _ = self.read_power_detector_sar_result_1();
         let _ = self.read_power_detector_sar_result_2();
         let _ = self.read_power_detector_sar_result_3();
-        u16::from_le_bytes([low, high])
+        SarCode(u16::from_le_bytes([low, high]))
     }
 
     /// The two fields that a calibration of the transmitter's DC offset sets, the table's byte and
