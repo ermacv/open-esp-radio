@@ -328,7 +328,7 @@ pub(crate) fn bluetooth_tx_cap<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     capacitance: crate::tx::calibration::TxCapacitances,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
@@ -614,7 +614,7 @@ pub(crate) fn power_control_point<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     request: PhyPowerControlPointRequest,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -714,7 +714,7 @@ pub(crate) fn tx_power<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameters: &PhyTxPowerParameters,
     mode: PhyTxPowerMode,
     place: &'a mut PhyTxPowerOutcome,
@@ -784,7 +784,7 @@ fn calibrate<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     parameters: &PhyTxPowerParameters,
     mode: PhyTxPowerMode,
     record: &mut crate::record::PhyRecord,
@@ -903,7 +903,7 @@ fn reference_codes<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<ReferenceCodes, PhyFault> {

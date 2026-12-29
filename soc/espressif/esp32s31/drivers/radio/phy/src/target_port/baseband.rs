@@ -36,7 +36,7 @@ use oer_ip_espressif_fe_block::registers::{
     frequency_parameter_1_status::BasebandMode,
     table_memory_index_source::ForceDigitalGainEnable as PhyForcedDigitalGain,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::{CalibrationAccess, SharedPhyContext};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{CalibrationAccess, SharedPhyContext};
 
 use super::{PhyFault, PhyObserver, Timer};
 use crate::{
@@ -110,7 +110,7 @@ pub(super) fn baseband<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers)
@@ -162,7 +162,7 @@ pub(super) fn transmit<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
 {
     let (results, record) = state.tx_results_and_record();
     let done = super::calibration::tx_chain::<_>(timer, registers, results, record)?;
@@ -211,7 +211,7 @@ pub(super) fn receive<T, R>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
         timer,
@@ -279,7 +279,7 @@ pub(super) fn channel<T, R, O>(
 ) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + CalibrationAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + CalibrationAccess,
     O: PhyObserver,
 {
     super::channel::channel::<_, _, _>(

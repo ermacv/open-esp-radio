@@ -6,7 +6,7 @@
 use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
 
 use crate::{
-    phy_blocks_mut,
+    radio::owner::phy_blocks_mut,
     radio::phy::on_journal::{Hardware, quiet, same_accesses},
 };
 

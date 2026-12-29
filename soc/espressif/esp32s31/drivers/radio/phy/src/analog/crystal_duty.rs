@@ -183,7 +183,7 @@ pub fn crystal_duty<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -213,7 +213,7 @@ pub fn crystal_duty<
 /// take-down.
 fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     frequency: crate::analog::rfpll::SynthesizerFrequency,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
@@ -271,7 +271,7 @@ fn search<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutySearchOutcome, PhyFault> {
@@ -300,7 +300,7 @@ fn candidate_power<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     candidate: CrystalDuty,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
@@ -351,7 +351,7 @@ fn candidate_power<
 pub(crate) struct Prepared<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > {
     counter: &'a K,
     registers: &'a mut R,
@@ -362,7 +362,7 @@ pub(crate) struct Prepared<
 impl<
     'a,
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > Prepared<'a, K, R>
 {
     pub(crate) fn new(
@@ -387,7 +387,7 @@ impl<
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for Prepared<'_, K, R>
 {
     /// The tone, the clocks and the debug mode, which cannot fail; then

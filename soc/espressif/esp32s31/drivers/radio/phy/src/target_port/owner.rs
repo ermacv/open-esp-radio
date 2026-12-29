@@ -43,11 +43,12 @@ use core::mem::MaybeUninit;
 use oer_ip_espressif_tsens_driver::Settled;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::FrontEndRead;
-use oer_soc_espressif_esp32s31_hal::radio::places::{ChipPlaces, RadioPlaces};
+use oer_soc_espressif_esp32s31_hal::radio::places::RadioPlaces;
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -487,7 +488,7 @@ where
             let mut loan = protecting.loan();
             let (registers, grant) = loan.hardware_and_grant();
             let mut grant = super::Arbiter::<P>(grant);
-            let mut registers = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware::new(
+            let mut registers = oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware::new(
                 registers.reborrow(),
                 sensor.reader(),
             );
@@ -663,7 +664,7 @@ pub(crate) fn take_down_hardware<P: oer_soc_espressif_esp32s31_hal::radio::place
 /// close (the AGC's disable among them), the width at 20 MHz, the PHY's own fields switched off. The sensor is its owner's. No refusal: a write that misses its bound is in the
 /// answer, and the rest goes on.
 pub(in crate::target_port) fn take_down_phy_registers<
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 >(
     timer: &(
          impl oer_portable_time_contracts_clock::Clock

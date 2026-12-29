@@ -36,9 +36,10 @@ use super::{
     ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown, WithCalibration,
 };
 use crate::peripherals::temperature_sensor::Reader;
+use crate::places::ChipPlaces;
+use crate::radio::owner::SensedHardware;
 use crate::radio::phy::{FrontEndRead, front_end_read};
-use crate::radio::places::{ChipPlaces, RadioPlaces};
-use crate::system::owner::SensedHardware;
+use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The PHY's module: the radio's domain, the PHY's right and the analog

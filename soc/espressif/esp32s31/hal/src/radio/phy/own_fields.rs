@@ -15,9 +15,9 @@
 
 use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::{Bit28Opaque, WifiEnable};
 
+use crate::radio::owner::{SharedPhyAccess, phy_blocks_mut};
 use crate::radio::phy::registers::RadioPhyParts;
 use crate::radio::places::RadioPlaces;
-use crate::system::owner::{SharedPhyAccess, phy_blocks_mut};
 
 /// Write the PHY's own power, enable and reset fields off: the Wi-Fi
 /// baseband and the MAC's baseband interface disabled

@@ -5,7 +5,12 @@ use oer_portable_machine_mmio::{Instance, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::{Places, RadioPlaces, sealed};
+use super::RadioPlaces;
+use crate::{
+    peripherals::temperature_sensor::SensorPlaces,
+    places::{Places, sealed},
+};
+
 /// The placement of the blocks of the instance `I` over a journal whose test marks it with `M`.
 pub type InJournal<'a, A, M, I> = Hooked<'a, JournalLog<A, M>, I>;
 
@@ -18,10 +23,13 @@ impl<'a, A: Answers, M: Copy> Places for JournalPlaces<'a, A, M> {
     type At<I: Instance> = InJournal<'a, A, M, I>;
 }
 
+impl<'a, A: Answers, M: Copy> SensorPlaces for JournalPlaces<'a, A, M> {
+    type Sensor = InJournal<'a, A, M, instances::LpTsens>;
+}
+
 impl<'a, A: Answers, M: Copy> RadioPlaces for JournalPlaces<'a, A, M> {
     type WifiBb = InJournal<'a, A, M, instances::WifiBb>;
     type WifiMac = InJournal<'a, A, M, instances::WifiMac>;
     type Coex = InJournal<'a, A, M, instances::Coex>;
-    type Sensor = InJournal<'a, A, M, instances::LpTsens>;
     type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Self::Coex>;
 }

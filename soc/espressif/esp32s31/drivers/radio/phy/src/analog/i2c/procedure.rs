@@ -14,7 +14,7 @@ use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 use super::{
     Byte, ChargePumpByte, FieldValue, FilterCode, FilterCodes, PHY_I2C_SDM_STABLE_VALUE,

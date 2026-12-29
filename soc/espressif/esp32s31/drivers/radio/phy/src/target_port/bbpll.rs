@@ -2,7 +2,7 @@
 
 use core::convert::Infallible;
 
-use oer_soc_espressif_esp32s31_hal::{system::owner::SharedPhyAccess, types::PhyBbpllCalibration};
+use oer_soc_espressif_esp32s31_hal::{radio::owner::SharedPhyAccess, types::PhyBbpllCalibration};
 
 use crate::scope::Level;
 

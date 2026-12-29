@@ -1,8 +1,7 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-use crate::{Future, RadioPhyRegisters};
-
 use crate::radio::domain::{PhyHardware, WithCalibration, WithoutCalibration};
+use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::phy::registers::RadioPhyParts;
 use crate::radio::places::RadioPlaces;
 use oer_soc_espressif_esp32s31_pac::instances;
@@ -86,11 +85,7 @@ impl<P: RadioPlaces, C> SharedPhyContext for PhyHardware<'_, P, C> {}
 
 /// The PHY's registers lent with the powered temperature sensor beside
 /// them: what an operation that reads the sensor is lent.
-pub struct SensedHardware<
-    'a,
-    P: RadioPlaces = crate::radio::places::ChipPlaces,
-    C = WithoutCalibration,
-> {
+pub struct SensedHardware<'a, P: RadioPlaces = crate::places::ChipPlaces, C = WithoutCalibration> {
     pub(crate) hardware: PhyHardware<'a, P, C>,
     pub(crate) sensor:
         crate::peripherals::temperature_sensor::Reader<'a, P::At<instances::LpTsens>>,
@@ -226,10 +221,5 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     sealed::SharedPhyAccess::bus_mut(access)
 }
 
-/// Executor-neutral interrupt/event edge.
-pub trait AsyncEvent {
-    type Event;
-    type Error;
-
-    fn wait(&mut self) -> impl Future<Output = Result<Self::Event, Self::Error>> + '_;
-}
+#[cfg(test)]
+mod tests;

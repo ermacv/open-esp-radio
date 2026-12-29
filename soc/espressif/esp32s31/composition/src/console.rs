@@ -107,7 +107,7 @@ impl Binding {
     pub fn device<C: Controller, I, T: Table>(
         &'static self,
         router: &Router<C, 0, T>,
-        early: hw::EarlyConsole,
+        early: oer_soc_espressif_esp32s31_hal::system::boot::EarlyConsole,
         token: I,
         clock: ConsoleClock,
     ) -> Device<I>

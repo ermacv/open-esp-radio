@@ -193,7 +193,7 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
 /// group's first publishing its boundary. Its only varying words are the
 /// two parameters'.
 pub fn pbus_memory(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 ) {
     for slot in &SLOTS {
         let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
@@ -234,7 +234,7 @@ const GROUP_BOUNDARIES: [group_boundary::Whole; 6] = [
 ///
 /// SOURCE(esp32s31): ROM_REV0_PHY_SET_PBUS_REG (the retained wake's call).
 pub(crate) fn restore_group_boundaries(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 ) {
     let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
     for (pair, boundary) in Index::every().zip(GROUP_BOUNDARIES) {

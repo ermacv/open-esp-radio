@@ -136,7 +136,7 @@ pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
 
 /// The chip's blocks over the models `A`.
 pub(crate) type Journalled<'h, 'a, A> =
-    oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+    oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware<
         'h,
         oer_soc_espressif_esp32s31_hal::radio::places::journal::JournalPlaces<'a, A, Unmarked>,
         oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
@@ -285,7 +285,7 @@ pub(crate) fn vendor_force_txrx_off<K, R>(
     call: PairCall,
 ) where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 {
     use crate::analog::pbus::{ForceTxRx, force_txrx};
     *count = match call {

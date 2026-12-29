@@ -25,9 +25,9 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::domain::Reference;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
+use oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
-use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 use oer_soc_espressif_esp32s31_ieee80211 as radio;
 use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};

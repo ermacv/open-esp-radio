@@ -1,7 +1,8 @@
 //! Composition of the shared PHY and coexistence parts from the reset root.
 #![forbid(unsafe_code)]
+use crate::places::ChipPlaces;
 use crate::radio::phy::RadioPhyRegisters;
-use crate::radio::places::{ChipPlaces, RadioPlaces};
+use crate::radio::places::RadioPlaces;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 

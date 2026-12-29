@@ -1,10 +1,10 @@
 use super::*;
-use crate::system::root::RadioPartitions;
+use crate::radio::partitions::RadioPartitions;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 pub(super) fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
-    RadioDomain::new(shared, crate::system::root::host_reference())
+    RadioDomain::new(shared, crate::radio::partitions::host_reference())
 }
 
 /// The analog bus of a host test's fictitious root: no test reaches a

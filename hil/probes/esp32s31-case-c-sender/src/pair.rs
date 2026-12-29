@@ -5,7 +5,7 @@
 use oer_hil_services_radio_pair as service;
 use oer_ip_espressif_wifi_mac_block::receive::Standing;
 use oer_ip_espressif_wifi_mac_receive_order::Pointer;
-use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
 use oer_soc_espressif_esp32s31_hal::radio::{
     ieee80211::client::OpenMac, phy::power_words::RadioPowerWords,
 };
@@ -99,7 +99,7 @@ pub(crate) fn cold(
 /// it behind the open Wi-Fi baseband, itself behind the open modem register
 /// bus of `bus`; unreadable when either is closed.
 pub(crate) fn agc_disable(
-    radio: &oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
+    radio: &oer_soc_espressif_esp32s31_hal::radio::partitions::RadioHardware,
     bus: &ModemBus<'_>,
 ) -> Value {
     match bus {

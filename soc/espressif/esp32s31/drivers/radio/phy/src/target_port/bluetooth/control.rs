@@ -5,7 +5,7 @@
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     analog_i2c::{self, bbtop},
-    system::owner::SharedPhyAccess,
+    radio::owner::SharedPhyAccess,
 };
 
 use crate::{

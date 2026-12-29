@@ -53,10 +53,11 @@ use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
+use crate::places::ChipPlaces;
 use crate::radio::ieee80211::registers::{MacPowerInterrupts, RadioAccess, WifiRxDmaRegisters};
 use crate::radio::phy::PhyChannelWidth;
-use crate::radio::places::{ChipPlaces, RadioPlaces};
-use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
+use crate::radio::places::RadioPlaces;
+use crate::{radio::domain::RadioDomain, radio::partitions::WifiPartition};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
@@ -121,7 +122,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```no_run
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) -> WifiOff {
     ///     let (wifi, ()) = wifi.on(phy, async |_on, mac| (mac.into(), ())).await;
     ///     wifi
@@ -132,7 +133,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, phy: &mut R) {
     ///     let _ = wifi.on(phy, async |_on, _mac| ()).await;
     /// }
@@ -142,7 +143,7 @@ impl<M: RadioPlaces> WifiOff<M> {
     ///
     /// ```compile_fail,E0505
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// use oer_soc_espressif_esp32s31_hal::radio::places::ChipPlaces;
+    /// use oer_soc_espressif_esp32s31_hal::places::ChipPlaces;
     /// async fn powered<R: LendsRadio<Placement = ChipPlaces>>(wifi: WifiOff, mut phy: R) {
     ///     let on = wifi.on(&mut phy, async |_on, mac| (mac.into(), ()));
     ///     drop(phy);

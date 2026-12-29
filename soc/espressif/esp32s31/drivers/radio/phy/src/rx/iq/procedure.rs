@@ -13,7 +13,7 @@ use crate::calibration::estimator::{BinaryWindow, Window};
 use oer_ip_espressif_fe_block::iq_correction::IqCorrection;
 use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, SharedPhyContext};
 
 use super::{
     LoopbackGain, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,

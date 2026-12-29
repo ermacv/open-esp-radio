@@ -4,7 +4,7 @@
 
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::active_power, system::owner::SharedPhyContext, types::PhyBbpllCalibration,
+    radio::owner::SharedPhyContext, radio::phy::active_power, types::PhyBbpllCalibration,
 };
 
 use super::Timer;

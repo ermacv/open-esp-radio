@@ -389,7 +389,7 @@ struct Entered<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -448,7 +448,7 @@ struct Exiting<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -492,7 +492,7 @@ struct Tone<'a, K: ?Sized, R> {
 
 impl<
     K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, K, R>
 {
     type SetUpFault = crate::fault::PhyFault;
@@ -544,7 +544,7 @@ fn await_ready<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
@@ -589,7 +589,7 @@ pub fn tx_dc<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext,
     mode: PhyTxDcMode,
     place: &'a mut TxDc,
     record: &mut crate::record::PhyRecord,

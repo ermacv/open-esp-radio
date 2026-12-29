@@ -232,8 +232,9 @@ only for code proved neutral.
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
 
-`soc/<vendor>/<soc>/hal/src/` groups its modules in `system`, `power`, `peripherals`
-and `radio`; `peripherals` there holds a block's atoms, not its driver.
+`soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`, `radio`
+and `system`, each used by those behind it alone; `peripherals` there holds a block's atoms, not
+its driver.
 `soc/<vendor>/<soc>/drivers/radio/` holds the crates above the HAL's radio atoms: the PHY
 driver, the radio's session and each protocol's driver, which fulfils its
 contract (`ieee80211`).

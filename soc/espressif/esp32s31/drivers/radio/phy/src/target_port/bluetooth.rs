@@ -11,7 +11,7 @@
 //! the machine's it replaces, block for block against the vendor
 //! (`cargo vendor-run registration`).
 
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyContext;
 
 use super::Timer;
 use crate::{

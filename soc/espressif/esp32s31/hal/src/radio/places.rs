@@ -7,31 +7,20 @@
 #![forbid(unsafe_code)]
 
 use oer_ip_espressif_coex_block::registers::clocks as coex;
-use oer_ip_espressif_tsens_block::registers::clocks as sensor;
 use oer_ip_espressif_wifi_bb_block::registers::clocks as baseband;
 use oer_ip_espressif_wifi_mac_block::registers::{clocks, resets};
-use oer_portable_machine_mmio::{At, Instance, Placement, Reaches, ResetBy, StandsOn};
+use oer_portable_machine_mmio::{At, Reaches, ResetBy, StandsOn};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use crate::{
     layouts::DmaWindow,
-    peripherals::temperature_sensor::SensorClocked,
+    peripherals::temperature_sensor::SensorPlaces,
+    places::{ChipPlaces, Places, sealed},
     radio::{
         domain::{WifiPowered, WithCalibration, WithCoexistence},
         ieee80211::registers::{MacResetLine, WifiBus},
     },
 };
-
-pub(crate) mod sealed {
-    /// Only this crate says where the radio's blocks lie.
-    pub trait Sealed {}
-}
-
-/// A place for each instance.
-pub trait Places {
-    /// The placement of the parts of the instance `I`.
-    type At<I: Instance>: Placement;
-}
 
 /// The places of the radio's blocks: [`ChipPlaces`], or a journal's in a test.
 ///
@@ -39,10 +28,10 @@ pub trait Places {
 pub trait RadioPlaces:
     sealed::Sealed
     + Sized
+    + SensorPlaces
     + Places<At<instances::WifiBb> = Self::WifiBb>
     + Places<At<instances::WifiMac> = Self::WifiMac>
     + Places<At<instances::Coex> = Self::Coex>
-    + Places<At<instances::LpTsens> = Self::Sensor>
 {
     /// The placement of the baseband's parts. The clock of its receive block is that of Wi-Fi's
     /// register bus: it runs while the PHY's calibration module holds it, and while a MAC is clocked.
@@ -57,8 +46,6 @@ pub trait RadioPlaces:
         + for<'c> StandsOn<clocks::Bus, WifiPowered<'c, Self>>;
     /// The placement of the coexistence's block, whose clock runs while its module is held.
     type Coex: StandsOn<coex::Function, WithCoexistence>;
-    /// The placement of the temperature sensor, whose clock runs while its supply's guard lives.
-    type Sensor: StandsOn<sensor::Peripheral, SensorClocked>;
     /// The coexistence's blocks that the radio's domain holds at these places.
     type Coexistence: crate::radio::modem::ownership::CoexistenceBlocks<Self::Coex>;
 }
@@ -69,20 +56,10 @@ pub type RadioAnalogBus<P> = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::An
     <P as Places>::At<instances::I2cAnaMstMem>,
 >;
 
-/// The chip's own places, at their fixed addresses.
-pub enum ChipPlaces {}
-
-impl sealed::Sealed for ChipPlaces {}
-
-impl Places for ChipPlaces {
-    type At<I: Instance> = At<I>;
-}
-
 impl RadioPlaces for ChipPlaces {
     type WifiBb = At<instances::WifiBb>;
     type WifiMac = At<instances::WifiMac>;
     type Coex = At<instances::Coex>;
-    type Sensor = At<instances::LpTsens>;
     type Coexistence = oer_soc_espressif_esp32s31_pac::ownership::CoexistencePeripherals;
 }
 
@@ -92,8 +69,6 @@ impl StandsOn<baseband::Bus, WithCalibration> for At<instances::WifiBb> {}
 impl StandsOn<baseband::Bus, WifiBus<'_, At<instances::WifiMac>>> for At<instances::WifiBb> {}
 /// The coexistence module of the modem's clocks holds `CLK_COEX_EN`.
 impl StandsOn<coex::Function, WithCoexistence> for At<instances::Coex> {}
-/// The sensor's supply opens its clock, and closes it at its guard's end.
-impl StandsOn<sensor::Peripheral, SensorClocked> for At<instances::LpTsens> {}
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.
 impl StandsOn<clocks::Mac, WifiPowered<'_, ChipPlaces>> for At<instances::WifiMac> {}
 impl StandsOn<clocks::Bus, WifiPowered<'_, ChipPlaces>> for At<instances::WifiMac> {}

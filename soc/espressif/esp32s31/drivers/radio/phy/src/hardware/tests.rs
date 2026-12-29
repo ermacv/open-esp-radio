@@ -37,7 +37,7 @@ fn image<const N: usize>() -> Image<N> {
 
 /// The entries of [`image`] from the memory's entry `first`, by the HAL's operation.
 fn vendor_bank(
-    hardware: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
+    hardware: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
     first: u8,
     entries: u8,
 ) {
@@ -110,7 +110,7 @@ fn the_bluetooth_bank_is_sixteen_entries_behind_the_wifi_bank() {
 
 /// ROM `phy_reg_init`'s children in its order, over its two parameters.
 fn vendor_register_init(
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::CalibrationAccess,
+    registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::CalibrationAccess,
     parameter_121: GainIndex,
     parameter_120: GainIndex,
 ) {

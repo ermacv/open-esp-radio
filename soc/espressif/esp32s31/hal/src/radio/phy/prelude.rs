@@ -3,7 +3,7 @@
 //! This module contains only semantic operations used before and around the
 //! RF initializer. Numeric MMIO identities stay in the generated PAC.
 
-use crate::{phy_pac_mut, system::owner::SharedPhyAccess};
+use crate::radio::owner::{SharedPhyAccess, phy_pac_mut};
 
 /// Configure the fixed ESP32-S31 40 MHz crystal-derived tick value.
 ///

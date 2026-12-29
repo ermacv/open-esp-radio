@@ -1,7 +1,7 @@
 #![no_std]
 use core::mem::MaybeUninit;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
-use oer_soc_espressif_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
+use oer_soc_espressif_esp32s31_hal::radio::partitions::{ProtocolPartitions, RadioHardware};
 use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, wait::WaitTally,

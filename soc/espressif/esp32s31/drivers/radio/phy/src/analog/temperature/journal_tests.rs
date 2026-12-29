@@ -5,7 +5,7 @@
 //! outside the table and the bound, read from the models and the record.
 
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SensedHardware;
 use std::vec::Vec;
 
 use oer_ip_espressif_fe_model::pbus::PbusScript;
@@ -152,7 +152,7 @@ fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, st
             }
             Step::ReadCode => {
                 counter.label("phy_tsens_temp_read_local: the code's read");
-                oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess::temperature_code(
+                oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess::temperature_code(
                     hardware,
                 );
                 true

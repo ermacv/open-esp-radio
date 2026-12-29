@@ -464,7 +464,7 @@ pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 // early console record waits for room. A faster CPU waits shorter.
 const _: () = {
     let deadline = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration();
-    let record = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST;
+    let record = oer_soc_espressif_esp32s31_hal::system::boot::EARLY_RECORD_LONGEST;
     if !deadline
         .saturating_add(record)
         .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
@@ -493,8 +493,8 @@ const STAGING_OF_A_KIB: Duration = Duration::from_micros(85);
 /// at the slowest rate of the CPU before the boot sets its clock up and at that clock after.
 pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
     use oer_soc_espressif_esp32s31_hal::{
-        peripherals::usb_serial_jtag::{EARLY_RECORD_LONGEST, early_record_at},
         system::boot::{BOOT_BUDGET, CpuProfile},
+        system::boot::{EARLY_RECORD_LONGEST, early_record_at},
     };
     use oer_soc_espressif_family_platform_bootstrap::line::Line;
     let slow = Line::CpuClock.before();

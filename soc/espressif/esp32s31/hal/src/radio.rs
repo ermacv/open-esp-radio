@@ -5,5 +5,7 @@
 pub mod domain;
 pub mod ieee80211;
 pub mod modem;
+pub mod owner;
+pub mod partitions;
 pub mod phy;
 pub mod places;

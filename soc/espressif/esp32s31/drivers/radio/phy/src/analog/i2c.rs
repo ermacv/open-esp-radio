@@ -13,7 +13,7 @@
 //! installed around those ROM leaves. Neither oracle is linked into the
 //! firmware.
 
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
 
 pub(crate) use oer_soc_espressif_esp32s31_hal::analog_i2c::{self, Address, Field};
 
