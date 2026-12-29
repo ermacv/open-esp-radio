@@ -7,7 +7,7 @@ use oer_ip_espressif_ecc_block::{
     split,
 };
 use oer_portable_machine_mmio::{Block, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{JournalLog, Region, RunInstant};
+use oer_portable_machine_model::{JournalLog, Region, RunDuration, RunInstant};
 use oer_portable_values_address_space::Address;
 
 use super::{Ecc, Ending, NO_ANSWER, Pace, arithmetic::ZERO};
@@ -121,12 +121,12 @@ fn log(pace: Pace) -> Log {
 }
 
 /// Lets the hardware run for `micros`.
-fn pass(log: &Log, micros: u32) {
-    log.time().advance(micros);
+fn pass(log: &Log, micros: u64) {
+    log.time().advance(RunDuration::from_micros(micros));
 }
 
 fn now(log: &Log) -> RunInstant {
-    RunInstant::from_micros(u64::from(log.time().now()))
+    log.time().now()
 }
 
 /// The answer in `Px` and `Py`.

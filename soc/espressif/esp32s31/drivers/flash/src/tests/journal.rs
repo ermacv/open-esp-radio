@@ -19,7 +19,7 @@ use oer_portable_machine_model::{
     Write, offset,
 };
 use oer_portable_values_address_space::Offset;
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Completion as CommandEnd, Core, Fetch};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -157,8 +157,8 @@ struct Stand {
     direct_good: Cell<u16>,
     /// The timings applied since the driver's sweep began.
     applied: Cell<u32>,
-    /// The command port's transactions: each one's address and input bits.
-    transactions: Cell<Vec<(u32, u32)>>,
+    /// The command port's transactions: each one's address and the last bit of its input.
+    transactions: Cell<Vec<(u32, Option<Index<1024>>)>>,
 }
 
 impl Stand {
@@ -278,7 +278,7 @@ impl Answers for Stand {
         }
         if let Some(started) = self.port.written(write) {
             let mut transactions = self.transactions.take();
-            transactions.push((started.address, started.input_bits));
+            transactions.push((started.address, started.input));
             self.transactions.set(transactions);
             self.port.load(Some(self.direct(started.address)));
         }
@@ -870,7 +870,11 @@ fn a_read_sends_the_boot_s_read_once_per_sixty_four_bytes() {
     assert_eq!(read_words(&board, 0x100, 40), Ok(expected));
     assert_eq!(
         board.log.answers().transactions.take(),
-        [(0x100, 512), (0x140, 512), (0x180, 256)]
+        [
+            (0x100, Some(Index::constant::<511>())),
+            (0x140, Some(Index::constant::<511>())),
+            (0x180, Some(Index::constant::<255>()))
+        ]
     );
     // Up to the flash's last word.
     assert_eq!(
@@ -1058,12 +1062,13 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     assert!(board.spi0_view().read_spi_mem_ctrl().spi_mem_fdummy_rin());
     // The prefix and the region before the clock moves, then the prefix
     // at each candidate.
-    let prefix = [(0, 512), (64, 512)];
+    let read = Some(Index::constant::<511>());
+    let prefix = [(0, read), (64, read)];
     let mut expected = prefix.to_vec();
     expected.extend(
         (REGION_ADDRESS..REGION_ADDRESS + 16 * TUNING_PAGE_BYTES)
             .step_by(64)
-            .map(|address| (address, 512)),
+            .map(|address| (address, read)),
     );
     for _ in TIMINGS {
         expected.extend(prefix);

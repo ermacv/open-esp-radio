@@ -8,8 +8,9 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
-use oer_portable_time_values::Duration;
+use oer_portable_machine_model::{
+    Access, AsWritten, Direction, JournalLog, Region, RunDuration, Unmarked,
+};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
@@ -29,7 +30,7 @@ type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlacement<'l, Model, Unmarked>;
 type TestRun<'l> = MacRun<Placement<'l>, Silent>;
 
-const READY: BusyFor = BusyFor::Time(Duration::from_micros(3));
+const READY: BusyFor = BusyFor::Time(RunDuration::from_micros(3));
 
 /// `body` over the parts of a run on a fresh journal whose words are `fill`.
 fn over<R>(

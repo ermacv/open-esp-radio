@@ -3,7 +3,7 @@
 
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Block, Fence, Placement, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{AsWritten, JournalLog, Read, compare_runs};
+use oer_portable_machine_model::{AsWritten, JournalLog, Read, RunDuration, compare_runs};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
 use oer_portable_time_values::Duration;
 
@@ -284,10 +284,10 @@ fn writes(log: &Active) -> usize {
 #[test]
 fn a_quiet_asks_once_and_waits_until_the_mac_is_idle() {
     for (busy, least) in [(0, 25), (12, 25), (20, 25), (30, 35), (39, 44)] {
-        quieted(BusyFor::Time(Duration::from_micros(busy)), |log, mac| {
+        quieted(BusyFor::Time(RunDuration::from_micros(busy)), |log, mac| {
             assert_eq!(mac.quiet(log), Ok(()), "busy for {busy}");
             assert_eq!(writes(log), 1);
-            let passed = log.time().now();
+            let passed = log.time().now().as_micros();
             assert!(passed >= least, "busy for {busy}: over at {passed}");
             // The bound, and the samples that begin the three settles.
             assert!(passed <= 45 + 6, "busy for {busy}: over at {passed}");
@@ -304,11 +304,11 @@ fn a_quiet_and_its_release_leave_the_control_word_as_it_was() {
         let limit = SettleLimit::new(Duration::from_micros(micros));
         hold(Settle::new(limit.expect("a settle's length"), log));
     }
-    let made = quieted(BusyFor::Time(Duration::ZERO), |log, mac| {
+    let made = quieted(BusyFor::Time(RunDuration::ZERO), |log, mac| {
         mac.quiet(log).expect("the MAC goes idle");
         mac.release_stop_without_power_save();
     });
-    let expected = quieted(BusyFor::Time(Duration::ZERO), |log, mac| {
+    let expected = quieted(BusyFor::Time(RunDuration::ZERO), |log, mac| {
         mac.request_stop_without_power_save();
         held(log, 20);
         // The activity read when the hold ends: a MAC idle then is not
@@ -329,7 +329,7 @@ fn a_mac_that_stays_busy_is_told_within_the_bound() {
         let busy = mac.quiet(log).expect_err("the MAC stays busy");
         assert!(!busy.activity.is_idle());
         assert_ne!(busy.activity.number(), 0);
-        assert!(log.time().now() <= 40 + 5);
+        assert!(log.time().now().as_micros() <= 40 + 5);
         assert_eq!(writes(log), 1);
     });
 }

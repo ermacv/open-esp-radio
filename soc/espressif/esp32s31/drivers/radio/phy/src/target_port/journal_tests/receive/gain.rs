@@ -14,6 +14,7 @@ use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::pbus::Published;
+use oer_portable_time_values::Duration;
 
 mod memory;
 
@@ -254,7 +255,7 @@ fn shared_field<A: Answers>(
             .expect("a host serves it")
             .place(value)
             .expect("within the field"),
-        poll(counter, 20),
+        poll(counter, Duration::from_micros(20)),
     )
     .map_err(|_| counter.ran_out())
 }
@@ -277,7 +278,7 @@ fn estimate<A: Answers>(
             ready = true;
             break;
         }
-        settle(counter, 1);
+        settle(counter, Duration::from_micros(1));
     }
     if ready {
         let _run = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
@@ -336,7 +337,7 @@ fn search<A: Answers>(
                 if let Some(level) = level {
                     forced(counter, hardware, &[(Bb, Second, *level)])?;
                 }
-                settle(counter, 10);
+                settle(counter, Duration::from_micros(10));
                 minimum(counter, hardware, estimates)?;
             }
         }
@@ -390,14 +391,14 @@ fn bank_set_up<A: Answers>(
         .set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Enabled);
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
         .start_channel_switch(oer_portable_values_bounded::Index::constant::<84>());
-    settle(counter, 1);
+    settle(counter, Duration::from_micros(1));
     oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
         .clear_channel_switch();
-    settle(counter, 10);
+    settle(counter, Duration::from_micros(10));
     let mut ready = false;
     for sample in 0..10_000 {
         if sample != 0 {
-            settle(counter, 1);
+            settle(counter, Duration::from_micros(1));
         }
         if oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .frequency_ready()

@@ -9,6 +9,7 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
+use oer_portable_bus_contracts_command_port::Dummy;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{
@@ -512,7 +513,7 @@ fn read(address: u8) -> Transaction {
         command: Some(Command::ModeRegisterRead),
         address: u32::from(address),
         output: 0,
-        dummy_cycles: 16,
+        dummy: Dummy::constant::<16>(),
     }
 }
 
@@ -551,7 +552,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         command: Some(Command::ModeRegisterWrite),
         address: u32::from(address),
         output: u32::from(u16::from_le_bytes(pair)),
-        dummy_cycles: 0,
+        dummy: Dummy::None,
     };
     let commands: Vec<_> = transactions
         .iter()
@@ -573,18 +574,18 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     // cycles (esp_psram_impl_ap_oct.c:31-33); a write waits none.
     let dummies: Vec<_> = transactions
         .iter()
-        .map(|transaction| (transaction.command, transaction.dummy_cycles))
+        .map(|transaction| (transaction.command, transaction.dummy))
         .collect();
     assert_eq!(
         dummies,
         [
-            (read(0).command, read(0).dummy_cycles),
-            (write(0, [0, 0]).command, write(0, [0, 0]).dummy_cycles),
-            (read(4).command, 16),
-            (write(4, [0, 0]).command, 0),
-            (read(8).command, 16),
-            (write(8, [0, 0]).command, 0),
-            (read(2).command, 16),
+            (read(0).command, read(0).dummy),
+            (write(0, [0, 0]).command, write(0, [0, 0]).dummy),
+            (read(4).command, Dummy::constant::<16>()),
+            (write(4, [0, 0]).command, Dummy::None),
+            (read(8).command, Dummy::constant::<16>()),
+            (write(8, [0, 0]).command, Dummy::None),
+            (read(2).command, Dummy::constant::<16>()),
         ]
     );
     // The input word is read once a mode register read, never after a
@@ -1374,11 +1375,11 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
             .model
             .transactions()
             .into_iter()
-            .map(|one| (one.command.unwrap(), one.address, one.dummy_cycles))
+            .map(|one| (one.command.unwrap(), one.address, one.dummy))
             .collect();
         // Two blocks of 128 octets: four transactions of 64.
         let writes: Vec<_> = (0..4)
-            .map(|half| (Command::SyncWrite, 64 * half, 16))
+            .map(|half| (Command::SyncWrite, 64 * half, Dummy::constant::<16>()))
             .collect();
         assert_eq!(commands[8..12], writes);
         let reads = &commands[12..];
@@ -1387,7 +1388,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
                 .iter()
                 .all(|(command, at, dummy)| *command == Command::SyncRead
                     && at % 64 == 0
-                    && *dummy == 34)
+                    && *dummy == Dummy::constant::<34>())
         );
         // Every good point is read whole, a bad one to its first error, each behind a read for
         // nothing; and one more stands behind the change to the point taken.

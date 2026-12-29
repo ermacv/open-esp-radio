@@ -140,7 +140,7 @@ fn on<T, S: AnalogSpace>(
     Run {
         result,
         record,
-        micros: u64::from(log.time().now()),
+        micros: log.time().now().as_micros(),
         delays,
         log,
     }
@@ -198,7 +198,7 @@ fn stuck(command: usize) -> Devices<AnalogAsWritten> {
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
-const OBSERVATION: u64 = 20;
+const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// `byte` read by the bus's byte read, its wait the observation's.
 fn read_byte<S: AnalogSpace>(
@@ -828,7 +828,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
             write_field(counter, hardware, CHARGE_PUMP_CALIBRATION_PULSE, 1);
             counter.label("phy_rfpll_chgp_cal: the lock, each read after 20 µs");
             for _ in 0..3 {
-                settle(counter, 20);
+                settle(counter, Duration::from_micros(20));
                 read_field(counter, hardware, CHARGE_PUMP_LOCK_STATUS);
             }
             counter.label("phy_rfpll_chgp_cal: the result, the enable, the value");

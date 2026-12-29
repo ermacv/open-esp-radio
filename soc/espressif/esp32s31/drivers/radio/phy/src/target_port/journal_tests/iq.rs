@@ -37,6 +37,7 @@ use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_portable_machine_model::{Answers, AsWritten};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use std::vec::Vec;
@@ -259,7 +260,7 @@ fn vendor_dc_offset<A: Answers>(
             {
                 break 'run false;
             }
-            settle(counter, 10);
+            settle(counter, Duration::from_micros(10));
             if !vendor_estimate(counter, hardware, 0x0fa0, ready, |hardware| {
                 let _accumulators = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
                     .read_dc_iq_accumulators();

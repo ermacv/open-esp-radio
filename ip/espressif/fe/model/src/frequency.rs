@@ -11,6 +11,7 @@ use core::cell::Cell;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use oer_ip_espressif_fe_block::frequency::FrequencyMemoryAddress;
 use oer_ip_espressif_fe_block::registers::{
     Frequency, SIZE, frequency_control, frequency_memory_data, frequency_memory_read_control,
     frequency_memory_read_result, frequency_parameter_1_status, i2c_number_control,
@@ -142,19 +143,19 @@ impl FrequencySynthesizer {
     }
 
     /// The word stored at `address`, none if none was.
-    pub fn word(&self, address: u16) -> Option<MemoryWord> {
+    pub fn word(&self, address: FrequencyMemoryAddress) -> Option<MemoryWord> {
         let memory = self.memory.take();
-        let word = memory.get(&address).copied();
+        let word = memory.get(&address.get()).copied();
         self.memory.set(memory);
         word
     }
 
     /// Every word stored, by address in ascending order.
-    pub fn words(&self) -> Vec<(u16, MemoryWord)> {
+    pub fn words(&self) -> Vec<(FrequencyMemoryAddress, MemoryWord)> {
         let memory = self.memory.take();
         let words = memory
             .iter()
-            .map(|(&address, &word)| (address, word))
+            .filter_map(|(&address, &word)| Some((FrequencyMemoryAddress::new(address)?, word)))
             .collect();
         self.memory.set(memory);
         words
@@ -196,7 +197,10 @@ impl FrequencySynthesizer {
         let record = u16::from(control.channel_index())
             .checked_mul(RECORD_BYTES)?
             .checked_add(FIRST_RECORD)?;
-        let word = |at: u16| Some(self.word(record.checked_add(at)?)?.data.to_le_bytes());
+        let word = |at: u16| {
+            let address = FrequencyMemoryAddress::new(record.checked_add(at)?)?;
+            Some(self.word(address)?.data.to_le_bytes())
+        };
         let [cap_low, cap_high, sdm_low, _] = word(0)?;
         let [lower_middle, upper_middle, most_significant, _] = word(3)?;
         let [duty, ..] = word(6)?;
@@ -222,7 +226,7 @@ impl FrequencySynthesizer {
     }
 
     /// The address the control word as last written carries.
-    fn address(&self) -> Option<u16> {
+    fn address(&self) -> Option<FrequencyMemoryAddress> {
         let control = self.control.get()?;
         let mut words = [0; FE_WORDS];
         let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
@@ -235,7 +239,7 @@ impl FrequencySynthesizer {
             U32::<MEMORY_ADDRESS_HIGH_WIDTH>::ZERO
         };
         let address = high.place::<MEMORY_ADDRESS_LOW_WIDTH>(control.memory_address_low().get());
-        u16::try_from(address).ok()
+        FrequencyMemoryAddress::new(u16::try_from(address).ok()?)
     }
 
     /// Told of `write`: a write of the control, the data, the number
@@ -257,7 +261,7 @@ impl FrequencySynthesizer {
                         return;
                     };
                     let mut memory = self.memory.take();
-                    memory.insert(address, self.data.get());
+                    memory.insert(address.get(), self.data.get());
                     self.memory.set(memory);
                 }
             }

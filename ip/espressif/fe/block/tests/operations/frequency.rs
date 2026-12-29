@@ -120,14 +120,14 @@ fn a_written_word_is_stored_at_its_address_with_its_mode() {
         log.answers().frequency.words(),
         [
             (
-                0x0a5,
+                FrequencyMemoryAddress::new(0x0a5).expect("in the memory"),
                 MemoryWord {
                     data: 0x43,
                     mode: 3
                 }
             ),
             (
-                ADDRESS,
+                address(),
                 MemoryWord {
                     data: 0x12_3456,
                     mode: 7
@@ -456,7 +456,10 @@ fn a_written_word_of_each_kind_is_its_fields_in_the_data_field() {
             });
             assert_eq!(
                 log.answers().frequency.words(),
-                [(0x5a5, MemoryWord { data, mode: 7 })]
+                [(
+                    FrequencyMemoryAddress::new(0x5a5).expect("in the memory"),
+                    MemoryWord { data, mode: 7 }
+                )]
             );
         }
     }

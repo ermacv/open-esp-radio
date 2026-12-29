@@ -22,7 +22,8 @@ use oer_ip_espressif_fe_model::transmit_dc_offset::Measurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcMeasurement;
 use oer_ip_espressif_fe_model::transmit_dc_offset::TxDcScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region, RunDuration};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
@@ -318,7 +319,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware).reset_module();
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
             .set_hardware_control(PhyFrequencyControl::Software);
-        crate::journal_runs::settle(log, 2);
+        crate::journal_runs::settle(log, Duration::from_micros(2));
         for host in [Host::Host0, Host::Host1] {
             assert!(!hal_i2c::sample_master_reset_busy(hardware, host));
         }
@@ -352,7 +353,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
             analog_master(hardware),
             bus::routed(hal_i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
                 .expect("a host serves the block"),
-            crate::journal_runs::poll(log, 20),
+            crate::journal_runs::poll(log, Duration::from_micros(20)),
         )
         .expect("the host idles");
         oer_soc_espressif_esp32s31_hal::radio::phy::front_end_frequency(hardware)
@@ -448,7 +449,7 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     assert_eq!(answer, Ok(()));
     // The wait's settle reads the counter as it goes: at least its two
     // microseconds.
-    assert!(log.time().now().wrapping_sub(start) >= 2);
+    assert!(log.time().now().saturating_duration_since(start) >= RunDuration::from_micros(2));
 }
 
 /// A master that stays busy after its pulse is given up on after a thousand samples, a

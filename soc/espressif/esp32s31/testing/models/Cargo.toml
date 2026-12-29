@@ -21,6 +21,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
+oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

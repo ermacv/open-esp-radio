@@ -17,6 +17,7 @@ use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -98,7 +99,7 @@ fn stored(frequency: &FrequencySynthesizer) -> Vec<(u16, u32, u8)> {
     frequency
         .words()
         .into_iter()
-        .map(|(address, word)| (address, word.data, word.mode))
+        .map(|(address, word)| (address.get(), word.data, word.mode))
         .collect()
 }
 
@@ -175,7 +176,7 @@ fn the_table_writes_each_record_s_three_words_entry_by_entry() {
     let frequency = &log.answers().fe.frequency;
     let data = |address: u16| {
         frequency
-            .word(address)
+            .word(FrequencyMemoryAddress::new(address).expect("in the memory"))
             .expect("the procedure stored the word")
             .data
     };
@@ -440,7 +441,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         // parameter bit in the outer two.
         let at = |address: u16| {
             frequency
-                .word(address)
+                .word(FrequencyMemoryAddress::new(address).expect("in the memory"))
                 .map(|word| (address, word.data, word.mode))
         };
         assert_eq!(at(9), Some((9, 0x0087_0063, 7)));
@@ -747,7 +748,7 @@ type JournalHardware<'h, 'a, S = Snapshot> = SensedHardware<
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
-const OBSERVATION: u64 = 20;
+const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's cold publication over the snapshot's three bytes, the
 /// parameter bit set (`phy_param[0x1af]` = 1), as the HAL's operations.

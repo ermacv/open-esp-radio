@@ -8,7 +8,8 @@ use oer_ip_espressif_fe_model::frequency::FrequencyReadiness;
 use oer_ip_espressif_fe_model::frequency::FrequencySynthesizer;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Access, AsWritten, Entry, JournalLog};
+use oer_portable_machine_model::{Access, AsWritten, Entry, JournalLog, RunInstant};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -595,12 +596,11 @@ fn the_direct_frequency_ends_done_or_at_the_command_that_ran_out() {
     assert_eq!(out.result, Err(PhyFault));
 }
 
-/// What a table run ended in: its result, its record, the microseconds its
-/// counter moved, and its accesses.
+/// What a table run ended in: its result, its record, when it ended, and its accesses.
 fn table(
     frequency: TableFrequency,
     ready: FrequencyReadiness,
-) -> (Result<(), PhyFault>, PhyRecord, u32, Vec<Access>) {
+) -> (Result<(), PhyFault>, PhyRecord, RunInstant, Vec<Access>) {
     let mut log = JournalLog::new(ready_as(idle(), ready));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = &log;
@@ -628,7 +628,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         (FrequencyReadiness::After(samples), false),
         (FrequencyReadiness::Never, false),
     ] {
-        let (result, record, micros, accesses) = table(table_frequency!(6), ready);
+        let (result, record, ended, accesses) = table(table_frequency!(6), ready);
         if done {
             assert_eq!((result, record), (Ok(()), PhyRecord::CLEAN), "{ready:?}");
         } else {
@@ -644,8 +644,8 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         // The switch's two settles and a settle between each two samples,
         // each past its limit by its last sample.
         assert!(
-            u64::from(micros) <= 1 + 10 + 9_999 + u64::from(samples) * SAMPLE_PAST + 1,
-            "{ready:?}: {micros} µs"
+            ended.as_micros() <= 1 + 10 + 9_999 + u64::from(samples) * SAMPLE_PAST + 1,
+            "{ready:?}: {ended:?}"
         );
     }
     // A frequency not ready leaves the NRX unset: fewer accesses than done.
@@ -699,10 +699,14 @@ fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
 fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before_the_first() {
     // On a counter a microsecond a sample each settle ends a sample past
     // its limit: the switch's 1 µs and 10 µs, then 1 µs a busy sample.
-    let at_once = u64::from(table(table_frequency!(6), FrequencyReadiness::After(0)).2);
+    let at_once = table(table_frequency!(6), FrequencyReadiness::After(0))
+        .2
+        .as_micros();
     assert_eq!(at_once, 1 + 10 + 2 * SAMPLE_PAST);
     for busy in [1, 5, 40] {
-        let micros = u64::from(table(table_frequency!(6), FrequencyReadiness::After(busy)).2);
+        let micros = table(table_frequency!(6), FrequencyReadiness::After(busy))
+            .2
+            .as_micros();
         assert_eq!(
             micros - at_once,
             u64::from(busy) * (1 + SAMPLE_PAST),
@@ -752,7 +756,7 @@ type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner:
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
-const OBSERVATION: u64 = 20;
+const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's direct run of [`REQUEST`] over [`Synthesizer::SHORT`]'s
 /// bytes, as the HAL's operations with literal bytes and the vendor's
@@ -867,7 +871,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     field(hardware, RESTART_LOW, 1);
     field(hardware, RESTART_HIGH, 1);
     counter.label("phy_wait_rfpll_cal_end: 20 µs, the lock read");
-    settle(counter, 20);
+    settle(counter, Duration::from_micros(20));
     read(hardware, LOCK_STATUS);
     counter.label("phy_read_pll_cap: the low byte, then the ninth bit");
     let _low = analog_bus::read_byte(
@@ -883,13 +887,13 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         let [low, high] = candidate.to_le_bytes();
         byte(hardware, capacitor_low::ADDRESS, low);
         field(hardware, CAPACITOR_HIGH, high & 1);
-        settle(counter, 5);
+        settle(counter, Duration::from_micros(5));
         read(hardware, SEARCH_STATUS);
     }
     counter.label("phy_rfpll_cap_init_cal_new: the final code");
     byte(hardware, capacitor_low::ADDRESS, 0xfe);
     field(hardware, CAPACITOR_HIGH, 1);
-    settle(counter, 5);
+    settle(counter, Duration::from_micros(5));
 }
 
 #[test]
@@ -983,7 +987,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         let [candidate_low, high] = candidate.to_le_bytes();
         low(hardware, candidate_low);
         field(hardware, CAPACITOR_HIGH, high & 1);
-        settle(counter, 5);
+        settle(counter, Duration::from_micros(5));
         read(hardware, SEARCH_STATUS);
     }
     counter.label("phy_rfpll_cap_init_cal_track: the final code, no settle");
