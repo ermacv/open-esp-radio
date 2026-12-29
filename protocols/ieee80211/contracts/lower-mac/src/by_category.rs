@@ -46,6 +46,19 @@ impl<V> ByCategory<V> {
         }
     }
 
+    /// A map whose every value is `value`.
+    pub const fn of_each(value: V) -> Self
+    where
+        V: Copy,
+    {
+        Self {
+            best_effort: value,
+            background: value,
+            video: value,
+            voice: value,
+        }
+    }
+
     /// The value of `category`.
     pub const fn at(&self, category: WmmAccessCategory) -> &V {
         match category {
