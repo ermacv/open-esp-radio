@@ -515,12 +515,29 @@ pub struct ReadinessPolls {
 
 /// The PHY's diagnostic record after an operation (the PHY's
 /// `record::PhyRecord`): how many of its hardware's waits ran out since the
-/// registration began, saturating, and the last one's site and
-/// transaction. Its searches are [`PhySearches`]'s.
+/// registration began, saturating, the last one's site and
+/// transaction, and whether a start found the analog master busy. Its searches are [`PhySearches`]'s.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PhyRecord {
     pub count: u16,
     pub last: Option<ExhaustedWait>,
+    /// The last start that found the analog master busy before its own first
+    /// command, if one did (`record::MasterFound`).
+    pub busy_master: Option<BusyMaster>,
+}
+
+/// A host of the analog master that a start found busy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BusyMaster {
+    pub site: WaitSite,
+    pub host: MasterHost,
+}
+
+/// The analog master's hosts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum MasterHost {
+    Host0,
+    Host1,
 }
 
 /// The PHY record's searches, the answer to [`PhySearches`]: read from the

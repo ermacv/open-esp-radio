@@ -343,14 +343,22 @@ fn the_wake_s_master_reset_pulses_no_idle_host() {
 }
 
 /// Hosts busy for the run's first microsecond: the first is pulsed and
-/// waited for, the second, read after it, is idle and left.
+/// waited for, the second, read after it, is idle and left. The record keeps
+/// the host, though the pulse freed it.
 #[test]
 fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
     assert_eq!(
         master_reset(HostIdle::After(
             oer_portable_time_values::Duration::from_micros(1)
         )),
-        (Ok(()), 1, crate::record::PhyRecord::CLEAN)
+        (Ok(()), 1, {
+            let mut record = crate::record::PhyRecord::CLEAN;
+            record.master_found_busy(
+                crate::record::WaitSite::WakeMasterReset,
+                oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0,
+            );
+            record
+        })
     );
 }
 
@@ -408,7 +416,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 }),
                 Ok(())
             );
-            assert_eq!(record, crate::record::PhyRecord::CLEAN);
+            assert_eq!(record.waits(), crate::record::Waits::Clean);
         },
         |log| {
             on(log, |counter, hardware| {

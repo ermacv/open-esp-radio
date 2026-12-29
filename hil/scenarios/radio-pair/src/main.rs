@@ -512,9 +512,16 @@ pub(crate) fn console_not_as_reset(readings: &[service::Reading]) -> Vec<String>
         .collect()
 }
 
-/// Whether the PHY's record is clean: no wait of its hardware ran out.
-/// Otherwise the count and the last one's site and transaction.
+/// Whether the PHY's record is clean: no wait of its hardware ran out, and no
+/// start found the analog master busy with what was before it. Otherwise the
+/// count and the last one's site and transaction, or the host.
 pub(crate) fn phy_clean(record: PhyRecord) -> Result<(), String> {
+    if let Some(busy) = record.busy_master {
+        return Err(format!(
+            "the analog master was busy at a start, {busy:?}; {} waits ran out, the last {:?}",
+            record.count, record.last
+        ));
+    }
     match record.last {
         None if record.count == 0 => Ok(()),
         last => Err(format!(
@@ -1022,11 +1029,28 @@ mod tests {
                 site: service::WaitSite::ColdOpenI2c,
                 transaction: service::Transaction::SdmStable,
             }),
+            busy_master: None,
         });
         let message = failed.expect_err("a wait ran out");
         assert!(message.contains("2 waits"), "{message}");
         assert!(message.contains("ColdOpenI2c"), "{message}");
         assert!(message.contains("SdmStable"), "{message}");
+    }
+
+    /// A start that found the analog master busy fails, though its pulse freed the
+    /// host and no wait ran out.
+    #[test]
+    fn a_master_found_busy_fails_naming_its_start() {
+        let failed = phy_clean(PhyRecord {
+            busy_master: Some(service::BusyMaster {
+                site: service::WaitSite::RegistrationMasterReset,
+                host: service::MasterHost::Host1,
+            }),
+            ..PhyRecord::default()
+        });
+        let message = failed.expect_err("a host was busy");
+        assert!(message.contains("RegistrationMasterReset"), "{message}");
+        assert!(message.contains("Host1"), "{message}");
     }
 
     /// The harness refuses a run whose scenario names a case in two groups.

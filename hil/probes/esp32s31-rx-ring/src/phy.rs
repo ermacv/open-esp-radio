@@ -11,7 +11,7 @@ use oer_ip_espressif_tsens_driver::Powered;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer as AppTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
-    PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
+    MasterFound, PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
@@ -154,6 +154,20 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
                 Transaction::TxDcReady => service::Transaction::TxDcReady,
             },
         }),
+        busy_master: match record.master() {
+            MasterFound::Idle => None,
+            MasterFound::Busy { last, .. } => Some(service::BusyMaster {
+                site: site_of(last.site),
+                host: match last.host {
+                    oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0 => {
+                        service::MasterHost::Host0
+                    }
+                    oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host1 => {
+                        service::MasterHost::Host1
+                    }
+                },
+            }),
+        },
     }
 }
 
