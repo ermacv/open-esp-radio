@@ -12,7 +12,7 @@ result, and once a day on `main` beside the images' sizes.
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
-| `port` | The cases over the ESP32-S31's own port: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `chip` | The cases over the ESP32-S31's own port: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
 ## The cases

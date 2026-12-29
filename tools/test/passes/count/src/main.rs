@@ -1,4 +1,4 @@
-//! `cargo passes`: the passes of `oer-tools-test-passes-program`, compiled as an image is, and those of `oer-tools-test-passes-port` over the chip's own port, run on
+//! `cargo passes`: the passes of `oer-tools-test-passes-program`, compiled as an image is, and those of `oer-tools-test-passes-chip` over the chip's own port, run on
 //! the evaluator and counted in instructions: each case, the engine's steps, and its functions
 //! with the lines of the code's cache that each takes. With `--against` a checkout of another
 //! revision is counted beside it. A report: no number fails.

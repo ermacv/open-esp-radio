@@ -1,5 +1,5 @@
 [package]
-name = "oer-tools-test-passes-port"
+name = "oer-tools-test-passes-chip"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish = false
 description = "Passes of the data engine over the ESP32-S31's own port, built for the chip's processor to be counted in instructions over models of its devices"
 
 [[bin]]
-name = "oer-tools-test-passes-port"
+name = "oer-tools-test-passes-chip"
 path = "src/main.rs"
 test = false
 bench = false

@@ -2,7 +2,6 @@
 //! its flags and the harts' extensions, by the pipeline's own functions. It is linked by the
 //! toolchain's linker, for it is no image: nothing places it and nothing checks its stacks.
 
-use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
 use oer_build_chip_facts::MisalignedAccess;
@@ -32,14 +31,14 @@ impl Of {
     const fn package(self) -> &'static str {
         match self {
             Self::Model => "oer-tools-test-passes-program",
-            Self::Chip => "oer-tools-test-passes-port",
+            Self::Chip => "oer-tools-test-passes-chip",
         }
     }
 
     const fn folder(self) -> &'static str {
         match self {
             Self::Model => "tools/test/passes/program",
-            Self::Chip => "tools/test/passes/port",
+            Self::Chip => "tools/test/passes/chip",
         }
     }
 }
@@ -49,7 +48,7 @@ impl Of {
 /// no address is looked up in a table of code. No descriptor lies where the bits that the MAC keeps
 /// of an address are nought, which it reads as none. Each has a segment of its own,
 /// for between them and the program lie the registers.
-const PORT: &str = "SECTIONS {
+const LAYOUT: &str = "SECTIONS {
   .dma.bss 0x2f001000 (NOLOAD) : AT(0x2f001000) { *(.dma.bss .dma.bss.*) }
   .passes.stacks 0x2f100000 (NOLOAD) : AT(0x2f100000) {
     __runtime_stack_hart0_guard_start = .;
@@ -99,14 +98,19 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         .ok_or("the toolchain's LLD lies in no directory")?
         .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
     let cache: PathBuf = root.join("target/passes");
+    let level = Level::Size.profile();
+    let elf = cache.join(&target).join(level).join(of.package());
     let mut own = Vec::new();
     if of == Of::Chip {
-        // Cargo links anew where an argument changed, and does not read the script: its name has its text.
-        let mut text = std::hash::DefaultHasher::new();
-        PORT.hash(&mut text);
-        let script = cache.join(format!("port-{:016x}.ld", text.finish()));
+        let script = cache.join("chip.ld");
         std::fs::create_dir_all(&cache)?;
-        std::fs::write(&script, PORT)?;
+        // Cargo reads no script of the link: behind another one the program is made anew, for it is not there.
+        if std::fs::read_to_string(&script).ok().as_deref() != Some(LAYOUT) {
+            if elf.exists() {
+                std::fs::remove_file(&elf)?;
+            }
+            std::fs::write(&script, LAYOUT)?;
+        }
         own.extend([
             "-C".to_owned(),
             format!("link-arg=-T{}", script.display()),
@@ -122,7 +126,6 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         &Instrumentation::default(),
         TargetFeatures::of(&profile.facts.isa, profile.facts.misaligned_access, &target)?,
     )?;
-    let level = Level::Size.profile();
     let mut command = cargo::command(parent);
     command
         .current_dir(root)
@@ -135,7 +138,6 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     oer_os_process::run(parent, &mut command)?;
-    let elf = cache.join(&target).join(level).join(of.package());
     let elf = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;
     Ok(Some(Program {
         elf,

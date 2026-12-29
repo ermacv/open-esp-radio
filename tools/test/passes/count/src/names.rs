@@ -94,7 +94,7 @@ pub(crate) fn writer(path: &str) -> Writer {
     const AROUND: [&str; 4] = [
         "oer_protocols_ieee80211_testing_model",
         "oer_tools_test_passes_program",
-        "oer_tools_test_passes_port",
+        "oer_tools_test_passes_chip",
         "emballoc",
     ];
     let package = path.split("::").next().unwrap_or("");
