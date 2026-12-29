@@ -5,8 +5,9 @@ which it can be read. It names no chip. The unit's block (`../block`) has the wo
 the vendor's two waits; a chip gives what the sensor stands on as the block's `Supply`: its clock,
 its reset and the analog side. On the ESP32-S31 it is the HAL's `SensorSupply`.
 
-- `TemperatureSensor` is the sensor off with what it stands on. Taking it writes the
-  switch-off once: the words lie in the LP domain, which keeps them over a program's reset.
+- `TemperatureSensor` is the sensor off with what it stands on. Taking it opens the sensor's clock
+  and writes the switch-off once, which shuts it: the words lie in the LP domain, which keeps them over a
+  program's reset, and a store into the sensor's block is lost behind a shut clock.
 - `Powered` is made by a power-on and knows when the sensor is ready: 200 us behind it. Its end
   switches the sensor off, as `SwitchedOff` does that keeps it for later.
 - `Powered::settled` waits for what is left, by the timer it is lent, and gives `Settled`. That
