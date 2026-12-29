@@ -267,9 +267,7 @@ impl Root {
                     analog_bus.phy_i2c_command_ram,
                 ),
                 crate::system::boot::AnalogMasterClock::new(
-                    oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
-                        radio_phy.modem_lpcon_chip_clocks,
-                    ),
+                    radio_phy.modem_lpcon_chip_clocks,
                     oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
                         radio_phy.modem_syscon_clocks,
                     ),

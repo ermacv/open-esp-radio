@@ -17,7 +17,9 @@ use crate::{
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
 };
-use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, SharedPhyContext};
+use oer_soc_espressif_esp32s31_hal::radio::owner::{
+    SharedPhyAccess, SharedPhyContext, WifiBusAccess,
+};
 
 /// The pass's measurement: the sensor read once, the value written
 /// into `state` (the temperature the children read), given as the [`Measured`] the decision
@@ -84,7 +86,8 @@ where
         + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess
         + SharedPhyAccess
-        + SharedPhyContext,
+        + SharedPhyContext
+        + WifiBusAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {

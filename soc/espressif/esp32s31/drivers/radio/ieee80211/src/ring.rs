@@ -49,15 +49,20 @@ pub struct HalRing<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
     const N: usize,
-    K: 'static,
+    K: Walker<DmaWindow> + 'static,
     C = CycleCounter,
 > {
     ring: Occupied<'static, RxRing<B, BYTES, N, K>>,
     cycles: C,
 }
 
-impl<B: Brand<Window = DmaWindow> + 'static, const BYTES: usize, const N: usize, K: 'static, C>
-    HalRing<B, BYTES, N, K, C>
+impl<
+    B: Brand<Window = DmaWindow> + 'static,
+    const BYTES: usize,
+    const N: usize,
+    K: Walker<DmaWindow> + 'static,
+    C,
+> HalRing<B, BYTES, N, K, C>
 {
     /// The ring in its place, with its settle counter.
     pub const fn new(ring: Occupied<'static, RxRing<B, BYTES, N, K>>, cycles: C) -> Self {

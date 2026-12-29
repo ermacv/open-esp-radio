@@ -15,13 +15,15 @@
 
 #![forbid(unsafe_code)]
 
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::Gates;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
-use oer_soc_espressif_family_radio_modem_clock::execution::RegisterPort;
+use oer_soc_espressif_family_radio_modem_clock::RegisterPort;
 
 use crate::power::clock::Dependency;
+use crate::radio::modem::power_state::ModemBusHeld;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::places::RadioPlaces;
 
@@ -64,17 +66,19 @@ impl Device {
 }
 
 impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
-    fn publish_power_state(&mut self) {
-        self.publish_modem_power_state();
+    type Bus = ModemBusHeld;
+
+    fn publish_power_state(&mut self) -> ModemBusHeld {
+        self.publish_modem_power_state()
     }
 
-    fn withdraw_power_state(&mut self) {
-        self.withdraw_modem_power_state();
+    fn withdraw_power_state(&mut self, bus: ModemBusHeld) {
+        self.withdraw_modem_power_state(bus);
     }
 
     /// The vendor's enabling action of the dependency's device, in his write order. The
     /// analog-I2C master's gate opens before its 160 MHz source is selected.
-    fn open(&mut self, dependency: Dependency) {
+    fn open(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
         let parts = &mut self.peripherals;
         match Device::of(dependency) {
             Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Enabled),
@@ -83,20 +87,20 @@ impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
                 .open_wifi_baseband(&mut parts.modem_syscon_resets),
             Device::PllSource => parts.modem_clocks.run_from_pll(),
             Device::AnalogMaster => {
-                parts
-                    .modem_lpcon_gates
+                LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
                     .set_analog_master(ClockGate::Enabled);
                 parts
                     .modem_syscon_clocks
                     .select_analog_master_source(ClkI2cMstSel160m::I2cMst160m);
             }
-            Device::Coexistence => parts.modem_lpcon_gates.set_coexistence(ClockGate::Enabled),
+            Device::Coexistence => LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
+                .set_coexistence(ClockGate::Enabled),
         }
     }
 
     /// Its disabling action. The analog-I2C master's source goes to its reset value before its gate
     /// closes.
-    fn close(&mut self, dependency: Dependency) {
+    fn close(&mut self, dependency: Dependency, bus: &ModemBusHeld) {
         let parts = &mut self.peripherals;
         match Device::of(dependency) {
             Device::Gates(gates) => parts.modem_syscon_clocks.set(gates, ClockGate::Disabled),
@@ -108,11 +112,11 @@ impl<P: RadioPlaces> RegisterPort<Dependency> for RadioPhyRegisters<P> {
                 parts
                     .modem_syscon_clocks
                     .select_analog_master_source(ClkI2cMstSel160m::Default);
-                parts
-                    .modem_lpcon_gates
+                LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
                     .set_analog_master(ClockGate::Disabled);
             }
-            Device::Coexistence => parts.modem_lpcon_gates.set_coexistence(ClockGate::Disabled),
+            Device::Coexistence => LowPowerGates::new(parts.modem_lpcon_chip_clocks.opened(bus))
+                .set_coexistence(ClockGate::Disabled),
         }
     }
 }

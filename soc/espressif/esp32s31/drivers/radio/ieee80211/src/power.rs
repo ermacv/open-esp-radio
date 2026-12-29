@@ -19,11 +19,11 @@ pub enum PowerEvents {
 }
 
 /// The power bank of an open MAC, lent to its guard.
-pub struct PowerBank<'r, M: RadioPlaces>(&'r mut MacPowerInterrupts<M>);
+pub struct PowerBank<'r, M: RadioPlaces>(MacPowerInterrupts<'r, M>);
 
 impl<'r, M: RadioPlaces> PowerBank<'r, M> {
     /// The bank of the MAC that `access` holds open.
-    pub const fn of<Q>(access: &'r mut RadioAccess<M, Open<M::WifiMac, Q>>) -> Self {
+    pub fn of<Q>(access: &'r mut RadioAccess<M, Open<M::WifiMac, Q>>) -> Self {
         Self(access.power_interrupts())
     }
 }

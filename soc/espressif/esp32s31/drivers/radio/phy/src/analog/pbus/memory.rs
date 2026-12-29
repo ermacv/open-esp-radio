@@ -203,7 +203,7 @@ pub fn pbus_memory(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 ) {
     for slot in &SLOTS {
-        let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
+        let mut memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
         if let Some(boundary) = slot.boundary {
             memory.set_group_boundary(boundary);
         }
@@ -243,7 +243,7 @@ const GROUP_BOUNDARIES: [group_boundary::Whole; 6] = [
 pub(crate) fn restore_group_boundaries(
     registers: &mut impl oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess,
 ) {
-    let memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
+    let mut memory = oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers);
     for (pair, boundary) in Index::every().zip(GROUP_BOUNDARIES) {
         memory.store_group_boundary(pair, boundary);
     }

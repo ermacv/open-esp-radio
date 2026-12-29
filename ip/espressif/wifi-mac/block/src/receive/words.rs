@@ -10,7 +10,7 @@ use oer_portable_machine_mmio::{Fence, Placement, Reaches};
 use oer_portable_memory_dma::{DmaRef, DmaWindow};
 use oer_portable_values_bounded::bits::U32;
 
-use super::walker::ReceiveWalker;
+use super::walker::Walking;
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{rx_control::WalkerEnable, rx_descriptor_base, rx_last_descriptor};
 
@@ -71,7 +71,7 @@ const fn offset(address: usize) -> AddressLow {
     AddressLow::field::<0>(u32::from_le_bytes([first, second, third, 0]))
 }
 
-impl<P: Placement> ReceiveWalker<P> {
+impl<P: Placement> Walking<P> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
     pub(super) fn order_device_accesses(&mut self) {
         self.0.order(Fence::All);

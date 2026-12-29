@@ -2,13 +2,13 @@
 //! memory of the instance that its placement names, as the parts stand over
 //! the device's words.
 
-use oer_portable_machine_mmio::Block;
+use oer_portable_machine_mmio::{Block, Shut};
 use oer_portable_machine_model::{Answers, JournalLog};
 use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
 
 use super::{RadioPhyParts, RadioPhyRegisters};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply, ShutSensor};
-use crate::radio::domain::{PhyHardware, WithCalibration};
+use crate::radio::domain::{PhyHardware, WifiBusHeld, WithCalibration, WithPhy};
 use crate::radio::owner::SensedHardware;
 use crate::radio::places::journal::{InJournal, JournalPlaces};
 
@@ -56,6 +56,7 @@ pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
         PhyHardware {
             registers: &mut registers,
             bus: &mut bus,
+            phy: WithPhy::held(),
             clocks: WithCalibration::held(),
         },
         &mut sensor,
@@ -93,6 +94,10 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     answer
 }
 
+/// What Wi-Fi's level lends a tuning, taken as it stands: a journal whose registers answer by the facts tells whether the
+/// clock was on ([`hold_wifi`]).
+pub const WIFI_BUS: WifiBusHeld = WifiBusHeld::by_a_module();
+
 /// Wi-Fi's module held beside the PHY's, as its level holds it from its start on: the words of the MAC that the PHY
 /// writes in a tuning lie behind its clocks.
 pub fn hold_wifi<P: crate::radio::places::RadioPlaces>(
@@ -124,12 +129,12 @@ fn domain<'l, A: Answers, M: Copy>(
     registers: RadioPhyRegisters<JournalPlaces<'l, A, M>>,
 ) -> crate::radio::domain::RadioDomain<JournalPlaces<'l, A, M>> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
-        phy_grant_protect_timer: oer_ip_espressif_coex_block::registers::GrantProtect::new(
-            Block::hooked(log),
+        phy_grant_protect_timer: Shut::new(
+            oer_ip_espressif_coex_block::registers::GrantProtect::new(Block::hooked(log)),
         ),
     };
     let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {
-        shared_radio_init_control: modules::wifi_mac::RadioInit::new(Block::hooked(log)),
+        shared_radio_init_control: Shut::new(modules::wifi_mac::RadioInit::new(Block::hooked(log))),
     };
     crate::radio::domain::RadioDomain::new(
         crate::radio::modem::SharedRadioRegisters {
@@ -184,39 +189,46 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
                 let $name = modules::$module::$part::new(Block::hooked(log));
             )*
         };
+        (shut: $($name:ident: $module:ident::$part:ident),* $(,)?) => {
+            $(
+                let $name = Shut::new(modules::$module::$part::new(Block::hooked(log)));
+            )*
+        };
     }
-    parts! {
+    parts! { shut:
         phy_agc_oracle_fe: fe::Agc,
-        phy_agc_oracle_wifi_bb: wifi_bb::Agc,
         phy_agc_oracle_wifi_bb_brx: wifi_bb::ReceiverAgc,
         phy_baseband_config_oracle_fe: fe::Baseband,
-        phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration,
         phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate,
         phy_clock_oracle_fe: fe::Clocks,
-        phy_clock_oracle_wifi_bb: wifi_bb::Clock,
         phy_frequency_channel_oracle_fe: fe::Frequency,
-        phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel,
         phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset,
-        hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
         modem_lpcon_chip_clocks: modem_lpcon::ModemLpconChipClocks,
-        pmu_radio: pmu::PmuRadio,
-        pmu_active_ck_power: pmu::PmuActiveCkPower,
-        modem_syscon_radio: modem_syscon::ModemSysconRadio,
-        modem_syscon_clocks: modem_syscon::ModemSysconClocks,
-        modem_syscon_resets: modem_syscon::ModemSysconResets,
         phy_fedata_recovered: fe::FrontEndData,
-        phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam,
         phy_iq_estimator_oracle: fe::Estimator,
         bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock,
         coex_lp_clock: modem_lpcon::CoexLpClock,
         modem_lpcon_power: modem_lpcon::ModemLpconPower,
         modem_lpcon_phy_tick: modem_lpcon::ModemLpconPhyTick,
-        lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock,
-        lp_aon_clkrst: lp_aonclkrst::LpAonClkrst,
-        i2c_ana_mst: i2c_ana_mst::I2cAnaMst,
         phy_memory: fe::PbusMemory,
         phy_pbus: fe::Pbus,
         phy_rx_dco_oracle: fe::ReceiveDcOffset,
+    }
+    parts! {
+        phy_agc_oracle_wifi_bb: wifi_bb::Agc,
+        phy_baseband_config_oracle_wifi_bb: wifi_bb::Configuration,
+        phy_clock_oracle_wifi_bb: wifi_bb::Clock,
+        phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel,
+        hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
+        pmu_radio: pmu::PmuRadio,
+        pmu_active_ck_power: pmu::PmuActiveCkPower,
+        modem_syscon_radio: modem_syscon::ModemSysconRadio,
+        modem_syscon_clocks: modem_syscon::ModemSysconClocks,
+        modem_syscon_resets: modem_syscon::ModemSysconResets,
+        phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam,
+        lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock,
+        lp_aon_clkrst: lp_aonclkrst::LpAonClkrst,
+        i2c_ana_mst: i2c_ana_mst::I2cAnaMst,
         lp_periclkrst: lp_peri_clkrst::LpPericlkrst,
         tsens_control: tsens::Control,
         pmu_sar_i2c: pmu::PmuSarI2c,
@@ -237,9 +249,7 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
             modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
                 hp_sys_clkrst_radio,
             ),
-            modem_lpcon_gates: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
-                modem_lpcon_chip_clocks,
-            ),
+            modem_lpcon_chip_clocks,
             radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(pmu_radio),
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                 pmu_active_ck_power,
@@ -258,13 +268,8 @@ fn parts<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Parts<'_, A, M> {
             phy_iq_estimator_oracle,
             bluetooth_lp_timer_clock,
             coex_lp_clock,
-            modem_lpcon_power:
-                oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources::new(
-                    modem_lpcon_power,
-                ),
-            modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
-                modem_lpcon_phy_tick,
-            ),
+            modem_lpcon_power,
+            modem_lpcon_phy_tick,
             rtc_slow_clock: oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::RtcSlowClock::new(
                 lp_aon_radio_clock,
             ),

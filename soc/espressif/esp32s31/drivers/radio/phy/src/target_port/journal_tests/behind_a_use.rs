@@ -15,7 +15,7 @@ use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, saradc, txrf};
 use oer_soc_espressif_esp32s31_hal::radio::phy::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
-    hold_wifi, release_wifi, with_phy_module,
+    WIFI_BUS, hold_wifi, release_wifi, with_phy_module,
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{AnalogSpace, ReadWrite, command_of};
 use oer_soc_espressif_esp32s31_testing_models::{facts::FromFacts, regions};
@@ -78,6 +78,7 @@ struct Behind {
 
 fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
     let log = JournalLog::<Chip>::new(Chip::new(late));
+    log.begins_at_the_reset();
     let log = &log;
     with_phy_module(log, |module, (mut sensor, mut supply)| {
         let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
@@ -98,12 +99,12 @@ fn behind_uses(uses: &[Use], late: Late, bits: Bits) -> Behind {
                 let settled = run(powered.settled(log));
                 match does {
                     Use::Channel(request) => {
-                        open.select_channel(settled, request, &mut NoopPhyObserver)?;
+                        open.select_channel(settled, request, &WIFI_BUS, &mut NoopPhyObserver)?;
                     }
                     Use::Pass => {
                         let measured = open.measure_temperature(settled, &mut NoopPhyObserver)?;
                         let settled = run(powered.settled(log));
-                        open.track(settled, NoopPhyObserver, measured.decide(EVERY))?;
+                        open.track(settled, NoopPhyObserver, measured.decide(EVERY), &WIFI_BUS)?;
                     }
                     Use::CloseAndWake => {
                         run(open.close(settled)?.wake())?;

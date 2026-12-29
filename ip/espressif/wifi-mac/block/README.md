@@ -129,7 +129,8 @@ of a received unit, and the transmit entry of a frame to be sent.
 ## The ring's start and stop
 
 The walker's registers (`ReceiveWalker`) live in the ring's parts (`RxRingParts`),
-which the cold preparation borrows for its `RX_CONTROL` writes. They offer nothing
+which the cold preparation borrows for its `RX_CONTROL` writes. They are shut there: a MAC with its clocks on opens
+them, for one of those writes or, as a ring is published over it, until the ring's release. They offer nothing
 that moves the walker: that is the ring's alone, so safe code points it at no memory
 of its own. The MAC's states and the walker's proofs chain one operation to the next;
 none of them is copied, cloned or made by default, and each names the placement of
@@ -137,7 +138,8 @@ its MAC, so an edge of one halts no other:
 
 | Step | Takes | Gives |
 |---|---|---|
-| `Off::clocked` | itself, the proof of its two clocks (`StandsOn`) | `Unreset` |
+| `Off::clocked` | itself, shut (`mmio`'s `Shut`), the proof of its two clocks (`StandsOn`, and `StandsByStates` for the bus: the states behind it hold no borrow of the proof) | `Unreset` |
+| `Unreset::off`, `AtReset::off` | itself, before its clocks go | `Off` |
 | `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
 | `AtReset::start` | itself, the walker's registers lent, whose enable it clears | `Starting` |
 | `Starting::look` | itself | `Look`: `Ready`, or `Starting` again |

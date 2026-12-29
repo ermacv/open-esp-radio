@@ -252,7 +252,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             }
         }
     }
-    shut_behind_gates(model, policy, &mut owners)?;
+    shut_behind_gates(model, &mut owners);
     // What each part observes, and which parts must share one division.
     let holders = owners
         .iter()
@@ -407,22 +407,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
 /// Say of each part with a word behind its instance's gate by which role of its unit it is shut. A division with an
 /// interrupt's output is its handler's and stays open: the handler runs while the line is open, and the line is open
 /// while the block's owner holds the proof.
-///
-/// # Errors
-///
-/// An instance named as `not-shut-yet` that has no such part.
-fn shut_behind_gates(
-    model: &ChipModel,
-    policy: &ChipPolicy,
-    owners: &mut [Owner<'_>],
-) -> Result<(), Error> {
-    let mut not_yet = policy
-        .file()
-        .not_shut_yet
-        .iter()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    let mut found = BTreeSet::new();
+fn shut_behind_gates(model: &ChipModel, owners: &mut [Owner<'_>]) {
     for instance in model.instances() {
         let Some((role, from, sources)) = instance.clocks.iter().find_map(|clock| {
             let behind = clock.registers.as_ref()?;
@@ -430,7 +415,7 @@ fn shut_behind_gates(
         }) else {
             continue;
         };
-        let behind = owners.iter_mut().filter(|owner| {
+        for owner in owners.iter_mut().filter(|owner| {
             owner.part.instance == instance.name
                 && owner.part.interrupt.is_empty()
                 && owner
@@ -439,25 +424,12 @@ fn shut_behind_gates(
                     .iter()
                     .chain(owner.words.triggers.keys())
                     .any(|offset| *offset >= from)
-        });
-        for owner in behind {
-            if not_yet.contains(instance.name.as_str()) {
-                found.insert(instance.name.as_str());
-                continue;
-            }
+        }) {
             owner.shut = Some(Gate {
                 role: role.clone(),
                 sources: sources.clone(),
             });
         }
-    }
-    not_yet.retain(|instance| !found.contains(instance));
-    match not_yet.first() {
-        Some(stale) => Err(Error::new(
-            stale,
-            "it is named as not shut yet, and no part of it is behind a gate",
-        )),
-        None => Ok(()),
     }
 }
 

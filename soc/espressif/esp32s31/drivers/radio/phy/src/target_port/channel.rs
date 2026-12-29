@@ -33,7 +33,7 @@
 use core::convert::Infallible;
 
 use super::bbpll::BbpllCalibration;
-use oer_soc_espressif_esp32s31_hal::radio::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_hal::radio::owner::{SharedPhyAccess, WifiBusAccess};
 
 use super::PhyObserver;
 use crate::{
@@ -92,7 +92,7 @@ pub fn channel<K, R, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + WifiBusAccess,
     O: PhyObserver,
 {
     within(
@@ -144,7 +144,7 @@ fn tune<K, R, O>(
 ) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + SharedPhyAccess,
+    R: oer_soc_espressif_esp32s31_hal::radio::owner::SensorAccess + WifiBusAccess,
     O: PhyObserver,
 {
     let temperature = crate::analog::temperature::temperature(
