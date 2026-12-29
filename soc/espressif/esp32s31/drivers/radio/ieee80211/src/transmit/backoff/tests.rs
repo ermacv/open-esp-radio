@@ -32,8 +32,8 @@ fn repeats_of_two_draws_part_by_them() {
 #[test]
 fn the_least_number_runs_out_no_sooner_than_the_start() {
     for micros in 0..2_000 {
-        // The frame's end was read 103 us behind it at the most.
-        let idle = micros + 103;
+        // The end of the MAC's wait was read 64 us behind it at the most.
+        let idle = micros + 64;
         let counted = 10 + 27 + 9 * u64::from(repeat(0, micros));
         assert!(counted >= idle, "{micros}");
         assert!(counted < idle + 2 * 9, "{micros}");

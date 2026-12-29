@@ -1197,7 +1197,7 @@ fn a_start_programs_the_heads_interface_its_keys_entry_and_the_publications_valu
 }
 
 /// A draw that counts from its start is written with the slots that the MAC has counted by then: 170 us behind the
-/// read of the end, 278 behind that end, and 27 slots of 9 us without the AIFS of 37.
+/// read of the end, 234 behind the MAC's wait for the answer, and 22 slots of 9 us without the AIFS of 37.
 #[test]
 fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
     let set = SupportedEdca::<ModelCaps>::new(EdcaParameterSet::WMM_DEFAULT)
@@ -1233,7 +1233,7 @@ fn a_draw_that_counts_from_its_start_is_written_with_what_has_passed() {
         };
         let repeat = written(drawn(failed, 5, CountsFrom::Start));
         let wide = set.widened(best_effort, failed);
-        assert_eq!(repeat, written(drawn(wide, 27 + 5, CountsFrom::Idle)));
+        assert_eq!(repeat, written(drawn(wide, 22 + 5, CountsFrom::Idle)));
         assert_ne!(repeat, written(drawn(failed, 5, CountsFrom::Idle)));
     });
 }
