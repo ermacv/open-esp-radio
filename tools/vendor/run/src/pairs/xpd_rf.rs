@@ -4,14 +4,15 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::JournalLog;
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Direction, JournalLog};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{power_off_rf, record::PhyRecord};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// The one call: the function takes no argument.
@@ -77,14 +78,11 @@ fn run_ours<'c>(
 ///    S31_PMU_HEADERS; HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212; the owner's word,
 ///    2026-12-13.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    vendor
-        .iter()
-        .filter(|step| {
-            !matches!(step, Step::Access(access)
-                if access.region == oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION
-                    && access.offset == words::BB_I2C_TIE.offset
-                    && access.direction == Direction::Read)
-        })
-        .copied()
-        .collect()
+    left_out(vendor, &GONE)
 }
+
+/// The vendor's step that ours leaves out: the one read, whose store stays.
+pub(super) const GONE: [Gone; 1] = [Gone::ReadOfAWrite((
+    words::BB_I2C_TIE.region,
+    words::BB_I2C_TIE.offset,
+))];

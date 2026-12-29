@@ -23,6 +23,7 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// Which call of the vendor's `phy_open_i2c_xpd_new` a case makes: ours is
@@ -130,23 +131,62 @@ fn run_ours<'c>(
     .map(|()| super::Made::accesses(log))
 }
 
-/// Whether `step` is an access to `offset` of the PMU.
-fn of_pmu(step: &Step, offset: Offset) -> Option<Direction> {
-    match step {
-        Step::Access(access)
-            if access.region == oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION
-                && access.offset == offset =>
-        {
-            Some(access.direction)
-        }
-        _ => None,
+/// The vendor's steps that ours leaves out, by the items of [`expected`]: which of them a call makes its delay says, what
+/// it finds in the SAR's word and how many samples of the SDM it takes.
+pub(super) fn gone(vendor: &[Step]) -> Vec<Gone> {
+    let tie = (words::BB_I2C_TIE.region, words::BB_I2C_TIE.offset);
+    let sar = SAR;
+    let change = |place, clears, sets| Gone::Change {
+        place,
+        clears,
+        sets,
+    };
+    let delayed = vendor
+        .iter()
+        .any(|step| matches!(step, Step::Time(Time::Hold(held)) if *held == REGISTRATIONS_DELAY));
+    let mut gone = Vec::new();
+    if delayed {
+        gone.push(change(tie, TIED, 0));
     }
+    gone.push(Gone::ReadOfAWrite(tie));
+    gone.push(Gone::Read(sar));
+    let on = words::SAR_POWERED | words::SAR_RESET_RELEASED;
+    let found = vendor.iter().find_map(|step| match step {
+        Step::Access(access) if (access.region, access.offset) == sar => Some(access.value),
+        _ => None,
+    });
+    if found.is_some_and(|word| word & on != on) {
+        gone.extend([
+            change(sar, 0, words::SAR_POWERED),
+            change(sar, words::SAR_RESET_RELEASED, 0),
+            change(sar, 0, words::SAR_RESET_RELEASED),
+        ]);
+    }
+    // Read once more behind that, on or off.
+    gone.push(Gone::Read(sar));
+    let samples = vendor
+        .iter()
+        .filter(|step| {
+            matches!(step, Step::Command(command)
+                if command.direction == ReadWrite::Read && command.address == SDM)
+        })
+        .count();
+    let counter = Gone::Read((
+        regions::modem_pwr::REGION,
+        super::dis_hw_set_freq::MAC_LOCAL_TIME,
+    ));
+    // One as the wait begins, and one ahead of each sample.
+    gone.extend(core::iter::repeat_n(counter, samples.saturating_add(1)));
+    gone
 }
 
-/// Whether `step` reads the MAC's local time (`modem_pwr`).
-fn reads_mac_time(step: &Step) -> bool {
-    matches!(step, Step::Access(access) if access.region == oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr::REGION)
-}
+/// The word of the SAR's power.
+pub(super) const SAR: super::left_out::Place =
+    (words::SAR_POWER_WORD.region, words::SAR_POWER_WORD.offset);
+/// The baseband I2C's tie in its word.
+const TIED: u32 = 1 << 28;
+/// The analog register that the SDM's wait samples.
+pub(super) const SDM: Address = analog_i2c::sdm::update_enable::ADDRESS;
 
 /// How ours differs from the vendor's `phy_open_i2c_xpd_new`, computed from
 /// the vendor's steps: the vendor's, but
@@ -179,22 +219,12 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    are a reading of our code, of which each wait was made to run out on the journal. The owner's word, 2026-12-29. The
 ///    call with the delay is the registration's; behind it come [`written_behind`]'s steps.
 fn expected(found: Found, vendor: &[Step]) -> Vec<Step> {
-    let tie = words::BB_I2C_TIE.offset;
-    let sar = words::SAR_POWER_WORD.offset;
     let first_hold = vendor
         .iter()
         .position(|step| matches!(step, Step::Time(_)))
         .unwrap_or(0);
-    vendor
-        .iter()
-        .enumerate()
-        .filter(|(at, step)| match of_pmu(step, tie) {
-            Some(_) if *at < first_hold => false,
-            Some(Direction::Read) => false,
-            Some(Direction::Write) => true,
-            None => of_pmu(step, sar).is_none() && !reads_mac_time(step),
-        })
-        .map(|(_, step)| *step)
+    left_out(vendor, &gone(vendor))
+        .into_iter()
         .chain(match vendor.get(first_hold) {
             Some(Step::Time(Time::Hold(held))) if *held == REGISTRATIONS_DELAY => {
                 written_behind(found, vendor)

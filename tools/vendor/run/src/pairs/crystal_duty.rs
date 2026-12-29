@@ -5,7 +5,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_fe_model::pbus::PbusScript;
-use oer_portable_machine_model::{Direction, JournalLog, RunInstant, host_idle::HostIdle};
+use oer_portable_machine_model::{JournalLog, RunInstant, host_idle::HostIdle};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     FIRST_PASS, crystal_duty,
     record::{PhyRecord, WaitSite},
@@ -18,6 +18,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::{
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out, read_of};
 use super::{Devices, Pair, Start, Step};
 
 /// The duty that stands there as the calibration begins.
@@ -119,12 +120,15 @@ const fn first_candidate(stands: u8) -> u8 {
     }
 }
 
+/// The vendor's steps of the first transaction that ours leaves out.
+pub(super) const INITIAL: [Gone; 4] = read_of(xtal_duty_initial::ADDRESS, 1 << 8);
+
 /// How ours differs from the vendor's `phy_xtal_duty_cal_init`, computed from the vendor's steps: the
 /// vendor's, but
 ///
 /// 1. **the duty that stands there is not read.** The vendor's first transaction reads it (ULP_BOD 9):
-///    its four steps are dropped, and the transaction behind it finds the selection of the hosts as this
-///    one found it.
+///    its selection, its slave, its command and the read of the selection with which the next one begins are
+///    dropped ([`INITIAL`]), so that the next one finds the selection of the hosts as this one found it.
 /// 2. **every search begins at the duty of a power cycle.** The vendor writes the duty that he read
 ///    ahead of each pass, searches 24 candidates from a first that it gives, and writes back the
 ///    duty found before. Ours writes 63 there, and the candidates from 39: each write of a pass is the
@@ -136,26 +140,20 @@ const fn first_candidate(stands: u8) -> u8 {
 /// SOURCE: HW_S31_CRYSTAL_DUTY_POWERS_20261229; the owner's word, 2026-12-29.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let vendor = super::dco_control::expected(vendor);
-    let read = vendor.iter().position(|step| {
-        matches!(step, Step::Command(command)
-            if command.direction == ReadWrite::Read && command.address == xtal_duty_initial::ADDRESS)
+    let stands = vendor.iter().find_map(|step| match step {
+        Step::Command(command)
+            if command.direction == ReadWrite::Read
+                && command.address == xtal_duty_initial::ADDRESS =>
+        {
+            Some(command.byte)
+        }
+        _ => None,
     });
-    let Some((read, Step::Command(Command { byte: stands, .. }))) =
-        read.and_then(|at| Some((at, vendor.get(at)?)))
-    else {
-        return vendor;
-    };
-    // The selection's read and write, the slave's, the command.
-    let transaction = read.saturating_sub(3)..=read;
-    let selection = vendor.get(*transaction.start()).copied();
-    let next_selection = read.saturating_add(1)..vendor.len();
-    let next_selection = next_selection.into_iter().find(|at| {
-        matches!((vendor.get(*at), selection), (Some(Step::Access(next)), Some(Step::Access(found)))
-            if next.direction == Direction::Read
-                && (next.region, next.offset) == (found.region, found.offset))
-    });
+    // Where the vendor reads none, the first item says so and the pair parts.
+    let stands = stands.unwrap_or(BEGINNING);
+    let vendor = left_out(&vendor, &INITIAL);
     let moved = |duty: u8| {
-        duty.wrapping_sub(first_candidate(*stands))
+        duty.wrapping_sub(first_candidate(stands))
             .wrapping_add(first_candidate(BEGINNING))
     };
     // A pass writes the duty 26 times: the beginning, the 24 candidates, the one written back.
@@ -164,10 +162,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let mut writes = 0_usize;
     vendor
         .iter()
-        .enumerate()
-        .filter(|(at, _)| !transaction.contains(at))
-        .map(|(at, step)| match step {
-            _ if Some(at) == next_selection => selection.unwrap_or(*step),
+        .map(|step| match step {
             Step::Command(command)
                 if command.direction == ReadWrite::Write
                     && command.address == xtal_duty_candidate::ADDRESS =>

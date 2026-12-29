@@ -7,13 +7,14 @@
 //! What the reset leaves in these words is the stand's to show
 //! (`radio-pair`'s case `move`): the models answer what was written.
 
-use oer_analysis_journal_run::planes::{Mark, Time};
+use oer_analysis_journal_run::planes::Mark;
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Made, Pair, Start, Step};
 
 /// The pair's one case: a MAC that ran, every word of it ones, the cold
@@ -48,8 +49,21 @@ pub const PAIR: Pair<Ran> = Pair {
         "the second bank is closed and cleared",
         "the key table is erased",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Call(expected::<{ u32::MAX }>),
 };
+
+/// The same stop of a MAC whose words are zeros but for the handshake's answer: what the vendor's steps set shows here,
+/// as what they clear shows in [`PAIR`].
+pub const OVER_ZEROS: Pair<Ran> = Pair {
+    name: "mac-stop-over-zeros",
+    fill: ANSWERED,
+    expected: super::Expected::Call(expected::<ANSWERED>),
+    ..PAIR
+};
+
+/// The handshake's answer.
+const ANSWERED: u32 =
+    oer_ip_espressif_wifi_mac_block::registers::cold_handshake_control::READY_MASK;
 
 fn run_ours<'c>(
     _case: Ran,
@@ -67,21 +81,55 @@ fn run_ours<'c>(
     Ok(Made::accesses(log))
 }
 
-/// The words our stop leaves to the reset.
-const LEFT_TO_THE_RESET: [Offset; 4] = [
-    words::DEFAULT_PRIORITY,
-    words::RECEIVE_PRIORITIES,
-    words::STATISTICS_CLEAR,
-    words::COLD_HANDSHAKE,
-];
+/// The causes that the vendor clears in the bank's enable ahead of the zero that he writes over it.
+const PART_OF_THE_BANK: u32 = 0x19a8_49e0;
+
+/// A change of the MAC's word at `offset`.
+const fn gone(offset: Offset, clears: u32, sets: u32) -> Gone {
+    Gone::Change {
+        place: (regions::wifi_mac::REGION, offset),
+        clears,
+        sets,
+    }
+}
+
+/// The vendor's steps that ours leaves out, in the vendor's order.
+pub(super) const GONE: [Gone; 9] = {
+    use oer_ip_espressif_wifi_mac_block::registers::{
+        aux_enable::HARDWARE_STATISTICS_CLEAR_PULSE_MASK,
+        cold_handshake_control::REQUEST_MASK,
+        default_control::{DEFAULT_PTI_ENABLE_MASK, WIFI_DEFAULT_PTI_MASK},
+        rx_pti::{RX_ACK_MASK, RX_ACTIVE_MASK},
+    };
+    [
+        gone(words::DEFAULT_PRIORITY, DEFAULT_PTI_ENABLE_MASK, 0),
+        gone(words::RECEIVE_PRIORITIES, RX_ACTIVE_MASK, 0),
+        gone(words::RECEIVE_PRIORITIES, RX_ACK_MASK, 0),
+        gone(words::DEFAULT_PRIORITY, WIFI_DEFAULT_PTI_MASK, 0),
+        gone(
+            words::STATISTICS_CLEAR,
+            0,
+            HARDWARE_STATISTICS_CLEAR_PULSE_MASK,
+        ),
+        // The part of the bank; its read begins ours's store of the zero ([`expected`]).
+        gone(words::INTERRUPT_ENABLE, PART_OF_THE_BANK, 0),
+        Gone::Store {
+            place: (regions::wifi_mac::REGION, words::INTERRUPT_CLEAR),
+            value: u32::MAX,
+        },
+        gone(words::COLD_HANDSHAKE, 0, REQUEST_MASK),
+        // The handshake's answer, there at the first look.
+        Gone::Read((regions::wifi_mac::REGION, words::COLD_HANDSHAKE)),
+    ]
+};
 
 /// How ours differs from the vendor's `hal_deinit`, computed from the vendor's
 /// steps:
 ///
-/// 1. **Four words are left to the block's reset** ([`LEFT_TO_THE_RESET`]): the
+/// 1. **Four words are left to the block's reset** ([`GONE`], but its three of the bank): the
 ///    vendor zeroes three priorities and the default one's enable, sets
 ///    `AUX_ENABLE` bit 0 and asks the cold handshake again,
-///    waiting for its answer. Ours resets the whole block at every stop, which
+///    reading its answer. Ours resets the whole block at every stop, which
 ///    the vendor's stop does not. SOURCE: the owner's word, 2026-11-19; what
 ///    the reset leaves is the case `move`'s to read.
 /// 2. **The bank's part is not cleared before the whole**: the vendor reads
@@ -107,63 +155,52 @@ const LEFT_TO_THE_RESET: [Offset; 4] = [
 ///
 /// Any other word of the vendor's stays in the expectation, and the pair parts
 /// on it.
-fn expected(vendor: &[Step]) -> Vec<Step> {
-    let word = |step: &Step| match step {
-        Step::Access(access) if access.region == regions::wifi_mac::REGION => Some(access.offset),
-        // The vendor's wait for the handshake's answer goes with its word.
-        Step::Time(Time::Wait { word, .. }) if word.region == regions::wifi_mac::REGION => {
-            Some(word.offset)
-        }
-        _ => None,
-    };
-    let is_mask = |step: &Step| {
-        word(step) == Some(words::INTERRUPT_ENABLE)
-            && matches!(step, Step::Access(access) if access.direction == Direction::Write)
-    };
-    let last = vendor.iter().rposition(is_mask);
-    vendor
-        .iter()
-        .enumerate()
-        .filter(|(at, step)| match word(step) {
-            Some(words::INTERRUPT_ENABLE) => !is_mask(step) || last == Some(*at),
-            Some(words::INTERRUPT_CLEAR) => false,
-            Some(offset) => !LEFT_TO_THE_RESET.contains(&offset),
-            None => true,
-        })
-        .flat_map(|(at, step)| {
-            let behind = if last == Some(at) {
-                closed_behind_the_mask().to_vec()
+fn expected<const FILL: u32>(vendor: &[Step]) -> Vec<Step> {
+    let mask = access((words::INTERRUPT_ENABLE, Direction::Write, 0));
+    left_out(vendor, &GONE)
+        .into_iter()
+        .flat_map(|step| {
+            if step == mask {
+                let read = access((words::INTERRUPT_ENABLE, Direction::Read, FILL));
+                let mut closes = vec![read, mask];
+                closes.extend(closed_behind_the_mask(FILL).map(access));
+                closes
             } else {
-                Vec::new()
-            };
-            core::iter::once(*step).chain(behind)
+                vec![step]
+            }
         })
         .chain(erased_keys())
         .collect()
 }
 
+/// An access of the MAC's word at an offset.
+fn access((offset, direction, value): (Offset, Direction, u32)) -> Step {
+    Step::Access(RawAccess {
+        region: regions::wifi_mac::REGION,
+        offset,
+        width: Width::Word,
+        direction,
+        value,
+    })
+}
+
 /// The BSS color's collision, the second bank's one named cause.
 const COLOR_COLLISION: u32 = 1 << 12;
 
-/// What ours does behind the first bank's mask, over words of ones.
-fn closed_behind_the_mask() -> [Step; 5] {
+/// What ours does behind the first bank's mask, over words of `fill`.
+const fn closed_behind_the_mask(fill: u32) -> [(Offset, Direction, u32); 5] {
     use Direction::{Read, Write};
     [
-        (words::SECOND_INTERRUPT_ENABLE, Read, u32::MAX),
-        (words::SECOND_INTERRUPT_ENABLE, Write, !COLOR_COLLISION),
-        (words::INTERRUPT_RAW, Read, u32::MAX),
-        (words::INTERRUPT_CLEAR, Write, u32::MAX),
+        (words::SECOND_INTERRUPT_ENABLE, Read, fill),
+        (
+            words::SECOND_INTERRUPT_ENABLE,
+            Write,
+            fill & !COLOR_COLLISION,
+        ),
+        (words::INTERRUPT_RAW, Read, fill),
+        (words::INTERRUPT_CLEAR, Write, fill),
         (words::SECOND_INTERRUPT_CLEAR, Write, COLOR_COLLISION),
     ]
-    .map(|(offset, direction, value)| {
-        Step::Access(RawAccess {
-            region: regions::wifi_mac::REGION,
-            offset,
-            width: Width::Word,
-            direction,
-            value,
-        })
-    })
 }
 
 /// The key table's erasure: each word stored zero and none read.

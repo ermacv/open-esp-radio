@@ -3,10 +3,11 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_soc_espressif_esp32s31_testing_models::regions::efuse;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step, Structures};
 
 /// The one case: the function takes the address's place alone.
@@ -55,14 +56,14 @@ const ADDRESS: [Offset; 2] = [Offset::new(0x50), Offset::new(0x54)];
 /// SOURCE: ROM `phy_get_mac_addr`; Blobray `function-records --function phy_rfcal_data_check_new` over
 /// `pin:esp32s31/libphy`.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    vendor
-        .iter()
-        .filter(|step| {
-            !matches!(step, Step::Access(access)
-                if access.region == efuse::REGION
-                    && access.direction == Direction::Read
-                    && ADDRESS.contains(&access.offset))
-        })
-        .copied()
-        .collect()
+    left_out(vendor, &GONE)
 }
+
+/// The vendor's steps that ours leaves out: each word read once.
+pub(super) const GONE: [Gone; 2] = {
+    let [low, high] = ADDRESS;
+    [
+        Gone::Read((efuse::REGION, low)),
+        Gone::Read((efuse::REGION, high)),
+    ]
+};

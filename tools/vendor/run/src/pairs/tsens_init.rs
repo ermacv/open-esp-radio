@@ -24,6 +24,7 @@ use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_model::HostScript;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// The pair's one case: every word as the models' reset leaves it.
@@ -245,33 +246,37 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///
 /// Where ours powers the sensor is [`BEFORE_A_REGISTRATION`]'s.
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
-    let leaf = vendor
-        .iter()
-        .rposition(|step| {
-            matches!(step, Step::Access(access)
-                if access.region == sensor.0 && access.offset == sensor.1
-                    && access.direction == Direction::Read)
-        })
-        .unwrap_or(vendor.len());
-    let before = vendor.get(..leaf).unwrap_or(vendor);
-    // The opening's words are the readout's and the sensor's clock's, and it reaches no other.
-    let readout = (words::SENSOR_READOUT.region, words::SENSOR_READOUT.offset);
-    let clock = (
-        words::SENSOR_CLOCK_RESET.region,
-        words::SENSOR_CLOCK_RESET.offset,
-    );
-    let mut expected: Vec<Step> = before
-        .iter()
-        .filter(|step| {
-            !matches!(step, Step::Access(access)
-                if [readout, clock].contains(&(access.region, access.offset)))
-        })
-        .copied()
-        .collect();
+    let mut expected = left_out(vendor, &READOUT_AND_LEAF);
     expected.extend(idf_tsens_power_on(&expected));
     expected
 }
+
+/// The change of the word `of` that sets `sets`.
+const fn sets(of: words::Word, sets: u32) -> Gone {
+    Gone::Change {
+        place: (of.region, of.offset),
+        clears: 0,
+        sets,
+    }
+}
+
+/// The weak leaf's one change.
+pub(super) const LEAF: Gone = sets(words::SENSOR_CONTROL, words::SENSOR_POWER);
+
+/// The vendor's steps that ours leaves out: the readout's opening, whose second change opens the sensor's clock, and the
+/// leaf ([`expected`], 3 and 1).
+pub(super) const READOUT_AND_LEAF: [Gone; 5] = {
+    use oer_ip_espressif_tsens_block::registers::clk_conf::{
+        BIT_9_OPAQUE_MASK, BIT_23_OPAQUE_MASK, CLK_EN_MASK,
+    };
+    [
+        sets(words::SENSOR_READOUT, CLK_EN_MASK),
+        sets(words::SENSOR_CLOCK_RESET, words::SENSOR_CLOCK),
+        sets(words::SENSOR_READOUT, BIT_23_OPAQUE_MASK),
+        sets(words::SENSOR_READOUT, BIT_9_OPAQUE_MASK),
+        LEAF,
+    ]
+};
 
 /// How ours differs from the vendor's `phy_set_tsens_power(1)`: [`idf_tsens_power_on`] in the place
 /// of the weak leaf's read and write, by 1 and 2 of [`expected`]. The sensor is off as the override
@@ -280,15 +285,13 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 ///
 /// Where ours powers the sensor is [`BEFORE_A_WAKE`]'s.
 fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
-    let found: Vec<Step> = vendor
-        .iter()
-        .map(|step| match step {
-            Step::Access(access) => Step::Access(RawAccess {
-                value: access.value & !words::SENSOR_POWER,
-                ..*access
-            }),
-            other => *other,
-        })
-        .collect();
-    idf_tsens_power_on(&found)
+    let mut found = vendor.to_vec();
+    for step in &mut found {
+        if let Step::Access(access) = step {
+            access.value &= !words::SENSOR_POWER;
+        }
+    }
+    let mut expected = left_out(vendor, &[LEAF]);
+    expected.extend(idf_tsens_power_on(&found));
+    expected
 }

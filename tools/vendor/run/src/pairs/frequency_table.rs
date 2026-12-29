@@ -3,7 +3,7 @@
 //! of 85 records and the commands of the analog bus behind it, against [`channel_frequency_init`].
 
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyChannelFrequencyInitRequest, PhyConfig, PhyState, REGISTRATION_CHANNEL,
@@ -14,6 +14,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions::fe;
 
 use oer_analysis_journal_run::planes::Mark;
 
+use super::left_out::{Gone, left_out};
 use super::{Devices, Pair, Start, Step};
 
 /// The one case. The two duties of the crystal are the vendor's initial data on both sides, zero
@@ -73,41 +74,34 @@ fn run_ours<'c>(
     .map(|_| super::Made::accesses(log))
 }
 
-/// The two words that hold the parameters of the frequency's memory: a kind's base, the stride and
+/// The two words that hold the parameters of the frequency's memory: the base of kind 0, and the stride with
 /// the base of the table's records.
-const PARAMETERS: [Offset; 2] = [Offset::new(0x24), Offset::new(0x28)];
-/// The frequency's control word, whose read begins each write of the memory.
-const CONTROL: Offset = Offset::new(0x1c);
+const KIND_0: Offset = Offset::new(0x24);
+const RECORDS: Offset = Offset::new(0x28);
 
-fn reads(step: &Step, words: &[Offset]) -> bool {
-    matches!(step, Step::Access(access)
-        if access.region == fe::REGION
-            && words.contains(&access.offset)
-            && access.direction == Direction::Read)
-}
+/// How many reads of [`RECORDS`] the vendor makes ahead of a write of the memory: 85 records and ten commands.
+const READ_BACK: usize = 95;
+
+/// The vendor's steps that ours leaves out: the reads back, and one of [`KIND_0`] behind them.
+pub(super) const GONE: [Gone; READ_BACK + 1] = {
+    let mut gone = [Gone::Read((fe::REGION, RECORDS)); READ_BACK + 1];
+    gone[READ_BACK] = Gone::Read((fe::REGION, KIND_0));
+    gone
+};
 
 /// How ours differs from the vendor's `phy_set_chan_freq_hw_init`, computed from the vendor's steps: the
 /// vendor's, but
 ///
 /// 1. **the parameters of the frequency's memory are not read back.** Before each of the table's 85
-///    records, and before ten of the commands behind it, the vendor reads a word that
+///    records, and before eleven of the commands behind it, the vendor reads a word that
 ///    `phy_freq_reg_init` wrote at the head of this same function (`fe+0x028`, or `fe+0x024` for the
 ///    commands of kind 0), and takes from it the memory's bases and its stride
-///    (`phy_get_freq_mem_param`). Ours has them as constants. Such a read is the one right before a
-///    write of the memory, which begins with a read of the control word (`fe+0x01c`); it is dropped.
-///    Any other read of the two words stays.
+///    (`phy_get_freq_mem_param`). Ours has them as constants. These 96 reads are dropped ([`GONE`]):
+///    no write of the same word follows one, as it does where a word is changed.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_get_freq_mem_param`, `phy_freq_reg_init`); the owner's
 /// word: `CLAUDE.md`, "Hardware access" (a register the code wrote is not read again to decide
 /// anything).
 fn expected(vendor: &[Step]) -> Vec<Step> {
-    let next = vendor.iter().skip(1).map(Some).chain([None]);
-    vendor
-        .iter()
-        .zip(next)
-        .filter(|(step, next)| {
-            !(reads(step, &PARAMETERS) && next.is_some_and(|next| reads(next, &[CONTROL])))
-        })
-        .map(|(step, _)| *step)
-        .collect()
+    left_out(vendor, &GONE)
 }
