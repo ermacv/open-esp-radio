@@ -28,9 +28,11 @@ clients as it can have and with fifteen.
 | received together, sent together | 32 frames in one aggregate, by the frame |
 | nothing | A pass that finds nothing |
 | network sends 1, 4, 8, 32 | So many datagrams of 1 472 octets that a program gives at once, until the service waits, by the datagram |
+| network sends 60 by 4 a turn | The same where the port has four buffers a turn of the service, so most of them wait in the core meanwhile |
 
 The network is the station image's: a socket of 64 datagrams beside two
 connections of TCP and a server's seat that nobody uses. Its port is a wire that
+answers as the bridge to the radio does: a buffer is for one priority. But for the last case it
 lends as many buffers as it is asked for, so how many go in a turn is the
 service's own bound. The executor, the bridge to a radio and DHCP are not in it.
 
